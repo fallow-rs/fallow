@@ -320,6 +320,9 @@ pub fn type_aware_fallback_outcome(sidecar_missing: bool) -> Option<GateOutcome>
 /// The `type-aware-unresolved-types` note for the metadata of each type-aware
 /// pass of the run: how many `complete` queries have an input gap. `None` when
 /// the run did not ask for the `complete` policy or when no such query exists.
+///
+/// The dead-code and health sections of one run can share a batch. The
+/// type-coupling query is then in the metadata of both and counts one time.
 pub fn unresolved_types_outcome<'a>(
     required: bool,
     metas: impl IntoIterator<Item = &'a fallow_types::envelope::TypeAwareMeta>,
@@ -327,12 +330,20 @@ pub fn unresolved_types_outcome<'a>(
     if !required {
         return None;
     }
+    let metas: Vec<_> = metas.into_iter().collect();
     let affected = metas
-        .into_iter()
-        .flat_map(|meta| &meta.queries)
-        .filter(|query| {
+        .iter()
+        .enumerate()
+        .flat_map(|(index, meta)| meta.queries.iter().map(move |query| (index, query)))
+        .filter(|(index, query)| {
             query.status == fallow_types::semantic::SemanticCompleteness::Complete
                 && !query.input_gaps.is_empty()
+                && !metas[..*index]
+                    .iter()
+                    .flat_map(|earlier| &earlier.queries)
+                    .any(|other| {
+                        (other.query_id, other.capability) == (query.query_id, query.capability)
+                    })
         })
         .count();
     #[expect(

@@ -342,6 +342,7 @@ mod type_aware_env_tests;
 mod type_aware_runtime_reference_tests;
 mod type_aware_scope_tests;
 mod type_aware_stale_suppression_tests;
+mod type_aware_unresolved_types_note_tests;
 mod type_only_nearer_manifest_tests;
 mod typeorm_datasource_tests;
 mod unresolved_gitignored_target_tests;

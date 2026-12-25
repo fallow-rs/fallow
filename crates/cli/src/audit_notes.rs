@@ -1,6 +1,7 @@
-//! Notes that an audit prints on stderr after its report, also under
-//! `--quiet`. Each note names a flag or a scope that the run could not judge,
-//! so a CI job that reads only the verdict does not take a pass as evidence.
+//! Notes that an audit prints on stderr after its report. Each note names a
+//! flag, a scope or a use that the run could not judge, so a CI job that reads
+//! only the verdict does not take a pass as evidence. Except for the run
+//! notices and the type-aware note, they also print under `--quiet`.
 
 use super::{AuditOptions, AuditResult};
 
@@ -39,6 +40,10 @@ pub(super) fn print_run_notes(
     // already printed prints no second time.
     let notices = crate::report::notices::audit_run_notices(result);
     crate::report::notices::print_run_notices(&notices, opts.output, quiet);
+    crate::gates::print_unresolved_types_note(
+        super::output::audit_gate_outcomes(result).as_ref(),
+        quiet,
+    );
     note_stale_baseline_gate_inert(opts);
     note_empty_audit_scope(result);
 }
