@@ -32,6 +32,8 @@ mod module_name_mapper;
 mod modules;
 #[path = "jest_preset.rs"]
 mod preset;
+#[path = "jest_test_match.rs"]
+mod test_match;
 
 /// The package Jest uses to load a TypeScript config file when the file names
 /// no other loader.
@@ -213,7 +215,13 @@ fn extract_jest_config(
                 .referenced_dependencies
                 .push(crate::resolve::extract_package_name(&imp));
         }
-        extract_jest_setup_files(ast, root, walk.preset_root_dir.as_deref(), result);
+        extract_jest_setup_files(
+            ast,
+            root,
+            walk.preset_root_dir.as_deref(),
+            walk.project_root,
+            result,
+        );
         let root_dir = walk
             .preset_root_dir
             .clone()
@@ -530,6 +538,7 @@ fn extract_jest_setup_files(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
     preset_root_dir: Option<&Path>,
+    project_root: &Path,
     result: &mut PluginResult,
 ) {
     if let Some(preset) = ast.string(&["preset"])
@@ -564,9 +573,14 @@ fn extract_jest_setup_files(
 
     let test_match = ast.string_array(&["testMatch"]);
     if !test_match.is_empty() {
-        result.replace_entry_patterns = true;
+        result.entry_patterns.extend(test_match::rules(
+            &test_match,
+            ast.path,
+            &root_dir,
+            root,
+            project_root,
+        ));
     }
-    result.extend_entry_patterns(test_match);
 
     if result.entry_patterns.is_empty()
         && let Some(regex) = ast.string(&["testRegex"])
