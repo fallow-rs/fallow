@@ -30,8 +30,9 @@ const collectTargets = (entry, customConditions, underTypes, targets) => {
 
 /**
  * Find the exports entry for a subpath (`.` or `./name`). An exact key wins,
- * then the pattern key with the longest prefix. `wildcard` is the text that
- * the `*` of a pattern key matches, and `null` for an exact key.
+ * then the pattern key with the longest prefix. For equal prefixes, the longest
+ * suffix wins. `wildcard` is the text that the `*` of a pattern key matches,
+ * and `null` for an exact key.
  */
 const exportsEntry = (exportsField, subpath) => {
   const isSubpathMap =
@@ -52,9 +53,12 @@ const exportsEntry = (exportsField, subpath) => {
       subpath.length > star + suffix.length &&
       subpath.startsWith(key.slice(0, star)) &&
       subpath.endsWith(suffix) &&
-      (best === null || star > best.star)
+      (best === null ||
+        star > best.star ||
+        (star === best.star && suffix.length > best.suffixLength))
     ) {
-      best = { entry, star, wildcard: subpath.slice(star, subpath.length - suffix.length) };
+      const wildcard = subpath.slice(star, subpath.length - suffix.length);
+      best = { entry, star, suffixLength: suffix.length, wildcard };
     }
   }
   return best;

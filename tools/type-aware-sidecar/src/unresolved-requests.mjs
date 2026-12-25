@@ -129,15 +129,29 @@ const expandTsconfigPathTargets = (specifier, compilerOptions, configDir) => {
   return targets;
 };
 
-const matchesPathPrefix = (file, prefix) =>
-  file === prefix || file.startsWith(`${prefix}.`) || file.startsWith(`${prefix}/`);
+// The TypeScript files that a JavaScript extension in a specifier can name.
+const TYPESCRIPT_EXTENSIONS = new Map([
+  [".js", [".ts", ".tsx", ".d.ts"]],
+  [".jsx", [".tsx", ".d.ts"]],
+  [".mjs", [".mts", ".d.mts"]],
+  [".cjs", [".cts", ".d.cts"]],
+]);
+
+const matchesTarget = (file, target) => {
+  if (file === target || file.startsWith(`${target}.`) || file.startsWith(`${target}/`)) {
+    return true;
+  }
+  const extension = path.posix.extname(target);
+  const stem = target.slice(0, target.length - extension.length);
+  return (TYPESCRIPT_EXTENSIONS.get(extension) ?? []).some((ext) => file === `${stem}${ext}`);
+};
 
 const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets = []) => {
   if (!files || files.length === 0) return [];
   if (pathTargets.length > 0) {
     const byPath = files.filter((entry) => {
       const normalized = (entry.file ?? "").replaceAll("\\", "/");
-      return pathTargets.some((target) => matchesPathPrefix(normalized, target));
+      return pathTargets.some((target) => matchesTarget(normalized, target));
     });
     if (byPath.length > 0) return byPath;
   }
@@ -152,7 +166,7 @@ const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets =
     const resolved = path.resolve(sourceFileDir, specifier).replaceAll("\\", "/");
     return files.filter((entry) => {
       const normalized = (entry.file ?? "").replaceAll("\\", "/");
-      return matchesPathPrefix(normalized, resolved);
+      return matchesTarget(normalized, resolved);
     });
   }
   return [];
@@ -272,7 +286,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const warningSpecifiersSet = new Set();
 
   for (let index = 0; index < candidates.length; index += 1) {
-    if (symbols[index] !== undefined) continue;
+    if (symbols[index] != null) continue;
     const { relFile, fileName, specifier } = candidates[index];
     const key = `${relFile}\0${specifier}`;
     if (seen.has(key)) continue;

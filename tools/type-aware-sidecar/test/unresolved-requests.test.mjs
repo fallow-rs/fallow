@@ -158,6 +158,8 @@ test("classifies a package subpath by the targets of that subpath", () => {
         "./dev": { development: "./src/dev.ts", default: "./dist/dev.js" },
         "./internal/*": null,
         "./*": typed("./dist/*.d.ts"),
+        // The same prefix as `./*`, but a longer suffix.
+        "./*.raw": "./dist/*.js",
       },
     }),
     "node_modules/built/dist/index.d.ts": "export declare const a: number;\n",
@@ -184,6 +186,7 @@ test("classifies a package subpath by the targets of that subpath", () => {
       'export { a as a0 } from "unbuilt";',
       'export { a as a1 } from "unbuilt/feature";',
       'export { a as a2 } from "legacy/lib/deep";',
+      'export { a as a3 } from "built/dev.raw";',
     ].join("\n"),
   });
   const api = createApi({ cwd: root });
@@ -207,6 +210,7 @@ test("classifies a package subpath by the targets of that subpath", () => {
       "built/untyped": "no-declarations",
     });
     assert.deepEqual(other, {
+      "built/dev.raw": "no-declarations",
       "legacy/lib/deep": "no-declarations",
       unbuilt: "not-built",
       "unbuilt/feature": "not-built",
@@ -263,6 +267,78 @@ test("oversized declaration file only blocks the project that requests it", () =
     snapshot?.dispose();
     api.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a JavaScript extension names an oversized or refused TypeScript file", () => {
+  const outside = makeProject({ "ext.ts": "export type Ext = number;\n" });
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "js-extension", type: "module" }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "nodenext",
+        // Keeps `script.ts`, which has no import or export, a script.
+        moduleDetection: "legacy",
+        skipLibCheck: true,
+        paths: { "@gen/*": ["./generated/*"] },
+      },
+      files: ["src/index.ts"],
+    }),
+    "src/huge.d.ts": "export type Huge = number;\n",
+    "src/legacy.d.cts": "export type Legacy = number;\n",
+    "src/script.ts": "const notAModule = 1;\n",
+    // A sibling with a longer name is not the target of `./script.js`.
+    "src/script.big.d.ts": "export type Big = number;\n",
+    "generated/api.d.mts": "export type Api = number;\n",
+    "src/index.ts": [
+      'import type { Huge } from "./huge.js";',
+      'import type { Legacy } from "./legacy.cjs";',
+      'import type { Api } from "@gen/api.mjs";',
+      'import type { Ext } from "./ext.js";',
+      'import type { S } from "./script.js";',
+      'import type { Big } from "./script.big.js";',
+      "export const all: [Huge, Legacy, Api, Ext, S, Big] = null as any;",
+    ].join("\n"),
+  });
+  symlinkSync(path.join(outside, "ext.ts"), path.join(root, "src/ext.ts"));
+  for (const file of [
+    "src/huge.d.ts",
+    "src/legacy.d.cts",
+    "src/script.big.d.ts",
+    "generated/api.d.mts",
+  ]) {
+    truncateSync(path.join(root, file), MAX_CHECKER_READ_BYTES + 1);
+  }
+  try {
+    const [project] = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(root, "src/index.ts"),
+            name: "all",
+            line: 7,
+          },
+        },
+      ],
+    }).projectResults;
+    assert.deepEqual(project.unresolved_requests.causes, {
+      "not-a-module": 1,
+      "out-of-scope": 1,
+      "too-large": 4,
+    });
+    assert.equal(project.status, "unavailable");
+    assert.equal(project.blocking_diagnostic_count, 4);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 
