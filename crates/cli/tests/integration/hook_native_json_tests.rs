@@ -15,6 +15,7 @@ fn project_gate() -> String {
         .replace("@@FALLOW_GATE_EVENT@@", "PreToolUse")
         .replace("@@FALLOW_GATE_BIN@@", "")
         .replace("@@FALLOW_GATE_STRICT@@", "")
+        .replace("@@FALLOW_GATE_LOCAL_ONLY@@", "")
 }
 
 fn write_executable(path: &Path, text: &str) {
