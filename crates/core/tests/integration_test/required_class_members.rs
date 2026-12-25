@@ -286,3 +286,73 @@ console.log(
         ]
     );
 }
+
+#[test]
+fn members_that_a_default_interface_requires_are_credited() {
+    let unused = unused_members(&[
+        APP,
+        (
+            "src/port.ts",
+            r"
+export default interface Port {
+  send(): void;
+  maybe?(): void;
+}
+",
+        ),
+        (
+            "src/wide.ts",
+            r"
+import type Port from './port';
+
+export interface Wide extends Port {
+  more(): void;
+}
+",
+        ),
+        (
+            "src/barrel.ts",
+            r"
+export { default as Again } from './port';
+",
+        ),
+        (
+            "src/impls.ts",
+            r"
+import type { Again } from './barrel';
+import type Port from './port';
+import type { Wide } from './wide';
+
+export class Direct implements Port {
+  send(): void {}
+  maybe(): void {}
+  dead(): void {}
+}
+
+export class Parent implements Wide {
+  send(): void {}
+  more(): void {}
+  dead(): void {}
+}
+
+export class Barrel implements Again {
+  send(): void {}
+  dead(): void {}
+}
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+import { Barrel, Direct, Parent } from './impls';
+
+console.log(new Direct(), new Parent(), new Barrel());
+",
+        ),
+    ]);
+
+    assert_eq!(
+        unused,
+        vec!["Barrel.dead", "Direct.dead", "Direct.maybe", "Parent.dead"]
+    );
+}

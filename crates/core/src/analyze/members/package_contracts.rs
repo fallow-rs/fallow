@@ -23,8 +23,8 @@ use std::sync::{Arc, OnceLock};
 
 use super::ancestor_heritage::project_parents;
 use super::declaration_file::{
-    DeclarationFile, ImportedType, KeyFilter, Need, Optionality, ParentTarget, ParentType,
-    TypeShape,
+    DeclarationFile, ExportTarget, ImportedType, KeyFilter, Need, Optionality, ParentTarget,
+    ParentType, TypeShape,
 };
 use super::external_override::is_external_target;
 use super::lifecycle::has_built_in_hooks;
@@ -446,8 +446,12 @@ impl<'a> ContractWalk<'_, 'a> {
             .iter()
             .find(|export| export.name.matches_str(name))
         {
-            let local = export.local_name().unwrap_or(name);
-            let dotted = std::iter::once(local)
+            let local = export
+                .local_name()
+                .map(str::to_string)
+                .or_else(|| self.declared_export(file, name))
+                .unwrap_or_else(|| name.to_string());
+            let dotted = std::iter::once(local.as_str())
                 .chain(rest.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(".");
@@ -487,6 +491,13 @@ impl<'a> ContractWalk<'_, 'a> {
             } else {
                 self.add_target(resolved, target, source, path.to_vec(), reach);
             }
+        }
+    }
+
+    fn declared_export(&self, file: FileId, name: &str) -> Option<String> {
+        match self.declaration_file(file)?.exports.get(name)? {
+            ExportTarget::Local(local) => Some(local.clone()),
+            ExportTarget::From(_) => None,
         }
     }
 
