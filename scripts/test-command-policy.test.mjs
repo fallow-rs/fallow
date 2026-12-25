@@ -29,8 +29,8 @@ const normalTestCommand = "cargo test --workspace --lib --bins --tests --example
 // CI runs the same target set through cargo-nextest with the `ci` profile.
 const ciNextestCommand =
   "cargo nextest run --profile ci --workspace --lib --bins --tests --examples";
-// CI splits the same target set over three Check jobs.
-const ciPartitionedNextestCommand = `${ciNextestCommand} --partition hash:\${{ matrix.partition }}/3`;
+// CI splits the same target set over four Check jobs.
+const ciPartitionedNextestCommand = `${ciNextestCommand} --partition hash:\${{ matrix.partition }}/4`;
 const benchCompileCommand = "cargo check --workspace --benches";
 // The Check jobs run the tests with a hostile home folder.
 const HOSTILE_HOST_PREFIX = "bash scripts/hostile-host.sh -- ";
