@@ -2291,3 +2291,34 @@ fn sveltekit_3_framework_loaded_files_are_entry_points() {
         "the adapter is referenced from vite.config.ts in SvelteKit 3: {unused_dependencies:?}"
     );
 }
+
+#[test]
+fn angular_dead_service_is_reported_unused() {
+    let root = fixture_path("angular-dead-service");
+    let config = create_config(root.clone());
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let mut unused_files: Vec<String> = results
+        .unused_files
+        .iter()
+        .map(|f| {
+            f.file
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&f.file.path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    unused_files.sort();
+
+    assert_eq!(
+        unused_files,
+        vec![
+            "src/app/legacy-format.ts",
+            "src/app/legacy-store.ts",
+            "src/app/legacy.service.ts",
+        ],
+        "dead Angular service and its helper must be reported unused while bootstrapped and lazy-loaded files stay live"
+    );
+}
