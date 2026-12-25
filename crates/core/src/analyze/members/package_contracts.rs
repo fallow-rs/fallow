@@ -1,9 +1,12 @@
-//! Class members that a type of an installed package requires.
+//! Class members that a package type or a project contract requires.
 //!
 //! Code in a package calls the members of an interface or a base class that
-//! the package declares. No project file reads them, so they look unused. This
-//! module finds each package type in the heritage of a class, also through a
-//! project interface, a project base class and a re-export.
+//! the package declares. A project base class calls its `abstract` members,
+//! and an implemented project type alias, utility type, namespace interface,
+//! or class requires its non-optional members. No call site on the class reads
+//! them, so they look unused. This module finds each required member in the
+//! heritage of a class, also through a project interface, a project base
+//! class, a type alias, and a re-export.
 //!
 //! The declaration file of the package gives the member names. A member that
 //! it does not name is still reported. When a package interface is not
@@ -19,7 +22,10 @@
 use std::sync::{Arc, OnceLock};
 
 use super::ancestor_heritage::project_parents;
-use super::declaration_file::{DeclarationFile, ImportedType, KeyFilter, ParentTarget, TypeShape};
+use super::declaration_file::{
+    DeclarationFile, ExportTarget, ImportedType, KeyFilter, Need, Optionality, ParentTarget,
+    ParentType, TypeShape,
+};
 use super::external_override::is_external_target;
 use super::lifecycle::has_built_in_hooks;
 use super::package_declarations::{PackageDeclarations, TypeMembers};
@@ -30,16 +36,18 @@ use fallow_types::extract::{ClassHeritageInfo, ImportedName};
 /// The most project types that the walk for one class visits.
 const MAX_WALK_NODES: usize = 256;
 
-/// The members that package types require from one class.
+/// The members that package types, abstract base classes, and implemented
+/// project types require from one class.
 #[derive(Debug, Default)]
 pub(super) struct PackageContract {
     required: TypeMembers,
 }
 
 impl PackageContract {
-    /// Whether code in a package can use `member`, so that a finding on it is
-    /// not certain. A type constrains instance members only, and an interface
-    /// has no protected members.
+    /// Whether a package type, an abstract base class, or an implemented
+    /// project type requires `member`, so that a finding on it is not
+    /// certain. A type constrains instance members only, and an interface has
+    /// no protected members.
     pub(super) fn keeps(&self, member: &MemberInfo) -> bool {
         !member.is_static
             && (self.required.names.contains(&member.name)
@@ -47,15 +55,19 @@ impl PackageContract {
     }
 }
 
-/// How a class names a package type.
+/// How a class names a type in its heritage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Heritage {
-    /// An `implements` clause. The class must have each member, so a type that
-    /// is not readable makes the contract open.
+    /// An `implements` clause. The class must have each required member, so a
+    /// package type that is not readable makes the contract open.
     Interface,
-    /// An `extends` clause, or an interface whose members a rule or a built-in
-    /// hook list names. Only a member that the declaration file names counts.
-    Base,
+    /// An `extends` clause. Only a member that a package declaration names or
+    /// an `abstract` member of a project base class counts.
+    Class,
+    /// An interface whose members a rule or a built-in hook list names. Required
+    /// project members still count, but an unreadable package type does not
+    /// open the contract.
+    Named,
 }
 
 /// Finds the package types in the heritage of a class on demand.
@@ -109,6 +121,18 @@ impl<'a> PackageContracts<'a> {
         }
     }
 
+    /// The direct project base classes of each exported class.
+    pub(super) fn parents(&self) -> &FxHashMap<ExportKey, Vec<ExportKey>> {
+        self.parents.get_or_init(|| {
+            project_parents(
+                self.graph,
+                self.modules,
+                &self.indexes,
+                &self.parent_to_children,
+            )
+        })
+    }
+
     /// The package contract of the class at `key`, with the contracts that it
     /// inherits from its project base classes.
     pub(super) fn for_class(
@@ -116,14 +140,7 @@ impl<'a> PackageContracts<'a> {
         key: &ExportKey,
         interfaces: &RequiredTypeMemberIndex,
     ) -> PackageContract {
-        let parents = self.parents.get_or_init(|| {
-            project_parents(
-                self.graph,
-                self.modules,
-                &self.indexes,
-                &self.parent_to_children,
-            )
-        });
+        let parents = self.parents();
         let mut visited: FxHashSet<&ExportKey> = FxHashSet::default();
         let mut classes: Vec<(FileId, &ClassHeritageInfo)> = Vec::new();
         let mut pending = vec![key];
@@ -197,12 +214,14 @@ impl<'a> PackageContracts<'a> {
     }
 }
 
-/// How the walk reached a type: the clause, and the keys that the `Pick` and
-/// `Omit` types on the way keep.
+/// How the walk reached a type: the clause, the keys that the `Pick` and
+/// `Omit` types on the way keep, and the outer `Partial` or `Required`
+/// wrapper.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Reach {
     heritage: Heritage,
     filters: Vec<KeyFilter>,
+    optionality: Optionality,
 }
 
 impl Reach {
@@ -210,13 +229,23 @@ impl Reach {
         Self {
             heritage,
             filters: Vec::new(),
+            optionality: Optionality::Declared,
         }
     }
 
-    fn through(&self, filters: &[KeyFilter]) -> Self {
+    fn through(&self, parent: &ParentType) -> Self {
         Self {
             heritage: self.heritage,
-            filters: [&self.filters, filters].concat(),
+            filters: [&self.filters, parent.filters.as_slice()].concat(),
+            optionality: self.optionality.around(parent.optionality),
+        }
+    }
+
+    fn requires(&self, need: Need) -> bool {
+        match need.under(self.optionality) {
+            Need::Optional => false,
+            Need::Implementer => self.heritage != Heritage::Class,
+            Need::Subclass => true,
         }
     }
 }
@@ -243,7 +272,7 @@ impl<'a> ContractWalk<'_, 'a> {
             .chain(&heritage.local_base_implements)
             .collect();
         for name in &bases {
-            self.add_local(file, name, &Reach::direct(Heritage::Base));
+            self.add_local(file, name, &Reach::direct(Heritage::Class));
         }
         if bases.is_empty() && interfaces.is_empty() {
             return;
@@ -255,7 +284,7 @@ impl<'a> ContractWalk<'_, 'a> {
         if let Some(declared) = self.declaration_file(file)
             && declared.implements.contains_key(name)
         {
-            self.add_declared(file, &declared, name, &Reach::direct(Heritage::Base));
+            self.add_declared(file, &declared, name, &Reach::direct(Heritage::Class));
             return;
         }
         for name in interfaces {
@@ -278,9 +307,11 @@ impl<'a> ContractWalk<'_, 'a> {
 
     /// Follow the dotted type `name` as the module at `file` sees it.
     fn add_local(&mut self, file: FileId, name: &str, reach: &Reach) {
-        let described = self.described_interfaces.contains(name).then(|| Reach {
-            heritage: Heritage::Base,
-            filters: reach.filters.clone(),
+        let described = (reach.heritage == Heritage::Interface
+            && self.described_interfaces.contains(name))
+        .then(|| Reach {
+            heritage: Heritage::Named,
+            ..reach.clone()
         });
         let reach = described.as_ref().unwrap_or(reach);
         if !self.enter(file, name.to_string(), reach) {
@@ -320,8 +351,7 @@ impl<'a> ContractWalk<'_, 'a> {
     }
 
     /// Follow the heritage of the type or the class `name` that a project file
-    /// declares. The required members of a project type are not a package
-    /// contract, so they count elsewhere.
+    /// declares, and collect its required members.
     fn add_declared(
         &mut self,
         file: FileId,
@@ -332,16 +362,16 @@ impl<'a> ContractWalk<'_, 'a> {
         if let Some(implements) = declared.implements.get(name) {
             let interface = Reach {
                 heritage: Heritage::Interface,
-                filters: reach.filters.clone(),
+                ..reach.clone()
             };
-            self.add_parents(file, declared, name, implements, &interface);
+            self.add_shape(file, declared, name, implements, &interface);
         }
         if let Some(shape) = declared.types.get(name) {
-            self.add_parents(file, declared, name, shape, reach);
+            self.add_shape(file, declared, name, shape, reach);
         }
     }
 
-    fn add_parents(
+    fn add_shape(
         &mut self,
         file: FileId,
         declared: &DeclarationFile,
@@ -349,8 +379,14 @@ impl<'a> ContractWalk<'_, 'a> {
         shape: &TypeShape,
         reach: &Reach,
     ) {
+        let required = shape
+            .members
+            .iter()
+            .filter(|member| reach.requires(member.need))
+            .map(|member| member.name.as_str());
+        self.required.add_names(required, &reach.filters);
         for parent in &shape.parents {
-            let reach = reach.through(&parent.filters);
+            let reach = reach.through(parent);
             match &parent.target {
                 ParentTarget::Name(name) => {
                     let name = declared
@@ -363,7 +399,7 @@ impl<'a> ContractWalk<'_, 'a> {
                         .is_some_and(|target| target.has_parameter_parent)
                     {
                         for argument in &parent.arguments {
-                            self.add_parents(file, declared, scope, argument, &reach);
+                            self.add_shape(file, declared, scope, argument, &reach);
                         }
                     }
                     self.add_local(file, &name, &reach);
@@ -418,8 +454,12 @@ impl<'a> ContractWalk<'_, 'a> {
             .iter()
             .find(|export| export.name.matches_str(name))
         {
-            let local = export.local_name().unwrap_or(name);
-            let dotted = std::iter::once(local)
+            let local = export
+                .local_name()
+                .map(str::to_string)
+                .or_else(|| self.declared_export(file, name))
+                .unwrap_or_else(|| name.clone());
+            let dotted = std::iter::once(local.as_str())
                 .chain(rest.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(".");
@@ -459,6 +499,13 @@ impl<'a> ContractWalk<'_, 'a> {
             } else {
                 self.add_target(resolved, target, source, path.to_vec(), reach);
             }
+        }
+    }
+
+    fn declared_export(&self, file: FileId, name: &str) -> Option<String> {
+        match self.declaration_file(file)?.exports.get(name)? {
+            ExportTarget::Local(local) => Some(local.clone()),
+            ExportTarget::From(_) => None,
         }
     }
 

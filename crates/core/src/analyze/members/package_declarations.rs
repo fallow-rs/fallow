@@ -82,7 +82,11 @@ impl TypeMembers {
     }
 
     /// Add the `names` that each filter keeps.
-    fn add_names<'n>(&mut self, names: impl Iterator<Item = &'n str>, filters: &[KeyFilter]) {
+    pub(super) fn add_names<'n>(
+        &mut self,
+        names: impl Iterator<Item = &'n str>,
+        filters: &[KeyFilter],
+    ) {
         self.names.extend(
             names
                 .filter(|name| filters.iter().all(|filter| filter.keeps(name)))
@@ -285,7 +289,10 @@ impl<'a> Lookup<'a> {
                 members.add_unknown(std::iter::empty(), &filters);
                 continue;
             };
-            members.add_names(shape.members.iter().map(String::as_str), &filters);
+            members.add_names(
+                shape.members.iter().map(|member| member.name.as_str()),
+                &filters,
+            );
             if shape.is_open {
                 members.add_unknown(shape.dropped.iter(), &filters);
             }

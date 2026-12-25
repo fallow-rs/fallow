@@ -1,6 +1,6 @@
 //! The member surface of entry files whose consumers are outside the project.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
 use crate::graph::{ExportNamespace, ModuleGraph, ModuleNode};
@@ -68,4 +68,22 @@ pub(super) fn public_declaration_keys(
         .flat_map(|namespace| graph.public_export_origins_in_namespace(entries, namespace))
         .map(|origin| ExportKey::new(origin.file_id(), origin.export_name()))
         .collect()
+}
+
+/// Add each transitive project base class of a published class to `published`.
+/// Consumers of a published subclass inherit the members of its base classes.
+pub(super) fn add_base_classes(
+    published: &mut FxHashSet<ExportKey>,
+    parents: &FxHashMap<ExportKey, Vec<ExportKey>>,
+) {
+    let mut pending: Vec<ExportKey> = published.iter().cloned().collect();
+    while let Some(class) = pending.pop() {
+        if let Some(bases) = parents.get(&class) {
+            for base in bases {
+                if published.insert(base.clone()) {
+                    pending.push(base.clone());
+                }
+            }
+        }
+    }
 }

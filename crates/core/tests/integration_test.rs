@@ -454,6 +454,8 @@ mod react_native_platform_self_import;
 mod render_fan_in;
 #[path = "integration_test/require_resolve_relative.rs"]
 mod require_resolve_relative;
+#[path = "integration_test/required_class_members.rs"]
+mod required_class_members;
 #[path = "integration_test/resolve_call_unlisted.rs"]
 mod resolve_call_unlisted;
 #[path = "integration_test/security_catalogue_categories.rs"]

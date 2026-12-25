@@ -5,7 +5,7 @@ export class DirectService implements OnModuleInit {
 }
 
 export abstract class InitBase implements OnModuleInit {
-  abstract onModuleInit(): void;
+  onModuleInit(): void {}
 }
 
 export class ChildService extends InitBase {
