@@ -12321,7 +12321,7 @@
     ]
   },
   "plugins": {
-    "count": 178,
+    "count": 179,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12447,6 +12447,7 @@
       "typescript-content-mapper",
       "turborepo",
       "nx",
+      "angular-collections",
       "changesets",
       "syncpack",
       "commitlint",
