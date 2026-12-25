@@ -6072,6 +6072,10 @@ blocking_diagnostic_count: number
  */
 blocking_diagnostics?: TypeAwareBlockingDiagnostic[]
 /**
+ * Unresolved module requests observed in project-local source files.
+ */
+unresolved_requests?: (TypeAwareUnresolvedRequests | null)
+/**
  * Source files loaded into this TypeScript program.
  */
 source_file_count: number
@@ -6122,6 +6126,43 @@ code: number
  * Single-line normalized diagnostic message, capped in length.
  */
 message: string
+}
+/**
+ * Bounded summary of unresolved module requests in one TypeScript project.
+ */
+export interface TypeAwareUnresolvedRequests {
+/**
+ * Total unresolved non-side-effect module requests in project-local files.
+ */
+count: number
+/**
+ * Counts grouped by cause (`not-installed`, `not-built`, `no-declarations`,
+ * `not-a-module`, `not-found`, `virtual-module`, `out-of-scope`, `too-large`).
+ */
+causes: {
+[k: string]: number
+}
+/**
+ * Bounded sample of up to 5 sorted unresolved requests.
+ */
+samples?: TypeAwareUnresolvedRequestSample[]
+}
+/**
+ * One sampled unresolved module request in a TypeScript project.
+ */
+export interface TypeAwareUnresolvedRequestSample {
+/**
+ * Importing source file path relative to the analysis root.
+ */
+file: string
+/**
+ * Module specifier that failed to resolve.
+ */
+specifier: string
+/**
+ * Classified cause of the unresolved request.
+ */
+cause: string
 }
 /**
  * Semantic sidecar timings, separated from Fallow's syntactic pipeline.

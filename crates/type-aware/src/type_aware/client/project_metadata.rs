@@ -3,6 +3,20 @@
 
 use super::*;
 
+pub(super) fn query_summary(result: &SemanticQueryResponse) -> SemanticQuerySummary {
+    SemanticQuerySummary {
+        query_id: result.query_id,
+        capability: result.operation.capability(),
+        assertion: result.assertion.clone(),
+        status: result.status,
+        reason_code: result.reason_code,
+        total_evidence_count: result.total_evidence_count,
+        truncated: result.truncated,
+        omissions: result.omissions.clone(),
+        actions: result.actions.clone(),
+    }
+}
+
 pub(super) fn record_abstention_reason(
     counts: &mut TypeAwareAbstentionCounts,
     decision: &SemanticCandidateDecision,
@@ -135,6 +149,7 @@ pub(super) fn from_response(project: SemanticProjectResponse) -> TypeAwareProjec
         abstained_count: 0,
         blocking_diagnostic_count: project.blocking_diagnostic_count,
         blocking_diagnostics: project.blocking_diagnostics,
+        unresolved_requests: project.unresolved_requests,
         source_file_count: project.source_file_count,
         program_reused: Some(project.program_reused),
         program_shared_across_queries: Some(project.program_reused),
@@ -176,6 +191,7 @@ fn baseline_project_meta(
         abstained_count: 0,
         blocking_diagnostic_count: project.blocking_diagnostic_count,
         blocking_diagnostics: project.blocking_diagnostics,
+        unresolved_requests: project.unresolved_requests,
         source_file_count: project.source_file_count,
         program_reused: Some(project.program_reused),
         program_shared_across_queries: Some(project.program_reused),

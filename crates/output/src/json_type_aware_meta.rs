@@ -45,6 +45,10 @@ fn add_type_aware_field_definitions(meta: &mut fallow_types::envelope::Meta) {
             "Bounded sample of up to 5 structural TypeScript diagnostics (kind, optional file and line, code, message) when a project is blocked by diagnostics.".to_owned(),
         ),
         (
+            "type_aware.projects[].unresolved_requests".to_owned(),
+            "Bounded summary (count, causes, up to 5 sorted samples) of unresolved non-side-effect module requests in project-local files.".to_owned(),
+        ),
+        (
             "type_aware.candidate_decisions".to_owned(),
             "Per-candidate Fallow decision with bounded checker evidence, contract relations, owning projects, and guarded-edit eligibility.".to_owned(),
         ),

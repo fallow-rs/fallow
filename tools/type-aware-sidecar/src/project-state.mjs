@@ -11,8 +11,10 @@ import {
 } from "./backend.mjs";
 
 import { canonicalFileIdentity } from "./file-identity.mjs";
+import { MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
 import { readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
+import { collectProjectUnresolvedRequests } from "./unresolved-requests.mjs";
 
 const { SymbolFlags } = sync;
 const {
@@ -147,12 +149,27 @@ const missingCoreTypes = ({ program, checker }) =>
         }),
       );
 
-const structuralDiagnostics = (project) => [
+const oversizedFileDiagnostics = (oversizedFiles = []) =>
+  oversizedFiles.map(({ file, size }) => {
+    const limitMiB = Math.round(MAX_CHECKER_READ_BYTES / (1024 * 1024));
+    const sizeMiB = (size / (1024 * 1024)).toFixed(1);
+    return {
+      kind: "program",
+      diagnostic: {
+        code: 0,
+        fileName: file,
+        text: `File '${file}' (${sizeMiB} MiB) exceeds the ${limitMiB} MiB type-aware read limit and was not loaded.`,
+      },
+    };
+  });
+
+const structuralDiagnostics = (project, oversizedFiles = []) => [
   ...project.program
     .getConfigFileParsingDiagnostics()
     .map((diagnostic) => ({ kind: "config", diagnostic })),
   ...project.program.getProgramDiagnostics().map((diagnostic) => ({ kind: "program", diagnostic })),
   ...missingCoreTypes(project).map((diagnostic) => ({ kind: "program", diagnostic })),
+  ...oversizedFileDiagnostics(oversizedFiles),
   ...project.program
     .getSyntacticDiagnostics()
     .map((diagnostic) => ({ kind: "syntactic", diagnostic })),
@@ -605,8 +622,10 @@ const effectiveProjectConfigHash = (root, project) => {
   return configDigest(effective);
 };
 
-export const projectState = (root, project, source) => {
-  const diagnostics = structuralDiagnostics(project);
+export const projectState = (root, project, source, options = {}) => {
+  const { unresolvedRequests, matchedOversized, warningSpecifiers } =
+    collectProjectUnresolvedRequests(root, project, options);
+  const diagnostics = structuralDiagnostics(project, matchedOversized);
   const localDiagnosticCount = diagnostics.filter(({ diagnostic }) =>
     isProjectLocalDiagnostic(project, diagnostic),
   ).length;
@@ -625,6 +644,7 @@ export const projectState = (root, project, source) => {
       : [];
   return {
     project,
+    _unresolvedWarningSpecifiers: warningSpecifiers,
     config: configPath(root, project),
     effective_config_hash: effectiveProjectConfigHash(root, project),
     source,
@@ -632,9 +652,14 @@ export const projectState = (root, project, source) => {
     reason_code: reasonCode,
     blocking_diagnostic_count: reasonCode === "blocking-diagnostics" ? diagnostics.length : 0,
     ...(blockingDiagnostics.length > 0 ? { blocking_diagnostics: blockingDiagnostics } : {}),
+    ...(unresolvedRequests !== null ? { unresolved_requests: unresolvedRequests } : {}),
     source_file_count: project.program.getSourceFileNames().length,
     program_reused: false,
   };
 };
 
-export const projectResult = ({ project: _project, ...state }) => state;
+export const projectResult = ({
+  project: _project,
+  _unresolvedWarningSpecifiers: _warningSpecifiers,
+  ...state
+}) => state;

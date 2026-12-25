@@ -5,7 +5,7 @@ import path from "node:path";
  * The size limit for one file that the checker reads. Generated declaration
  * files of large packages stay well below it.
  */
-const MAX_CHECKER_READ_BYTES = 64 * 1024 * 1024;
+export const MAX_CHECKER_READ_BYTES = 64 * 1024 * 1024;
 
 /**
  * The environment variable that names the read scope base. fallow sets it to
@@ -287,6 +287,8 @@ export const createReadScope = (
   const results = new Map();
   // Each refused file, and whether it is from an earlier revision.
   const refused = new Map();
+  // Files rejected because they exceed MAX_CHECKER_READ_BYTES.
+  const oversized = new Map();
   const check = (fileName) => {
     if (!path.isAbsolute(fileName)) return { inScope: true, real: fileName, stats: undefined };
     const cached = results.get(fileName);
@@ -307,6 +309,13 @@ export const createReadScope = (
       path.basename(fileName) === "package.json" && packageOf(fileName).name === null;
     return !isHeadOnly && !isLoneManifest;
   };
+  const currentOversizedSize = (fileName) => {
+    const { inScope, stats } = check(fileName);
+    if (!inScope || stats?.isFile() !== true || stats.size <= MAX_CHECKER_READ_BYTES) {
+      return null;
+    }
+    return stats.size;
+  };
   return {
     refusedFiles: () =>
       withPackages(
@@ -314,6 +323,19 @@ export const createReadScope = (
           .filter(([file]) => isRefusedFile(file))
           .map(([file, carried]) => ({ file, real: check(file).real, carried })),
       ),
+    oversizedFiles: () => {
+      const active = [];
+      for (const file of oversized.keys()) {
+        const size = currentOversizedSize(file);
+        if (size === null) {
+          oversized.delete(file);
+        } else {
+          oversized.set(file, size);
+          active.push({ file, size });
+        }
+      }
+      return active;
+    },
     startRevision: () => {
       for (const file of refused.keys()) refused.set(file, true);
     },
@@ -327,12 +349,25 @@ export const createReadScope = (
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
       if (!inScope) {
+        oversized.delete(fileName);
         refused.set(fileName, false);
         return false;
       }
       // A missing file has no content to give, and the compiler reports it.
-      if (stats === undefined || stats === null) return true;
-      return stats.isFile() && stats.size <= MAX_CHECKER_READ_BYTES;
+      if (stats === undefined || stats === null) {
+        oversized.delete(fileName);
+        return true;
+      }
+      if (!stats.isFile()) {
+        oversized.delete(fileName);
+        return false;
+      }
+      if (stats.size > MAX_CHECKER_READ_BYTES) {
+        oversized.set(fileName, stats.size);
+        return false;
+      }
+      oversized.delete(fileName);
+      return true;
     },
   };
 };
