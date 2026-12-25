@@ -154,10 +154,19 @@ impl CodeConfigEvaluator for WorkerEvaluator {
     }
 }
 
-/// Returns true when any tracked module, `ctx.fs` file, workspace manifest, or
-/// `ctx.fs.glob` match list in `inputs` differs from the current filesystem state.
+/// Returns true when any tracked module, `ctx.fs` file, workspace manifest,
+/// `ctx.fs.glob` match list, or `ctx.env.get` variable in `inputs` differs from
+/// the current host state.
 #[must_use]
 pub fn code_inputs_changed(root: &Path, inputs: &CodeInputs) -> bool {
+    code_inputs_changed_with_env(root, inputs, |name| std::env::var(name).ok())
+}
+
+fn code_inputs_changed_with_env(
+    root: &Path,
+    inputs: &CodeInputs,
+    lookup_env: impl Fn(&str) -> Option<String>,
+) -> bool {
     for entry in inputs.modules.iter().chain(inputs.files.iter()) {
         if hash_path_like_worker(&entry.path) != entry.sha256 {
             return true;
@@ -165,6 +174,12 @@ pub fn code_inputs_changed(root: &Path, inputs: &CodeInputs) -> bool {
     }
     for glob in &inputs.globs {
         if evaluate_glob_hash(root, &glob.pattern) != glob.sha256 {
+            return true;
+        }
+    }
+    for env_entry in &inputs.env {
+        let current = lookup_env(&env_entry.name).map(|value| sha256_hex(value.as_bytes()));
+        if current != env_entry.sha256 {
             return true;
         }
     }
@@ -576,7 +591,7 @@ fn map_worker_error(config_path: &Path, err: WorkerError) -> CodeConfigError {
         WorkerErrorKind::RuntimeTooOld => CodeConfigErrorKind::RuntimeTooOld,
         WorkerErrorKind::EvalFailed => CodeConfigErrorKind::EvalFailed,
         WorkerErrorKind::InvalidExport => CodeConfigErrorKind::InvalidExport,
-        WorkerErrorKind::Timeout => CodeConfigErrorKind::Timeout,
+        WorkerErrorKind::Timeout | WorkerErrorKind::Cancelled => CodeConfigErrorKind::Timeout,
         WorkerErrorKind::Protocol => CodeConfigErrorKind::Protocol,
         WorkerErrorKind::RuleFailed => CodeConfigErrorKind::RuleFailed,
     };
@@ -623,5 +638,29 @@ pub mod eval_count {
             .as_ref()
             .and_then(|map| map.get(&canonical).copied())
             .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_inputs_changed_detects_env_transitions() {
+        let root = Path::new(".");
+        let tracked = CodeInputs {
+            env: vec![CodeEnvInput {
+                name: "MY_MODE".to_owned(),
+                sha256: Some(sha256_hex(b"strict")),
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(!code_inputs_changed_with_env(root, &tracked, |name| {
+            (name == "MY_MODE").then(|| "strict".to_owned())
+        }));
+        assert!(code_inputs_changed_with_env(root, &tracked, |name| {
+            (name == "MY_MODE").then(|| "relaxed".to_owned())
+        }));
+        assert!(code_inputs_changed_with_env(root, &tracked, |_| None));
     }
 }

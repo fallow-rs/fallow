@@ -5,6 +5,8 @@ use std::hash::BuildHasher;
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -79,6 +81,7 @@ pub struct RunRulesRequest {
     pub eval: EvalConfigRequest,
     pub rules: Vec<RuleTarget>,
     pub rules_timeout: Duration,
+    pub cancellation: Option<Arc<AtomicBool>>,
 }
 
 impl RunRulesRequest {
@@ -89,7 +92,16 @@ impl RunRulesRequest {
             eval,
             rules,
             rules_timeout: RULES_TIMEOUT,
+            cancellation: None,
         }
+    }
+
+    /// Attach a cooperative cancellation flag that terminates the worker
+    /// process tree when set.
+    #[must_use]
+    pub fn with_cancellation(mut self, cancellation: Option<Arc<AtomicBool>>) -> Self {
+        self.cancellation = cancellation;
+        self
     }
 }
 
@@ -111,6 +123,7 @@ pub enum WorkerErrorKind {
     Timeout,
     Protocol,
     RuleFailed,
+    Cancelled,
 }
 
 /// Structured error returned by [`evaluate_config_once`].
@@ -500,19 +513,48 @@ where
     })
 }
 
+fn is_cancelled(flag: Option<&Arc<AtomicBool>>) -> bool {
+    flag.is_some_and(|token| token.load(Ordering::Relaxed))
+}
+
+fn cancelled_error() -> WorkerError {
+    WorkerError {
+        kind: WorkerErrorKind::Cancelled,
+        message: "code config custom rule execution was cancelled".to_owned(),
+        hint: None,
+        location: None,
+        stderr_tail: None,
+    }
+}
+
 fn spawn_deadline_watchdog(
     deadline: Instant,
     terminator: Option<ProcessTreeTerminator>,
+    cancellation: Option<Arc<AtomicBool>>,
 ) -> mpsc::Sender<()> {
     let (done_tx, done_rx) = mpsc::channel();
     if let Some(term) = terminator {
         thread::spawn(move || {
-            let wait = deadline.saturating_duration_since(Instant::now());
-            if matches!(
-                done_rx.recv_timeout(wait),
-                Err(mpsc::RecvTimeoutError::Timeout)
-            ) {
-                let _ = term.terminate();
+            let poll = Duration::from_millis(25);
+            loop {
+                if is_cancelled(cancellation.as_ref()) {
+                    let _ = term.terminate();
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    let _ = term.terminate();
+                    break;
+                }
+                let wait = if cancellation.is_some() {
+                    remaining.min(poll)
+                } else {
+                    remaining
+                };
+                match done_rx.recv_timeout(wait) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
             }
         });
     }
@@ -596,7 +638,10 @@ where
     F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
 {
     let deadline = Instant::now() + request.rules_timeout;
-    let _watchdog = spawn_deadline_watchdog(deadline, terminator);
+    if is_cancelled(request.cancellation.as_ref()) {
+        return Err(cancelled_error());
+    }
+    let _watchdog = spawn_deadline_watchdog(deadline, terminator, request.cancellation.clone());
 
     if let Err(err) = send_host_frame(
         stdin,
@@ -608,6 +653,9 @@ where
             },
         },
     ) {
+        if is_cancelled(request.cancellation.as_ref()) {
+            return Err(cancelled_error());
+        }
         if Instant::now() >= deadline {
             return Err(rules_timeout_error(request.rules_timeout));
         }
@@ -619,6 +667,9 @@ where
     let mut frames_seen = 0usize;
 
     loop {
+        if is_cancelled(request.cancellation.as_ref()) {
+            return Err(cancelled_error());
+        }
         if Instant::now() >= deadline {
             return Err(rules_timeout_error(request.rules_timeout));
         }
@@ -647,7 +698,9 @@ where
                 }
                 handle_host_query_frame(stdin, nonce, id, &queries, deadline, on_query).map_err(
                     |err| {
-                        if err.kind == WorkerErrorKind::Timeout {
+                        if is_cancelled(request.cancellation.as_ref()) {
+                            cancelled_error()
+                        } else if err.kind == WorkerErrorKind::Timeout {
                             rules_timeout_error(request.rules_timeout)
                         } else {
                             err
@@ -672,6 +725,9 @@ where
                 )));
             }
             Err(err) => {
+                if is_cancelled(request.cancellation.as_ref()) {
+                    return Err(cancelled_error());
+                }
                 if Instant::now() >= deadline {
                     return Err(rules_timeout_error(request.rules_timeout));
                 }

@@ -2,12 +2,16 @@
 //! [`ModuleGraph`] and extracted [`ModuleInfo`] slice.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use fallow_code_mode::{
     EvalConfigRequest, RuleTarget, RunRulesRequest, WorkerError, WorkerErrorKind, WorkerInstallDir,
     WorkspaceHint, run_custom_rules_once,
 };
-use fallow_config::{CodeConfigErrorKind, ResolvedConfig, Severity, WorkspaceInfo};
+use fallow_config::{
+    CodeConfigErrorKind, ResolvedConfig, ResolvedConfigFlags, Severity, WorkspaceInfo,
+};
 use fallow_graph::graph::ModuleGraph;
 use fallow_graph::resolve::ResolvedModule;
 use fallow_types::extract::ModuleInfo;
@@ -32,8 +36,13 @@ pub fn run_custom_rules(
     resolved: &[ResolvedModule],
     modules: &[ModuleInfo],
     workspaces: &[WorkspaceInfo],
+    cancellation: Option<Arc<AtomicBool>>,
 ) -> EngineResult<Vec<RawCustomPolicyFinding>> {
-    if config.rules.policy_violation == Severity::Off {
+    if config
+        .runtime
+        .contains(ResolvedConfigFlags::SKIP_CUSTOM_RULES)
+        || config.rules.policy_violation == Severity::Off
+    {
         return Ok(Vec::new());
     }
     let Some(code) = &config.code else {
@@ -82,7 +91,7 @@ pub fn run_custom_rules(
         })
         .collect();
 
-    let run_req = RunRulesRequest::new(eval_req, targets);
+    let run_req = RunRulesRequest::new(eval_req, targets).with_cancellation(cancellation);
     let index = QueryIndex::new(config, graph, resolved, modules, workspaces);
     let result = run_custom_rules_once(&run_req, |query| index.answer_query(query))
         .map_err(map_rule_worker_error)?;
@@ -159,12 +168,15 @@ fn normalize_contained_finding_path(root: &std::path::Path, raw: &str) -> Option
 }
 
 fn map_rule_worker_error(err: WorkerError) -> EngineError {
+    if err.kind == WorkerErrorKind::Cancelled {
+        return EngineError::cancelled("custom rules");
+    }
     let kind = match err.kind {
         WorkerErrorKind::RuntimeNotFound => CodeConfigErrorKind::RuntimeNotFound,
         WorkerErrorKind::RuntimeTooOld => CodeConfigErrorKind::RuntimeTooOld,
         WorkerErrorKind::EvalFailed => CodeConfigErrorKind::EvalFailed,
         WorkerErrorKind::InvalidExport => CodeConfigErrorKind::InvalidExport,
-        WorkerErrorKind::Timeout => CodeConfigErrorKind::Timeout,
+        WorkerErrorKind::Timeout | WorkerErrorKind::Cancelled => CodeConfigErrorKind::Timeout,
         WorkerErrorKind::Protocol => CodeConfigErrorKind::Protocol,
         WorkerErrorKind::RuleFailed => CodeConfigErrorKind::RuleFailed,
     };

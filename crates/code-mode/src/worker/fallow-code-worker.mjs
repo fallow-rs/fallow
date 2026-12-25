@@ -1106,11 +1106,17 @@ async function handleRunRules(req) {
       batchQuery("graph.importers", { ...filter, path: targetPath }),
     imports: (targetPath, filter) => batchQuery("graph.imports", { ...filter, path: targetPath }),
     cycles: (filter) => batchQuery("graph.cycles", filter ?? {}),
+    shortestPath: (from, to, options) => batchQuery("graph.shortestPath", { ...options, from, to }),
+    impactClosure: (files) => batchQuery("graph.impactClosure", { files }),
+    affectedWorkspaces: (files) => batchQuery("graph.affectedWorkspaces", { files }),
   });
 
   const factsApi = Object.freeze({
     imports: (filter) => batchQuery("facts.imports", filter ?? {}),
     exports: (filter) => batchQuery("facts.exports", filter ?? {}),
+    callees: (filter) => batchQuery("facts.callees", filter ?? {}),
+    dependencies: (filter) => batchQuery("facts.dependencies", filter ?? {}),
+    complexity: (filter) => batchQuery("facts.complexity", filter ?? {}),
   });
 
   const requestedKeys =

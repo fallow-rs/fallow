@@ -13,7 +13,8 @@ use std::process::Command;
 
 use fallow_config::CodeConfigTrust;
 use fallow_engine::programmatic::{
-    AnalysisOptions, AuditOptions, DeadCodeOptions, run_audit, run_dead_code,
+    AnalysisOptions, AuditOptions, ComplexityOptions, DeadCodeOptions, GraphQueryItem,
+    GraphQueryOptions, run_audit, run_dead_code, run_graph_query, run_health,
     serialize_dead_code_programmatic_json,
 };
 use fallow_engine::project_config::eval_count;
@@ -195,4 +196,222 @@ export default async (ctx: { fs: { readJson: (p: string) => Promise<string[]> } 
 
     std::fs::write(root.join("ignores.json"), "[]").unwrap();
     assert_warm_eq_cold("ctx.fs.readJson file edit");
+}
+
+#[test]
+fn non_policy_commands_skip_broken_custom_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"skip-custom-rules","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  customRules: [{
+    namespace: "team",
+    id: "always-throws",
+    check() {
+      throw new Error("boom from broken custom rule");
+    },
+  }],
+};
+"#,
+    )
+    .unwrap();
+
+    let health_opts = ComplexityOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        ..ComplexityOptions::default()
+    };
+    run_health(&health_opts).expect("health must not execute custom policy rules");
+
+    let dc_opts = DeadCodeOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        ..DeadCodeOptions::default()
+    };
+    let err = run_dead_code(&dc_opts).expect_err("dead-code must execute custom rules");
+    assert_eq!(err.code.as_deref(), Some("FALLOW_CODE_RULE_FAILED"));
+}
+
+#[test]
+fn run_graph_query_executes_batched_graph_and_fact_ops() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("packages/shared/src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"query-monorepo","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/shared/package.json"),
+        r#"{"name":"@q/shared","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/shared/src/core.ts"),
+        "export function compute(x: number) {\n  if (x > 0) { if (x > 10) { return x * 2; } return x + 1; }\n  return 0;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/shared/src/index.ts"),
+        "export { compute } from './core';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@q/app","main":"src/main.ts","dependencies":{"@q/shared":"workspace:*","zod":"^3.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/main.ts"),
+        "import { compute } from '@q/shared';\nimport { z } from 'zod';\nexport const run = () => compute(z.number().parse(5));\n",
+    )
+    .unwrap();
+
+    let output = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![
+            GraphQueryItem {
+                op: "graph.modules".to_owned(),
+                params: serde_json::json!({ "minFanIn": 1 }),
+            },
+            GraphQueryItem {
+                op: "graph.shortestPath".to_owned(),
+                params: serde_json::json!({
+                    "from": "packages/app/src/main.ts",
+                    "to": "packages/shared/src/core.ts"
+                }),
+            },
+            GraphQueryItem {
+                op: "graph.impactClosure".to_owned(),
+                params: serde_json::json!({ "files": ["packages/shared/src/core.ts"] }),
+            },
+            GraphQueryItem {
+                op: "graph.affectedWorkspaces".to_owned(),
+                params: serde_json::json!({ "files": ["packages/shared/src/core.ts"] }),
+            },
+            GraphQueryItem {
+                op: "facts.exports".to_owned(),
+                params: serde_json::json!({
+                    "files": ["packages/shared/src/index.ts"],
+                    "includeReExports": true
+                }),
+            },
+            GraphQueryItem {
+                op: "facts.callees".to_owned(),
+                params: serde_json::json!({ "name": ["compute"] }),
+            },
+            GraphQueryItem {
+                op: "facts.dependencies".to_owned(),
+                params: serde_json::json!({ "package": ["zod"] }),
+            },
+            GraphQueryItem {
+                op: "facts.complexity".to_owned(),
+                params: serde_json::json!({ "minCyclomatic": 2 }),
+            },
+        ],
+    })
+    .expect("batched graph query should succeed");
+
+    assert_eq!(output.results.len(), 8);
+
+    // 0: graph.modules with minFanIn: 1
+    let mods = output.results[0].data.as_array().unwrap();
+    assert!(
+        mods.iter()
+            .any(|m| m["path"] == "packages/shared/src/core.ts" && m["fanIn"].as_u64() >= Some(1)),
+        "expected core.ts with fanIn >= 1: {mods:?}"
+    );
+
+    // 1: graph.shortestPath
+    assert_eq!(output.results[1].data["reachable"], true);
+    assert_eq!(output.results[1].data["hops"], 2);
+    assert_eq!(
+        output.results[1].data["path"],
+        serde_json::json!([
+            "packages/app/src/main.ts",
+            "packages/shared/src/index.ts",
+            "packages/shared/src/core.ts"
+        ])
+    );
+
+    // 2: graph.impactClosure
+    let affected = output.results[2].data["affected"].as_array().unwrap();
+    assert!(
+        affected.iter().any(|p| p == "packages/app/src/main.ts"),
+        "expected app/src/main.ts in impactClosure: {affected:?}"
+    );
+
+    // 3: graph.affectedWorkspaces
+    assert_eq!(
+        output.results[3].data,
+        serde_json::json!(["@q/app", "@q/shared"])
+    );
+
+    // 4: facts.exports with includeReExports: true
+    let exps = output.results[4].data.as_array().unwrap();
+    assert_eq!(exps.len(), 1);
+    assert_eq!(exps[0]["name"], "compute");
+    assert_eq!(exps[0]["isReExport"], true);
+    assert_eq!(exps[0]["reExportSource"], "./core");
+
+    // 5: facts.callees
+    let callees = output.results[5].data.as_array().unwrap();
+    assert!(
+        callees
+            .iter()
+            .any(|c| c["path"] == "packages/app/src/main.ts" && c["name"] == "compute"),
+        "expected compute callee in app/src/main.ts: {callees:?}"
+    );
+
+    // 6: facts.dependencies
+    let deps = output.results[6].data.as_array().unwrap();
+    assert_eq!(deps.len(), 1);
+    assert_eq!(deps[0]["packageName"], "zod");
+    assert_eq!(deps[0]["workspace"], "@q/app");
+
+    // 7: facts.complexity
+    let cx = output.results[7].data.as_array().unwrap();
+    assert!(
+        cx.iter()
+            .any(|f| f["path"] == "packages/shared/src/core.ts" && f["name"] == "compute"),
+        "expected compute complexity entry: {cx:?}"
+    );
+
+    // Empty batch and unknown op fail with FALLOW_INVALID_QUERY.
+    let empty_err = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..AnalysisOptions::default()
+        },
+        queries: Vec::new(),
+    })
+    .expect_err("empty batch must fail");
+    assert_eq!(empty_err.code.as_deref(), Some("FALLOW_INVALID_QUERY"));
 }

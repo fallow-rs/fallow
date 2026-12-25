@@ -564,13 +564,32 @@ pub fn build_dead_code_graph(
 
 pub use fallow_core::RawCustomPolicyFinding;
 
+#[derive(Default)]
+pub struct DetectorRunOptions {
+    pub collect_usages: bool,
+    pub cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+impl DetectorRunOptions {
+    #[must_use]
+    pub const fn new(
+        collect_usages: bool,
+        cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Self {
+        Self {
+            collect_usages,
+            cancellation,
+        }
+    }
+}
+
 pub fn run_dead_code_detectors(
     prelude: &DeadCodeBackendPrelude<'_>,
     graph: &RetainedModuleGraph,
     resolved: &[fallow_graph::resolve::ResolvedModule],
     modules: &[ModuleInfo],
-    collect_usages: bool,
     entry_points: &DeadCodeEntryPoints,
+    options: DetectorRunOptions,
 ) -> crate::EngineResult<DeadCodeDetectorRun> {
     let custom_findings = crate::custom_rules::run_custom_rules(
         prelude.inner.config(),
@@ -578,6 +597,7 @@ pub fn run_dead_code_detectors(
         resolved,
         modules,
         prelude.inner.workspaces(),
+        options.cancellation,
     )?;
     let detector = fallow_core::run_dead_code_detectors(
         &prelude.inner,
@@ -586,7 +606,7 @@ pub fn run_dead_code_detectors(
         modules,
         &entry_points.inner,
         fallow_core::DeadCodeDetectorOptions {
-            collect_usages,
+            collect_usages: options.collect_usages,
             custom_findings: &custom_findings,
         },
     );

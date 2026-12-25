@@ -1086,7 +1086,8 @@ fn code_config_custom_rule_rejects_path_escape_and_sealed_env() {
     assert_eq!(escaped.code, 2, "stderr: {}", escaped.stderr);
     assert_eq!(parse_json(&escaped)["code"], "FALLOW_CODE_RULE_FAILED");
 
-    // 2. Calling ctx.env.get() inside check() fails loudly with FALLOW_CODE_RULE_FAILED across fix too.
+    // 2. Calling ctx.env.get() inside check() fails loudly with FALLOW_CODE_RULE_FAILED on
+    // policy commands (dead-code), while non-policy commands (fix --dry-run) skip custom rules.
     std::fs::write(
         root.join("fallow.config.ts"),
         r#"export default (cfg) => ({
@@ -1095,6 +1096,22 @@ fn code_config_custom_rule_rejects_path_escape_and_sealed_env() {
     )
     .unwrap();
     let late_env = run_fallow(
+        root,
+        &[
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(late_env.code, 2, "stderr: {}", late_env.stderr);
+    assert_eq!(parse_json(&late_env)["code"], "FALLOW_CODE_RULE_FAILED");
+
+    let fix_dry_run = run_fallow(
         root,
         &[
             "fix",
@@ -1108,8 +1125,7 @@ fn code_config_custom_rule_rejects_path_escape_and_sealed_env() {
         ],
         &[],
     );
-    assert_eq!(late_env.code, 2, "stderr: {}", late_env.stderr);
-    assert_eq!(parse_json(&late_env)["code"], "FALLOW_CODE_RULE_FAILED");
+    assert_eq!(fix_dry_run.code, 0, "stderr: {}", fix_dry_run.stderr);
 }
 
 #[test]

@@ -75,8 +75,11 @@ export interface CodePlugin extends ExternalPluginDef {
 export interface ModulesFilter {
   readonly files?: readonly string[];
   readonly exclude?: readonly string[];
+  readonly workspace?: readonly string[];
   readonly reachable?: boolean;
   readonly entry?: boolean;
+  readonly minFanIn?: number;
+  readonly minFanOut?: number;
 }
 
 export interface TargetPathFilter {
@@ -86,6 +89,37 @@ export interface TargetPathFilter {
 
 export interface CyclesFilter {
   readonly files?: readonly string[];
+}
+
+export interface ShortestPathOptions {
+  readonly eagerOnly?: boolean;
+}
+
+export interface ShortestPathEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly isTypeOnly: boolean;
+  readonly isDynamic: boolean;
+}
+
+export interface ShortestPathResult {
+  readonly reachable: boolean;
+  readonly hops: number;
+  readonly path: readonly string[];
+  readonly edges: readonly ShortestPathEdge[];
+}
+
+export interface CoordinationGapFact {
+  readonly changedFile: string;
+  readonly consumerFile: string;
+  readonly symbols: readonly string[];
+}
+
+export interface ImpactClosureResult {
+  readonly inDiff: readonly string[];
+  readonly affected: readonly string[];
+  readonly affectedWorkspaces: readonly string[];
+  readonly coordinationGaps: readonly CoordinationGapFact[];
 }
 
 export type ImportFactKind = "static" | "re-export" | "require" | "dynamic";
@@ -102,6 +136,28 @@ export interface ExportsFilter {
   readonly exclude?: readonly string[];
   readonly name?: readonly string[];
   readonly isTypeOnly?: boolean;
+  readonly includeReExports?: boolean;
+}
+
+export interface CalleesFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly name?: readonly string[];
+  readonly includeNew?: boolean;
+}
+
+export interface DependenciesFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly package?: readonly string[];
+}
+
+export interface ComplexityFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly minCyclomatic?: number;
+  readonly minCognitive?: number;
+  readonly minLines?: number;
 }
 
 export interface ModuleFact {
@@ -109,6 +165,10 @@ export interface ModuleFact {
   readonly workspace: string | null;
   readonly isEntry: boolean;
   readonly isReachable: boolean;
+  readonly isTestReachable: boolean;
+  readonly isRuntimeReachable: boolean;
+  readonly fanIn: number;
+  readonly fanOut: number;
   readonly importCount: number;
   readonly exportCount: number;
 }
@@ -132,6 +192,36 @@ export interface ExportFact {
   readonly name: string;
   readonly isTypeOnly: boolean;
   readonly isDefault: boolean;
+  readonly isReExport: boolean;
+  readonly reExportSource: string | null;
+}
+
+export interface CalleeFact {
+  readonly path: string;
+  readonly line: number;
+  readonly col: number;
+  readonly name: string;
+  readonly isNew: boolean;
+  readonly rootLocal: boolean;
+}
+
+export interface DependencyFact {
+  readonly packageName: string;
+  readonly workspace: string | null;
+  readonly files: readonly string[];
+  readonly importCount: number;
+  readonly isTypeOnly: boolean;
+}
+
+export interface ComplexityFact {
+  readonly path: string;
+  readonly name: string;
+  readonly line: number;
+  readonly col: number;
+  readonly cyclomatic: number;
+  readonly cognitive: number;
+  readonly lineCount: number;
+  readonly paramCount: number;
 }
 
 export interface GraphApi {
@@ -139,11 +229,17 @@ export interface GraphApi {
   importers(path: string, filter?: TargetPathFilter): Promise<string[]>;
   imports(path: string, filter?: TargetPathFilter): Promise<string[]>;
   cycles(filter?: CyclesFilter): Promise<string[][]>;
+  shortestPath(from: string, to: string, options?: ShortestPathOptions): Promise<ShortestPathResult>;
+  impactClosure(files: readonly string[]): Promise<ImpactClosureResult>;
+  affectedWorkspaces(files: readonly string[]): Promise<string[]>;
 }
 
 export interface FactsApi {
   imports(filter?: ImportsFilter): Promise<ImportFact[]>;
   exports(filter?: ExportsFilter): Promise<ExportFact[]>;
+  callees(filter?: CalleesFilter): Promise<CalleeFact[]>;
+  dependencies(filter?: DependenciesFilter): Promise<DependencyFact[]>;
+  complexity(filter?: ComplexityFilter): Promise<ComplexityFact[]>;
 }
 
 export interface RuleFindingInput {

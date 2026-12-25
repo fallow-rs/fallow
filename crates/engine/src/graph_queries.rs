@@ -1,9 +1,12 @@
-//! Rust-side graph and extraction query execution for code-config `customRules`.
+//! Rust-side graph and extraction query execution shared by code-config
+//! `customRules` and programmatic/MCP graph queries.
 //!
-//! Answers batched `host_query` frames sent by `fallow-code-worker.mjs` directly
-//! against the live [`ModuleGraph`], [`ResolvedModule`] slice, and [`ModuleInfo`]
-//! slice without triggering any additional analysis stages.
+//! Answers batched read-only queries directly against the live [`ModuleGraph`],
+//! [`ResolvedModule`] slice, and [`ModuleInfo`] slice without running dead-code
+//! detectors or spawning any external runtime.
 
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use fallow_code_mode::HostQueryItem;
@@ -16,15 +19,40 @@ use globset::GlobMatcher;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 
+/// All read-only query operations supported by [`QueryIndex`].
+pub const SUPPORTED_QUERY_OPS: &[&str] = &[
+    "graph.modules",
+    "graph.importers",
+    "graph.imports",
+    "graph.cycles",
+    "graph.shortestPath",
+    "graph.impactClosure",
+    "graph.affectedWorkspaces",
+    "facts.imports",
+    "facts.exports",
+    "facts.callees",
+    "facts.dependencies",
+    "facts.complexity",
+];
+
+/// Returns `true` when `op` reads per-function complexity metrics from
+/// [`ModuleInfo::complexity`].
+#[must_use]
+pub fn query_needs_complexity(op: &str) -> bool {
+    op == "facts.complexity"
+}
+
 /// Pre-indexed read-only view of the current module graph and extracted facts,
-/// built once per `run_rules` pass to answer batched queries in O(matched) time.
+/// built once per query batch to answer queries in `O(matched)` time.
 pub struct QueryIndex<'a> {
     graph: &'a ModuleGraph,
+    root: &'a Path,
     modules_by_id: FxHashMap<FileId, &'a ModuleInfo>,
     resolved_by_id: FxHashMap<FileId, &'a ResolvedModule>,
     rel_by_id: FxHashMap<FileId, String>,
     id_by_rel: FxHashMap<String, FileId>,
     workspaces: Vec<(String, String)>,
+    runtime_loaded: OnceCell<FxHashSet<FileId>>,
 }
 
 impl<'a> QueryIndex<'a> {
@@ -54,24 +82,58 @@ impl<'a> QueryIndex<'a> {
         ws_pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
         Self {
             graph,
+            root: &config.root,
             modules_by_id,
             resolved_by_id,
             rel_by_id,
             id_by_rel,
             workspaces: ws_pairs,
+            runtime_loaded: OnceCell::new(),
         }
     }
 
+    /// Answer a worker RPC [`HostQueryItem`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error message for unknown ops or invalid params.
     pub fn answer_query(&self, query: &HostQueryItem) -> Result<serde_json::Value, String> {
-        match query.op.as_str() {
-            "graph.modules" => self.query_modules(&query.params),
-            "graph.importers" => self.query_importers(&query.params),
-            "graph.imports" => self.query_imports(&query.params),
-            "graph.cycles" => self.query_cycles(&query.params),
-            "facts.imports" => self.query_fact_imports(&query.params),
-            "facts.exports" => self.query_fact_exports(&query.params),
-            other => Err(format!("unsupported host query op '{other}'")),
+        self.answer_op(&query.op, &query.params)
+    }
+
+    /// Answer one named query operation with its JSON parameters.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error message for unknown ops or invalid params.
+    pub fn answer_op(
+        &self,
+        op: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        match op {
+            "graph.modules" => self.query_modules(params),
+            "graph.importers" => self.query_importers(params),
+            "graph.imports" => self.query_imports(params),
+            "graph.cycles" => self.query_cycles(params),
+            "graph.shortestPath" => self.query_shortest_path(params),
+            "graph.impactClosure" => self.query_impact_closure(params),
+            "graph.affectedWorkspaces" => self.query_affected_workspaces(params),
+            "facts.imports" => self.query_fact_imports(params),
+            "facts.exports" => self.query_fact_exports(params),
+            "facts.callees" => self.query_fact_callees(params),
+            "facts.dependencies" => self.query_fact_dependencies(params),
+            "facts.complexity" => self.query_fact_complexity(params),
+            other => Err(format!(
+                "unsupported query op '{other}'; expected one of: {}",
+                SUPPORTED_QUERY_OPS.join(", ")
+            )),
         }
+    }
+
+    fn runtime_loaded_set(&self) -> &FxHashSet<FileId> {
+        self.runtime_loaded
+            .get_or_init(|| self.graph.runtime_loaded_modules().into_iter().collect())
     }
 
     fn workspace_for_rel(&self, rel: &str) -> Option<&str> {
@@ -92,12 +154,20 @@ impl<'a> QueryIndex<'a> {
     fn query_modules(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: ModulesFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
+        let ws_matchers = compile_source_globs(&filter.workspace)?;
+        let runtime_loaded = self.runtime_loaded_set();
         let mut out = Vec::new();
         for node in self.graph.modules() {
             let Some(rel) = self.rel_by_id.get(&node.file_id) else {
                 continue;
             };
             if !path_filter.matches(rel) {
+                continue;
+            }
+            let workspace = self.workspace_for_rel(rel);
+            if !ws_matchers.is_empty()
+                && !workspace.is_some_and(|w| ws_matchers.iter().any(|m| m.is_match(w)))
+            {
                 continue;
             }
             if let Some(want) = filter.reachable
@@ -110,13 +180,28 @@ impl<'a> QueryIndex<'a> {
             {
                 continue;
             }
-            let import_count = self.graph.edges_for(node.file_id).len();
+            let fan_out = self.graph.edges_for(node.file_id).len();
+            let fan_in = self.graph.importers_of(node.file_id).len();
+            if let Some(min_in) = filter.min_fan_in
+                && fan_in < min_in
+            {
+                continue;
+            }
+            if let Some(min_out) = filter.min_fan_out
+                && fan_out < min_out
+            {
+                continue;
+            }
             out.push(serde_json::json!({
                 "path": rel,
-                "workspace": self.workspace_for_rel(rel),
+                "workspace": workspace,
                 "isEntry": node.is_entry_point(),
                 "isReachable": node.is_reachable(),
-                "importCount": import_count,
+                "isTestReachable": self.graph.is_test_reachable(node.file_id),
+                "isRuntimeReachable": runtime_loaded.contains(&node.file_id),
+                "fanIn": fan_in,
+                "fanOut": fan_out,
+                "importCount": fan_out,
                 "exportCount": node.exports.len(),
             }));
         }
@@ -188,6 +273,132 @@ impl<'a> QueryIndex<'a> {
         cycles.sort();
         cycles.dedup();
         Ok(serde_json::json!(cycles))
+    }
+
+    fn query_shortest_path(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let filter: ShortestPathFilter = parse_params(params)?;
+        let from_rel = normalize_rel_arg(&filter.from);
+        let to_rel = normalize_rel_arg(&filter.to);
+        let (Some(&from_id), Some(&to_id)) = (
+            self.id_by_rel.get(from_rel.as_str()),
+            self.id_by_rel.get(to_rel.as_str()),
+        ) else {
+            return Ok(serde_json::json!({
+                "reachable": false,
+                "hops": 0,
+                "path": [],
+                "edges": [],
+            }));
+        };
+        let route = if filter.eager_only {
+            self.graph.shortest_eager_import_path(from_id, to_id)
+        } else {
+            self.graph.shortest_import_path(from_id, to_id)
+        };
+        let Some(hops) = route else {
+            return Ok(serde_json::json!({
+                "reachable": false,
+                "hops": 0,
+                "path": [],
+                "edges": [],
+            }));
+        };
+        let mut path = Vec::with_capacity(hops.len() + 1);
+        if let Some(start) = self.rel_by_id.get(&from_id) {
+            path.push(start.clone());
+        }
+        let mut edges = Vec::with_capacity(hops.len());
+        for hop in &hops {
+            let from_p = self.rel_by_id.get(&hop.from).cloned().unwrap_or_default();
+            let to_p = self.rel_by_id.get(&hop.to).cloned().unwrap_or_default();
+            path.push(to_p.clone());
+            edges.push(serde_json::json!({
+                "from": from_p,
+                "to": to_p,
+                "isTypeOnly": hop.all_type_only,
+                "isDynamic": hop.dynamic,
+            }));
+        }
+        Ok(serde_json::json!({
+            "reachable": true,
+            "hops": hops.len(),
+            "path": path,
+            "edges": edges,
+        }))
+    }
+
+    fn seed_file_ids(&self, files: &[String]) -> Vec<FileId> {
+        let mut ids: Vec<FileId> = files
+            .iter()
+            .filter_map(|raw| {
+                let norm = normalize_rel_arg(raw);
+                self.id_by_rel.get(norm.as_str()).copied()
+            })
+            .collect();
+        ids.sort_by_key(|id| id.0);
+        ids.dedup();
+        ids
+    }
+
+    fn workspaces_for_paths<'b>(&self, paths: impl Iterator<Item = &'b str>) -> Vec<String> {
+        let mut ws: Vec<String> = paths
+            .filter_map(|rel| self.workspace_for_rel(rel).map(str::to_owned))
+            .collect();
+        ws.sort();
+        ws.dedup();
+        ws
+    }
+
+    fn query_impact_closure(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let filter: FilesInput = parse_params(params)?;
+        let seed_ids = self.seed_file_ids(&filter.files);
+        let closure = self.graph.impact_closure(&seed_ids);
+        let paths = self.graph.closure_with_paths(&closure, self.root);
+        let affected_workspaces = self.workspaces_for_paths(
+            paths
+                .in_diff
+                .iter()
+                .chain(paths.affected_not_shown.iter())
+                .map(String::as_str),
+        );
+        let coordination_gaps: Vec<serde_json::Value> = paths
+            .coordination_gap
+            .into_iter()
+            .map(|gap| {
+                serde_json::json!({
+                    "changedFile": gap.changed_file,
+                    "consumerFile": gap.consumer_file,
+                    "symbols": gap.consumed_symbols,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "inDiff": paths.in_diff,
+            "affected": paths.affected_not_shown,
+            "affectedWorkspaces": affected_workspaces,
+            "coordinationGaps": coordination_gaps,
+        }))
+    }
+
+    fn query_affected_workspaces(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let filter: FilesInput = parse_params(params)?;
+        let seed_ids = self.seed_file_ids(&filter.files);
+        let closure = self.graph.impact_closure(&seed_ids);
+        let paths = self.graph.closure_with_paths(&closure, self.root);
+        let affected_workspaces = self.workspaces_for_paths(
+            paths
+                .in_diff
+                .iter()
+                .chain(paths.affected_not_shown.iter())
+                .map(String::as_str),
+        );
+        Ok(serde_json::json!(affected_workspaces))
     }
 
     fn query_fact_imports(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -269,7 +480,38 @@ impl<'a> QueryIndex<'a> {
                     "name": name_str,
                     "isTypeOnly": exp.is_type_only(),
                     "isDefault": is_default,
+                    "isReExport": false,
+                    "reExportSource": serde_json::Value::Null,
                 }));
+            }
+            if filter.include_re_exports {
+                for re_exp in &module.re_exports {
+                    if let Some(want_type_only) = filter.is_type_only
+                        && re_exp.is_type_only != want_type_only
+                    {
+                        continue;
+                    }
+                    let name_str = re_exp.exported_name.as_str();
+                    if !name_set.is_empty() && !name_set.contains(name_str) {
+                        continue;
+                    }
+                    let anchor = if re_exp.statement_span.start < re_exp.statement_span.end {
+                        re_exp.statement_span.start
+                    } else {
+                        re_exp.span.start
+                    };
+                    let (line, col) = span_to_line_col(&module.line_offsets, anchor);
+                    out.push(serde_json::json!({
+                        "path": rel,
+                        "line": line,
+                        "col": col,
+                        "name": name_str,
+                        "isTypeOnly": re_exp.is_type_only,
+                        "isDefault": name_str == "default",
+                        "isReExport": true,
+                        "reExportSource": re_exp.source,
+                    }));
+                }
             }
         }
 
@@ -281,6 +523,233 @@ impl<'a> QueryIndex<'a> {
                 .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
         });
         Ok(serde_json::Value::Array(out))
+    }
+
+    fn query_fact_callees(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let filter: CalleesFilter = parse_params(params)?;
+        let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
+        let name_matchers = compile_source_globs(&filter.name)?;
+        let mut out = Vec::new();
+
+        for node in self.graph.modules() {
+            let Some(rel) = self.rel_by_id.get(&node.file_id) else {
+                continue;
+            };
+            if !path_filter.matches(rel) {
+                continue;
+            }
+            let Some(module) = self.modules_by_id.get(&node.file_id) else {
+                continue;
+            };
+            for callee in &module.callee_uses {
+                if !filter.include_new && callee.is_new {
+                    continue;
+                }
+                if !name_matchers.is_empty()
+                    && !name_matchers
+                        .iter()
+                        .any(|m| m.is_match(&callee.callee_path))
+                {
+                    continue;
+                }
+                for &start in &callee.span_starts {
+                    let (line, col) = span_to_line_col(&module.line_offsets, start);
+                    out.push(serde_json::json!({
+                        "path": rel,
+                        "line": line,
+                        "col": col,
+                        "name": callee.callee_path,
+                        "isNew": callee.is_new,
+                        "rootLocal": callee.root_local,
+                    }));
+                }
+            }
+        }
+
+        out.sort_by(|a, b| {
+            a["path"]
+                .as_str()
+                .cmp(&b["path"].as_str())
+                .then_with(|| a["line"].as_u64().cmp(&b["line"].as_u64()))
+                .then_with(|| a["col"].as_u64().cmp(&b["col"].as_u64()))
+                .then_with(|| a["name"].as_str().cmp(&b["name"].as_str()))
+        });
+        Ok(serde_json::Value::Array(out))
+    }
+
+    fn query_fact_dependencies(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let filter: DependenciesFilter = parse_params(params)?;
+        let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
+        let pkg_matchers = compile_source_globs(&filter.package)?;
+
+        // Group by (packageName, workspace) for deterministic aggregation.
+        let mut groups: BTreeMap<(String, Option<String>), DependencyAgg> = BTreeMap::new();
+
+        for node in self.graph.modules() {
+            let Some(rel) = self.rel_by_id.get(&node.file_id) else {
+                continue;
+            };
+            if !path_filter.matches(rel) {
+                continue;
+            }
+            let Some(module) = self.modules_by_id.get(&node.file_id) else {
+                continue;
+            };
+            let resolved = self.resolved_by_id.get(&node.file_id).copied();
+            let workspace = self.workspace_for_rel(rel).map(str::to_owned);
+            record_module_dependencies(
+                rel,
+                workspace.as_ref(),
+                module,
+                resolved,
+                &pkg_matchers,
+                &mut groups,
+            );
+        }
+
+        let out: Vec<serde_json::Value> = groups
+            .into_iter()
+            .map(|((pkg, workspace), mut agg)| {
+                agg.files.sort();
+                agg.files.dedup();
+                serde_json::json!({
+                    "packageName": pkg,
+                    "workspace": workspace,
+                    "files": agg.files,
+                    "importCount": agg.import_count,
+                    "isTypeOnly": agg.all_type_only,
+                })
+            })
+            .collect();
+        Ok(serde_json::Value::Array(out))
+    }
+
+    fn query_fact_complexity(
+        &self,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let filter: ComplexityFilter = parse_params(params)?;
+        let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
+        let mut out = Vec::new();
+
+        for node in self.graph.modules() {
+            let Some(rel) = self.rel_by_id.get(&node.file_id) else {
+                continue;
+            };
+            if !path_filter.matches(rel) {
+                continue;
+            }
+            let Some(module) = self.modules_by_id.get(&node.file_id) else {
+                continue;
+            };
+            for func in &module.complexity {
+                if let Some(min_cyc) = filter.min_cyclomatic
+                    && func.cyclomatic < min_cyc
+                {
+                    continue;
+                }
+                if let Some(min_cog) = filter.min_cognitive
+                    && func.cognitive < min_cog
+                {
+                    continue;
+                }
+                if let Some(min_lines) = filter.min_lines
+                    && func.line_count < min_lines
+                {
+                    continue;
+                }
+                out.push(serde_json::json!({
+                    "path": rel,
+                    "name": func.name,
+                    "line": func.line,
+                    "col": func.col,
+                    "cyclomatic": func.cyclomatic,
+                    "cognitive": func.cognitive,
+                    "lineCount": func.line_count,
+                    "paramCount": func.param_count,
+                }));
+            }
+        }
+
+        out.sort_by(|a, b| {
+            b["cyclomatic"]
+                .as_u64()
+                .cmp(&a["cyclomatic"].as_u64())
+                .then_with(|| b["cognitive"].as_u64().cmp(&a["cognitive"].as_u64()))
+                .then_with(|| a["path"].as_str().cmp(&b["path"].as_str()))
+                .then_with(|| a["line"].as_u64().cmp(&b["line"].as_u64()))
+        });
+        Ok(serde_json::Value::Array(out))
+    }
+}
+
+struct DependencyAgg {
+    files: Vec<String>,
+    import_count: usize,
+    all_type_only: bool,
+}
+
+fn record_module_dependencies(
+    rel: &str,
+    workspace: Option<&String>,
+    module: &ModuleInfo,
+    resolved: Option<&ResolvedModule>,
+    pkg_matchers: &[GlobMatcher],
+    groups: &mut BTreeMap<(String, Option<String>), DependencyAgg>,
+) {
+    let mut record = |source: &str, target: Option<&ResolveResult>, is_type_only: bool| {
+        let Some(pkg) = package_name_for_target(source, target) else {
+            return;
+        };
+        if !pkg_matchers.is_empty() && !pkg_matchers.iter().any(|m| m.is_match(&pkg)) {
+            return;
+        }
+        let entry = groups
+            .entry((pkg, workspace.cloned()))
+            .or_insert_with(|| DependencyAgg {
+                files: Vec::new(),
+                import_count: 0,
+                all_type_only: true,
+            });
+        entry.files.push(rel.to_owned());
+        entry.import_count += 1;
+        if !is_type_only {
+            entry.all_type_only = false;
+        }
+    };
+
+    for imp in &module.imports {
+        record(
+            &imp.source,
+            find_static_target(resolved, &imp.source),
+            imp.is_type_only,
+        );
+    }
+    for re_exp in &module.re_exports {
+        record(
+            &re_exp.source,
+            find_re_export_target(resolved, &re_exp.source),
+            re_exp.is_type_only,
+        );
+    }
+    for req in &module.require_calls {
+        record(
+            &req.source,
+            find_static_target(resolved, &req.source),
+            false,
+        );
+    }
+    for dyn_imp in &module.dynamic_imports {
+        if !dyn_imp.is_speculative {
+            record(
+                &dyn_imp.source,
+                find_dynamic_target(resolved, &dyn_imp.source),
+                false,
+            );
+        }
     }
 }
 
@@ -542,7 +1011,7 @@ fn compile_source_globs(patterns: &[String]) -> Result<Vec<GlobMatcher>, String>
     for pat in patterns {
         let glob = globset::GlobBuilder::new(pat)
             .build()
-            .map_err(|err| format!("invalid source pattern '{pat}': {err}"))?;
+            .map_err(|err| format!("invalid pattern '{pat}': {err}"))?;
         out.push(glob.compile_matcher());
     }
     Ok(out)
@@ -565,9 +1034,15 @@ struct ModulesFilter {
     #[serde(default)]
     exclude: Vec<String>,
     #[serde(default)]
+    workspace: Vec<String>,
+    #[serde(default)]
     reachable: Option<bool>,
     #[serde(default)]
     entry: Option<bool>,
+    #[serde(default)]
+    min_fan_in: Option<usize>,
+    #[serde(default)]
+    min_fan_out: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -583,6 +1058,22 @@ struct TargetPathFilter {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct CyclesFilter {
+    #[serde(default)]
+    files: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShortestPathFilter {
+    from: String,
+    to: String,
+    #[serde(default)]
+    eager_only: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct FilesInput {
     #[serde(default)]
     files: Vec<String>,
 }
@@ -611,4 +1102,45 @@ struct ExportsFilter {
     name: Vec<String>,
     #[serde(default)]
     is_type_only: Option<bool>,
+    #[serde(default)]
+    include_re_exports: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CalleesFilter {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    #[serde(default)]
+    name: Vec<String>,
+    #[serde(default)]
+    include_new: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct DependenciesFilter {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    #[serde(default)]
+    package: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ComplexityFilter {
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
+    #[serde(default)]
+    min_cyclomatic: Option<u16>,
+    #[serde(default)]
+    min_cognitive: Option<u16>,
+    #[serde(default)]
+    min_lines: Option<u32>,
 }

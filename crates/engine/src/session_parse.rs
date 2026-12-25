@@ -69,9 +69,13 @@ pub(super) fn release_dead_code_module_payloads(
     };
     #[cfg(test)]
     POST_RESOLUTION_RELEASE_COUNT.with(|count| count.set(count.get() + 1));
+    let active_custom_rules = config.has_custom_rules()
+        && !config
+            .runtime
+            .contains(fallow_config::ResolvedConfigFlags::SKIP_CUSTOM_RULES);
     let keep_policy_fields = (!config.rule_packs.is_empty()
         || !config.banned_dependencies.is_empty()
-        || config.has_custom_rules())
+        || active_custom_rules)
         && (config.rules.policy_violation != fallow_config::Severity::Off
             || config.overrides.iter().any(|override_config| {
                 override_config
@@ -79,7 +83,8 @@ pub(super) fn release_dead_code_module_payloads(
                     .policy_violation
                     .is_some_and(|severity| severity != fallow_config::Severity::Off)
             }));
-    let keep_complexity = config.rules.thin_wrapper != fallow_config::Severity::Off
+    let keep_complexity = (keep_policy_fields && active_custom_rules)
+        || config.rules.thin_wrapper != fallow_config::Severity::Off
         || config.overrides.iter().any(|override_config| {
             override_config
                 .rules
@@ -155,6 +160,24 @@ impl AnalysisSession {
     /// # Errors
     ///
     /// Returns an error if parsing or analysis fails.
+    /// Parse modules for a dead-code pass, including complexity metrics when
+    /// requested or when active custom rules may query `facts.complexity`.
+    pub(crate) fn parse_dead_code_modules(&self, need_complexity: bool) -> SharedParsedModules {
+        let parse_complexity = self.needs_complexity_for_dead_code(need_complexity);
+        self.parse_modules(parse_complexity, self.cancellation.as_deref())
+    }
+
+    /// Whether a dead-code parse should extract per-function complexity metrics.
+    /// Active custom rules may query `facts.complexity`.
+    pub(crate) fn needs_complexity_for_dead_code(&self, need_complexity: bool) -> bool {
+        need_complexity
+            || (self.config.has_custom_rules()
+                && !self
+                    .config
+                    .runtime
+                    .contains(fallow_config::ResolvedConfigFlags::SKIP_CUSTOM_RULES))
+    }
+
     pub(crate) fn analyze_dead_code_sharing_parse(
         &self,
         need_complexity: bool,
@@ -164,7 +187,8 @@ impl AnalysisSession {
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let cancellation = self.cancellation.as_deref();
-        let parse = || self.parse_modules_sharing_parse(need_complexity, cancellation, tokens);
+        let parse_complexity = self.needs_complexity_for_dead_code(need_complexity);
+        let parse = || self.parse_modules_sharing_parse(parse_complexity, cancellation, tokens);
         let read_scopes = core_backend::begin_analysis_read_scopes();
         let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
@@ -181,7 +205,7 @@ impl AnalysisSession {
                 graph: retain_graph.into(),
                 retain_modules: need_complexity,
                 retain_files: need_complexity,
-                cancellation,
+                cancellation: self.cancellation.as_ref(),
             })
         };
         let (ran_beside, result) = run_beside(after_parse, pipeline);

@@ -163,8 +163,11 @@ impl AuditDeadCodeDeltaState {
             &graph.graph,
             &resolved.project.modules,
             &base_modules,
-            false,
             &self.entry_points,
+            core_backend::DetectorRunOptions {
+                collect_usages: false,
+                cancellation: None,
+            },
         )
         .ok()?;
         let script_used_packages = prelude.script_used_packages();
@@ -780,8 +783,8 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &resolved.project.modules,
         &modules,
-        true,
         &entry_points,
+        core_backend::DetectorRunOptions::new(true, session.cancellation.clone()),
     )?;
     finalize_head_detector_results(
         config,

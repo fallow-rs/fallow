@@ -755,7 +755,7 @@ impl AnalysisSession {
             graph: crate::session_graph::GraphChoice::WithTrace,
             retain_modules: false,
             retain_files: false,
-            cancellation: self.cancellation.as_deref(),
+            cancellation: self.cancellation.as_ref(),
         })
         .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
@@ -769,7 +769,7 @@ impl AnalysisSession {
         self.ensure_not_cancelled("parsing")?;
         let read_scopes = core_backend::begin_analysis_read_scopes();
         // The prelude reads only the discovery, so parse and script/plugin stages run beside each other.
-        let parse = || self.parse_modules(need_complexity, self.cancellation.as_deref());
+        let parse = || self.parse_dead_code_modules(need_complexity);
         let (parsed, prelude) = run_beside(parse, || self.prelude_beside(&read_scopes));
         let SharedParsedModules { modules, metrics } = parsed.unwrap_or_else(parse);
         // The parse loop no-ops the files it has not reached yet, so a token
@@ -787,7 +787,7 @@ impl AnalysisSession {
             graph: graph.into(),
             retain_modules: need_complexity,
             retain_files,
-            cancellation: self.cancellation.as_deref(),
+            cancellation: self.cancellation.as_ref(),
         })
     }
 
@@ -1191,7 +1191,7 @@ struct EngineDeadCodePipelineInput<'a> {
     graph: crate::session_graph::GraphChoice,
     retain_modules: bool,
     retain_files: bool,
-    cancellation: Option<&'a AtomicBool>,
+    cancellation: Option<&'a Arc<AtomicBool>>,
 }
 
 fn run_engine_owned_dead_code_pipeline(
@@ -1211,7 +1211,7 @@ fn run_engine_owned_dead_code_pipeline(
         cancellation,
     } = input;
     let stopped = |stage: &str| -> EngineResult<()> {
-        if token_is_set(cancellation) {
+        if token_is_set(cancellation.map(Arc::as_ref)) {
             return Err(crate::EngineError::cancelled(stage));
         }
         Ok(())
@@ -1237,8 +1237,8 @@ fn run_engine_owned_dead_code_pipeline(
         &graph.graph,
         &resolved.project.modules,
         &modules,
-        collect_usages,
         &entry_points,
+        core_backend::DetectorRunOptions::new(collect_usages, cancellation.cloned()),
     )?;
     detector.results.shared_state = crate::shared_state::inventory(
         config,

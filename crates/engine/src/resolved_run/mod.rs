@@ -479,6 +479,11 @@ impl<'run> Runnable<'run> {
         let entry = self.entry();
         let mut config = entry.config.clone();
         adjustments.apply(&mut config);
+        if !self.run.command.runs_custom_policy_rules() {
+            config
+                .runtime
+                .insert(fallow_config::ResolvedConfigFlags::SKIP_CUSTOM_RULES);
+        }
         let project = ProjectConfig {
             config,
             path: self.run.config_file.value().clone(),

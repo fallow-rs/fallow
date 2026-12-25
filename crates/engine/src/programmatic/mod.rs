@@ -77,6 +77,11 @@ pub use runtime::{
         self, InspectHost, InspectOptions, InspectOutput, InspectRun, InspectSemanticEvidence,
         InspectSymbol, InspectTarget, inspect_symbol, run_inspect, semantic_error_sections,
     },
+    query::{
+        self, GraphQueryItem, GraphQueryOptions, GraphQueryProgrammaticOutput,
+        GraphQueryResultItem, MAX_GRAPH_QUERIES, SUPPORTED_GRAPH_QUERY_OPS, run_graph_query,
+        serialize_graph_query_programmatic_json,
+    },
     security::{
         self, PreparedSecurity, SecurityFlags, SecurityOptions, SecurityRun, run_security,
         serialize_security_programmatic_json,

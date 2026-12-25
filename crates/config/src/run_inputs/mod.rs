@@ -112,6 +112,24 @@ pub enum CommandKind {
     Editor,
 }
 
+impl CommandKind {
+    /// Whether this command reports `policy-violation` findings and therefore
+    /// evaluates code-config `customRules`.
+    #[must_use]
+    pub const fn runs_custom_policy_rules(self) -> bool {
+        matches!(
+            self,
+            Self::Combined
+                | Self::Audit
+                | Self::DeadCode
+                | Self::Watch
+                | Self::Suppressions
+                | Self::Inspect
+                | Self::Editor
+        )
+    }
+}
+
 /// How a run selects its analyses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionInput {
