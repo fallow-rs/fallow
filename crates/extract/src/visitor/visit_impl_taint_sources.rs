@@ -1,3 +1,4 @@
+use crate::js_text::JsText;
 use crate::visitor::VisitorFlags;
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
@@ -576,12 +577,16 @@ impl ModuleInfoExtractor {
         self.record_source_returning_function_helper(id.name.as_str(), &function.params, body);
     }
 
-    /// Record tainted-source bindings for `const { a, b } = <object>.<prop>`,
-    /// where the destructured initializer is a member-access chain (or bare
-    /// identifier root). Each bound local maps to the FULL flattened init path:
-    /// `const { id } = req.query` records `{ local: "id", source_path:
-    /// "req.query" }`. Rest patterns are skipped (whole-object capture is out of
-    /// the cheap scope). Nested patterns are not destructured.
+    /// Record tainted-source bindings for `const { a, b } = <object>.<prop>` or
+    /// `const { query } = req`, where the destructured initializer is a
+    /// member-access chain or bare identifier root. Each bound local maps to
+    /// the full flattened initializer path (`const { id } = req.query` records
+    /// `{ local: "id", source_path: "req.query" }`), and when the final
+    /// receiver segment plus the destructured key forms a request read (such as
+    /// `const { query } = req`, `const { body } = ctx.request`, or
+    /// `const { query = {} } = req`), the local also maps to
+    /// `<source_path>.<key>`. Rest patterns are skipped (whole-object capture
+    /// is out of the cheap scope). Nested patterns are not destructured.
     pub(super) fn record_tainted_destructure_bindings(
         &mut self,
         obj_pat: &ObjectPattern<'_>,
@@ -596,6 +601,35 @@ impl ModuleInfoExtractor {
         let Some(source_path) = destructure_source_path(expr) else {
             return;
         };
+        let receiver = source_path.rsplit('.').next().unwrap_or(&source_path);
+        if obj_pat.rest.is_none() {
+            for prop in &obj_pat.properties {
+                let Some(key) = prop.key.static_name() else {
+                    continue;
+                };
+                let key = key.text();
+                let local_ident = match &prop.value {
+                    BindingPattern::BindingIdentifier(ident) => Some(ident),
+                    BindingPattern::AssignmentPattern(assign) => match &assign.left {
+                        BindingPattern::BindingIdentifier(ident) => Some(ident),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if super::visit_source_paths::is_request_read(receiver, &[key.as_ref()])
+                    && let Some(ident) = local_ident
+                {
+                    self.push_tainted_binding(
+                        TaintedBinding {
+                            local: ident.name.to_string(),
+                            source_path: format!("{source_path}.{key}"),
+                            source_span_start: expr.span().start,
+                        },
+                        DIRECT_TAINT_HOP,
+                    );
+                }
+            }
+        }
         for local in extract_destructured_names(obj_pat) {
             self.push_tainted_binding(
                 TaintedBinding {

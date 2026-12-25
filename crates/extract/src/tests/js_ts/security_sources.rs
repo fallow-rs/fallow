@@ -710,6 +710,12 @@ fn a_request_read_behind_optional_chaining_gives_the_facts_of_the_plain_read() {
         "eval(req.query?.cmd);",
         "eval(req?.query.cmd);",
         "eval(req?.query?.cmd);",
+        "eval((req?.query)?.cmd);",
+        "eval((req?.query)?.cmd.trim());",
+        "eval((req?.query as Query)?.cmd.trim());",
+        "eval((req?.query!)?.cmd.trim());",
+        "eval((req?.query)?.[key]);",
+        "eval((req?.query as Query)?.[key]);",
         "eval(`run ${req.body?.name}`);",
         "eval(req.params?.[key]);",
         "eval(req.query?.cmd.trim());",
@@ -721,6 +727,8 @@ fn a_request_read_behind_optional_chaining_gives_the_facts_of_the_plain_read() {
         "log.info(req.body?.id!);",
         "log.info({ id: req.body?.id, email: req.body?.email });",
         "const cmd = req.query?.cmd; eval(cmd);",
+        "const cmd = (req?.query)?.cmd; eval(cmd);",
+        "const cmd = (req?.query as Query)?.cmd; eval(cmd);",
         "const cmd = req.query?.cmd!; eval(cmd);",
         "const cmd = req?.originalUrl; eval(cmd);",
         "const cmd = (await context.params)?.id; eval(cmd);",
@@ -754,4 +762,91 @@ fn optional_chaining_gives_a_source_only_for_a_request_read() {
         }
         assert!(info.tainted_bindings().is_empty(), "{body}");
     }
+}
+
+#[test]
+fn local_and_destructured_locals_behind_optional_chaining_capture_idents_and_sources() {
+    let local_info = parse_ts("function handle(req) { const q = req.query; eval(q?.cmd); }");
+    let local_sink = local_info
+        .security_sinks()
+        .iter()
+        .find(|s| s.callee_path == "eval")
+        .expect("eval sink");
+    assert!(
+        local_sink.arg_idents.iter().any(|n| n == "q"),
+        "expected `q` in arg_idents: {:?}",
+        local_sink.arg_idents
+    );
+    assert!(
+        local_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "q" && b.source_path == "req.query"),
+        "expected `q -> req.query` tainted binding: {:?}",
+        local_info.tainted_bindings()
+    );
+
+    let destructured_info =
+        parse_ts("function handle(req) { const { query } = req; eval(query?.cmd); }");
+    let destructured_sink = destructured_info
+        .security_sinks()
+        .iter()
+        .find(|s| s.callee_path == "eval")
+        .expect("eval sink");
+    assert!(
+        destructured_sink.arg_idents.iter().any(|n| n == "query"),
+        "expected `query` in arg_idents: {:?}",
+        destructured_sink.arg_idents
+    );
+    assert!(
+        destructured_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "query" && b.source_path == "req.query"),
+        "expected `query -> req.query` tainted binding: {:?}",
+        destructured_info.tainted_bindings()
+    );
+
+    let renamed_info = parse_ts("function handle(req) { const { query: q } = req; eval(q?.cmd); }");
+    assert!(
+        renamed_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "q" && b.source_path == "req.query"),
+        "expected `q -> req.query` tainted binding: {:?}",
+        renamed_info.tainted_bindings()
+    );
+
+    let koa_info =
+        parse_ts("function handle(ctx) { const { body } = ctx.request; eval(body?.cmd); }");
+    assert!(
+        koa_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "body" && b.source_path == "ctx.request.body"),
+        "expected `body -> ctx.request.body` tainted binding: {:?}",
+        koa_info.tainted_bindings()
+    );
+
+    let nested_req_info =
+        parse_ts("function handle(o) { const { body } = o.req; eval(body.cmd); }");
+    assert!(
+        nested_req_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "body" && b.source_path == "o.req.body"),
+        "expected `body -> o.req.body` tainted binding: {:?}",
+        nested_req_info.tainted_bindings()
+    );
+
+    let defaulted_info =
+        parse_ts("function handle(req) { const { query = {} } = req; eval(query?.cmd); }");
+    assert!(
+        defaulted_info
+            .tainted_bindings()
+            .iter()
+            .any(|b| b.local == "query" && b.source_path == "req.query"),
+        "expected `query -> req.query` tainted binding with default value: {:?}",
+        defaulted_info.tainted_bindings()
+    );
 }
