@@ -350,3 +350,44 @@ fn a_re_export_of_a_package_imports_entry_uses_every_condition_target() {
         "condition targets of one re-exported entry are not duplicate exports: {duplicates:?}"
     );
 }
+
+#[test]
+fn jest_test_match_uses_the_command_root_and_grouped_patterns() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"app","devDependencies":{"jest":"*"},"scripts":{"test":"jest --config='jest.config.js' --rootDir='client'"}}"#,
+    );
+    write(
+        root,
+        "jest.config.js",
+        r#"module.exports = {
+        rootDir: "server",
+        testMatch: ["<rootDir>/**/?(*.)+(spec|test).[jt]s?(x)", "**/cases/*.(js|ts)|**/__tests__/*.(js|ts)"]
+    };"#,
+    );
+    for path in [
+        "client/test.js",
+        "client/a.spec.tsx",
+        "client/cases/example.js",
+        "client/__tests__/example.ts",
+        "client/a.testing.js",
+        "client/helper.ts",
+        "server/a.test.js",
+    ] {
+        write(root, path, "export const value = 1;");
+    }
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+    let mut unused = unused_file_paths(&results, root);
+    unused.sort();
+    assert_eq!(
+        unused,
+        [
+            "client/a.testing.js",
+            "client/helper.ts",
+            "server/a.test.js"
+        ]
+    );
+}
