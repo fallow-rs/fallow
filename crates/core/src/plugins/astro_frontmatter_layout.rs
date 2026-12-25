@@ -9,26 +9,27 @@ use super::super::alias_replacement::resolve_tsconfig_target;
 use super::super::config_parser::{is_relative_specifier, lexical_normalize};
 use super::super::{PluginResult, project_glob};
 
-/// The Markdown pages below the source directory.
-const MARKDOWN_PAGES: &str = "pages/**/*.{md,mdx}";
+/// All Markdown and MDX files below the project root.
+///
+/// Astro compiles frontmatter `layout` on both `src/pages/` routes and
+/// non-page Markdown files imported via `import` or `import.meta.glob`.
+const ALL_MARKDOWN_FILES: &str = "**/*.{md,mdx,markdown,mdown,mkdn,mkd,mdwn}";
 
 /// The maximum number of entries that [`may_hold_markdown`] reads.
 const MARKDOWN_PROBE_ENTRIES: usize = 1_000;
 
 const FENCE: &str = "---";
 
-/// Mark the layout component of each Markdown page as used. `src` is the
-/// source directory relative to `root`.
+/// Mark the layout component of each Markdown file as used. `src` is the
+/// source directory relative to `root` (used for tsconfig path resolution).
 pub(super) fn credit_page_layouts(result: &mut PluginResult, src: &str, root: &Path) {
-    let src = root.join(src);
-    let pages = src.join("pages");
-    if !pages.is_dir() || !(src.is_symlink() || may_hold_markdown(pages)) {
+    if !(root.is_symlink() || may_hold_markdown(root.to_path_buf())) {
         return;
     }
-    for page in project_glob::expand(&src, MARKDOWN_PAGES, root).paths {
+    for page in project_glob::expand(root, ALL_MARKDOWN_FILES, root).paths {
         let layout = crate::discover::project_read::read_project_file(root, &page)
             .and_then(|source| frontmatter_layout(&source));
-        let Some(path) = layout.and_then(|layout| layout_path(&layout, &page, root)) else {
+        let Some(path) = layout.and_then(|layout| layout_path(&layout, &page, src, root)) else {
             continue;
         };
         if !result.setup_files.contains(&path) {
@@ -37,7 +38,7 @@ pub(super) fn credit_page_layouts(result: &mut PluginResult, src: &str, root: &P
     }
 }
 
-/// Whether the glob expansion of [`MARKDOWN_PAGES`] can find a page.
+/// Whether the glob expansion of [`ALL_MARKDOWN_FILES`] can find a page.
 ///
 /// The expansion compiles a glob and loads the ignore rules above the pages
 /// for each workspace, and most Astro packages of a monorepo have no Markdown
@@ -64,19 +65,42 @@ fn may_hold_markdown(pages: PathBuf) -> bool {
             visited += 1;
             let name = entry.file_name();
             let name = name.as_encoded_bytes();
-            if visited > MARKDOWN_PROBE_ENTRIES
-                || kind.is_symlink()
-                || name.ends_with(b".md")
-                || name.ends_with(b".mdx")
+            if visited > MARKDOWN_PROBE_ENTRIES || kind.is_symlink() || is_markdown_file_name(name)
             {
                 return true;
             }
             if kind.is_dir() {
+                if matches!(name, b"node_modules" | b".git" | b"dist" | b".astro") {
+                    continue;
+                }
                 pending.push(entry.path());
             }
         }
     }
     false
+}
+
+/// Astro ignores any page file or directory under `pages/` whose name starts
+/// with `_`, so a draft or private Markdown file does not load its layout.
+pub(super) fn has_ignored_page_segment(pages_dir: &Path, page: &Path) -> bool {
+    let Ok(rel) = page.strip_prefix(pages_dir) else {
+        return false;
+    };
+    rel.components()
+        .any(|component| component.as_os_str().as_encoded_bytes().starts_with(b"_"))
+}
+
+fn is_markdown_file_name(name: &[u8]) -> bool {
+    const EXTS: &[&[u8]] = &[
+        b".md",
+        b".mdx",
+        b".markdown",
+        b".mdown",
+        b".mkdn",
+        b".mkd",
+        b".mdwn",
+    ];
+    EXTS.iter().any(|ext| name.ends_with(ext))
 }
 
 /// The `layout` string in the YAML frontmatter of `source`.
@@ -97,14 +121,14 @@ fn frontmatter_layout(source: &str) -> Option<String> {
 
 /// The file that `layout` names: relative to the page, below the project root
 /// for a leading slash, or through the `paths` of the tsconfig.
-fn layout_path(layout: &str, page: &Path, root: &Path) -> Option<PathBuf> {
+fn layout_path(layout: &str, page: &Path, src: &str, root: &Path) -> Option<PathBuf> {
     if is_relative_specifier(layout) {
         return Some(lexical_normalize(&page.parent()?.join(layout)));
     }
     if let Some(from_root) = layout.strip_prefix('/') {
         return Some(lexical_normalize(&root.join(from_root)));
     }
-    resolve_tsconfig_target(layout, &root.join("src"), root)
+    resolve_tsconfig_target(layout, &root.join(src), root)
 }
 
 #[cfg(test)]

@@ -31,7 +31,7 @@ const CONFIG_PATTERNS: &[&str] = &[
 ];
 
 const ENTRY_PATTERNS: &[&str] = &[
-    "app/routes/**/*.{ts,tsx,js,jsx}",
+    "app/routes/**/*.{ts,tsx,js,jsx,md,mdx}",
     "app/root.{ts,tsx,js,jsx}",
     "app/entry.client.{ts,tsx,js,jsx}",
     "app/entry.server.{ts,tsx,js,jsx}",
@@ -137,7 +137,7 @@ define_plugin! {
     generated_type_import_prefixes: GENERATED_TYPE_IMPORT_PREFIXES,
     script_config_binaries: SCRIPT_BINARIES,
     used_exports: [
-        ("app/routes/**/*.{ts,tsx,js,jsx}", ROUTE_EXPORTS),
+        ("app/routes/**/*.{ts,tsx,js,jsx,md,mdx}", ROUTE_EXPORTS),
         ("app/root.{ts,tsx,js,jsx}", ROOT_EXPORTS),
         ("app/routes.{ts,js,mts,mjs}", ROUTE_CONFIG_EXPORTS),
         ("app/entry.server.{ts,tsx,js,jsx}", ENTRY_SERVER_EXPORTS),
@@ -150,7 +150,10 @@ define_plugin! {
 
         if is_react_router_project_config(config_path) {
             let app_dir = extract_app_directory(ast, root);
-            add_app_dir_patterns(&mut result, &app_dir);
+            let has_route_config = route_config_candidates(root, &app_dir)
+                .iter()
+                .any(|candidate| candidate.is_file());
+            add_app_dir_patterns(&mut result, &app_dir, !has_route_config);
             add_default_entry_server_dependencies(&mut result, root, &app_dir);
             if !matches!(app_dir.as_str(), "app" | "src") {
                 collect_route_config_from_disk(&mut result, root, &app_dir);
@@ -165,9 +168,9 @@ define_plugin! {
         let Some(app_dir) = route_config_app_dir(config_path, root) else {
             return result;
         };
-        add_app_dir_patterns(&mut result, &app_dir);
+        add_app_dir_patterns(&mut result, &app_dir, true);
         add_default_entry_server_dependencies(&mut result, root, &app_dir);
-        collect_route_config(&mut result, ast, root);
+        collect_route_config(&mut result, ast, root, &app_dir);
         result
     },
 }
@@ -218,19 +221,21 @@ fn route_config_app_dir(config_path: &Path, root: &Path) -> Option<String> {
     (!normalized.is_empty()).then_some(normalized)
 }
 
-fn add_app_dir_patterns(result: &mut PluginResult, app_dir: &str) {
+fn add_app_dir_patterns(result: &mut PluginResult, app_dir: &str, include_wide_routes: bool) {
     let route_dir_pattern = route_dir_pattern(app_dir);
     let route_config_pattern = route_config_pattern(app_dir);
     let root_pattern = format!("{app_dir}/root.{{ts,tsx,js,jsx}}");
     let entry_server_pattern = format!("{app_dir}/entry.server.{{ts,tsx,js,jsx}}");
 
-    result.push_entry_pattern(route_dir_pattern.clone());
+    if include_wide_routes {
+        result.push_entry_pattern(route_dir_pattern.clone());
+        result.push_used_export_rule(route_dir_pattern, ROUTE_EXPORTS.iter().copied());
+    }
     result.push_entry_pattern(root_pattern.clone());
     result.push_entry_pattern(format!("{app_dir}/entry.client.{{ts,tsx,js,jsx}}"));
     result.push_entry_pattern(entry_server_pattern.clone());
     result.push_entry_pattern(route_config_pattern.clone());
 
-    result.push_used_export_rule(route_dir_pattern, ROUTE_EXPORTS.iter().copied());
     result.push_used_export_rule(root_pattern, ROOT_EXPORTS.iter().copied());
     result.push_used_export_rule(route_config_pattern, ROUTE_CONFIG_EXPORTS.iter().copied());
     result.push_used_export_rule(entry_server_pattern, ENTRY_SERVER_EXPORTS.iter().copied());
@@ -255,7 +260,16 @@ fn add_default_entry_server_dependencies(result: &mut PluginResult, root: &Path,
 }
 
 fn route_dir_pattern(app_dir: &str) -> String {
-    format!("{app_dir}/routes/**/*.{{ts,tsx,js,jsx}}")
+    format!("{app_dir}/routes/**/*.{{ts,tsx,js,jsx,md,mdx}}")
+}
+
+fn narrow_flat_route_patterns(route_dir: &str) -> [String; 3] {
+    let escaped = globset::escape(route_dir);
+    [
+        format!("{escaped}/*.{{ts,tsx,js,jsx,md,mdx}}"),
+        format!("{escaped}/*/route.{{ts,tsx,js,jsx,md,mdx}}"),
+        format!("{escaped}/*/index.{{ts,tsx,js,jsx,md,mdx}}"),
+    ]
 }
 
 fn route_config_pattern(app_dir: &str) -> String {
@@ -273,7 +287,7 @@ fn collect_route_config_from_disk(result: &mut PluginResult, root: &Path, app_di
         };
         config_parser::ParsedConfigAst::with(&source, &candidate, |ast| {
             add_referenced_dependencies(result, ast);
-            collect_route_config(result, ast, root);
+            collect_route_config(result, ast, root, app_dir);
         });
         break;
     }
@@ -302,6 +316,11 @@ struct RouteWalk<'w> {
     /// The bindings that the walk followed. The set stops import cycles and
     /// cycles between local variables.
     followed: FxHashSet<FollowedBinding>,
+    /// Route directories collected from proven `flatRoutes()` calls.
+    flat_routes_dirs: Vec<String>,
+    /// Set when the route config contains an unreadable or unknown call, so
+    /// the plugin must keep the wide route directory pattern.
+    unproven: bool,
 }
 
 impl RouteWalk<'_> {
@@ -356,13 +375,20 @@ fn collect_route_config(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
+    app_dir: &str,
 ) {
     let route_config_path = ast.path;
     let base_dir = route_config_path.parent().unwrap_or(root);
+    let imports_fs_routes = ast
+        .imports()
+        .iter()
+        .any(|import| import == "@react-router/fs-routes");
     let mut walk = RouteWalk {
         root,
         result,
         followed: FxHashSet::default(),
+        flat_routes_dirs: Vec::new(),
+        unproven: false,
     };
     walk.first_visit(route_config_path, "default", BindingKind::Export, base_dir);
     if let Some(program) = ast.literal() {
@@ -375,6 +401,34 @@ fn collect_route_config(
             base_dir,
             &mut walk,
         );
+    } else {
+        walk.unproven = true;
+    }
+
+    if imports_fs_routes && !walk.unproven && !walk.flat_routes_dirs.is_empty() {
+        let wide = route_dir_pattern(app_dir);
+        walk.result
+            .entry_patterns
+            .retain(|entry| entry.pattern != wide);
+        walk.result
+            .used_exports
+            .retain(|rule| rule.path.pattern != wide);
+        walk.result.replace_entry_patterns = true;
+        walk.result.replace_used_export_rules = true;
+        for dir in walk.flat_routes_dirs {
+            for pattern in narrow_flat_route_patterns(&dir) {
+                walk.result.push_entry_pattern(pattern.clone());
+                walk.result
+                    .push_used_export_rule(pattern, ROUTE_EXPORTS.iter().copied());
+            }
+        }
+    } else {
+        if walk.unproven {
+            add_route_dir_override(walk.result, &format!("{app_dir}/routes"));
+        }
+        for dir in walk.flat_routes_dirs {
+            add_route_dir_override(walk.result, &dir);
+        }
     }
 }
 
@@ -696,11 +750,31 @@ fn collect_route_call(
             collect_argument_children(call, 1, module, &next_base, walk);
         }
         "flatRoutes" => {
-            if let Some(route_dir) = extract_flat_routes_root_dir(call, base_dir, root) {
-                add_route_dir_override(walk.result, &route_dir);
+            if call.arguments.is_empty() {
+                if let Some(default_dir) = normalize_route_path("routes", base_dir, root) {
+                    walk.flat_routes_dirs.push(default_dir);
+                }
+            } else if let Some(route_dir) = extract_flat_routes_root_dir(call, base_dir, root) {
+                walk.flat_routes_dirs.push(route_dir);
+            } else if let Some(options) =
+                nth_argument_expression(call, 0).and_then(config_parser::object_expression)
+                && config_parser::property_expr(options, "rootDirectory").is_none()
+                && !options
+                    .properties
+                    .iter()
+                    .any(|prop| matches!(prop, oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_)))
+            {
+                if let Some(default_dir) = normalize_route_path("routes", base_dir, root) {
+                    walk.flat_routes_dirs.push(default_dir);
+                }
+            } else {
+                walk.unproven = true;
             }
         }
-        _ => collect_unknown_call_arguments(call, module, base_dir, walk),
+        _ => {
+            walk.unproven = true;
+            collect_unknown_call_arguments(call, module, base_dir, walk);
+        }
     }
 }
 
@@ -804,9 +878,24 @@ fn add_route_module_file(result: &mut PluginResult, raw_path: &str, base_dir: &P
 }
 
 fn add_route_dir_override(result: &mut PluginResult, route_dir: &str) {
-    let pattern = format!("{}/**/*.{{ts,tsx,js,jsx}}", globset::escape(route_dir));
-    result.push_entry_pattern(pattern.clone());
-    result.push_used_export_rule(pattern, ROUTE_EXPORTS.iter().copied());
+    let pattern = format!(
+        "{}/**/*.{{ts,tsx,js,jsx,md,mdx}}",
+        globset::escape(route_dir)
+    );
+    if !result
+        .entry_patterns
+        .iter()
+        .any(|entry| entry.pattern == pattern)
+    {
+        result.push_entry_pattern(pattern.clone());
+    }
+    if !result
+        .used_exports
+        .iter()
+        .any(|rule| rule.path.pattern == pattern)
+    {
+        result.push_used_export_rule(pattern, ROUTE_EXPORTS.iter().copied());
+    }
 }
 
 #[cfg(test)]
@@ -826,7 +915,7 @@ mod tests {
             pattern == &"app/root.{ts,tsx,js,jsx}" && names.contains(&"Layout")
         }));
         assert!(exports.iter().any(|(pattern, names)| {
-            pattern == &"app/routes/**/*.{ts,tsx,js,jsx}"
+            pattern == &"app/routes/**/*.{ts,tsx,js,jsx,md,mdx}"
                 && names.contains(&"clientMiddleware")
                 && names.contains(&"middleware")
         }));
@@ -856,7 +945,7 @@ mod tests {
         assert!(has_entry_pattern(&result, "src/root.{ts,tsx,js,jsx}"));
         assert!(has_entry_pattern(&result, "src/routes.{ts,js,mts,mjs}"));
         assert!(result.used_exports.iter().any(|rule| {
-            rule.path.pattern == "src/routes/**/*.{ts,tsx,js,jsx}"
+            rule.path.pattern == "src/routes/**/*.{ts,tsx,js,jsx,md,mdx}"
                 && rule.exports.iter().any(|export| export == "loader")
         }));
         assert!(result.used_exports.iter().any(|rule| {
@@ -889,7 +978,9 @@ mod tests {
             "app/marketing/home.tsx",
             "app/account/layout.tsx",
             "app/account/login.tsx",
-            "app/file-routes/**/*.{ts,tsx,js,jsx}",
+            "app/file-routes/*.{ts,tsx,js,jsx,md,mdx}",
+            "app/file-routes/*/route.{ts,tsx,js,jsx,md,mdx}",
+            "app/file-routes/*/index.{ts,tsx,js,jsx,md,mdx}",
         ] {
             assert!(
                 has_entry_pattern(&result, pattern),
