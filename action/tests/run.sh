@@ -2118,7 +2118,8 @@ printf '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0},"find
 SH
 chmod +x "$CC_WORK/bin/fallow"
 
-# pull_request_target forces --code-config deny and FALLOW_CODE_CONFIG=deny
+# pull_request_target forces FALLOW_CODE_CONFIG=deny without appending an
+# unknown flag for pinned 4.0.x CLIs
 (
   cd "$CC_WORK/repo" || exit 1
   PATH="$CC_WORK/bin:$PATH" \
@@ -2135,8 +2136,8 @@ chmod +x "$CC_WORK/bin/fallow"
 CC_RC=$?
 [ "$CC_RC" -eq 0 ] && pass "analyze.sh: pull_request_target completes when static config succeeds" \
   || fail "analyze.sh: pull_request_target completes when static config succeeds" "got $CC_RC"
-assert_contains "$(cat "$CC_WORK/args.log")" "--code-config deny" \
-  "analyze.sh: pull_request_target appends --code-config deny"
+assert_not_contains "$(cat "$CC_WORK/args.log")" "--code-config" \
+  "analyze.sh: pull_request_target stays compatible with 4.0.x CLIs (env-only deny)"
 assert_eq "$(cat "$CC_WORK/env.log")" "deny" \
   "analyze.sh: pull_request_target overrides FALLOW_CODE_CONFIG=allow to deny"
 

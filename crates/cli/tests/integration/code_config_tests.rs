@@ -410,3 +410,166 @@ fn code_config_audit_detects_weakening_through_helper_module() {
         "expected rule-severity weakening finding: {json:#}"
     );
 }
+
+#[test]
+fn code_config_fix_plan_succeeds_with_dormant_code_config_and_config_show_emits_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"fix-dormant","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './mod';\nexport const ok = 1;\nconsole.log(ok);\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/mod.ts"), "export const dead = 1;\n").unwrap();
+    std::fs::write(root.join("fallow.config.ts"), "export default {};\n").unwrap();
+
+    // `config show --format json` with explicit deny includes structured error code.
+    let denied_show = run_fallow(
+        root,
+        &[
+            "config",
+            "show",
+            "--format",
+            "json",
+            "--quiet",
+            "--code-config",
+            "deny",
+        ],
+        &[],
+    );
+    assert_eq!(denied_show.code, 2);
+    let denied_json = parse_json(&denied_show);
+    assert_eq!(denied_json["code"], "FALLOW_CODE_CONFIG_UNTRUSTED");
+
+    // With trust unset, dormant fallow.config.ts must not break `fix --dry-run` -> `fix --plan`.
+    let preview = run_fallow(
+        root,
+        &["fix", "--dry-run", "--format", "json", "--quiet"],
+        &[],
+    );
+    assert_eq!(preview.code, 0, "stderr: {}", preview.stderr);
+    let plan_path = root.join("plan.json");
+    std::fs::write(&plan_path, &preview.stdout).unwrap();
+    let applied = run_fallow(
+        root,
+        &[
+            "fix",
+            "--plan",
+            &plan_path.display().to_string(),
+            "--format",
+            "json",
+            "--quiet",
+        ],
+        &[],
+    );
+    assert_eq!(
+        applied.code, 0,
+        "fix --plan must succeed when dormant code config is skipped: {}\nstderr: {}",
+        applied.stdout, applied.stderr
+    );
+}
+
+#[test]
+fn code_config_audit_detects_weakening_through_read_json_and_handles_comment_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-read-json","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './mod';\nexport const ok = 1;\nconsole.log(ok);\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/mod.ts"), "export const used = 1;\n").unwrap();
+    std::fs::write(root.join("rules.json"), r#"{"unused-export":"error"}"#).unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        "export default async (ctx) => {\n  const rules = await ctx.fs.readJson('rules.json');\n  return { rules };\n};\n",
+    )
+    .unwrap();
+
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base", "--no-gpg-sign"]);
+
+    // Comment-only edit on config that dereferences readJson must succeed (not exit 2).
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        "// harmless comment\nexport default async (ctx) => {\n  const rules = await ctx.fs.readJson('rules.json');\n  return { rules };\n};\n",
+    )
+    .unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "comment only", "--no-gpg-sign"]);
+
+    let comment_out = run_fallow(
+        root,
+        &[
+            "audit",
+            "--base",
+            "HEAD~1",
+            "--fail-on-weakening",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        comment_out.code, 0,
+        "comment-only edit must not fail base resolution: {}\nstderr: {}",
+        comment_out.stdout, comment_out.stderr
+    );
+
+    // Weakening rules.json from error to off must fail with exit 1.
+    std::fs::write(root.join("rules.json"), r#"{"unused-export":"off"}"#).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "weaken json", "--no-gpg-sign"]);
+
+    let weaken_out = run_fallow(
+        root,
+        &[
+            "audit",
+            "--base",
+            "HEAD~1",
+            "--fail-on-weakening",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        weaken_out.code, 1,
+        "weakening through ctx.fs.readJson must fail audit: {}\nstderr: {}",
+        weaken_out.stdout, weaken_out.stderr
+    );
+}

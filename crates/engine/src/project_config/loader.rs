@@ -486,7 +486,11 @@ fn load_config_file_unchecked(
                 }
             });
     }
-    let before = ConfigChainSnapshot::read(find_config_file(root).as_deref());
+    let discovered_before =
+        FallowConfig::try_find_config_path_with_trust(root, load_options.code_config.trust())
+            .ok()
+            .flatten();
+    let before = ConfigChainSnapshot::read(discovered_before.as_deref());
     match FallowConfig::find_and_load_report(root, load_options) {
         Ok(Some((config, path))) => {
             let mut chain =

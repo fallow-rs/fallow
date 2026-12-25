@@ -257,7 +257,6 @@ esac
 FALLOW_RENDER_PATH_PREFIX_SET=0
 FALLOW_RENDER_PATH_PREFIX=""
 FILTERED_EXTRA_ARGS=()
-EXTRA_HAS_CODE_CONFIG_DENY=false
 for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
   arg="${EXTRA_ARGS[$i]}"
   case "$arg" in
@@ -275,9 +274,6 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
         echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
         exit 2
       fi
-      if [ "$next_val" = "deny" ]; then
-        EXTRA_HAS_CODE_CONFIG_DENY=true
-      fi
       FILTERED_EXTRA_ARGS+=("$arg" "$next_val")
       i=$((i + 1))
       ;;
@@ -286,9 +282,6 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
       if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ] && [ "$val" != "deny" ]; then
         echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
         exit 2
-      fi
-      if [ "$val" = "deny" ]; then
-        EXTRA_HAS_CODE_CONFIG_DENY=true
       fi
       FILTERED_EXTRA_ARGS+=("$arg")
       ;;
@@ -314,9 +307,6 @@ if [ "${#FILTERED_EXTRA_ARGS[@]}" -gt 0 ]; then
 fi
 if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ]; then
   export FALLOW_CODE_CONFIG=deny
-  if [ "$EXTRA_HAS_CODE_CONFIG_DENY" = false ]; then
-    ARGS+=(--code-config deny)
-  fi
 fi
 # Either the score or the severity gate can fail. A section selector
 # hides complexity findings. Keep all default sections when none is set.

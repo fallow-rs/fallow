@@ -201,8 +201,7 @@ pub fn run_config_with_options(input: &RunConfigInput<'_>) -> ExitCode {
         input.explicit_config,
         input.options.clone(),
     )
-    .map(|file| file.path.map(|path| (file.config, path)))
-    .map_err(|err| err.command_line_message(input.root, None));
+    .map(|file| file.path.map(|path| (file.config, path)));
 
     match result {
         Ok(Some((mut config, path))) => {
@@ -250,7 +249,22 @@ pub fn run_config_with_options(input: &RunConfigInput<'_>) -> ExitCode {
                 "no config file found, using defaults",
             )
         }
-        Err(e) => emit_input_error(&e, output),
+        Err(fallow_engine::project_config::ConfigLoadError::Code { error, .. })
+            if matches!(output, OutputFormat::Json) =>
+        {
+            let mut body = serde_json::json!({
+                "error": true,
+                "code": error.kind.error_code(),
+                "message": error.message,
+                "exit_code": 2,
+            });
+            if let Some(hint) = &error.hint {
+                body["help"] = serde_json::Value::String(hint.clone());
+            }
+            crate::report::sink::stdoutln!("{body}");
+            ExitCode::from(2)
+        }
+        Err(err) => emit_input_error(&err.command_line_message(input.root, None), output),
     }
 }
 

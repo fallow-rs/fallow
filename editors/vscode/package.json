@@ -77,7 +77,12 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Fallow analyzes static configuration in untrusted workspaces and disables JavaScript and TypeScript code config execution."
+      "restrictedConfigurations": [
+        "fallow.lspPath",
+        "fallow.codeConfig",
+        "fallow.allowRemoteExtends"
+      ],
+      "description": "Fallow analyzes static configuration in untrusted workspaces using only trusted PATH or managed binaries, and disables JavaScript and TypeScript code config execution."
     }
   },
   "contributes": {
@@ -256,6 +261,7 @@
         "fallow.lspPath": {
           "type": "string",
           "default": "",
+          "scope": "machine",
           "description": "Path to the fallow-lsp binary. Leave empty for auto-detection."
         },
         "fallow.configPath": {

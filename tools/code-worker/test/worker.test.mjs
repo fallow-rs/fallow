@@ -230,3 +230,50 @@ export default { entry: ["src/index.ts"] };
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ctx.fs.glob compiles brace wildcards, character classes, and excludes", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/index.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(dir, "src/unused.ts"), "export const b = 2;\n");
+    fs.writeFileSync(path.join(dir, "src/keep.ts"), "export const c = 3;\n");
+    fs.writeFileSync(path.join(dir, "lib/util.ts"), "export const d = 4;\n");
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const braceStar = await ctx.fs.glob("{src/*,lib/*}");
+  const charClass = await ctx.fs.glob("src/[iu]*.ts");
+  const braceMixed = await ctx.fs.glob("src/{index,unu*}.ts");
+  const withExclude = await ctx.fs.glob("src/*.ts", { exclude: ["src/keep.ts"] });
+  return {
+    entry: [...braceStar, "|", ...charClass, "|", ...braceMixed, "|", ...withExclude],
+  };
+};
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result frame: ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, [
+      "lib/util.ts",
+      "src/index.ts",
+      "src/keep.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

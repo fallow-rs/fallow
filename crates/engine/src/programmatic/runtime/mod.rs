@@ -115,15 +115,37 @@ pub fn load_health_config(
 ) -> ProgrammaticResult<Option<HealthConfig>> {
     let root = crate::programmatic::context::resolve_analysis_root(options.root.as_deref())?;
     crate::programmatic::context::validate_analysis_config_path(options.config_path.as_deref())?;
+    let (code_config, env) = resolve_programmatic_code_config(options)?;
     let loaded = load_config_file(
         &root,
         options.config_path.as_deref(),
         options.allow_remote_extends,
-        options
-            .code_config
-            .unwrap_or(fallow_config::CodeConfigTrust::Deny),
+        code_config,
+        &env,
     )?;
     Ok(loaded.map(|config| config.health))
+}
+
+/// Resolves code config trust for programmatic helper loads, honoring
+/// `FALLOW_CODE_CONFIG` on surfaces where the environment policy enables it
+/// (for example MCP and CLI).
+pub(super) fn resolve_programmatic_code_config(
+    options: &crate::programmatic::AnalysisOptions,
+) -> ProgrammaticResult<(fallow_config::CodeConfigTrust, fallow_config::EnvSnapshot)> {
+    let (surface, env) = match &options.host {
+        Some(host) => (host.surface, host.env.clone()),
+        None => (
+            fallow_config::Surface::Api,
+            fallow_config::EnvSnapshot::capture(),
+        ),
+    };
+    let trust = crate::resolved_run::resolve_code_config_trust_for_surface(
+        surface,
+        options.code_config,
+        &env,
+    )
+    .map_err(|err| ProgrammaticError::new(err.message(), 2).with_code("FALLOW_INVALID_ARGUMENT"))?;
+    Ok((trust, env))
 }
 
 /// The config file of the project, or `None` when the project has no config
@@ -133,15 +155,12 @@ fn load_config_file(
     config_path: Option<&Path>,
     allow_remote_extends: bool,
     code_config: fallow_config::CodeConfigTrust,
+    env: &fallow_config::EnvSnapshot,
 ) -> ProgrammaticResult<Option<FallowConfig>> {
     let file = project_config::load_config_file(
         root,
         config_path,
-        ConfigFileOptions::new(
-            allow_remote_extends,
-            code_config,
-            &fallow_config::EnvSnapshot::capture(),
-        ),
+        ConfigFileOptions::new(allow_remote_extends, code_config, env),
     )
     .map_err(|err| config_load_error(&err))?;
     Ok(file.path.map(|_| file.config))

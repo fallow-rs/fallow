@@ -10,6 +10,8 @@ use crate::resolved_run::steps::GivenSettings;
 pub(crate) use crate::resolved_run::steps::{collect_workspace_metadata, resolve_with_env_from};
 
 mod code_evaluator;
+pub use code_evaluator::collect_code_config_watch_paths;
+pub(crate) use code_evaluator::extract_relative_specifiers;
 #[cfg(any(test, feature = "testing"))]
 mod direct_load;
 mod loader;

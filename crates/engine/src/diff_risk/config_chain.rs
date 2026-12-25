@@ -442,6 +442,170 @@ pub fn parse_object(text: &str) -> Option<Map<String, Value>> {
     }
 }
 
+fn canonical_set(paths: &FxHashSet<PathBuf>) -> FxHashSet<PathBuf> {
+    paths
+        .iter()
+        .map(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect()
+}
+
+fn any_glob_touched(
+    globs: &[fallow_config::CodeGlobInput],
+    root: &Path,
+    changed: &FxHashSet<PathBuf>,
+) -> bool {
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for glob in globs {
+        let include_part = glob
+            .pattern
+            .split_once('\x01')
+            .map_or(glob.pattern.as_str(), |(inc, _)| inc);
+        let matchers: Vec<_> = include_part
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| {
+                fallow_config::compile_path_glob(p)
+                    .ok()
+                    .map(|g| g.compile_matcher())
+            })
+            .collect();
+        for changed_path in changed {
+            if let Ok(rel) = changed_path
+                .strip_prefix(&canonical_root)
+                .or_else(|_| changed_path.strip_prefix(root))
+            {
+                let rel_posix = rel.to_string_lossy().replace('\\', "/");
+                if matchers.iter().any(|m| m.is_match(&rel_posix)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn stage_base_file(
+    base_anchor: &Path,
+    temp_root: &Path,
+    abs_path: &Path,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) -> Option<(PathBuf, String)> {
+    let canonical_anchor =
+        dunce::canonicalize(base_anchor).unwrap_or_else(|_| base_anchor.to_path_buf());
+    let rel = abs_path
+        .strip_prefix(base_anchor)
+        .or_else(|_| abs_path.strip_prefix(&canonical_anchor))
+        .ok()?;
+    let dest = temp_root.join(rel);
+    if !staged.insert(dest.clone()) {
+        return None;
+    }
+    let text = read_base(abs_path)?;
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&dest, &text).ok()?;
+    Some((dest, text))
+}
+
+/// Recursively stages relative local imports discovered in base JS/TS modules
+/// (for example a helper that was renamed or deleted on head).
+fn stage_base_static_imports(
+    base_anchor: &Path,
+    temp_root: &Path,
+    entry_abs: &Path,
+    entry_text: &str,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) {
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((entry_abs.to_path_buf(), entry_text.to_owned()));
+    let mut visited = FxHashSet::default();
+    visited.insert(entry_abs.to_path_buf());
+    while let Some((current_abs, source)) = queue.pop_front() {
+        let Some(parent_dir) = current_abs.parent() else {
+            continue;
+        };
+        for spec in crate::project_config::extract_relative_specifiers(&current_abs, &source) {
+            if !spec.starts_with("./") && !spec.starts_with("../") {
+                continue;
+            }
+            for candidate in resolve_base_relative_candidates(parent_dir, &spec) {
+                if !visited.insert(candidate.clone()) {
+                    continue;
+                }
+                if let Some((_dest, text)) =
+                    stage_base_file(base_anchor, temp_root, &candidate, read_base, staged)
+                {
+                    queue.push_back((candidate, text));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn resolve_base_relative_candidates(parent_dir: &Path, specifier: &str) -> Vec<PathBuf> {
+    let clean = specifier.split(['?', '#']).next().unwrap_or(specifier);
+    let joined = parent_dir.join(clean);
+    let normalized = normalize_lexical_path(&joined);
+    if normalized.extension().is_some() {
+        return vec![normalized];
+    }
+    let mut candidates = Vec::new();
+    for ext in ["ts", "mts", "js", "mjs", "json"] {
+        candidates.push(normalized.with_extension(ext));
+    }
+    for ext in ["ts", "mts", "js", "mjs"] {
+        candidates.push(normalized.join(format!("index.{ext}")));
+    }
+    candidates
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn stage_base_workspace_manifests(
+    anchor: &Path,
+    temp_root: &Path,
+    root: &Path,
+    stop: &Path,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) {
+    for dir in [root, stop] {
+        for manifest in [
+            "package.json",
+            "pnpm-workspace.yaml",
+            "deno.json",
+            "deno.jsonc",
+        ] {
+            let _ = stage_base_file(anchor, temp_root, &dir.join(manifest), read_base, staged);
+        }
+    }
+    for ws in crate::discover::discover_workspace_packages(root) {
+        let _ = stage_base_file(
+            anchor,
+            temp_root,
+            &ws.root.join("package.json"),
+            read_base,
+            staged,
+        );
+    }
+}
+
 fn evaluate_base_code_config(
     input: &ChainResolveInput<'_>,
     head_code_text: Option<&(PathBuf, String)>,
@@ -451,44 +615,87 @@ fn evaluate_base_code_config(
     let head_code = input.head_code?;
     let (head_path, head_text) = head_code_text?;
     let base_text = read_base(head_path)?;
-    let any_helper_changed = head_code
+    let changed = canonical_set(input.changed_files);
+    let any_input_changed = head_code
         .inputs
         .modules
         .iter()
-        .any(|m| input.changed_files.contains(&m.path));
-    if base_text == *head_text && !any_helper_changed {
+        .chain(head_code.inputs.files.iter())
+        .any(|f| {
+            let abs = dunce::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
+            changed.contains(&abs) || input.changed_files.contains(&f.path)
+        })
+        || any_glob_touched(&head_code.inputs.globs, input.root, &changed);
+    if base_text == *head_text && !any_input_changed {
         return head_code_value.map(|map| (head_path.clone(), map.clone()));
     }
     let temp = tempfile::tempdir().ok()?;
-    let rel = head_path.strip_prefix(input.root).ok()?;
-    let staged_config = temp.path().join(rel);
+    let anchor = if head_path.starts_with(input.stop) {
+        input.stop
+    } else {
+        input.root
+    };
+    let mut staged = FxHashSet::default();
+    let rel_config = head_path
+        .strip_prefix(anchor)
+        .or_else(|_| {
+            let ca = dunce::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+            head_path.strip_prefix(ca)
+        })
+        .ok()?;
+    let staged_config = temp.path().join(rel_config);
     if let Some(parent) = staged_config.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
     std::fs::write(&staged_config, &base_text).ok()?;
-    for module in &head_code.inputs.modules {
-        if module.path == *head_path {
-            continue;
-        }
-        if let Ok(mod_rel) = module.path.strip_prefix(input.root)
-            && let Some(mod_text) = read_base(&module.path)
-        {
-            let dest = temp.path().join(mod_rel);
-            if let Some(parent) = dest.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(dest, mod_text);
+    staged.insert(staged_config.clone());
+
+    stage_base_static_imports(
+        anchor,
+        temp.path(),
+        head_path,
+        &base_text,
+        read_base,
+        &mut staged,
+    );
+    for file in head_code
+        .inputs
+        .modules
+        .iter()
+        .chain(head_code.inputs.files.iter())
+    {
+        if file.path != *head_path {
+            let _ = stage_base_file(anchor, temp.path(), &file.path, read_base, &mut staged);
         }
     }
+    stage_base_workspace_manifests(
+        anchor,
+        temp.path(),
+        input.root,
+        input.stop,
+        read_base,
+        &mut staged,
+    );
+    let rel_root = input
+        .root
+        .strip_prefix(anchor)
+        .or_else(|_| {
+            let ca = dunce::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+            input.root.strip_prefix(ca)
+        })
+        .unwrap_or_else(|_| Path::new(""));
+    let staged_root = temp.path().join(rel_root);
+    let _ = std::fs::create_dir_all(&staged_root);
+
     let eval = crate::project_config::WorkerEvaluator::new(
         fallow_code_mode::WorkerInstallDir::Ephemeral,
-        vec![input.root.to_path_buf()],
+        vec![input.root.to_path_buf(), input.stop.to_path_buf()],
     );
     let evaluated = fallow_config::CodeConfigEvaluator::evaluate(
         &eval,
         &fallow_config::CodeConfigRequest {
             path: &staged_config,
-            root: temp.path(),
+            root: &staged_root,
         },
     )
     .ok()?;
@@ -521,21 +728,24 @@ fn evaluate_base_code_text(
     Some(evaluated.config.as_object()?.clone())
 }
 
-/// Whether any module or file read during head code config evaluation is in
-/// `changed_files`.
+/// Whether any module, file, or glob read during head code config evaluation
+/// is in `changed_files`.
 pub(super) fn head_code_touched_by(
     head_code: Option<&fallow_config::CodeConfigState>,
+    root: &Path,
     changed_files: &FxHashSet<PathBuf>,
 ) -> bool {
     head_code.is_some_and(|code| {
+        let changed = canonical_set(changed_files);
         code.inputs
             .modules
             .iter()
             .chain(code.inputs.files.iter())
             .any(|file| {
                 let abs = dunce::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
-                changed_files.contains(&abs) || changed_files.contains(&file.path)
+                changed.contains(&abs) || changed_files.contains(&file.path)
             })
+            || any_glob_touched(&code.inputs.globs, root, &changed)
     })
 }
 

@@ -224,14 +224,35 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// Returns the canonical entry path plus every static relative local import
+/// reachable from `entry` inside `root`, for failure-cache invalidation.
+#[must_use]
+pub fn collect_code_config_watch_paths(entry: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    merge_static_local_modules(entry, root, &mut files);
+    let mut paths: Vec<PathBuf> = files.into_iter().map(|file| file.path).collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
 fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
-    let patterns: Vec<&str> = pattern_key.split('\0').filter(|p| !p.is_empty()).collect();
-    let matchers: Vec<_> = patterns
-        .iter()
+    let (include_part, exclude_part) = match pattern_key.split_once('\x01') {
+        Some((inc, exc)) => (inc, exc),
+        None => (pattern_key, ""),
+    };
+    let include_matchers: Vec<_> = include_part
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
+        .collect();
+    let exclude_matchers: Vec<_> = exclude_part
+        .split('\0')
+        .filter(|p| !p.is_empty())
         .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
         .collect();
     let mut matches = Vec::new();
-    walk_glob_dir(root, "", &matchers, &mut matches);
+    walk_glob_dir(root, "", &include_matchers, &exclude_matchers, &mut matches);
     matches.sort();
     sha256_hex(matches.join("\0").as_bytes())
 }
@@ -239,7 +260,8 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
 fn walk_glob_dir(
     dir: &Path,
     rel_prefix: &str,
-    matchers: &[globset::GlobMatcher],
+    include_matchers: &[globset::GlobMatcher],
+    exclude_matchers: &[globset::GlobMatcher],
     out: &mut Vec<String>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -261,9 +283,15 @@ fn walk_glob_dir(
         } else {
             format!("{rel_prefix}/{name_str}")
         };
+        if exclude_matchers.iter().any(|m| m.is_match(&rel)) {
+            continue;
+        }
         if file_type.is_dir() {
-            walk_glob_dir(&entry.path(), &rel, matchers, out);
-        } else if !file_type.is_dir() && matchers.iter().any(|m| m.is_match(&rel)) {
+            walk_glob_dir(&entry.path(), &rel, include_matchers, exclude_matchers, out);
+        } else if !file_type.is_dir()
+            && !file_type.is_symlink()
+            && include_matchers.iter().any(|m| m.is_match(&rel))
+        {
             out.push(rel);
         }
     }
@@ -316,7 +344,7 @@ fn merge_static_local_modules(entry: &Path, root: &Path, target: &mut Vec<CodeFi
     merge_file_inputs(target, discovered);
 }
 
-fn extract_relative_specifiers(path: &Path, source: &str) -> Vec<String> {
+pub fn extract_relative_specifiers(path: &Path, source: &str) -> Vec<String> {
     let source_type = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
     fallow_extract::parse_bounded(source, || {
         let allocator = Allocator::default();

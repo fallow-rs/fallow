@@ -640,16 +640,22 @@ fn resolve_config_path(inputs: &RunInputs) -> Result<Option<Given<PathBuf>>, Res
     }))
 }
 
-fn resolve_code_config_trust(
-    inputs: &RunInputs,
+/// Resolves code-config trust for `surface` from an optional explicit override
+/// and the filtered environment snapshot `env`.
+pub fn resolve_code_config_trust_for_surface(
+    surface: Surface,
+    explicit: Option<CodeConfigTrust>,
     env: &EnvSnapshot,
 ) -> Result<CodeConfigTrust, ResolveError> {
-    if let Some(given) = &inputs.code_config {
-        return Ok(given.value);
+    if let Some(trust) = explicit {
+        return Ok(trust);
+    }
+    if !matches!(surface, Surface::Cli | Surface::Mcp) {
+        return Ok(CodeConfigTrust::Deny);
     }
     match env.parse(EnvVar::CodeConfig, parse_code_config_trust_value) {
         Ok(Some(trust)) => Ok(trust),
-        Ok(None) => Ok(match inputs.surface() {
+        Ok(None) => Ok(match surface {
             Surface::Cli => CodeConfigTrust::Unset,
             Surface::Lsp | Surface::Mcp | Surface::Node | Surface::Api => CodeConfigTrust::Deny,
         }),
@@ -664,6 +670,17 @@ fn resolve_code_config_trust(
             format!("{} must be `allow` or `deny`", EnvVar::CodeConfig.name()),
         )),
     }
+}
+
+fn resolve_code_config_trust(
+    inputs: &RunInputs,
+    env: &EnvSnapshot,
+) -> Result<CodeConfigTrust, ResolveError> {
+    resolve_code_config_trust_for_surface(
+        inputs.surface(),
+        inputs.code_config.as_ref().map(|g| g.value),
+        env,
+    )
 }
 
 /// The inputs that every step of one resolve reads.

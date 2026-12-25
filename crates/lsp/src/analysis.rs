@@ -65,15 +65,14 @@ pub struct LoadedSession {
     pub fallback_warning: Option<String>,
 }
 
-/// Resolve the run of a project root and open its session. An explicit
-/// editor `fallow.production` (on/off) acts as the CLI
 /// A failure loading an executable code config, surfaced as a single error
 /// diagnostic on the config file itself with zero analysis diagnostics.
 #[derive(Debug, Clone)]
 struct CodeConfigFailure {
     diagnostic: UnmatchedConfigPattern,
     log_message: String,
-    config_bytes: Option<Vec<u8>>,
+    config_path: PathBuf,
+    watched_files: Vec<(PathBuf, Option<Vec<u8>>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -103,6 +102,28 @@ fn read_config_bytes_bounded(path: &Path) -> Option<Vec<u8>> {
     (buf.len() as u64 <= MAX_BYTES).then_some(buf)
 }
 
+fn active_code_failure_still_valid(
+    project_root: &Path,
+    inputs: &RunInputs,
+    cached: &CodeConfigFailure,
+) -> bool {
+    if inputs.config_path.is_none() {
+        let active = fallow_config::FallowConfig::try_find_config_path_with_trust(
+            project_root,
+            fallow_config::CodeConfigTrust::Allow,
+        )
+        .ok()
+        .flatten();
+        if active.as_deref() != Some(cached.config_path.as_path()) {
+            return false;
+        }
+    }
+    cached
+        .watched_files
+        .iter()
+        .all(|(path, bytes)| read_config_bytes_bounded(path) == *bytes)
+}
+
 fn load_project_session_outcome(
     project_root: &Path,
     inputs: &RunInputs,
@@ -117,8 +138,7 @@ fn load_project_session_outcome(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         guard.get(&cache_key).cloned()
-    } && let Some(loc) = &cached.diagnostic.location
-        && read_config_bytes_bounded(&loc.path) == cached.config_bytes
+    } && active_code_failure_still_valid(project_root, inputs, &cached)
     {
         return Ok(SessionLoadOutcome::CodeConfigFailed(cached));
     }
@@ -145,6 +165,21 @@ fn load_project_session_outcome(
                     (path.clone(), ls_types::Range::new(pos, pos))
                 }
             };
+            let mut watch_paths =
+                fallow_engine::project_config::collect_code_config_watch_paths(&path, project_root);
+            if !watch_paths.contains(&path) {
+                watch_paths.push(path.clone());
+            }
+            if !watch_paths.contains(&diag_path) {
+                watch_paths.push(diag_path.clone());
+            }
+            let watched_files = watch_paths
+                .into_iter()
+                .map(|watch_path| {
+                    let bytes = read_config_bytes_bounded(&watch_path);
+                    (watch_path, bytes)
+                })
+                .collect();
             let failure = CodeConfigFailure {
                 diagnostic: UnmatchedConfigPattern {
                     code: error.kind.error_code(),
@@ -156,12 +191,15 @@ fn load_project_session_outcome(
                     }),
                 },
                 log_message: format!("{}: {message}", project_root.display()),
-                config_bytes: read_config_bytes_bounded(&path),
+                config_path: path,
+                watched_files,
             };
-            code_failure_cache()
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(cache_key, failure.clone());
+            if error.kind != fallow_config::CodeConfigErrorKind::Timeout {
+                code_failure_cache()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(cache_key, failure.clone());
+            }
             return Ok(SessionLoadOutcome::CodeConfigFailed(failure));
         }
         Err(err) => {
@@ -191,6 +229,8 @@ fn load_project_session_outcome(
     })))
 }
 
+/// Resolve the run of a project root and open its session. An explicit
+/// editor `fallow.production` (on/off) acts as the CLI
 /// `--production`/`--no-production` of the sidebar, so the two surfaces
 /// agree; `None` leaves the project config in force (issue #1055).
 ///
@@ -984,5 +1024,15 @@ mod code_config_tests {
         let second = run_once();
         assert_eq!(second.unmatched_config_patterns.len(), 1);
         assert_eq!(second.parse_work.sessions_loaded, 0);
+
+        // Adding a higher-precedence static `.fallowrc.json` invalidates the
+        // UNTRUSTED cache and loads the static config cleanly.
+        std::fs::write(root.join(".fallowrc.json"), "{}\n").unwrap();
+        let third = run_once();
+        assert!(
+            third.unmatched_config_patterns.is_empty(),
+            "adding static .fallowrc.json must invalidate the UNTRUSTED cache"
+        );
+        assert_eq!(third.parse_work.sessions_loaded, 1);
     }
 }

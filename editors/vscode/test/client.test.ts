@@ -68,6 +68,7 @@ vi.mock("vscode", () => ({
     showWarningMessage: vi.fn(),
   },
   workspace: {
+    isTrusted: true,
     get textDocuments() {
       return mockWorkspace.textDocuments;
     },

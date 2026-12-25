@@ -270,10 +270,11 @@ fn is_rule_pack_candidate(scan: TrustedScan<'_>, policy_dir: &Path, path: &Path)
                 .parent()
                 .is_some_and(|dir| !has_nearer_config(scan, dir, policy_dir)));
     in_scope
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension))
+        && (is_config_file(path)
+            || path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension)))
 }
 
 /// The config and rule pack extensions that can hold a proof producer rule.

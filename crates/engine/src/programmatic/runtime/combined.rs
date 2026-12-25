@@ -453,14 +453,15 @@ fn health_runs_alone(
     if !options.flags.contains(CombinedFlags::DUPLICATION) {
         return true;
     }
+    let Ok((code_config, env)) = super::resolve_programmatic_code_config(&options.analysis) else {
+        return false;
+    };
     let Ok(config) = super::load_config_file(
         resolved.root(),
         resolved.config_path().as_deref(),
         resolved.allow_remote_extends(),
-        options
-            .analysis
-            .code_config
-            .unwrap_or(fallow_config::CodeConfigTrust::Deny),
+        code_config,
+        &env,
     ) else {
         return false;
     };

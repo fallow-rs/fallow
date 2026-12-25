@@ -158,13 +158,22 @@ impl RootScope {
             .and_then(Value::as_str)
             .filter(|root| !root.is_empty())
             .unwrap_or(".");
-        if let Some(config) = arguments
+        let explicit_config = arguments
             .get("config")
             .and_then(Value::as_str)
-            .filter(|cfg| !cfg.is_empty())
-            && fallow_config::is_code_config_path(Path::new(config))
+            .filter(|cfg| !cfg.is_empty());
+        if let Some(config) = explicit_config {
+            if fallow_config::is_code_config_path(Path::new(config)) {
+                self.check_code_config(config, root_arg, cwd)?;
+            }
+        } else if let Ok(Some(discovered)) =
+            fallow_config::FallowConfig::try_find_config_path_with_trust(
+                &cwd.join(root_arg),
+                fallow_config::CodeConfigTrust::Allow,
+            )
+            && fallow_config::is_code_config_path(&discovered)
         {
-            self.check_code_config(config, root_arg, cwd)?;
+            self.check_code_config(&discovered.to_string_lossy(), root_arg, cwd)?;
         }
         for param in SAVE_PARAMS {
             if let Some(path) = arguments.get(param).and_then(Value::as_str) {
@@ -757,5 +766,17 @@ mod tests {
                 .check_arguments(&inside_args, &project)
                 .is_ok()
         );
+
+        // Discovered parent code config outside allowed subpackage root is refused.
+        let pkg = project.join("packages/app");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("package.json"), r#"{"name":"sub"}"#).unwrap();
+        let discovered_args = args(json!({
+            "root": pkg.display().to_string(),
+        }));
+        let err_discovered = RootScope::Within(vec![std::fs::canonicalize(&pkg).unwrap()])
+            .check_arguments(&discovered_args, &pkg)
+            .expect_err("discovered parent code config outside allowed root must be refused");
+        assert_eq!(err_discovered.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
     }
 }

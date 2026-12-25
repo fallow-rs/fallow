@@ -1339,6 +1339,8 @@ jobs:
         run: npm ci --prefix tools/mutation-runner --no-audit --no-fund --ignore-scripts
       - name: Mutation runner tests
         run: node scripts/check-temp-leaks.mjs -- node --test tools/mutation-runner/test/*.test.mjs
+      - name: Code worker tests
+        run: node scripts/check-temp-leaks.mjs -- node --test tools/code-worker/test/*.test.mjs
       - name: Knowledge architecture
         run: npm run check:knowledge-architecture
       - name: Cross-repository telemetry documentation parity

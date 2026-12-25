@@ -382,8 +382,12 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
     };
 
     let nonce = generate_nonce();
-    let (stdout_rx, stdout_handle) = spawn_stdout_reader(stdout, nonce.clone());
-    let stderr_handle = thread::spawn(move || read_bounded_stderr(stderr));
+    let (stdout_rx, _stdout_handle) = spawn_stdout_reader(stdout, nonce.clone());
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    let _stderr_handle = thread::spawn(move || {
+        let tail = read_bounded_stderr(stderr);
+        let _ = stderr_tx.send(tail);
+    });
 
     let eval_result = run_eval_exchange(&mut stdin, &stdout_rx, &nonce, request);
 
@@ -399,8 +403,11 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
             drop(stdin);
             let _ = child.wait_timeout(SHUTDOWN_GRACE);
             drop(child);
-            let _ = stdout_handle.join();
-            let _ = stderr_handle.join();
+            // Do not join reader threads without a bound: a detached grandchild
+            // can inherit stdout/stderr and hold the pipe open after the worker
+            // exits.
+            drop(stdout_rx);
+            drop(stderr_rx);
             Ok(res)
         }
         Err(mut err) => {
@@ -410,8 +417,8 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
             }
             let _ = child.wait_timeout(SHUTDOWN_GRACE);
             drop(child);
-            let _ = stdout_handle.join();
-            if let Ok(stderr_tail) = stderr_handle.join()
+            drop(stdout_rx);
+            if let Ok(stderr_tail) = stderr_rx.recv_timeout(SHUTDOWN_GRACE)
                 && !stderr_tail.is_empty()
             {
                 err.stderr_tail = Some(stderr_tail);

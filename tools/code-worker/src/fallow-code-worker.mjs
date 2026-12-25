@@ -210,13 +210,67 @@ function stripJsonc(text) {
 }
 
 /**
- * Compile a Fallow-style glob pattern (single `*` stays inside one path
- * segment, `**` crosses directories, `{a,b}` alternation, `?` single char) to
- * a RegExp over POSIX root-relative paths.
+ * Split a brace-group body at top-level commas, respecting nested `{...}` and
+ * character classes `[...]`.
  */
-function compileGlob(pattern) {
-  const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
-  let re = "^";
+function splitBraceParts(body) {
+  const parts = [];
+  let start = 0;
+  let braceDepth = 0;
+  let inClass = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inClass) {
+      if (ch === "]") {
+        inClass = false;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+    } else if (ch === "{") {
+      braceDepth += 1;
+    } else if (ch === "}") {
+      if (braceDepth > 0) braceDepth -= 1;
+    } else if (ch === "," && braceDepth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  return parts;
+}
+
+/**
+ * Find the matching closing `}` for a `{` at `openIdx`, respecting nested
+ * braces and character classes. Returns -1 when unbalanced.
+ */
+function findMatchingBrace(str, openIdx) {
+  let depth = 0;
+  let inClass = false;
+  for (let i = openIdx; i < str.length; i += 1) {
+    const ch = str[i];
+    if (inClass) {
+      if (ch === "]") inClass = false;
+      continue;
+    }
+    if (ch === "[") {
+      inClass = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Compile a glob fragment into regex source (without `^` / `$` anchors).
+ */
+function compileGlobPart(norm) {
+  let re = "";
   let i = 0;
   const len = norm.length;
   while (i < len) {
@@ -237,20 +291,38 @@ function compileGlob(pattern) {
     } else if (ch === "?") {
       re += "[^/]";
       i += 1;
+    } else if (ch === "[") {
+      let j = i + 1;
+      let negated = false;
+      if (j < len && (norm[j] === "!" || norm[j] === "^")) {
+        negated = true;
+        j += 1;
+      }
+      if (j < len && norm[j] === "]") {
+        j += 1;
+      }
+      while (j < len && norm[j] !== "]") {
+        j += 1;
+      }
+      if (j < len && norm[j] === "]") {
+        const body = norm.slice(i + 1 + (negated ? 1 : 0), j).replace(/\\/g, "\\\\");
+        re += negated ? `[^/${body}]` : `[${body}]`;
+        i = j + 1;
+      } else {
+        re += "\\[";
+        i += 1;
+      }
     } else if (ch === "{") {
-      const close = norm.indexOf("}", i + 1);
+      const close = findMatchingBrace(norm, i);
       if (close > i) {
-        const parts = norm
-          .slice(i + 1, close)
-          .split(",")
-          .map((p) => p.replace(/[.+^$|()[\]\\]/g, "\\$&"));
+        const parts = splitBraceParts(norm.slice(i + 1, close)).map(compileGlobPart);
         re += `(?:${parts.join("|")})`;
         i = close + 1;
       } else {
         re += "\\{";
         i += 1;
       }
-    } else if (".+^$|()[]\\".includes(ch)) {
+    } else if (".+^$|()\\]".includes(ch)) {
       re += `\\${ch}`;
       i += 1;
     } else {
@@ -258,8 +330,17 @@ function compileGlob(pattern) {
       i += 1;
     }
   }
-  re += "$";
-  return new RegExp(re);
+  return re;
+}
+
+/**
+ * Compile a Fallow-style glob pattern (single `*` stays inside one path
+ * segment, `**` crosses directories, `{a,b}` alternation, `[abc]` character
+ * classes, `?` single char) to a RegExp over POSIX root-relative paths.
+ */
+function compileGlob(pattern) {
+  const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
+  return new RegExp(`^${compileGlobPart(norm)}$`);
 }
 
 const DEFAULT_GLOB_EXCLUDES = ["**/node_modules/**", "**/.git/**"];
@@ -386,7 +467,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
 
       await walk(canonicalRoot, "");
       matches.sort();
-      const key = list.join("\0");
+      const key = `${list.join("\0")}\x01${excludePatterns.join("\0")}`;
       recordedGlobs.set(key, sha256Hex(Buffer.from(matches.join("\0"))));
       return matches;
     },
