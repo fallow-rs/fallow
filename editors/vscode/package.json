@@ -261,7 +261,6 @@
         "fallow.lspPath": {
           "type": "string",
           "default": "",
-          "scope": "machine",
           "description": "Path to the fallow-lsp binary. Leave empty for auto-detection."
         },
         "fallow.configPath": {
