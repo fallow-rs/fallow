@@ -1,0 +1,3 @@
+### Fixed
+
+- **An export that only `typeof import("./a")` reads is no longer an `unused-export`.** Before, `fallow fix` removed the `export` keyword, and the type check of the project then failed. `(typeof import("./a"))["v3"]` now credits `v3`, and `let api: typeof import("./a")` credits the members that the code reads from `api`. Each other form credits all exports of the module. A type in a `declare module` block still credits only the file. The same applies to a type with a literal key in a `declare global` block, and to the original module that a mock factory only spreads. Both cache versions change, so the first run after the upgrade rebuilds the caches. (Closes [#7392](https://github.com/fallow-rs/fallow/issues/7392))

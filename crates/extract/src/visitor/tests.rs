@@ -10770,7 +10770,7 @@ fn ts_import_type_with_qualified_name_credits_root() {
 }
 
 #[test]
-fn ts_import_type_without_qualifier_is_side_effect() {
+fn ts_import_type_with_a_literal_key_credits_the_key() {
     let info = parse("type T = typeof import('./MyButton.vue')['default'];");
     let entry = info
         .imports
@@ -10778,7 +10778,10 @@ fn ts_import_type_without_qualifier_is_side_effect() {
         .find(|i| i.source == "./MyButton.vue")
         .expect("typeof import('./MyButton.vue') must produce an import");
     assert!(entry.is_type_only);
-    assert!(matches!(entry.imported_name(), ImportedName::SideEffect));
+    assert!(matches!(
+        entry.imported_name(),
+        ImportedName::Named("default")
+    ));
 }
 
 #[test]

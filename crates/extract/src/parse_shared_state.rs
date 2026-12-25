@@ -67,6 +67,10 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
             },
         },
     );
+    crate::import_type_uses::apply(
+        &mut extractor.imports,
+        std::mem::take(&mut semantic_usage.import_type_uses),
+    );
     extractor.svelte_context_sites = std::mem::take(&mut semantic_usage.svelte_context_sites);
     extractor.mark_local_sink_callees(&semantic_usage.local_sink_callee_roots);
     extractor.split_local_callee_uses(&semantic_usage.local_callee_use_sites);

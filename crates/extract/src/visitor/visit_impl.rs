@@ -1368,9 +1368,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     /// `auto-imports.d.ts` (unplugin-auto-import) and `components.d.ts`
     /// (unplugin-vue-components) embed these references inside
     /// `declare global { ... }` and `declare module 'vue' { ... }` ambient
-    /// declarations. Without this handler, oxc walks the bodies but the
-    /// `TSImportType` node has no extractor, so the referenced files end up
-    /// flagged as `unused-files`. See issues #396 and #397.
+    /// declarations, so the referenced files stay in use (issues #396, #397).
+    /// Without a qualifier, the record credits the file only. The semantic pass
+    /// `import_type_uses` then adds the exports that the code can read.
     fn visit_ts_import_type(&mut self, node: &oxc_ast::ast::TSImportType<'a>) {
         let source = node.source.value.text().into_owned();
         let source_span = node.source.span;

@@ -223,6 +223,15 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
   has a body, or from `visit_arrow_function_expression`.
 - `SemanticBuilder` builds `AstNodes` only with `with_build_nodes(true)`.
   Set it on each pass that reads `semantic.nodes()`.
+- `typeof import("./a")` without a qualifier gives the type of the whole
+  module. The visitor records a side-effect import, and the semantic pass
+  `import_type_uses` then replaces that record. A literal key
+  (`["v3"]`) and the reads of a variable of that type give one named import
+  each. Each other form gives a namespace import and a default import, so it
+  credits each export. Two forms keep the side-effect import: a type in a
+  `declare module` block or with a literal key in a `declare global` block,
+  because tools generate these for each module, and the original module that a
+  mock factory only spreads.
 - A `TSExternalModuleDeclaration` body (`declare module '<specifier>'`, a
   module augmentation or ambient module declaration) contributes no file-level export surface. Its
   body is still walked for `typeof import()` and type-space references, and a

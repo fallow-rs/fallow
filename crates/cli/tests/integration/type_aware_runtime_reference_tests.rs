@@ -7,9 +7,10 @@
 //! A runtime use that only the type checker can see credits the export in
 //! every surface (issues #5689 and #5690).
 //!
-//! `main.ts` loads `api.ts` through a generic loader. The type argument
-//! `typeof import('./api.ts')` gives the module type to `mod`, so the read of
-//! `mod.used` is a use of the export that the module graph cannot see.
+//! `main.ts` imports the virtual module `virtual:api`. The `declare module`
+//! block in `virtual.d.ts` gives its default export the type of `api.ts`. The
+//! module graph credits only the file for a type in such a block, so only the
+//! type checker sees that `api.used()` uses the export of `api.ts`.
 
 use std::path::Path;
 
@@ -30,9 +31,14 @@ fn write_project(root: &Path, entries: &str) {
         ),
         (
             "main.ts",
-            "const load = async <T>(id: string): Promise<T> => (await import(id)) as T;\n\
-             const mod = await load<typeof import('./api.ts')>('./api.ts');\n\
-             console.log(mod.used());\n"
+            "import api from 'virtual:api';\nconsole.log(api.used());\n".to_string(),
+        ),
+        (
+            "virtual.d.ts",
+            "declare module 'virtual:api' {\n\
+             \x20 const api: typeof import('./api.ts');\n\
+             \x20 export default api;\n\
+             }\n"
                 .to_string(),
         ),
         (
