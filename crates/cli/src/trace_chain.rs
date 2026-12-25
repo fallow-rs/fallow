@@ -125,7 +125,7 @@ fn emit_trace(trace: SymbolChainTrace, opts: &TraceChainOptions<'_>) -> ExitCode
 fn print_human(trace: &SymbolChainTrace, quiet: bool) {
     outln!("Symbol-level call chain (best-effort, syntactic; OFF the ranked path)");
     outln!();
-    outln!("  symbol: {}:{}", trace.file.display(), trace.symbol);
+    crate::report::sink::textln!("  symbol: {}:{}", trace.file.display(), trace.symbol);
     outln!("  found:  {}", trace.symbol_found);
     outln!("  depth:  {}", trace.depth);
     outln!();
@@ -133,14 +133,14 @@ fn print_human(trace: &SymbolChainTrace, quiet: bool) {
     // human output. Both stay in the JSON payload either way.
     if let Some(ambiguity) = trace.star_export_ambiguity.as_ref().filter(|_| !quiet) {
         for line in ambiguity_lines(ambiguity) {
-            outln!("{line}");
+            crate::report::sink::textln!("{line}");
         }
         outln!();
     }
     if let Some(callers) = trace.callers.as_ref() {
         outln!("Callers (up): {}", callers.len());
         for hop in callers {
-            outln!(
+            crate::report::sink::textln!(
                 "  [{}] {} (imported as {} -> local {}){}",
                 hop.depth,
                 hop.file.display(),
@@ -154,7 +154,7 @@ fn print_human(trace: &SymbolChainTrace, quiet: bool) {
     if let Some(callees) = trace.callees.as_ref() {
         outln!("Resolved callees (down): {}", callees.len());
         for hop in callees {
-            outln!(
+            crate::report::sink::textln!(
                 "  [{}] {} (imported as {} -> local {}){}",
                 hop.depth,
                 hop.file.display(),
@@ -171,12 +171,12 @@ fn print_human(trace: &SymbolChainTrace, quiet: bool) {
             unresolved.len()
         );
         for u in unresolved {
-            outln!("  {} ({:?})", u.callee, u.reason);
+            crate::report::sink::textln!("  {} ({:?})", u.callee, u.reason);
         }
         outln!();
     }
     if !quiet {
-        outln!("  {}", trace.reason);
+        crate::report::sink::textln!("  {}", trace.reason);
     }
 }
 

@@ -93,14 +93,14 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
             .rule_pack_sources
             .get(index)
             .map_or_else(|| "<unknown>".to_string(), |path| path_to_string(path));
-        outln!(
+        crate::report::sink::textln!(
             "{} ({source}): {} rule{}",
             pack.name,
             pack.rules.len(),
             crate::report::plural(pack.rules.len())
         );
         if let Some(description) = &pack.description {
-            outln!("  {description}");
+            crate::report::sink::textln!("  {description}");
         }
         for rule in &pack.rules {
             let severity = effective_severity(rule, config.rules.policy_violation);
@@ -118,7 +118,7 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
                 String::new()
             };
             let exact_suffix = if rule.match_subpaths { "" } else { " [exact]" };
-            outln!(
+            crate::report::sink::textln!(
                 "  - {} [{}] {}: {}{}{}",
                 rule.id,
                 severity,
@@ -128,11 +128,14 @@ fn emit_human(config: &ResolvedConfig) -> ExitCode {
                 exact_suffix
             );
             if let Some(message) = &rule.message {
-                outln!("    {message}");
+                crate::report::sink::textln!("    {message}");
             }
             if rule.kind.is_proof_producer() {
-                outln!("    Allowed producers: {}", rule.allowed_files.join(", "));
-                outln!(
+                crate::report::sink::textln!(
+                    "    Allowed producers: {}",
+                    rule.allowed_files.join(", ")
+                );
+                crate::report::sink::textln!(
                     "    Proof kinds: {}",
                     if rule.proof_kinds.is_empty() {
                         "all, including dynamic labels".to_owned()

@@ -9,7 +9,7 @@ use fallow_types::guard::{GuardFileReport, GuardPolicyRule, GuardReport};
 use serde_json::Value;
 
 use crate::error::emit_input_error;
-use crate::report::sink::outln;
+use crate::report::sink::{outln, textln};
 
 /// Options for the `fallow guard` subcommand.
 pub struct GuardOptions<'a> {
@@ -89,16 +89,16 @@ fn emit_human(report: &GuardReport) {
 
 fn emit_human_file(file: &GuardFileReport) {
     let zone = file.zone.as_ref().map_or("none", |zone| zone.name.as_str());
-    outln!("{} (zone: {zone})", file.path);
+    textln!("{} (zone: {zone})", file.path);
     if !file.exists {
         outln!("  exists: false");
     }
 
     for note in &file.notes {
-        outln!("  note: {note}");
+        textln!("  note: {note}");
     }
 
-    outln!(
+    textln!(
         "  may import zones: {}   type-only: {}",
         zone_list(file),
         list_or_none(&file.boundary.allowed_type_only_zones)
@@ -106,7 +106,7 @@ fn emit_human_file(file: &GuardFileReport) {
     if file.boundary.forbidden_calls.is_empty() {
         outln!("  forbidden calls in zone: none");
     } else {
-        outln!(
+        textln!(
             "  forbidden calls in zone: {}",
             file.boundary.forbidden_calls.join(", ")
         );
@@ -175,7 +175,7 @@ fn emit_policy_rule(rule: &GuardPolicyRule, is_manifest: bool) {
     } else {
         ""
     };
-    outln!(
+    textln!(
         "    {}  {}/{}  {}: {}{}{}",
         rule.severity,
         rule.pack,
@@ -186,10 +186,10 @@ fn emit_policy_rule(rule: &GuardPolicyRule, is_manifest: bool) {
         exact_suffix
     );
     if let Some(message) = &rule.message {
-        outln!("           {message}");
+        textln!("           {message}");
     }
     if !rule.allowed_files.is_empty() {
-        outln!(
+        textln!(
             "           allowed producers: {}",
             rule.allowed_files.join(", ")
         );
@@ -198,14 +198,14 @@ fn emit_policy_rule(rule: &GuardPolicyRule, is_manifest: bool) {
         } else {
             rule.proof_kinds.join(", ")
         };
-        outln!("           proof kinds: {kinds}");
+        textln!("           proof kinds: {kinds}");
     }
     if is_manifest && rule.kind == "banned-dependency" {
         outln!(
             "           scope: package.json has no inline comments; use allowWorkspaces, exclude, or sections in config"
         );
     } else {
-        outln!(
+        textln!(
             "           suppress: // fallow-ignore-next-line {} -- <reason>",
             rule.suppress_token
         );

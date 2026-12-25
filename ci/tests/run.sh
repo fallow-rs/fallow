@@ -1695,6 +1695,35 @@ else
     "undeclared, so set -u kills the job: $UNDECLARED"
 fi
 
+# --- Job files must be regular files ---
+
+echo ""
+echo "Job file symlink refusal"
+
+for job_file in gl-code-quality-report.json fallow-codequality-stderr.log fallow-gates.env; do
+  SYM_WORK="$INSTALL_TMP/sym-${job_file}"
+  SYM_OUTSIDE="$INSTALL_TMP/outside-${job_file}"
+  rm -rf "$SYM_WORK" "$SYM_OUTSIDE"
+  mkdir -p "$SYM_WORK"
+  printf 'original-outside\n' > "$SYM_OUTSIDE"
+  ln -s "$SYM_OUTSIDE" "$SYM_WORK/$job_file"
+  sym_rc=0
+  SYM_OUT=$(run_generated_gitlab_fixture "$SYM_WORK" \
+    PATH="$RUNNER_TMP/bin:$PATH" \
+    MOCK_GATE_ENVELOPE="$FIXTURES/duplication.json" \
+    FALLOW_ROOT=. \
+    FALLOW_COMMAND=dead-code \
+    FALLOW_CODEQUALITY=true 2>&1) || sym_rc=$?
+  if [ "$sym_rc" -eq 2 ] \
+      && [[ "$SYM_OUT" == *"ERROR: ${job_file} must be a regular file, not a symlink or another file type"* ]] \
+      && [ "$(cat "$SYM_OUTSIDE")" = "original-outside" ]; then
+    pass "template refuses a symlink at $job_file and leaves target unchanged"
+  else
+    fail "template refuses a symlink at $job_file and leaves target unchanged" \
+      "rc=$sym_rc target=$(cat "$SYM_OUTSIDE") out=$SYM_OUT"
+  fi
+done
+
 # --- Mutation testing ---
 
 # shellcheck source=mutation.sh

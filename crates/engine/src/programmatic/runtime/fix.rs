@@ -354,10 +354,13 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     failed |= outcome.had_failures();
     for (path, err) in &outcome.failed {
         let relative = path.strip_prefix(opts.root()).unwrap_or(path);
-        messages.push(format!(
-            "Error: failed to write {}: {err}",
-            relative.to_string_lossy().replace('\\', "/")
-        ));
+        messages.push(
+            fallow_types::display_text::display_text(&format!(
+                "Error: failed to write {}: {err}",
+                relative.to_string_lossy().replace('\\', "/")
+            ))
+            .into_owned(),
+        );
     }
     let recheck = if outcome.written.is_empty() {
         None
@@ -390,7 +393,7 @@ fn append_apply_messages(fixes: &[serde_json::Value], messages: &mut Vec<String>
     for fix in fixes {
         if fix["type"] == "add_ignore_exports" && fix["skipped"] == true {
             if let Some(message) = fix["description"].as_str() {
-                messages.push(message.to_owned());
+                messages.push(fallow_types::display_text::display_text(message).into_owned());
             }
             continue;
         }
@@ -404,21 +407,35 @@ fn append_apply_messages(fixes: &[serde_json::Value], messages: &mut Vec<String>
                     fix["help"].as_str(),
                 )
             {
-                messages.push(format!("Kept `{package}` in {file}. {help}"));
+                messages.push(
+                    fallow_types::display_text::display_text(&format!(
+                        "Kept `{package}` in {file}. {help}"
+                    ))
+                    .into_owned(),
+                );
             }
             continue;
         };
         if fix["applied"] == true && fix["adds_module_marker"] == true && marked.insert(path) {
-            messages.push(format!(
-                "Added `export {{}};` at the end of {path} to keep the file a module."
-            ));
+            messages.push(
+                fallow_types::display_text::display_text(&format!(
+                    "Added `export {{}};` at the end of {path} to keep the file a module."
+                ))
+                .into_owned(),
+            );
         }
         if matches!(
             fix["skip_reason"].as_str(),
             Some("post_edit_check" | "no_safe_edit")
         ) && let Some(help) = fix["help"].as_str()
         {
-            messages.push(format!("Kept {path}:{} as it is. {help}", fix["line"]));
+            messages.push(
+                fallow_types::display_text::display_text(&format!(
+                    "Kept {path}:{} as it is. {help}",
+                    fix["line"]
+                ))
+                .into_owned(),
+            );
         }
     }
 }

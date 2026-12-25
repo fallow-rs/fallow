@@ -150,14 +150,14 @@ pub(super) fn print_section(result: &AuditResult, show_headers: bool) {
     );
     outln!("  Facts about the change. They are not findings, do not gate, and need no action.");
     for row in rows {
-        outln!("{row}");
+        crate::report::sink::textln!("{row}");
     }
 }
 
 /// Print the lines of the review brief.
 pub fn print_brief(report: Option<&ClearedComplexityReport>) {
     for line in brief_lines(report) {
-        errln!("{line}");
+        crate::report::sink::etextln!("{line}");
     }
 }
 

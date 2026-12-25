@@ -26,7 +26,8 @@ use crate::regression::{
     FlagsCounts, RegressionOpts, SaveRegressionTarget, compare_flags_regression,
     print_flags_regression, save_flags_regression_baseline,
 };
-use crate::report::sink::outln;
+use crate::report::colorize::Colorize;
+use crate::report::sink::{etextln, outln, textln};
 
 /// Options for the `fallow flags` subcommand.
 pub struct FlagsOptions<'a> {
@@ -379,7 +380,13 @@ fn print_gate_verdicts(report: &FlagRetirementReport, quiet: bool) {
         .flags
         .iter()
         .take(AGE_GATE_NAMES_SHOWN)
-        .map(|flag| format!("{} ({} days)", flag.flag_name, flag.age_days))
+        .map(|flag| {
+            format!(
+                "{} ({} days)",
+                fallow_output::display_text(&flag.flag_name),
+                flag.age_days
+            )
+        })
         .collect();
     let more = gate.flags.len().saturating_sub(AGE_GATE_NAMES_SHOWN);
     let tail = if more > 0 {
@@ -392,7 +399,7 @@ fn print_gate_verdicts(report: &FlagRetirementReport, quiet: bool) {
     } else {
         format!("{} flags are", gate.flags.len())
     };
-    errln!(
+    etextln!(
         "Flag age check failed: {count} older than {} days: {}{tail}",
         gate.max_days,
         names.join(", ")
@@ -524,7 +531,7 @@ fn build_retirement_report(
         .collect();
     if !opts.quiet && matches!(opts.output, OutputFormat::Human) {
         for diagnostic in &diagnostics {
-            errln!("warning: {}", diagnostic.message);
+            etextln!("warning: {}", diagnostic.message);
         }
         if let Some(state) = &build.report.vendor_state {
             warn_on_stale_export(state);
@@ -539,7 +546,7 @@ fn warn_on_stale_export(state: &RetirementVendorState) {
         .export_age_days
         .filter(|days| *days > STALE_EXPORT_DAYS)
     {
-        errln!(
+        etextln!(
             "warning: the {} flag state export is {days} days old (exported_at {}). \
              Export it again to get the current states.",
             state.source,
@@ -749,7 +756,6 @@ fn print_flags_result(input: FlagsRenderInput<'_>) {
 
 /// Format a kind tag for a feature flag.
 fn kind_tag(flag: &FeatureFlag) -> String {
-    use colored::Colorize;
     match flag.kind {
         FlagKind::EnvironmentVariable => "(env)".dimmed().to_string(),
         FlagKind::SdkCall => {
@@ -765,7 +771,6 @@ fn kind_tag(flag: &FeatureFlag) -> String {
 
 /// Print a file path with dimmed directory and bold filename.
 fn print_file_path(display: &str) {
-    use colored::Colorize;
     if let Some(parent) = std::path::Path::new(display).parent() {
         let parent_str = parent.to_string_lossy();
         let file_name = std::path::Path::new(display)
@@ -823,8 +828,6 @@ fn print_empty_flags_custom_hint(
     files_scanned: usize,
     files_label: &str,
 ) {
-    use colored::Colorize;
-
     let mut parts: Vec<String> = Vec::new();
     if custom_sdk > 0 {
         parts.push(format!(
@@ -854,8 +857,6 @@ fn print_empty_flags_custom_hint(
 /// Enumerate the built-in detectors and config knobs on an empty result with a
 /// full-defaults configuration.
 fn print_empty_flags_default_hint(files_scanned: usize, files_label: &str) {
-    use colored::Colorize;
-
     let env_prefixes = fallow_engine::flags::builtin_env_prefixes()
         .iter()
         .map(|p| format!("{p}*"))
@@ -891,8 +892,6 @@ fn print_empty_flags_default_hint(files_scanned: usize, files_label: &str) {
 /// Print the "Flags guarding dead code" section (human format). No-op when no
 /// flag guards a statically dead export.
 fn print_dead_code_flags_section(flags: &[FeatureFlag], config: &ResolvedConfig) {
-    use colored::Colorize;
-
     let dead_code_flags: Vec<&FeatureFlag> = flags
         .iter()
         .filter(|f| !f.guarded_dead_exports.is_empty())
@@ -939,8 +938,6 @@ fn print_dead_code_flags_section(flags: &[FeatureFlag], config: &ResolvedConfig)
 /// Print the per-file "Feature flags" listing (human format), preserving the
 /// order in which files first appear in `flags`.
 fn print_flags_by_file_section(flags: &[FeatureFlag], config: &ResolvedConfig) {
-    use colored::Colorize;
-
     let mut by_file: Vec<(&std::path::Path, Vec<&FeatureFlag>)> = Vec::new();
     for flag in flags {
         if let Some(entry) = by_file.iter_mut().find(|(p, _)| *p == flag.path.as_path()) {
@@ -977,8 +974,6 @@ fn print_flags_human(
     quiet: bool,
     files_scanned: usize,
 ) {
-    use colored::Colorize;
-
     if flags.is_empty() {
         if crate::report::sink::is_redirected() {
             outln!("No feature flags detected");
@@ -1014,8 +1009,6 @@ fn print_retirement_section(
     args: &RetirementArgs,
     top: Option<usize>,
 ) {
-    use colored::Colorize;
-
     let candidates: Vec<&RetirementFlag> = report
         .flags
         .iter()
@@ -1081,8 +1074,6 @@ fn retirement_empty_state(report: &FlagRetirementReport, args: &RetirementArgs) 
 /// One human line for a retirement row: name, kind, first site, age, read
 /// sites and reasons.
 fn retirement_line(row: &RetirementFlag) -> String {
-    use colored::Colorize;
-
     let kind = match row.kind {
         RetirementFlagKind::EnvironmentVariable => "(env)".to_string(),
         RetirementFlagKind::SdkCall => row
@@ -1147,13 +1138,13 @@ fn print_flags_compact(
             FlagKind::SdkCall => "feature-flag-sdk",
             FlagKind::ConfigObject => "feature-flag-config",
         };
-        outln!("{tag}:{relative}:{}:{}", flag.line, flag.flag_name);
+        textln!("{tag}:{relative}:{}:{}", flag.line, flag.flag_name);
     }
     for line in retirement
         .map(crate::flags_retirement_formats::compact_lines)
         .unwrap_or_default()
     {
-        outln!("{line}");
+        textln!("{line}");
     }
 }
 
@@ -1251,11 +1242,6 @@ fn print_flags_sarif(
     );
 }
 
-/// Escape backticks in a string for safe embedding in markdown code spans.
-fn escape_backticks(s: &str) -> String {
-    s.replace('`', "\\`")
-}
-
 /// Markdown output for `fallow flags` (PR comments).
 fn print_flags_markdown(
     flags: &[FeatureFlag],
@@ -1271,6 +1257,8 @@ fn print_flags_markdown(
 }
 
 fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
+    use fallow_output::{markdown_table_code_span, markdown_table_text};
+
     if flags.is_empty() {
         outln!("## Feature flags: no flags detected");
         return;
@@ -1288,12 +1276,17 @@ fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
         outln!("| File | Line | Flag | Dead exports |");
         outln!("|------|------|------|-------------|");
         for f in &dead_flags {
-            let path = escape_backticks(&relative_path(f, &config.root));
-            let name = escape_backticks(&f.flag_name);
+            let path = markdown_table_code_span(&relative_path(f, &config.root));
+            let name = markdown_table_code_span(&f.flag_name);
+            let dead_exports: Vec<String> = f
+                .guarded_dead_exports
+                .iter()
+                .map(|export| markdown_table_code_span(export))
+                .collect();
             outln!(
-                "| `{path}` | {} | `{name}` | `{}` |",
+                "| {path} | {} | {name} | {} |",
                 f.line,
-                f.guarded_dead_exports.join("`, `")
+                dead_exports.join(", ")
             );
         }
         outln!();
@@ -1303,8 +1296,8 @@ fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
     outln!("| File | Line | Flag | Kind |");
     outln!("|------|------|------|------|");
     for f in flags {
-        let path = escape_backticks(&relative_path(f, &config.root));
-        let name = escape_backticks(&f.flag_name);
+        let path = markdown_table_code_span(&relative_path(f, &config.root));
+        let name = markdown_table_code_span(&f.flag_name);
         let kind = match f.kind {
             FlagKind::EnvironmentVariable => "env".to_string(),
             FlagKind::SdkCall => {
@@ -1312,7 +1305,11 @@ fn print_flags_markdown_sites(flags: &[FeatureFlag], config: &ResolvedConfig) {
             }
             FlagKind::ConfigObject => "config".to_string(),
         };
-        outln!("| `{path}` | {} | `{name}` | {kind} |", f.line);
+        outln!(
+            "| {path} | {} | {name} | {} |",
+            f.line,
+            markdown_table_text(&kind)
+        );
     }
 }
 

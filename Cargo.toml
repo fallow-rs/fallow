@@ -436,6 +436,12 @@ match = "text"
 deny = ["fallow_api::", "fallow-api", "crates/api/"]
 message = "{path} names the deleted fallow-api crate. Use fallow_engine::programmatic"
 
+[[workspace.metadata.fallow.boundaries.sources]]
+rule = "escape-a-value-before-its-color"
+paths = ["crates/cli/src"]
+deny = ["colored::Colorize"]
+message = "{path} colors a value without an escape. Use crate::report::colorize::Colorize"
+
 [[workspace.metadata.fallow.boundaries.reexports]]
 rule = "explicit-type-reexports"
 from = ["fallow-engine", "fallow-similar", "fallow-type-aware"]

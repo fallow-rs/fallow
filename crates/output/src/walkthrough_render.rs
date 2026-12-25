@@ -126,7 +126,7 @@ impl WalkthroughAccounting {
 pub fn clean_decision_fact(question: &str, anchor_file: &str, max_members: usize) -> String {
     let stripped = strip_leading_path(question, anchor_file);
     let capped = cap_member_list(&stripped, max_members);
-    drop_trailing_question(&capped)
+    crate::display_text(&drop_trailing_question(&capped)).into_owned()
 }
 
 /// Drop a leading `` `<anchor_file>` `` token (with one trailing space) from the

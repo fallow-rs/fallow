@@ -695,25 +695,25 @@ fn emit_discovery(output: SimilarCodeOutput, format: OutputFormat, style: JsonSt
     }
     for candidate in &output.candidates {
         crate::report::sink::outln!("");
-        crate::report::sink::outln!(
+        crate::report::sink::textln!(
             "{}  score {:.4}  {:?}",
             candidate.candidate_id,
             candidate.similarity,
             candidate.similarity_band
         );
-        crate::report::sink::outln!(
+        crate::report::sink::textln!(
             "  {}:{}  {}",
             candidate.left.path,
             candidate.left.start_line,
             candidate.left.name
         );
-        crate::report::sink::outln!(
+        crate::report::sink::textln!(
             "  {}:{}  {}",
             candidate.right.path,
             candidate.right.start_line,
             candidate.right.name
         );
-        crate::report::sink::outln!("  Inspect: {}", inspect_command(&candidate.candidate_id));
+        crate::report::sink::textln!("  Inspect: {}", inspect_command(&candidate.candidate_id));
     }
     crate::report::sink::outln!("");
     if output.completion.status == SimilarCodeCompletionStatus::Complete {
@@ -735,7 +735,7 @@ fn emit_discovery(output: SimilarCodeOutput, format: OutputFormat, style: JsonSt
         .iter()
         .filter(|diagnostic| diagnostic.domain == SimilarCodeDiagnosticDomain::Cache)
     {
-        crate::report::sink::outln!("Cache advisory: {}", diagnostic.message);
+        crate::report::sink::textln!("Cache advisory: {}", diagnostic.message);
     }
     ExitCode::SUCCESS
 }
@@ -797,28 +797,34 @@ fn emit_inspect(
         };
     }
     crate::report::sink::outln!("Similar-code inspection (still unverified)");
-    crate::report::sink::outln!(
+    crate::report::sink::textln!(
         "{}  score {:.4}",
         output.candidate.candidate_id,
         output.candidate.similarity
     );
-    crate::report::sink::outln!(
-        "\n{}:{}  {}",
+    crate::report::sink::outln!();
+    crate::report::sink::textln!(
+        "{}:{}  {}",
         output.candidate.left.path,
         output.candidate.left.start_line,
         output.candidate.left.name
     );
     if let Some(source) = output.packet.left.source_window {
-        crate::report::sink::outln!("{source}");
+        for line in source.lines() {
+            crate::report::sink::textln!("{line}");
+        }
     }
-    crate::report::sink::outln!(
-        "\n{}:{}  {}",
+    crate::report::sink::outln!();
+    crate::report::sink::textln!(
+        "{}:{}  {}",
         output.candidate.right.path,
         output.candidate.right.start_line,
         output.candidate.right.name
     );
     if let Some(source) = output.packet.right.source_window {
-        crate::report::sink::outln!("{source}");
+        for line in source.lines() {
+            crate::report::sink::textln!("{line}");
+        }
     }
     crate::report::sink::outln!(
         "\nDecide candidate_worthy, behaviorally_equivalent, and refactor_safe separately."
@@ -844,7 +850,7 @@ fn emit_review(
         };
     }
     for line in render_human_review(&output).lines() {
-        crate::report::sink::outln!("{line}");
+        crate::report::sink::textln!("{line}");
     }
     ExitCode::SUCCESS
 }
@@ -907,12 +913,16 @@ fn render_reviewed_candidate(rendered: &mut String, reviewed: &SimilarCodeReview
     let _ = writeln!(
         rendered,
         "\n{}:{} {}",
-        candidate.left.path, candidate.left.start_line, candidate.left.name
+        fallow_output::display_text(&candidate.left.path),
+        candidate.left.start_line,
+        fallow_output::display_text(&candidate.left.name)
     );
     let _ = writeln!(
         rendered,
         "  <-> {}:{} {}",
-        candidate.right.path, candidate.right.start_line, candidate.right.name
+        fallow_output::display_text(&candidate.right.path),
+        candidate.right.start_line,
+        fallow_output::display_text(&candidate.right.name)
     );
     let _ = writeln!(
         rendered,
@@ -935,7 +945,11 @@ fn render_reviewed_candidate(rendered: &mut String, reviewed: &SimilarCodeReview
         judgment_label(refactor_safe)
     );
     let _ = writeln!(rendered, "  Outcome: {}", outcome_label(reviewed.outcome));
-    let _ = writeln!(rendered, "  Rationale: {rationale}");
+    let _ = writeln!(
+        rendered,
+        "  Rationale: {}",
+        fallow_output::display_text(rationale)
+    );
     if let Some(check) = &reviewed.runtime_check {
         render_runtime_check(rendered, check);
     }
@@ -954,18 +968,34 @@ fn render_runtime_check(rendered: &mut String, check: &SimilarCodeRuntimeCheck) 
     if let (SimilarCodeRuntimeCheckStatus::NoContradictionFound, Some(reason)) =
         (check.status, &check.reason)
     {
-        let _ = writeln!(rendered, "  Runtime check: {reason}");
+        let _ = writeln!(
+            rendered,
+            "  Runtime check: {}",
+            fallow_output::display_text(reason)
+        );
         return;
     }
     let _ = writeln!(rendered, "  Runtime check: {status}");
     if let (Some(input_id), Some(left), Some(right)) = (&check.input_id, &check.left, &check.right)
     {
-        let _ = writeln!(rendered, "    Input {input_id}");
-        let _ = writeln!(rendered, "    Left:  {}", left.text);
-        let _ = writeln!(rendered, "    Right: {}", right.text);
+        let _ = writeln!(
+            rendered,
+            "    Input {}",
+            fallow_output::display_text(input_id)
+        );
+        let _ = writeln!(
+            rendered,
+            "    Left:  {}",
+            fallow_output::display_text(&left.text)
+        );
+        let _ = writeln!(
+            rendered,
+            "    Right: {}",
+            fallow_output::display_text(&right.text)
+        );
     }
     if let Some(reason) = &check.reason {
-        let _ = writeln!(rendered, "    {reason}");
+        let _ = writeln!(rendered, "    {}", fallow_output::display_text(reason));
     }
 }
 
@@ -1300,6 +1330,26 @@ mod tests {
             ),
             "{output}"
         );
+
+        reviewed.runtime_check = Some(SimilarCodeRuntimeCheck {
+            status: SimilarCodeRuntimeCheckStatus::Contradicted,
+            inputs_checked: 1,
+            input_id: Some("a1\n::error::id".to_owned()),
+            left: Some(side("x\n::error::left")),
+            right: Some(side("y\n::error::right")),
+            reason: Some("r\n::error::reason".to_owned()),
+        });
+        let mut output = String::new();
+        render_reviewed_candidate(&mut output, &reviewed);
+        for line in output.lines() {
+            assert!(
+                !line.trim_start().starts_with("::error::"),
+                "embedded newline escaped onto its own line: {output}"
+            );
+        }
+        assert!(output.contains(r"Left:  x\n::error::left"), "{output}");
+        assert!(output.contains(r"Right: y\n::error::right"), "{output}");
+        assert!(output.contains(r"    r\n::error::reason"), "{output}");
     }
 
     #[test]

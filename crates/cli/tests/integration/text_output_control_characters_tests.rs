@@ -652,3 +652,203 @@ fn a_sink_candidate_keeps_its_file_name_on_its_line_with_color_on_and_off() {
         );
     }
 }
+
+#[test]
+fn a_flag_name_stays_on_its_line_and_in_its_cell() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_package(root);
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { useFeatureFlag } from 'launchdarkly-react-client-sdk';\n\
+         export const active = useFeatureFlag(\"a\\n::notice title=Note::\\u001b[8m`|b\");\n",
+    )
+    .unwrap();
+
+    for color in [false, true] {
+        let output = run_with_color(root, &["flags"], color);
+        assert_eq!(output.code, 0, "stderr:\n{}", output.stderr);
+        assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, "flags human");
+        assert!(
+            !output.stdout.contains(HIDE_SEQUENCE),
+            "color {color}: flag name sent a terminal sequence:\n{}",
+            output.stdout
+        );
+    }
+
+    let compact = run_fallow_in_root("flags", root, &["--format", "compact"]);
+    assert_eq!(compact.code, 0, "stderr:\n{}", compact.stderr);
+    assert_no_line_starts_with(&compact.stdout, RUNNER_PREFIX, "flags compact");
+    assert!(
+        !compact.stdout.contains(HIDE_SEQUENCE),
+        "flags compact sent a terminal sequence:\n{}",
+        compact.stdout
+    );
+
+    let markdown = run_fallow_in_root("flags", root, &["--format", "markdown"]);
+    assert_eq!(markdown.code, 0, "stderr:\n{}", markdown.stderr);
+    assert_no_line_starts_with(&markdown.stdout, RUNNER_PREFIX, "flags markdown");
+    assert!(
+        !markdown.stdout.contains(HIDE_SEQUENCE),
+        "flags markdown sent a terminal sequence:\n{}",
+        markdown.stdout
+    );
+    let flag_row = markdown
+        .stdout
+        .lines()
+        .find(|line| line.starts_with("| `src/index.ts` |"))
+        .expect("markdown row for flag");
+    assert!(
+        flag_row.contains(r"\|b"),
+        "pipe inside flag name must stay escaped in table cell: {flag_row}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn guard_trace_and_inspect_print_a_file_name_on_its_line() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_package(root);
+    let bad = "src/tr\n::notice title=Note::\u{1b}[8mx.ts";
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { fn1 } from './tr\\n::notice title=Note::\\u001b[8mx';\nexport const out = fn1();\n",
+    )
+    .unwrap();
+    std::fs::write(root.join(bad), "export function fn1() { return 1; }\n").unwrap();
+
+    for (label, args) in [
+        ("guard", vec!["guard", bad]),
+        ("trace --path", vec!["trace", "--path", "src/index.ts", bad]),
+        ("trace chain", vec!["trace", &format!("{bad}:fn1")]),
+        ("inspect human", vec!["inspect", "--file", bad]),
+        (
+            "inspect compact",
+            vec!["inspect", "--file", bad, "--format", "compact"],
+        ),
+    ] {
+        let output = run_fallow_in_root(args[0], root, &args[1..]);
+        assert_eq!(output.code, 0, "{label}: stderr:\n{}", output.stderr);
+        assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, label);
+        assert_no_line_starts_with(&output.stderr, RUNNER_PREFIX, label);
+        assert!(
+            !output.stdout.contains(HIDE_SEQUENCE),
+            "{label}: stdout leaked terminal sequence:\n{}",
+            output.stdout
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn each_text_command_escapes_the_names_of_a_project() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let bad = "src/ev\n::notice title=Note::\u{1b}[8mx.ts";
+    let config = serde_json::json!({
+        "entry": ["src/index.ts"],
+        "boundaries": {
+            "zones": [
+                { "name": "app\n::notice title=Note::z", "patterns": ["src/index.ts"] },
+                { "name": "lib\n::notice title=Note::z", "patterns": ["src/ev*.ts"] }
+            ],
+            "rules": [
+                { "from": "app\n::notice title=Note::z", "allow": [] }
+            ]
+        }
+    });
+    audit_repo(
+        root,
+        &[
+            (".fallowrc.json", &config.to_string()),
+            ("src/index.ts", "export const kept = 1;\n"),
+            (bad, "export const unused = 1;\n"),
+        ],
+        &[(
+            "src/index.ts",
+            "import { unused } from './ev\\n::notice title=Note::\\u001b[8mx';\nexport const kept = unused;\n",
+        )],
+    );
+
+    let checks: &[(&str, &[&str])] = &[
+        ("project boundaries", &["project", "boundaries"]),
+        (
+            "architecture markdown",
+            &["architecture", "--format", "markdown"],
+        ),
+        ("audit", &["audit", "--base", "main", "--no-cache"]),
+        (
+            "audit brief",
+            &["audit", "--base", "main", "--no-cache", "--brief"],
+        ),
+        (
+            "audit walkthrough",
+            &["audit", "--base", "main", "--no-cache", "--walkthrough"],
+        ),
+        (
+            "audit walkthrough markdown",
+            &[
+                "audit",
+                "--base",
+                "main",
+                "--no-cache",
+                "--walkthrough",
+                "--format",
+                "markdown",
+            ],
+        ),
+        ("fix dry-run", &["fix", "--dry-run"]),
+        ("security blind-spots", &["security", "blind-spots"]),
+    ];
+
+    for (label, args) in checks {
+        let output = run_with_color(root, args, false);
+        assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, label);
+        assert_no_line_starts_with(&output.stderr, RUNNER_PREFIX, label);
+        assert!(
+            !output.stdout.contains(HIDE_SEQUENCE),
+            "{label}: stdout leaked terminal sequence:\n{}",
+            output.stdout
+        );
+        assert!(
+            !output.stderr.contains(HIDE_SEQUENCE),
+            "{label}: stderr leaked terminal sequence:\n{}",
+            output.stderr
+        );
+    }
+}
+
+#[test]
+fn an_invalid_rule_pack_name_stays_on_its_error_line() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_package(root);
+    std::fs::write(root.join("src/index.ts"), "export const x = 1;\n").unwrap();
+    std::fs::write(
+        root.join("pack.json"),
+        serde_json::json!({
+            "name": "bad\n::notice title=Note::pack",
+            "rules": [{ "id": "r1", "kind": "banned-call", "callees": ["eval"], "zones": ["z\n::notice title=Note::x"] }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rulePacks":["pack.json"]}"#,
+    )
+    .unwrap();
+
+    for (label, args) in [
+        ("rule-pack list", &["config", "rule-pack", "list"][..]),
+        (
+            "rule-pack test",
+            &["config", "rule-pack", "test", "pack.json"][..],
+        ),
+    ] {
+        let output = run_fallow_in_root(args[0], root, &args[1..]);
+        assert_no_line_starts_with(&output.stdout, RUNNER_PREFIX, label);
+        assert_no_line_starts_with(&output.stderr, RUNNER_PREFIX, label);
+    }
+}

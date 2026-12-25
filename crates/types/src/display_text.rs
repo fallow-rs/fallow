@@ -68,12 +68,25 @@ pub fn display_path(path: &Path) -> String {
     display_text(&path.to_string_lossy()).into_owned()
 }
 
-/// The length in bytes of the color sequence (`ESC [ <digits and ;> m`) at
+/// Whether `code` is an SGR parameter that Fallow's renderers write.
+/// Any other parameter (for example `8`, concealed text) is escaped by
+/// [`display_line`].
+fn is_written_style(code: &str) -> bool {
+    matches!(
+        code,
+        "0" | "1" | "2" | "3" | "31" | "32" | "33" | "34" | "35" | "36" | "90"
+    )
+}
+
+/// The length in bytes of a written color sequence (`ESC [ <styles> m`) at
 /// the start of `rest`, or `None` when `rest` does not start with one.
 fn color_sequence_len(rest: &str) -> Option<usize> {
     let params = rest.strip_prefix("\u{1B}[")?;
-    let end = params.find(|ch: char| !(ch.is_ascii_digit() || ch == ';'))?;
-    params[end..].starts_with('m').then_some(2 + end + 1)
+    let end = params.find('m')?;
+    params[..end]
+        .split(';')
+        .all(is_written_style)
+        .then_some(2 + end + 1)
 }
 
 /// A rendered, colored text line: the [`display_text`] escapes for every
@@ -176,6 +189,16 @@ mod tests {
             display_line(line),
             "\u{1B}[1m./helper\\n::notice\u{1B}[0m \\u{001B}[2J"
         );
+    }
+
+    #[test]
+    fn a_colored_line_escapes_a_style_that_no_renderer_writes() {
+        for style in ["8", "1;8", "7", "5", "30", "38;5;0", ""] {
+            assert_eq!(
+                display_line(&format!("\u{1B}[1;31mx\u{1B}[0m\u{1B}[{style}my")),
+                format!("\u{1B}[1;31mx\u{1B}[0m\\u{{001B}}[{style}my")
+            );
+        }
     }
 
     #[test]

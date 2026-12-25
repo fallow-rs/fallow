@@ -624,7 +624,12 @@ pub struct RulePackError {
 
 impl std::fmt::Display for RulePackError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {}", self.path.display(), self.message)
+        write!(
+            f,
+            "{}: {}",
+            fallow_types::display_text::display_path(&self.path),
+            fallow_types::display_text::display_text(&self.message)
+        )
     }
 }
 

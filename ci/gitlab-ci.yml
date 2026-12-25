@@ -539,6 +539,16 @@ variables:
         *) echo "ERROR: Invalid Fallow command."; exit 2 ;;
       esac
 
+      # The job writes these files in the checkout with a redirection, and a
+      # redirection follows a link. The rule is the one of gitlab_check_job_files
+      # in ci/scripts/gitlab_common.sh, which not every job has.
+      for name in gl-code-quality-report.json fallow-codequality-stderr.log fallow-gates.env; do
+        if [ -L "$name" ] || { [ -e "$name" ] && [ ! -f "$name" ]; }; then
+          echo "ERROR: ${name} must be a regular file, not a symlink or another file type"
+          exit 2
+        fi
+      done
+
       if [ -s /tmp/fallow-bin-dir ]; then
         PATH="$(cat /tmp/fallow-bin-dir):${PATH}"
         export PATH

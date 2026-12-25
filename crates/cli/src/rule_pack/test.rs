@@ -230,7 +230,7 @@ fn emit_human(
     }
 
     for summary in summaries.iter().filter(|summary| summary.findings > 0) {
-        outln!(
+        crate::report::sink::textln!(
             "{}  {}/{}  {} finding{}",
             summary.severity,
             summary.pack,
@@ -241,7 +241,7 @@ fn emit_human(
         for finding in findings.iter().filter(|finding| {
             finding.violation.pack == summary.pack && finding.violation.rule_id == summary.rule_id
         }) {
-            outln!(
+            crate::report::sink::textln!(
                 "  {}:{}:{}  matched \"{}\"",
                 fallow_types::path_util::display_relative(root, &finding.violation.path),
                 finding.violation.line,
@@ -258,7 +258,7 @@ fn emit_human(
     if !empty.is_empty() {
         outln!("no findings:");
         for summary in empty {
-            outln!(
+            crate::report::sink::textln!(
                 "  {}  {}/{}  {}",
                 summary.severity,
                 summary.pack,

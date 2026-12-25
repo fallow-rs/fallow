@@ -63,6 +63,8 @@ check_cache_stamp() {
 write_cache_stamp() {
   local digest=$1
   mkdir -p "$(dirname -- "$STAMP_FILE")"
+  # 'rm' removes a link itself, and the redirection would follow it.
+  rm -f -- "$STAMP_FILE"
   printf '%s\n' "$digest" > "$STAMP_FILE"
 }
 
