@@ -617,11 +617,16 @@ pub struct BoundaryRule {
     pub allow_type_only: Vec<String>,
 }
 
+pub use super::zone_matcher::ZoneMatcher;
+
 /// Resolved boundary config with pre-compiled glob matchers.
 #[derive(Debug, Clone, Default)]
 pub struct ResolvedBoundaryConfig {
     /// Compiled zones.
     pub zones: Vec<ResolvedZone>,
+    /// Single-pass glob-set index built from `zones`, when resolved.
+    #[doc(hidden)]
+    pub zone_matcher: Option<ZoneMatcher>,
     /// Compiled rules.
     pub rules: Vec<ResolvedBoundaryRule>,
     /// Captured logical groups.
@@ -1419,8 +1424,12 @@ impl BoundaryConfig {
             })
             .collect();
 
+        let zones = self.resolve_zones();
+        let zone_matcher = ZoneMatcher::compile(&zones);
+
         ResolvedBoundaryConfig {
-            zones: self.resolve_zones(),
+            zones,
+            zone_matcher,
             rules,
             logical_groups: Vec::new(),
             coverage: self.resolve_coverage(),
@@ -1856,6 +1865,9 @@ impl ResolvedBoundaryConfig {
     /// Classify a project-relative path into a zone.
     #[must_use]
     pub fn classify_zone(&self, relative_path: &str) -> Option<&str> {
+        if let Some(matcher) = &self.zone_matcher {
+            return matcher.classify(&self.zones, relative_path);
+        }
         // A candidate normalizes its path once. Unscoped zones share one
         // candidate, so a path is not normalized again for every glob.
         let unscoped = crate::normalize_match_path(std::path::Path::new(relative_path));

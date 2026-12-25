@@ -2116,3 +2116,106 @@ fn unreachable_config_file_with_dead_reference_is_skipped() {
         "unreachable non-config file with a reference must still be analyzed"
     );
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]
+fn ignore_exports_used_in_file_pins_unused_and_namespace_escape_output() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sources = [
+        (
+            "entry.ts",
+            "import { usedExt } from './lib';\nimport * as ns from './ns_target';\nconsole.log(usedExt, ns);\n",
+        ),
+        (
+            "lib.ts",
+            "export const usedExt = 1;\nexport const usedLocal = 2;\nexport const dead = 3;\nconsole.log(usedLocal);\n",
+        ),
+        (
+            "ns_target.ts",
+            "export const nsUsedLocal = 1;\nexport const nsDead = 2;\nconsole.log(nsUsedLocal);\n",
+        ),
+    ];
+    let files: Vec<DiscoveredFile> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, (name, src))| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, src).expect("write fixture");
+            DiscoveredFile {
+                id: FileId(i as u32),
+                path,
+                size_bytes: src.len() as u64,
+            }
+        })
+        .collect();
+    let modules: Vec<ModuleInfo> = files
+        .iter()
+        .map(|f| fallow_extract::parse_single_file(f).expect("parse fixture"))
+        .collect();
+    let mut resolved: Vec<ResolvedModule> = files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| ResolvedModule {
+            file_id: FileId(i as u32),
+            path: file.path.clone(),
+            exports: std::sync::Arc::clone(&modules[i].exports),
+            ..Default::default()
+        })
+        .collect();
+    resolved[0].whole_object_uses = std::sync::Arc::clone(&modules[0].whole_object_uses);
+    resolved[0].resolved_imports = vec![
+        ResolvedImport {
+            info: modules[0].imports[0].clone(),
+            target: ResolveResult::InternalModule(FileId(1)),
+        },
+        ResolvedImport {
+            info: modules[0].imports[1].clone(),
+            target: ResolveResult::InternalModule(FileId(2)),
+        },
+    ];
+    let entry_points = vec![EntryPoint {
+        path: files[0].path.clone(),
+        source: EntryPointSource::ManualEntry,
+    }];
+    let graph = ModuleGraph::build(&resolved, &entry_points, &files);
+    let mut config = fallow_config::FallowConfig {
+        ignore_exports_used_in_file: fallow_config::IgnoreExportsUsedInFileConfig::Bool(true),
+        ..Default::default()
+    }
+    .resolve(
+        dir.path().to_path_buf(),
+        fallow_config::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    config.rules.unused_exports = fallow_config::Severity::Error;
+    let suppressions = SuppressionContext::empty();
+    let line_offsets = FxHashMap::default();
+
+    let (exports, types, stale) = find_unused_exports(
+        &graph,
+        &modules,
+        &config,
+        None,
+        &suppressions,
+        &line_offsets,
+    );
+    let export_names: Vec<&str> = exports.iter().map(|e| e.export_name.as_str()).collect();
+    assert_eq!(export_names, vec!["dead"]);
+    assert!(types.is_empty());
+    assert!(stale.is_empty());
+
+    let escapes = find_namespace_escape_candidates(UnusedExportInput {
+        graph: &graph,
+        modules: &modules,
+        config: &config,
+        plugin_result: None,
+        suppressions: &suppressions,
+        line_offsets_by_file: &line_offsets,
+    });
+    assert_eq!(escapes.len(), 1);
+    assert_eq!(escapes[0].target, FileId(2));
+    assert_eq!(escapes[0].hidden_exports, 1);
+}

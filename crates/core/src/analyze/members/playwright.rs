@@ -180,7 +180,7 @@ fn playwright_indexed_access_targets(
 
 fn build_playwright_fixture_targets(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &[ModuleInfo],
     indexes: &MemberPassIndexes<'_>,
 ) -> FxHashMap<ExportKey, FxHashMap<String, Vec<ExportKey>>> {
@@ -536,7 +536,7 @@ fn push_playwright_fixture_type_target(
 
 fn build_playwright_fixture_type_targets(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     instance_bindings_by_class: &FxHashMap<ExportKey, &[(String, String)]>,
 ) -> FxHashMap<ExportKey, FxHashMap<String, Vec<ExportKey>>> {
@@ -583,7 +583,7 @@ fn build_playwright_fixture_type_targets(
 
 pub(super) fn propagate_playwright_fixture_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &[ModuleInfo],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,

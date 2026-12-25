@@ -120,7 +120,7 @@ impl<'a> WorkersImports<'a> {
 /// credited exported class inherits the same handlers through
 /// `parent_to_children`.
 pub(super) fn build_cloudflare_runtime_subclass_handlers(
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &[ModuleInfo],
     parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
 ) -> FxHashMap<ExportKey, &'static [&'static str]> {

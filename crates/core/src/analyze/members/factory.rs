@@ -358,7 +358,7 @@ fn context_key_origin(
 /// false-negative, never a false positive. See issue #1858.
 pub(super) fn propagate_factory_return_object_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
@@ -519,7 +519,7 @@ fn exported_object_container_keys<'a, 'b>(
 /// Credit a member reached through a class instance stored in an exported object.
 pub(super) fn propagate_exported_object_instance_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
     whole_object_used_exports: &mut FxHashSet<ExportKey>,

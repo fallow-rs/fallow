@@ -1603,6 +1603,7 @@ fn resolved_boundary_config_empty() {
 fn resolved_boundary_config_with_only_logical_groups_not_empty() {
     let resolved = ResolvedBoundaryConfig {
         zones: vec![],
+        zone_matcher: None,
         rules: vec![],
         logical_groups: vec![LogicalGroup {
             name: "features".to_string(),
@@ -1878,4 +1879,69 @@ fn same_named_zones_with_equivalent_roots_merge_without_folding() {
         zones[0].patterns,
         ["packages/[[]a[]]/src/**", "packages/b/src/**"]
     );
+}
+
+#[test]
+fn classify_zone_pins_first_match_and_scoped_roots() {
+    let config = BoundaryConfig {
+        zones: vec![
+            BoundaryZone {
+                name: "special".to_string(),
+                patterns: vec!["src/shared/special/**".to_string()],
+                ..BoundaryZone::default()
+            },
+            BoundaryZone {
+                name: "shared".to_string(),
+                patterns: vec!["src/shared/**".to_string()],
+                ..BoundaryZone::default()
+            },
+            BoundaryZone {
+                name: "scoped-literal".to_string(),
+                root: Some("apps/[id]".to_string()),
+                patterns: vec!["src/**".to_string()],
+                ..BoundaryZone::default()
+            },
+            BoundaryZone {
+                name: "scoped-all".to_string(),
+                root: Some("packages/app".to_string()),
+                patterns: vec!["**/".to_string()],
+                ..BoundaryZone::default()
+            },
+            BoundaryZone {
+                name: "double-slash".to_string(),
+                root: Some("packages/slash//".to_string()),
+                patterns: vec!["src/**".to_string()],
+                ..BoundaryZone::default()
+            },
+            BoundaryZone {
+                name: "catch-all".to_string(),
+                patterns: vec!["src/**".to_string()],
+                ..BoundaryZone::default()
+            },
+        ],
+        ..BoundaryConfig::default()
+    }
+    .resolve();
+
+    let mut fallback = config.clone();
+    fallback.zone_matcher = None;
+
+    let cases = [
+        ("src/shared/special/a.ts", Some("special")),
+        ("src/shared/b.ts", Some("shared")),
+        ("apps/[id]/src/page.ts", Some("scoped-literal")),
+        ("apps/i/src/page.ts", None),
+        ("packages/app/src/index.ts", Some("scoped-all")),
+        ("packages/slash/src/index.ts", None),
+        ("src/other/c.ts", Some("catch-all")),
+        ("scripts/build.mjs", None),
+    ];
+    for (path, expected) in cases {
+        assert_eq!(config.classify_zone(path), expected, "globset: {path}");
+        assert_eq!(
+            config.classify_zone(path),
+            fallback.classify_zone(path),
+            "parity with linear fallback: {path}"
+        );
+    }
 }

@@ -451,7 +451,7 @@ fn resolve_class_this_chain_targets(
 
 pub(super) fn propagate_accesses_through_typed_instance_bindings(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &[ModuleInfo],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,

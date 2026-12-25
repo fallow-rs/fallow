@@ -96,9 +96,9 @@ fn credit_angular_token_chain_member(input: &mut AngularTokenChainCreditInput<'_
     }
 }
 
-fn build_angular_template_refs(
-    resolved_modules: &[ResolvedModule],
-) -> FxHashMap<FileId, Vec<&str>> {
+fn build_angular_template_refs<'a>(
+    resolved_modules: &[&'a ResolvedModule],
+) -> FxHashMap<FileId, Vec<&'a str>> {
     resolved_modules
         .iter()
         .filter_map(|module| {
@@ -115,9 +115,9 @@ fn build_angular_template_refs(
         .collect()
 }
 
-fn build_angular_template_chain_accesses(
-    resolved_modules: &[ResolvedModule],
-) -> FxHashMap<FileId, Vec<(&str, &str)>> {
+fn build_angular_template_chain_accesses<'a>(
+    resolved_modules: &[&'a ResolvedModule],
+) -> FxHashMap<FileId, Vec<(&'a str, &'a str)>> {
     resolved_modules
         .iter()
         .filter_map(|module| {
@@ -147,7 +147,7 @@ struct AngularTemplateRefContext<'a, 'b> {
 }
 
 impl AngularTemplateRefContext<'_, '_> {
-    fn propagate(&mut self, resolved_modules: &[ResolvedModule]) {
+    fn propagate(&mut self, resolved_modules: &[&ResolvedModule]) {
         if self.refs.is_empty() {
             return;
         }
@@ -217,7 +217,7 @@ pub(super) struct InterfaceImplementationContracts {
 
 pub(super) fn build_member_heritage_context<'a>(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &'a [ModuleInfo],
     indexes: &MemberPassIndexes<'_>,
 ) -> MemberHeritageContext<'a> {
@@ -301,7 +301,7 @@ pub(super) fn propagate_interface_member_accesses(
 
 pub(super) fn propagate_angular_template_member_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     heritage_context: &MemberHeritageContext<'_>,
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
@@ -365,7 +365,7 @@ impl AngularTemplateChainContext<'_, '_> {
         }
     }
 
-    fn propagate(&mut self, resolved_modules: &[ResolvedModule], indexes: &MemberPassIndexes<'_>) {
+    fn propagate(&mut self, resolved_modules: &[&ResolvedModule], indexes: &MemberPassIndexes<'_>) {
         if self.chain_accesses.is_empty() {
             return;
         }
@@ -404,7 +404,7 @@ impl AngularTemplateChainContext<'_, '_> {
 /// `extends` clause.
 pub(super) fn build_parent_to_children(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
 ) -> FxHashMap<ExportKey, Vec<ExportKey>> {
     let mut parent_to_children: FxHashMap<ExportKey, Vec<ExportKey>> = FxHashMap::default();
@@ -566,7 +566,7 @@ fn close_downward(
 
 fn build_interface_implementation_contracts(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     class_heritage_by_file: &FxHashMap<FileId, &[fallow_types::extract::ClassHeritageInfo]>,
     indexes: &MemberPassIndexes<'_>,
     required_by_type: &RequiredTypeMemberIndex,

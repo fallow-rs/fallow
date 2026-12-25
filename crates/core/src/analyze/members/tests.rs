@@ -32,10 +32,11 @@ fn find_unused_members(
     user_class_member_allowlist: &[UsedClassMemberRule],
     ignore_decorators: &[String],
 ) -> (Vec<UnusedMember>, Vec<UnusedMember>) {
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
     let results = find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
         root: Path::new("/project"),
         graph,
-        resolved_modules,
+        resolved_modules: &resolved_refs,
         modules,
         suppressions,
         line_offsets_by_file,
@@ -344,10 +345,11 @@ fn run_playwright_fixture_pass(
     resolved_modules: &[ResolvedModule],
 ) -> FxHashMap<ExportKey, FxHashSet<String>> {
     let mut accessed_members = FxHashMap::default();
-    let indexes = MemberPassIndexes::build(resolved_modules);
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
+    let indexes = MemberPassIndexes::build(&resolved_refs);
     propagate_playwright_fixture_accesses(
         graph,
-        resolved_modules,
+        &resolved_refs,
         &[],
         &indexes,
         &mut accessed_members,
@@ -632,7 +634,7 @@ fn typed_instance_export_binding_fact_builds_target_map() {
         &[make_export_with_members("StaleService", vec![], Some(0))],
     );
 
-    let resolved_modules = vec![ResolvedModule {
+    let resolved_modules = [ResolvedModule {
         file_id: FileId(0),
         path: PathBuf::from("/src/entry.ts"),
         resolved_imports: vec![
@@ -651,7 +653,8 @@ fn typed_instance_export_binding_fact_builds_target_map() {
         ..Default::default()
     }];
 
-    let indexes = MemberPassIndexes::build(&resolved_modules);
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
+    let indexes = MemberPassIndexes::build(&resolved_refs);
     let instance_targets = build_instance_export_targets(&graph, &indexes);
 
     assert_eq!(
@@ -685,7 +688,7 @@ fn typed_factory_call_fact_credits_class_member() {
         ]);
         export_info
     };
-    let resolved_modules = vec![
+    let resolved_modules = [
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
@@ -713,7 +716,8 @@ fn typed_factory_call_fact_credits_class_member() {
     ];
 
     let mut accessed_members = FxHashMap::default();
-    let indexes = MemberPassIndexes::build(&resolved_modules);
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
+    let indexes = MemberPassIndexes::build(&resolved_refs);
     propagate_factory_call_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = accessed_members
@@ -752,7 +756,7 @@ fn typed_fluent_chain_fact_credits_class_member() {
         ]);
         export_info
     };
-    let resolved_modules = vec![
+    let resolved_modules = [
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
@@ -780,7 +784,8 @@ fn typed_fluent_chain_fact_credits_class_member() {
     ];
 
     let mut accessed_members = FxHashMap::default();
-    let indexes = MemberPassIndexes::build(&resolved_modules);
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
+    let indexes = MemberPassIndexes::build(&resolved_refs);
     propagate_fluent_chain_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = &accessed_members[&ExportKey::new(FileId(1), "EventBuilder")];
@@ -817,7 +822,7 @@ fn typed_fluent_chain_new_fact_credits_class_member() {
         ]);
         export_info
     };
-    let resolved_modules = vec![
+    let resolved_modules = [
         ResolvedModule {
             file_id: FileId(0),
             path: PathBuf::from("/src/entry.ts"),
@@ -852,7 +857,8 @@ fn typed_fluent_chain_new_fact_credits_class_member() {
     ];
 
     let mut accessed_members = FxHashMap::default();
-    let indexes = MemberPassIndexes::build(&resolved_modules);
+    let resolved_refs: Vec<&ResolvedModule> = resolved_modules.iter().collect();
+    let indexes = MemberPassIndexes::build(&resolved_refs);
     propagate_fluent_chain_new_accesses(&graph, &indexes, &mut accessed_members);
 
     let credited = accessed_members

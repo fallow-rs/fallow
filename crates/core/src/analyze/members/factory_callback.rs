@@ -15,7 +15,7 @@ struct CallbackProducer {
 
 pub(super) fn propagate_callback_factory_accesses(
     graph: &ModuleGraph,
-    modules: &[ResolvedModule],
+    modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     sources: &FactoryPropertySources<'_>,
     accessed: &mut FxHashMap<ExportKey, FxHashSet<String>>,
@@ -109,7 +109,7 @@ fn vue_package(source: &str, target: &ResolveResult) -> bool {
 
 fn vue_computed_bindings(
     graph: &ModuleGraph,
-    modules: &[ResolvedModule],
+    modules: &[&ResolvedModule],
     imports: &FxHashMap<(FileId, &str), &ResolvedImport>,
 ) -> FxHashSet<EffectiveExportBinding> {
     let mut bindings = FxHashSet::default();

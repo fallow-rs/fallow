@@ -565,7 +565,7 @@ fn is_global_declaration_file(module: &ResolvedModule) -> bool {
 impl<'a> MemberPassIndexes<'a> {
     /// Build the local-export-key map in parallel with the single-pass module
     /// and fact index scan, keeping borrow lifetimes simple across all passes.
-    fn build(resolved_modules: &'a [ResolvedModule]) -> Self {
+    fn build(resolved_modules: &'a [&'a ResolvedModule]) -> Self {
         let (
             local_keys_by_file,
             (
@@ -597,7 +597,7 @@ impl<'a> MemberPassIndexes<'a> {
                 let mut has_exported_factory_return_object_shapes = false;
                 let mut has_instance_returning_static = false;
                 let mut facts = fact_index::MemberFactIndex::default();
-                for module in resolved_modules {
+                for &module in resolved_modules {
                     module_by_id.insert(module.file_id, module);
                     has_exported_factory_returns |= !module.exported_factory_returns.is_empty();
                     has_exported_factory_return_object_shapes |=
@@ -672,7 +672,7 @@ impl<'a> MemberPassIndexes<'a> {
 pub(super) struct UnusedMemberScanInput<'a> {
     pub(super) root: &'a Path,
     pub(super) graph: &'a ModuleGraph,
-    pub(super) resolved_modules: &'a [ResolvedModule],
+    pub(super) resolved_modules: &'a [&'a ResolvedModule],
     pub(super) modules: &'a [ModuleInfo],
     pub(super) suppressions: &'a SuppressionContext<'a>,
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
@@ -1129,7 +1129,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
 /// `parent_to_children` downward so a transitive local subclass
 /// (`class B extends A` where `A extends PointerInteraction`) is covered too.
 fn build_ol_interaction_subclass_keys(
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     parent_to_children: &FxHashMap<ExportKey, Vec<ExportKey>>,
 ) -> FxHashSet<ExportKey> {
     let mut ol_keys: FxHashSet<ExportKey> = FxHashSet::default();
@@ -1783,7 +1783,7 @@ impl<'g, 'r> NamespaceRootTargets<'g, 'r> {
 
 fn collect_direct_member_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
 ) -> MemberAccessCollections {
     let mut accessed_members: FxHashMap<ExportKey, FxHashSet<String>> = FxHashMap::default();

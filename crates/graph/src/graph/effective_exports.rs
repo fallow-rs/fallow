@@ -138,6 +138,10 @@ pub(in crate::graph) struct ExportNameId(usize);
 
 impl ExportNameId {
     const DEFAULT: Self = Self(0);
+
+    pub(super) const fn index(self) -> usize {
+        self.0
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -498,6 +502,19 @@ impl EffectiveExportIndex {
         }
     }
 
+    pub(super) fn resolve_id(
+        &self,
+        file_id: FileId,
+        name: ExportNameId,
+        namespace: ExportNamespace,
+    ) -> EffectiveExportResolution {
+        self.resolutions
+            .get(&ExportKey::new(file_id, name))
+            .map_or(EffectiveExportResolution::Missing, |resolutions| {
+                resolutions.effective(namespace)
+            })
+    }
+
     pub(super) fn resolve(
         &self,
         file_id: FileId,
@@ -507,11 +524,7 @@ impl EffectiveExportIndex {
         let Some(name) = self.name_ids.get(name) else {
             return EffectiveExportResolution::Missing;
         };
-        self.resolutions
-            .get(&ExportKey::new(file_id, *name))
-            .map_or(EffectiveExportResolution::Missing, |resolutions| {
-                resolutions.effective(namespace)
-            })
+        self.resolve_id(file_id, *name, namespace)
     }
 
     /// Resolve `name` on `file_id` to a declaration in type space only: an
@@ -708,7 +721,7 @@ impl EffectiveExportIndex {
     }
 
     /// Interned names indexed by their id, for reporting an id back as text.
-    fn name_table(&self) -> Vec<&str> {
+    pub(super) fn name_table(&self) -> Vec<&str> {
         let mut table = vec![""; self.name_ids.len()];
         for (name, id) in &self.name_ids {
             if let Some(slot) = table.get_mut(id.0) {
@@ -723,24 +736,29 @@ impl EffectiveExportIndex {
         file_id: FileId,
         namespace: ExportNamespace,
     ) -> FxHashSet<EffectiveExportBinding> {
+        let mut bindings = FxHashSet::default();
+        self.extend_unique_bindings(file_id, namespace, &mut bindings);
+        bindings
+    }
+
+    pub(super) fn extend_unique_bindings(
+        &self,
+        file_id: FileId,
+        namespace: ExportNamespace,
+        bindings: &mut FxHashSet<EffectiveExportBinding>,
+    ) {
         let Some(names) = self.names_by_file.get(&file_id) else {
-            return FxHashSet::default();
+            return;
         };
-        names
-            .iter()
-            .filter_map(|name| {
-                match self
-                    .resolutions
-                    .get(&ExportKey::new(file_id, *name))?
-                    .effective(namespace)
-                {
-                    EffectiveExportResolution::Unique(binding) => Some(binding),
-                    EffectiveExportResolution::Missing | EffectiveExportResolution::Ambiguous => {
-                        None
-                    }
-                }
-            })
-            .collect()
+        for &name in names {
+            if let Some(EffectiveExportResolution::Unique(binding)) = self
+                .resolutions
+                .get(&ExportKey::new(file_id, name))
+                .map(|resolutions| resolutions.effective(namespace))
+            {
+                bindings.insert(binding);
+            }
+        }
     }
 
     pub(super) fn declaration_group_slots(&self, binding: EffectiveExportBinding) -> &[usize] {
@@ -993,6 +1011,9 @@ impl ReExportEdges {
                 let Some(source) = re_export.target.internal_file_id() else {
                     continue;
                 };
+                if is_loader_re_export(modules, re_export, source) {
+                    continue;
+                }
                 edges
                     .sources_by_barrel
                     .entry(module.file_id)
@@ -1111,6 +1132,21 @@ fn has_implicit_default(module: &ResolvedModule) -> bool {
                 .any(|re_export| re_export.info.exported_name == "default"))
 }
 
+fn is_loader_re_export(
+    modules: &[ResolvedModule],
+    re_export: &crate::resolve::ResolvedReExport,
+    source: FileId,
+) -> bool {
+    crate::resolve::InlineLoaderRequest::resolved(&re_export.info.source, || {
+        modules
+            .get(source.0 as usize)
+            .filter(|m| m.file_id == source)
+            .or_else(|| modules.iter().find(|m| m.file_id == source))
+            .map(|m| m.path.as_path())
+    })
+    .is_some()
+}
+
 fn collect_observers(
     modules: &[ResolvedModule],
     type_fallback_modules: &FxHashSet<FileId>,
@@ -1138,6 +1174,9 @@ fn collect_observers(
                 }
                 continue;
             };
+            if is_loader_re_export(modules, re_export, source) {
+                continue;
+            }
             if re_export.info.exported_name == "*" {
                 observers
                     .star
