@@ -10,6 +10,7 @@
 //! - each kept class element and enum member is still there, in the same
 //!   class or enum and in the same order;
 //! - each kept enum member keeps its constant value;
+//! - each kept top-level statement is still a statement of its own;
 //! - no reference that resolved before the edit is unresolved after it;
 //! - no import stays behind whose binding only a removed export list used.
 //!
@@ -53,6 +54,9 @@ pub enum PostEditViolation {
         /// The key of the lost member.
         member: String,
     },
+    /// Two kept top-level statements became one, for example because the edit
+    /// removed the statement between them in code without semicolons.
+    StatementsJoined,
     /// A kept enum member has a different constant value.
     ValueChanged {
         /// The name of the enum.
@@ -100,6 +104,9 @@ impl PostEditViolation {
             Self::DeclarationLost { name } => format!("the edit also removes `{name}`"),
             Self::MemberLost { container, member } => {
                 format!("the edit also removes `{member}` of `{container}`")
+            }
+            Self::StatementsJoined => {
+                "the edit joins two statements that the file keeps".to_owned()
             }
             Self::ValueChanged {
                 enumeration,
@@ -163,6 +170,9 @@ struct Container {
 pub struct SourceFacts {
     /// The classes and enums of each kind and name, in source order.
     containers: FxHashMap<ContainerKey, Vec<Container>>,
+    /// The bytes of each top-level statement and directive in file offsets,
+    /// without a last `;`. An empty statement is not in the list.
+    statements: Vec<(u32, u32)>,
     exports: FxHashSet<String>,
     /// Exported names that provide a value, such as a namespace with values.
     value_exports: FxHashSet<String>,
@@ -211,6 +221,7 @@ impl SourceFacts {
                     facts: &mut facts,
                 };
                 collector.visit_program(&parsed.program);
+                collector.record_statements(&parsed.program);
                 collect_module_facts(
                     &parsed.program,
                     block.source_type.is_typescript_definition(),
@@ -305,6 +316,19 @@ impl SourceFacts {
                     compare_values(&key.1, before, now)?;
                 }
             }
+        }
+        let deletions = merged_ranges(deleted);
+        let kept = self
+            .statements
+            .iter()
+            .filter(|span| {
+                !deletions
+                    .iter()
+                    .any(|&(start, end)| start <= span.0 && span.1 <= end)
+            })
+            .count();
+        if facts.statements.len() < kept {
+            return Err(PostEditViolation::StatementsJoined);
         }
         let mut unresolved: Vec<&String> = facts.unresolved.difference(&self.unresolved).collect();
         unresolved.sort();
@@ -527,6 +551,20 @@ fn apply(source: &str, edits: &[SpanEdit]) -> Option<String> {
     }
     result.push_str(source.get(position..)?);
     Some(result)
+}
+
+/// `ranges` sorted by start, with ranges that touch or overlap joined to one.
+fn merged_ranges(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut sorted = ranges.to_vec();
+    sorted.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(sorted.len());
+    for (start, end) in sorted {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
 }
 
 /// Pair each class or enum of one kind and name after the edit with its
@@ -885,6 +923,20 @@ struct FactCollector<'t, 'f> {
 impl FactCollector<'_, '_> {
     fn span(&self, span: oxc_span::Span) -> (u32, u32) {
         (span.start + self.offset, span.end + self.offset)
+    }
+
+    fn record_statements(&mut self, program: &Program<'_>) {
+        let directives = program.directives.iter().map(|directive| directive.span);
+        let statements = program
+            .body
+            .iter()
+            .filter(|statement| !matches!(statement, Statement::EmptyStatement(_)))
+            .map(GetSpan::span);
+        for span in directives.chain(statements) {
+            let (start, end) = self.span(span);
+            let semicolon = u32::from(self.slice(span).ends_with(';'));
+            self.facts.statements.push((start, end - semicolon));
+        }
     }
 
     fn slice(&self, span: oxc_span::Span) -> &str {

@@ -352,3 +352,14 @@ fn a_module_needs_an_import_or_export_statement_except_in_a_component_file() {
     ));
     assert!(is_module("a.astro", "---\nconst a = 1;\n---\n<p>{a}</p>\n"));
 }
+
+#[test]
+fn refuses_a_deletion_that_joins_two_kept_statements() {
+    let source = "const a = [1]\nexport { a }\n[1, 0].forEach(String)\n";
+    assert_eq!(
+        check("a.js", source, "export { a }\n", ""),
+        Err(PostEditViolation::StatementsJoined)
+    );
+    let closed = source.replacen("[1]\n", "[1];\n", 1);
+    assert_eq!(check("a.js", &closed, "export { a }\n", ""), Ok(()));
+}

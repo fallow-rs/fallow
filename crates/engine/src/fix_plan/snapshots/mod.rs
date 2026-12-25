@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use super::{EncodingMetadata, bytes_with_optional_bom};
 use crate::source_edits::SpanEdit;
 
+mod statement_boundary;
 mod verify;
 #[cfg(test)]
 pub use verify::UnusedExportNames;
@@ -203,7 +204,9 @@ impl SourceSnapshots {
             if snapshot.edits.is_empty() {
                 continue;
             }
-            let mut edits = merge_shared_line_endings(
+            let mut edits = ordered_edits(
+                &path,
+                &snapshot.content,
                 snapshot.edits.into_iter().map(|(_, edit)| edit).collect(),
             );
             let mut result =
@@ -241,10 +244,20 @@ impl SourceSnapshots {
     }
 }
 
-/// `content` with `edits` applied. A text that ends with a line ending keeps
-/// it.
-fn apply_edits(content: &str, line_ending: &str, edits: Vec<SourceEdit>) -> String {
-    apply_ordered(content, line_ending, &mut merge_shared_line_endings(edits))
+/// `content`, the text of the file at `path`, with `edits` applied. A text
+/// that ends with a line ending keeps it.
+fn apply_edits(path: &Path, content: &str, line_ending: &str, edits: Vec<SourceEdit>) -> String {
+    apply_ordered(
+        content,
+        line_ending,
+        &mut ordered_edits(path, content, edits),
+    )
+}
+
+/// The edits that the plan writes for the queued `edits`, sorted by start:
+/// joined deletions, and a `;` where a deletion would join two statements.
+fn ordered_edits(path: &Path, content: &str, edits: Vec<SourceEdit>) -> Vec<SourceEdit> {
+    statement_boundary::separate_statements(path, content, merge_shared_line_endings(edits))
 }
 
 fn apply_ordered(content: &str, line_ending: &str, edits: &mut [SourceEdit]) -> String {

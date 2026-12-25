@@ -736,7 +736,8 @@ incomparable scopes. A valid empty diff passes.
   of each file and compares the facts of the text before and after
   (`fallow_engine::post_edit::SourceFacts`). Each `queue` call is one group.
   The check drops a group when the edited text does not parse, when a kept
-  class or enum member is lost, when a kept enum member gets another constant
+  class or enum member is lost, when two kept top-level statements become one,
+  when a kept enum member gets another constant
   value, when a reference that resolved before is unresolved after, when an
   import stays whose binding only a removed export list used, when
   declarations that TypeScript merges become partly exported
@@ -752,6 +753,9 @@ incomparable scopes. A valid empty diff passes.
   a group by their path and line. A file of a parsed type that does not parse
   before the edit keeps all its text. Each dropped entry carries `skipped: true`,
   `applied: false`, `skip_reason: "post_edit_check"` and a reason in `help`.
+  When a deletion would join two kept top-level statements in code without
+  semicolons, the plan writes a `;` in front of the second one
+  (`snapshots/statement_boundary.rs`).
   Human output prints one `Kept <path>:<line>` line on stderr. The source fixers keep their `Would remove` and `Removed` lines
   (`FixPlan::preview`) and their `Would keep` and `Kept` lines
   (`FixPlan::note`) in the plan. The orchestrator prints them after the

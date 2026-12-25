@@ -170,6 +170,7 @@ mod fix_program_meaning_tests;
 mod fix_scope_flags_tests;
 mod fix_shared_declaration_tests;
 mod fix_snapshot_tests;
+mod fix_statement_boundary_tests;
 mod fix_sveltekit_virtual_module_tests;
 mod fix_tests;
 mod fix_unread_import_tests;
