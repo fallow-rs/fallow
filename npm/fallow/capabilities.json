@@ -12367,7 +12367,7 @@
     ]
   },
   "plugins": {
-    "count": 180,
+    "count": 181,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
