@@ -5,7 +5,7 @@
 
 use super::Plugin;
 
-const ENABLERS: &[&str] = &["@tombi-toml/cli"];
+const ENABLERS: &[&str] = &["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"];
 
 /// Documented project-level Tombi configuration files.
 ///
@@ -13,7 +13,7 @@ const ENABLERS: &[&str] = &["@tombi-toml/cli"];
 /// without a `[tool.tombi]` section.
 const CONFIG_PATTERNS: &[&str] = &[".tombi.toml", "tombi.toml", ".config/tombi.toml"];
 
-const TOOLING_DEPENDENCIES: &[&str] = &["@tombi-toml/cli"];
+const TOOLING_DEPENDENCIES: &[&str] = &["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"];
 
 pub struct TombiPlugin;
 
@@ -61,11 +61,14 @@ mod tests {
     }
 
     #[test]
-    fn activates_on_tombi_cli_dependency() {
+    fn activates_on_tombi_packages() {
         let plugin = TombiPlugin;
-        assert!(
-            plugin.is_enabled_with_deps(&["@tombi-toml/cli".to_string()], Path::new("/project"))
-        );
+        for dep in ["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"] {
+            assert!(
+                plugin.is_enabled_with_deps(&[dep.to_string()], Path::new("/project")),
+                "{dep} should activate the Tombi plugin"
+            );
+        }
         assert!(!plugin.is_enabled_with_deps(&["@taplo/cli".to_string()], Path::new("/project")));
     }
 
@@ -79,8 +82,11 @@ mod tests {
     }
 
     #[test]
-    fn tooling_dependencies_include_enabler() {
+    fn tooling_dependencies_include_all_enablers() {
         let plugin = TombiPlugin;
-        assert_eq!(plugin.tooling_dependencies(), &["@tombi-toml/cli"]);
+        assert_eq!(
+            plugin.tooling_dependencies(),
+            &["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"]
+        );
     }
 }
