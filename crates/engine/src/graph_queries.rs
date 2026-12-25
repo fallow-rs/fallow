@@ -167,7 +167,26 @@ impl<'a> QueryIndex<'a> {
     fn query_cycles(&self, params: &serde_json::Value) -> Result<serde_json::Value, String> {
         let filter: CyclesFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &[])?;
-        let cycles = find_simple_cycles(self.graph, &self.rel_by_id, &path_filter);
+        let mut cycles: Vec<Vec<String>> = self
+            .graph
+            .find_cycles_with(fallow_graph::graph::CycleOptions::default())
+            .into_iter()
+            .filter_map(|cycle| {
+                let mut rels: Vec<String> = cycle
+                    .into_iter()
+                    .map(|id| self.rel_by_id.get(&id).cloned())
+                    .collect::<Option<Vec<_>>>()?;
+                if rels.len() < 2 || !rels.iter().all(|rel| path_filter.matches(rel)) {
+                    return None;
+                }
+                if let Some((min_idx, _)) = rels.iter().enumerate().min_by(|a, b| a.1.cmp(b.1)) {
+                    rels.rotate_left(min_idx);
+                }
+                Some(rels)
+            })
+            .collect();
+        cycles.sort();
+        cycles.dedup();
         Ok(serde_json::json!(cycles))
     }
 
@@ -299,7 +318,8 @@ fn collect_static_and_reexport_facts(
                 ImportedName::SideEffect => Vec::new(),
                 ImportedName::Named(n) => vec![n.to_owned()],
             };
-            let resolved_path = resolve_static_target(ctx.resolved, &imp.source, ctx.rel_by_id);
+            let target = find_static_target(ctx.resolved, &imp.source);
+            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
             let anchor = if imp.statement_span.start < imp.statement_span.end {
                 imp.statement_span.start
             } else {
@@ -311,7 +331,7 @@ fn collect_static_and_reexport_facts(
                 "line": line,
                 "col": col,
                 "source": imp.source,
-                "packageName": bare_package_name(&imp.source),
+                "packageName": package_name_for_target(&imp.source, target),
                 "resolvedPath": resolved_path,
                 "kind": "static",
                 "names": names,
@@ -325,8 +345,8 @@ fn collect_static_and_reexport_facts(
             if !matches_source(&re_exp.source) {
                 continue;
             }
-            let resolved_path =
-                resolve_re_export_target(ctx.resolved, &re_exp.source, ctx.rel_by_id);
+            let target = find_re_export_target(ctx.resolved, &re_exp.source);
+            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
             let anchor = if re_exp.statement_span.start < re_exp.statement_span.end {
                 re_exp.statement_span.start
             } else {
@@ -338,7 +358,7 @@ fn collect_static_and_reexport_facts(
                 "line": line,
                 "col": col,
                 "source": re_exp.source,
-                "packageName": bare_package_name(&re_exp.source),
+                "packageName": package_name_for_target(&re_exp.source, target),
                 "resolvedPath": resolved_path,
                 "kind": "re-export",
                 "names": vec![re_exp.imported_name.clone()],
@@ -364,14 +384,15 @@ fn collect_runtime_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde
             } else {
                 req.destructured_names.clone()
             };
-            let resolved_path = resolve_static_target(ctx.resolved, &req.source, ctx.rel_by_id);
+            let target = find_static_target(ctx.resolved, &req.source);
+            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
             let (line, col) = span_to_line_col(&ctx.module.line_offsets, req.span.start);
             out.push(serde_json::json!({
                 "path": ctx.rel,
                 "line": line,
                 "col": col,
                 "source": req.source,
-                "packageName": bare_package_name(&req.source),
+                "packageName": package_name_for_target(&req.source, target),
                 "resolvedPath": resolved_path,
                 "kind": "require",
                 "names": names,
@@ -390,15 +411,15 @@ fn collect_runtime_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde
             } else {
                 dyn_imp.destructured_names.clone()
             };
-            let resolved_path =
-                resolve_dynamic_target(ctx.resolved, &dyn_imp.source, ctx.rel_by_id);
+            let target = find_dynamic_target(ctx.resolved, &dyn_imp.source);
+            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
             let (line, col) = span_to_line_col(&ctx.module.line_offsets, dyn_imp.span.start);
             out.push(serde_json::json!({
                 "path": ctx.rel,
                 "line": line,
                 "col": col,
                 "source": dyn_imp.source,
-                "packageName": bare_package_name(&dyn_imp.source),
+                "packageName": package_name_for_target(&dyn_imp.source, target),
                 "resolvedPath": resolved_path,
                 "kind": "dynamic",
                 "names": names,
@@ -408,56 +429,56 @@ fn collect_runtime_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde
     }
 }
 
-fn resolve_static_target(
-    resolved: Option<&ResolvedModule>,
+fn find_static_target<'a>(
+    resolved: Option<&'a ResolvedModule>,
     source: &str,
-    rel_by_id: &FxHashMap<FileId, String>,
-) -> Option<String> {
-    let resolved = resolved?;
-    resolved
+) -> Option<&'a ResolveResult> {
+    resolved?
         .resolved_imports
         .iter()
         .find(|imp| imp.info.source == source)
-        .and_then(|imp| match imp.target {
-            ResolveResult::InternalModule(id) => rel_by_id.get(&id).cloned(),
-            _ => None,
-        })
+        .map(|imp| &imp.target)
 }
 
-fn resolve_re_export_target(
-    resolved: Option<&ResolvedModule>,
+fn find_re_export_target<'a>(
+    resolved: Option<&'a ResolvedModule>,
     source: &str,
-    rel_by_id: &FxHashMap<FileId, String>,
-) -> Option<String> {
-    let resolved = resolved?;
-    resolved
+) -> Option<&'a ResolveResult> {
+    resolved?
         .re_exports
         .iter()
         .find(|re_exp| re_exp.info.source == source)
-        .and_then(|re_exp| match re_exp.target {
-            ResolveResult::InternalModule(id) => rel_by_id.get(&id).cloned(),
-            _ => None,
-        })
+        .map(|re_exp| &re_exp.target)
 }
 
-fn resolve_dynamic_target(
-    resolved: Option<&ResolvedModule>,
+fn find_dynamic_target<'a>(
+    resolved: Option<&'a ResolvedModule>,
     source: &str,
-    rel_by_id: &FxHashMap<FileId, String>,
-) -> Option<String> {
-    let resolved = resolved?;
-    resolved
+) -> Option<&'a ResolveResult> {
+    resolved?
         .resolved_dynamic_imports
         .iter()
         .find(|imp| imp.info.source == source)
-        .and_then(|imp| match imp.target {
-            ResolveResult::InternalModule(id) => rel_by_id.get(&id).cloned(),
-            _ => None,
-        })
+        .map(|imp| &imp.target)
 }
 
-fn bare_package_name(specifier: &str) -> Option<String> {
+fn resolve_target_path(
+    target: &ResolveResult,
+    rel_by_id: &FxHashMap<FileId, String>,
+) -> Option<String> {
+    target
+        .internal_file_id()
+        .and_then(|id| rel_by_id.get(&id).cloned())
+}
+
+fn package_name_for_target(specifier: &str, target: Option<&ResolveResult>) -> Option<String> {
     if specifier.starts_with('.') || specifier.starts_with('/') || specifier.starts_with('#') {
+        return None;
+    }
+    if matches!(
+        target,
+        Some(ResolveResult::InternalModule(_) | ResolveResult::CommonJsInternalModule(_))
+    ) {
         return None;
     }
     Some(extract_package_name(specifier))
@@ -590,70 +611,4 @@ struct ExportsFilter {
     name: Vec<String>,
     #[serde(default)]
     is_type_only: Option<bool>,
-}
-
-/// Finds bounded simple import cycles (`<= 12` nodes, at most `100` cycles)
-/// restricted to modules matching `path_filter`, canonicalized by lowest path.
-fn find_simple_cycles(
-    graph: &ModuleGraph,
-    rel_by_id: &FxHashMap<FileId, String>,
-    path_filter: &PathFilter,
-) -> Vec<Vec<String>> {
-    const MAX_LEN: usize = 12;
-    const MAX_CYCLES: usize = 100;
-
-    let mut nodes: Vec<(FileId, &str)> = graph
-        .modules()
-        .iter()
-        .filter_map(|n| {
-            let rel = rel_by_id.get(&n.file_id)?.as_str();
-            path_filter.matches(rel).then_some((n.file_id, rel))
-        })
-        .collect();
-    nodes.sort_by(|a, b| a.1.cmp(b.1));
-    let allowed: FxHashSet<FileId> = nodes.iter().map(|(id, _)| *id).collect();
-    let mut cycles: Vec<Vec<String>> = Vec::new();
-    let mut seen_keys: FxHashSet<Vec<String>> = FxHashSet::default();
-
-    for &(start_id, start_rel) in &nodes {
-        if cycles.len() >= MAX_CYCLES {
-            break;
-        }
-        let mut stack: Vec<(FileId, Vec<FileId>)> = vec![(start_id, vec![start_id])];
-        while let Some((cur, path)) = stack.pop() {
-            if cycles.len() >= MAX_CYCLES {
-                break;
-            }
-            for next in graph.edges_for(cur) {
-                if !allowed.contains(&next) {
-                    continue;
-                }
-                if next == start_id && path.len() >= 2 {
-                    let cycle: Vec<String> = path
-                        .iter()
-                        .filter_map(|id| rel_by_id.get(id).cloned())
-                        .collect();
-                    if seen_keys.insert(cycle.clone()) {
-                        cycles.push(cycle);
-                    }
-                    continue;
-                }
-                if path.len() >= MAX_LEN || path.contains(&next) {
-                    continue;
-                }
-                let Some(next_rel) = rel_by_id.get(&next) else {
-                    continue;
-                };
-                if next_rel.as_str() <= start_rel {
-                    continue;
-                }
-                let mut next_path = path.clone();
-                next_path.push(next);
-                stack.push((next, next_path));
-            }
-        }
-    }
-
-    cycles.sort();
-    cycles
 }

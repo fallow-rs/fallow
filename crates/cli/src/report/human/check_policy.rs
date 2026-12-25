@@ -29,9 +29,16 @@ pub(super) fn build_policy_violations_section(
     for entry in &items[..shown] {
         let v = &entry.violation;
         let path = format_display_path(&v.path, root);
-        let detail = match &v.message {
-            Some(message) => format!("banned by `{}/{}`: {message}", v.pack, v.rule_id),
-            None => format!("banned by `{}/{}`", v.pack, v.rule_id),
+        let detail = if v.kind == fallow_types::results::PolicyRuleKind::Custom {
+            match &v.message {
+                Some(message) => format!("reported by `{}/{}`: {message}", v.pack, v.rule_id),
+                None => format!("reported by `{}/{}`", v.pack, v.rule_id),
+            }
+        } else {
+            match &v.message {
+                Some(message) => format!("banned by `{}/{}`: {message}", v.pack, v.rule_id),
+                None => format!("banned by `{}/{}`", v.pack, v.rule_id),
+            }
         };
         lines.push(format!(
             "  {}:{} {} {}",

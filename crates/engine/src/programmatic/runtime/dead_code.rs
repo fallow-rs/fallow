@@ -523,8 +523,9 @@ pub(super) fn map_engine_error(
         return crate::programmatic::analysis_context::cancelled_error_message(err.message())
             .with_context(context);
     }
+    let code = err.code().unwrap_or(failure_code);
     ProgrammaticError::new(format!("{failure_message}: {err}"), 2)
-        .with_code(failure_code)
+        .with_code(code)
         .with_context(context)
 }
 

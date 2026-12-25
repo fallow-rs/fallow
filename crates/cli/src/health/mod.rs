@@ -181,8 +181,22 @@ fn build_health_scope_inputs<'a>(
 fn health_err_to_exit(error: HealthError, output: OutputFormat) -> ExitCode {
     match error {
         HealthError::Message {
-            message, exit_code, ..
-        } => emit_error(&message, ErrorExitCode::passthrough(exit_code), output),
+            message,
+            exit_code,
+            code,
+        } => {
+            if let Some(code) = code {
+                crate::error::emit_coded_error_with_style(
+                    &message,
+                    Some(&code),
+                    ErrorExitCode::passthrough(exit_code),
+                    output,
+                    crate::json_style::JsonStyle::default(),
+                )
+            } else {
+                emit_error(&message, ErrorExitCode::passthrough(exit_code), output)
+            }
+        }
         HealthError::Printed(code) => ExitCode::from(code),
     }
 }

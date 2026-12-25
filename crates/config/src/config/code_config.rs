@@ -150,6 +150,8 @@ pub struct CodeConfigState {
     pub runtime: CodeRuntimeInfo,
     /// Canonical path to the evaluated code config file.
     pub config_path: PathBuf,
+    /// Additional module-resolution fallback roots captured from the host.
+    pub fallback_roots: Vec<PathBuf>,
     /// Whether the worker had `module.registerHooks` active during evaluation.
     pub load_hook: bool,
 }
@@ -160,7 +162,7 @@ impl CodeConfigState {
     /// empty so JSON configs and code configs without `customRules` keep their
     /// existing `af1:` identity unchanged.
     #[must_use]
-    pub fn code_digest(&self) -> Option<String> {
+    pub fn code_digest(&self, root: &Path) -> Option<String> {
         if self.manifest.rules.is_empty() {
             return None;
         }
@@ -180,10 +182,14 @@ impl CodeConfigState {
                 rule.exclude.join(","),
             ));
         }
-        let base_dir = self.config_path.parent();
+        let canonical_root = dunce::canonicalize(root).ok();
+        let config_dir = self.config_path.parent();
         let norm_path = |p: &Path| -> String {
-            let rel = base_dir
+            let rel = canonical_root
+                .as_deref()
                 .and_then(|base| p.strip_prefix(base).ok())
+                .or_else(|| p.strip_prefix(root).ok())
+                .or_else(|| config_dir.and_then(|base| p.strip_prefix(base).ok()))
                 .unwrap_or(p);
             rel.to_string_lossy().replace('\\', "/")
         };

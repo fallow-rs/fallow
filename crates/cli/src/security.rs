@@ -872,11 +872,7 @@ fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityR
         if err.code.as_deref() == Some("FALLOW_ALREADY_REPORTED") {
             return ExitCode::from(err.exit_code);
         }
-        crate::error::emit_error(
-            &err.message,
-            crate::exit_codes::ErrorExitCode::passthrough(err.exit_code),
-            opts.output,
-        )
+        crate::error::emit_programmatic_error(&err, opts.output, opts.json_style)
     })
 }
 

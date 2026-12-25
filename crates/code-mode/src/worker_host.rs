@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use fallow_process::ScopedChild;
+use fallow_process::{ProcessTreeTerminator, ScopedChild};
 
 use crate::protocol::{
     EVAL_TIMEOUT, HostEnvelope, HostPayload, HostQueryItem, MAX_FRAME_BYTES, MAX_HOST_QUERY_FRAMES,
@@ -375,6 +375,7 @@ where
         &mut std::process::ChildStdin,
         &mpsc::Receiver<ReaderEvent>,
         &str,
+        Option<ProcessTreeTerminator>,
     ) -> Result<T, WorkerError>,
 {
     let (runtime, parsed_version) = resolve_supported_runtime()?;
@@ -424,7 +425,7 @@ where
         let _ = stderr_tx.send(tail);
     });
 
-    let exchange_result = exchange(&mut stdin, &stdout_rx, &nonce);
+    let exchange_result = exchange(&mut stdin, &stdout_rx, &nonce, terminator.clone());
 
     let result = match exchange_result {
         Ok(res) => {
@@ -473,7 +474,7 @@ where
 /// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
 /// to start, the config throws or returns an invalid export, or evaluation times out.
 pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
-    with_worker_process(request, |stdin, stdout_rx, nonce| {
+    with_worker_process(request, |stdin, stdout_rx, nonce, _| {
         run_eval_exchange(stdin, stdout_rx, nonce, request)
     })
 }
@@ -493,10 +494,94 @@ pub fn run_custom_rules_once<F>(
 where
     F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
 {
-    with_worker_process(&request.eval, |stdin, stdout_rx, nonce| {
+    with_worker_process(&request.eval, |stdin, stdout_rx, nonce, terminator| {
         let _eval = run_eval_exchange(stdin, stdout_rx, nonce, &request.eval)?;
-        run_rules_exchange(stdin, stdout_rx, nonce, request, &mut on_query)
+        run_rules_exchange(stdin, stdout_rx, nonce, request, terminator, &mut on_query)
     })
+}
+
+fn spawn_deadline_watchdog(
+    deadline: Instant,
+    terminator: Option<ProcessTreeTerminator>,
+) -> mpsc::Sender<()> {
+    let (done_tx, done_rx) = mpsc::channel();
+    if let Some(term) = terminator {
+        thread::spawn(move || {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            if matches!(
+                done_rx.recv_timeout(wait),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let _ = term.terminate();
+            }
+        });
+    }
+    done_tx
+}
+
+fn rules_timeout_error(timeout: Duration) -> WorkerError {
+    WorkerError {
+        kind: WorkerErrorKind::Timeout,
+        message: format!(
+            "code config custom rule execution timed out after {} s",
+            timeout.as_secs()
+        ),
+        hint: Some(format!(
+            "Custom rule execution has a {} s limit. Remove slow loops or unbounded queries from custom rules.",
+            timeout.as_secs()
+        )),
+        location: None,
+        stderr_tail: None,
+    }
+}
+
+fn handle_host_query_frame<F>(
+    stdin: &mut std::process::ChildStdin,
+    nonce: &str,
+    id: u64,
+    queries: &[HostQueryItem],
+    deadline: Instant,
+    on_query: &mut F,
+) -> Result<(), WorkerError>
+where
+    F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
+{
+    if queries.len() > MAX_QUERIES_PER_FRAME {
+        return Err(WorkerError {
+            kind: WorkerErrorKind::RuleFailed,
+            message: format!(
+                "custom rule batch exceeded the {MAX_QUERIES_PER_FRAME}-query per-frame limit"
+            ),
+            hint: None,
+            location: None,
+            stderr_tail: None,
+        });
+    }
+    let results: Vec<serde_json::Value> = queries
+        .iter()
+        .map(|q| match on_query(q) {
+            Ok(value) => value,
+            Err(msg) => serde_json::json!({ "__fallow_query_error": msg }),
+        })
+        .collect();
+    if let Err(err) = send_host_frame(
+        stdin,
+        &HostEnvelope {
+            n: nonce,
+            payload: HostPayload::HostResult {
+                id,
+                results: &results,
+            },
+        },
+    ) {
+        if Instant::now() >= deadline {
+            return Err(rules_timeout_error(RULES_TIMEOUT));
+        }
+        return Err(protocol_error(&format!(
+            "failed to send host_result frame: {err}"
+        )));
+    }
+    Ok(())
 }
 
 fn run_rules_exchange<F>(
@@ -504,12 +589,16 @@ fn run_rules_exchange<F>(
     stdout_rx: &mpsc::Receiver<ReaderEvent>,
     nonce: &str,
     request: &RunRulesRequest,
+    terminator: Option<ProcessTreeTerminator>,
     on_query: &mut F,
 ) -> Result<RunRulesResult, WorkerError>
 where
     F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
 {
-    send_host_frame(
+    let deadline = Instant::now() + request.rules_timeout;
+    let _watchdog = spawn_deadline_watchdog(deadline, terminator);
+
+    if let Err(err) = send_host_frame(
         stdin,
         &HostEnvelope {
             n: nonce,
@@ -518,24 +607,32 @@ where
                 rules: &request.rules,
             },
         },
-    )
-    .map_err(|err| protocol_error(&format!("failed to send run_rules frame: {err}")))?;
+    ) {
+        if Instant::now() >= deadline {
+            return Err(rules_timeout_error(request.rules_timeout));
+        }
+        return Err(protocol_error(&format!(
+            "failed to send run_rules frame: {err}"
+        )));
+    }
 
-    let deadline = Instant::now() + request.rules_timeout;
     let mut frames_seen = 0usize;
 
     loop {
+        if Instant::now() >= deadline {
+            return Err(rules_timeout_error(request.rules_timeout));
+        }
         match recv_frame_with_deadline(
             stdout_rx,
             deadline,
             "custom rule execution",
             request.rules_timeout,
-        )? {
-            WorkerPayload::HostQuery {
+        ) {
+            Ok(WorkerPayload::HostQuery {
                 id,
                 request: 2,
                 queries,
-            } => {
+            }) => {
                 frames_seen += 1;
                 if frames_seen > MAX_HOST_QUERY_FRAMES {
                     return Err(WorkerError {
@@ -548,53 +645,37 @@ where
                         stderr_tail: None,
                     });
                 }
-                if queries.len() > MAX_QUERIES_PER_FRAME {
-                    return Err(WorkerError {
-                        kind: WorkerErrorKind::RuleFailed,
-                        message: format!(
-                            "custom rule batch exceeded the {MAX_QUERIES_PER_FRAME}-query per-frame limit"
-                        ),
-                        hint: None,
-                        location: None,
-                        stderr_tail: None,
-                    });
-                }
-                let results: Vec<serde_json::Value> = queries
-                    .iter()
-                    .map(|q| match on_query(q) {
-                        Ok(value) => value,
-                        Err(msg) => serde_json::json!({ "__fallow_query_error": msg }),
-                    })
-                    .collect();
-                send_host_frame(
-                    stdin,
-                    &HostEnvelope {
-                        n: nonce,
-                        payload: HostPayload::HostResult {
-                            id,
-                            results: &results,
-                        },
+                handle_host_query_frame(stdin, nonce, id, &queries, deadline, on_query).map_err(
+                    |err| {
+                        if err.kind == WorkerErrorKind::Timeout {
+                            rules_timeout_error(request.rules_timeout)
+                        } else {
+                            err
+                        }
                     },
-                )
-                .map_err(|err| {
-                    protocol_error(&format!("failed to send host_result frame: {err}"))
-                })?;
+                )?;
             }
-            WorkerPayload::RulesResult {
+            Ok(WorkerPayload::RulesResult {
                 id: 2,
                 findings,
                 stats,
-            } => return Ok(RunRulesResult { findings, stats }),
-            WorkerPayload::Error {
+            }) => return Ok(RunRulesResult { findings, stats }),
+            Ok(WorkerPayload::Error {
                 code,
                 message,
                 hint,
                 location,
-            } => return Err(map_worker_error(&code, message, hint, location)),
-            other => {
+            }) => return Err(map_worker_error(&code, message, hint, location)),
+            Ok(other) => {
                 return Err(protocol_error(&format!(
                     "expected host_query or rules_result frame from code-config worker, got {other:?}"
                 )));
+            }
+            Err(err) => {
+                if Instant::now() >= deadline {
+                    return Err(rules_timeout_error(request.rules_timeout));
+                }
+                return Err(err);
             }
         }
     }

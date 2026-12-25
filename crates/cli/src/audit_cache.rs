@@ -1020,7 +1020,7 @@ fn config_identity(
     if let Some(code_digest) = config
         .code
         .as_ref()
-        .and_then(fallow_config::CodeConfigState::code_digest)
+        .and_then(|state| state.code_digest(opts.root))
     {
         bytes.extend_from_slice(b"\0code-rules:");
         bytes.extend_from_slice(code_digest.as_bytes());

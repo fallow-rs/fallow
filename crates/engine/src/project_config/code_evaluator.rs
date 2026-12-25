@@ -136,6 +136,7 @@ impl CodeConfigEvaluator for WorkerEvaluator {
                     version: result.runtime.version,
                 },
                 config_path: canonical_config,
+                fallback_roots: self.fallback_roots.clone(),
                 load_hook: result.load_hook,
             },
         };

@@ -164,8 +164,13 @@ fn compute_filtered_file_scores(input: FileScoreInput<'_>) -> Result<FileScoreRe
     let mut analysis_output = if let Some(pre) = input.pre_computed {
         pre
     } else {
-        crate::dead_code::analyze_with_parse_result(input.config, input.modules)
-            .map_err(|e| HealthError::message(format!("analysis failed: {e}"), 2))?
+        crate::dead_code::analyze_with_parse_result(input.config, input.modules).map_err(|e| {
+            HealthError::with_optional_code(
+                format!("analysis failed: {e}"),
+                2,
+                e.code().map(str::to_owned),
+            )
+        })?
     };
     // The detector runs for the whole project when only an override enables
     // `prop-drilling`. Drop the chains whose source file resolves to `off`.

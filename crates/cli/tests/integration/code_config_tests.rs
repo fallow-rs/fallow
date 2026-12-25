@@ -1048,3 +1048,142 @@ fn code_config_custom_rule_af1_tracks_rule_edits_and_env_without_shifting_json()
         "editing a customRule implementation must change af1: fingerprint"
     );
 }
+
+#[test]
+fn code_config_custom_rule_rejects_path_escape_and_sealed_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-edges","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const v = 1;\n").unwrap();
+
+    // 1. Path traversal in reported findings must fail with FALLOW_CODE_RULE_FAILED (exit 2).
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  customRules: [{ namespace: "team", id: "escape", check(ctx) { ctx.report({ path: "../../etc/passwd" }); } }],
+};"#,
+    )
+    .unwrap();
+    let escaped = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(escaped.code, 2, "stderr: {}", escaped.stderr);
+    assert_eq!(parse_json(&escaped)["code"], "FALLOW_CODE_RULE_FAILED");
+
+    // 2. Calling ctx.env.get() inside check() fails loudly with FALLOW_CODE_RULE_FAILED across fix too.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default (cfg) => ({
+  customRules: [{ namespace: "team", id: "late-env", check() { cfg.env.get("X"); } }],
+});"#,
+    )
+    .unwrap();
+    let late_env = run_fallow(
+        root,
+        &[
+            "fix",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(late_env.code, 2, "stderr: {}", late_env.stderr);
+    assert_eq!(parse_json(&late_env)["code"], "FALLOW_CODE_RULE_FAILED");
+}
+
+#[test]
+fn code_config_custom_rule_resolves_require_and_normalizes_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-norm","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "// fallow-ignore-next-line policy-violation:team/norm-check -- ok\nconst dep = require('./req');\nconsole.log(dep);\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/req.ts"), "export const v = 1;\n").unwrap();
+
+    // require('./req') resolves to src/req.ts, and src/./index.ts normalizes to match inline suppression.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  rules: { "policy-violation": "warn" },
+  customRules: [
+    {
+      namespace: "team",
+      id: "norm-check",
+      severity: "error",
+      async check(ctx) {
+        const imps = await ctx.facts.imports({ kind: ["require"] });
+        for (const imp of imps) {
+          if (imp.resolvedPath === "src/req.ts") {
+            ctx.report({ path: "src/./index.ts", line: imp.line, matched: imp.resolvedPath });
+            ctx.report({ path: "src/req.ts", line: 1, matched: "resolved-ok" });
+          }
+        }
+      },
+    },
+  ],
+};"#,
+    )
+    .unwrap();
+    let resolved = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        resolved.code, 1,
+        "stdout: {}\nstderr: {}",
+        resolved.stdout, resolved.stderr
+    );
+    let rows: Vec<_> = parse_json(&resolved)["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|r| r["rule"] == "policy-violation")
+        .cloned()
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "src/./index.ts must be normalized and suppressed, leaving only src/req.ts: {rows:?}"
+    );
+    assert_eq!(rows[0]["location"]["path"], "src/req.ts");
+    assert_eq!(rows[0]["details"]["matched"], "resolved-ok");
+}

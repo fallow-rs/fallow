@@ -960,13 +960,14 @@ struct ResolvedPluginSettings {
 /// The digest of the detection config plus the external plugins (sorted by
 /// name), the rule packs, and (only when present) the code custom-rule digest.
 fn detection_config_digest(
+    root: &Path,
     config_json: &str,
     plugins: &ResolvedPluginSettings,
     code: Option<&super::CodeConfigState>,
 ) -> String {
     let plugins_json = canonical_json_string(&sorted_by_name(&plugins.external_plugins));
     let packs_json = canonical_json_string(&plugins.rule_packs);
-    match code.and_then(super::CodeConfigState::code_digest) {
+    match code.and_then(|state| state.code_digest(root)) {
         Some(digest) => fallow_types::identity::fnv1a64_parts(&[
             "config",
             config_json,
@@ -1208,7 +1209,7 @@ impl FallowConfig {
         let cache = resolve_cache_settings(&root, self.cache, cache_max_size_mb, no_cache, || {
             cache_config_hash(&plugins.external_plugins, &self.flags)
         });
-        let digest = detection_config_digest(&config_json, &plugins, self.code.as_ref());
+        let digest = detection_config_digest(&root, &config_json, &plugins, self.code.as_ref());
         let path_policy = resolve_path_policy_settings(self.boundaries, self.overrides, &root);
         let (workspace_patterns, workspace_changed_since, workspace_settings) =
             resolve_workspace_settings(self.workspaces);

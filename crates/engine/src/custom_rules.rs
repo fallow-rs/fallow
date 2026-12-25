@@ -68,6 +68,7 @@ pub fn run_custom_rules(
         env!("CARGO_PKG_VERSION").to_owned(),
         install_dir,
     );
+    eval_req.fallback_roots.clone_from(&code.fallback_roots);
     eval_req.workspaces = workspaces
         .iter()
         .map(|ws| WorkspaceHint {
@@ -86,19 +87,75 @@ pub fn run_custom_rules(
     let result = run_custom_rules_once(&run_req, |query| index.answer_query(query))
         .map_err(map_rule_worker_error)?;
 
-    Ok(result
-        .findings
-        .into_iter()
-        .map(|finding| RawCustomPolicyFinding {
+    let mut normalized = Vec::with_capacity(result.findings.len());
+    for finding in result.findings {
+        let rel_path =
+            normalize_contained_finding_path(&config.root, &finding.path).ok_or_else(|| {
+                EngineError::with_code(
+                    CodeConfigErrorKind::RuleFailed.error_code(),
+                    format!(
+                        "custom rule '{}/{}' reported path '{}' outside the project root",
+                        finding.namespace, finding.id, finding.path
+                    ),
+                )
+            })?;
+        normalized.push(RawCustomPolicyFinding {
             namespace: finding.namespace,
             rule_id: finding.id,
-            path: PathBuf::from(finding.path),
-            line: finding.line,
+            path: PathBuf::from(rel_path),
+            line: finding.line.max(1),
             col: finding.col,
             matched: finding.matched,
             message: finding.message,
-        })
-        .collect())
+        });
+    }
+    Ok(normalized)
+}
+
+/// Strictly normalize a finding path reported by a custom rule and verify that
+/// it stays inside `root` with no leading `./`, duplicate separators, or `..`
+/// traversal components.
+fn normalize_contained_finding_path(root: &std::path::Path, raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let slash = trimmed.replace('\\', "/");
+    let raw_path = std::path::Path::new(&slash);
+    let candidate = if raw_path.is_absolute() {
+        if let Ok(rel) = raw_path.strip_prefix(root) {
+            rel.to_path_buf()
+        } else if let Ok(canon_root) = dunce::canonicalize(root)
+            && let Ok(rel) = raw_path.strip_prefix(&canon_root)
+        {
+            rel.to_path_buf()
+        } else {
+            return None;
+        }
+    } else {
+        raw_path.to_path_buf()
+    };
+
+    let mut stack: Vec<String> = Vec::new();
+    for component in candidate.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => {
+                let s = seg.to_str()?;
+                if !s.is_empty() {
+                    stack.push(s.to_owned());
+                }
+            }
+            std::path::Component::ParentDir => {
+                stack.pop()?;
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    if stack.is_empty() {
+        return None;
+    }
+    Some(stack.join("/"))
 }
 
 fn map_rule_worker_error(err: WorkerError) -> EngineError {

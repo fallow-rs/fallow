@@ -383,7 +383,15 @@ function dedupeWalkRoots(patterns) {
   return roots;
 }
 
-function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
+function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
+  function assertOpen(method) {
+    if (isSealed()) {
+      throw new Error(
+        `ctx.fs.${method}() cannot be called after config evaluation (for example inside a custom rule's check()). Read files in the config factory and close over the values instead.`,
+      );
+    }
+  }
+
   async function resolveInsideRoot(relPath) {
     if (typeof relPath !== "string" || relPath.length === 0) {
       throw new Error("ctx.fs path must be a non-empty relative path");
@@ -413,6 +421,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
 
   return {
     async readText(relPath) {
+      assertOpen("readText");
       const target = await resolveInsideRoot(relPath);
       try {
         const bytes = await fsp.readFile(target);
@@ -428,6 +437,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
     },
 
     async readJson(relPath) {
+      assertOpen("readJson");
       const text = await this.readText(relPath);
       if (text === undefined) return undefined;
       const trimmed = text.replace(/^\uFEFF/, "");
@@ -441,6 +451,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
     },
 
     async exists(relPath) {
+      assertOpen("exists");
       const target = await resolveInsideRoot(relPath);
       try {
         const stat = await fsp.stat(target);
@@ -461,6 +472,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
     },
 
     async glob(patterns, options = {}) {
+      assertOpen("glob");
       const list = Array.isArray(patterns) ? patterns : [patterns];
       for (const pat of list) {
         if (typeof pat !== "string" || pat.length === 0) {
@@ -560,9 +572,14 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
   };
 }
 
-function createEnvApi(recordedEnv) {
+function createEnvApi(recordedEnv, isSealed) {
   return {
     get(name) {
+      if (isSealed()) {
+        throw new Error(
+          "ctx.env.get() cannot be called after config evaluation (for example inside a custom rule's check()). Read ctx.env.get() in the config factory and close over the value instead.",
+        );
+      }
       if (typeof name !== "string" || name.length === 0) {
         return undefined;
       }
@@ -777,11 +794,11 @@ function normalizeRuleFinding(rule, raw, canonicalRoot) {
   }
   const line =
     typeof raw.line === "number" && Number.isFinite(raw.line) && raw.line >= 1
-      ? Math.floor(raw.line)
+      ? Math.min(0xffffffff, Math.floor(raw.line))
       : 1;
   const col =
     typeof raw.col === "number" && Number.isFinite(raw.col) && raw.col >= 0
-      ? Math.floor(raw.col)
+      ? Math.min(0xffffffff, Math.floor(raw.col))
       : 0;
   return {
     namespace: rule.namespace,
@@ -812,6 +829,8 @@ async function handleEvalConfig(req, runtimeInfo) {
   const recordedFiles = new Map();
   const recordedGlobs = new Map();
   const recordedEnv = new Map();
+  let evalSealed = false;
+  const isSealed = () => evalSealed;
 
   const workspaces = Object.freeze(
     Array.isArray(req.workspaces)
@@ -826,8 +845,8 @@ async function handleEvalConfig(req, runtimeInfo) {
     fallowVersion: req.fallow_version ?? hostFallowVersion,
     runtime: Object.freeze({ ...runtimeInfo }),
     workspaces,
-    env: Object.freeze(createEnvApi(recordedEnv)),
-    fs: Object.freeze(createFsApi(canonicalRoot, recordedFiles, recordedGlobs)),
+    env: Object.freeze(createEnvApi(recordedEnv, isSealed)),
+    fs: Object.freeze(createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed)),
   });
 
   try {
@@ -901,12 +920,36 @@ async function handleEvalConfig(req, runtimeInfo) {
             });
             return;
           }
+          if (
+            rule.files !== undefined &&
+            (!Array.isArray(rule.files) || rule.files.some((item) => typeof item !== "string"))
+          ) {
+            sendFrame({
+              kind: "error",
+              id: req.id,
+              code: "invalid_export",
+              message: `\`customRules[${i}].files\` must be an array of glob strings.`,
+            });
+            return;
+          }
+          if (
+            rule.exclude !== undefined &&
+            (!Array.isArray(rule.exclude) || rule.exclude.some((item) => typeof item !== "string"))
+          ) {
+            sendFrame({
+              kind: "error",
+              id: req.id,
+              code: "invalid_export",
+              message: `\`customRules[${i}].exclude\` must be an array of glob strings.`,
+            });
+            return;
+          }
           const meta = {
             namespace: String(rule.namespace ?? ""),
             id: String(rule.id ?? ""),
             severity,
-            files: Array.isArray(rule.files) ? rule.files.map(String) : [],
-            exclude: Array.isArray(rule.exclude) ? rule.exclude.map(String) : [],
+            files: Array.isArray(rule.files) ? rule.files : [],
+            exclude: Array.isArray(rule.exclude) ? rule.exclude : [],
           };
           manifestRules.push(meta);
           loadedCustomRules.push({
@@ -973,6 +1016,7 @@ async function handleEvalConfig(req, runtimeInfo) {
       location,
     });
   } finally {
+    evalSealed = true;
     activeFallbackRoots = [];
   }
 }
@@ -1006,12 +1050,20 @@ async function handleRunRules(req) {
       const promise = new Promise((resolve, reject) => {
         pendingHostQueries.set(qid, { resolve, reject });
       });
-      sendFrame({
-        kind: "host_query",
-        id: qid,
-        request: req.id,
-        queries: chunk.map((item) => ({ op: item.op, params: item.params })),
-      });
+      try {
+        sendFrame({
+          kind: "host_query",
+          id: qid,
+          request: req.id,
+          queries: chunk.map((item) => ({ op: item.op, params: item.params })),
+        });
+      } catch (err) {
+        pendingHostQueries.delete(qid);
+        for (const item of chunk) {
+          item.reject(err instanceof Error ? err : new Error(String(err)));
+        }
+        continue;
+      }
       void (async () => {
         try {
           const results = await promise;
