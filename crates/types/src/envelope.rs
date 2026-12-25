@@ -791,7 +791,7 @@ pub struct TypeAwareUnresolvedRequests {
     /// Total unresolved non-side-effect module requests in project-local files.
     pub count: usize,
     /// Counts grouped by cause (`not-installed`, `not-built`, `no-declarations`,
-    /// `not-found`, `out-of-scope`, `too-large`).
+    /// `not-a-module`, `not-found`, `virtual-module`, `out-of-scope`, `too-large`).
     pub causes: BTreeMap<String, usize>,
     /// Bounded sample of up to 5 sorted unresolved requests.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

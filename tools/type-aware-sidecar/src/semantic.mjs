@@ -1891,7 +1891,7 @@ const executeSemanticAnalysis = ({
   recordProjectOutcomes(queries, resolvedByQuery);
   recordProgramReuse(states, graphStates, queries, resolvedByQuery);
   const refused = refusedWarnings(root, setup);
-  const unresolvedWarnings = refused.length === 0 ? unresolvedRequestWarnings(states) : [];
+  const unresolvedWarnings = unresolvedRequestWarnings(states);
   return {
     selectedTsconfigs: states.map((state) => state.config),
     projectResults: states.map(projectResult),

@@ -14,7 +14,7 @@ import { canonicalFileIdentity } from "./file-identity.mjs";
 import { MAX_CHECKER_READ_BYTES } from "./read-scope.mjs";
 import { readRegularFile } from "./regular-file.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
-import { collectUnresolvedRequests } from "./unresolved-requests.mjs";
+import { collectProjectUnresolvedRequests } from "./unresolved-requests.mjs";
 
 const { SymbolFlags } = sync;
 const {
@@ -623,7 +623,9 @@ const effectiveProjectConfigHash = (root, project) => {
 };
 
 export const projectState = (root, project, source, options = {}) => {
-  const diagnostics = structuralDiagnostics(project, options.oversizedFiles);
+  const { unresolvedRequests, matchedOversized, warningSpecifiers } =
+    collectProjectUnresolvedRequests(root, project, options);
+  const diagnostics = structuralDiagnostics(project, matchedOversized);
   const localDiagnosticCount = diagnostics.filter(({ diagnostic }) =>
     isProjectLocalDiagnostic(project, diagnostic),
   ).length;
@@ -640,9 +642,9 @@ export const projectState = (root, project, source, options = {}) => {
     reasonCode === "blocking-diagnostics"
       ? sampleBlockingDiagnostics(root, project, diagnostics)
       : [];
-  const unresolvedRequests = collectUnresolvedRequests(root, project, options);
   return {
     project,
+    _unresolvedWarningSpecifiers: warningSpecifiers,
     config: configPath(root, project),
     effective_config_hash: effectiveProjectConfigHash(root, project),
     source,
@@ -656,4 +658,8 @@ export const projectState = (root, project, source, options = {}) => {
   };
 };
 
-export const projectResult = ({ project: _project, ...state }) => state;
+export const projectResult = ({
+  project: _project,
+  _unresolvedWarningSpecifiers: _warningSpecifiers,
+  ...state
+}) => state;

@@ -3,6 +3,20 @@
 
 use super::*;
 
+pub(super) fn query_summary(result: &SemanticQueryResponse) -> SemanticQuerySummary {
+    SemanticQuerySummary {
+        query_id: result.query_id,
+        capability: result.operation.capability(),
+        assertion: result.assertion.clone(),
+        status: result.status,
+        reason_code: result.reason_code,
+        total_evidence_count: result.total_evidence_count,
+        truncated: result.truncated,
+        omissions: result.omissions.clone(),
+        actions: result.actions.clone(),
+    }
+}
+
 pub(super) fn record_abstention_reason(
     counts: &mut TypeAwareAbstentionCounts,
     decision: &SemanticCandidateDecision,

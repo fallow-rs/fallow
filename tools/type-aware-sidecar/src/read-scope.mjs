@@ -309,6 +309,13 @@ export const createReadScope = (
       path.basename(fileName) === "package.json" && packageOf(fileName).name === null;
     return !isHeadOnly && !isLoneManifest;
   };
+  const currentOversizedSize = (fileName) => {
+    const { inScope, stats } = check(fileName);
+    if (!inScope || stats?.isFile() !== true || stats.size <= MAX_CHECKER_READ_BYTES) {
+      return null;
+    }
+    return stats.size;
+  };
   return {
     refusedFiles: () =>
       withPackages(
@@ -316,7 +323,19 @@ export const createReadScope = (
           .filter(([file]) => isRefusedFile(file))
           .map(([file, carried]) => ({ file, real: check(file).real, carried })),
       ),
-    oversizedFiles: () => [...oversized.entries()].map(([file, size]) => ({ file, size })),
+    oversizedFiles: () => {
+      const active = [];
+      for (const file of oversized.keys()) {
+        const size = currentOversizedSize(file);
+        if (size === null) {
+          oversized.delete(file);
+        } else {
+          oversized.set(file, size);
+          active.push({ file, size });
+        }
+      }
+      return active;
+    },
     startRevision: () => {
       for (const file of refused.keys()) refused.set(file, true);
     },
@@ -330,16 +349,24 @@ export const createReadScope = (
     readable: (fileName) => {
       const { inScope, stats } = check(fileName);
       if (!inScope) {
+        oversized.delete(fileName);
         refused.set(fileName, false);
         return false;
       }
       // A missing file has no content to give, and the compiler reports it.
-      if (stats === undefined || stats === null) return true;
-      if (!stats.isFile()) return false;
+      if (stats === undefined || stats === null) {
+        oversized.delete(fileName);
+        return true;
+      }
+      if (!stats.isFile()) {
+        oversized.delete(fileName);
+        return false;
+      }
       if (stats.size > MAX_CHECKER_READ_BYTES) {
         oversized.set(fileName, stats.size);
         return false;
       }
+      oversized.delete(fileName);
       return true;
     },
   };

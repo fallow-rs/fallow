@@ -1,16 +1,53 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { ast } from "./backend.mjs";
+import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { isExportDeclaration, isImportDeclaration } = ast;
 
 const MAX_SAMPLES = 5;
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/u;
+const SCRIPT_EXTENSION = /\.(?:[cm]?[jt]sx?|d\.[cm]?ts)$/u;
+const MODULE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs", ".cjs"];
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
+const isRegularFile = (filePath) => {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const matchesTsconfigPaths = (specifier, paths) => {
+  if (!paths || typeof paths !== "object") return false;
+  for (const pattern of Object.keys(paths)) {
+    const star = pattern.indexOf("*");
+    if (star < 0) {
+      if (specifier === pattern) return true;
+    } else {
+      const prefix = pattern.slice(0, star);
+      const suffix = pattern.slice(star + 1);
+      if (
+        specifier.length >= prefix.length + suffix.length &&
+        specifier.startsWith(prefix) &&
+        specifier.endsWith(suffix)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const packageNameFromSpecifier = (specifier) => {
-  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:")) {
+  if (
+    specifier.startsWith(".") ||
+    specifier.startsWith("/") ||
+    specifier.startsWith("#") ||
+    URL_SCHEME.test(specifier)
+  ) {
     return null;
   }
   if (specifier.startsWith("@")) {
@@ -57,39 +94,145 @@ const findInstalledPackageDir = (fromDir, root, pkgName) => {
   }
 };
 
-const matchesFileList = (files, pkgName, specifier, sourceFileDir) => {
-  if (!files || files.length === 0) return false;
+const resolveRealOrLexical = (targetPath) => {
+  try {
+    return realpathSync(targetPath).replaceAll("\\", "/");
+  } catch {
+    return path.resolve(targetPath).replaceAll("\\", "/");
+  }
+};
+
+const expandTsconfigPathTargets = (specifier, compilerOptions, configDir) => {
+  const paths = compilerOptions?.paths;
+  if (!paths || typeof paths !== "object") return [];
+  const baseDir =
+    typeof compilerOptions.pathsBasePath === "string"
+      ? compilerOptions.pathsBasePath
+      : typeof compilerOptions.baseUrl === "string"
+        ? path.resolve(configDir, compilerOptions.baseUrl)
+        : configDir;
+  const targets = [];
+  for (const [pattern, replacements] of Object.entries(paths)) {
+    if (!Array.isArray(replacements)) continue;
+    const star = pattern.indexOf("*");
+    let wildcard = null;
+    if (star < 0) {
+      if (specifier !== pattern) continue;
+    } else {
+      const prefix = pattern.slice(0, star);
+      const suffix = pattern.slice(star + 1);
+      if (
+        specifier.length < prefix.length + suffix.length ||
+        !specifier.startsWith(prefix) ||
+        !specifier.endsWith(suffix)
+      ) {
+        continue;
+      }
+      wildcard = specifier.slice(prefix.length, specifier.length - suffix.length);
+    }
+    for (const replacement of replacements) {
+      if (typeof replacement !== "string") continue;
+      const expanded = wildcard === null ? replacement : replacement.replace("*", wildcard);
+      const full = path.resolve(baseDir, expanded);
+      targets.push(full.replaceAll("\\", "/"));
+      const real = resolveRealOrLexical(full);
+      if (real !== full.replaceAll("\\", "/")) targets.push(real);
+    }
+  }
+  return targets;
+};
+
+const matchesPathPrefix = (file, prefix) =>
+  file === prefix || file.startsWith(`${prefix}.`) || file.startsWith(`${prefix}/`);
+
+const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets = []) => {
+  if (!files || files.length === 0) return [];
+  if (pathTargets.length > 0) {
+    const byPath = files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      return pathTargets.some((target) => matchesPathPrefix(normalized, target));
+    });
+    if (byPath.length > 0) return byPath;
+  }
   if (pkgName) {
     const marker = `/node_modules/${pkgName}/`;
-    return files.some((entry) => {
+    return files.filter((entry) => {
       const normalized = (entry.file ?? "").replaceAll("\\", "/");
       return normalized.includes(marker) || entry.name === pkgName;
     });
   }
   if (specifier.startsWith(".")) {
     const resolved = path.resolve(sourceFileDir, specifier).replaceAll("\\", "/");
-    return files.some((entry) => (entry.file ?? "").replaceAll("\\", "/").startsWith(resolved));
+    return files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      return matchesPathPrefix(normalized, resolved);
+    });
   }
-  return false;
+  return [];
 };
 
-const classifyUnresolvedSpecifier = (root, sourceFileName, specifier, options) => {
+const classifyExistingRelativeTarget = (sourceDir, specifier) => {
+  const exact = path.resolve(sourceDir, specifier);
+  if (isRegularFile(exact)) {
+    return SCRIPT_EXTENSION.test(exact) ? "not-a-module" : "no-declarations";
+  }
+  const stem = exact.replace(/\.[cm]?js$/u, "");
+  for (const ext of MODULE_EXTENSIONS) {
+    if (isRegularFile(`${exact}${ext}`) || (stem !== exact && isRegularFile(`${stem}${ext}`))) {
+      return "not-a-module";
+    }
+    if (isRegularFile(path.join(exact, `index${ext}`))) {
+      return "not-a-module";
+    }
+  }
+  return "not-found";
+};
+
+const classifyUnresolvedSpecifier = (
+  root,
+  sourceFileName,
+  specifier,
+  compilerOptions,
+  configDir,
+  options,
+) => {
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
-  if (matchesFileList(options.oversizedFiles, pkgName, specifier, sourceDir)) {
-    return "too-large";
+  const pathTargets = expandTsconfigPathTargets(specifier, compilerOptions, configDir);
+  const oversizedMatches = matchingEntries(
+    options.oversizedFiles,
+    pkgName,
+    specifier,
+    sourceDir,
+    pathTargets,
+  );
+  if (oversizedMatches.length > 0) {
+    return { cause: "too-large", oversizedMatches };
   }
-  if (matchesFileList(options.refusedFiles, pkgName, specifier, sourceDir)) {
-    return "out-of-scope";
+  if (
+    matchingEntries(options.refusedFiles, pkgName, specifier, sourceDir, pathTargets).length > 0
+  ) {
+    return { cause: "out-of-scope", oversizedMatches: [] };
   }
   if (specifier.startsWith(".") || specifier.startsWith("/")) {
-    return "not-found";
+    return {
+      cause: classifyExistingRelativeTarget(sourceDir, specifier),
+      oversizedMatches: [],
+    };
   }
-  if (!pkgName) return "not-found";
+  if (URL_SCHEME.test(specifier)) {
+    return { cause: "virtual-module", oversizedMatches: [] };
+  }
+  if (specifier.startsWith("#") || matchesTsconfigPaths(specifier, compilerOptions?.paths)) {
+    return { cause: "not-found", oversizedMatches: [] };
+  }
+  if (!pkgName) {
+    return { cause: "not-found", oversizedMatches: [] };
+  }
 
   const installedDir = findInstalledPackageDir(sourceDir, root, pkgName);
   if (!installedDir) {
-    return "not-installed";
+    return { cause: "not-installed", oversizedMatches: [] };
   }
   const pkgJson = readJsonQuiet(path.join(installedDir, "package.json"));
   if (pkgJson) {
@@ -98,10 +241,10 @@ const classifyUnresolvedSpecifier = (root, sourceFileName, specifier, options) =
       const hasMissingTarget = typeTargets.some(
         (target) => !existsSync(path.resolve(installedDir, target)),
       );
-      if (hasMissingTarget) return "not-built";
+      if (hasMissingTarget) return { cause: "not-built", oversizedMatches: [] };
     }
   }
-  return "no-declarations";
+  return { cause: "no-declarations", oversizedMatches: [] };
 };
 
 const hasImportOrExportBinding = (node) => {
@@ -113,14 +256,12 @@ const hasImportOrExportBinding = (node) => {
 };
 
 /**
- * Collect unresolved module requests across project-local source files.
- * Returns `null` when every non-side-effect import/re-export resolves.
+ * Collect unresolved module requests across project-local source files,
+ * along with the oversized files actually requested by this project and the
+ * pre-cap reportable specifiers for warnings.
  */
-export const collectUnresolvedRequests = (root, project, options = {}) => {
-  const checker = project.checker;
-  const unresolved = [];
-  const seen = new Set();
-
+export const collectProjectUnresolvedRequests = (root, project, options = {}) => {
+  const candidates = [];
   for (const sourceFile of projectSourceFiles(project)) {
     if (sourceFile.isDeclarationFile) continue;
     const relFile = relativePath(root, sourceFile.fileName);
@@ -130,20 +271,50 @@ export const collectUnresolvedRequests = (root, project, options = {}) => {
       if (!specifierNode || typeof specifierNode.text !== "string") continue;
       const specifier = specifierNode.text;
       if (specifier.length === 0) continue;
-
-      const moduleSymbol = checker.getSymbolAtLocation(specifierNode);
-      if (moduleSymbol !== undefined) continue;
-
-      const key = `${relFile}\0${specifier}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      const cause = classifyUnresolvedSpecifier(root, sourceFile.fileName, specifier, options);
-      unresolved.push({ file: relFile, specifier, cause });
+      candidates.push({ relFile, fileName: sourceFile.fileName, specifier, specifierNode });
     }
   }
 
-  if (unresolved.length === 0) return null;
+  if (candidates.length === 0) {
+    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [] };
+  }
+
+  const symbols = project.checker.getSymbolAtLocation(candidates.map((item) => item.specifierNode));
+  const compilerOptions = projectCompilerOptions(project);
+  const cfgFile = projectConfigFileName(project);
+  const configDir = cfgFile ? path.dirname(cfgFile) : path.resolve(root);
+  const unresolved = [];
+  const seen = new Set();
+  const matchedOversizedByFile = new Map();
+  const warningSpecifiersSet = new Set();
+
+  for (let index = 0; index < candidates.length; index += 1) {
+    if (symbols[index] !== undefined) continue;
+    const { relFile, fileName, specifier } = candidates[index];
+    const key = `${relFile}\0${specifier}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const { cause, oversizedMatches } = classifyUnresolvedSpecifier(
+      root,
+      fileName,
+      specifier,
+      compilerOptions,
+      configDir,
+      options,
+    );
+    for (const entry of oversizedMatches) {
+      matchedOversizedByFile.set(entry.file, entry);
+    }
+    if (cause !== "out-of-scope") {
+      warningSpecifiersSet.add(specifier);
+    }
+    unresolved.push({ file: relFile, specifier, cause });
+  }
+
+  if (unresolved.length === 0) {
+    return { unresolvedRequests: null, matchedOversized: [], warningSpecifiers: [] };
+  }
 
   unresolved.sort(
     (left, right) =>
@@ -161,11 +332,22 @@ export const collectUnresolvedRequests = (root, project, options = {}) => {
   );
 
   return {
-    count: unresolved.length,
-    causes,
-    samples: unresolved.slice(0, MAX_SAMPLES),
+    unresolvedRequests: {
+      count: unresolved.length,
+      causes,
+      samples: unresolved.slice(0, MAX_SAMPLES),
+    },
+    matchedOversized: [...matchedOversizedByFile.values()],
+    warningSpecifiers: [...warningSpecifiersSet].toSorted(compareText),
   };
 };
+
+/**
+ * Collect unresolved module requests across project-local source files.
+ * Returns `null` when every non-side-effect import/re-export resolves.
+ */
+export const collectUnresolvedRequests = (root, project, options = {}) =>
+  collectProjectUnresolvedRequests(root, project, options).unresolvedRequests;
 
 /**
  * Format bounded warnings for projects with unresolved module requests.
@@ -180,9 +362,15 @@ export const unresolvedRequestWarnings = (states) => {
     const reportable = info.count - outOfScopeCount;
     if (reportable <= 0) continue;
     total += reportable;
-    for (const sample of info.samples) {
-      if (sample.cause !== "out-of-scope") {
-        specifiers.add(sample.specifier);
+    if (Array.isArray(state._unresolvedWarningSpecifiers)) {
+      for (const specifier of state._unresolvedWarningSpecifiers) {
+        specifiers.add(specifier);
+      }
+    } else {
+      for (const sample of info.samples) {
+        if (sample.cause !== "out-of-scope") {
+          specifiers.add(sample.specifier);
+        }
       }
     }
   }
@@ -190,7 +378,8 @@ export const unresolvedRequestWarnings = (states) => {
   const sorted = [...specifiers].toSorted(compareText);
   const shown = sorted.slice(0, MAX_SAMPLES).join(", ");
   const extra = sorted.length > MAX_SAMPLES ? ` (+${sorted.length - MAX_SAMPLES} more)` : "";
+  const detail = shown.length > 0 ? ` (${shown}${extra})` : "";
   return [
-    `type-aware analysis found ${total} unresolved module request(s) (${shown}${extra}); checker types for those imports are unavailable`,
+    `type-aware analysis found ${total} unresolved module request(s)${detail}; checker types for those imports are unavailable`,
   ];
 };

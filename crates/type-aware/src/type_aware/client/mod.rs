@@ -20,7 +20,7 @@ use fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures
 use fallow_types::envelope::{
     TypeAwareAbstentionCounts, TypeAwareBlockingDiagnostic, TypeAwareInvalidationKind,
     TypeAwareMeta, TypeAwarePhaseTimings, TypeAwareProjectMeta, TypeAwareProjectSource,
-    TypeAwareProjectStatus,
+    TypeAwareProjectStatus, TypeAwareUnresolvedRequests,
 };
 use fallow_types::extract::MemberKind;
 use fallow_types::output_dead_code::PrivateTypeLeakFinding;
@@ -59,6 +59,7 @@ use fallow_types::semantic::{DEFERRED_PROJECT_CONFIG_HASH, SemanticFrameworkRela
 use gap_reason::{CandidateExplanationInput, candidate_explanation};
 use meta_merge::semantic_completeness_rank;
 pub use meta_merge::{merge_semantic_identity, merge_type_aware_meta};
+use project_metadata::query_summary;
 #[cfg(test)]
 use queries::build_dead_code_queries;
 use queries::{
@@ -206,7 +207,7 @@ struct SemanticProjectResponse {
     #[serde(default)]
     blocking_diagnostics: Vec<TypeAwareBlockingDiagnostic>,
     #[serde(default)]
-    unresolved_requests: Option<fallow_types::envelope::TypeAwareUnresolvedRequests>,
+    unresolved_requests: Option<TypeAwareUnresolvedRequests>,
     source_file_count: usize,
     program_reused: bool,
     #[serde(default)]
@@ -1858,20 +1859,6 @@ fn record_candidate_decision(
             stats.abstained += 1;
             project_metadata::record_abstention_reason(&mut stats.abstention_reasons, decision);
         }
-    }
-}
-
-fn query_summary(result: &SemanticQueryResponse) -> SemanticQuerySummary {
-    SemanticQuerySummary {
-        query_id: result.query_id,
-        capability: result.operation.capability(),
-        assertion: result.assertion.clone(),
-        status: result.status,
-        reason_code: result.reason_code,
-        total_evidence_count: result.total_evidence_count,
-        truncated: result.truncated,
-        omissions: result.omissions.clone(),
-        actions: result.actions.clone(),
     }
 }
 

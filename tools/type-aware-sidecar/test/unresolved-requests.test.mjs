@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { createApi } from "../src/backend.mjs";
 import { projectState } from "../src/project-state.mjs";
 import { createReadScope, MAX_CHECKER_READ_BYTES } from "../src/read-scope.mjs";
 import { analyzeSemanticQueries } from "../src/semantic.mjs";
+import { unresolvedRequestWarnings } from "../src/unresolved-requests.mjs";
 
 const makeProject = (files) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "fallow-unresolved-"));
@@ -26,7 +27,8 @@ test("reports unresolved not-installed package import in project metadata and wa
       compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
       include: ["src"],
     }),
-    "src/index.ts": 'import type { Foo } from "absent-package";\nexport const x: Foo = null as any;\n',
+    "src/index.ts":
+      'import type { Foo } from "absent-package";\nexport const x: Foo = null as any;\n',
   });
   try {
     const response = analyzeSemanticQueries({
@@ -64,25 +66,44 @@ test("reports unresolved not-installed package import in project metadata and wa
   }
 });
 
-test("classifies relative not-found, no-declarations, not-built, and ignores side-effect imports", () => {
+test("classifies paths aliases, #imports, URL schemes, assets, non-modules, and packages", () => {
   const root = makeProject({
     "package.json": JSON.stringify({ name: "causes" }),
     "tsconfig.json": JSON.stringify({
-      compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        paths: { "@/*": ["./src/*"] },
+      },
       include: ["src"],
     }),
-    "node_modules/untyped-pkg/package.json": JSON.stringify({ name: "untyped-pkg", main: "index.js" }),
+    "node_modules/untyped-pkg/package.json": JSON.stringify({
+      name: "untyped-pkg",
+      main: "index.js",
+    }),
     "node_modules/untyped-pkg/index.js": "module.exports = {};\n",
     "node_modules/unbuilt-pkg/package.json": JSON.stringify({
       name: "unbuilt-pkg",
       types: "dist/index.d.ts",
     }),
+    "src/a.module.css": ".btn { color: red; }\n",
+    "src/App.vue": "<template><div /></template>\n",
+    "src/script.ts": "const nonModuleGlobal = 1;\n",
     "src/index.ts": [
       'import "side-effect-only";',
       'import { a } from "./missing-local";',
       'import { b } from "untyped-pkg";',
       'import { c } from "unbuilt-pkg";',
-      "export const all = [a, b, c];",
+      'import { d } from "@/gone";',
+      'import { e } from "#int";',
+      'import { f } from "virtual:pwa";',
+      'import { g } from "astro:content";',
+      'import styles from "./a.module.css";',
+      'import App from "./App.vue";',
+      'import { s } from "./script";',
+      "export const all = [a, b, c, d, e, f, g, styles, App, s];",
     ].join("\n"),
   });
   const api = createApi({ cwd: root });
@@ -94,11 +115,13 @@ test("classifies relative not-found, no-declarations, not-built, and ignores sid
       oversizedFiles: api.oversizedFiles?.() ?? [],
     });
     assert.ok(state.unresolved_requests, "expected unresolved_requests");
-    assert.equal(state.unresolved_requests.count, 3);
+    assert.equal(state.unresolved_requests.count, 10);
     assert.deepEqual(state.unresolved_requests.causes, {
-      "no-declarations": 1,
+      "no-declarations": 3,
+      "not-a-module": 1,
       "not-built": 1,
-      "not-found": 1,
+      "not-found": 3,
+      "virtual-module": 2,
     });
   } finally {
     api.close();
@@ -106,35 +129,176 @@ test("classifies relative not-found, no-declarations, not-built, and ignores sid
   }
 });
 
-test("records oversized files above 64 MiB as blocking diagnostics", () => {
+test("oversized declaration file only blocks the project that requests it", () => {
   assert.equal(MAX_CHECKER_READ_BYTES, 64 * 1024 * 1024);
   const root = makeProject({
-    "package.json": JSON.stringify({ name: "oversized" }),
+    "package.json": JSON.stringify({ name: "two-projects" }),
+    "packages/a/tsconfig.json": JSON.stringify({
+      compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
+      include: ["src"],
+    }),
+    "packages/a/src/index.ts":
+      'import type { Huge } from "huge-pkg";\nexport const a: Huge = null as any;\n',
+    "packages/b/tsconfig.json": JSON.stringify({
+      compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
+      include: ["src"],
+    }),
+    "packages/b/src/index.ts": "export const b = 1;\n",
+  });
+  const api = createApi({ cwd: root });
+  try {
+    const bigDecl = path.join(root, "node_modules/huge-pkg/index.d.ts");
+    const snapA = api.updateSnapshot({ openProject: path.join(root, "packages/a/tsconfig.json") });
+    const snapB = api.updateSnapshot({ openProject: path.join(root, "packages/b/tsconfig.json") });
+    const projA = snapA
+      .getProjects()
+      .find((p) => p.configFileName.endsWith("packages/a/tsconfig.json"));
+    const projB = snapB
+      .getProjects()
+      .find((p) => p.configFileName.endsWith("packages/b/tsconfig.json"));
+    const opts = {
+      refusedFiles: [],
+      oversizedFiles: [{ file: bigDecl, size: MAX_CHECKER_READ_BYTES + 1 }],
+    };
+    const stateA = projectState(root, projA, "auto", opts);
+    const stateB = projectState(root, projB, "auto", opts);
+    assert.equal(stateA.status, "unavailable");
+    assert.equal(stateA.reason_code, "blocking-diagnostics");
+    assert.ok(
+      stateA.blocking_diagnostics?.some(
+        (d) => d.message.includes("64 MiB") && d.file?.includes("huge-pkg/index.d.ts"),
+      ),
+      `expected 64 MiB diagnostic on project a, got: ${JSON.stringify(stateA.blocking_diagnostics)}`,
+    );
+    assert.equal(stateB.status, "complete");
+    assert.equal(stateB.reason_code, null);
+  } finally {
+    api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("read scope clears oversized state when file shrinks or disappears", () => {
+  const root = makeProject({
+    "big.d.ts": "",
+  });
+  const bigFile = path.join(root, "big.d.ts");
+  try {
+    truncateSync(bigFile, MAX_CHECKER_READ_BYTES + 1024);
+    const scope = createReadScope(root);
+    assert.equal(scope.readable(bigFile), false);
+    assert.equal(scope.oversizedFiles().length, 1);
+
+    // Shrink below limit and reset cache for next revision.
+    truncateSync(bigFile, 128);
+    scope.startRevision();
+    scope.reset();
+    assert.equal(scope.oversizedFiles().length, 0);
+    assert.equal(scope.readable(bigFile), true);
+
+    // Grow again, then delete the file.
+    truncateSync(bigFile, MAX_CHECKER_READ_BYTES + 1024);
+    scope.reset();
+    assert.equal(scope.readable(bigFile), false);
+    assert.equal(scope.oversizedFiles().length, 1);
+
+    rmSync(bigFile);
+    scope.reset();
+    assert.equal(scope.oversizedFiles().length, 0);
+    assert.equal(scope.readable(bigFile), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("warnings select reportable specifiers before 5-sample cap and do not suppress on refused files", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "warn-order" }),
     "tsconfig.json": JSON.stringify({
       compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
       include: ["src"],
     }),
-    "src/index.ts": "export const ok = 1;\n",
+    "src/index.ts": [
+      'import { a } from "a-refused";',
+      'import { b } from "b-refused";',
+      'import { c } from "c-refused";',
+      'import { d } from "d-refused";',
+      'import { e } from "e-refused";',
+      'import { z } from "z-missing";',
+      "export const all = [a, b, c, d, e, z];",
+    ].join("\n"),
   });
   const api = createApi({ cwd: root });
   try {
     const snapshot = api.updateSnapshot({ openProject: path.join(root, "tsconfig.json") });
     const project = snapshot.getProjects()[0];
-    const bigDecl = path.join(root, "node_modules/huge-pkg/index.d.ts");
-    const state = projectState(root, project, "auto", {
-      refusedFiles: [],
-      oversizedFiles: [{ file: bigDecl, size: MAX_CHECKER_READ_BYTES + 1 }],
-    });
-    assert.equal(state.status, "unavailable");
-    assert.equal(state.reason_code, "blocking-diagnostics");
-    assert.ok(
-      state.blocking_diagnostics?.some(
-        (d) => d.message.includes("64 MiB") && d.file?.includes("huge-pkg/index.d.ts"),
-      ),
-      `expected 64 MiB diagnostic, got: ${JSON.stringify(state.blocking_diagnostics)}`,
+    const refusedFiles = ["a-refused", "b-refused", "c-refused", "d-refused", "e-refused"].map(
+      (name) => ({ file: `/outside/node_modules/${name}/index.d.ts`, name }),
     );
+    const state = projectState(root, project, "auto", { refusedFiles, oversizedFiles: [] });
+    // First 5 samples are all out-of-scope; warning must still name z-missing (never "()").
+    assert.equal(state.unresolved_requests.samples.length, 5);
+    assert.ok(state.unresolved_requests.samples.every((sample) => sample.cause === "out-of-scope"));
+    const warnings = unresolvedRequestWarnings([state]);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes("z-missing"), `got: ${warnings[0]}`);
+    assert.ok(!warnings[0].includes("()"), `got: ${warnings[0]}`);
   } finally {
     api.close();
     rmSync(root, { recursive: true, force: true });
+  }
+
+  // When a project has both an out-of-scope refused file and a not-installed package,
+  // semantic analysis emits the unresolved warning instead of suppressing it.
+  const outside = makeProject({
+    "node_modules/ext-pkg/package.json": JSON.stringify({
+      name: "ext-pkg",
+      types: "index.d.ts",
+    }),
+    "node_modules/ext-pkg/index.d.ts": "export type Ext = number;\n",
+  });
+  const combined = makeProject({
+    "package.json": JSON.stringify({ name: "refused-and-missing" }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true },
+      include: ["src"],
+    }),
+    "src/index.ts": [
+      'import type { Ext } from "ext-pkg";',
+      'import type { Missing } from "missing-pkg";',
+      "export const val: [Ext, Missing] = null as any;",
+    ].join("\n"),
+  });
+  try {
+    mkdirSync(path.join(combined, "node_modules"), { recursive: true });
+    symlinkSync(
+      path.join(outside, "node_modules/ext-pkg"),
+      path.join(combined, "node_modules/ext-pkg"),
+    );
+    const response = analyzeSemanticQueries({
+      root: combined,
+      projects: [],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(combined, "src/index.ts"),
+            name: "val",
+            line: 3,
+          },
+        },
+      ],
+    });
+    assert.ok(
+      response.warnings.some((w) => w.includes("missing-pkg")),
+      `expected unresolved warning for missing-pkg alongside refused warning, got: ${JSON.stringify(response.warnings)}`,
+    );
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+    rmSync(combined, { recursive: true, force: true });
   }
 });
