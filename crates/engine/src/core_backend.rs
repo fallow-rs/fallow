@@ -562,6 +562,8 @@ pub fn build_dead_code_graph(
     }
 }
 
+pub use fallow_core::RawCustomPolicyFinding;
+
 pub fn run_dead_code_detectors(
     prelude: &DeadCodeBackendPrelude<'_>,
     graph: &RetainedModuleGraph,
@@ -569,19 +571,29 @@ pub fn run_dead_code_detectors(
     modules: &[ModuleInfo],
     collect_usages: bool,
     entry_points: &DeadCodeEntryPoints,
-) -> DeadCodeDetectorRun {
+) -> crate::EngineResult<DeadCodeDetectorRun> {
+    let custom_findings = crate::custom_rules::run_custom_rules(
+        prelude.inner.config(),
+        graph.as_graph(),
+        resolved,
+        modules,
+        prelude.inner.workspaces(),
+    )?;
     let detector = fallow_core::run_dead_code_detectors(
         &prelude.inner,
         graph.as_graph(),
         resolved,
         modules,
-        collect_usages,
         &entry_points.inner,
+        fallow_core::DeadCodeDetectorOptions {
+            collect_usages,
+            custom_findings: &custom_findings,
+        },
     );
-    DeadCodeDetectorRun {
+    Ok(DeadCodeDetectorRun {
         results: detector.results,
         elapsed_ms: detector.elapsed_ms,
-    }
+    })
 }
 
 pub struct EngineDeadCodePipelineProfile {

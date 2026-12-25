@@ -86,6 +86,11 @@ fn build_file_report(
     let zone = zone_name.and_then(|name| guard_zone(&config.boundaries, name));
     let boundary = guard_boundary(&config.boundaries, &rel_path, zone_name);
     let mut policy_rules = guard_policy_rules(scopes, &rel_path, zone_name, rules.policy_violation);
+    policy_rules.extend(guard_custom_rules(
+        config,
+        &rel_path,
+        rules.policy_violation,
+    ));
     let banned_rules = guard_banned_dependency_rules(
         config,
         banned_deps,
@@ -273,9 +278,11 @@ fn guard_notes(
     if !boundaries_configured(&config.boundaries)
         && config.rule_packs.is_empty()
         && config.banned_dependencies.is_empty()
+        && !config.has_custom_rules()
     {
         notes.push(
-            "No boundary zones, rule packs, or bannedDependencies are configured.".to_string(),
+            "No boundary zones, rule packs, bannedDependencies, or customRules are configured."
+                .to_string(),
         );
     }
     if has_manifest_banned {
@@ -370,6 +377,52 @@ fn guard_policy_rules(
             compiled_scope_applies(&scope.files, &scope.exclude, &scope.zones, rel_path, zone)
         })
         .filter_map(|scope| guard_policy_rule(scope.pack, scope.rule, master_severity))
+        .collect()
+}
+
+fn guard_custom_rules(
+    config: &ResolvedConfig,
+    rel_path: &str,
+    master_severity: fallow_config::Severity,
+) -> Vec<GuardPolicyRule> {
+    if master_severity == fallow_config::Severity::Off {
+        return Vec::new();
+    }
+    let Some(code) = &config.code else {
+        return Vec::new();
+    };
+    if code.manifest.rules.is_empty() {
+        return Vec::new();
+    }
+    let below_base = config.path_below_config_base();
+    code.manifest
+        .rules
+        .iter()
+        .filter_map(|rule| {
+            let severity = rule.severity.unwrap_or(master_severity);
+            if severity == fallow_config::Severity::Off {
+                return None;
+            }
+            let files = ConfigGlobs::compile(&below_base, &rule.files);
+            let exclude = ConfigGlobs::compile(&below_base, &rule.exclude);
+            if (!files.is_empty() && !files.is_match(rel_path)) || exclude.is_match(rel_path) {
+                return None;
+            }
+            Some(GuardPolicyRule {
+                pack: rule.namespace.clone(),
+                rule_id: rule.id.clone(),
+                kind: "custom".to_owned(),
+                patterns: rule.files.clone(),
+                allowed_names: Vec::new(),
+                denied_names: Vec::new(),
+                match_subpaths: None,
+                allowed_files: Vec::new(),
+                proof_kinds: Vec::new(),
+                message: None,
+                severity: severity.to_string(),
+                suppress_token: format!("policy-violation:{}/{}", rule.namespace, rule.id),
+            })
+        })
         .collect()
 }
 

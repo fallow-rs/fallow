@@ -157,8 +157,13 @@ fn prepare_shared_analysis_output(
     }
     let mut artifacts = match pre_computed {
         Some(pre) => pre,
-        None => crate::dead_code::analyze_with_parse_result(config, modules)
-            .map_err(|e| HealthError::message(format!("analysis failed: {e}"), 2))?,
+        None => crate::dead_code::analyze_with_parse_result(config, modules).map_err(|e| {
+            HealthError::with_optional_code(
+                format!("analysis failed: {e}"),
+                2,
+                e.code().map(str::to_owned),
+            )
+        })?,
     };
     // The caller can pass results that a rule pass filtered for a report. The
     // vital signs and file scores measure the code, so they count the findings

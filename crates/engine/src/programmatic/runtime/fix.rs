@@ -222,7 +222,11 @@ fn run_analyze(
         if error.is_cancelled() {
             cancelled_error_message(error.message())
         } else {
-            ProgrammaticError::new(format!("Analysis error: {error}"), 2)
+            let mut err = ProgrammaticError::new(format!("Analysis error: {error}"), 2);
+            if let Some(code) = error.code() {
+                err = err.with_code(code);
+            }
+            err
         }
     })?;
     let diagnostics = session.current_workspace_diagnostics();

@@ -61,6 +61,8 @@ pub enum PolicyRuleKind {
     /// dynamic `import()`, or `require.resolve()` matched a top-level
     /// `bannedDependencies` rule.
     BannedDependency,
+    /// A custom rule declared in a code config (`customRules`) reported a finding.
+    Custom,
 }
 
 /// Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
@@ -109,6 +111,7 @@ pub struct PolicyViolation {
     /// `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
     /// or `side-effect`.
     /// For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+    /// For `custom`: the rule-supplied `matched` string, or `<pack>/<rule_id>` when omitted.
     pub matched: String,
     /// Effective severity for this finding (per-rule `severity`, else the
     /// `rules."policy-violation"` master).

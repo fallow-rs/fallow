@@ -153,8 +153,8 @@ fn run_detectors(config: fallow_config::ResolvedConfig) -> AnalysisResults {
         &built.graph,
         &resolved.project.modules,
         &parts.modules,
-        false,
         &entries,
+        crate::DeadCodeDetectorOptions::default(),
     )
     .results
 }

@@ -13,8 +13,9 @@ use fallow_code_mode::{
 };
 use fallow_config::{
     CodeConfigError, CodeConfigErrorKind, CodeConfigErrorLocation, CodeConfigEvaluation,
-    CodeConfigEvaluator, CodeConfigRequest, CodeConfigState, CodeFileInput, CodeGlobInput,
-    CodeInputs, CodeManifest, CodeRuleMeta, CodeRuntimeInfo, Severity, compile_path_glob,
+    CodeConfigEvaluator, CodeConfigRequest, CodeConfigState, CodeEnvInput, CodeFileInput,
+    CodeGlobInput, CodeInputs, CodeManifest, CodeRuleMeta, CodeRuntimeInfo, Severity,
+    compile_path_glob,
 };
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Expression, Statement};
@@ -118,7 +119,7 @@ impl CodeConfigEvaluator for WorkerEvaluator {
             .map(|r| CodeRuleMeta {
                 namespace: r.namespace,
                 id: r.id,
-                severity: parse_severity(&r.severity),
+                severity: r.severity.as_deref().map(parse_severity),
                 files: r.files,
                 exclude: r.exclude,
             })
@@ -135,6 +136,7 @@ impl CodeConfigEvaluator for WorkerEvaluator {
                     version: result.runtime.version,
                 },
                 config_path: canonical_config,
+                fallback_roots: self.fallback_roots.clone(),
                 load_hook: result.load_hook,
             },
         };
@@ -548,6 +550,14 @@ fn convert_inputs(inputs: fallow_code_mode::WorkerInputs) -> CodeInputs {
                 sha256: g.sha256,
             })
             .collect(),
+        env: inputs
+            .env
+            .into_iter()
+            .map(|e| CodeEnvInput {
+                name: e.name,
+                sha256: e.sha256,
+            })
+            .collect(),
         bare_imports: inputs.bare_imports,
     }
 }
@@ -568,6 +578,7 @@ fn map_worker_error(config_path: &Path, err: WorkerError) -> CodeConfigError {
         WorkerErrorKind::InvalidExport => CodeConfigErrorKind::InvalidExport,
         WorkerErrorKind::Timeout => CodeConfigErrorKind::Timeout,
         WorkerErrorKind::Protocol => CodeConfigErrorKind::Protocol,
+        WorkerErrorKind::RuleFailed => CodeConfigErrorKind::RuleFailed,
     };
     CodeConfigError {
         kind,

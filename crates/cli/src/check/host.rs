@@ -52,6 +52,15 @@ impl fallow_engine::programmatic::DeadCodeHost for CheckHost<'_> {
     }
 
     fn analysis_error(&self, error: &fallow_engine::EngineError) -> ExitCode {
+        if let Some(code) = error.code() {
+            return crate::error::emit_coded_error_with_style(
+                error.message(),
+                Some(code),
+                crate::exit_codes::INVALID_INPUT,
+                self.opts.output,
+                self.opts.json_style,
+            );
+        }
         emit_input_error(&format!("Analysis error: {error}"), self.opts.output)
     }
 

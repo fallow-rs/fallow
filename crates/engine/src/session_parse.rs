@@ -70,7 +70,8 @@ pub(super) fn release_dead_code_module_payloads(
     #[cfg(test)]
     POST_RESOLUTION_RELEASE_COUNT.with(|count| count.set(count.get() + 1));
     let keep_policy_fields = (!config.rule_packs.is_empty()
-        || !config.banned_dependencies.is_empty())
+        || !config.banned_dependencies.is_empty()
+        || config.has_custom_rules())
         && (config.rules.policy_violation != fallow_config::Severity::Off
             || config.overrides.iter().any(|override_config| {
                 override_config

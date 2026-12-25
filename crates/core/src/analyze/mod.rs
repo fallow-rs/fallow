@@ -37,6 +37,7 @@ mod package_json_utils;
 mod parallel_detector_results;
 mod plugin_slices;
 mod policy;
+pub use policy::RawCustomPolicyFinding;
 mod post_detect;
 mod predicates;
 mod production_excluded_imports;
@@ -495,32 +496,43 @@ fn run_boundary_call_detector(
 }
 
 /// Gate [`policy::find_policy_violations`] on master severity and configured
-/// `rulePacks` or `bannedDependencies`.
+/// `rulePacks`, `bannedDependencies`, or code-config `customRules`.
 fn run_policy_detector(input: DeadCodeDetectorInput<'_>) -> Vec<PolicyViolationFinding> {
     if input.config.rules.policy_violation == Severity::Off {
         return Vec::new();
     }
-    if input.config.rule_packs.is_empty() && input.config.banned_dependencies.is_empty() {
+    if input.config.rule_packs.is_empty()
+        && input.config.banned_dependencies.is_empty()
+        && !input.config.has_custom_rules()
+    {
         record_unconfigured_check(
             input.config,
             WorkspaceDiagnosticKind::RulePacksNotConfigured,
         );
         return Vec::new();
     }
-    policy::find_policy_violations(policy::PolicyAnalysisInput {
-        graph: input.graph,
-        modules: input.modules,
-        resolved_modules: input.resolved_modules,
-        config: input.config,
-        workspaces: input.workspaces,
-        pkg: input.pkg,
-        declared_deps: input.declared_deps,
-        suppressions: input.suppressions,
-        line_offsets_by_file: input.line_offsets_by_file,
-    })
-    .into_iter()
-    .map(|violation| policy::policy_finding(violation, input.config))
-    .collect()
+    let mut findings: Vec<PolicyViolationFinding> =
+        policy::find_policy_violations(policy::PolicyAnalysisInput {
+            graph: input.graph,
+            modules: input.modules,
+            resolved_modules: input.resolved_modules,
+            config: input.config,
+            workspaces: input.workspaces,
+            pkg: input.pkg,
+            declared_deps: input.declared_deps,
+            suppressions: input.suppressions,
+            line_offsets_by_file: input.line_offsets_by_file,
+        })
+        .into_iter()
+        .map(|violation| policy::policy_finding(violation, input.config))
+        .collect();
+    findings.extend(policy::resolve_custom_policy_findings(
+        input.graph,
+        input.config,
+        input.suppressions,
+        input.custom_findings,
+    ));
+    findings
 }
 
 /// Run the boundary-coverage, boundary-call, and rule-pack policy detectors
@@ -586,6 +598,7 @@ pub(crate) fn find_dead_code_full(
     collect_usages: bool,
     excluded: &FxHashSet<FileId>,
     source_diagnostics: &[fallow_config::WorkspaceDiagnostic],
+    custom_findings: &[crate::RawCustomPolicyFinding],
 ) -> AnalysisResults {
     let _span = tracing::info_span!("find_dead_code").entered();
     // The detectors read each workspace manifest many times. The guard keeps
@@ -624,6 +637,7 @@ pub(crate) fn find_dead_code_full(
         class_member_rules: &class_member_rules,
         collect_usages,
         excluded,
+        custom_findings,
     };
     // The override read and ignore-list checks can walk disk or parse a
     // lockfile, so pool workers run them beside the detectors. Base snapshots
@@ -1305,6 +1319,7 @@ struct DeadCodeDetectorInput<'a> {
     generated_type_prefixes: &'a [&'a str],
     declared_deps: &'a FxHashSet<String>,
     collect_usages: bool,
+    custom_findings: &'a [crate::RawCustomPolicyFinding],
 }
 
 struct ParallelDeadCodeDetectorResults {

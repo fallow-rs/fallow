@@ -18,6 +18,15 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum time to wait for `eval_config` to finish.
 pub const EVAL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Maximum time to wait for `run_rules` to finish.
+pub const RULES_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum number of `host_query` frames allowed during one `run_rules` call.
+pub const MAX_HOST_QUERY_FRAMES: usize = 256;
+
+/// Maximum number of queries allowed in a single `host_query` frame.
+pub const MAX_QUERIES_PER_FRAME: usize = 64;
+
 /// Grace period after sending `shutdown` before terminating the process tree.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
@@ -26,6 +35,13 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 pub struct WorkspaceHint {
     pub name: String,
     pub root: String,
+}
+
+/// Target `(namespace, id)` pair sent in `run_rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleTarget {
+    pub namespace: String,
+    pub id: String,
 }
 
 /// Request frames sent from the Rust host to the JS worker.
@@ -51,6 +67,14 @@ pub enum HostPayload<'a> {
         workspaces: &'a [WorkspaceHint],
         fallback_roots: &'a [String],
     },
+    RunRules {
+        id: u64,
+        rules: &'a [RuleTarget],
+    },
+    HostResult {
+        id: u64,
+        results: &'a [serde_json::Value],
+    },
     Shutdown,
 }
 
@@ -66,7 +90,8 @@ pub struct WorkerRuntimeInfo {
 pub struct WorkerRuleMeta {
     pub namespace: String,
     pub id: String,
-    pub severity: String,
+    #[serde(default)]
+    pub severity: Option<String>,
     #[serde(default)]
     pub files: Vec<String>,
     #[serde(default)]
@@ -94,6 +119,13 @@ pub struct WorkerGlobInput {
     pub sha256: String,
 }
 
+/// An environment variable read via `ctx.env.get` during config evaluation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerEnvInput {
+    pub name: String,
+    pub sha256: Option<String>,
+}
+
 /// All tracked inputs read during config evaluation.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkerInputs {
@@ -104,7 +136,48 @@ pub struct WorkerInputs {
     #[serde(default)]
     pub globs: Vec<WorkerGlobInput>,
     #[serde(default)]
+    pub env: Vec<WorkerEnvInput>,
+    #[serde(default)]
     pub bare_imports: bool,
+}
+
+/// One graph or facts query sent by a custom rule inside a `host_query` batch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostQueryItem {
+    pub op: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+}
+
+/// One raw finding returned by a custom rule inside `rules_result`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerCustomFinding {
+    pub namespace: String,
+    pub id: String,
+    pub path: String,
+    #[serde(default = "default_one")]
+    pub line: u32,
+    #[serde(default)]
+    pub col: u32,
+    #[serde(default)]
+    pub matched: Option<String>,
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+const fn default_one() -> u32 {
+    1
+}
+
+/// Execution telemetry for one custom rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerRuleStat {
+    pub namespace: String,
+    pub id: String,
+    #[serde(default)]
+    pub ms: u64,
+    #[serde(default)]
+    pub queries: u64,
 }
 
 /// Source location reported on a worker error.
@@ -132,6 +205,19 @@ pub enum WorkerPayload {
         manifest: WorkerManifest,
         #[serde(default)]
         inputs: WorkerInputs,
+    },
+    HostQuery {
+        id: u64,
+        request: u64,
+        #[serde(default)]
+        queries: Vec<HostQueryItem>,
+    },
+    RulesResult {
+        id: u64,
+        #[serde(default)]
+        findings: Vec<WorkerCustomFinding>,
+        #[serde(default)]
+        stats: Vec<WorkerRuleStat>,
     },
     Error {
         code: String,

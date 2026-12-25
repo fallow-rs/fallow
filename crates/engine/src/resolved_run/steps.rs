@@ -394,6 +394,17 @@ fn validate_snapshot_boundaries_and_rule_packs(
             fallow_types::suppress::BANNED_DEPENDENCIES_PACK
         )));
     }
+    if let Some(code) = &config.code
+        && !code.manifest.rules.is_empty()
+    {
+        let pack_names: Vec<&str> = packs.iter().map(|pack| pack.name.as_str()).collect();
+        fallow_config::validate_code_custom_rules(
+            &code.config_path,
+            &code.manifest.rules,
+            &pack_names,
+        )
+        .map_err(|err| EngineError::with_code(err.kind.error_code(), err.message))?;
+    }
     let banned_zone_errors = fallow_config::validate_banned_dependency_zones(
         root,
         &config.boundaries,

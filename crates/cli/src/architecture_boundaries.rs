@@ -215,6 +215,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::set_progress_factory",
         "fallow_core::AnalysisDiscovery",
         "fallow_core::DeadCodeBackendPrelude",
+        "fallow_core::RawCustomPolicyFinding",
+        "fallow_core::DeadCodeDetectorOptions",
         "fallow_core::OwnedDeadCodePreludeParts",
         "fallow_core::DeadCodeEntryPoints",
         "fallow_core::prepare_dead_code_backend_prelude",

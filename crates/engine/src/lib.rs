@@ -94,6 +94,8 @@ pub mod critical_entries;
 #[cfg(feature = "analysis")]
 pub mod cross_reference;
 #[cfg(feature = "analysis")]
+mod custom_rules;
+#[cfg(feature = "analysis")]
 pub mod dead_code;
 #[cfg(feature = "analysis")]
 mod dead_code_export_hints;
@@ -127,6 +129,8 @@ pub mod flag_retirement;
 pub mod flag_vendor;
 #[cfg(feature = "analysis")]
 pub mod flags;
+#[cfg(feature = "analysis")]
+mod graph_queries;
 #[cfg(feature = "analysis")]
 pub mod ignore_list_notes;
 #[cfg(feature = "analysis")]
@@ -281,6 +285,7 @@ pub type EngineResult<T> = Result<T, EngineError>;
 #[cfg(feature = "analysis")]
 pub struct EngineError {
     message: String,
+    code: Option<&'static str>,
     cancelled: bool,
 }
 
@@ -291,6 +296,17 @@ impl EngineError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: None,
+            cancelled: false,
+        }
+    }
+
+    /// Create an engine error carrying a stable machine-readable error code.
+    #[must_use]
+    pub(crate) fn with_code(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            code: Some(code),
             cancelled: false,
         }
     }
@@ -303,8 +319,16 @@ impl EngineError {
     pub fn cancelled(stage: &str) -> Self {
         Self {
             message: format!("analysis was cancelled before {stage}"),
+            code: None,
             cancelled: true,
         }
+    }
+
+    /// Stable machine-readable error code when this failure has one
+    /// (for example `FALLOW_CODE_RULE_FAILED`).
+    #[must_use]
+    pub const fn code(&self) -> Option<&'static str> {
+        self.code
     }
 
     /// Whether this error reports a caller-requested cancellation rather than

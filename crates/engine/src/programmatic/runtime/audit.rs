@@ -1067,9 +1067,12 @@ fn run_dead_code_and_duplication_with_project_artifacts(
             },
         )
         .map_err(|err| {
-            ProgrammaticError::new(format!("audit analysis failed: {err}"), 2)
-                .with_code("FALLOW_AUDIT_FAILED")
-                .with_context("audit")
+            super::dead_code::map_engine_error(
+                &err,
+                "audit analysis failed",
+                "FALLOW_AUDIT_FAILED",
+                "audit",
+            )
         })?;
     let duplication_artifacts = input
         .retain_duplication_artifacts

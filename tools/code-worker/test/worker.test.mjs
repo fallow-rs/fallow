@@ -323,3 +323,153 @@ test("ctx.fs.glob literal prefix pruning rejects symlinks, case mismatch, and do
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test("run_rules batches concurrent graph and facts queries into one host_query frame and reports findings", async () => {
+  const dir = makeTempProject();
+  try {
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default {
+  customRules: [
+    {
+      namespace: "team",
+      id: "batched-check",
+      severity: "error",
+      async check(ctx) {
+        const [mods, imps] = await Promise.all([
+          ctx.graph.modules({ reachable: true }),
+          ctx.facts.imports({ source: ["@acme/*"] }),
+        ]);
+        for (const imp of imps) {
+          if (mods.some((m) => m.path === imp.path)) {
+            ctx.report({
+              path: imp.path,
+              line: imp.line,
+              col: imp.col,
+              matched: imp.source,
+              message: "Blocked internal import",
+            });
+          }
+        }
+      },
+    },
+  ],
+};
+`,
+    );
+
+    const nonce = "rules-nonce-456";
+    const hostQueries = [];
+    const res = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [WORKER], {
+        cwd: dir,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const frames = [];
+      let stdoutBuf = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        stdoutBuf += chunk;
+        let idx;
+        while ((idx = stdoutBuf.indexOf("\n")) !== -1) {
+          const line = stdoutBuf.slice(0, idx);
+          stdoutBuf = stdoutBuf.slice(idx + 1);
+          if (!line) continue;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (!parsed || parsed.n !== nonce) continue;
+          frames.push(parsed);
+          if (parsed.kind === "ready") {
+            child.stdin.write(
+              `${JSON.stringify({
+                n: nonce,
+                kind: "eval_config",
+                id: 1,
+                config_path: configPath,
+                root: dir,
+                fallow_version: "4.0.1",
+                workspaces: [],
+                fallback_roots: [],
+              })}\n`,
+            );
+          } else if (parsed.kind === "eval_result") {
+            child.stdin.write(
+              `${JSON.stringify({
+                n: nonce,
+                kind: "run_rules",
+                id: 2,
+                rules: [{ namespace: "team", id: "batched-check" }],
+              })}\n`,
+            );
+          } else if (parsed.kind === "host_query") {
+            hostQueries.push(parsed.queries);
+            const results = parsed.queries.map((q) => {
+              if (q.op === "graph.modules") {
+                return [
+                  {
+                    path: "src/app.ts",
+                    workspace: null,
+                    isEntry: true,
+                    isReachable: true,
+                    importCount: 1,
+                    exportCount: 0,
+                  },
+                ];
+              }
+              if (q.op === "facts.imports") {
+                return [
+                  {
+                    path: "src/app.ts",
+                    line: 3,
+                    col: 0,
+                    source: "@acme/secret",
+                    packageName: "@acme/secret",
+                    resolvedPath: null,
+                    kind: "static",
+                    names: ["x"],
+                    isTypeOnly: false,
+                  },
+                ];
+              }
+              return [];
+            });
+            child.stdin.write(
+              `${JSON.stringify({ n: nonce, kind: "host_result", id: parsed.id, results })}\n`,
+            );
+          } else if (parsed.kind === "rules_result" || parsed.kind === "error") {
+            child.stdin.write(`${JSON.stringify({ n: nonce, kind: "shutdown" })}\n`);
+          }
+        }
+      });
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, frames }));
+      child.stdin.write(
+        `${JSON.stringify({ n: nonce, kind: "hello", protocol: 1, fallow_version: "4.0.1" })}\n`,
+      );
+    });
+
+    assert.equal(res.code, 0);
+    // Both concurrent queries in Promise.all must flush in a single microtask batch.
+    assert.equal(hostQueries.length, 1);
+    assert.equal(hostQueries[0].length, 2);
+    const rulesResult = res.frames.find((f) => f.kind === "rules_result");
+    assert.ok(rulesResult);
+    assert.equal(rulesResult.findings.length, 1);
+    assert.deepEqual(rulesResult.findings[0], {
+      namespace: "team",
+      id: "batched-check",
+      path: "src/app.ts",
+      line: 3,
+      col: 0,
+      matched: "@acme/secret",
+      message: "Blocked internal import",
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

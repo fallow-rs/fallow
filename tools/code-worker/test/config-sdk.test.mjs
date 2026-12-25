@@ -20,7 +20,7 @@ test("fallow/config helpers are zero-mutation identity functions", () => {
   const plugin = Object.freeze({ name: "custom", entryPoints: ["src/worker.ts"] });
   assert.strictEqual(definePlugin(plugin), plugin);
 
-  const rule = Object.freeze({ namespace: "team", id: "no-raw-sql" });
+  const rule = Object.freeze({ namespace: "team", id: "no-raw-sql", check: () => {} });
   assert.strictEqual(defineRule(rule), rule);
 });
 
@@ -78,6 +78,23 @@ const typedRule: MyCustomRule = {
   id: "typed-interface",
   severity: "warn",
   files: ["src/**"] as const,
+  async check(ctx) {
+    const [mods, imps] = await Promise.all([
+      ctx.graph.modules({ reachable: true }),
+      ctx.facts.imports({ source: ["@acme/internal/*"], kind: ["static", "dynamic"] }),
+    ]);
+    for (const imp of imps) {
+      if (mods.some((m) => m.path === imp.path)) {
+        ctx.report({
+          path: imp.path,
+          line: imp.line,
+          col: imp.col,
+          matched: imp.source,
+          message: "Do not import internal packages directly.",
+        });
+      }
+    }
+  },
 };
 
 export const staticConfig: CodeConfigInput = defineConfig({
@@ -114,7 +131,20 @@ export const staticConfig: CodeConfigInput = defineConfig({
       ],
     },
   ],
-  customRules: [defineRule(typedRule), defineRule({ namespace: "team", id: "no-raw-sql" })],
+  customRules: [
+    defineRule(typedRule),
+    defineRule({
+      namespace: "team",
+      id: "no-cycles",
+      async check(ctx) {
+        const cycles = await ctx.graph.cycles();
+        return cycles.map((cycle) => ({
+          path: cycle[0] ?? "src/index.ts",
+          matched: cycle.join(" -> "),
+        }));
+      },
+    }),
+  ],
 });
 
 export const factoryConfig = defineConfig(async (ctx) => {

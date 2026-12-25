@@ -2494,7 +2494,7 @@ export type BoundaryViolationReason = ("disallowed_zone" | "internal_file")
 /**
  * Which policy rule kind produced a [`PolicyViolation`].
  */
-export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "proof-producer" | "banned-dependency")
+export type PolicyRuleKind = ("banned-call" | "banned-import" | "banned-effect" | "banned-export" | "gdp-proof-producer" | "proof-producer" | "banned-dependency" | "custom")
 /**
  * Effective severity of a single [`PolicyViolation`]. Per-rule `severity`
  * overrides the `rules."policy-violation"` master; `off` rules emit nothing,
@@ -8927,6 +8927,7 @@ kind: PolicyRuleKind
  * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
  * or `side-effect`.
  * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ * For `custom`: the rule-supplied `matched` string, or `<pack>/<rule_id>` when omitted.
  */
 matched: string
 severity: PolicyViolationSeverity
@@ -31329,6 +31330,7 @@ kind: PolicyRuleKind
  * `<binding>` is the source-side imported name, `default`, `*` for a namespace or star form,
  * or `side-effect`.
  * For `banned-dependency`: `<package> (<section>)` or `<alias> -> npm:<target> (<section>)` in `package.json`, or the raw specifier in source files.
+ * For `custom`: the rule-supplied `matched` string, or `<pack>/<rule_id>` when omitted.
  */
 matched: string
 severity: PolicyViolationSeverity

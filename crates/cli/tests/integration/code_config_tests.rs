@@ -728,3 +728,462 @@ fn code_config_inline_rule_pack_matches_file_pack_and_supports_deny_names_and_re
     );
     assert_eq!(policy_rows[0]["details"]["matched"], "effect: runSync");
 }
+
+#[test]
+fn code_config_custom_rules_query_graph_and_facts_honor_suppressions_and_gate_on_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-rules-app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { a } from './violator';\nimport { b } from './bridge';\nconsole.log(a, b);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/violator.ts"),
+        "import { secret } from '@acme/internal/db';\nexport const a = secret;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/bridge.ts"),
+        "// fallow-ignore-next-line policy-violation:team/no-internal -- approved adapter\nexport { secret as b } from '@acme/internal/db';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  rules: {
+    "policy-violation": "warn",
+    "stale-suppression": "warn",
+    "unresolved-import": "off",
+    "unlisted-dependency": "off",
+  },
+  customRules: [
+    {
+      namespace: "team",
+      id: "no-internal",
+      severity: "error",
+      async check(ctx) {
+        const [mods, imps] = await Promise.all([
+          ctx.graph.modules({ reachable: true }),
+          ctx.facts.imports({ source: ["@acme/internal/*"] }),
+        ]);
+        const reachable = new Set(mods.map((m) => m.path));
+        for (const imp of imps) {
+          if (reachable.has(imp.path)) {
+            ctx.report({
+              path: imp.path,
+              line: imp.line,
+              col: imp.col,
+              matched: `${imp.kind}:${imp.source}`,
+              message: "Import through @acme/public instead.",
+            });
+          }
+        }
+      },
+    },
+  ],
+};
+"#,
+    )
+    .unwrap();
+
+    let out = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        out.code, 1,
+        "custom rule at error severity must fail with exit 1:\nstdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    let json = parse_json(&out);
+    let findings = json["findings"].as_array().expect("findings");
+    let custom_rows: Vec<_> = findings
+        .iter()
+        .filter(|row| row["rule"] == "policy-violation")
+        .collect();
+    assert_eq!(
+        custom_rows.len(),
+        1,
+        "bridge.ts must be suppressed, leaving only violator.ts: {custom_rows:?}"
+    );
+    assert_eq!(custom_rows[0]["location"]["path"], "src/violator.ts");
+    assert_eq!(custom_rows[0]["details"]["kind"], "custom");
+    assert_eq!(custom_rows[0]["details"]["pack"], "team");
+    assert_eq!(custom_rows[0]["details"]["rule_id"], "no-internal");
+    assert_eq!(
+        custom_rows[0]["details"]["matched"],
+        "static:@acme/internal/db"
+    );
+    let finding_id = custom_rows[0]["finding_id"]
+        .as_str()
+        .expect("custom finding_id");
+    assert!(
+        finding_id.starts_with("dc1:policy-violation:"),
+        "unexpected finding_id: {finding_id}"
+    );
+
+    // Confirm dead-code reports zero stale-suppression warnings for bridge.ts.
+    let dead_out = run_fallow(
+        root,
+        &[
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--report-only",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(dead_out.code, 0, "stderr: {}", dead_out.stderr);
+    let dead_json = parse_json(&dead_out);
+    let stale: Vec<_> = dead_json["findings"]
+        .as_array()
+        .expect("dead-code findings")
+        .iter()
+        .filter(|row| row["rule"] == "stale-suppression")
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "valid custom-rule suppression must not be reported as stale: {stale:?}"
+    );
+}
+
+#[test]
+fn code_config_custom_rule_throw_exits_2_with_code_and_namespace_collision_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-rule-err","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const x = 1;\n").unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  customRules: [
+    {
+      namespace: "team",
+      id: "explodes",
+      check() {
+        throw new Error("boom from custom rule");
+      },
+    },
+  ],
+};
+"#,
+    )
+    .unwrap();
+
+    let out = run_fallow(
+        root,
+        &[
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        out.code, 2,
+        "throwing custom rule must exit 2:\nstdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    let json = parse_json(&out);
+    assert_eq!(json["code"], "FALLOW_CODE_RULE_FAILED");
+
+    // Namespace collision with an inline rule pack must fail config load with exit 2.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  rulePacks: [
+    {
+      version: 1,
+      name: "team",
+      rules: [{ id: "no-foo", kind: "banned-import", specifiers: ["foo"] }],
+    },
+  ],
+  customRules: [
+    {
+      namespace: "team",
+      id: "other",
+      check() {},
+    },
+  ],
+};
+"#,
+    )
+    .unwrap();
+    let collision = run_fallow(
+        root,
+        &[
+            "dead-code",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        collision.code, 2,
+        "colliding custom rule namespace must exit 2:\nstdout: {}\nstderr: {}",
+        collision.stdout, collision.stderr
+    );
+}
+
+#[test]
+fn code_config_custom_rule_af1_tracks_rule_edits_and_env_without_shifting_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-rule-af1","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const x = 1;\n").unwrap();
+
+    let json_cfg = root.join("static.fallowrc.json");
+    std::fs::write(&json_cfg, r#"{"rules":{"unused-export":"warn"}}"#).unwrap();
+    let plain_code_cfg = root.join("plain.config.ts");
+    std::fs::write(
+        &plain_code_cfg,
+        r#"export default { rules: { "unused-export": "warn" } };"#,
+    )
+    .unwrap();
+    let rule_code_cfg = root.join("rules.config.ts");
+    let rule_source = |sentinel: &str| {
+        format!(
+            r#"export default (ctx: {{ env: {{ get(k: string): string | undefined }} }}) => {{
+  const mode = ctx.env.get("FALLOW_TEST_RULE_MODE") ?? "a";
+  return {{
+    rules: {{ "unused-export": "warn" }},
+    customRules: [{{ namespace: "team", id: "env-rule", check() {{ if (mode === "{sentinel}") return []; }} }}],
+  }};
+}};"#
+        )
+    };
+    std::fs::write(&rule_code_cfg, rule_source("never")).unwrap();
+
+    let run_fp = |cfg: &std::path::Path, env: &[(&str, &str)]| -> String {
+        let cfg_str = cfg.to_string_lossy().into_owned();
+        let out = run_fallow(
+            root,
+            &[
+                "dead-code",
+                "--format",
+                "json",
+                "--quiet",
+                "--no-cache",
+                "--report-only",
+                "--finding-id",
+                "dc1:unused-export:0000000000000000",
+                "--code-config",
+                "allow",
+                "--config",
+                &cfg_str,
+            ],
+            env,
+        );
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        parse_json(&out)["finding_id_query"]["analysis_fingerprint"]
+            .as_str()
+            .expect("af1 fingerprint")
+            .to_owned()
+    };
+
+    let fp_static = run_fp(&json_cfg, &[]);
+    let fp_plain_code = run_fp(&plain_code_cfg, &[]);
+    assert_eq!(
+        fp_static, fp_plain_code,
+        "code config without customRules must keep the exact same af1: as static JSON"
+    );
+
+    let fp_rule_a = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "a")]);
+    let fp_rule_b = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "b")]);
+    assert_ne!(
+        fp_static, fp_rule_a,
+        "adding customRules must change af1: fingerprint"
+    );
+    assert_ne!(
+        fp_rule_a, fp_rule_b,
+        "changing ctx.env.get value with customRules must change af1: fingerprint"
+    );
+
+    // Editing the rule source must also change af1:.
+    std::fs::write(&rule_code_cfg, rule_source("edited")).unwrap();
+    let fp_rule_edited = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "a")]);
+    assert_ne!(
+        fp_rule_a, fp_rule_edited,
+        "editing a customRule implementation must change af1: fingerprint"
+    );
+}
+
+#[test]
+fn code_config_custom_rule_rejects_path_escape_and_sealed_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-edges","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const v = 1;\n").unwrap();
+
+    // 1. Path traversal in reported findings must fail with FALLOW_CODE_RULE_FAILED (exit 2).
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  customRules: [{ namespace: "team", id: "escape", check(ctx) { ctx.report({ path: "../../etc/passwd" }); } }],
+};"#,
+    )
+    .unwrap();
+    let escaped = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(escaped.code, 2, "stderr: {}", escaped.stderr);
+    assert_eq!(parse_json(&escaped)["code"], "FALLOW_CODE_RULE_FAILED");
+
+    // 2. Calling ctx.env.get() inside check() fails loudly with FALLOW_CODE_RULE_FAILED across fix too.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default (cfg) => ({
+  customRules: [{ namespace: "team", id: "late-env", check() { cfg.env.get("X"); } }],
+});"#,
+    )
+    .unwrap();
+    let late_env = run_fallow(
+        root,
+        &[
+            "fix",
+            "--dry-run",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(late_env.code, 2, "stderr: {}", late_env.stderr);
+    assert_eq!(parse_json(&late_env)["code"], "FALLOW_CODE_RULE_FAILED");
+}
+
+#[test]
+fn code_config_custom_rule_resolves_require_and_normalizes_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"custom-norm","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "// fallow-ignore-next-line policy-violation:team/norm-check -- ok\nconst dep = require('./req');\nconsole.log(dep);\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("src/req.ts"), "export const v = 1;\n").unwrap();
+
+    // require('./req') resolves to src/req.ts, and src/./index.ts normalizes to match inline suppression.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default {
+  rules: { "policy-violation": "warn" },
+  customRules: [
+    {
+      namespace: "team",
+      id: "norm-check",
+      severity: "error",
+      async check(ctx) {
+        const imps = await ctx.facts.imports({ kind: ["require"] });
+        for (const imp of imps) {
+          if (imp.resolvedPath === "src/req.ts") {
+            ctx.report({ path: "src/./index.ts", line: imp.line, matched: imp.resolvedPath });
+            ctx.report({ path: "src/req.ts", line: 1, matched: "resolved-ok" });
+          }
+        }
+      },
+    },
+  ],
+};"#,
+    )
+    .unwrap();
+    let resolved = run_fallow(
+        root,
+        &[
+            "architecture",
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+            "--code-config",
+            "allow",
+        ],
+        &[],
+    );
+    assert_eq!(
+        resolved.code, 1,
+        "stdout: {}\nstderr: {}",
+        resolved.stdout, resolved.stderr
+    );
+    let rows: Vec<_> = parse_json(&resolved)["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|r| r["rule"] == "policy-violation")
+        .cloned()
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "src/./index.ts must be normalized and suppressed, leaving only src/req.ts: {rows:?}"
+    );
+    assert_eq!(rows[0]["location"]["path"], "src/req.ts");
+    assert_eq!(rows[0]["details"]["matched"], "resolved-ok");
+}
