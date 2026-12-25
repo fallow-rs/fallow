@@ -50,8 +50,8 @@ use super::super::{
     supabase::SupabasePlugin, svelte::SveltePlugin, sveltekit::SvelteKitPlugin, svgo::SvgoPlugin,
     svgr::SvgrPlugin, swc::SwcPlugin, syncpack::SyncpackPlugin, tailwind::TailwindPlugin,
     tanstack_router::TanstackRouterPlugin, tap::TapPlugin, taze::TazePlugin,
-    textlint::TextlintPlugin, tsd::TsdPlugin, tsdown::TsdownPlugin, tsup::TsupPlugin,
-    turborepo::TurborepoPlugin, typedoc::TypedocPlugin, typeorm::TypeormPlugin,
+    textlint::TextlintPlugin, tombi::TombiPlugin, tsd::TsdPlugin, tsdown::TsdownPlugin,
+    tsup::TsupPlugin, turborepo::TurborepoPlugin, typedoc::TypedocPlugin, typeorm::TypeormPlugin,
     typescript::TypeScriptPlugin, typescript_content_mapper::TypescriptContentMapperPlugin,
     unocss::UnoCssPlugin, unplugin_icons::UnpluginIconsPlugin, varlock::VarlockPlugin,
     velite::VelitePlugin, vercel::VercelPlugin, vite::VitePlugin,
@@ -223,6 +223,7 @@ fn add_quality_and_language_plugins(plugins: &mut Vec<Box<dyn Plugin>>) {
         TypeormPlugin,
         KyselyPlugin,
         TextlintPlugin,
+        TombiPlugin,
         TypescriptContentMapperPlugin,
     );
 }

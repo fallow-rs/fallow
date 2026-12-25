@@ -488,6 +488,7 @@ fn additional_formatters_linters_and_checkers_have_no_target_entries() {
         "depcruise src/dead.ts",
         "ember-template-lint src/dead.ts",
         "editorconfig-checker src/dead.ts",
+        "tombi lint src/dead.ts",
         "rome check src/dead.ts",
     ] {
         let files: Vec<String> = parse_script(script)

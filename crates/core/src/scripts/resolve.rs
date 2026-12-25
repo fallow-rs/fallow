@@ -52,6 +52,7 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("napi", &["@napi-rs/cli"]),
     ("napi-raw", &["@napi-rs/cli"]),
     ("taplo", &["@taplo/cli"]),
+    ("tombi", &["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"]),
     ("oxnode", &["@oxc-node/cli"]),
     ("openapi-ts", &["@hey-api/openapi-ts"]),
     ("ut", &["utoo"]),
@@ -816,6 +817,7 @@ mod tests {
             ("napi", "@napi-rs/cli"),
             ("napi-raw", "@napi-rs/cli"),
             ("taplo", "@taplo/cli"),
+            ("tombi", "@tombi-toml/cli"),
             ("oxnode", "@oxc-node/cli"),
             ("ut", "utoo"),
             ("utx", "utoo"),
@@ -827,6 +829,27 @@ mod tests {
                 pkg.iter().any(|candidate| candidate == package),
                 "{binary} must resolve to {package}, got {pkg:?}"
             );
+        }
+    }
+
+    #[test]
+    fn tombi_maps_to_all_published_packages_and_prefers_installed() {
+        let pkg = resolve_binary_to_packages("tombi", Path::new("/nonexistent"), &empty_map());
+        assert_eq!(pkg, ["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"]);
+
+        let mut map = FxHashMap::default();
+        map.insert("tombi".to_string(), "tombi".to_string());
+        let installed = resolve_binary_to_packages("tombi", Path::new("/nonexistent"), &map);
+        assert_eq!(installed, ["tombi"]);
+
+        for candidate in ["tombi", "@tombi-toml/cli", "@tombi-toml/tombi"] {
+            let known = resolve_known_dependency_binary(
+                "tombi",
+                Path::new("/nonexistent"),
+                &empty_map(),
+                &declared(&[candidate]),
+            );
+            assert_eq!(known.as_deref(), Some(candidate));
         }
     }
 

@@ -132,6 +132,11 @@ const FILE_TARGET_TOOLS: &[FileTargetTool] = &[
         directory_flags: &["--rulesdir"],
     },
     FileTargetTool {
+        names: &["tombi"],
+        loading_flags: &[],
+        directory_flags: &[],
+    },
+    FileTargetTool {
         names: &["tslint"],
         loading_flags: &[],
         directory_flags: &["-r", "--rules-dir", "-s", "--formatters-dir"],
