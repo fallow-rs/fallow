@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +18,7 @@ import { createApi, withReadScope } from "../src/backend.mjs";
 import {
   createReadScope,
   isWithin,
+  MAX_CHECKER_READ_BYTES,
   parseBaseSnapshot,
   resolvesInside,
 } from "../src/read-scope.mjs";
@@ -582,4 +593,130 @@ test("the warning names five packages and counts the rest", () => {
   const [warning] = refusedPackageWarnings(["a", "b", "c", "d", "e", "f", "g"]);
   assert.match(warning, /types of 7 packages .* Packages: a, b, c, d, e, and 2 more\.$/u);
   assert.match(warning, /install the packages inside the project/u);
+});
+
+const withPnpmGlobalVirtualStore = (callback) =>
+  withLayout(({ base, root, outside }) => {
+    const storeRoot = path.join(outside, "pnpm-store", "v11");
+    mkdirSync(path.join(storeRoot, "files"), { recursive: true });
+    writeFileSync(path.join(storeRoot, "index.db"), "sqlite-stub");
+    const hashA = "a".repeat(64);
+    const hashB = "b".repeat(64);
+    const depDir = path.join(storeRoot, "links", "@", "dep", "1.0.0", hashA, "node_modules", "dep");
+    const subDir = path.join(
+      storeRoot,
+      "links",
+      "@scope",
+      "sub",
+      "2.0.0",
+      hashB,
+      "node_modules",
+      "@scope",
+      "sub",
+    );
+    mkdirSync(depDir, { recursive: true });
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(path.join(depDir, "package.json"), '{"name":"dep","types":"index.d.ts"}');
+    writeFileSync(
+      path.join(depDir, "index.d.ts"),
+      'import type { Sub } from "@scope/sub";\nexport declare const dep: Sub;\n',
+    );
+    writeFileSync(path.join(subDir, "package.json"), '{"name":"@scope/sub","types":"index.d.ts"}');
+    writeFileSync(path.join(subDir, "index.d.ts"), "export interface Sub { ok: true; }\n");
+    const depModules = path.dirname(depDir);
+    mkdirSync(path.join(depModules, "@scope"), { recursive: true });
+    symlinkSync(subDir, path.join(depModules, "@scope", "sub"), "junction");
+    mkdirSync(path.join(root, "node_modules"));
+    symlinkSync(depDir, path.join(root, "node_modules", "dep"), "junction");
+    const file = path.join(root, "src", "own.ts");
+    writeFileSync(file, 'import { dep } from "dep";\nexport const own = dep;\n');
+    writeConfig(root, { compilerOptions: COMPILER_OPTIONS, files: ["src/own.ts"] });
+    return callback({ base, root, outside, storeRoot, depDir, subDir, file });
+  });
+
+test("the read scope allows dependency types in a verified pnpm global virtual store", () => {
+  withPnpmGlobalVirtualStore(({ root, storeRoot, depDir, subDir }) => {
+    const result = analyze(root);
+    assert.deepEqual(result.warnings, []);
+    assert.equal(result.projectResults[0].status, "complete");
+    assert.ok(
+      result.projectResults[0].source_file_count >= 3,
+      `expected dependency and transitive types to load, got ${result.projectResults[0].source_file_count}`,
+    );
+
+    const scope = createReadScope(root);
+    assert.equal(
+      scope.readable(path.join(depDir, "index.d.ts")),
+      false,
+      "direct store path is refused before a project node_modules link verifies the store",
+    );
+    assert.equal(scope.readable(path.join(root, "node_modules", "dep", "index.d.ts")), true);
+    assert.equal(scope.readable(path.join(subDir, "index.d.ts")), true);
+    assert.equal(scope.readable(path.join(storeRoot, "index.db")), false);
+  });
+});
+
+test("a reset checks the project link of a pnpm store again", () => {
+  withPnpmGlobalVirtualStore(({ root, subDir }) => {
+    const scope = createReadScope(root);
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    const transitive = path.join(subDir, "index.d.ts");
+    assert.equal(scope.readable(linked), true);
+    scope.reset();
+    assert.equal(scope.readable(transitive), true, "the project still links to the store");
+    rmSync(path.join(root, "node_modules", "dep"));
+    scope.reset();
+    assert.equal(scope.readable(transitive), false, "no project link leads into the store");
+  });
+});
+
+test("a pnpm store path with another case is the same store only on Windows", () => {
+  withPnpmGlobalVirtualStore(({ root, storeRoot, subDir }) => {
+    // A second directory stands in for the same store on a file system that
+    // ignores case.
+    const otherCase = path.join(path.dirname(storeRoot), path.basename(storeRoot).toUpperCase());
+    if (!existsSync(otherCase)) cpSync(storeRoot, otherCase, { recursive: true });
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    const transitive = path.join(otherCase, path.relative(storeRoot, subDir), "index.d.ts");
+    for (const [platform, expected] of [
+      ["win32", true],
+      ["linux", false],
+    ]) {
+      const scope = createReadScope(root, [], undefined, null, platform);
+      assert.equal(scope.readable(linked), true);
+      assert.equal(scope.readable(transitive), expected, platform);
+      scope.reset();
+      assert.equal(scope.readable(transitive), expected, `${platform} after a reset`);
+    }
+  });
+});
+
+test("a file above the size limit in a verified pnpm store is recorded and named", () => {
+  withPnpmGlobalVirtualStore(({ root, subDir }) => {
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    const transitive = path.join(subDir, "index.d.ts");
+    const size = MAX_CHECKER_READ_BYTES + 1;
+    truncateSync(linked, size);
+    truncateSync(transitive, size);
+
+    const scope = createReadScope(root);
+    assert.equal(scope.readable(linked), false);
+    assert.equal(scope.readable(transitive), false);
+    const recorded = [
+      { file: linked, size },
+      { file: transitive, size },
+    ];
+    assert.deepEqual(scope.oversizedFiles(), recorded);
+    assert.deepEqual(scope.refusedFiles(), []);
+    scope.reset();
+    assert.deepEqual(scope.oversizedFiles(), recorded, "a reset keeps the record");
+
+    const [project] = analyze(root).projectResults;
+    assert.deepEqual(project.unresolved_requests.causes, { "too-large": 1 });
+    assert.match(project.blocking_diagnostics[0].message, /64 MiB/u);
+
+    rmSync(path.join(root, "node_modules", "dep"));
+    scope.reset();
+    assert.deepEqual(scope.oversizedFiles(), [], "no project link leads into the store");
+  });
 });

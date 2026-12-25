@@ -7,14 +7,24 @@
 //! companion also reads the library files of its compiler package, which can
 //! be installed outside the project (`npx`, `npm -g`). A returned path, with
 //! its `..` segments applied to the root, must stay inside one of those
-//! directories. The caller drops each entry with a path that does not.
+//! directories. The companion also reads the packages of a pnpm global virtual
+//! store that a dependency link of the project leads into (see
+//! [`pnpm_store`]). The caller drops each entry with another path.
 
+use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
+
+use rustc_hash::FxHashMap;
+
+mod pnpm_store;
 
 /// The directories that a returned path may name for one analysis root.
 pub(super) struct ResponseScope {
     root: PathBuf,
+    base: PathBuf,
     allowed: Vec<PathBuf>,
+    /// Whether the project links to each pnpm store directory seen so far.
+    pnpm_stores: RefCell<FxHashMap<PathBuf, bool>>,
 }
 
 impl ResponseScope {
@@ -30,14 +40,21 @@ impl ResponseScope {
     /// The scope of `root` with the given compiler package directories.
     fn with_compiler_dirs(root: &Path, compiler_dirs: Vec<PathBuf>) -> Self {
         let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let mut allowed = vec![fallow_config::project_scope_base(&root)];
+        let base = fallow_config::project_scope_base(&root);
+        let mut allowed = vec![base.clone()];
         allowed.extend(compiler_dirs);
-        Self { root, allowed }
+        Self {
+            root,
+            base,
+            allowed,
+            pnpm_stores: RefCell::default(),
+        }
     }
 
     /// True when the root-relative `path`, with each `..` and `.` applied to
-    /// the root by text, stays inside an allowed directory. An absolute path
-    /// is never allowed, because the protocol names root-relative paths.
+    /// the root by text, stays inside an allowed directory or names a package
+    /// file of a pnpm store that the project links to. An absolute path is
+    /// never allowed, because the protocol names root-relative paths.
     pub(super) fn allows(&self, path: &Path) -> bool {
         let mut joined = self.root.clone();
         for component in path.components() {
@@ -52,7 +69,24 @@ impl ResponseScope {
                 Component::RootDir | Component::Prefix(_) => return false,
             }
         }
-        self.allowed.iter().any(|dir| joined.starts_with(dir))
+        self.allowed.iter().any(|dir| joined.starts_with(dir)) || self.in_linked_store(&joined)
+    }
+
+    /// A store file is compared by its resolved path, so a link in the store
+    /// to a file outside it is refused.
+    fn in_linked_store(&self, path: &Path) -> bool {
+        let Some(links) = dunce::canonicalize(path)
+            .ok()
+            .and_then(|real| pnpm_store::links_dir(&real))
+        else {
+            return false;
+        };
+        if let Some(&known) = self.pnpm_stores.borrow().get(&links) {
+            return known;
+        }
+        let linked = pnpm_store::project_links_to(&links, &self.root, &self.base);
+        self.pnpm_stores.borrow_mut().insert(links, linked);
+        linked
     }
 }
 
@@ -197,6 +231,74 @@ mod tests {
         assert!(scope.allows(Path::new(lib)));
         let other = "../store/other/hash/node_modules/other/index.d.ts";
         assert!(!scope.allows(Path::new(other)));
+    }
+
+    /// Write one package of a pnpm store and return its directory.
+    #[cfg(unix)]
+    fn store_package(store: &Path, entry: &str, name: &str) -> PathBuf {
+        let package = store
+            .join("links")
+            .join(entry)
+            .join("0123456789abcdef0123456789abcdef/node_modules")
+            .join(name);
+        std::fs::create_dir_all(&package).expect("mkdir");
+        std::fs::write(package.join("index.d.ts"), "export {};\n").expect("write");
+        package
+    }
+
+    #[cfg(unix)]
+    fn link(target: &Path, link: &Path) {
+        std::fs::create_dir_all(link.parent().expect("parent")).expect("mkdir");
+        std::os::unix::fs::symlink(target, link).expect("link");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn only_a_pnpm_store_that_the_project_links_to_is_accepted() {
+        for (index, holder, entry, name) in [
+            ("index.db", "", "@/dep/1.0.0", "dep"),
+            ("index", "", "dep/1.0.0", "dep"),
+            ("index.db", "packages/a", "@scope/dep/1.0.0", "@scope/dep"),
+        ] {
+            let dir = tempfile::tempdir().expect("temp dir");
+            let outer = dunce::canonicalize(dir.path()).expect("canonical");
+            let root = outer.join("project");
+            std::fs::create_dir_all(root.join("packages/a")).expect("mkdir");
+            let manifest = r#"{"name":"a","workspaces":["packages/*"]}"#;
+            std::fs::write(root.join("package.json"), manifest).expect("write");
+            std::fs::write(root.join("packages/a/package.json"), "{}").expect("write");
+            let store = outer.join("store/v11");
+            std::fs::create_dir_all(store.join("files")).expect("mkdir");
+            let package = store_package(&store, entry, name);
+            let transitive = store_package(&store, "@/sub/2.0.0", "sub");
+            std::fs::write(outer.join("secret.d.ts"), "").expect("write");
+            link(&outer.join("secret.d.ts"), &transitive.join("escape.d.ts"));
+
+            let returned = |file: &Path| {
+                Path::new("..").join(file.strip_prefix(&outer).expect("path below the temp dir"))
+            };
+            let allows = |file: &Path| ResponseScope::new(&root).allows(&returned(file));
+            let declaration = package.join("index.d.ts");
+
+            link(&package, &root.join(holder).join("node_modules").join(name));
+            assert!(!allows(&declaration), "a directory without a store index");
+
+            if index == "index" {
+                std::fs::create_dir(store.join(index)).expect("mkdir");
+            } else {
+                std::fs::write(store.join(index), "").expect("write");
+            }
+            assert!(allows(&declaration), "{entry}");
+            assert!(allows(&transitive.join("index.d.ts")), "{entry}");
+            assert!(!allows(&transitive.join("escape.d.ts")), "{entry}");
+            assert!(!allows(&transitive.join("missing.d.ts")), "{entry}");
+            assert!(!allows(&store.join(index)), "{entry}");
+
+            std::fs::remove_file(root.join(holder).join("node_modules").join(name))
+                .expect("remove link");
+            assert!(!allows(&declaration), "a store without a project link");
+        }
     }
 
     #[test]

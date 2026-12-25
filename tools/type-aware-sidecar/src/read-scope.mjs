@@ -31,11 +31,14 @@ const lowerCase = (value) => value.toLowerCase();
 const sameCase = (value) => value;
 
 /**
- * True when `file` is `dir` or below it. Windows paths compare without case,
- * because the file system of Windows ignores case.
+ * The function that gives the form of a path to compare. Windows paths compare
+ * without case, because the file system of Windows ignores case.
  */
+const caseFold = (platform) => (platform === "win32" ? lowerCase : sameCase);
+
+/** True when `file` is `dir` or below it (see {@link caseFold}). */
 export const isWithin = (dir, file, platform = process.platform) => {
-  const fold = platform === "win32" ? lowerCase : sameCase;
+  const fold = caseFold(platform);
   const folded = fold(file);
   return folded === fold(dir) || folded.startsWith(fold(withSeparator(dir)));
 };
@@ -198,6 +201,41 @@ const createSnapshotRealpath = (snapshot, { links, tree }, resolve) => {
   return realpath;
 };
 
+const PNPM_VIRTUAL_STORE_PACKAGE =
+  /^(.*)[\\/]links[\\/](?:(?:@|@[^\\/]+)[\\/])?[^\\/]+[\\/][^\\/]+[\\/][0-9a-f]{16,}[\\/]node_modules[\\/]/iu;
+
+/**
+ * True when `storeRoot` has the layout of a pnpm content-addressable store:
+ * a `files` directory beside `index.db` (pnpm v11+) or `index/` (pnpm v10).
+ */
+const isPnpmStoreRoot = (storeRoot) => {
+  const files = lstatOrNull(path.join(storeRoot, "files"));
+  if (!files?.isDirectory()) return false;
+  const indexDb = lstatOrNull(path.join(storeRoot, "index.db"));
+  if (indexDb?.isFile()) return true;
+  const indexDir = lstatOrNull(path.join(storeRoot, "index"));
+  return Boolean(indexDir?.isDirectory());
+};
+
+/**
+ * The `links` directory of a pnpm global virtual store when `real` is inside a
+ * package directory of that store, or `null` otherwise. `realpath` keeps the
+ * case of its input on Windows, so `fold` (see {@link caseFold}) gives each
+ * store one form for the comparison.
+ */
+const pnpmVirtualStoreLinksDir = (real, storeCache, fold) => {
+  const match = PNPM_VIRTUAL_STORE_PACKAGE.exec(real);
+  // An empty store root would make the layout check read the current directory.
+  if (!match?.[1]) return null;
+  const storeRoot = fold(match[1]);
+  let valid = storeCache.get(storeRoot);
+  if (valid === undefined) {
+    valid = isPnpmStoreRoot(match[1]);
+    storeCache.set(storeRoot, valid);
+  }
+  return valid ? path.join(storeRoot, "links") : null;
+};
+
 /**
  * The package that holds `file`, from its last `node_modules` directory:
  * `name`, and `holder`, the directory that has that `node_modules`.
@@ -242,9 +280,11 @@ const withPackages = (files) => {
  * `node_modules` directory of the work tree, also a hoisted one above the
  * root, is in scope, and a `node_modules` directory above the base is not. A
  * workspace link or a pnpm virtual store link is in scope when its target is
- * inside the base, and a link to a store outside it is not. A path that is not
- * absolute, such as a bundled library file of the compiler, is left to the
- * compiler.
+ * inside the base, and a link to a store outside it is not. The exception is a
+ * pnpm global virtual store: when a dependency link of the project leads into
+ * the `links` directory of such a store, each package in that directory is in
+ * scope. A path that is not absolute, such as a bundled library file of the
+ * compiler, is left to the compiler.
  *
  * The result names whether the path is in scope and, for a file that may be
  * read, whether it is a regular file of at most
@@ -268,6 +308,7 @@ const withPackages = (files) => {
  * @param {string[]} [compilerDirs] directories of the compiler and its library files
  * @param {string} [scopeRoot]
  * @param {ReturnType<typeof parseBaseSnapshot>} [baseSnapshot] the checkout relation of a base snapshot
+ * @param {NodeJS.Platform} [platform] the platform whose path case rule applies to a pnpm store
  * @returns {{ inScope: (fileName: string) => boolean, readable: (fileName: string) => boolean, realpath: ((fileName: string) => string | undefined) | null, refusedFiles: () => import("./refused-packages.mjs").RefusedFile[], startRevision: () => void, reset: () => void }}
  */
 export const createReadScope = (
@@ -275,10 +316,19 @@ export const createReadScope = (
   compilerDirs = [],
   scopeRoot = undefined,
   baseSnapshot = parseBaseSnapshot(process.env[BASE_SNAPSHOT_ENV]),
+  platform = process.platform,
 ) => {
   const base = readScopeBase(root, scopeRoot);
   const linked = baseSnapshot?.links.map((link) => link.checkout) ?? [];
-  const allowed = [base, ...linked, ...compilerDirs.map(realOrResolved)];
+  const projectDirs = [base, ...linked];
+  const allowed = [...projectDirs, ...compilerDirs.map(realOrResolved)];
+  const pnpmStoreCache = new Map();
+  const verifiedPnpmStores = new Set();
+  // The last path that verified each store. The checker does not ask again for
+  // a link that it knows, so the first check after a reset resolves this path.
+  const pnpmStoreLinks = new Map();
+  const storeLinksDir = (real) =>
+    pnpmVirtualStoreLinksDir(real, pnpmStoreCache, caseFold(platform));
   const resolve = createResolver();
   const realpath = baseSnapshot ? createSnapshotRealpath(base, baseSnapshot, resolve) : null;
   // The checker asks for one file several times (`realpath`, then
@@ -289,12 +339,36 @@ export const createReadScope = (
   const refused = new Map();
   // Files rejected because they exceed MAX_CHECKER_READ_BYTES.
   const oversized = new Map();
+  const isProjectDependency = (fileName) => {
+    const { holder } = packageOf(fileName);
+    if (holder === null) return false;
+    const resolvedHolder = realOrResolved(holder);
+    return projectDirs.some((dir) => isWithin(dir, resolvedHolder));
+  };
+  const inVerifiedPnpmStore = (fileName, real) => {
+    const linksDir = storeLinksDir(real);
+    if (linksDir === null) return false;
+    if (verifiedPnpmStores.has(linksDir)) return true;
+    const known = pnpmStoreLinks.get(linksDir);
+    const link = [fileName, known].find(
+      (file) =>
+        file !== undefined &&
+        isProjectDependency(file) &&
+        (file === fileName || storeLinksDir(resolve(file).real) === linksDir),
+    );
+    if (link === undefined) return false;
+    pnpmStoreLinks.set(linksDir, link);
+    verifiedPnpmStores.add(linksDir);
+    return true;
+  };
   const check = (fileName) => {
     if (!path.isAbsolute(fileName)) return { inScope: true, real: fileName, stats: undefined };
     const cached = results.get(fileName);
     if (cached) return cached;
     const { real, stats } = resolve(fileName);
-    const result = { inScope: allowed.some((dir) => isWithin(dir, real)), real, stats };
+    const inScope =
+      allowed.some((dir) => isWithin(dir, real)) || inVerifiedPnpmStore(fileName, real);
+    const result = { inScope, real, stats };
     if (stats) results.set(fileName, result);
     return result;
   };
@@ -341,6 +415,8 @@ export const createReadScope = (
     },
     reset: () => {
       results.clear();
+      pnpmStoreCache.clear();
+      verifiedPnpmStores.clear();
       resolve.reset();
       realpath?.reset();
     },

@@ -85,6 +85,6 @@ export const refusedPackageWarnings = (packages) => {
   const rest = packages.length - MAX_NAMED_PACKAGES;
   const count = packages.length === 1 ? "1 package" : `${packages.length} packages`;
   return [
-    `The type checker did not read the types of ${count} outside the project, for example in a global package store. Results that depend on these types can be incomplete, also with the status complete. To include them, install the packages inside the project. With pnpm, turn off the global virtual store and install again. Packages: ${named}${rest > 0 ? `, and ${rest} more` : ""}.`,
+    `The type checker did not read the types of ${count} outside the project, for example in a global package store. Results that depend on these types can be incomplete, also with the status complete. To include them, install the packages inside the project. Fallow reads a pnpm global virtual store only through a dependency link in the node_modules directory of the project. Packages: ${named}${rest > 0 ? `, and ${rest} more` : ""}.`,
   ];
 };
