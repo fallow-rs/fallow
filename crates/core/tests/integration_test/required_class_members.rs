@@ -119,3 +119,170 @@ console.log(new Deep(), new Email(), new OverHidden(), new Plain());
         ]
     );
 }
+
+#[test]
+fn members_that_a_type_alias_requires_are_credited() {
+    let unused = unused_members(&[
+        APP,
+        (
+            "src/contracts.ts",
+            r"
+export interface Plain {
+  a(): void;
+  b?(): void;
+  c(): void;
+}
+
+export type All = Required<Plain>;
+export type Both = Plain & { d(): void };
+export type Chain = Readonly<Both>;
+export type Few = Pick<Plain, 'a' | 'b'>;
+export type Less = Omit<Plain, 'c'>;
+export type Named = Record<'x' | 'y', () => void>;
+export type Some = Partial<Plain>;
+
+export namespace Space {
+  export interface Inner {
+    deep(): void;
+  }
+}
+
+export interface Outer extends Space.Inner {}
+
+export abstract class Shape {
+  name = '';
+  hint?: string;
+  abstract run(): void;
+}
+",
+        ),
+        (
+            "src/impls.ts",
+            r"
+import type {
+  All,
+  Chain,
+  Few,
+  Less,
+  Named,
+  Outer,
+  Plain,
+  Shape,
+  Some,
+  Space,
+} from './contracts';
+
+export class OfAll implements All {
+  a(): void {}
+  b(): void {}
+  c(): void {}
+  dead(): void {}
+}
+
+export class OfChain implements Chain {
+  a(): void {}
+  b(): void {}
+  c(): void {}
+  d(): void {}
+  dead(): void {}
+}
+
+export class OfFew implements Few {
+  a(): void {}
+  b(): void {}
+  c(): void {}
+}
+
+export class OfLess implements Less {
+  a(): void {}
+  c(): void {}
+}
+
+export class OfNamed implements Named {
+  x(): void {}
+  y(): void {}
+  dead(): void {}
+}
+
+export class OfSome implements Some {
+  a(): void {}
+  c(): void {}
+}
+
+export class OfSpace implements Space.Inner {
+  deep(): void {}
+  dead(): void {}
+}
+
+export class OfOuter implements Outer {
+  deep(): void {}
+  dead(): void {}
+}
+
+export class OfClass implements Shape {
+  name = 'shape';
+  hint = 'hint';
+  run(): void {}
+  dead(): void {}
+}
+
+export class OfInline implements Pick<Plain, 'a'> {
+  a(): void {}
+  c(): void {}
+}
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+import {
+  OfAll,
+  OfChain,
+  OfClass,
+  OfFew,
+  OfInline,
+  OfLess,
+  OfNamed,
+  OfOuter,
+  OfSome,
+  OfSpace,
+} from './impls';
+
+console.log(
+  new OfAll(),
+  new OfChain(),
+  new OfClass(),
+  new OfFew(),
+  new OfInline(),
+  new OfLess(),
+  new OfNamed(),
+  new OfOuter(),
+  new OfSome(),
+  new OfSpace(),
+);
+",
+        ),
+    ]);
+
+    assert_eq!(
+        unused,
+        vec![
+            "OfAll.dead",
+            "OfChain.b",
+            "OfChain.dead",
+            "OfClass.dead",
+            "OfClass.hint",
+            "OfFew.b",
+            "OfFew.c",
+            "OfInline.c",
+            "OfLess.c",
+            "OfNamed.dead",
+            "OfOuter.dead",
+            "OfSome.a",
+            "OfSome.c",
+            "OfSpace.dead",
+            "Shape.hint",
+            "Shape.name",
+        ]
+    );
+}

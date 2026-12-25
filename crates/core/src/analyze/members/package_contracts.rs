@@ -1,12 +1,12 @@
-//! Class members that a package type or an abstract project base class
-//! requires.
+//! Class members that a package type or a project contract requires.
 //!
 //! Code in a package calls the members of an interface or a base class that
-//! the package declares, and a project base class calls its `abstract`
-//! members. No call site on the subclass reads them, so they look unused. This
-//! module finds each package type and abstract base member in the heritage of
-//! a class, also through a project interface, a project base class and a
-//! re-export.
+//! the package declares. A project base class calls its `abstract` members,
+//! and an implemented project type alias, utility type, namespace interface,
+//! or class requires its non-optional members. No call site on the class reads
+//! them, so they look unused. This module finds each required member in the
+//! heritage of a class, also through a project interface, a project base
+//! class, a type alias, and a re-export.
 //!
 //! The declaration file of the package gives the member names. A member that
 //! it does not name is still reported. When a package interface is not
@@ -23,7 +23,8 @@ use std::sync::{Arc, OnceLock};
 
 use super::ancestor_heritage::project_parents;
 use super::declaration_file::{
-    DeclarationFile, ImportedType, KeyFilter, Need, ParentTarget, TypeShape,
+    DeclarationFile, ImportedType, KeyFilter, Need, Optionality, ParentTarget, ParentType,
+    TypeShape,
 };
 use super::external_override::is_external_target;
 use super::lifecycle::has_built_in_hooks;
@@ -53,15 +54,19 @@ impl PackageContract {
     }
 }
 
-/// How a class names a package type.
+/// How a class names a type in its heritage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Heritage {
-    /// An `implements` clause. The class must have each member, so a type that
-    /// is not readable makes the contract open.
+    /// An `implements` clause. The class must have each required member, so a
+    /// package type that is not readable makes the contract open.
     Interface,
-    /// An `extends` clause, or an interface whose members a rule or a built-in
-    /// hook list names. Only a member that the declaration file names counts.
-    Base,
+    /// An `extends` clause. Only a member that a package declaration names or
+    /// an `abstract` member of a project base class counts.
+    Class,
+    /// An interface whose members a rule or a built-in hook list names. Required
+    /// project members still count, but an unreadable package type does not
+    /// open the contract.
+    Named,
 }
 
 /// Finds the package types in the heritage of a class on demand.
@@ -203,12 +208,14 @@ impl<'a> PackageContracts<'a> {
     }
 }
 
-/// How the walk reached a type: the clause, and the keys that the `Pick` and
-/// `Omit` types on the way keep.
+/// How the walk reached a type: the clause, the keys that the `Pick` and
+/// `Omit` types on the way keep, and the outer `Partial` or `Required`
+/// wrapper.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Reach {
     heritage: Heritage,
     filters: Vec<KeyFilter>,
+    optionality: Optionality,
 }
 
 impl Reach {
@@ -216,18 +223,24 @@ impl Reach {
         Self {
             heritage,
             filters: Vec::new(),
+            optionality: Optionality::Declared,
         }
     }
 
-    fn through(&self, filters: &[KeyFilter]) -> Self {
+    fn through(&self, parent: &ParentType) -> Self {
         Self {
             heritage: self.heritage,
-            filters: [&self.filters, filters].concat(),
+            filters: [&self.filters, parent.filters.as_slice()].concat(),
+            optionality: self.optionality.around(parent.optionality),
         }
     }
 
     fn requires(&self, need: Need) -> bool {
-        self.heritage == Heritage::Base && need == Need::Subclass
+        match need.under(self.optionality) {
+            Need::Optional => false,
+            Need::Implementer => self.heritage != Heritage::Class,
+            Need::Subclass => true,
+        }
     }
 }
 
@@ -253,7 +266,7 @@ impl<'a> ContractWalk<'_, 'a> {
             .chain(&heritage.local_base_implements)
             .collect();
         for name in &bases {
-            self.add_local(file, name, &Reach::direct(Heritage::Base));
+            self.add_local(file, name, &Reach::direct(Heritage::Class));
         }
         if bases.is_empty() && interfaces.is_empty() {
             return;
@@ -265,7 +278,7 @@ impl<'a> ContractWalk<'_, 'a> {
         if let Some(declared) = self.declaration_file(file)
             && declared.implements.contains_key(name)
         {
-            self.add_declared(file, &declared, name, &Reach::direct(Heritage::Base));
+            self.add_declared(file, &declared, name, &Reach::direct(Heritage::Class));
             return;
         }
         for name in interfaces {
@@ -289,8 +302,8 @@ impl<'a> ContractWalk<'_, 'a> {
     /// Follow the dotted type `name` as the module at `file` sees it.
     fn add_local(&mut self, file: FileId, name: &str, reach: &Reach) {
         let described = self.described_interfaces.contains(name).then(|| Reach {
-            heritage: Heritage::Base,
-            filters: reach.filters.clone(),
+            heritage: Heritage::Named,
+            ..reach.clone()
         });
         let reach = described.as_ref().unwrap_or(reach);
         if !self.enter(file, name.to_string(), reach) {
@@ -330,7 +343,7 @@ impl<'a> ContractWalk<'_, 'a> {
     }
 
     /// Follow the heritage of the type or the class `name` that a project file
-    /// declares, and collect its required abstract base members.
+    /// declares, and collect its required members.
     fn add_declared(
         &mut self,
         file: FileId,
@@ -341,7 +354,7 @@ impl<'a> ContractWalk<'_, 'a> {
         if let Some(implements) = declared.implements.get(name) {
             let interface = Reach {
                 heritage: Heritage::Interface,
-                filters: reach.filters.clone(),
+                ..reach.clone()
             };
             self.add_shape(file, declared, name, implements, &interface);
         }
@@ -365,7 +378,7 @@ impl<'a> ContractWalk<'_, 'a> {
             .map(|member| member.name.as_str());
         self.required.add_names(required, &reach.filters);
         for parent in &shape.parents {
-            let reach = reach.through(&parent.filters);
+            let reach = reach.through(parent);
             match &parent.target {
                 ParentTarget::Name(name) => {
                     let name = declared

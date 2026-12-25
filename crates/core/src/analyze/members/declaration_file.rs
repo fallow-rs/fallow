@@ -49,6 +49,24 @@ pub(super) enum ExportTarget {
     From(ImportedType),
 }
 
+/// How a wrapper type (`Partial` or `Required`) changes member optionality.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Optionality {
+    #[default]
+    Declared,
+    Partial,
+    Required,
+}
+
+impl Optionality {
+    pub(super) fn around(self, inner: Self) -> Self {
+        match self {
+            Self::Declared => inner,
+            Self::Partial | Self::Required => self,
+        }
+    }
+}
+
 /// Whether a class that names a type must define a member of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Need {
@@ -59,6 +77,16 @@ pub(super) enum Need {
     /// `abstract` on a base class: required when a class `extends` or
     /// `implements` the class.
     Subclass,
+}
+
+impl Need {
+    pub(super) fn under(self, optionality: Optionality) -> Self {
+        match (optionality, self) {
+            (Optionality::Partial, _) => Self::Optional,
+            (Optionality::Required, Self::Optional) => Self::Implementer,
+            (_, need) => need,
+        }
+    }
 }
 
 /// One member of a declared type.
@@ -104,6 +132,7 @@ pub(super) struct TypeShape {
 pub(super) struct ParentType {
     pub(super) target: ParentTarget,
     pub(super) filters: Vec<KeyFilter>,
+    pub(super) optionality: Optionality,
     pub(super) arguments: Vec<TypeShape>,
 }
 
@@ -607,6 +636,7 @@ impl TypeShape {
                             path: qualifier_path(qualifier),
                         }),
                         filters: Vec::new(),
+                        optionality: Optionality::Declared,
                         arguments: Vec::new(),
                     }],
                     ..Self::default()
@@ -639,7 +669,9 @@ impl TypeShape {
             name => name,
         };
         match (utility, arguments) {
-            ("Partial" | "Readonly" | "Required", [inner]) => Self::of(inner, scope),
+            ("Partial", [inner]) => Self::of(inner, scope).with(Optionality::Partial),
+            ("Required", [inner]) => Self::of(inner, scope).with(Optionality::Required),
+            ("Readonly", [inner]) => Self::of(inner, scope),
             ("Pick", [inner, keys]) => {
                 Self::of(inner, scope).filtered(literal_keys(keys).map(KeyFilter::Only))
             }
@@ -657,6 +689,7 @@ impl TypeShape {
                 parents: vec![ParentType {
                     target: ParentTarget::Name(name),
                     filters: Vec::new(),
+                    optionality: Optionality::Declared,
                     arguments: arguments
                         .iter()
                         .map(|argument| Self::of(argument, scope))
@@ -665,6 +698,16 @@ impl TypeShape {
                 ..Self::default()
             },
         }
+    }
+
+    fn with(mut self, optionality: Optionality) -> Self {
+        for member in &mut self.members {
+            member.need = member.need.under(optionality);
+        }
+        for parent in &mut self.parents {
+            parent.optionality = optionality.around(parent.optionality);
+        }
+        self
     }
 
     /// Keep only the keys that `filter` keeps. Without a filter, because its
@@ -711,6 +754,7 @@ impl TypeShape {
         self.parents.push(ParentType {
             target: ParentTarget::Name(name),
             filters: Vec::new(),
+            optionality: Optionality::Declared,
             arguments: Vec::new(),
         });
     }
