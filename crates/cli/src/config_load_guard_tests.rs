@@ -113,6 +113,12 @@ fn load_calls(source_path: &str) -> usize {
     .join("../..");
     let source = std::fs::read_to_string(root.join(source_path))
         .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
+    if !["load_config", "from_resolved_config", "config_for_project"]
+        .iter()
+        .any(|needle| source.contains(needle))
+    {
+        return 0;
+    }
     let file =
         syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"));
     let mut visitor = LoadCallVisitor::default();

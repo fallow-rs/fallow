@@ -328,9 +328,19 @@ fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
 
 /// The number of run variable names in the production code of `source`.
 fn variable_names(source: &str) -> usize {
+    variable_names_with(source, &run_variable_names())
+}
+
+fn variable_names_with(source: &str, variables: &[&'static str]) -> usize {
+    let may_name_variable = variables.iter().any(|name| source.contains(name))
+        || NAME_CONSTANTS.iter().any(|name| source.contains(name))
+        || NAME_PATHS.iter().any(|[owner, _]| source.contains(owner));
+    if !may_name_variable {
+        return 0;
+    }
     let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse: {error}"));
     let mut visitor = NameVisitor {
-        variables: run_variable_names(),
+        variables: variables.to_vec(),
         names: 0,
     };
     visitor.visit_file(&file);
@@ -357,9 +367,10 @@ fn read_source(source_path: &str) -> String {
 
 #[test]
 fn only_the_owners_name_a_run_variable() {
+    let variables = run_variable_names();
     let mut found = FxHashMap::default();
     for source_path in production_sources() {
-        let names = variable_names(&read_source(&source_path));
+        let names = variable_names_with(&read_source(&source_path), &variables);
         if names > 0 {
             found.insert(source_path, names);
         }

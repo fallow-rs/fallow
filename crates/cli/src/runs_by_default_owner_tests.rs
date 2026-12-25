@@ -127,6 +127,9 @@ fn calls_in(source_path: &str) -> usize {
     .join("../..");
     let source = std::fs::read_to_string(root.join(source_path))
         .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
+    if !source.contains(METHOD) {
+        return 0;
+    }
     calls_in_source(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"))
 }
 
