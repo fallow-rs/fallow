@@ -114,8 +114,11 @@ pub struct CloneGroup {
     /// The report handle (`dup:...`) that detection gave to this group. Groups
     /// that share a content hash get a suffix. The suffix must not depend on
     /// `ignoredClones` or on a later scope, so the handle is set before them.
-    /// `None` for a group that detection did not build.
-    #[serde(skip)]
+    /// Also populated from a saved JSON report's `fingerprint` field during
+    /// replay so saved and direct rendering emit identical handles. `None` for
+    /// a group that detection did not build.
+    #[serde(default, rename = "fingerprint", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub handle: Option<String>,
 }
 
