@@ -34,7 +34,9 @@ use check_run::{PostCheckRunInput, post_check_run};
 use markers::{extract_fallow_fingerprint, parse_resolution_marker};
 use pr_comment_post::{PostPrCommentInput, post_pr_comment};
 use provider_request::{ProviderRequestError, read_json_response};
-use provider_state::{ProviderStateError, github_graphql_url, github_token, load_provider_state};
+use provider_state::{
+    ProviderStateError, github_api_url, github_graphql_url, github_token, load_provider_state,
+};
 use review_post::{PostReviewInput, post_review};
 
 pub enum CiCommand {
@@ -872,10 +874,7 @@ fn apply_github_reconcile(
             return result;
         }
     };
-    let api = opts
-        .api_url
-        .unwrap_or("https://api.github.com")
-        .trim_end_matches('/');
+    let api = github_api_url(opts.api_url);
     let agent = match try_api_agent() {
         Ok(agent) => agent,
         Err(err) => {
@@ -888,7 +887,7 @@ fn apply_github_reconcile(
         .or_else(|| std::env::var("PR_HEAD_SHA").ok());
     let operations = stage_github_operations(plan, sha.as_deref(), opts.review_id);
 
-    if let Err(failure) = preflight_github_operations(&operations, &agent, &repo, &token, api) {
+    if let Err(failure) = preflight_github_operations(&operations, &agent, &repo, &token, &api) {
         result.record_failure(
             failure,
             operations
@@ -905,7 +904,7 @@ fn apply_github_reconcile(
             repo: &repo,
             pr,
             token: &token,
-            api,
+            api: &api,
         },
         &mut result,
     );

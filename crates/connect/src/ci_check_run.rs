@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use crate::error::{emit_error_with_style, emit_input_error_with_style};
 use crate::exit_codes::NETWORK_FAILURE;
 
-use super::{emit_ci_command_json, github_create_json, github_token, read_text_file};
+use super::{
+    emit_ci_command_json, github_api_url, github_create_json, github_token, read_text_file,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct PostCheckRunInput<'a> {
@@ -50,10 +52,7 @@ pub(super) fn post_check_run(
             return emit_error_with_style(&e.to_string(), NETWORK_FAILURE, output, json_style);
         }
     };
-    let api = input
-        .api_url
-        .unwrap_or("https://api.github.com")
-        .trim_end_matches('/');
+    let api = github_api_url(input.api_url);
     let url = format!("{api}/repos/{}/check-runs", input.repo);
     let mut results = Vec::new();
     for payload in &payloads {

@@ -12,9 +12,9 @@ use crate::http::try_api_agent;
 use super::{
     ApplyResult, CiProvider, PlannedReconcile, ProviderRequestError, ReconcileOptions,
     apply_provider_reconcile, emit_ci_command_json, envelope_comments_len, envelope_fingerprints,
-    github_create_json, github_repo, github_token, gitlab_api_url, gitlab_create_json,
-    gitlab_project_id, gitlab_token, load_provider_state, read_envelope, require_target,
-    url_encode_path_segment, validate_envelope_review_scope,
+    github_api_url, github_create_json, github_repo, github_token, gitlab_api_url,
+    gitlab_create_json, gitlab_project_id, gitlab_token, load_provider_state, read_envelope,
+    require_target, url_encode_path_segment, validate_envelope_review_scope,
 };
 
 #[derive(Clone, Copy)]
@@ -120,10 +120,7 @@ fn post_github_review(
         Ok(token) => token,
         Err(e) => return result_with_error(input, e),
     };
-    let api = input
-        .api_url
-        .unwrap_or("https://api.github.com")
-        .trim_end_matches('/');
+    let api = github_api_url(input.api_url);
     let agent = match try_api_agent() {
         Ok(agent) => agent,
         Err(e) => return result_with_error(input, e.to_string()),

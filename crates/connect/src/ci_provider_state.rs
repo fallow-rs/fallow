@@ -12,6 +12,23 @@ pub(super) fn github_token() -> Result<String, String> {
         .ok_or_else(|| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
 }
 
+/// The REST address of GitHub: `--api-url`, then `GITHUB_API_URL` of the
+/// runner, then the public address. The token of a runner belongs to its own
+/// server.
+pub(super) fn github_api_url(explicit: Option<&str>) -> String {
+    github_api_url_from(explicit, process_env)
+}
+
+fn github_api_url_from(explicit: Option<&str>, env: impl Fn(&str) -> Option<String>) -> String {
+    explicit
+        .map(str::to_owned)
+        .or_else(|| env("GITHUB_API_URL").filter(|url| !url.trim().is_empty()))
+        .unwrap_or_else(|| "https://api.github.com".to_owned())
+        .trim()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
 /// The runner can name a separate GraphQL endpoint. An explicit REST override
 /// for a different server must keep the requests on that server.
 pub(super) fn github_graphql_url(api: &str) -> String {
@@ -92,17 +109,14 @@ fn load_github_state(
             )
         })?;
     let token = github_token().map_err(ProviderStateError::Setup)?;
-    let api = opts
-        .api_url
-        .unwrap_or("https://api.github.com")
-        .trim_end_matches('/');
+    let api = github_api_url(opts.api_url);
     let agent = try_api_agent().map_err(|err| ProviderStateError::Setup(err.to_string()))?;
     let connection = GithubConnection {
         agent: &agent,
         repo: &repo,
         pr,
         token: &token,
-        api,
+        api: &api,
     };
     fetch_github_state(&connection, opts.review_id, bot_login).map_err(ProviderStateError::Lookup)
 }
@@ -251,4 +265,40 @@ fn fetch_gitlab_state(
         )?;
     }
     Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::github_api_url_from;
+
+    #[test]
+    fn the_github_address_is_the_option_then_the_runner_then_the_public_one() {
+        let env = |value: Option<&str>| {
+            let owned = value.map(str::to_owned);
+            move |name: &str| {
+                assert_eq!(name, "GITHUB_API_URL");
+                owned.clone()
+            }
+        };
+
+        assert_eq!(
+            github_api_url_from(
+                Some("https://override.example/api/v3/"),
+                env(Some("https://runner.example/api/v3")),
+            ),
+            "https://override.example/api/v3"
+        );
+        assert_eq!(
+            github_api_url_from(None, env(Some("https://runner.example/api/v3/"))),
+            "https://runner.example/api/v3"
+        );
+        assert_eq!(
+            github_api_url_from(None, env(Some(" "))),
+            "https://api.github.com"
+        );
+        assert_eq!(
+            github_api_url_from(None, env(None)),
+            "https://api.github.com"
+        );
+    }
 }

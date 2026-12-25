@@ -69,7 +69,7 @@ pub enum CiCli {
         #[arg(long = "project-id", help_heading = "Provider")]
         project_id: Option<String>,
 
-        /// Provider API base URL. Defaults to `github.com`, or `CI_API_V4_URL` (falling back to `gitlab.com`).
+        /// Provider API base URL. For GitHub, defaults to `GITHUB_API_URL`, then `https://api.github.com`. For GitLab, defaults to `CI_API_V4_URL`, then `https://gitlab.com/api/v4`.
         #[arg(long = "api-url", help_heading = "Provider")]
         api_url: Option<String>,
 
@@ -104,7 +104,7 @@ pub enum CiCli {
         #[arg(long = "project-id", help_heading = "Provider")]
         project_id: Option<String>,
 
-        /// Provider API base URL. Defaults to `github.com`, or `CI_API_V4_URL` (falling back to `gitlab.com`).
+        /// Provider API base URL. For GitHub, defaults to `GITHUB_API_URL`, then `https://api.github.com`. For GitLab, defaults to `CI_API_V4_URL`, then `https://gitlab.com/api/v4`.
         #[arg(long = "api-url", help_heading = "Provider")]
         api_url: Option<String>,
 
@@ -131,7 +131,7 @@ pub enum CiCli {
         #[arg(long = "head-sha", help_heading = "Provider")]
         head_sha: String,
 
-        /// Provider API base URL. Defaults to `github.com`.
+        /// Provider API base URL. Defaults to `GITHUB_API_URL`, then `https://api.github.com`.
         #[arg(long = "api-url", help_heading = "Provider")]
         api_url: Option<String>,
 
@@ -170,7 +170,7 @@ pub enum CiCli {
         #[arg(long = "project-id", help_heading = "Provider")]
         project_id: Option<String>,
 
-        /// Provider API base URL. Defaults to `github.com`, or `CI_API_V4_URL` (falling back to `gitlab.com`).
+        /// Provider API base URL. For GitHub, defaults to `GITHUB_API_URL`, then `https://api.github.com`. For GitLab, defaults to `CI_API_V4_URL`, then `https://gitlab.com/api/v4`.
         #[arg(long = "api-url", help_heading = "Provider")]
         api_url: Option<String>,
 

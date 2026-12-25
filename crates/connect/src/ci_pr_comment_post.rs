@@ -12,8 +12,8 @@ use crate::http::try_api_agent;
 
 use super::{
     BotLogin, CiProvider, GITLAB_PER_PAGE, GitlabAuthenticatedUser, ProviderRequestError,
-    emit_pr_comment_post_plan, github_create_json, github_get_json, github_repo, github_token,
-    gitlab_api_url, gitlab_create_json, gitlab_get_page, gitlab_has_more_pages,
+    emit_pr_comment_post_plan, github_api_url, github_create_json, github_get_json, github_repo,
+    github_token, gitlab_api_url, gitlab_create_json, gitlab_get_page, gitlab_has_more_pages,
     gitlab_note_has_native_bot_metadata, gitlab_project_id, gitlab_put_json, gitlab_token,
     is_github_bot_comment, is_gitlab_bot_note, load_gitlab_authenticated_user, read_json_response,
     read_text_file, require_target, should_retry_status, url_encode_path_segment,
@@ -69,10 +69,7 @@ fn post_github_pr_comment(
             return emit_input_error_with_style(&e, output, json_style);
         }
     };
-    let api = input
-        .api_url
-        .unwrap_or("https://api.github.com")
-        .trim_end_matches('/');
+    let api = github_api_url(input.api_url);
     let agent = match try_api_agent() {
         Ok(agent) => agent,
         Err(err) => {
@@ -80,7 +77,7 @@ fn post_github_pr_comment(
         }
     };
     let existing =
-        match find_github_sticky_comment(&agent, api, &repo, pr, &token, &input.marker_id) {
+        match find_github_sticky_comment(&agent, &api, &repo, pr, &token, &input.marker_id) {
             Ok(existing) => existing,
             Err(e) => {
                 return emit_coded_error_with_style(
@@ -97,7 +94,7 @@ fn post_github_pr_comment(
         existing: existing.as_ref(),
     });
     if !input.dry_run
-        && let Err(e) = apply_github_pr_comment_plan(&agent, api, &repo, pr, &token, &plan)
+        && let Err(e) = apply_github_pr_comment_plan(&agent, &api, &repo, pr, &token, &plan)
     {
         return emit_error_with_style(e.message(), e.exit_code(), output, json_style);
     }
