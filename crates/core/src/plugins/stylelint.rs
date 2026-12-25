@@ -27,16 +27,14 @@ use super::{config_parser, module_request};
 const ENABLERS: &[&str] = &["stylelint"];
 
 const CONFIG_PATTERNS: &[&str] = &[
-    "stylelint.config.{js,cjs,mjs,ts}",
+    "stylelint.config.{js,cjs,mjs,ts,mts,cts}",
     ".stylelintrc",
-    ".stylelintrc.{json,yaml,yml,js,cjs,mjs}",
+    ".stylelintrc.{json,yaml,yml,js,cjs,mjs,ts,mts,cts}",
+    ".config/stylelintrc",
+    ".config/stylelintrc.{json,yaml,yml,js,cjs,mjs,ts,mts,cts}",
 ];
 
-const ALWAYS_USED: &[&str] = &[
-    "stylelint.config.{js,cjs,mjs,ts}",
-    ".stylelintrc",
-    ".stylelintrc.{json,yaml,yml,js,cjs,mjs}",
-];
+const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
     "stylelint",
@@ -48,9 +46,15 @@ const TOOLING_DEPENDENCIES: &[&str] = &[
 ];
 
 const EXTENDS: &str = "extends";
+const FORMATTER: &str = "formatter";
+
+/// Built-in Stylelint formatters that do not name an npm package.
+const BUILTIN_FORMATTERS: &[&str] = &[
+    "compact", "github", "json", "string", "tap", "unix", "verbose",
+];
 
 /// The config keys whose string values Stylelint loads as modules.
-const MODULE_KEYS: &[&str] = &[EXTENDS, "plugins", "customSyntax"];
+const MODULE_KEYS: &[&str] = &[EXTENDS, "plugins", "customSyntax", "processors", FORMATTER];
 
 define_plugin! {
     struct StylelintPlugin => "stylelint",
@@ -124,6 +128,11 @@ fn credit_config(
                 push_setup_file_once(result, path);
             }
         } else if let Some(package) = config_parser::config_string_package_name(&specifier) {
+            if key == FORMATTER
+                && BUILTIN_FORMATTERS.contains(&specifier.to_ascii_lowercase().as_str())
+            {
+                continue;
+            }
             if key == EXTENDS
                 && let Some(shared) =
                     workspace_shared_config_file(config_dir, &specifier, &package, root, walk)
@@ -307,7 +316,15 @@ fn yaml_object_modules(node: fallow_config::yaml::YamlNode<'_>) -> Vec<ConfigMod
         if let Some(text) = value.as_str() {
             modules.push(module(text));
         } else if let Some(items) = value.as_sequence() {
-            modules.extend(items.filter_map(|item| item.as_str()).map(module));
+            for item in items {
+                if let Some(text) = item.as_str() {
+                    modules.push(module(text));
+                } else if let Some(mut tuple) = item.as_sequence()
+                    && let Some(first) = tuple.next().and_then(|node| node.as_str())
+                {
+                    modules.push(module(first));
+                }
+            }
         }
     }
     modules
@@ -688,5 +705,33 @@ mod tests {
     #[test]
     fn malformed_yaml_config_is_empty() {
         assert!(resolve(".stylelintrc.yaml", "extends: [unclosed").is_empty());
+    }
+
+    #[test]
+    fn processors_and_formatter_credit_packages_and_local_files() {
+        let result = resolve(
+            "stylelint.config.mjs",
+            "export default { processors: ['stylelint-processor-x', './lint/processor.mjs'], formatter: 'stylelint-formatter-x', rules: {} };",
+        );
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"stylelint-processor-x".to_string())
+        );
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"stylelint-formatter-x".to_string())
+        );
+        assert_eq!(
+            result.setup_files,
+            [Path::new("/project/lint/processor.mjs")]
+        );
+    }
+
+    #[test]
+    fn builtin_formatter_is_not_credited_as_package() {
+        let result = resolve(".stylelintrc.json", r#"{"formatter":"string"}"#);
+        assert!(result.referenced_dependencies.is_empty());
     }
 }

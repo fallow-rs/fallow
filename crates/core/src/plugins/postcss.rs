@@ -11,6 +11,7 @@
 use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::Path;
 
+use super::config_modules::{config_dir, credit_module, read_data_config};
 use super::registry::find_config_file;
 use super::{Plugin, PluginResult};
 
@@ -75,71 +76,33 @@ impl Plugin for PostCssPlugin {
         TOOLING_DEPENDENCIES
     }
 
-    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, _root: &Path) -> PluginResult {
-        let extension = ast.path.extension().and_then(|ext| ext.to_str());
-        let is_extensionless_rc = ast
-            .path
-            .file_name()
-            .is_some_and(|name| name == ".postcssrc");
-        if is_extensionless_rc || matches!(extension, Some("yaml" | "yml")) {
-            return resolve_yaml_config(ast.source);
-        }
-        ast.query(|ast| {
-            let mut result = PluginResult::default();
-
-            let imports = ast.imports();
-            for imp in &imports {
-                let dep = crate::resolve::extract_package_name(imp);
-                result.referenced_dependencies.push(dep);
-            }
-
-            let plugin_keys = ast.object_keys(&["plugins"]);
-            for key in &plugin_keys {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(key));
-            }
-
-            let require_deps = ast.require_strings("plugins");
-            for dep in &require_deps {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(dep));
-            }
-
-            let plugin_strings = ast.shallow_strings("plugins");
-            for plugin in &plugin_strings {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(plugin));
-            }
-
-            result
-        })
-        .unwrap_or_default()
+    fn package_json_config_key(&self) -> Option<&'static str> {
+        Some("postcss")
     }
-}
 
-/// Credit plugin names from the `plugins` key of a YAML (or JSON) rc file.
-fn resolve_yaml_config(source: &str) -> PluginResult {
-    let mut result = PluginResult::default();
-    let Ok(document) = fallow_config::yaml::parse(source) else {
-        return result;
-    };
-    let Some(plugins) = document.root().get("plugins") else {
-        return result;
-    };
-    let names: Vec<&str> = if let Some(mapping) = plugins.as_mapping() {
-        mapping.str_keys().collect()
-    } else if let Some(items) = plugins.as_sequence() {
-        items.filter_map(|item| item.as_str()).collect()
-    } else {
-        Vec::new()
-    };
-    result
-        .referenced_dependencies
-        .extend(names.into_iter().map(crate::resolve::extract_package_name));
-    result
+    fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        super::add_import_referenced_dependencies(&mut result, ast);
+        let dir = config_dir(ast, root);
+
+        let modules = read_data_config(ast, |ast| {
+            let mut found = Vec::new();
+            for key in ["parser", "syntax", "stringifier"] {
+                if let Some(module) = ast.string(&[key]) {
+                    found.push(module);
+                }
+            }
+            found.extend(ast.object_keys(&["plugins"]));
+            found.extend(ast.require_strings("plugins"));
+            found.extend(ast.shallow_strings("plugins"));
+            found
+        });
+
+        for module in modules {
+            credit_module(&mut result, dir, &module);
+        }
+        result
+    }
 }
 
 #[cfg(test)]
@@ -257,5 +220,22 @@ mod tests {
         )
         .expect("write");
         assert!(plugin.is_enabled_with_deps(&["next".to_string()], config_dir.path()));
+    }
+
+    #[test]
+    fn credits_parser_syntax_stringifier_and_local_plugin_file() {
+        let result = PostCssPlugin.resolve_fixture(
+            Path::new("/project/postcss.config.js"),
+            "module.exports = { parser: 'postcss-scss', syntax: 'postcss-sugarss', stringifier: 'midas', plugins: { autoprefixer: {}, './css/plugin.js': {} } };",
+            Path::new("/project"),
+        );
+        for dep in ["postcss-scss", "postcss-sugarss", "midas", "autoprefixer"] {
+            assert!(
+                result.referenced_dependencies.contains(&dep.to_string()),
+                "missing {dep}: {:?}",
+                result.referenced_dependencies
+            );
+        }
+        assert_eq!(result.setup_files, [Path::new("/project/css/plugin.js")]);
     }
 }

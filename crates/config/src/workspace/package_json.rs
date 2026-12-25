@@ -222,14 +222,18 @@ pub const INLINE_TOOL_CONFIG_KEYS: &[&str] = &[
     "ng-update",
     "nodemonConfig",
     "nyc",
+    "postcss",
     "prettier",
+    "release",
     "release-it",
+    "remarkConfig",
     "schematics",
     "stylelint",
     "textlint",
     "tsd",
     "tsdown",
     "tsup",
+    "typedocOptions",
 ];
 
 /// Keeps the value of each [`INLINE_TOOL_CONFIG_KEYS`] key raw. A repeated key
