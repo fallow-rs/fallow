@@ -34,8 +34,11 @@ mod graph_cache_load;
 mod graph_cache_manifest;
 use graph_cache_load::try_load_analysis_graph_cache;
 use graph_cache_manifest::{GraphCacheManifestInput, build_graph_cache_manifest};
+mod nx_target_scripts;
 mod package_assets;
 mod package_credits;
+mod script_sets;
+use script_sets::{WsScriptOut, analyze_script_set, merge_script_output};
 
 pub mod plugins;
 mod prelude_stages;
@@ -709,6 +712,7 @@ fn analyze_all_scripts(
     workspaces: &[fallow_config::WorkspaceInfo],
     root_pkg: Option<&PackageJson>,
     workspace_pkgs: &[LoadedWorkspacePackage],
+    config_candidates: &[std::path::PathBuf],
     plugin_result: &mut plugins::AggregatedPluginResult,
 ) {
     let manifests: Vec<&PackageJson> = root_pkg
@@ -733,6 +737,14 @@ fn analyze_all_scripts(
 
     analyze_root_scripts(config, root_pkg, &deps, plugin_result);
     analyze_workspace_scripts(config, workspace_pkgs, &deps, plugin_result);
+    nx_target_scripts::analyze_nx_target_scripts(
+        config,
+        root_pkg,
+        workspace_pkgs,
+        config_candidates,
+        &deps,
+        plugin_result,
+    );
     script_entries::analyze_ci_scripts(config, &bin_map, &all_dep_set, &all_scripts, plugin_result);
     scripts::hooks::analyze_hook_scripts(
         config,
@@ -866,13 +878,6 @@ fn analyze_root_scripts(
 }
 
 /// Analyze each workspace package's scripts in parallel and merge the results.
-type WsScriptOut = (
-    Vec<String>,
-    Vec<(String, String)>,
-    Vec<(plugins::PathRule, String)>,
-    plugins::AggregatedPluginResult,
-);
-
 fn analyze_workspace_scripts(
     config: &ResolvedConfig,
     workspace_pkgs: &[LoadedWorkspacePackage],
@@ -883,13 +888,8 @@ fn analyze_workspace_scripts(
         .par_iter()
         .map(|(ws, ws_pkg)| analyze_one_workspace_scripts(config, ws, ws_pkg, deps))
         .collect();
-    for (used_packages, discovered_always_used, entry_patterns, config_result) in ws_results {
-        plugin_result.script_used_packages.extend(used_packages);
-        plugin_result.merge_into(config_result);
-        plugin_result
-            .discovered_always_used
-            .extend(discovered_always_used);
-        plugin_result.entry_patterns.extend(entry_patterns);
+    for output in ws_results {
+        merge_script_output(plugin_result, output);
     }
 }
 
@@ -910,50 +910,13 @@ fn analyze_one_workspace_scripts(
         ws_scripts.clone()
     };
     scripts_to_analyze.extend(scripts::config_task_scripts(config, &ws.root, &ws_prefix));
-    if scripts_to_analyze.is_empty() {
-        return Default::default();
-    }
-    let mut used_packages = Vec::new();
-    let mut discovered_always_used: Vec<(String, String)> = Vec::new();
-    let mut entry_patterns: Vec<(plugins::PathRule, String)> = Vec::new();
-    let catalog =
-        scripts::ScriptCatalog::from_scripts_with_bodies(&ws_scripts, &scripts_to_analyze)
-            .with_workspaces(std::sync::Arc::clone(deps.workspace_packages), &ws_prefix);
-    let mut ws_analysis = scripts::analyze_scripts_with_dependency_context(
-        &scripts_to_analyze,
-        &ws.root,
-        deps.bin_map,
-        deps.all_dep_set,
-        &catalog,
-        scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
-    );
-    used_packages.extend(std::mem::take(&mut ws_analysis.used_packages));
-    let resolve_input = plugins::registry::ScriptConfigResolveInput::for_package(
-        &ws_analysis.binary_config_files,
-        &ws.root,
-        &ws_prefix,
+    analyze_script_set(
         config,
-        deps.all_dep_set,
-    );
-    let config_result = deps.registry.resolve_script_config_files(&resolve_input);
-
-    for config_file in &ws_analysis.config_files {
-        if let Some(path) = scripts::normalize_script_entry_pattern(&ws_prefix, config_file) {
-            discovered_always_used.push((path, "scripts".to_string()));
-        }
-    }
-    script_entries::push_script_entry_patterns(
-        &mut entry_patterns,
-        &config.root,
+        &ws.root,
         &ws_prefix,
-        script_entries::ScriptEntryFiles::of(&ws_analysis),
-        None,
-    );
-    (
-        used_packages,
-        discovered_always_used,
-        entry_patterns,
-        config_result,
+        &ws_scripts,
+        &scripts_to_analyze,
+        deps,
     )
 }
 

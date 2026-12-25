@@ -1008,7 +1008,7 @@ pub fn production_runtime_hosts(pkg: &fallow_config::PackageJson) -> FxHashSet<S
 ///
 /// Production scripts: `start`, `build`, `serve`, `preview`, `prepare`, `prepublishOnly`,
 /// and their `pre`/`post` lifecycle hooks, plus namespaced variants like `build:prod`.
-fn is_production_script(name: &str) -> bool {
+pub fn is_production_script(name: &str) -> bool {
     let root_name = name.split(':').next().unwrap_or(name);
 
     if matches!(

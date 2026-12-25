@@ -81,6 +81,7 @@ pub fn prepare_dead_code_backend_prelude_beside<'a>(
             &discovery.workspaces,
             discovery.root_pkg.as_ref(),
             &workspace_pkgs,
+            &discovery.config_candidates,
             &mut scripts,
         );
         (scripts, t.elapsed().as_secs_f64() * 1000.0)
@@ -134,6 +135,7 @@ pub fn run_plugins_and_scripts_staged(
         input.workspaces,
         input.root_pkg,
         input.workspace_pkgs,
+        input.config_candidates,
         &mut plugin_result,
     );
     finalize_tsconfig_import_helpers(&mut plugin_result, &input.config.root, input.workspaces);

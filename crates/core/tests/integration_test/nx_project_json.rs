@@ -305,3 +305,90 @@ fn nx_local_executor_in_a_workspace_package_resolves_from_the_workspace_root() {
         );
     }
 }
+
+/// A target command runs from the workspace root when it sets no `cwd`. The
+/// project of the target needs no `package.json`.
+#[test]
+fn nx_target_commands_credit_the_files_and_packages_that_they_run() {
+    let tmp = tempfile::tempdir().expect("tempdir should be created");
+    let root = tmp.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir should be created");
+        std::fs::write(path, text).expect("file should be written");
+    };
+    write(
+        "package.json",
+        r#"{
+            "name": "monorepo",
+            "workspaces": ["packages/*"],
+            "devDependencies": { "nx": "21.0.0", "rimraf": "6.0.0", "cowsay": "1.6.0", "figlet": "1.8.0", "left-pad": "1.3.0" }
+        }"#,
+    );
+    write("nx.json", "{}");
+    write(
+        "libs/data/project.json",
+        r#"{ "name": "data", "targets": {
+            "seed": { "command": "node {projectRoot}/scripts/seed.js" },
+            "clean": { "executor": "nx:run-commands", "options": { "command": "rimraf dist" } },
+            "check": { "executor": "nx:run-commands", "options": { "cwd": "libs/data", "command": "node scripts/check.js" } }
+        } }"#,
+    );
+    write(
+        "libs/data/package.json",
+        r#"{ "name": "data", "nx": { "targets": { "load": { "command": "node libs/data/scripts/load.js" } } } }"#,
+    );
+    write("libs/data/scripts/load.js", "console.log('load');\n");
+    write("libs/data/scripts/seed.js", "console.log('seed');\n");
+    write("libs/data/scripts/check.js", "console.log('check');\n");
+    write("libs/data/scripts/orphan.js", "console.log('orphan');\n");
+    write(
+        "packages/ui/package.json",
+        r#"{ "name": "ui", "scripts": { "figlet": "node draw.js" }, "nx": { "targets": {
+            "draw": { "command": "pnpm figlet", "options": { "cwd": "{projectRoot}" } },
+            "old": { "command": "node packages/ui/old.js" },
+            "bundle": { "executor": "@nx/esbuild:esbuild", "options": { "esbuildConfig": "packages/ui/bundle.js" } },
+            "say": { "command": "cowsay hello" },
+            "docs": { "command": "node docs.js", "options": { "cwd": "{projectRoot}" } }
+        } } }"#,
+    );
+    write(
+        "packages/ui/project.json",
+        r#"{ "name": "ui", "targets": { "old": { "command": "node packages/ui/new.js" } } }"#,
+    );
+    for file in ["docs", "draw", "old", "new", "bundle"] {
+        write(&format!("packages/ui/{file}.js"), "console.log('ui');\n");
+    }
+
+    let run = || {
+        let results =
+            crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
+        let mut files: Vec<String> = results
+            .unused_files
+            .iter()
+            .map(|issue| {
+                let path = issue.file.path.strip_prefix(root).expect("path below root");
+                path.to_string_lossy().replace('\\', "/")
+            })
+            .collect();
+        files.sort();
+        let mut packages: Vec<String> = results
+            .unused_dev_dependencies
+            .iter()
+            .map(|issue| issue.dep.package_name.clone())
+            .collect();
+        packages.sort();
+        (files, packages)
+    };
+    let (files, packages) = run();
+    assert_eq!(files, ["libs/data/scripts/orphan.js", "packages/ui/old.js"]);
+    assert_eq!(packages, ["figlet", "left-pad"]);
+
+    // Without `nx.json` the folder is no Nx workspace, so no target runs.
+    std::fs::remove_file(root.join("nx.json")).expect("nx.json should be removed");
+    let (files, _) = run();
+    assert!(
+        files.contains(&"libs/data/scripts/seed.js".to_owned()),
+        "{files:?}"
+    );
+}

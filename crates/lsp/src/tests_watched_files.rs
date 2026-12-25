@@ -86,6 +86,8 @@ fn gitignore_lockfiles_and_tsconfig_variants_are_watched_session_inputs() {
         "jsconfig.json",
         "deno.lock",
         "npm-shrinkwrap.json",
+        "nx.json",
+        "packages/web/project.json",
     ] {
         assert!(
             matchers.iter().any(|glob| glob.is_match(Path::new(path))),
