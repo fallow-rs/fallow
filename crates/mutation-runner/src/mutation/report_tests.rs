@@ -1212,7 +1212,7 @@ pub(in crate::mutation) fn assert_score_gate_fails(sched: &ScheduleOutcome) {
     );
 }
 
-pub(in crate::mutation) fn assert_null_score_skips_gate(sched: &ScheduleOutcome) {
+pub(in crate::mutation) fn assert_null_score_fails_gate_at_zero(sched: &ScheduleOutcome) {
     use fallow_engine::programmatic::mutation::{mutation_gate_outcomes, run_exit_code};
     let plan = plan(
         vec![planned("m1", Some(1), MutantDisposition::Planned, None)],
@@ -1224,12 +1224,15 @@ pub(in crate::mutation) fn assert_null_score_skips_gate(sched: &ScheduleOutcome)
     r.gate_outcomes = mutation_gate_outcomes(gate_measurements(&r), Some(90.), None);
     assert!(baseline_blocked_run_error(&r).is_none());
     assert_eq!(r.summary.score, None);
-    assert_eq!(
-        run_exit_code(&r),
-        0,
-        "documented skip: {:?}",
-        r.gate_outcomes
-    );
+    assert_eq!(r.summary.coverage, Some(1.0), "a test reached the mutant");
+    let gate = r
+        .gate_outcomes
+        .as_ref()
+        .and_then(|gates| gates.get(&fallow_output::GateName::MutationMinScore))
+        .expect("a gate entry");
+    assert_eq!(gate.observed, Some(0.0));
+    assert_eq!(gate.observed_adjustment.map(|it| it.count), Some(1));
+    assert_eq!(run_exit_code(&r), 1);
 }
 
 pub(in crate::mutation) fn assert_no_score(sched: &ScheduleOutcome) {

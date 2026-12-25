@@ -340,6 +340,14 @@ am_run "$W" gate FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json" \
   FALLOW_MUTATION_RESULTS_FILE="$W/unproven-kills.json" > /dev/null
 assert_contains "$(cat "$W/stdout.log")" "mutation score of 50%25 is below" \
   "action mutation: the gate error has the value that the gate compared"
+jq '.summary.score = null | .gate_outcomes["mutation-min-score"].observed = 0
+  | .gate_outcomes["mutation-min-score"].observed_adjustment = {reason: "unproven-kill", count: 2}' \
+  "$AM_TMP/mutation-gate-fail.json" > "$W/no-proven-kill.json"
+RC=$(am_run "$W" gate FALLOW_MUTATION_STATUS_FILE="$W/fallow-mutation-status.json" \
+  FALLOW_MUTATION_RESULTS_FILE="$W/no-proven-kill.json")
+am_assert_eq "$RC" "1" "action mutation: a run with only unproven kills fails the score gate"
+assert_contains "$(cat "$W/stdout.log")" "mutation score of 0%25 is below" \
+  "action mutation: the gate error of a run with no score has the value 0"
 
 W="$AM_TMP/signal"
 am_run "$W" run EVENT_NAME=push FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_EXIT=130 > /dev/null

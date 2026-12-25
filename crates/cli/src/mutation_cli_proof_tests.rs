@@ -48,6 +48,96 @@ fn a_gate_does_not_pass_because_an_unproven_kill_left_the_score() {
     );
 }
 
+/// Each kill is unproven, so the report has no score. The gate still compares
+/// 0%, and each mutant is covered.
+#[test]
+fn a_gate_fails_when_each_kill_of_the_run_is_unproven() {
+    let refuted = |id: &str, line| MutantResult {
+        covering_tests: vec!["test/a.test.ts::adds".to_owned()],
+        ..mutant(id, "src/a.ts", line, MutantStatus::RuntimeError)
+    };
+    let mut run = report(
+        vec![refuted("m1", 1), refuted("m2", 2)],
+        vec![MutationIncompleteReason::RuntimeError],
+    );
+    run.errors = run
+        .mutants
+        .iter()
+        .map(|mutant| fallow_output::MutationRunFinding {
+            code: fallow_output::UNPROVEN_KILL_CODE.to_owned(),
+            message: "the control run gave no result".to_owned(),
+            mutant_id: Some(mutant.location.mutant_id.clone()),
+            stderr_tail: None,
+        })
+        .collect();
+    assert_eq!(run.summary.score, None);
+    run.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(gate_measurements(&run), Some(90.0), Some(100.0));
+
+    assert_eq!(run_exit_code(&run), 1);
+    let entry = serde_json::to_value(&run.gate_outcomes).expect("gate entries");
+    assert_eq!(entry["mutation-min-score"]["status"], "fail");
+    assert_eq!(entry["mutation-min-score"]["observed"], 0.0);
+    assert_eq!(
+        entry["mutation-min-score"]["observed_adjustment"]["count"],
+        2
+    );
+    assert_eq!(entry["mutation-min-coverage"]["status"], "pass");
+    let text = run_text(
+        &run,
+        &RunReportOptions {
+            min_score: Some(90.0),
+            ..OPTIONS
+        },
+    );
+    assert!(text.contains("90%: missed"), "{text}");
+}
+
+/// A runner fault is no unproven kill, so a run with only such mutants still
+/// has nothing to compare.
+#[test]
+fn a_gate_is_skipped_when_no_mutant_has_a_result_or_an_unproven_kill() {
+    let mut run = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::RuntimeError)],
+        vec![MutationIncompleteReason::RuntimeError],
+    );
+    run.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(gate_measurements(&run), Some(90.0), None);
+    let gates = run.gate_outcomes.as_ref().expect("a gate entry");
+    assert_eq!(
+        gates.get(&GateName::MutationMinScore).map(|it| it.status),
+        Some(GateStatus::Skipped)
+    );
+    assert_eq!(run_exit_code(&run), 0);
+}
+
+#[test]
+fn a_met_minimum_names_the_pending_mutants_that_it_does_not_count() {
+    let mut run = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            mutant("m2", "src/a.ts", 2, MutantStatus::Pending),
+        ],
+        vec![MutationIncompleteReason::BaselineFailure],
+    );
+    run.gate_outcomes =
+        crate::gates::mutation_gate_outcomes(gate_measurements(&run), Some(90.0), None);
+    assert_eq!(run_exit_code(&run), 0);
+    let text = run_text(
+        &run,
+        &RunReportOptions {
+            min_score: Some(90.0),
+            ..OPTIONS
+        },
+    );
+    assert!(text.contains("partial (baseline-failure)"), "{text}");
+    assert!(text.contains("90%: met"), "{text}");
+    assert!(
+        text.contains("The minimum does not count 1 pending mutant, because it has no result."),
+        "{text}"
+    );
+}
+
 /// The target-first mode has no survivors, so an unproven kill must not give
 /// its score gate a value.
 #[test]

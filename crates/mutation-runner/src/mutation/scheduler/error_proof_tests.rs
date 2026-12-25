@@ -814,6 +814,11 @@ fn a_kill_whose_only_test_fails_without_the_mutant_has_one_finding() {
     assert_eq!(status(&outcome, "p1"), MutantStatus::RuntimeError);
     assert_eq!(status(&outcome, "p2"), MutantStatus::Killed);
     assert_eq!(unproven_kills(&outcome), ["p1"]);
+    assert_eq!(
+        outcome.results["p1"].covering_tests,
+        [tid("t1")],
+        "the mutant stays covered"
+    );
 }
 
 fn unproven_kills(outcome: &ScheduleOutcome) -> Vec<&str> {
@@ -1208,7 +1213,7 @@ fn an_unchecked_kill_of_an_uncovered_file_makes_the_report_partial() {
 }
 
 #[test]
-fn the_gate_is_skipped_when_the_only_kill_has_no_proof() {
+fn the_gate_fails_at_zero_when_the_only_kill_has_no_proof() {
     let calls = AtomicUsize::new(0);
     let s = FakeSpawner::new(script(
         |_| standard_dry(),
@@ -1225,7 +1230,7 @@ fn the_gate_is_skipped_when_the_only_kill_has_no_proof() {
     p.test_files.truncate(1);
     let out = run_schedule(&s, &p, &config(1)).unwrap();
     assert_eq!(unproven_kills(&out), ["m1"]);
-    crate::mutation::report::tests::assert_null_score_skips_gate(&out);
+    crate::mutation::report::tests::assert_null_score_fails_gate_at_zero(&out);
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! Mutation run timings and type-check skip metadata.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+use super::MutationTypecheckSkipReason;
 
 /// The wall time of each phase, and the summed worker time of the wide
 /// survivor retries, in milliseconds.
@@ -32,25 +34,6 @@ pub struct MutationTimings {
     /// The type check of the mutants, before and after their tests. Zero
     /// when the run did not check them.
     pub typecheck_ms: u64,
-}
-
-/// Why the type check did not check a survivor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum MutationTypecheckSkipReason {
-    /// No TypeScript project includes the file.
-    NoProject,
-    /// The checker does not check the file: a `// @ts-nocheck` comment, or a
-    /// JavaScript file without `checkJs`.
-    NotTypeChecked,
-    /// The file changed after the plan.
-    SourceChanged,
-    /// The file does not exist.
-    FileMissing,
-    /// The checker cannot read the file type: a Vue, Svelte or Astro
-    /// component file.
-    UnsupportedFile,
 }
 
 /// The number of survivors with one skip reason.

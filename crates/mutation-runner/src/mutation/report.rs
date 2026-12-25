@@ -664,7 +664,8 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
 ///
 /// A mutant with an `unproven-kill` error is not in the score of the report. No
 /// test detects it, so it counts as a survivor here. Without this rule, a gate
-/// could pass because a test of the project is flaky.
+/// could pass because a test of the project is flaky. A run in which each kill
+/// is unproven has no score in the report, and its value here is 0.
 #[must_use]
 pub fn gate_measurements(report: &MutationReport) -> MutationGateMeasurements {
     if has_unreliable_baseline(report) {
@@ -690,9 +691,10 @@ pub fn gate_measurements(report: &MutationReport) -> MutationGateMeasurements {
                 && !fallow_output::is_reverted_change(mutant)
         })
         .count();
-    let score = match (report.summary.score, unproven) {
-        (None, _) | (_, 0) => report.summary.score,
-        (Some(_), more) => report.summary.counts.score_with_survivors(more),
+    let score = if unproven == 0 {
+        report.summary.score
+    } else {
+        report.summary.counts.score_with_survivors(unproven)
     };
     MutationGateMeasurements {
         score,

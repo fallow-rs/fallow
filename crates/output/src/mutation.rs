@@ -1096,7 +1096,26 @@ pub struct MutationRunFinding {
 
 #[path = "mutation_timings.rs"]
 mod mutation_timings;
-pub use mutation_timings::{MutationTimings, MutationTypecheckSkip, MutationTypecheckSkipReason};
+pub use mutation_timings::{MutationTimings, MutationTypecheckSkip};
+
+/// Why the type check did not check a survivor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum MutationTypecheckSkipReason {
+    /// No TypeScript project includes the file.
+    NoProject,
+    /// The checker does not check the file: a `// @ts-nocheck` comment, or a
+    /// JavaScript file without `checkJs`.
+    NotTypeChecked,
+    /// The file changed after the plan.
+    SourceChanged,
+    /// The file does not exist.
+    FileMissing,
+    /// The checker cannot read the file type: a Vue, Svelte or Astro
+    /// component file.
+    UnsupportedFile,
+}
 
 /// The type check of the mutants (`--typecheck`).
 ///

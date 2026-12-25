@@ -758,7 +758,8 @@ A run with a minimum writes the results into the report as
 `gate_outcomes["mutation-min-coverage"]`, and exit code `1` reads those entries
 (see [Gate](#gate)). A run in which no mutant has a test result has no score,
 so `mutation-min-score` reports `skipped` and exits `0` when it has no baseline
-failure. When that run has `no_coverage` mutants, `summary.coverage` is `0`, so
+failure and no `unproven-kill` error. With an `unproven-kill` error, the gate
+compares 0%. When that run has `no_coverage` mutants, `summary.coverage` is `0`, so
 a positive `--min-coverage` or `mutation.minCoverage` fails with exit code `1`.
 When no mutant is covered or unreached, `summary.coverage` is `null` and
 `mutation-min-coverage` reports `skipped`.
@@ -1657,7 +1658,8 @@ exception (see [Timeouts](#timeouts)).
     `--min-score`, it counts as a survivor, because no test detects it. Thus a
     gate does not pass because a flaky test took a mutant out of the score.
     The `observed_adjustment` of the gate entry gives the number of these
-    mutants, and the human report shows it below the minimum.
+    mutants, and the human report shows it below the minimum. When each kill
+    of a run is unproven, the gate compares 0%.
   - A mutant that `--mutant-time-cap` ran in stages can lose the kill that
     ended its stages. When the tests of these stages do not detect it again,
     it is `pending` with the reason `mutant-time-cap`.
@@ -6628,12 +6630,17 @@ for a partial run.
 
 - `mutation-min-score`: `status` is `fail` when `summary.score * 100` is lower
   than the minimum, `pass` otherwise, and `skipped` when `summary.score` is
-  null.
+  null and no mutant has an `unproven-kill` error.
 - A mutant with an `unproven-kill` error is not in `summary.score`, but the
   score gate counts it as a survivor. `observed` can thus be lower than
   `summary.score * 100`. The entry then has
   `"observed_adjustment": { "reason": "unproven-kill", "count": 1 }`. `count` is
   the number of these mutants. A later version can add more values of `reason`.
+  When each kill of a run is unproven, `summary.score` is null and `observed`
+  is `0`, so the gate fails for each minimum above 0.
+- The score gate does not count the `pending` mutants, because they have no
+  result. The completion is then `partial`, and the human report gives their
+  number below the minimum score.
 - `mutation-min-coverage`: `status` is `fail` when `summary.coverage * 100` is
   lower than the minimum, `pass` otherwise, and `skipped` when
   `summary.coverage` is null. Because `summary.coverage` covers the full plan,
