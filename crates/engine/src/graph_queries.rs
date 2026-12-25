@@ -824,40 +824,45 @@ fn collect_reexport_facts(
     }
 }
 
-fn record_module_dependencies(
+fn record_module_dependencies<'a>(
     rel: &str,
     workspace: Option<&String>,
-    module: &ModuleInfo,
+    module: &'a ModuleInfo,
     resolved: Option<&ResolvedModule>,
     pkg_matchers: &[GlobMatcher],
     groups: &mut BTreeMap<(String, Option<String>), DependencyAgg>,
 ) {
-    // Deduplicate per statement span so `import { a, b, c } from "zod"` counts
-    // as one import statement rather than three bindings.
-    let mut seen_statements: FxHashSet<(u32, u32)> = FxHashSet::default();
-    let mut record =
-        |source: &str, target: Option<&ResolveResult>, span_key: (u32, u32), is_type_only: bool| {
-            let Some(pkg) = package_name_for_target(source, target) else {
-                return;
-            };
-            if !pkg_matchers.is_empty() && !pkg_matchers.iter().any(|m| m.is_match(&pkg)) {
-                return;
-            }
-            let entry = groups
-                .entry((pkg, workspace.cloned()))
-                .or_insert_with(|| DependencyAgg {
-                    files: Vec::new(),
-                    import_count: 0,
-                    all_type_only: true,
-                });
-            if seen_statements.insert(span_key) {
-                entry.files.push(rel.to_owned());
-                entry.import_count += 1;
-            }
-            if !is_type_only {
-                entry.all_type_only = false;
-            }
+    // Deduplicate per non-empty statement span and specifier so
+    // `import { a, b, c } from "zod"` counts as one import statement while
+    // synthetic `(0, 0)` JSDoc spans never suppress distinct packages or tags.
+    let mut seen_statements: FxHashSet<(u32, u32, &'a str)> = FxHashSet::default();
+    let mut record = |source: &'a str,
+                      target: Option<&ResolveResult>,
+                      span_key: (u32, u32),
+                      is_type_only: bool| {
+        let Some(pkg) = package_name_for_target(source, target) else {
+            return;
         };
+        if !pkg_matchers.is_empty() && !pkg_matchers.iter().any(|m| m.is_match(&pkg)) {
+            return;
+        }
+        let entry = groups
+            .entry((pkg, workspace.cloned()))
+            .or_insert_with(|| DependencyAgg {
+                files: Vec::new(),
+                import_count: 0,
+                all_type_only: true,
+            });
+        let is_new_statement =
+            span_key.0 >= span_key.1 || seen_statements.insert((span_key.0, span_key.1, source));
+        if is_new_statement {
+            entry.files.push(rel.to_owned());
+            entry.import_count += 1;
+        }
+        if !is_type_only {
+            entry.all_type_only = false;
+        }
+    };
 
     for imp in &module.imports {
         let key = if imp.statement_span.start < imp.statement_span.end {
@@ -953,18 +958,29 @@ fn collect_static_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_
             imp.span.start,
             imp.span.end,
         );
-        let idx = *by_stmt
-            .entry((span_key.0, span_key.1, imp.source.as_str()))
-            .or_insert_with(|| {
-                let next = grouped.len();
-                grouped.push(GroupedImportFact {
-                    anchor: span_key.0,
-                    source: &imp.source,
-                    names: Vec::new(),
-                    all_type_only: true,
-                });
-                next
+        let idx = if span_key.0 < span_key.1 {
+            *by_stmt
+                .entry((span_key.0, span_key.1, imp.source.as_str()))
+                .or_insert_with(|| {
+                    let next = grouped.len();
+                    grouped.push(GroupedImportFact {
+                        anchor: span_key.0,
+                        source: &imp.source,
+                        names: Vec::new(),
+                        all_type_only: true,
+                    });
+                    next
+                })
+        } else {
+            let next = grouped.len();
+            grouped.push(GroupedImportFact {
+                anchor: span_key.0,
+                source: &imp.source,
+                names: Vec::new(),
+                all_type_only: true,
             });
+            next
+        };
         let entry = &mut grouped[idx];
         let binding = match imp.imported_name() {
             ImportedName::Default => Some("default"),
@@ -1002,18 +1018,29 @@ fn collect_reexport_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serd
             re_exp.span.start,
             re_exp.span.end,
         );
-        let idx = *by_stmt
-            .entry((span_key.0, span_key.1, re_exp.source.as_str()))
-            .or_insert_with(|| {
-                let next = grouped.len();
-                grouped.push(GroupedImportFact {
-                    anchor: span_key.0,
-                    source: &re_exp.source,
-                    names: Vec::new(),
-                    all_type_only: true,
-                });
-                next
+        let idx = if span_key.0 < span_key.1 {
+            *by_stmt
+                .entry((span_key.0, span_key.1, re_exp.source.as_str()))
+                .or_insert_with(|| {
+                    let next = grouped.len();
+                    grouped.push(GroupedImportFact {
+                        anchor: span_key.0,
+                        source: &re_exp.source,
+                        names: Vec::new(),
+                        all_type_only: true,
+                    });
+                    next
+                })
+        } else {
+            let next = grouped.len();
+            grouped.push(GroupedImportFact {
+                anchor: span_key.0,
+                source: &re_exp.source,
+                names: Vec::new(),
+                all_type_only: true,
             });
+            next
+        };
         let entry = &mut grouped[idx];
         if !entry
             .names

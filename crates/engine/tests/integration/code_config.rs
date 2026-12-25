@@ -634,6 +634,61 @@ fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
 
     assert_invalid_graph_queries(root);
     assert_prebuild_query_validation_skips_graph_build();
+    assert_jsdoc_imports_stay_distinct();
+}
+
+fn assert_jsdoc_imports_stay_distinct() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"jsdoc-query-test","main":"src/index.js","dependencies":{"zod":"^3.0.0","vue":"^3.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.js"),
+        "/** @type {import('zod').ZodType} */\nexport const a = null;\n/** @type {import('vue').Ref} */\nexport const b = null;\n",
+    )
+    .unwrap();
+    let out = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![
+            GraphQueryItem {
+                op: "facts.dependencies".to_owned(),
+                params: serde_json::json!({}),
+            },
+            GraphQueryItem {
+                op: "facts.imports".to_owned(),
+                params: serde_json::json!({}),
+            },
+        ],
+    })
+    .expect("jsdoc query should succeed");
+    let deps = out.results[0].data.as_array().unwrap();
+    assert_eq!(
+        deps.len(),
+        2,
+        "both JSDoc packages must be counted: {deps:?}"
+    );
+    for dep in deps {
+        assert_eq!(
+            dep["importCount"], 1,
+            "each package must have count 1: {dep:?}"
+        );
+        assert_eq!(dep["files"], serde_json::json!(["src/index.js"]));
+    }
+    let imps = out.results[1].data.as_array().unwrap();
+    assert_eq!(
+        imps.len(),
+        2,
+        "distinct JSDoc tags must stay separate: {imps:?}"
+    );
 }
 
 fn assert_zod_grouped_imports(data: &serde_json::Value) {

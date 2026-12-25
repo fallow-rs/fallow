@@ -190,7 +190,9 @@ gets the skill of the same version as the tools, with no separate install.
     `subprocess` or `typed`.
   - The server cap is 1,000,000 bytes by default, the same as the default
     result cap of Code Mode. `FALLOW_MCP_MAX_OUTPUT_BYTES` sets it for the
-    server, up to 16 MiB. A call's `max_output_bytes` can only lower it.
+    server, up to 16 MiB (clamped to `1024..=4000000` for `code_execute`, where
+    it sets both the default and the upper bound). A call's `max_output_bytes`
+    can only lower it.
     The cap bounds the response and the memory of the server. It does not
     make a response fit a context window: 1,000,000 bytes of JSON is more
     than 200,000 tokens. A host applies its own limit to a result below the

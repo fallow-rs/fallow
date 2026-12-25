@@ -1275,16 +1275,47 @@ struct OverLimit<'a> {
     total: usize,
 }
 
+fn tool_accepts_max_output_bytes(public_tool: &str) -> bool {
+    matches!(
+        public_tool,
+        "inspect"
+            | "security"
+            | "similar_code"
+            | "fix_preview"
+            | "fix_apply"
+            | "guard"
+            | "coverage"
+            | "project"
+            | "code_execute"
+    )
+}
+
 /// The recovery hint for an over-limit refusal on either the CLI route or the
 /// typed route.
-fn over_limit_help(has_narrow: bool) -> String {
+fn over_limit_help(
+    context: &str,
+    public_tool: &str,
+    max_output_bytes: usize,
+    has_narrow: bool,
+) -> String {
     let narrow = if has_narrow {
         "Call again with the parameters in `narrow` to request less output."
     } else {
         "Narrow the requested analysis (filters, a workspace scope, a smaller rule set)."
     };
-    let cap =
-        "max_output_bytes only LOWERS the server cap, so raising it for this call cannot help.";
+    let server_cap = server_output_limit();
+    let accepts_cap = context == "subprocess" || tool_accepts_max_output_bytes(public_tool);
+    let cap = if !accepts_cap {
+        format!("{public_tool} does not accept max_output_bytes.")
+    } else if max_output_bytes < server_cap {
+        format!(
+            "max_output_bytes only LOWERS the server cap ({server_cap} bytes); \
+             omit it or pass up to {server_cap} bytes."
+        )
+    } else {
+        "max_output_bytes only LOWERS the server cap, so raising it for this call cannot help."
+            .to_string()
+    };
     format!(
         "{narrow} {cap} The server operator sets the server cap with {MAX_OUTPUT_BYTES_ENV} \
          (default {DEFAULT_MAX_OUTPUT_BYTES} bytes, at most {MAX_OUTPUT_BYTES_CEILING} bytes)."
@@ -1327,7 +1358,7 @@ fn over_limit_result(over: &OverLimit<'_>, max_output_bytes: usize) -> CallToolR
         "message": format!(
             "{source} {stream} produced {total} bytes, over the {max_output_bytes}-byte cap"
         ),
-        "help": over_limit_help(narrow.is_some()),
+        "help": over_limit_help(context, public, max_output_bytes, narrow.is_some()),
     });
     if let (Some(params), Some(fields)) = (narrow, body.as_object_mut()) {
         fields.insert("narrow".to_string(), serde_json::json!(params));
