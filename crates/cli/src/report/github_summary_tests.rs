@@ -1367,3 +1367,53 @@ fn audit_complexity_row_shows_the_new_finding_of_a_function() {
         assert!(out.contains(&row), "{out}");
     }
 }
+
+#[test]
+fn audit_complexity_row_keeps_the_growth_of_a_new_finding() {
+    let finding = |name: &str, line: u64, exceeded: &str, introduced: bool| {
+        serde_json::json!({
+            "path": "src/a.ts", "name": name, "line": line, "col": 0,
+            "cyclomatic": 25, "cognitive": 30, "crap": 12.0, "line_count": 40,
+            "exceeded": exceeded, "severity": "high", "coverage_tier": "none",
+            "effective_severity": "error", "introduced": introduced
+        })
+    };
+    let mut worsened = finding("grown", 1, "cyclomatic", false);
+    worsened["attribution"] = "worsened".into();
+    worsened["worsened_metrics"] =
+        serde_json::json!([{ "metric": "cyclomatic", "base": 20, "head": 25 }]);
+    worsened["anchor"] = serde_json::json!({ "cyclomatic": 20, "cognitive": 28, "lines": 38 });
+    worsened["tolerance"] = serde_json::json!({ "cyclomatic": 2, "cognitive": 3, "lines": 5 });
+    worsened["anchor_source"] = "base".into();
+
+    let fresh = finding("fresh", 10, "cognitive", true);
+    let env = serde_json::json!({
+        "attribution": { "gate": "new-only", "worsened": "error" },
+        "complexity": { "findings": [
+            worsened,
+            finding("grown", 1, "cognitive", true),
+            fresh
+        ] }
+    });
+    let out = super::github_summary_audit_rows::audit_complexity_section(&env);
+    assert!(out.contains("Growth |"), "{out}");
+    assert_eq!(out.matches("| `grown` |").count(), 1, "{out}");
+    let grown_row = out
+        .lines()
+        .find(|line| line.contains("| `grown` |"))
+        .expect("grown row");
+    assert!(grown_row.contains("| new |"), "{grown_row}");
+    assert!(grown_row.contains("cyclomatic 20 -> 25"), "{grown_row}");
+    let fresh_row = out
+        .lines()
+        .find(|line| line.contains("| `fresh` |"))
+        .expect("fresh row");
+    assert!(!fresh_row.contains("->"), "{fresh_row}");
+
+    let only_fresh = serde_json::json!({
+        "attribution": { "gate": "new-only", "worsened": "error" },
+        "complexity": { "findings": [fresh] }
+    });
+    let only_fresh_out = super::github_summary_audit_rows::audit_complexity_section(&only_fresh);
+    assert!(!only_fresh_out.contains("Growth"), "{only_fresh_out}");
+}

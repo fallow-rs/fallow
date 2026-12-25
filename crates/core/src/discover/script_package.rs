@@ -13,6 +13,10 @@ use super::{
 };
 use crate::scripts::{IgnoredCommandEntries, ScriptCatalog};
 
+#[path = "copied_sources.rs"]
+mod copied_sources;
+use copied_sources::CopiedSources;
+
 /// The package whose scripts add entry points.
 pub(super) struct ScriptPackage<'a> {
     pub(super) root: &'a Path,
@@ -110,9 +114,21 @@ pub(super) fn push_script_entries(
     let runtime_scripts = runtime_package_script_names_with_seeds(scripts, &catalog, seeds);
     // Key order: the entry dedup keeps the first script that runs a file.
     let sorted: std::collections::BTreeMap<_, _> = scripts.iter().collect();
+    let copies = CopiedSources::of_scripts(sorted.values().map(|script| script.as_str()), &catalog);
+    let is_not_analyzed = |file_ref: &str| {
+        package.workspaces.discovered.is_some_and(|discovered| {
+            !discovered(&package.root.join(file_ref.trim_start_matches("./")))
+        })
+    };
     for (script_name, script_value) in sorted {
         let refs = package_script_refs(script_value, &catalog, ignored);
-        for file_ref in refs.inheritable {
+        let copied: Vec<String> = refs
+            .inheritable
+            .iter()
+            .filter(|file_ref| is_not_analyzed(file_ref))
+            .flat_map(|file_ref| copies.sources_of(file_ref, script_value))
+            .collect();
+        for file_ref in refs.inheritable.into_iter().chain(copied) {
             let probe = if refs.modules.binary_search(&file_ref).is_ok() {
                 EntryProbe::ScriptModule
             } else {

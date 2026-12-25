@@ -2,6 +2,8 @@
 
 use super::*;
 
+const SHOWN_FUNCTIONS: usize = 15;
+
 /// The complex functions of the audit in display order.
 ///
 /// Two findings of one function can have another status and rule severity. The
@@ -15,9 +17,40 @@ fn ranked_audit_functions(env: &Value, complexity: &Value) -> Vec<Value> {
         let (severity, status) = priority(it);
         (status, severity, complexity_status_label(it) != "new")
     });
+    let grown: Vec<Value> = findings
+        .iter()
+        .copied()
+        .filter(|it| crate::report::github::audit_growth(it).is_some())
+        .cloned()
+        .collect();
     let mut functions = fallow_output::json_function_rows(findings);
     functions.sort_by_key(priority);
+    for function in functions.iter_mut().take(SHOWN_FUNCTIONS) {
+        copy_growth(function, &grown);
+    }
     functions
+}
+
+/// Copy the growth fields of another finding of the same function to its row.
+fn copy_growth(function: &mut Value, grown: &[Value]) {
+    if crate::report::github::audit_growth(function).is_some() {
+        return;
+    }
+    let Some(source) = grown.iter().find(|it| {
+        ["path", "name", "line", "col"]
+            .into_iter()
+            .all(|key| it.get(key) == function.get(key))
+    }) else {
+        return;
+    };
+    let Some(target) = function.as_object_mut() else {
+        return;
+    };
+    for key in ["worsened_metrics", "anchor", "tolerance", "anchor_source"] {
+        if let Some(value) = source.get(key) {
+            target.insert(key.to_owned(), value.clone());
+        }
+    }
 }
 
 pub(super) fn audit_complexity_section(env: &Value) -> String {
@@ -28,11 +61,11 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
     }
     let budgets = functions
         .iter()
-        .take(15)
+        .take(SHOWN_FUNCTIONS)
         .any(|it| it.get("anchor_source").is_some());
     let rows = functions
         .iter()
-        .take(15)
+        .take(SHOWN_FUNCTIONS)
         .map(|it| {
             format!(
                 "| {} | {} | {} | {} | {} | {} | {} | {} | {}{} |",
@@ -57,10 +90,10 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let tail = if functions.len() > 15 {
+    let tail = if functions.len() > SHOWN_FUNCTIONS {
         format!(
             "\n\n> {} more complex functions in the full audit report",
-            functions.len() - 15,
+            functions.len() - SHOWN_FUNCTIONS,
         )
     } else {
         String::new()

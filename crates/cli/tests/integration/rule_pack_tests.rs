@@ -679,3 +679,97 @@ fn a_rule_pack_scope_gives_the_same_findings_from_the_package_root() {
         assert_eq!(findings, [("app", path)], "{json}");
     }
 }
+
+#[test]
+fn a_package_run_warns_about_exceptions_relative_to_the_package() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    let app = root.join("packages/app");
+    for folder in [&root.join(".git"), &app.join("src/gen")] {
+        std::fs::create_dir_all(folder).expect("create folder");
+    }
+    for (path, text) in [
+        (".fallowrc.json", r#"{"rulePacks":["pack.json"]}"#),
+        (
+            "packages/app/package.json",
+            r#"{"name":"app","main":"src/gen/a.ts"}"#,
+        ),
+        (
+            "packages/app/src/gen/a.ts",
+            "import fs from \"fs\";\nconsole.log(fs);\n",
+        ),
+    ] {
+        std::fs::write(root.join(path), text).expect("write fixture");
+    }
+
+    for (rule_json, field, expected_code, warns) in [
+        (
+            r#"{"id":"ban","kind":"banned-import","specifiers":["fs"],"severity":"error","exclude":["src/gen/**"]}"#,
+            "exclude",
+            1,
+            true,
+        ),
+        (
+            r#"{"id":"ban","kind":"banned-import","specifiers":["fs"],"severity":"error","exclude":["**/*.test.ts","src/gen/**"]}"#,
+            "exclude",
+            1,
+            true,
+        ),
+        (
+            r#"{"id":"ban","kind":"banned-import","specifiers":["fs"],"severity":"error","exclude":["packages/app/src/gen/**"]}"#,
+            "exclude",
+            0,
+            false,
+        ),
+        (
+            r#"{"id":"ban","kind":"banned-import","specifiers":["fs"],"severity":"error","exclude":["**/gen/**"]}"#,
+            "exclude",
+            0,
+            false,
+        ),
+        (
+            r#"{"id":"ban","kind":"banned-import","specifiers":["fs"],"severity":"error","exclude":["packages/other/**"]}"#,
+            "exclude",
+            1,
+            false,
+        ),
+        (
+            r#"{"id":"proof","kind":"gdp-proof-producer","allowedFiles":["src/gen/**"]}"#,
+            "allowedFiles",
+            0,
+            true,
+        ),
+        (
+            r#"{"id":"proof","kind":"gdp-proof-producer","allowedFiles":["packages/app/src/gen/**"]}"#,
+            "allowedFiles",
+            0,
+            false,
+        ),
+    ] {
+        let pack = format!(r#"{{"version":1,"name":"team","rules":[{rule_json}]}}"#);
+        std::fs::write(root.join("pack.json"), &pack).expect("write pack");
+        let output = crate::common::run_fallow_raw_with_env(
+            &[
+                "architecture",
+                "--root",
+                app.to_str().expect("UTF-8 path"),
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            &[("RUST_LOG", "warn")],
+        );
+        assert_eq!(
+            output.code, expected_code,
+            "{rule_json}: stderr={}",
+            output.stderr
+        );
+        let hint = format!("`{field}` globs that match only relative to");
+        assert_eq!(
+            output.stderr.contains(&hint),
+            warns,
+            "{rule_json}: stderr={}",
+            output.stderr
+        );
+    }
+}

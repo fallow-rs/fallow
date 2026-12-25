@@ -359,6 +359,7 @@ impl ModuleInfoExtractor {
                 }
                 self.record_nested_scope_declarators(var);
                 self.record_non_instance_declarators(var);
+                self.record_import_reloads(var);
             }
             Declaration::ClassDeclaration(class) => {
                 if let Some(id) = class.id.as_ref() {

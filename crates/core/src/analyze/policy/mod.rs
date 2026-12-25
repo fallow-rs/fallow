@@ -221,6 +221,7 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     );
 
     warn_unmatched_rule_files(config, graph, &rules, &scoped_file_counts);
+    warn_package_relative_exceptions(config, graph, &rules);
 
     violations
 }
@@ -327,36 +328,32 @@ fn warn_unmatched_rule_files(
     }
 }
 
-/// The rules of `unmatched` whose `files` globs match files of the package only
-/// without the package path. Globs that match a source file below the config
-/// directory are correct for the files there.
-fn package_relative_rules(
+/// Whether any analyzed module below the analysis root matches `globs`.
+fn matches_analyzed_file(
     config: &ResolvedConfig,
     graph: &ModuleGraph,
-    rules: &[CompiledRule<'_>],
-    unmatched: &[usize],
-) -> FxHashSet<usize> {
-    let mut candidates: Vec<(usize, ConfigGlobs)> = unmatched
-        .iter()
-        .filter_map(|&index| {
-            let rule = rules.get(index)?;
-            if rule.below_base.as_os_str().is_empty() {
-                return None;
-            }
-            let globs = ConfigGlobs::compile(Path::new(""), &rule.rule.files);
-            graph
-                .modules()
-                .iter()
-                .any(|node| {
-                    node.path
-                        .strip_prefix(&config.root)
-                        .is_ok_and(|relative| globs.is_match(relative))
-                })
-                .then_some((index, globs))
-        })
+    globs: &ConfigGlobs,
+) -> bool {
+    graph.modules().iter().any(|node| {
+        node.path
+            .strip_prefix(&config.root)
+            .is_ok_and(|relative| globs.is_match(relative))
+    })
+}
+
+/// The keys of `candidates` whose globs match an analyzed file below the
+/// analysis root and match no source file relative to the config directory.
+fn package_relative_globs<K>(
+    config: &ResolvedConfig,
+    graph: &ModuleGraph,
+    candidates: Vec<(K, ConfigGlobs)>,
+) -> Vec<K> {
+    let mut candidates: Vec<(K, ConfigGlobs)> = candidates
+        .into_iter()
+        .filter(|(_, globs)| matches_analyzed_file(config, graph, globs))
         .collect();
     if candidates.is_empty() {
-        return FxHashSet::default();
+        return Vec::new();
     }
     let base = config.config_base();
     let walker = fallow_config::source_walk_builder(base, |entry| {
@@ -386,7 +383,89 @@ fn package_relative_rules(
             break;
         }
     }
-    candidates.into_iter().map(|(index, _)| index).collect()
+    candidates.into_iter().map(|(key, _)| key).collect()
+}
+
+/// The rules of `unmatched` whose `files` globs match files of the package only
+/// without the package path. Globs that match a source file below the config
+/// directory are correct for the files there.
+fn package_relative_rules(
+    config: &ResolvedConfig,
+    graph: &ModuleGraph,
+    rules: &[CompiledRule<'_>],
+    unmatched: &[usize],
+) -> FxHashSet<usize> {
+    let candidates: Vec<(usize, ConfigGlobs)> = unmatched
+        .iter()
+        .filter_map(|&index| {
+            let rule = rules.get(index)?;
+            if rule.below_base.as_os_str().is_empty() {
+                return None;
+            }
+            let globs = ConfigGlobs::compile(Path::new(""), &rule.rule.files);
+            Some((index, globs))
+        })
+        .collect();
+    package_relative_globs(config, graph, candidates)
+        .into_iter()
+        .collect()
+}
+
+/// Warn for each `exclude` or `allowedFiles` glob that matches analyzed files
+/// only relative to the package and not relative to the config directory.
+fn warn_package_relative_exceptions(
+    config: &ResolvedConfig,
+    graph: &ModuleGraph,
+    rules: &[CompiledRule<'_>],
+) {
+    let mut candidates: Vec<((usize, &str, &str), ConfigGlobs)> = Vec::new();
+    for (rule_index, rule) in rules.iter().enumerate() {
+        if rule.below_base.as_os_str().is_empty() {
+            continue;
+        }
+        for (field, globs) in [
+            ("exclude", &rule.rule.exclude),
+            ("allowedFiles", &rule.rule.allowed_files),
+        ] {
+            for glob in globs {
+                let scoped = ConfigGlobs::compile(rule.below_base, std::slice::from_ref(glob));
+                if matches_analyzed_file(config, graph, &scoped) {
+                    continue;
+                }
+                let local = ConfigGlobs::compile(Path::new(""), std::slice::from_ref(glob));
+                candidates.push(((rule_index, field, glob.as_str()), local));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let matched = package_relative_globs(config, graph, candidates);
+    let mut by_rule_field: Vec<((usize, &str), Vec<&str>)> = Vec::new();
+    for (rule_index, field, glob) in matched {
+        if let Some(last) = by_rule_field
+            .last_mut()
+            .filter(|(key, _)| *key == (rule_index, field))
+        {
+            last.1.push(glob);
+        } else {
+            by_rule_field.push(((rule_index, field), vec![glob]));
+        }
+    }
+    for ((rule_index, field), globs) in by_rule_field {
+        let Some(rule) = rules.get(rule_index) else {
+            continue;
+        };
+        let package = rule.below_base.to_string_lossy().replace('\\', "/");
+        let globs = globs.join(", ");
+        tracing::warn!(
+            "rule pack '{}': rule '{}' has `{field}` globs that match only relative to \
+             '{package}': {globs}. Fallow reads them relative to the directory of the \
+             config file, so they have no effect. Start the globs with '{package}/'",
+            rule.pack,
+            rule.rule.id
+        );
+    }
 }
 
 /// The proof producer state that the per-file scan reads.

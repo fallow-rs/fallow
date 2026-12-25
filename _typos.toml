@@ -29,6 +29,8 @@ xit = "xit"
 [default.extend-words]
 # The evalite package, a plugin key in the migration tables
 evalite = "evalite"
+# The cpy command, a file copy tool in package scripts
+cpy = "cpy"
 # Level-of-detail rendering tiers in the viz frontend
 LOD = "LOD"
 ba = "ba"

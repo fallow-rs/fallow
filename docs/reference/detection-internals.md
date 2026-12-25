@@ -443,7 +443,9 @@ error by suppressing a downstream detector.
   `{c.open}`) and a call in the markup (`{make().open}`). This applies to Svelte,
   Vue with `<script setup>` and Astro. The callee must be a named or default
   import. A template local, a parameter or a catch parameter with the name of
-  the import hides it, in a script too. A type-only import has no value to
+  the import hides it, in a script too. A nested `const` or `let` does not hide
+  it when it reads the same export again, or when it has no initializer. A
+  type-only import has no value to
   hide. A name that the Svelte instance script declares hides the same name of
   the module script.
 - A name with different bindings in a module resolves in lexical scope, so the
@@ -1541,6 +1543,10 @@ records where the command runs as a `RunLocation` in
   the shell, because a wrong directory reports a used file as unused.
 - A `cd` in a CI command does not move the commands after it, and Fallow reads
   no shell helper that a script with a `cd` names.
+- A script can run a copy that another script of the package made. When the file
+  is missing or ignored, a `cp`, `cpy`, `cpx` or `copyfiles` command with a
+  literal source gives the entry point. A folder, a glob and a copy command
+  after a `cd` give none.
 - `ScriptCatalog::read_plain_list` gives each command of a plain list with the
   catalog for its directory. That catalog keeps two directories apart.
   `base_dir` is the directory of the commands, and paths are relative to it.

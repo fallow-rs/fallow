@@ -907,6 +907,7 @@ impl ModuleInfoExtractor {
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames_with_sink_bindings(param_sink_bindings);
         self.scoped_non_instance_bindings.push(non_instance_scope);
+        self.scoped_import_reloads.push(FxHashSet::default());
         self.scoped_namespace_binding_names
             .push(FxHashSet::default());
         self.scoped_array_binding_element_types
@@ -928,6 +929,7 @@ impl ModuleInfoExtractor {
         self.const_specifiers.push_frame();
         self.push_scoped_alias_frames();
         self.scoped_non_instance_bindings.push(FxHashSet::default());
+        self.scoped_import_reloads.push(FxHashSet::default());
         self.scoped_namespace_binding_names
             .push(FxHashSet::default());
         self.scoped_array_binding_element_types
@@ -953,6 +955,7 @@ impl ModuleInfoExtractor {
         self.const_specifiers.pop_frame();
         self.pop_scoped_alias_frames();
         self.scoped_non_instance_bindings.pop();
+        self.scoped_import_reloads.pop();
         self.scoped_namespace_binding_names.pop();
         self.scoped_array_binding_element_types.pop();
         self.scoped_factory_return_locals.pop();

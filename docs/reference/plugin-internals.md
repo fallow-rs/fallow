@@ -1099,7 +1099,9 @@ Mintlify loads each `.css` and `.js` file of the site folder on every page. The
 plugin keeps these files alive, without the files that `.mintignore` excludes.
 It reads only the patterns after the last negated pattern. For a site in the
 package root it leaves out the `.js` files, because that folder also holds
-other code.
+other code. It leaves out the `.js` files of a site folder with a
+`package.json`, and those of each workspace package below a site, because a
+package also holds other code.
 
 Mintlify resolves an import such as `/snippets/note.mdx` from the folder of the
 config. For a config below the root, the plugin gives that folder a scoped path

@@ -127,6 +127,17 @@ fn workspace_index(project_root: &Path) -> Arc<WorkspaceIndex> {
     index
 }
 
+/// The sorted directories of all workspace packages of `project_root`.
+pub(in crate::plugins) fn workspace_package_dirs(project_root: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = workspace_index(project_root)
+        .dirs
+        .values()
+        .cloned()
+        .collect();
+    dirs.sort();
+    dirs
+}
+
 /// The directory of a package that a config names: the `node_modules` entry
 /// that Node finds from `config_dir`, or the workspace package of that name.
 pub(in crate::plugins) fn workspace_package_dir(
