@@ -72,7 +72,6 @@ pub mod host_capabilities;
 pub mod identity;
 /// Inline health threshold override comments.
 pub mod inline_threshold;
-/// Streaming buffered JSON writer and compact serializer shared by report output.
 pub mod json_writer;
 /// Levenshtein distance and closest-match policy for typo suggestions.
 pub mod levenshtein;
