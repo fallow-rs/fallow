@@ -857,6 +857,14 @@ mod tests {
             panic!("an answer with too many JSON values must be refused");
         };
         assert!(message.contains("JSON values"), "{message}");
+
+        // Exercise production `decode_body` with `MAX_JSON_VALUES` directly
+        // using a plain body so gzip compression is not needed to verify wiring.
+        let plain_over_limit = vec![b','; MAX_JSON_VALUES];
+        let Err(CloudError::Server(message)) = decode_body(&plain_over_limit, false, "test") else {
+            panic!("decode_body must enforce MAX_JSON_VALUES");
+        };
+        assert!(message.contains("JSON values"), "{message}");
     }
 
     #[test]
