@@ -124,6 +124,56 @@ fn jsconfig_without_resolution_options_keeps_the_tsconfig_above_it() {
     assert_eq!((missing, unused), (Vec::new(), Vec::new()));
 }
 
+/// `rootDirs` has no alias fallback, so only the resolver can apply it.
+#[test]
+fn nested_jsconfig_without_resolution_options_keeps_root_dirs_above_it() {
+    for jsconfig in [r#"{ "compilerOptions": { "checkJs": true } }"#, "{ broken"] {
+        let (missing, unused) = analyze(&[
+            (
+                "package.json",
+                r#"{ "name": "a", "private": true, "main": "app/a.js" }"#,
+            ),
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "allowJs": true, "rootDirs": ["./app", "./gen"] } }"#,
+            ),
+            ("app/jsconfig.json", jsconfig),
+            ("app/a.js", "import './x';\nimport './gone';\n"),
+            ("gen/x.js", "console.log(1);\n"),
+        ]);
+        assert_eq!(missing, ["./gone"], "{jsconfig}");
+        assert_eq!(unused, Vec::<String>::new(), "{jsconfig}");
+    }
+}
+
+/// A package without its own `tsconfig.json` keeps the monorepo config above
+/// the analysed root.
+#[test]
+fn jsconfig_without_resolution_options_keeps_the_tsconfig_above_the_root() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let repo = dunce::canonicalize(temp.path()).expect("canonical root");
+    write_tree(
+        &repo,
+        &[
+            (
+                "tsconfig.json",
+                r#"{ "compilerOptions": { "allowJs": true, "rootDirs": ["./pkg/src", "./pkg/gen"] } }"#,
+            ),
+            ("pkg/package.json", MANIFEST.1),
+            (
+                "pkg/jsconfig.json",
+                r#"{ "compilerOptions": { "checkJs": true } }"#,
+            ),
+            ("pkg/src/index.js", "import './x';\n"),
+            ("pkg/gen/x.js", "console.log(1);\n"),
+        ],
+    );
+    let root = repo.join("pkg");
+    let results = crate::run(&create_config(root.clone())).expect("analysis succeeds");
+    assert_eq!(unresolved(&results), Vec::<&str>::new());
+    assert_eq!(unused_files(&results, &root), Vec::<String>::new());
+}
+
 /// A `jsconfig.json` with a broken `extends` still gives its own aliases, and
 /// relative imports still resolve.
 #[test]

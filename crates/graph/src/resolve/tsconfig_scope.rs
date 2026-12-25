@@ -84,13 +84,17 @@ fn sets_module_resolution(ctx: &ResolveContext<'_>, config: &Path) -> bool {
 /// The config that decides `paths`, `baseUrl` and `rootDirs` for one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ConfigOwner {
-    /// The tsconfig discovery of `oxc_resolver` finds the config.
+    /// The root has no config on the walk from the file. The tsconfig
+    /// discovery of `oxc_resolver` looks above the root.
     Discovered,
+    /// This `tsconfig.json`, or a config that it references, contains the
+    /// file.
+    Tsconfig(Arc<Path>),
     /// The root has a config on the walk from the file, and none contains the
     /// file. The discovery would continue above the root.
     Unowned,
     /// This `jsconfig.json`, or a config that it references, contains the
-    /// file. The discovery of `oxc_resolver` finds only `tsconfig.json`.
+    /// file.
     Jsconfig(Arc<Path>),
 }
 
@@ -99,34 +103,56 @@ pub(super) enum ConfigOwner {
 /// A config contains the file through its `files`, `include` and `exclude`,
 /// or through a direct reference that contains the file. This is the test
 /// that the tsconfig discovery of `oxc_resolver` applies to each directory.
-/// The result is cached for each file.
+/// The caller caches the decision for each file.
 pub(super) fn config_owner(ctx: &ResolveContext<'_>, from_file: &Path) -> ConfigOwner {
     if !from_file.starts_with(ctx.root) {
         return ConfigOwner::Discovered;
     }
-    ctx.tsconfig_cache.owner(from_file, || {
-        let mut probe = from_file.to_path_buf();
-        let mut owner = ConfigOwner::Discovered;
-        while let Some(config) = nearest_tsconfig_path(ctx, &probe) {
-            if let Some(applies) = applying_config(ctx, &config, from_file) {
-                return if config.ends_with(JSCONFIG) {
-                    ConfigOwner::Jsconfig(applies.into())
-                } else {
-                    ConfigOwner::Discovered
-                };
-            }
-            owner = ConfigOwner::Unowned;
-            let Some(dir) = config.parent() else {
-                break;
+    let mut probe = from_file.to_path_buf();
+    let mut owner = ConfigOwner::Discovered;
+    while let Some(config) = nearest_tsconfig_path(ctx, &probe) {
+        if let Some(applies) = applying_config(ctx, &config, from_file) {
+            return if config.ends_with(JSCONFIG) {
+                ConfigOwner::Jsconfig(applies.into())
+            } else {
+                ConfigOwner::Tsconfig(applies.into())
             };
-            if dir == ctx.root {
-                break;
-            }
-            // `nearest_tsconfig_path` starts at the parent of its argument, so
-            // the next lookup starts above this directory.
-            probe = dir.to_path_buf();
         }
-        owner
+        owner = ConfigOwner::Unowned;
+        let Some(dir) = config.parent() else {
+            break;
+        };
+        if dir == ctx.root {
+            break;
+        }
+        // `nearest_tsconfig_path` starts at the parent of its argument, so
+        // the next lookup starts above this directory.
+        probe = dir.to_path_buf();
+    }
+    owner
+}
+
+/// True for a `jsconfig.json` that sets no import targets, or that does not
+/// load. [`config_owner`] skips such a file.
+pub(super) fn is_editor_only_jsconfig(ctx: &ResolveContext<'_>, config: &Path) -> bool {
+    config.ends_with(JSCONFIG) && !sets_module_resolution(ctx, config)
+}
+
+/// The nearest config above `from_file` that contains it, also above the root.
+/// The walk skips an editor-only `jsconfig.json`.
+pub(super) fn owner_above_root(ctx: &ResolveContext<'_>, from_file: &Path) -> Option<PathBuf> {
+    fallow_io::audit_snapshot::lookup_parents(from_file).find_map(|dir| {
+        let tsconfig = dir.join("tsconfig.json");
+        let config = if tsconfig.traced_is_file() {
+            tsconfig
+        } else {
+            let jsconfig = dir.join(JSCONFIG);
+            if !jsconfig.traced_is_file() || is_editor_only_jsconfig(ctx, &jsconfig) {
+                return None;
+            }
+            jsconfig
+        };
+        applying_config(ctx, &config, from_file)
     })
 }
 

@@ -135,7 +135,7 @@ pub(super) fn build_resolve_options(
         ..Default::default()
     };
 
-    options.tsconfig = Some(oxc_resolver::TsconfigDiscovery::Auto);
+    options.tsconfig = Some(oxc_resolver::TsconfigDiscovery::AutoStrict);
 
     // oxc locates the PnP manifest by walking up from `cwd`, falling back to
     // the process working directory. fallow never chdirs, so a run started
