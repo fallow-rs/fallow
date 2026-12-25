@@ -511,6 +511,32 @@ fn collect_ancestor_nm_indices(
     }
 }
 
+fn index_workspace_deps(
+    pkg: &fallow_config::PackageJson,
+    ancestor_indices: &[usize],
+    seen_deps: &mut FxHashSet<String>,
+    dep_names: &mut Vec<String>,
+    dep_ws_indices: &mut FxHashMap<String, Vec<usize>>,
+) {
+    for dep in pkg.all_dependency_names() {
+        if !is_package_directory_name(&dep) {
+            continue;
+        }
+        if seen_deps.insert(dep.clone()) {
+            dep_names.push(dep.clone());
+        }
+        if ancestor_indices.is_empty() {
+            continue;
+        }
+        let indices = dep_ws_indices.entry(dep).or_default();
+        for &idx in ancestor_indices {
+            if !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+    }
+}
+
 fn build_project_bin_to_package_map(
     project_root: &Path,
     root_pkg: Option<&fallow_config::PackageJson>,
@@ -534,11 +560,13 @@ fn build_project_bin_to_package_map(
     let mut dep_ws_indices: FxHashMap<String, Vec<usize>> = FxHashMap::default();
 
     if let Some(pkg) = root_pkg {
-        for dep in pkg.all_dependency_names() {
-            if is_package_directory_name(&dep) && seen_deps.insert(dep.clone()) {
-                dep_names.push(dep);
-            }
-        }
+        index_workspace_deps(
+            pkg,
+            &[],
+            &mut seen_deps,
+            &mut dep_names,
+            &mut dep_ws_indices,
+        );
     }
 
     for &(ws_root, _) in workspace_packages {
@@ -561,22 +589,13 @@ fn build_project_bin_to_package_map(
             &root_to_idx,
             &mut ancestor_indices,
         );
-        for dep in ws_pkg.all_dependency_names() {
-            if !is_package_directory_name(&dep) {
-                continue;
-            }
-            if seen_deps.insert(dep.clone()) {
-                dep_names.push(dep.clone());
-            }
-            if !ancestor_indices.is_empty() {
-                let indices = dep_ws_indices.entry(dep).or_default();
-                for &idx in &ancestor_indices {
-                    if !indices.contains(&idx) {
-                        indices.push(idx);
-                    }
-                }
-            }
-        }
+        index_workspace_deps(
+            ws_pkg,
+            &ancestor_indices,
+            &mut seen_deps,
+            &mut dep_names,
+            &mut dep_ws_indices,
+        );
     }
 
     if nm_dirs.is_empty() {
