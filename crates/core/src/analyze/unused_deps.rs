@@ -135,7 +135,7 @@ impl WorkspaceOwnershipIndex {
     fn new(graph: &ModuleGraph, workspace_roots: &[&Path]) -> Self {
         use rayon::prelude::*;
 
-        let by_root: FxHashMap<&Path, usize> = workspace_roots
+        let by_root: fallow_types::AncestorIndex<usize> = workspace_roots
             .iter()
             .enumerate()
             .map(|(index, root)| (*root, index))
@@ -143,20 +143,14 @@ impl WorkspaceOwnershipIndex {
         let workspace_by_file = graph
             .modules()
             .par_iter()
-            .map(|module| {
-                module
-                    .path
-                    .ancestors()
-                    .find_map(|ancestor| by_root.get(ancestor).copied())
-            })
+            .map(|module| by_root.nearest(&module.path).copied())
             .collect();
         let ancestors_by_workspace = workspace_roots
             .iter()
             .map(|root| {
-                root.ancestors()
-                    .skip(1)
-                    .filter_map(|ancestor| by_root.get(ancestor).copied())
-                    .collect()
+                root.parent()
+                    .map(|parent| by_root.containing(parent).copied().collect())
+                    .unwrap_or_default()
             })
             .collect();
 

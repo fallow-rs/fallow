@@ -163,7 +163,7 @@ struct PackageIndex<'a> {
     /// Output label per node: the name, or `name (root)` when the name is
     /// not unique.
     labels: Vec<String>,
-    by_root: FxHashMap<&'a Path, usize>,
+    by_root: fallow_types::AncestorIndex<usize>,
 }
 
 impl<'a> PackageIndex<'a> {
@@ -198,7 +198,7 @@ impl<'a> PackageIndex<'a> {
         Self {
             ordered,
             labels,
-            by_root,
+            by_root: by_root.into_iter().collect(),
         }
     }
 
@@ -217,9 +217,7 @@ impl<'a> PackageIndex<'a> {
     /// The package that owns `path`: the workspace with the longest root
     /// prefix. Files outside every workspace have no package.
     fn package_of(&self, path: &Path) -> Option<usize> {
-        path.ancestors()
-            .skip(1)
-            .find_map(|ancestor| self.by_root.get(ancestor).copied())
+        self.by_root.nearest(path.parent()?).copied()
     }
 }
 

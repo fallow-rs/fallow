@@ -2,7 +2,7 @@
 //! edges: workspace package imports, package path references, and
 //! `node_modules/.bin` paths in source.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use crate::discover::FileId;
 use crate::{extract, graph, resolve, scripts};
@@ -48,12 +48,11 @@ pub fn credit_workspace_package_usage(
     }
 
     let workspace_names: FxHashSet<&str> = workspaces.iter().map(|ws| ws.name.as_str()).collect();
-    let by_root: FxHashMap<_, _> = workspaces
+    let by_root: fallow_types::AncestorIndex<&str> = workspaces
         .iter()
         .map(|ws| (ws.root.as_path(), ws.name.as_str()))
         .collect();
-    let owner_of_path =
-        |path: &std::path::Path| path.ancestors().find_map(|dir| by_root.get(dir).copied());
+    let owner_of_path = |path: &std::path::Path| by_root.nearest(path).copied();
     let owners: Vec<_> = graph
         .modules()
         .iter()

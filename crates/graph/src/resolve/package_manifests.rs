@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use fallow_types::AncestorIndex;
 use rustc_hash::FxHashMap;
 
 use super::application_root::ApplicationDirs;
@@ -20,13 +21,13 @@ pub(super) struct DeclaredDependency<'a> {
 ///
 /// A failed bare import looks up the manifest of the package that holds the
 /// importing file. A scan of every manifest for each such import cost most of
-/// the resolve stage in a monorepo with hundreds of packages. The index walks
-/// the ancestors of the file instead.
+/// the resolve stage in a monorepo with hundreds of packages. The index
+/// looks up the ancestors of the file instead.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PackageManifests {
     list: Vec<PackageManifestInfo>,
     /// Positions in `list`, by `root` and by `canonical_root`.
-    by_root: FxHashMap<PathBuf, Vec<usize>>,
+    by_root: AncestorIndex<Vec<usize>>,
     /// Positions in `list`, by declared package `name`.
     by_name: FxHashMap<String, Vec<usize>>,
     /// Positions of the manifests with an empty root, which holds every path.
@@ -58,7 +59,7 @@ impl PackageManifests {
         }
         Self {
             list,
-            by_root,
+            by_root: by_root.into_iter().collect(),
             by_name,
             empty_roots,
             application_dirs: ApplicationDirs::default(),
@@ -103,10 +104,8 @@ impl PackageManifests {
     /// in the list wins.
     pub(super) fn nearest(&self, from_file: &Path) -> Option<&PackageManifestInfo> {
         let mut positions: Vec<usize> = self.empty_roots.clone();
-        for dir in from_file.ancestors() {
-            if let Some(found) = self.by_root.get(dir) {
-                positions.extend_from_slice(found);
-            }
+        for found in self.by_root.containing(from_file) {
+            positions.extend_from_slice(found);
         }
         positions.sort_unstable();
         positions.dedup();
@@ -121,11 +120,10 @@ impl PackageManifests {
     pub(super) fn declares_dependency(&self, from_file: &Path, package_name: &str) -> bool {
         let declares = |pos: &usize| self.list[*pos].package_json.has_dependency(package_name);
         self.empty_roots.iter().any(declares)
-            || from_file.ancestors().any(|dir| {
-                self.by_root
-                    .get(dir)
-                    .is_some_and(|positions| positions.iter().any(declares))
-            })
+            || self
+                .by_root
+                .containing(from_file)
+                .any(|positions| positions.iter().any(declares))
     }
 
     /// Find the nearest enclosing manifest of `from_file` that declares
@@ -141,14 +139,12 @@ impl PackageManifests {
         package_name: &str,
     ) -> Option<DeclaredDependency<'_>> {
         let mut peer_match: Option<DeclaredDependency<'_>> = None;
-        for dir in from_file.ancestors() {
-            if let Some(positions) = self.by_root.get(dir) {
-                for &pos in positions.iter().rev() {
-                    if let Some(found) =
-                        self.match_declared_dependency(pos, package_name, &mut peer_match)
-                    {
-                        return Some(found);
-                    }
+        for positions in self.by_root.containing(from_file) {
+            for &pos in positions.iter().rev() {
+                if let Some(found) =
+                    self.match_declared_dependency(pos, package_name, &mut peer_match)
+                {
+                    return Some(found);
                 }
             }
         }
