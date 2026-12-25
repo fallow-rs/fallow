@@ -367,6 +367,7 @@ fn same_name_statements<'i>(
 use fallow_config::OutputFormat;
 
 use super::enum_members::{EnumDeclarationRange, enum_statement_range};
+use super::erased_imports::ErasedImports;
 use super::export_list::{ExportListIndex, ExportListStatement, ListRewrite, ListRewriteOutcome};
 use crate::module_graph::{NamedImport, NamedReExport};
 use crate::source_edits::{ExportStatement, ExportStatementKind, SourceEditIndex};
@@ -497,6 +498,10 @@ pub(super) struct ExportFixInput<'a, 'export, 'reader> {
     /// removal of an export also removes each import binding of it, and
     /// stays withheld while such a binding cannot go.
     pub(super) imports: &'a [NamedImport],
+    /// The packages that each file with unused exports imports.
+    pub(super) package_imports: &'a [(PathBuf, String)],
+    /// The local names that each of these files imports from a project file.
+    pub(super) project_locals: &'a [(PathBuf, String)],
     pub(super) plan: &'a mut FixPlan<'reader>,
     pub(super) output: OutputFormat,
     pub(super) dry_run: bool,
@@ -586,14 +591,14 @@ struct FileExportPlan<'a> {
 /// declaration shares a line with other code (issue #5822).
 pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_, '_>) {
     let mut file_plans = plan_export_fixes(input);
-    let mut kept_imports = KeptImports::default();
-    let mut checked = CheckedImporters::default();
-    settle_kept_exports(input, &mut file_plans, &mut kept_imports, &mut checked);
-    let unqueued = queue_importer_removals(input, &file_plans);
-    if !unqueued.is_empty() {
-        kept_imports.extend(unqueued);
-        settle_kept_exports(input, &mut file_plans, &mut kept_imports, &mut checked);
-    }
+    let erased = ErasedImports::new(
+        input.re_exports,
+        input.imports,
+        input.package_imports,
+        input.project_locals,
+        input.plan.reader(),
+    );
+    settle_exports_and_importers(input, &erased, &mut file_plans);
     let mut unread_by_file = unread_imports_of_planned_files(input.imports, &file_plans);
 
     for mut file_plan in file_plans {
@@ -607,15 +612,15 @@ pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_, '_>) {
             .content
             .split(file_plan.meta.line_ending)
             .collect();
-        let from_declarations = declaration_only_names(input.re_exports, file_plan.path);
         let mut rewrites = rewrite_list_statements(&file_plan.lists, &mut file_plan.fixes);
-        let import_removals = plan_file_import_removals(&file_plan, &rewrites, &mut unread_by_file);
+        let import_removals =
+            plan_file_import_removals(&file_plan, &erased, &rewrites, &mut unread_by_file);
         file_plan.lists.drop_redundant_module_loads(
             file_plan.path,
             &lines,
             &import_removals,
             &mut rewrites,
-            &from_declarations,
+            |names, specifier| erased.re_export_loads_no_module(file_plan.path, specifier, names),
         );
         if file_plan.fixes.is_empty() {
             queue_import_removals(
@@ -670,6 +675,24 @@ pub(super) fn apply_export_fixes(input: &mut ExportFixInput<'_, '_, '_>) {
                 );
             }
         }
+    }
+}
+
+/// Settle which exports stay, and queue the import removals of the files that
+/// have no plan. An import removal that does not queue keeps its export, so
+/// the exports then settle again.
+fn settle_exports_and_importers(
+    input: &mut ExportFixInput<'_, '_, '_>,
+    erased: &ErasedImports<'_>,
+    file_plans: &mut [FileExportPlan<'_>],
+) {
+    let mut kept_imports = KeptImports::default();
+    let mut checked = CheckedImporters::default();
+    settle_kept_exports(input, erased, file_plans, (&mut kept_imports, &mut checked));
+    let unqueued = queue_importer_removals(input, erased, file_plans);
+    if !unqueued.is_empty() {
+        kept_imports.extend(unqueued);
+        settle_kept_exports(input, erased, file_plans, (&mut kept_imports, &mut checked));
     }
 }
 
@@ -746,21 +769,22 @@ fn plan_export_fixes<'a>(input: &mut ExportFixInput<'a, '_, '_>) -> Vec<FileExpo
 /// that import can still go.
 fn settle_kept_exports(
     input: &mut ExportFixInput<'_, '_, '_>,
+    erased: &ErasedImports<'_>,
     file_plans: &mut [FileExportPlan<'_>],
-    kept_imports: &mut KeptImports,
-    checked: &mut CheckedImporters,
+    (kept_imports, checked): (&mut KeptImports, &mut CheckedImporters),
 ) {
     loop {
         withhold_removals_of_kept_exports(file_plans, input.re_exports, kept_imports);
         let known = kept_imports.len();
         kept_imports.extend(unremovable_imports_of_unplanned_files(
-            input, file_plans, checked,
+            input, erased, file_plans, checked,
         ));
         if kept_imports.len() > known {
             continue;
         }
         kept_imports.extend(unremovable_imports_of_planned_files(
             input.imports,
+            erased,
             file_plans,
             checked,
         ));
@@ -889,27 +913,6 @@ fn withhold_partial_shared_declarations(file_plan: &mut FileExportPlan<'_>) -> b
             .map(|fix| (fix, SkipReason::SharedDeclarationInUse)),
     );
     changed
-}
-
-/// Whether every name that `path` re-exports comes from a declaration file
-/// (`.d.ts`, `.d.mts`, `.d.cts`), which has no module to load at run time.
-fn declaration_only_names<'a>(
-    re_exports: &'a [NamedReExport],
-    path: &'a Path,
-) -> impl Fn(&[String]) -> bool + 'a {
-    move |names| {
-        names.iter().all(|name| {
-            re_exports
-                .iter()
-                .find(|re_export| re_export.path == path && &re_export.exported_name == name)
-                .and_then(|re_export| re_export.source_path.file_name()?.to_str())
-                .is_some_and(|file| {
-                    [".d.ts", ".d.mts", ".d.cts"]
-                        .iter()
-                        .any(|ext| file.ends_with(ext))
-                })
-        })
-    }
 }
 
 /// Rewrite each list statement for the names that its fixes remove, and

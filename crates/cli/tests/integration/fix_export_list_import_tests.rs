@@ -187,3 +187,59 @@ fn fix_removes_an_export_whose_section_or_list_hides_its_namespace() {
         "import { Schema } from 'effect';\nconst Payload = Schema.Struct({});\nexport const used = 1;\n"
     );
 }
+
+/// TypeScript erases an import of a type, so it loads no module. A bare
+/// import in its place adds a load: `import 'estree';` stops Node.js when only
+/// `@types/estree` is installed, and `import './model';` runs a module that
+/// did not run before.
+#[test]
+fn a_removed_type_leaves_no_bare_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        &[
+            (
+                "node_modules/@types/estree/package.json",
+                r#"{ "name": "@types/estree", "version": "1.0.0", "main": "", "types": "index.d.ts" }"#,
+            ),
+            (
+                "node_modules/@types/estree/index.d.ts",
+                "export interface Node { type: string }\n",
+            ),
+            (
+                "node_modules/runtime/package.json",
+                r#"{ "name": "runtime", "version": "1.0.0", "main": "index.js" }"#,
+            ),
+            ("node_modules/runtime/index.js", "exports.run = 1;\n"),
+            (
+                "src/index.ts",
+                "import { a } from './listed';\nimport { b } from './direct';\n\nconsole.log(a, b);\n",
+            ),
+            (
+                "src/listed.ts",
+                "import { Node } from 'estree';\nimport { Model } from './model';\nimport { run } from 'runtime';\nexport { Node, Model, run };\nexport const a = 1;\n",
+            ),
+            (
+                "src/direct.ts",
+                "export { Node } from 'estree';\nexport { Model } from './model';\nexport { run } from 'runtime';\nexport { Both } from './both';\nexport const b = 1;\n",
+            ),
+            ("src/model.ts", "export interface Model { id: string }\n"),
+            (
+                "src/both.ts",
+                "export interface Both { id: string }\nexport * as Both from './values';\n",
+            ),
+            ("src/values.ts", "export const value = 1;\n"),
+        ],
+    );
+
+    apply(root);
+    assert_eq!(
+        read(root, "src/listed.ts"),
+        "import 'runtime';\nexport const a = 1;\n"
+    );
+    assert_eq!(
+        read(root, "src/direct.ts"),
+        "import 'runtime';\nimport './both';\nexport const b = 1;\n"
+    );
+}

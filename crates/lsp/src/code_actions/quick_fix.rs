@@ -1741,7 +1741,10 @@ mod tests {
                 source_path: file.clone(),
                 imported_name: "ghost".to_string(),
                 local_name: "ghost".to_string(),
+                target: fallow_engine::module_graph::ImportTarget::Value,
             }],
+            package_imports: Vec::new(),
+            project_locals: Vec::new(),
         };
         let source = "export const ghost = 1;\n";
         let range = make_range(0, 0);

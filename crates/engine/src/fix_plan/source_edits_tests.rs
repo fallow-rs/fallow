@@ -508,6 +508,7 @@ mod post_edit_check {
                 source_path: source.to_path_buf(),
                 imported_name: "A".to_owned(),
                 local_name: "A".to_owned(),
+                target: crate::module_graph::ImportTarget::Value,
             }],
         });
         assert_eq!(dropped.len(), 2, "{dropped:?}");

@@ -181,6 +181,8 @@ fn check(case: &Case) -> Result<(), TestCaseError> {
         caveats_by_file: &FxHashMap::default(),
         re_exports: &[],
         imports: &[],
+        package_imports: &[],
+        project_locals: &[],
         plan: &mut plan,
         output: OutputFormat::Json,
         dry_run: false,

@@ -116,6 +116,11 @@ pub(super) struct FixPlan<'r> {
 }
 
 impl<'r> FixPlan<'r> {
+    /// The reader of the host snapshot.
+    pub(super) fn reader(&self) -> &'r dyn SourceReader {
+        self.reader
+    }
+
     pub(super) fn new(reader: &'r dyn SourceReader, host: ConfigHost) -> Self {
         Self {
             reader,

@@ -169,6 +169,8 @@ pub struct SourceFacts {
     /// Exported names that provide only a type, such as an interface or an
     /// ambient namespace.
     type_exports: FxHashSet<String>,
+    /// The exported `declare namespace` names.
+    ambient_namespaces: FxHashSet<String>,
     unresolved: FxHashSet<String>,
     /// The number of references of each top-level import binding.
     import_uses: FxHashMap<String, usize>,
@@ -256,6 +258,15 @@ impl SourceFacts {
     #[must_use]
     pub(crate) fn type_exports(&self) -> &FxHashSet<String> {
         &self.type_exports
+    }
+
+    /// Whether an import of `name` has no value to load. A `declare namespace`
+    /// counts as a type export, but TypeScript keeps an import of it when it
+    /// declares a value.
+    pub(crate) fn import_is_erased(&self, name: &str) -> bool {
+        self.type_exports.contains(name)
+            && !self.value_exports.contains(name)
+            && !self.ambient_namespaces.contains(name)
     }
 
     /// The local names of the top-level import bindings, with the type-only
@@ -714,8 +725,12 @@ fn record_exported_declaration(declaration: &Declaration<'_>, facts: &mut Source
     if mergeable_type_namespace(declaration).is_some() {
         return;
     }
-    let is_type_only = declaration_is_type_only(declaration)
-        || matches!(declaration, Declaration::TSNamespaceDeclaration(namespace) if namespace.declare);
+    let is_ambient_namespace =
+        matches!(declaration, Declaration::TSNamespaceDeclaration(namespace) if namespace.declare);
+    if is_ambient_namespace {
+        facts.ambient_namespaces.extend(names.iter().cloned());
+    }
+    let is_type_only = declaration_is_type_only(declaration) || is_ambient_namespace;
     for name in names {
         // The extractor turns an earlier type export into the value export of
         // a function with the same name, so there is no finding for the type.

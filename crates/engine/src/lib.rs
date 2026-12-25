@@ -128,6 +128,8 @@ pub mod flags;
 pub mod ignore_list_notes;
 #[cfg(feature = "analysis")]
 pub mod import_bindings;
+#[cfg(feature = "analysis")]
+mod installed_package;
 /// The installed files that a cached base result depends on.
 #[cfg(feature = "analysis")]
 pub mod installed_reads;

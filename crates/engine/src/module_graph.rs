@@ -262,6 +262,81 @@ impl From<ModuleGraph> for RetainedModuleGraph {
     }
 }
 
+/// What an import or a re-export of one name reads from its source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportTarget {
+    /// The source is a declaration file without a code file beside it,
+    /// so there is no module to load at run time.
+    Declarations,
+    /// The name is only a type.
+    Type,
+    /// The name is a value, or the graph does not know what it is.
+    Value,
+}
+
+impl ImportTarget {
+    fn of(graph: &ModuleGraph, source: FileId, name: &str) -> Self {
+        let Some(module) = graph.module(source) else {
+            return Self::Value;
+        };
+        if declares_without_code(&module.path) {
+            Self::Declarations
+        } else if is_type_export(graph, source, name) {
+            Self::Type
+        } else {
+            Self::Value
+        }
+    }
+}
+
+/// Whether `path` names a declaration file without a code file beside it.
+fn declares_without_code(path: &Path) -> bool {
+    let Some(file) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+    let Some(stem) = [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .find_map(|extension| file.strip_suffix(extension))
+    else {
+        return false;
+    };
+    !["js", "mjs", "cjs", "jsx", "json", "node"]
+        .iter()
+        .any(|extension| path.with_file_name(format!("{stem}.{extension}")).is_file())
+}
+
+/// Whether the export `name` of `source` is only a type, also through named
+/// re-exports. A re-export chain can be a cycle, so the walk has a limit.
+fn is_type_export(graph: &ModuleGraph, source: FileId, name: &str) -> bool {
+    const MAX_CHAIN: usize = 32;
+    let (mut source, mut name) = (source, name);
+    for _ in 0..MAX_CHAIN {
+        let Some(module) = graph.module(source) else {
+            return false;
+        };
+        // The module can also re-export a value with the name of its type.
+        let Some(edge) = module
+            .re_exports
+            .iter()
+            .find(|edge| !edge.is_type_only && edge.exported_name(graph) == name)
+        else {
+            let mut exports = module
+                .exports
+                .iter()
+                .filter(|export| export.name.matches_str(name))
+                .peekable();
+            return exports.peek().is_some() && exports.all(|export| export.is_type_only);
+        };
+        // `export * as ns` always exports a value.
+        if edge.imports_star() {
+            return false;
+        }
+        name = edge.imported_name(graph);
+        source = edge.source_file;
+    }
+    false
+}
+
 /// One named re-export statement entry, such as `export { a as b } from './mod'`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedReExport {
@@ -273,6 +348,8 @@ pub struct NamedReExport {
     pub source_path: PathBuf,
     /// The name that the re-export reads from the source module (`a`).
     pub imported_name: String,
+    /// What the re-export reads.
+    pub target: ImportTarget,
 }
 
 /// Return every named re-export that a source statement declares.
@@ -302,6 +379,11 @@ pub fn named_re_exports(graph: &RetainedModuleGraph) -> Vec<NamedReExport> {
                         exported_name: edge.exported_name(graph).to_owned(),
                         source_path: source.path.clone(),
                         imported_name: edge.imported_name(graph).to_owned(),
+                        target: ImportTarget::of(
+                            graph,
+                            edge.source_file,
+                            edge.imported_name(graph),
+                        ),
                     })
                 })
         })
@@ -320,6 +402,8 @@ pub struct NamedImport {
     pub imported_name: String,
     /// The local binding name (`b` in the examples).
     pub local_name: String,
+    /// What the import reads.
+    pub target: ImportTarget,
 }
 
 /// Return the named and default import bindings that read from one of
@@ -356,10 +440,51 @@ pub fn named_imports_of(
                         .map(move |symbol| NamedImport {
                             path: importer.clone(),
                             source_path: target.path.clone(),
+                            target: ImportTarget::of(graph, target.file_id, &symbol.imported),
                             imported_name: symbol.imported,
                             local_name: symbol.local,
                         })
                 })
+        })
+        .collect()
+}
+
+/// The names of the packages that each of `files` imports.
+pub(crate) fn package_imports_of(
+    graph: &RetainedModuleGraph,
+    files: &FxHashSet<&Path>,
+) -> Vec<(PathBuf, String)> {
+    let graph = graph.as_graph();
+    graph
+        .package_usage
+        .iter()
+        .flat_map(|(package, importers)| {
+            importers.iter().filter_map(|importer| {
+                let path = &graph.module(*importer)?.path;
+                files
+                    .contains(path.as_path())
+                    .then(|| (path.clone(), package.clone()))
+            })
+        })
+        .collect()
+}
+
+/// The local names that each of `files` imports from a project file.
+pub(crate) fn project_locals_of(
+    graph: &RetainedModuleGraph,
+    files: &FxHashSet<&Path>,
+) -> Vec<(PathBuf, String)> {
+    let graph = graph.as_graph();
+    graph
+        .modules()
+        .iter()
+        .filter(|node| files.contains(node.path.as_path()))
+        .flat_map(|node| {
+            graph
+                .outgoing_symbol_edges(node.file_id)
+                .flat_map(|(_, symbols)| symbols.iter())
+                .filter(|symbol| !symbol.local_name.is_empty())
+                .map(|symbol| (node.path.clone(), symbol.local_name.to_owned()))
         })
         .collect()
 }
