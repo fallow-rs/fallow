@@ -9,8 +9,8 @@
 use std::path::Path;
 
 use oxc_ast::ast::{
-    Argument, CallExpression, Expression, ImportDeclarationSpecifier, ObjectExpression, Program,
-    Statement,
+    Argument, CallExpression, Expression, ImportDeclarationSpecifier, ObjectExpression,
+    ObjectPropertyKind, Program, Statement,
 };
 
 use fallow_extract::astro::{ENDPOINT_EXPORTS, PAGE_EXPORTS};
@@ -27,15 +27,20 @@ mod request_handler;
 const ENABLERS: &[&str] = &["astro"];
 
 const ENTRY_PATTERNS: &[&str] = &[
-    "src/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}",
+    "src/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx,markdown,mdown,mkdn,mkd,mdwn}",
     "src/layouts/**/*.astro",
-    "src/content/**/*.{ts,js,mts,mjs,cts,cjs,md,mdx}",
+    "src/content/**/*.{ts,js,mts,mjs,cts,cjs,md,mdx,markdown,mdown,mkdn,mkd,mdwn}",
     "src/middleware.{js,ts,mjs,mts,cjs,cts}",
     "src/middleware/index.{js,ts,mjs,mts,cjs,cts}",
     "src/actions/index.{js,ts,mjs,mts,cjs,cts}",
     "src/content.config.{js,ts,mjs,mts,cjs,cts}",
     "src/live.config.{js,ts,mjs,mts,cjs,cts}",
 ];
+
+/// Pages that Astro loads by default without an integration calling
+/// `addPageExtension` (no `.tsx` or `.jsx`).
+const NARROW_PAGES_GLOB: &str =
+    "pages/**/*.{astro,ts,js,mts,mjs,cts,cjs,md,mdx,markdown,mdown,mkdn,mkd,mdwn}";
 
 const SRC_DIR: &str = "src";
 
@@ -143,6 +148,9 @@ impl Plugin for AstroPlugin {
         if !has_config {
             frontmatter_layout::credit_page_layouts(&mut result, SRC_DIR, root);
             request_handler::credit_default(&mut result, root);
+            if !package_scripts_pass_astro_config(pkg) {
+                apply_narrow_entries(&mut result, &[SRC_DIR.to_string()], root);
+            }
         }
         result
     }
@@ -166,6 +174,7 @@ impl Plugin for AstroPlugin {
             add_starlight_file_value(&mut result, &value, config_path, root);
         }
         self.apply_source_locations(&mut result, ast, root);
+        credit_image_endpoint(&mut result, ast, root);
         super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
         super::style_load_paths::add_style_load_paths(&mut result, ast, root, &["vite"]);
         result.set_config_production_output_bundling(
@@ -192,9 +201,260 @@ impl AstroPlugin {
         let mut locations = SourceLocations::new(ast.path, root);
         locations.add(SRC_DIR, &ast.option_paths(&["srcDir"]));
         locations.apply(self, result);
-        for src in locations.paths(SRC_DIR) {
+        let src_dirs: Vec<String> = locations.paths(SRC_DIR).to_vec();
+        for src in &src_dirs {
             frontmatter_layout::credit_page_layouts(result, src, root);
             request_handler::credit(result, ast, src, root);
+        }
+        if proves_default_convention(ast, root) {
+            apply_narrow_entries(result, &src_dirs, root);
+        }
+    }
+}
+
+/// True when any `package.json` script runs `astro` with `--config` or `-c`.
+fn package_scripts_pass_astro_config(pkg: &fallow_config::PackageJson) -> bool {
+    let Some(scripts) = pkg.scripts.as_ref() else {
+        return false;
+    };
+    scripts.values().any(|cmd| {
+        let mut saw_astro = false;
+        for token in cmd.split_whitespace() {
+            if token == "astro" || token.ends_with("/astro") {
+                saw_astro = true;
+            } else if saw_astro
+                && (token == "--config"
+                    || token == "-c"
+                    || token.starts_with("--config=")
+                    || token.starts_with("-c="))
+            {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+/// Credit a custom `image.endpoint.entrypoint` configured in `astro.config.*`.
+fn credit_image_endpoint(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let Some(value) = ast.string(&["image", "endpoint", "entrypoint"]) else {
+        return;
+    };
+    let is_local = value.starts_with('.')
+        || value.starts_with('/')
+        || root.join(&value).is_file()
+        || Path::new(&value).extension().is_some_and(|ext| {
+            matches!(
+                ext.to_str(),
+                Some("ts" | "js" | "mts" | "mjs" | "cts" | "cjs")
+            )
+        });
+    if is_local {
+        if let Some(path) = config_parser::normalize_config_path(&value, ast.path, root) {
+            let pattern = if Path::new(&path).extension().is_some() {
+                globset::escape(&path)
+            } else {
+                format!("{}.{{js,ts,mjs,mts,cjs,cts}}", globset::escape(&path))
+            };
+            result.push_entry_pattern(pattern.clone());
+            result.push_used_export_rule(pattern, ENDPOINT_EXPORTS.iter().copied());
+        }
+    } else if config_parser::is_package_specifier(&value) {
+        result
+            .referenced_dependencies
+            .push(crate::resolve::extract_package_name(&value));
+    }
+}
+
+/// Names bound to `defineConfig` from `"astro/config"` (either named import or
+/// namespace import `ns.defineConfig`).
+struct AstroConfigImports {
+    named: Vec<String>,
+    namespaces: Vec<String>,
+}
+
+fn astro_define_config_imports(program: &Program<'_>) -> AstroConfigImports {
+    let mut imports = AstroConfigImports {
+        named: Vec::new(),
+        namespaces: Vec::new(),
+    };
+    for stmt in &program.body {
+        let Statement::ImportDeclaration(decl) = stmt else {
+            continue;
+        };
+        if decl.source.value != "astro/config" {
+            continue;
+        }
+        for specifier in decl.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named)
+                    if named.imported.name().as_ref() == "defineConfig" =>
+                {
+                    imports.named.push(named.local.name.to_string());
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(ns) => {
+                    imports.namespaces.push(ns.local.name.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    imports
+}
+
+fn strip_ts_wrappers<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => strip_ts_wrappers(&paren.expression),
+        Expression::TSAsExpression(ts_as) => strip_ts_wrappers(&ts_as.expression),
+        Expression::TSSatisfiesExpression(ts_sat) => strip_ts_wrappers(&ts_sat.expression),
+        _ => expr,
+    }
+}
+
+fn is_astro_define_config_call(call: &CallExpression<'_>, imports: &AstroConfigImports) -> bool {
+    match strip_ts_wrappers(&call.callee) {
+        Expression::Identifier(id) => imports.named.iter().any(|name| name == id.name.as_str()),
+        Expression::StaticMemberExpression(member) => {
+            member.property.name == "defineConfig"
+                && matches!(
+                    strip_ts_wrappers(&member.object),
+                    Expression::Identifier(id)
+                        if imports.namespaces.iter().any(|ns| ns == id.name.as_str())
+                )
+        }
+        _ => false,
+    }
+}
+
+fn direct_astro_config_object<'a>(program: &'a Program<'a>) -> Option<&'a ObjectExpression<'a>> {
+    let expr_stmt_count = program
+        .body
+        .iter()
+        .filter(|stmt| matches!(stmt, Statement::ExpressionStatement(_)))
+        .count();
+    let exports_via_default = program
+        .body
+        .iter()
+        .any(|stmt| matches!(stmt, Statement::ExportDefaultDeclaration(_)));
+    if (exports_via_default && expr_stmt_count > 0) || (!exports_via_default && expr_stmt_count > 1)
+    {
+        return None;
+    }
+
+    let exported = strip_ts_wrappers(config_parser::find_module_export_expression(program)?);
+    match exported {
+        Expression::ObjectExpression(obj) => Some(obj),
+        Expression::CallExpression(call) => {
+            let imports = astro_define_config_imports(program);
+            if !is_astro_define_config_call(call, &imports) || call.arguments.len() != 1 {
+                return None;
+            }
+            let arg = call.arguments.first()?.as_expression()?;
+            match strip_ts_wrappers(arg) {
+                Expression::ObjectExpression(obj) => Some(obj),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_null_or_undefined(expr: &Expression<'_>) -> bool {
+    match strip_ts_wrappers(expr) {
+        Expression::NullLiteral(_) => true,
+        Expression::Identifier(id) => id.name == "undefined",
+        _ => false,
+    }
+}
+
+/// True only when the Astro config is a direct object literal or
+/// `defineConfig({...})` imported from `astro/config`, has no spreads, computed
+/// properties, post-init assignments, `adapter`, or non-empty `integrations`,
+/// and `package.json` scripts do not pass `--config` / `-c`.
+fn proves_default_convention(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> bool {
+    if let Ok(pkg) = fallow_config::PackageJson::load(&root.join("package.json"))
+        && package_scripts_pass_astro_config(&pkg)
+    {
+        return false;
+    }
+    let Some(program) = ast.literal() else {
+        return false;
+    };
+    let Some(config) = direct_astro_config_object(program) else {
+        return false;
+    };
+    if config.properties.iter().any(|prop| {
+        matches!(prop, ObjectPropertyKind::SpreadProperty(_))
+            || prop.as_property().is_some_and(|p| p.computed)
+    }) {
+        return false;
+    }
+    if let Some(adapter) = config_parser::property_expr(config, "adapter")
+        && !is_null_or_undefined(adapter)
+    {
+        return false;
+    }
+    let Some(integrations) = config_parser::property_expr(config, "integrations") else {
+        return true;
+    };
+    let Some(array) = config_parser::array_expression(integrations) else {
+        return false;
+    };
+    array.elements.is_empty()
+}
+
+/// Replace the wide `pages/**` and `layouts/**` entry patterns with the exact
+/// non-`_` default-extension pages on disk, leaving layouts to be credited by
+/// imports and Markdown frontmatter.
+fn apply_narrow_entries(result: &mut PluginResult, src_dirs: &[String], root: &Path) {
+    let any_dir_on_disk = src_dirs.iter().any(|src| {
+        let base = root.join(src);
+        base.join("pages").is_dir() || base.join("layouts").is_dir()
+    });
+    if !any_dir_on_disk {
+        return;
+    }
+
+    result.replace_entry_patterns = true;
+    result.entry_patterns.retain(|entry| {
+        !src_dirs.iter().any(|src| {
+            entry.pattern.starts_with(&format!("{src}/pages/"))
+                || entry.pattern.starts_with(&format!("{src}/layouts/"))
+        })
+    });
+
+    for src in src_dirs {
+        for suffix in [
+            "content/**/*.{ts,js,mts,mjs,cts,cjs,md,mdx,markdown,mdown,mkdn,mkd,mdwn}",
+            "middleware.{js,ts,mjs,mts,cjs,cts}",
+            "middleware/index.{js,ts,mjs,mts,cjs,cts}",
+            "actions/index.{js,ts,mjs,mts,cjs,cts}",
+            "content.config.{js,ts,mjs,mts,cjs,cts}",
+            "live.config.{js,ts,mjs,mts,cjs,cts}",
+        ] {
+            let pattern = format!("{src}/{suffix}");
+            if !result.entry_patterns.iter().any(|e| e.pattern == pattern) {
+                result.push_entry_pattern(pattern);
+            }
+        }
+
+        let src_path = root.join(src);
+        let pages_dir = src_path.join("pages");
+        if !pages_dir.is_dir() {
+            continue;
+        }
+        for page in super::project_glob::expand(&src_path, NARROW_PAGES_GLOB, root).paths {
+            if frontmatter_layout::has_ignored_page_segment(&pages_dir, &page) {
+                continue;
+            }
+            if let Ok(rel) = page.strip_prefix(root) {
+                let normalized = rel.to_string_lossy().replace('\\', "/");
+                result.push_entry_pattern(globset::escape(&normalized));
+            }
         }
     }
 }
@@ -460,7 +720,9 @@ mod tests {
         let moved = resolve("export default { srcDir: './www', fetchFile: 'server/app' };");
         assert!(moved.replace_entry_patterns && moved.replace_used_export_rules);
         let patterns = entries(&moved);
-        assert!(patterns.contains(&"www/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx}"));
+        assert!(patterns.contains(
+            &"www/pages/**/*.{astro,ts,tsx,js,jsx,mts,mjs,cts,cjs,md,mdx,markdown,mdown,mkdn,mkd,mdwn}"
+        ));
         assert!(patterns.contains(&"www/content.config.{js,ts,mjs,mts,cjs,cts}"));
         assert!(patterns.contains(&"www/server/app.{js,ts,mjs,mts}"));
         assert!(!patterns.iter().any(|pattern| pattern.starts_with("src/")));

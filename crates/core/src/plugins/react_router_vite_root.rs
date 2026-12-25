@@ -55,7 +55,7 @@ pub(super) fn add_vite_root_app(
         }
         None => format!("{project_dir}/app"),
     };
-    add_app_dir_patterns(result, &app_dir);
+    add_app_dir_patterns(result, &app_dir, true);
     add_default_entry_server_dependencies(result, root, &app_dir);
     collect_route_config_from_disk(result, root, &app_dir);
 }
@@ -187,7 +187,7 @@ mod tests {
         );
         assert!(has_entry_pattern(
             &result,
-            "preview/app/routes/**/*.{ts,tsx,js,jsx}"
+            "preview/app/routes/**/*.{ts,tsx,js,jsx,md,mdx}"
         ));
     }
 
