@@ -495,14 +495,6 @@ pub(crate) fn parse_sfc_to_module_with_mode(
             .extend(emit_return_binding.iter().cloned());
     }
 
-    if kind == SfcKind::Svelte {
-        remap_svelte_script_store_reads(
-            &mut combined,
-            &template_visible_imports,
-            &template_visible_bound_targets,
-        );
-    }
-
     apply_template_usage(TemplateUsageInput {
         kind,
         source,
@@ -1190,52 +1182,6 @@ fn merge_template_usage_into_combined(
             facts.auto_import_candidates.extend(names);
             facts.auto_import_candidates.dedup();
         });
-    }
-}
-
-/// Remap Svelte `$store` member reads in `<script>` blocks onto the underlying
-/// store binding (or its local class target) so member analysis credits class
-/// members accessed via auto-subscription (issue #7382).
-fn remap_svelte_script_store_reads(
-    combined: &mut ModuleInfo,
-    visible_imports: &FxHashSet<String>,
-    visible_bound_targets: &FxHashMap<String, String>,
-) {
-    let mut additions = Vec::new();
-    let mut used_imports: FxHashSet<String> = FxHashSet::default();
-    for access in combined.member_accesses.iter() {
-        let Some(rest) = access.object.strip_prefix('$') else {
-            continue;
-        };
-        let (root, suffix) = rest
-            .split_once('.')
-            .map_or((rest, None), |(r, s)| (r, Some(s)));
-        if let Some(target) = visible_bound_targets.get(root) {
-            let object = match suffix {
-                Some(suffix) => format!("{target}.{suffix}"),
-                None => target.clone(),
-            };
-            additions.push(fallow_types::extract::MemberAccess {
-                object,
-                member: access.member.clone(),
-            });
-        } else if visible_imports.contains(root) {
-            used_imports.insert(root.to_owned());
-            additions.push(fallow_types::extract::MemberAccess {
-                object: rest.to_owned(),
-                member: access.member.clone(),
-            });
-        }
-    }
-    if !additions.is_empty() {
-        let mut member_accesses = std::mem::take(&mut combined.member_accesses).to_vec();
-        member_accesses.extend(additions);
-        combined.member_accesses = member_accesses.into();
-    }
-    if !used_imports.is_empty() {
-        combined
-            .unused_import_bindings
-            .retain(|binding| !used_imports.contains(binding));
     }
 }
 

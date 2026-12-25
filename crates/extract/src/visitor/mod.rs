@@ -872,6 +872,11 @@ pub(crate) struct ModuleInfoExtractor {
     /// public API and has no local reference by construction.
     pub(crate) exported_import_equals_names: Vec<String>,
     binding_target_names: FxHashMap<String, BindingTarget>,
+    /// Local bindings known to hold a Svelte store wrapper (`Writable<T>`,
+    /// `Readable<T>`, `writable(...)`, `readable(...)`, `derived(...)`). Direct
+    /// store-protocol calls (`subscribe`, `set`, `update`) on these bindings do
+    /// not credit methods of the same name on the wrapped class `T`.
+    svelte_store_bindings: FxHashSet<String>,
     /// The class each binding name most recently named at this point in the walk,
     /// never poisoned to `Ambiguous`. `binding_target_names` is module-flat, so a
     /// name bound to two classes in sibling scopes abstains there; this map keeps

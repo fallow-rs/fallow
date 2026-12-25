@@ -808,3 +808,74 @@ export const init = () => {};
         );
     }
 }
+
+#[test]
+fn svelte_store_conditional_alias_and_protocol_exclusion() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"svelte-store-patterns","main":"src/main.ts","dependencies":{"svelte":"^4.0.0"}}"#,
+    )
+    .expect("package.json");
+    std::fs::write(root.join("src/main.ts"), "import './Chat.svelte';\n").expect("main.ts");
+    std::fs::write(
+        root.join("src/audio.ts"),
+        "export class AudioQueue { enqueue() {} play() {} stop() {} set() {} update() {} subscribe() {} dead() {} }\n",
+    )
+    .expect("audio.ts");
+    std::fs::write(
+        root.join("src/stores.ts"),
+        r#"import { writable } from "svelte/store";
+import { AudioQueue } from "./audio";
+export const audioQueue = writable<AudioQueue | null>(null);
+export const resetStore = () => {
+  audioQueue.set(new AudioQueue());
+  audioQueue.update((q) => q);
+  audioQueue.subscribe(() => {});
+};
+"#,
+    )
+    .expect("stores.ts");
+    std::fs::write(
+        root.join("src/Chat.svelte"),
+        r#"<script lang="ts">
+  import { writable } from "svelte/store";
+  import { audioQueue as _audioQueue, resetStore } from "./stores";
+  import { AudioQueue } from "./audio";
+
+  export let embedded = false;
+  const audioQueue = embedded ? writable<AudioQueue | null>(null) : _audioQueue;
+  resetStore();
+  audioQueue.set(new AudioQueue());
+  audioQueue.update((q) => q);
+  audioQueue.subscribe(() => {});
+
+  function stopAudio() {
+    const q = $audioQueue;
+    q?.stop();
+  }
+
+  $audioQueue?.play();
+  stopAudio();
+</script>
+<button on:click={() => $audioQueue?.enqueue()}>play</button>
+"#,
+    )
+    .expect("Chat.svelte");
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    let mut unused_members: Vec<&str> = results
+        .unused_class_members
+        .iter()
+        .map(|m| m.member.member_name.as_str())
+        .collect();
+    unused_members.sort_unstable();
+    assert_eq!(
+        unused_members,
+        vec!["dead", "set", "subscribe", "update"],
+        "store protocol methods must not credit wrapped class members, while $store, conditional init, and local alias must credit enqueue/play/stop; got {unused_members:?}"
+    );
+}

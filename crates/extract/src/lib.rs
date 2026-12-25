@@ -75,6 +75,7 @@ pub mod sfc;
 mod sfc_blocks;
 pub mod sfc_css;
 mod sfc_props;
+mod sfc_store;
 mod sfc_template;
 mod sfc_use_vmodel;
 mod shared_state;

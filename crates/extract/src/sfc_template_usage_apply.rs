@@ -27,6 +27,13 @@ pub(super) fn apply_template_usage(input: TemplateUsageInput<'_>) {
         combined,
         html_template_assets,
     } = input;
+    if kind == SfcKind::Svelte {
+        crate::sfc_store::remap_svelte_script_store_reads(
+            combined,
+            &template_visible_imports,
+            &template_visible_bound_targets,
+        );
+    }
     let credited = build_template_credited_set(
         template_visible_imports,
         props_return_binding,

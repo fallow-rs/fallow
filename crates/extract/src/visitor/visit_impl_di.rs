@@ -87,26 +87,193 @@ impl ModuleInfoExtractor {
         super::extract_type_reference_name(ty)
     }
 
-    /// Extract the class type held by a Svelte store (`svelte/store`):
+    /// Record a Svelte store binding, `$store` value alias, Svelte context read,
+    /// or Pinia store for a variable declarator.
+    pub(super) fn record_svelte_and_store_bindings(
+        &mut self,
+        decl: &VariableDeclaration<'_>,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) {
+        if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+            let store_targets = self.svelte_store_types(declarator, init);
+            if !store_targets.is_empty() {
+                self.insert_svelte_store_bindings(id.name.as_str(), store_targets);
+                return;
+            }
+            if let Some(dollar_store) = self.svelte_dollar_store_alias(init) {
+                self.insert_class_binding_target_if_absent(id.name.to_string(), dollar_store);
+                return;
+            }
+            if decl.kind == VariableDeclarationKind::Const
+                && let Some(class) = self.svelte_context_type(init)
+            {
+                self.insert_class_binding_target_if_absent(id.name.to_string(), class);
+                return;
+            }
+        }
+        self.record_pinia_store(declarator, init);
+    }
+
+    pub(super) fn insert_svelte_store_binding(&mut self, binding: String, target: String) {
+        self.svelte_store_bindings.insert(binding.clone());
+        self.insert_class_binding_target(binding, target);
+    }
+
+    fn insert_svelte_store_bindings(&mut self, binding: &str, targets: Vec<String>) {
+        let mut iter = targets.into_iter();
+        let Some(primary) = iter.next() else {
+            return;
+        };
+        self.insert_svelte_store_binding(binding.to_owned(), primary);
+        let extras: Vec<String> = iter.collect();
+        if !extras.is_empty() {
+            let entry = self
+                .receiver_alias_alternatives
+                .entry(binding.to_owned())
+                .or_default();
+            for extra in extras {
+                if !entry.contains(&extra) {
+                    entry.push(extra);
+                }
+            }
+        }
+    }
+
+    /// Extract a local `$store` alias (`const q = $queue`) when `queue` is an
+    /// imported binding or has a known class target. The alias holds the
+    /// unwrapped value `T`, not the store wrapper, so it is not added to
+    /// `svelte_store_bindings`.
+    fn svelte_dollar_store_alias(&self, init: &Expression<'_>) -> Option<String> {
+        let Expression::Identifier(id) = super::unwrap_static_expr(init) else {
+            return None;
+        };
+        let store_name = id.name.as_str().strip_prefix('$')?;
+        if store_name.is_empty() || store_name.starts_with('$') {
+            return None;
+        }
+        if self.has_imported_local(store_name) || self.binding_target_names.contains_key(store_name)
+        {
+            Some(id.name.to_string())
+        } else {
+            None
+        }
+    }
+
+    /// Extract the class types held by a Svelte store (`svelte/store`):
     /// `Writable<Queue | null>`, `Readable<Queue | null>`,
     /// `writable<Queue | null>(null)`, `readable<Queue | null>(...)`,
-    /// `derived<..., Queue | null>(...)`, or `writable(new Queue())`.
-    pub(super) fn svelte_store_type(
+    /// `derived<..., Queue | null>(...)`, `writable(new Queue())`, or
+    /// conditional/logical store initializers (`cond ? writable<T>(null) : store`).
+    fn svelte_store_types(
         &self,
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
-    ) -> Option<String> {
-        if !self.has_import_flag(ImportPresenceFlags::HAS_SVELTE_STORE) {
-            return None;
-        }
+    ) -> Vec<String> {
         if let Some(type_annotation) = declarator.type_annotation.as_deref()
             && let Some(class) = self.svelte_store_annotation_type(&type_annotation.type_annotation)
         {
-            return Some(class);
+            return vec![class];
         }
-        let Expression::CallExpression(call) = super::unwrap_static_expr(init) else {
+        let mut direct_classes = Vec::new();
+        let mut branch_aliases = Vec::new();
+        let mut has_store_call = false;
+        self.collect_svelte_store_expr_targets(
+            init,
+            false,
+            &mut direct_classes,
+            &mut branch_aliases,
+            &mut has_store_call,
+        );
+        if !has_store_call {
+            return Vec::new();
+        }
+        let mut out = direct_classes;
+        for alias in branch_aliases {
+            if !out.contains(&alias) {
+                out.push(alias);
+            }
+        }
+        out
+    }
+
+    fn collect_svelte_store_expr_targets(
+        &self,
+        expr: &Expression<'_>,
+        in_branch: bool,
+        direct_classes: &mut Vec<String>,
+        branch_aliases: &mut Vec<String>,
+        has_store_call: &mut bool,
+    ) {
+        match super::unwrap_static_expr(expr) {
+            Expression::ConditionalExpression(cond) => {
+                self.collect_svelte_store_expr_targets(
+                    &cond.consequent,
+                    true,
+                    direct_classes,
+                    branch_aliases,
+                    has_store_call,
+                );
+                self.collect_svelte_store_expr_targets(
+                    &cond.alternate,
+                    true,
+                    direct_classes,
+                    branch_aliases,
+                    has_store_call,
+                );
+            }
+            Expression::LogicalExpression(logical)
+                if matches!(
+                    logical.operator,
+                    LogicalOperator::Or | LogicalOperator::Coalesce
+                ) =>
+            {
+                self.collect_svelte_store_expr_targets(
+                    &logical.left,
+                    true,
+                    direct_classes,
+                    branch_aliases,
+                    has_store_call,
+                );
+                self.collect_svelte_store_expr_targets(
+                    &logical.right,
+                    true,
+                    direct_classes,
+                    branch_aliases,
+                    has_store_call,
+                );
+            }
+            Expression::CallExpression(call) => {
+                if let Some(class) = self.svelte_store_call_type(call) {
+                    *has_store_call = true;
+                    if !direct_classes.contains(&class) {
+                        direct_classes.push(class);
+                    }
+                }
+            }
+            Expression::Identifier(id) if in_branch => {
+                let name = id.name.as_str();
+                if self.svelte_store_bindings.contains(name) {
+                    *has_store_call = true;
+                }
+                if let Some(super::BindingTarget::Class(target)) =
+                    self.binding_target_names.get(name)
+                {
+                    if !direct_classes.contains(target) {
+                        direct_classes.push(target.clone());
+                    }
+                } else if self.has_imported_local(name) {
+                    branch_aliases.push(name.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn svelte_store_call_type(&self, call: &CallExpression<'_>) -> Option<String> {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_SVELTE_STORE) {
             return None;
-        };
+        }
         let store_fn = self.svelte_store_callee_name(&call.callee)?;
         if let Some(type_args) = call.type_arguments.as_deref() {
             let ty = if store_fn == "derived" {
