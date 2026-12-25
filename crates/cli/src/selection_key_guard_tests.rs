@@ -25,7 +25,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use syn::visit::{self, Visit};
 
-use crate::architecture_boundaries::{read_source_without_line_comments, rust_sources_under};
+use crate::architecture_boundaries::rust_sources_under;
 
 /// A production file outside `fallow-config` that may read a selection key.
 struct SelectionKeyOwner {
@@ -47,13 +47,20 @@ const TEST_OWNERS: &[SelectionKeyOwner] = &[SelectionKeyOwner {
 #[test]
 fn only_the_config_crate_reads_the_duplication_enabled_field() {
     let needle = concat!(".duplication", ".enabled");
+    let root = workspace_root();
     let offenders: Vec<String> = rust_sources_under(["crates"])
         .into_iter()
         .filter(|source_path| !source_path.starts_with("crates/config/"))
         .filter(|source_path| {
-            read_source_without_line_comments(source_path)
-                .unwrap_or_else(|error| panic!("read {source_path}: {error}"))
-                .split_whitespace()
+            let source = std::fs::read_to_string(root.join(source_path))
+                .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
+            if !source.contains("duplication") || !source.contains("enabled") {
+                return false;
+            }
+            source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(str::split_whitespace)
                 .collect::<String>()
                 .contains(needle)
         })
@@ -152,40 +159,218 @@ pub(super) fn test_sources() -> &'static FxHashSet<String> {
 }
 
 fn collect_test_sources() -> FxHashSet<String> {
+    let root = workspace_root();
     let mut test_sources = FxHashSet::default();
     let mut pending = Vec::new();
+    let mut parsed_files: FxHashMap<String, Vec<ModDecl>> = FxHashMap::default();
     for source_path in rust_sources_under(["crates"]) {
-        let Some(file) = parse_source_file(&source_path) else {
-            continue;
-        };
-        if is_test_source(&source_path) || is_cfg_test(&file.attrs) {
+        if is_test_source(&source_path) {
             pending.push(source_path);
             continue;
         }
-        pending.extend(declared_module_files(&source_path, &file.items, false));
+        let Ok(source) = std::fs::read_to_string(root.join(&source_path)) else {
+            continue;
+        };
+        if !source.contains("cfg")
+            || !source.contains("test")
+            || (!has_inner_cfg_attr(&source) && !has_external_mod_decl(&source))
+        {
+            continue;
+        }
+        let Ok(outline) = syn::parse_str::<ModuleOutline>(&source) else {
+            continue;
+        };
+        if is_cfg_test(&outline.attrs) {
+            parsed_files.insert(source_path.clone(), outline.modules);
+            pending.push(source_path);
+            continue;
+        }
+        pending.extend(declared_module_files(&source_path, &outline.modules, false));
     }
     while let Some(source_path) = pending.pop() {
         if !test_sources.insert(source_path.clone()) {
             continue;
         }
-        if let Some(file) = parse_source_file(&source_path) {
-            pending.extend(declared_module_files(&source_path, &file.items, true));
+        if let Some(modules) = parsed_files.remove(&source_path) {
+            pending.extend(declared_module_files(&source_path, &modules, true));
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(root.join(&source_path)) else {
+            continue;
+        };
+        if !has_external_mod_decl(&source) {
+            continue;
+        }
+        if let Ok(outline) = syn::parse_str::<ModuleOutline>(&source) {
+            pending.extend(declared_module_files(&source_path, &outline.modules, true));
         }
     }
     test_sources
 }
 
-/// The parsed file, or `None` when the file does not parse. The production
-/// scan reports a production file that does not parse.
-fn parse_source_file(source_path: &str) -> Option<syn::File> {
-    let source = std::fs::read_to_string(workspace_root().join(source_path)).ok()?;
-    syn::parse_file(&source).ok()
+struct ModuleOutline {
+    attrs: Vec<syn::Attribute>,
+    modules: Vec<ModDecl>,
 }
 
-/// The files of the module declarations in `items` of the file `source_path`.
+struct ModDecl {
+    attrs: Vec<syn::Attribute>,
+    ident: syn::Ident,
+    content: Option<Vec<ModDecl>>,
+}
+
+impl syn::parse::Parse for ModuleOutline {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let attrs = input.call(syn::Attribute::parse_inner)?;
+        let modules = parse_mod_decls(input)?;
+        Ok(Self { attrs, modules })
+    }
+}
+
+/// Parse only `mod` items from a module body, skipping other item bodies as
+/// opaque token trees so `collect_test_sources` does not parse every function
+/// and expression in the workspace.
+fn parse_mod_decls(input: syn::parse::ParseStream<'_>) -> syn::Result<Vec<ModDecl>> {
+    let mut modules = Vec::new();
+    while !input.is_empty() {
+        let attrs = input.call(syn::Attribute::parse_outer)?;
+        let _vis: syn::Visibility = input.parse()?;
+        if input.peek(syn::Token![mod]) {
+            let _: syn::Token![mod] = input.parse()?;
+            let ident: syn::Ident = input.parse()?;
+            let content = if input.peek(syn::Token![;]) {
+                let _: syn::Token![;] = input.parse()?;
+                None
+            } else if input.peek(syn::token::Brace) {
+                let inner;
+                syn::braced!(inner in input);
+                let _ = inner.call(syn::Attribute::parse_inner)?;
+                Some(parse_mod_decls(&inner)?)
+            } else {
+                return Err(input.error("expected `;` or `{` after module name"));
+            };
+            modules.push(ModDecl {
+                attrs,
+                ident,
+                content,
+            });
+            continue;
+        }
+        while !input.is_empty() {
+            if input.peek(syn::Token![;]) {
+                let _: syn::Token![;] = input.parse()?;
+                break;
+            }
+            if input.peek(syn::token::Brace) {
+                let _group: proc_macro2::Group = input.parse()?;
+                break;
+            }
+            let _tt: proc_macro2::TokenTree = input.parse()?;
+        }
+    }
+    Ok(modules)
+}
+
+/// Skip whitespace and Rust comments starting at byte offset `index`.
+fn skip_ws_and_comments(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() {
+        if bytes[index].is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'/' {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+            index += 2;
+            let mut depth = 1usize;
+            while index + 1 < bytes.len() && depth > 0 {
+                if bytes[index] == b'/' && bytes[index + 1] == b'*' {
+                    depth += 1;
+                    index += 2;
+                } else if bytes[index] == b'*' && bytes[index + 1] == b'/' {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        break;
+    }
+    index
+}
+
+fn is_ident_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
+}
+
+/// Whether `source` contains an inner `cfg` attribute (`#![cfg(...)]`).
+fn has_inner_cfg_attr(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'#' {
+            let bang = skip_ws_and_comments(bytes, index + 1);
+            if bang < bytes.len() && bytes[bang] == b'!' {
+                let bracket = skip_ws_and_comments(bytes, bang + 1);
+                if bracket < bytes.len() && bytes[bracket] == b'[' {
+                    let ident = skip_ws_and_comments(bytes, bracket + 1);
+                    if bytes[ident..].starts_with(b"cfg")
+                        && (ident + 3 >= bytes.len() || !is_ident_byte(bytes[ident + 3]))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Whether `source` contains an external module declaration (`mod <ident>;`).
+fn has_external_mod_decl(source: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut search = 0;
+    while let Some(offset) = source[search..].find("mod") {
+        let start = search + offset;
+        let end = start + 3;
+        search = end;
+        if start > 0 && is_ident_byte(bytes[start - 1]) {
+            continue;
+        }
+        if end < bytes.len() && is_ident_byte(bytes[end]) {
+            continue;
+        }
+        let mut cursor = skip_ws_and_comments(bytes, end);
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'r' && bytes[cursor + 1] == b'#' {
+            cursor += 2;
+        }
+        let ident_start = cursor;
+        while cursor < bytes.len() && is_ident_byte(bytes[cursor]) {
+            cursor += 1;
+        }
+        if cursor == ident_start {
+            continue;
+        }
+        cursor = skip_ws_and_comments(bytes, cursor);
+        if cursor < bytes.len() && bytes[cursor] == b';' {
+            return true;
+        }
+    }
+    false
+}
+
+/// The files of the module declarations in `modules` of the file `source_path`.
 /// With `all`, each declaration counts. Otherwise only a declaration under
 /// `#[cfg(test)]` counts.
-fn declared_module_files(source_path: &str, items: &[syn::Item], all: bool) -> Vec<String> {
+fn declared_module_files(source_path: &str, modules: &[ModDecl], all: bool) -> Vec<String> {
     let (dir, file_name) = source_path.rsplit_once('/').unwrap_or(("", source_path));
     let own_dir = if matches!(file_name, "mod.rs" | "lib.rs" | "main.rs") {
         dir.to_owned()
@@ -193,26 +378,23 @@ fn declared_module_files(source_path: &str, items: &[syn::Item], all: bool) -> V
         format!("{dir}/{}", file_name.trim_end_matches(".rs"))
     };
     let mut files = Vec::new();
-    collect_declared_module_files(dir, &own_dir, items, all, &mut files);
+    collect_declared_module_files(dir, &own_dir, modules, all, &mut files);
     files
 }
 
 /// `dir` is the folder of the declaring file, for a `#[path]` attribute.
-/// `module_dir` is the folder of the child modules of `items`.
+/// `module_dir` is the folder of the child modules of `modules`.
 fn collect_declared_module_files(
     dir: &str,
     module_dir: &str,
-    items: &[syn::Item],
+    modules: &[ModDecl],
     all: bool,
     out: &mut Vec<String>,
 ) {
-    for item in items {
-        let syn::Item::Mod(module) = item else {
-            continue;
-        };
+    for module in modules {
         let counts = all || is_cfg_test(&module.attrs);
         let name = module.ident.to_string();
-        if let Some((_, inner)) = &module.content {
+        if let Some(inner) = &module.content {
             let inner_dir = format!("{module_dir}/{name}");
             collect_declared_module_files(&inner_dir, &inner_dir, inner, counts, out);
             continue;
@@ -277,6 +459,16 @@ fn normalize_path(path: &str) -> String {
 fn selection_key_reads_in_file(source_path: &str) -> Vec<String> {
     let source = std::fs::read_to_string(workspace_root().join(source_path))
         .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
+    let may_read_audit = (source.contains("audit") || source.contains("AuditConfig"))
+        && (source.contains("dead_code")
+            || source.contains("health")
+            || source.contains("duplication"));
+    let may_read_duplication = (source.contains("duplication")
+        || source.contains("DuplicationConfig"))
+        && source.contains("enabled");
+    if !may_read_audit && !may_read_duplication {
+        return Vec::new();
+    }
     selection_key_reads(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"))
 }
 
@@ -771,7 +963,7 @@ fn guard_skips_test_code() {
 
 #[test]
 fn guard_resolves_the_file_of_a_module_declaration() {
-    let file = syn::parse_file(concat!(
+    let outline: ModuleOutline = syn::parse_str(concat!(
         "mod production;\n",
         "#[cfg(test)]\n#[path = \"run_plan_tests.rs\"]\nmod tests;\n",
         "#[cfg(test)]\nmod inline { mod nested; }\n",
@@ -779,7 +971,7 @@ fn guard_resolves_the_file_of_a_module_declaration() {
     .expect("inline source parses");
     let source_path = "crates/config/src/config/run_plan.rs";
     assert_eq!(
-        declared_module_files(source_path, &file.items, false),
+        declared_module_files(source_path, &outline.modules, false),
         ["crates/config/src/config/run_plan_tests.rs"]
     );
     assert_eq!(normalize_path("crates/a/./b/../c.rs"), "crates/a/c.rs");
