@@ -1,6 +1,7 @@
 mod atomic_invocations;
 mod basic_tokenization;
 mod css_canonicalization;
+mod details;
 mod edge_cases;
 mod es_modules;
 mod expressions;

@@ -22,6 +22,34 @@ pub struct TokenStream {
     /// The end offset in `text` of each text. Text `i` starts at the end of
     /// text `i - 1`.
     text_ends: Vec<u32>,
+    /// Syntax that has no token of its own, in source order.
+    details: Vec<Detail>,
+}
+
+/// Syntax that has no token of its own, such as `?.` or the text of a JSX
+/// element. Detection folds it into the hash of the token at `token`, so the
+/// syntax changes neither the token count nor the token spans.
+///
+/// A clone fingerprint leaves details out ([`TokenStream::without_details`]).
+/// A new kind of syntax in this list thus keeps every saved clone key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Detail {
+    token: u32,
+    kind: DetailKind,
+    text: u32,
+}
+
+/// The part of the normalization that a detail follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailKind {
+    /// Compared in every mode.
+    Syntax,
+    /// Compared as an identifier.
+    Name(IdentifierRole),
+    /// Compared as a string literal.
+    Text,
+    /// Compared as a numeric literal.
+    Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +185,7 @@ impl TokenStream {
             tokens: Vec::new(),
             text: String::new(),
             text_ends: Vec::new(),
+            details: Vec::new(),
         }
     }
 
@@ -167,6 +196,7 @@ impl TokenStream {
             tokens: Vec::with_capacity(capacity),
             text: String::new(),
             text_ends: Vec::new(),
+            details: Vec::new(),
         }
     }
 
@@ -216,11 +246,70 @@ impl TokenStream {
         self.tokens.push(PackedToken { kind, span });
     }
 
+    /// Add a detail to the last token, or to the first one when the stream has
+    /// no token yet.
+    pub fn push_detail_after(&mut self, kind: DetailKind, text: &str) {
+        self.push_detail(self.tokens.len().saturating_sub(1), kind, text);
+    }
+
+    /// Add a detail to the next token, or to the last one when no token
+    /// follows.
+    pub fn push_detail_before(&mut self, kind: DetailKind, text: &str) {
+        self.push_detail(self.tokens.len(), kind, text);
+    }
+
+    /// Add JSX text to the last token. A comment between two parts of a text
+    /// has no token, so the parts join to one detail.
+    pub fn extend_text_detail_after(&mut self, text: &str) {
+        let token = u32::try_from(self.tokens.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        match self.details.last().copied() {
+            Some(last) if last.kind == DetailKind::Text && last.token == token => {
+                let before = self.text(last.text);
+                let text = match text.strip_prefix(' ') {
+                    Some(rest) if before.ends_with(' ') => rest,
+                    _ => text,
+                };
+                let joined = format!("{before}{text}");
+                let joined = self.push_text(&joined);
+                if let Some(last) = self.details.last_mut() {
+                    last.text = joined;
+                }
+            }
+            _ => self.push_detail_after(DetailKind::Text, text),
+        }
+    }
+
+    fn push_detail(&mut self, token: usize, kind: DetailKind, text: &str) {
+        let token = u32::try_from(token).unwrap_or(u32::MAX);
+        let text = self.push_text(text);
+        self.details.push(Detail { token, kind, text });
+    }
+
+    /// Each detail with the index of its token, in source order.
+    pub fn details(&self) -> impl Iterator<Item = (usize, DetailKind, &str)> + '_ {
+        let last = self.tokens.len().checked_sub(1);
+        self.details.iter().filter_map(move |detail| {
+            let token = (detail.token as usize).min(last?);
+            Some((token, detail.kind, self.text(detail.text)))
+        })
+    }
+
+    /// The stream without its details, for a clone fingerprint.
+    #[must_use]
+    pub fn without_details(mut self) -> Self {
+        self.details.clear();
+        self
+    }
+
     /// Add the tokens of `other` at the end.
     pub fn append(&mut self, other: &Self) {
+        let offset = self.len();
         self.tokens.reserve(other.len());
         for token in other.iter() {
             self.push_kind(token.kind, token.span);
+        }
+        for (token, kind, text) in other.details() {
+            self.push_detail(offset + token, kind, text);
         }
     }
 
@@ -404,6 +493,25 @@ mod tests {
             assert_eq!(owned.span, stored.span, "span of token {index}");
         }
         assert_eq!(stream.get(tokens.len()), None);
+    }
+
+    /// A detail at the end of one section must not reach the boundary token of
+    /// the next section.
+    #[test]
+    fn a_detail_stays_inside_its_section() {
+        let mut section = TokenStream::new();
+        section.push(&token(TokenKind::NullLiteral, 0));
+        section.push_detail_before(DetailKind::Syntax, "debugger");
+
+        let mut merged = TokenStream::from(sample());
+        let last = merged.len();
+        merged.append(&section);
+        merged.push(&token(TokenKind::Boundary("style".to_owned()), 30));
+
+        assert_eq!(
+            merged.details().collect::<Vec<_>>(),
+            [(last, DetailKind::Syntax, "debugger")]
+        );
     }
 
     #[test]

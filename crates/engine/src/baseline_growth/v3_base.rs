@@ -136,7 +136,7 @@ fn has_entries(object: &Map<String, Value>, category: &str) -> bool {
 }
 
 /// The v3 form of a clone key: the low 32 bits of the fingerprint and the
-/// number of instances. A `-rN` collision suffix is not part of it. `None` when
+/// number of instances. The `-d<8hex>` and `-rN` suffixes are not part of it. `None` when
 /// the fingerprint does not have `digits` hexadecimal digits.
 fn short_clone_key(key: &str, digits: usize) -> Option<String> {
     let (id, instances) = key.strip_prefix("dup:")?.rsplit_once(':')?;
@@ -144,6 +144,7 @@ fn short_clone_key(key: &str, digits: usize) -> Option<String> {
     if ordinal.is_empty() || !ordinal.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    let hex = hex.split_once("-d").map_or(hex, |(hex, _)| hex);
     if hex.len() != digits || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -215,6 +216,7 @@ mod tests {
         };
 
         assert!(compare(json!(["dup:48602c93952a87e5:2"])).is_empty());
+        assert!(compare(json!(["dup:48602c93952a87e5-d0a1b2c3d-r2:2"])).is_empty());
         for added in [
             "dup:952a87e548602c93:2",
             "dup:48602c93952a87e5:3",

@@ -44,7 +44,7 @@ pub use detector::{
     clone_fingerprints,
 };
 pub(crate) use detector::{
-    dominant_identifier, group_refactoring_suggestion, is_unparsed_collision_key,
+    clone_identity, dominant_identifier, group_refactoring_suggestion, is_unparsed_collision_key,
 };
 
 /// Refresh clone-family and mirrored-directory fields after clone groups change.

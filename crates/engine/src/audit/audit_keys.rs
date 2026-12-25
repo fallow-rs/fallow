@@ -1889,7 +1889,7 @@ pub(crate) fn dupe_group_key(group: &fallow_types::duplication::CloneGroup, root
         .collect();
     files.sort();
     files.dedup();
-    let fingerprint = crate::duplication::clone_fingerprint(&group.instances);
+    let fingerprint = crate::duplication::clone_identity(&group.instances);
     format!(
         "dupe:{}:{fingerprint}:{}",
         files.join("|"),

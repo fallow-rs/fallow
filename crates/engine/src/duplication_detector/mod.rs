@@ -14,6 +14,8 @@ pub mod detect;
 mod exact_copies;
 pub mod families;
 mod focused_stream;
+#[cfg(test)]
+mod handle_tests;
 mod location;
 mod near;
 /// Token normalization and rolling-hash computation for detection modes that
@@ -29,6 +31,7 @@ mod source_problems;
 mod stale_marker_tests;
 mod stale_markers;
 mod symlinks;
+mod token_details;
 mod token_roles;
 pub mod token_stream;
 pub mod token_types;
@@ -50,7 +53,7 @@ use rustc_hash::FxHashSet;
 use cache::{TokenCache, TokenCacheEntry, TokenCacheFile, TokenCacheMode};
 pub use deepdive::{
     CloneFingerprintKey, CloneFingerprintSet, FINGERPRINT_PREFIX, clone_fingerprint,
-    clone_fingerprints, dominant_identifier, group_refactoring_suggestion,
+    clone_fingerprints, clone_identity, dominant_identifier, group_refactoring_suggestion,
     is_unparsed_collision_key,
 };
 pub use delta::{AuditDupeDeltaSlot, AuditDupeDeltaState};
@@ -521,6 +524,14 @@ fn detect_and_postprocess(
     // A suppression can cover either kind of match. Only counted groups
     // contribute to the report statistics and audit attribution.
     let filter = |report: &mut DuplicationReport| {
+        if report
+            .clone_groups
+            .iter()
+            .any(|group| group.handle.is_none())
+        {
+            let is_kept = |group: &types::CloneGroup| location::meets_minimums(group, config);
+            deepdive::assign_handles([&mut report.clone_groups], is_kept);
+        }
         let ignored = apply_ignored_clones_filter(report, &config.ignored_clones);
         if location::apply_test_minimums(report, config)
             || !ranges_by_file.is_empty()

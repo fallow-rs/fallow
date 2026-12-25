@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
-use xxhash_rust::xxh3::xxh3_64;
+use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 use super::token_types::{KeywordType, OperatorType, PunctuationType};
-use super::tokenize::{IdentifierRole, TokenKindRef, TokenStream};
+use super::tokenize::{DetailKind, IdentifierRole, TokenKindRef, TokenStream};
 use fallow_config::{DetectionMode, NormalizationConfig, ResolvedNormalization};
 
 /// Which identifier roles normalization replaces with a blind placeholder.
@@ -220,6 +220,22 @@ pub fn normalize_and_hash_plan(tokens: &TokenStream, plan: NormalizationPlan) ->
             hash_token_plan(token.kind, plan, namespace)
         };
         result.push(HashedToken { hash });
+    }
+
+    for (token, kind, text) in tokens.details() {
+        let (tag, blind) = match kind {
+            DetailKind::Syntax => (0, false),
+            DetailKind::Name(role) => (1, plan.identifiers.blinds(role)),
+            DetailKind::Text => (2, plan.ignore_string_values),
+            DetailKind::Number => (3, plan.ignore_numeric_values),
+        };
+        let mut hasher = Xxh3::new();
+        hasher.update(&result[token].hash.to_le_bytes());
+        hasher.update(&[tag, u8::from(blind)]);
+        if !blind {
+            hasher.update(text.as_bytes());
+        }
+        result[token].hash = hasher.digest();
     }
 
     result
