@@ -24,6 +24,7 @@ mod dynamic_imports;
 mod extension_alias;
 pub(crate) mod fallbacks;
 mod file_attempt;
+mod glob_starts;
 mod inline_loaders;
 mod jsx_runtime;
 mod literal_question_mark;
@@ -96,7 +97,10 @@ use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, SemanticFact, 
 
 use crate::missed_probes::MissRecorder;
 use auto_imports::synthesize_auto_import_edges;
-use dynamic_imports::{GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns};
+use dynamic_imports::{
+    GlobMatcherCache, PatternScope, resolve_dynamic_imports, resolve_dynamic_patterns,
+};
+use glob_starts::project_glob_starts;
 use jsx_runtime::resolve_config_jsx_runtime_imports;
 pub use jsx_runtime::{CompiledJsxRule, compile_jsx_rules};
 use package_aliases::apply_package_aliases;
@@ -968,8 +972,13 @@ fn resolved_module_without_export_hints(input: ResolvedModuleBuildInput<'_>) -> 
         resolved_augmentations: resolve_augmentations(input.ctx, input.file_path, input.module),
         resolved_dynamic_patterns: resolve_dynamic_patterns(
             input.glob_matcher_cache,
-            input.pattern_root,
-            input.from_dir,
+            &PatternScope {
+                root: input.pattern_root,
+                from_dir: input.from_dir,
+                project_starts: &|glob| {
+                    project_glob_starts(input.ctx, input.file_path, input.pattern_root, glob)
+                },
+            },
             &input.module.dynamic_import_patterns,
             input.canonical_paths,
             input.files,

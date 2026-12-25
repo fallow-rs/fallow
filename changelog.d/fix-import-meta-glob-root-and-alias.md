@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow dead-code` follows `import.meta.glob` patterns that start with `/` or with a path alias.** Before, the files that such a pattern loads were reported as `unused-file`. A `/` pattern starts at the root of the application, and an alias comes from tsconfig `paths` or from the bundler configuration. A negative entry such as `'!/src/pages/skip.ts'` or `'!@/pages/skip.ts'` now excludes its files. The first run after the upgrade rebuilds the cache. Thanks [@cloud-walker](https://github.com/cloud-walker) for the report. (Closes [#7436](https://github.com/fallow-rs/fallow/issues/7436))

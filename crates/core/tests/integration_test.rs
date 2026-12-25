@@ -669,6 +669,8 @@ mod issue_605_new_class_member;
 mod issue_616_browser_extension_manifest;
 #[path = "integration_test/issue_617_obsidian_plugin.rs"]
 mod issue_617_obsidian_plugin;
+#[path = "integration_test/issue_7436_import_meta_glob_root_alias.rs"]
+mod issue_7436_import_meta_glob_root_alias;
 #[path = "integration_test/issue_752_svelte_typed_props.rs"]
 mod issue_752_svelte_typed_props;
 #[path = "integration_test/issue_753_oxlint_cli_tooling.rs"]

@@ -10,8 +10,10 @@
 //! 2. **Dynamic import patterns** (`import(\`./routes/${name}\`)`) — resolved via
 //!    glob matching against the discovered file set. The template literal is converted
 //!    to a glob pattern and matched against file paths relative to the importing
-//!    directory, producing a list of candidate `FileId`s.
+//!    directory, producing a list of candidate `FileId`s. An `import.meta.glob`
+//!    entry can also start at the project root or at a path alias.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -26,6 +28,7 @@ use fallow_types::extract::{
 use super::ResolveResult;
 use super::ResolvedImport;
 use super::fallbacks::{has_wildcard_or_alternates, make_glob_from_pattern};
+use super::glob_starts::{GlobStart, starts_at_importer};
 use super::specifier::resolve_import_specifier;
 use super::types::ResolveContext;
 use fallow_config::extglob::ExtglobMatcher;
@@ -302,20 +305,32 @@ impl GlobMatcherCache {
     }
 }
 
+/// The directories that the patterns of one importing file are relative to.
+pub(super) struct PatternScope<'a> {
+    /// The project root. It has the same form as `from_dir`: canonical when
+    /// the candidate paths are canonical.
+    pub root: &'a Path,
+    /// The directory of the importing file.
+    pub from_dir: &'a Path,
+    /// The starts of a glob that begins with `/` or an alias.
+    pub project_starts: &'a dyn Fn(&str) -> Vec<GlobStart>,
+}
+
 /// Resolve dynamic import patterns via glob matching against discovered files.
 /// When canonical paths are available, uses those for matching. Otherwise falls
 /// back to raw file paths from `files` (avoids allocating a separate PathBuf vec).
 /// Every input pattern retains one output row, including empty matches, so the
 /// rows stay positional for resolver-cache restoration.
 ///
-/// A pattern is relative to the importing directory `from_dir`, and its leading
-/// `../` steps move the match base up, as Vite and webpack do. A `../` step
-/// that leaves `root` makes the pattern match no files. `root` must have the same form as `from_dir`:
-/// canonical when the candidate paths are canonical.
+/// A `./` or `../` pattern is relative to the importing directory, and its
+/// leading `../` steps move the match base up, as Vite and webpack do.
+/// A `../` step that leaves the project root makes the pattern match no files.
+///
+/// A pattern that starts with `/` or an alias takes its bases from
+/// `project_starts`. The first base with a match gives the files.
 pub(super) fn resolve_dynamic_patterns(
     glob_cache: &GlobMatcherCache,
-    root: &Path,
-    from_dir: &Path,
+    scope: &PatternScope<'_>,
     patterns: &[DynamicImportPattern],
     canonical_paths: &[PathBuf],
     files: &[DiscoveredFile],
@@ -323,53 +338,76 @@ pub(super) fn resolve_dynamic_patterns(
     patterns
         .iter()
         .map(|pattern| {
-            let glob_str = glob_cache.pattern_glob(pattern);
-            let Some(based) = BasedPattern::new(&glob_str, &pattern.excludes, from_dir, root)
-            else {
-                return (pattern.clone(), Vec::new());
-            };
-            let excludes: Vec<&str> = based.excludes.iter().map(String::as_str).collect();
-            let Some(matcher) = glob_cache.get(based.include, &excludes) else {
-                return (pattern.clone(), Vec::new());
-            };
-            let matches = |path: &Path| {
-                fallow_types::strip_path_prefix(path, based.base)
-                    .is_some_and(|relative| matcher.is_match(relative))
-            };
-            let matched: Vec<FileId> = if canonical_paths.is_empty() {
-                files
-                    .iter()
-                    .filter(|f| matches(&f.path))
-                    .map(|f| f.id)
-                    .collect()
-            } else {
-                canonical_paths
-                    .iter()
-                    .enumerate()
-                    .filter(|(_idx, canonical)| matches(canonical))
-                    .map(|(idx, _)| files[idx].id)
-                    .collect()
-            };
+            let glob = glob_cache.pattern_glob(pattern);
+            let candidates = BasedPattern::candidates(&glob, &pattern.excludes, scope);
+            let matched = candidates
+                .iter()
+                .map(|based| based.matched_files(glob_cache, canonical_paths, files))
+                .find(|matched| !matched.is_empty())
+                .unwrap_or_default();
             (pattern.clone(), matched)
         })
         .collect()
 }
 
-/// A dynamic import glob rewritten against the directory that its leading
-/// `./` and `../` steps select. The include and the exclude globs carry no
-/// leading `./` or `../`, so each candidate path relative to `base` is
-/// matched as-is.
+/// A dynamic import glob rewritten against the directory that its start
+/// selects. The include and the exclude globs carry no leading `./`, `../` or
+/// `/`, so each candidate path relative to `base` is matched as-is.
 struct BasedPattern<'a> {
-    base: &'a Path,
-    include: &'a str,
+    base: Cow<'a, Path>,
+    include: Cow<'a, str>,
     excludes: Vec<String>,
 }
 
 impl<'a> BasedPattern<'a> {
+    /// The rewrites of `glob`, the most likely one first.
+    fn candidates(glob: &'a str, excludes: &[String], scope: &PatternScope<'a>) -> Vec<Self> {
+        if starts_at_importer(glob) && excludes.iter().all(|exclude| starts_at_importer(exclude)) {
+            return Self::relative(glob, excludes, scope.from_dir, scope.root)
+                .into_iter()
+                .collect();
+        }
+        let starts_of = |glob: &str| {
+            if starts_at_importer(glob) {
+                importer_start(glob, scope.from_dir).into_iter().collect()
+            } else {
+                (scope.project_starts)(glob)
+            }
+        };
+        let exclude_starts: Vec<(&str, Vec<GlobStart>)> = excludes
+            .iter()
+            .map(|exclude| (exclude.as_str(), starts_of(exclude)))
+            .collect();
+        starts_of(glob)
+            .iter()
+            .enumerate()
+            .filter(|(_, start)| start.dir.starts_with(scope.root))
+            .filter_map(|(index, start)| {
+                // An exclude with the same `/` or alias as the include reads
+                // the same directory as this candidate of the include.
+                let excludes: Vec<&GlobStart> = exclude_starts
+                    .iter()
+                    .filter_map(|(exclude, starts)| {
+                        starts
+                            .get(index)
+                            .filter(|_| first_segment(exclude) == first_segment(glob))
+                            .or_else(|| starts.first())
+                    })
+                    .collect();
+                Self::absolute(start, &excludes)
+            })
+            .collect()
+    }
+
     /// Returns `None` when a `../` step leaves the filesystem root or the
     /// project `root`. A pattern without `../` steps keeps `from_dir` as its
     /// base and gets no root check.
-    fn new(glob: &'a str, excludes: &[String], from_dir: &'a Path, root: &Path) -> Option<Self> {
+    fn relative(
+        glob: &'a str,
+        excludes: &[String],
+        from_dir: &'a Path,
+        root: &Path,
+    ) -> Option<Self> {
         let (ups, include) = split_parent_steps(glob);
         let base = from_dir.ancestors().nth(ups)?;
         if ups > 0 && !base.starts_with(root) {
@@ -380,11 +418,85 @@ impl<'a> BasedPattern<'a> {
             .filter_map(|exclude| rebase_exclude(exclude, ups, from_dir))
             .collect();
         Some(Self {
-            base,
-            include,
+            base: Cow::Borrowed(base),
+            include: Cow::Borrowed(include),
             excludes,
         })
     }
+
+    /// The base is the nearest directory that contains the start directories
+    /// of the include and of each exclude.
+    fn absolute(include: &GlobStart, excludes: &[&GlobStart]) -> Option<Self> {
+        let base = include
+            .dir
+            .ancestors()
+            .find(|dir| excludes.iter().all(|exclude| exclude.dir.starts_with(dir)))?;
+        Some(Self {
+            include: Cow::Owned(glob_below(base, include)?),
+            excludes: excludes
+                .iter()
+                .filter_map(|exclude| glob_below(base, exclude))
+                .collect(),
+            base: Cow::Owned(base.to_path_buf()),
+        })
+    }
+
+    fn matched_files(
+        &self,
+        glob_cache: &GlobMatcherCache,
+        canonical_paths: &[PathBuf],
+        files: &[DiscoveredFile],
+    ) -> Vec<FileId> {
+        let excludes: Vec<&str> = self.excludes.iter().map(String::as_str).collect();
+        let Some(matcher) = glob_cache.get(&self.include, &excludes) else {
+            return Vec::new();
+        };
+        let matches = |path: &Path| {
+            fallow_types::strip_path_prefix(path, &self.base)
+                .is_some_and(|relative| matcher.is_match(relative))
+        };
+        if canonical_paths.is_empty() {
+            files
+                .iter()
+                .filter(|file| matches(&file.path))
+                .map(|file| file.id)
+                .collect()
+        } else {
+            canonical_paths
+                .iter()
+                .zip(files)
+                .filter(|(canonical, _)| matches(canonical))
+                .map(|(_, file)| file.id)
+                .collect()
+        }
+    }
+}
+
+fn first_segment(glob: &str) -> Option<&str> {
+    glob.split('/').next()
+}
+
+/// The start of a glob that is relative to the importing directory.
+fn importer_start(glob: &str, from_dir: &Path) -> Option<GlobStart> {
+    let (ups, rest) = split_parent_steps(glob);
+    Some(GlobStart {
+        dir: from_dir.ancestors().nth(ups)?.to_path_buf(),
+        glob: rest.to_string(),
+    })
+}
+
+/// The glob of `start` relative to `base`, a directory at or above its start.
+fn glob_below(base: &Path, start: &GlobStart) -> Option<String> {
+    let mut glob = String::new();
+    for component in start.dir.strip_prefix(base).ok()?.components() {
+        let Component::Normal(name) = component else {
+            return None;
+        };
+        escape_glob_literal(&name.to_string_lossy(), &mut glob);
+        glob.push('/');
+    }
+    glob.push_str(&start.glob);
+    Some(glob)
 }
 
 /// Rewrite an exclude glob, relative to `from_dir`, to the base that is `ups`

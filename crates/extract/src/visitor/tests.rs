@@ -9887,9 +9887,11 @@ fn new_url_subdir_trailing_slash_not_tracked() {
 }
 
 #[test]
-fn import_meta_glob_non_relative_ignored() {
-    let info = parse("import.meta.glob('node_modules/**/*.js');");
-    assert!(info.dynamic_import_patterns.is_empty());
+fn import_meta_glob_without_a_start_directory_ignored() {
+    for pattern in ["**/*.js", "*.js", "@(a|b)/*.js"] {
+        let info = parse(&format!("import.meta.glob('{pattern}');"));
+        assert!(info.dynamic_import_patterns.is_empty(), "{pattern}");
+    }
 }
 
 #[test]

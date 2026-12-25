@@ -605,14 +605,14 @@ impl<'a> ModuleInfoExtractor {
         self.mark_import_load_kind(expr.span, ImportLoadKind::OutOfThread);
     }
 
-    fn push_relative_dynamic_import_pattern(
+    fn push_import_meta_glob_pattern(
         &mut self,
         prefix: String,
         excludes: &[String],
         imported_name: &ImportedName,
         span: Span,
     ) {
-        if prefix.starts_with("./") || prefix.starts_with("../") {
+        if glob_start(&prefix).is_some() {
             self.dynamic_import_patterns.push(DynamicImportPattern {
                 prefix,
                 suffix: None,
@@ -640,7 +640,7 @@ impl<'a> ModuleInfoExtractor {
             let imported_name = glob_options_imported_name(options);
             match first_arg {
                 Argument::StringLiteral(lit) => {
-                    self.push_relative_dynamic_import_pattern(
+                    self.push_import_meta_glob_pattern(
                         lit.value.text().into_owned(),
                         &[],
                         &imported_name,
@@ -660,7 +660,7 @@ impl<'a> ModuleInfoExtractor {
                     let excludes = import_meta_glob_excludes(&entries);
                     for entry in entries {
                         if !entry.starts_with('!') {
-                            self.push_relative_dynamic_import_pattern(
+                            self.push_import_meta_glob_pattern(
                                 entry.to_string(),
                                 &excludes,
                                 &imported_name,
@@ -1466,10 +1466,36 @@ pub(super) fn loads_data_file(source: &Expression<'_>) -> bool {
     !prefix.starts_with('#') && DATA_EXTENSIONS.iter().any(|ext| path.ends_with(ext))
 }
 
+/// Where Vite starts an `import.meta.glob` entry.
+#[derive(PartialEq, Eq)]
+enum GlobStart<'a> {
+    /// `./` and `../`: this number of directories above the importing file.
+    Importer(usize),
+    /// `/`: the root of the Vite project.
+    ProjectRoot,
+    /// The first segment of a path alias, such as `@` or `~`.
+    Alias(&'a str),
+}
+
+/// The start of an entry without its `!`. Returns `None` for a `**` entry and
+/// for an entry that names no directory before its first glob character.
+fn glob_start(glob: &str) -> Option<GlobStart<'_>> {
+    if glob.starts_with("./") || glob.starts_with("../") {
+        return Some(GlobStart::Importer(0));
+    }
+    let (first, _) = glob.split_once('/')?;
+    if first.is_empty() {
+        return Some(GlobStart::ProjectRoot);
+    }
+    (!has_glob_character(first)).then_some(GlobStart::Alias(first))
+}
+
+fn has_glob_character(segment: &str) -> bool {
+    segment.contains(['*', '?', '[', '{', '('])
+}
+
 /// The exclude globs of an `import.meta.glob` array: each negative entry
-/// without its `!`. Vite reads a negative entry that starts with `./`, `../`
-/// or `**`. Other negative entries need the alias resolver of Vite, so they
-/// give no exclude, and the pattern keeps the files.
+/// without its `!`. An entry starts at the same places as a positive entry.
 ///
 /// Vite matches a `**` entry relative to the common base directory of the
 /// positive entries, not relative to the importing file. Each `**` exclude
@@ -1481,37 +1507,35 @@ fn import_meta_glob_excludes(entries: &[&str]) -> Vec<String> {
         .iter()
         .filter_map(|entry| entry.strip_prefix('!'))
         .filter_map(|glob| {
-            if glob.starts_with("./") || glob.starts_with("../") {
+            if glob_start(glob).is_some() {
                 return Some(glob.to_string());
             }
             if !glob.starts_with("**") {
                 return None;
             }
-            match double_star_base.as_deref() {
-                Some("") => Some(glob.to_string()),
-                Some(base) => Some(format!("{base}/{glob}")),
-                None => None,
-            }
+            double_star_base
+                .as_deref()
+                .map(|base| format!("{base}{glob}"))
         })
         .collect()
 }
 
-/// The common base directory of the positive `import.meta.glob` entries,
-/// relative to the importing file: `""` for the importing directory, or a
-/// path such as `./pages` or `../lib`. This follows `getCommonBase` of Vite.
+/// The common base directory of the positive `import.meta.glob` entries: `""`
+/// for the importing directory, or a path with a final `/`, such as
+/// `./pages/`, `../lib/`, `/` or `@/pages/`. This follows `getCommonBase` of
+/// Vite.
 ///
 /// Returns `None` when the base is not known from the entries alone: an entry
-/// that is not relative, an entry with a backslash escape, or entries that go
-/// up a different number of directories.
+/// with a backslash escape, or entries that do not have the same start.
 fn common_glob_base(entries: &[&str]) -> Option<String> {
     let mut bases = entries
         .iter()
         .filter(|entry| !entry.starts_with('!'))
-        .map(|entry| relative_glob_base(entry));
-    let (ups, mut common) = bases.next()??;
+        .map(|entry| literal_glob_base(entry));
+    let (start, mut common) = bases.next()??;
     for base in bases {
-        let (base_ups, segments) = base?;
-        if base_ups != ups {
+        let (base_start, segments) = base?;
+        if base_start != start {
             return None;
         }
         let shared = common
@@ -1521,42 +1545,47 @@ fn common_glob_base(entries: &[&str]) -> Option<String> {
             .count();
         common.truncate(shared);
     }
-    if ups == 0 && common.is_empty() {
-        return Some(String::new());
-    }
-    let mut parts: Vec<&str> = if ups == 0 { vec!["."] } else { vec![".."; ups] };
-    parts.extend(common.iter().map(String::as_str));
+    let mut parts = match start {
+        GlobStart::Importer(0) if common.is_empty() => return Some(String::new()),
+        GlobStart::Importer(0) => vec!["."],
+        GlobStart::Importer(ups) => vec![".."; ups],
+        GlobStart::ProjectRoot => vec![""],
+        GlobStart::Alias(name) => vec![name],
+    };
+    parts.extend(common);
+    parts.push("");
     Some(parts.join("/"))
 }
 
-/// The literal base directory of one relative glob, as the number of `..`
-/// steps and the directory names after them. The base ends before the first
-/// segment with a glob character. Like Vite, the base drops a last segment
-/// that has a `.`, because such a segment usually names a file.
-fn relative_glob_base(glob: &str) -> Option<(usize, Vec<String>)> {
-    if !(glob.starts_with("./") || glob.starts_with("../")) || glob.contains('\\') {
-        return None;
-    }
-    let mut ups = 0;
-    let mut segments: Vec<String> = Vec::new();
+/// The literal base directory of one glob, as its start and the directory
+/// names after it. The base ends before the first segment with a glob
+/// character. Like Vite, the base drops a last segment that has a `.`,
+/// because such a segment usually names a file.
+fn literal_glob_base(glob: &str) -> Option<(GlobStart<'_>, Vec<&str>)> {
+    let mut start = glob_start(glob).filter(|_| !glob.contains('\\'))?;
+    let mut segments: Vec<&str> = Vec::new();
     let literal = glob
         .split('/')
-        .take_while(|segment| !segment.contains(['*', '?', '[', '{', '(']));
+        .skip(usize::from(matches!(start, GlobStart::Alias(_))))
+        .take_while(|segment| !has_glob_character(segment));
     for segment in literal {
         match segment {
             "" | "." => {}
             ".." => {
                 if segments.pop().is_none() {
-                    ups += 1;
+                    let GlobStart::Importer(ups) = &mut start else {
+                        return None;
+                    };
+                    *ups += 1;
                 }
             }
-            name => segments.push(name.to_string()),
+            name => segments.push(name),
         }
     }
     if segments.last().is_some_and(|name| name.contains('.')) {
         segments.pop();
     }
-    Some((ups, segments))
+    Some((start, segments))
 }
 
 /// Whether an `import.meta.glob` options argument sets `eager: true`, which

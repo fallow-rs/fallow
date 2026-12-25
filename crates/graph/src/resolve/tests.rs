@@ -11,7 +11,7 @@ use fallow_types::extract::{
 };
 
 use super::dynamic_imports::{
-    GlobMatcherCache, resolve_dynamic_imports, resolve_dynamic_patterns,
+    GlobMatcherCache, PatternScope, resolve_dynamic_imports, resolve_dynamic_patterns,
     resolve_single_dynamic_import,
 };
 use super::package_manifests::PackageManifests;
@@ -787,8 +787,11 @@ fn dynamic_patterns_matches_files_in_dir() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &canonical_paths,
         &files,
@@ -830,8 +833,11 @@ fn dynamic_patterns_no_matches_preserves_empty_target_row() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &canonical_paths,
         &files,
@@ -854,8 +860,11 @@ fn dynamic_patterns_empty_patterns_list() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &[],
         &canonical_paths,
         &files,
@@ -903,8 +912,11 @@ fn dynamic_patterns_apply_excludes_and_escaped_literals() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &[],
         &files,
@@ -944,8 +956,11 @@ fn dynamic_patterns_glob_prefix_passthrough() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &canonical_paths,
         &files,
@@ -1094,8 +1109,11 @@ fn dynamic_patterns_prefix_without_suffix() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &canonical_paths,
         &files,
@@ -1121,8 +1139,11 @@ fn dynamic_patterns_empty_canonical_paths() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        from_dir,
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir,
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &[],
         &[],
@@ -1173,8 +1194,11 @@ fn dynamic_patterns_parent_steps_match_relative_to_the_importer() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        Path::new("/project/src/[id]"),
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir: Path::new("/project/src/[id]"),
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &[],
         &files,
@@ -1195,8 +1219,11 @@ fn dynamic_patterns_parent_steps_stay_inside_the_root() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        Path::new("/project/src"),
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir: Path::new("/project/src"),
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &[],
         &files,
@@ -1225,8 +1252,11 @@ fn dynamic_patterns_parent_steps_match_canonical_paths() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/real"),
-        Path::new("/real/src/a"),
+        &PatternScope {
+            root: Path::new("/real"),
+            from_dir: Path::new("/real/src/a"),
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &canonical_paths,
         &files,
@@ -1243,8 +1273,11 @@ fn dynamic_patterns_exclude_above_the_base_removes_no_file() {
 
     let result = resolve_dynamic_patterns(
         &GlobMatcherCache::default(),
-        Path::new("/project"),
-        Path::new("/project/src/pages"),
+        &PatternScope {
+            root: Path::new("/project"),
+            from_dir: Path::new("/project/src/pages"),
+            project_starts: &|_| Vec::new(),
+        },
         &patterns,
         &[],
         &files,
