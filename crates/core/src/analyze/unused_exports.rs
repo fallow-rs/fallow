@@ -193,7 +193,8 @@ fn should_skip_module(
         return true;
     }
     if !module.is_reachable() {
-        return module.exports.iter().all(|e| e.references.is_empty());
+        return super::predicates::is_config_file(&module.path)
+            || module.exports.iter().all(|e| e.references.is_empty());
     }
     if module.has_cjs_exports() && module.exports.is_empty() {
         return true;

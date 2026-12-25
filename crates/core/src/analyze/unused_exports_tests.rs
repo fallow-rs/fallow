@@ -2080,3 +2080,39 @@ fn partition_direct_import_index_matches_position_scan() {
     // because position()/the first-index map never resolve to it.
     assert_eq!(actual, vec![vec![0, 1, 3, 4], vec![2]]);
 }
+
+#[test]
+fn unreachable_config_file_with_dead_reference_is_skipped() {
+    let config_graph = build_graph_with_referenced_export(
+        &[
+            ("/project/fixtures/vite.config.ts", false),
+            ("/project/tests/dead.spec.ts", false),
+        ],
+        0,
+        "default",
+        0,
+        15,
+        1,
+    );
+    assert!(
+        should_skip_module(&config_graph.modules()[0], false, false),
+        "unreachable config file must be skipped even when an unreachable file references it"
+    );
+
+    // Positive control: a non-config unreachable module with a dead reference is still checked.
+    let source_graph = build_graph_with_referenced_export(
+        &[
+            ("/project/fixtures/helpers.ts", false),
+            ("/project/tests/dead.spec.ts", false),
+        ],
+        0,
+        "helper",
+        0,
+        15,
+        1,
+    );
+    assert!(
+        !should_skip_module(&source_graph.modules()[0], false, false),
+        "unreachable non-config file with a reference must still be analyzed"
+    );
+}
