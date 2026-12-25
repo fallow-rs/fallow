@@ -279,6 +279,81 @@ fn scss_plugin_directive_keeps_package_specifier_bare() {
 }
 
 #[test]
+fn css_config_and_reference_directives_create_imports() {
+    let info = parse_css(
+        r#"
+@config "../my.config.js";
+@reference "./styles/ref.css";
+@reference "tailwindcss";
+"#,
+        "styles.css",
+    );
+
+    let config_import = info
+        .imports
+        .iter()
+        .find(|i| i.source == "../my.config.js")
+        .expect("@config must create an import");
+    assert_eq!(config_import.imported_name(), ImportedName::Default);
+    assert_eq!(
+        config_import.style,
+        fallow_types::extract::StyleImport::Plugin
+    );
+    assert!(
+        info.semantic_facts.iter().any(|fact| matches!(
+            fact,
+            fallow_types::extract::SemanticFact::ImportLoadKindOverride(override_fact)
+                if override_fact.span_start == config_import.span.start
+                    && override_fact.kind == fallow_types::extract::ImportLoadKind::BuildTime
+        )),
+        "@config import must carry a BuildTime load-kind override"
+    );
+
+    let ref_local = info
+        .imports
+        .iter()
+        .find(|i| i.source == "./styles/ref.css")
+        .expect("@reference local stylesheet must create an import");
+    assert_eq!(ref_local.imported_name(), ImportedName::SideEffect);
+    assert_eq!(ref_local.style, fallow_types::extract::StyleImport::None);
+
+    let ref_pkg = info
+        .imports
+        .iter()
+        .find(|i| i.source == "tailwindcss")
+        .expect("@reference package must create an import");
+    assert_eq!(ref_pkg.imported_name(), ImportedName::SideEffect);
+    assert_eq!(ref_pkg.style, fallow_types::extract::StyleImport::None);
+
+    // In SCSS, `@reference "tailwindcss"` must keep the package specifier bare.
+    let scss = parse_css(r#"@reference "tailwindcss";"#, "styles.scss");
+    assert_eq!(scss.imports.len(), 1);
+    assert_eq!(scss.imports[0].source, "tailwindcss");
+}
+
+#[test]
+fn css_config_bare_script_filename_normalizes_to_relative() {
+    let info = parse_css(
+        r#"
+@config "tailwind.config.js";
+@config "tailwind.config.ts";
+@config "@org/tailwind-config";
+"#,
+        "styles.css",
+    );
+
+    let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+    assert_eq!(
+        sources,
+        vec![
+            "./tailwind.config.js",
+            "./tailwind.config.ts",
+            "@org/tailwind-config"
+        ]
+    );
+}
+
+#[test]
 fn css_without_apply_no_tailwind_dependency() {
     let info = parse_css(
         r"
