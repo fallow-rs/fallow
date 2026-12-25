@@ -105,10 +105,9 @@ pub(super) fn try_root_relative_specifier(
         return Some(result);
     }
     if has_extension(from_file, "html")
-        && let Some(result) = base_dirs
-            .iter()
-            .flatten()
-            .find_map(|dir| try_public_asset(ctx, dir, specifier))
+        && let Some(result) = base_dirs.iter().flatten().find_map(|dir| {
+            try_public_asset(ctx, dir, specifier).or_else(|| try_served_file(ctx, dir, specifier))
+        })
     {
         return Some(result);
     }
@@ -245,12 +244,22 @@ fn try_public_asset(
     base_dir: &Path,
     specifier: &str,
 ) -> Option<ResolveResult> {
+    try_served_file(ctx, &base_dir.join("public"), specifier)
+}
+
+/// Resolve a root-relative URL to an existing file below `served_dir`. The file
+/// can have an extension that Fallow does not index, such as `.tsrx`.
+fn try_served_file(
+    ctx: &ResolveContext<'_>,
+    served_dir: &Path,
+    specifier: &str,
+) -> Option<ResolveResult> {
     let relative = strip_url_suffix(specifier).strip_prefix('/')?;
     if relative.is_empty() || !is_safe_static_dir_relative_path(relative) {
         return None;
     }
 
-    resolve_existing_file(ctx, &base_dir.join("public").join(relative))
+    resolve_existing_file(ctx, &served_dir.join(relative))
 }
 
 /// Resolve a URL path to a project file in the public directory of the app at
