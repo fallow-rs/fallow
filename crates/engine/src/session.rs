@@ -407,6 +407,24 @@ impl AnalysisSession {
         ))
     }
 
+    /// Build a session from a config and already discovered workspace metadata.
+    pub(crate) fn from_config_with_workspaces(
+        config: ResolvedConfig,
+        workspaces: Vec<WorkspaceInfo>,
+    ) -> Self {
+        Self::from_project_config(
+            ProjectConfig {
+                config,
+                path: None,
+                workspaces,
+                workspace_diagnostics: Vec::new(),
+                workspace_discovery_ms: Some(0.0),
+                duplication: DuplicationScope::SameAsSession,
+            },
+            None,
+        )
+    }
+
     /// Resolved project root.
     #[must_use]
     pub fn root(&self) -> &Path {
@@ -701,21 +719,6 @@ impl AnalysisSession {
         retain_graph: bool,
     ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
         self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, need_complexity)
-    }
-
-    /// Run dead-code analysis while retaining discovered files for downstream
-    /// command stages that reuse discovery but do not need parser modules.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if parsing or analysis fails.
-    pub(crate) fn analyze_dead_code_retaining_files(
-        &self,
-        need_complexity: bool,
-        retain_graph: bool,
-    ) -> EngineResult<DeadCodeAnalysisArtifacts> {
-        self.analyze_dead_code_with_reuse_artifacts(need_complexity, retain_graph, true)
-            .map(SharedDeadCodeAnalysisArtifacts::into_owned)
     }
 
     /// Run dead-code analysis from modules already parsed through this session.

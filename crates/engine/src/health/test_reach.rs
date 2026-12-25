@@ -10,10 +10,9 @@
 //! A health run builds this graph at most one time. File scoring and the
 //! runtime coverage signal index use the same graph.
 
-use fallow_config::ResolvedConfigFlags;
+use fallow_config::{ResolvedConfig, ResolvedConfigFlags, WorkspaceInfo};
 use std::path::Path;
 
-use fallow_config::ResolvedConfig;
 use rustc_hash::FxHashMap;
 
 use crate::discover::FileId;
@@ -33,10 +32,11 @@ pub struct TestReachGraph {
 
 impl TestReachGraph {
     /// Build the graph when `config` is a production run. Returns `None`
-    /// outside production mode, and also when the full-project analysis
-    /// fails. In that case the caller keeps the analysis graph.
+    /// outside production mode, and also when building the full-project module
+    /// graph fails. In that case the caller keeps the analysis graph.
     fn for_production(
         config: &ResolvedConfig,
+        workspaces: &[WorkspaceInfo],
         file_paths: &FxHashMap<FileId, &std::path::PathBuf>,
     ) -> Option<Self> {
         if !config.production() {
@@ -44,16 +44,17 @@ impl TestReachGraph {
         }
         let mut full_config = config.clone();
         full_config.runtime = full_config.runtime.without(ResolvedConfigFlags::PRODUCTION);
-        let artifacts = AnalysisSession::from_config_without_run(full_config)
-            .and_then(|session| session.analyze_dead_code_retaining_files(false, true))
+        let session =
+            AnalysisSession::from_config_with_workspaces(full_config, workspaces.to_vec());
+        let graph = session
+            .build_module_graph()
             .inspect_err(|error| {
                 tracing::warn!(
                     "cannot build the full-project graph for production test reachability: {error}"
                 );
             })
             .ok()?;
-        let graph = artifacts.graph?;
-        let files = artifacts.files?;
+        let files = session.files();
         let ids_by_path: FxHashMap<&Path, FileId> = files
             .iter()
             .map(|file| (file.path.as_path(), file.id))
@@ -82,6 +83,7 @@ impl TestReachGraph {
 /// git churn loads on a different thread, so the build overlaps that load.
 pub struct SharedTestReach<'a> {
     config: &'a ResolvedConfig,
+    workspaces: &'a [WorkspaceInfo],
     file_paths: &'a FxHashMap<FileId, &'a std::path::PathBuf>,
     graph: std::cell::OnceCell<Option<TestReachGraph>>,
 }
@@ -89,10 +91,12 @@ pub struct SharedTestReach<'a> {
 impl<'a> SharedTestReach<'a> {
     pub const fn new(
         config: &'a ResolvedConfig,
+        workspaces: &'a [WorkspaceInfo],
         file_paths: &'a FxHashMap<FileId, &'a std::path::PathBuf>,
     ) -> Self {
         Self {
             config,
+            workspaces,
             file_paths,
             graph: std::cell::OnceCell::new(),
         }
@@ -101,7 +105,9 @@ impl<'a> SharedTestReach<'a> {
     /// The graph, built on the first call. `None` outside production mode.
     pub fn get(&self) -> Option<&TestReachGraph> {
         self.graph
-            .get_or_init(|| TestReachGraph::for_production(self.config, self.file_paths))
+            .get_or_init(|| {
+                TestReachGraph::for_production(self.config, self.workspaces, self.file_paths)
+            })
             .as_ref()
     }
 }
@@ -116,4 +122,64 @@ pub(super) fn build_test_referenced_exports(
     test_coverage: StaticTestCoverage<'_>,
 ) -> rustc_hash::FxHashSet<String> {
     test_coverage.test_referenced_value_exports(file_id, exports)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_config::{FallowConfig, OutputFormat};
+    use fallow_types::extract::ExportName;
+
+    #[test]
+    fn production_test_reach_maps_test_referenced_exports_and_skips_non_production() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src")).expect("create src");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"test-reach-pin","main":"src/index.ts","devDependencies":{"vitest":"^3.0.0"}}"#,
+        )
+        .expect("write package.json");
+        std::fs::write(
+            root.join("src/index.ts"),
+            "export function testedOnly() { return 1; }\nexport function untested() { return 2; }\n",
+        )
+        .expect("write index.ts");
+        std::fs::write(
+            root.join("src/index.test.ts"),
+            "import { testedOnly } from './index';\nconsole.log(testedOnly());\n",
+        )
+        .expect("write index.test.ts");
+
+        let non_prod = FallowConfig::default().resolve(
+            root.to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            false,
+            None,
+        );
+        let index_path = root.join("src/index.ts");
+        let mut file_paths: FxHashMap<FileId, &std::path::PathBuf> = FxHashMap::default();
+        file_paths.insert(FileId(0), &index_path);
+        assert!(TestReachGraph::for_production(&non_prod, &[], &file_paths).is_none());
+
+        let mut prod = non_prod;
+        prod.runtime = prod.runtime.with(ResolvedConfigFlags::PRODUCTION);
+        let reach = TestReachGraph::for_production(&prod, &[], &file_paths)
+            .expect("production test reach graph");
+        let coverage = reach.static_test_coverage();
+        let full_id = reach.file_map[&FileId(0)];
+        let node = &reach.graph.as_graph().modules()[full_id.0 as usize];
+        assert!(node.is_test_reachable());
+        let exports = &node.exports;
+        let referenced = build_test_referenced_exports(FileId(0), exports, coverage);
+        assert!(referenced.contains("testedOnly"));
+        assert!(!referenced.contains("untested"));
+        assert!(
+            exports
+                .iter()
+                .any(|e| matches!(&e.name, ExportName::Named(name) if name == "untested"))
+        );
+    }
 }

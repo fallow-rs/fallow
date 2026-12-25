@@ -40,6 +40,7 @@ fallow_types::flag_set! {
 pub(super) struct HealthAnalysisDataInput<'a> {
     pub(super) opts: &'a HealthOptions<'a>,
     pub(super) config: &'a ResolvedConfig,
+    pub(super) workspaces: &'a [fallow_config::WorkspaceInfo],
     pub(super) modules: &'a [crate::source::ModuleInfo],
     pub(super) file_paths:
         &'a rustc_hash::FxHashMap<crate::discover::FileId, &'a std::path::PathBuf>,
@@ -65,7 +66,7 @@ pub(super) fn prepare_health_analysis_data(
     let mut shared_analysis =
         prepare_shared_health_analysis(&mut input, needs_analysis_output, seams)?;
     // File scoring and the runtime coverage seam share one full-project graph.
-    let test_reach = SharedTestReach::new(input.config, input.file_paths);
+    let test_reach = SharedTestReach::new(input.config, input.workspaces, input.file_paths);
 
     let framework_health_facts = shared_analysis.framework_health_facts.take();
     let runtime_coverage_scope = RuntimeCoverageAnalysisScope {
