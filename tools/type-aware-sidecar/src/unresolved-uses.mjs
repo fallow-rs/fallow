@@ -7,32 +7,21 @@ import path from "node:path";
 
 import { ast } from "./backend.mjs";
 import { hasUntypedHeritage } from "./heritage-provenance.mjs";
-import { isWithin } from "./read-scope.mjs";
+import { isInPackage, realPath } from "./package-lookup.mjs";
 import { ownerDeclaration } from "./semantic-identity.mjs";
 import { isLiteralMemberName, isRenamingKey, patternOfKey } from "./shorthand-references.mjs";
 import {
   findInstalledPackageDir,
   isRegularFile,
   packageNameFromSpecifier,
-  readJsonQuiet,
-  resolveRealOrLexical,
 } from "./unresolved-requests.mjs";
 
 const { isPropertyAccessExpression } = ast;
 
 const UNRESOLVED_TYPES = "unresolved-types";
-const DEPENDENCY_FIELDS = [
-  "dependencies",
-  "devDependencies",
-  "peerDependencies",
-  "optionalDependencies",
-];
 // A dependency with one of these specifiers can be a project package with
 // another name. `workspace:*` and `workspace:^1.0.0` keep the name.
 const RENAMED_LOCAL_DEPENDENCY = /^(?:link:|file:|portal:|workspace:(?:\.|@?[a-z]))/iu;
-
-/** The resolved path with the separators of the platform, as {@link isWithin} expects. */
-const realPath = (file) => path.normalize(resolveRealOrLexical(file));
 
 // `path.relative` ignores case on Windows, where one directory can have paths
 // with a different case.
@@ -60,52 +49,10 @@ const canHideUse = (cause, target) =>
 
 const isPathSpecifier = (specifier) => specifier.startsWith(".") || path.isAbsolute(specifier);
 
-const directoriesUpTo = (root, dir) => {
-  const directories = [];
-  for (let current = dir; isWithin(root, current); current = path.dirname(current)) {
-    directories.push(current);
-    if (current === path.dirname(current)) break;
-  }
-  return directories;
-};
-
-const typesPackageName = (name) =>
-  `@types/${name.startsWith("@") ? name.slice(1).replace("/", "__") : name}`;
-
-/** Answer which module requests can name a declaration of the project at `root`. */
-const createPackageLookup = (root) => {
-  const realRoot = realPath(root);
-  const manifests = new Map();
-  const manifestOf = (dir) => {
-    if (!manifests.has(dir)) manifests.set(dir, readJsonQuiet(path.join(dir, "package.json")));
-    return manifests.get(dir);
-  };
-  const manifestsAbove = (file) =>
-    directoriesUpTo(realRoot, path.dirname(realPath(file)))
-      .map((dir) => ({ dir, manifest: manifestOf(dir) }))
-      .filter(({ manifest }) => manifest !== null && typeof manifest === "object");
-  const packagesAbove = (file) =>
-    manifestsAbove(file).filter(({ manifest }) => typeof manifest.name === "string");
-
-  const dependencySpecifiers = (file, name) =>
-    manifestsAbove(file).flatMap(({ manifest }) =>
-      DEPENDENCY_FIELDS.flatMap((field) => [
-        manifest[field]?.[name],
-        manifest[field]?.[typesPackageName(name)],
-      ]).filter((specifier) => typeof specifier === "string"),
-    );
-  const ownPackageDir = (file) => packagesAbove(file)[0]?.dir ?? realRoot;
-
+/** Answer which modules an unresolved request of the project at `root` can name. */
+const createRequestReach = (root, packages) => {
+  const { dependencySpecifiers, ownPackageDir } = packages;
   return {
-    /** The packages that hold `file`, from the nearest one to the root. */
-    holders: (file) => {
-      const packages = packagesAbove(file);
-      return {
-        names: new Set(packages.map(({ manifest }) => manifest.name)),
-        nearest: packages[0]?.dir ?? realRoot,
-        dirs: packages.map(({ dir }) => dir),
-      };
-    },
     /**
      * The modules that a request can name: `paths`, a package `name` with its
      * installed directory `dir`, or `any` module. A name that no manifest
@@ -133,21 +80,17 @@ const createPackageLookup = (root) => {
   };
 };
 
-const isInPackage = (dir, file) =>
-  isWithin(dir, file) && !path.relative(dir, file).split(path.sep).includes("node_modules");
-
 /**
  * A test of whether an unresolved request of `states` can name the module of
  * a file. The states include the projects that Fallow did not scan.
  */
-const createModuleGapTest = (root, states) => {
+const createModuleGapTest = (root, states, packages) => {
   const requests = states.flatMap((state) => state._hiddenRequests ?? []);
   if (requests.length === 0) return () => false;
-  const lookup = createPackageLookup(root);
-  const reaches = requests.map(lookup.reach);
+  const reaches = requests.map(createRequestReach(root, packages).reach);
   const results = new Map();
   return (file) => {
-    const { names, nearest, dirs } = lookup.holders(file);
+    const { names, nearest, dirs } = packages.holders(file);
     if (!results.has(nearest)) {
       results.set(
         nearest,
@@ -168,8 +111,8 @@ const createModuleGapTest = (root, states) => {
  * Collect the unresolved requests of the project `states` for the edit
  * blockers of the queries.
  */
-export const createUnresolvedUses = (root, states) => {
-  const canNameModule = createModuleGapTest(root, states);
+export const createUnresolvedUses = (root, states, packages) => {
+  const canNameModule = createModuleGapTest(root, states, packages);
   const projects = new Set(
     states.filter((state) => state._hiddenRequests?.length > 0).map((state) => state.project),
   );

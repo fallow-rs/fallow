@@ -416,6 +416,10 @@ pub enum SemanticEditBlocker {
     /// A module request of a selected project does not resolve, so the type
     /// checker cannot see a use of the declaration behind that request.
     UnresolvedTypes,
+    /// A selected project loads the declaration files of the package that
+    /// holds the declaration, so a use there names the build output and not
+    /// this source declaration.
+    BuildOutputTypes,
 }
 
 impl SemanticEditBlocker {
@@ -428,6 +432,7 @@ impl SemanticEditBlocker {
             Self::OutOfScopeDynamicMemberAccess => "out-of-scope-dynamic-member-access",
             Self::OutOfScopeVirtualDispatch => "out-of-scope-virtual-dispatch",
             Self::UnresolvedTypes => "unresolved-types",
+            Self::BuildOutputTypes => "build-output-types",
         }
     }
 }

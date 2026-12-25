@@ -153,7 +153,8 @@ files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
 `projects` on every `symbol-use` query result and drops raw decision counters
 from wire `projects[]` entries so Fallow computes all global and per-project
 counts from final reconciled decisions. Wire protocol 23 adds the
-`unresolved-types` edit blocker. `fallow setup type-aware cleanup` removes every install except
+`unresolved-types` edit blocker. Wire protocol 24 adds the
+`build-output-types` edit blocker. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -753,9 +754,26 @@ blocker in these cases:
   interface has no known type. Each member of that class gets the blocker.
 
 An unresolved side-effect import and a missing dependency that nothing reads
-the member from do not give the blocker. A request that resolves to the
-declaration files of a built workspace package also does not give it. The
-checker then sees the build output, not the source declaration.
+the member from do not give the blocker.
+
+A project that imports a built workspace package reads the declaration files
+of its build output. The checker then links a use to the output, not to the
+source declaration. The query stays `complete` and records
+`build-output-types` in `edit_blockers`. The finding itself can be wrong in
+this case, so check the projects that import the package. The blocker applies
+when all of these are true:
+
+- A selected project loads declaration files of the package that holds the
+  declaration, or of a copy of that package in `node_modules`.
+- One of these files is build output. It is a target in `types`, `typings`,
+  `main` or `exports`, or it is below the `outDir` or `declarationDir` of a
+  selected project. Without such a file, a declaration file counts as output
+  when the project does not name it and does not load the source file.
+- One of these files contains the name of the declaration.
+
+A project reference that TypeScript redirects to the source gives a normal use
+and no blocker. Fallow does not find a use through a second package whose
+output contains a bundled copy of the declaration.
 
 An optional member of an interface or base class that a dependency or the
 platform declares is a hook: code of the dependency can call it, and that
