@@ -520,7 +520,7 @@ fn planned_text(path: &Path, snapshot: &SourceSnapshot) -> TextNow {
         .iter()
         .map(|(_, edit)| edit.clone())
         .collect();
-    let text = apply_edits(&snapshot.content, snapshot.meta.line_ending, edits);
+    let text = apply_edits(path, &snapshot.content, snapshot.meta.line_ending, edits);
     SourceFacts::collect(path, &text)
         .map(|facts| TextNow::of(&facts))
         .unwrap_or_default()
@@ -564,7 +564,7 @@ fn evaluate(
             )
         })
         .collect();
-    let after = apply_edits(&snapshot.content, snapshot.meta.line_ending, edits);
+    let after = apply_edits(path, &snapshot.content, snapshot.meta.line_ending, edits);
     before.check(path, &after, &deleted)
 }
 

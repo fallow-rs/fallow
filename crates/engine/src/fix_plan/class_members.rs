@@ -313,7 +313,7 @@ fn record_fix(
     fixes.push(record);
 }
 
-mod boundary {
+pub(super) mod boundary {
     //! Statement boundaries around a removed class member.
     //!
     //! A class field with no `;` ends at a line break only when the next token
@@ -403,7 +403,7 @@ mod boundary {
     }
 
     /// Offset of the first byte after `from` that is not whitespace or a comment.
-    fn next_token_start(bytes: &[u8], from: usize) -> Option<usize> {
+    pub(in crate::fix_plan) fn next_token_start(bytes: &[u8], from: usize) -> Option<usize> {
         let mut index = from;
         while index < bytes.len() {
             match bytes[index] {
@@ -430,7 +430,7 @@ mod boundary {
     /// type on the line before it. Other tokens (an identifier other than `in`
     /// and `instanceof`, `#`, a quote, a digit, `@`, `}`, `;`) cannot, so the
     /// line break still ends the field.
-    fn starts_a_continuation(rest: &str) -> bool {
+    pub(in crate::fix_plan) fn starts_a_continuation(rest: &str) -> bool {
         let Some(first) = rest.bytes().next() else {
             return false;
         };
