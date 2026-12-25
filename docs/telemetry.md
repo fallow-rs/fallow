@@ -54,7 +54,7 @@ Enable explicitly in CI:
 export FALLOW_TELEMETRY=on
 ```
 
-CI telemetry is off unless it is explicitly enabled in that CI environment. A developer's local `fallow telemetry enable` does not silently enable organization CI telemetry.
+CI telemetry is off unless it is explicitly enabled in that CI environment. A developer's local `fallow telemetry enable` does not silently enable organization CI telemetry. Any other value of `FALLOW_TELEMETRY` that is not empty counts as `off`.
 
 Agents and wrappers can identify their integration with one normalized allowlisted value:
 

@@ -963,12 +963,14 @@ fn resolve_install_id_with(mode: EffectiveMode, config_path: Option<&Path>) -> O
     Some(minted)
 }
 
+/// An empty value counts as not set. Each other value that this function does
+/// not know means off, as for `DO_NOT_TRACK`.
 fn parse_env_mode(value: &str) -> Option<EffectiveMode> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "off" | "0" | "false" | "disabled" => Some(EffectiveMode::Off),
+        "" => None,
         "on" | "1" | "true" | "enabled" => Some(EffectiveMode::On),
         "inspect" | "debug" | "log" => Some(EffectiveMode::Inspect),
-        _ => None,
+        _ => Some(EffectiveMode::Off),
     }
 }
 
@@ -2650,19 +2652,15 @@ mod tests {
         }
     }
 
-    // --- parse_env_mode coverage for all aliases (lines 1631-1638) ---
-
     #[test]
     fn parse_env_mode_accepts_all_aliases() {
-        // Off aliases
-        for value in &["off", "0", "false", "disabled"] {
+        for value in &["off", "0", "false", "disabled", "no", "none", "maybe"] {
             assert_eq!(
                 parse_env_mode(value),
                 Some(EffectiveMode::Off),
                 "{value} must parse as Off",
             );
         }
-        // On aliases
         for value in &["on", "1", "true", "enabled"] {
             assert_eq!(
                 parse_env_mode(value),
@@ -2670,7 +2668,6 @@ mod tests {
                 "{value} must parse as On",
             );
         }
-        // Inspect aliases
         for value in &["inspect", "debug", "log"] {
             assert_eq!(
                 parse_env_mode(value),
@@ -2678,13 +2675,10 @@ mod tests {
                 "{value} must parse as Inspect",
             );
         }
-        // Whitespace tolerance
         assert_eq!(parse_env_mode("  on  "), Some(EffectiveMode::On));
-        // Case insensitivity
         assert_eq!(parse_env_mode("ON"), Some(EffectiveMode::On));
         assert_eq!(parse_env_mode("OFF"), Some(EffectiveMode::Off));
-        // Unknown
-        assert_eq!(parse_env_mode("maybe"), None);
+        assert_eq!(parse_env_mode("  "), None);
     }
 
     #[test]

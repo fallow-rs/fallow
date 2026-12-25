@@ -354,7 +354,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_TELEMETRY",
         TELEMETRY,
         Some("off"),
-        "Opt-in telemetry mode: off, on, or inspect (print the payload to stderr without sending). Telemetry is off by default.",
+        "Opt-in telemetry mode: off, on, or inspect (print the payload to stderr without sending). Any other value that is not empty counts as off. Telemetry is off by default.",
     ),
     var(
         "FALLOW_TELEMETRY_DISABLED",
