@@ -17,7 +17,7 @@ use super::*;
 /// direct import neighbors, checks with a member name probe.
 pub(super) fn propagate_member_name_probe_accesses(
     graph: &ModuleGraph,
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     indexes: &MemberPassIndexes<'_>,
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
@@ -76,7 +76,7 @@ fn collect_reachable_probes<'a>(
 /// each module that it imports, and the probes of each module that imports it.
 /// A type-only import carries no runtime value, so it is not a neighbor link.
 fn neighbor_probe_names<'a>(
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     probes_by_file: &FxHashMap<FileId, FxHashSet<&'a str>>,
 ) -> FxHashMap<FileId, FxHashSet<&'a str>> {
     let mut credited: FxHashMap<FileId, FxHashSet<&'a str>> = probes_by_file.clone();

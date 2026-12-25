@@ -27,7 +27,7 @@ fn has_class_members(export: &crate::extract::ExportInfo) -> bool {
 }
 
 impl ClassExportAliases {
-    pub(super) fn build(resolved_modules: &[ResolvedModule]) -> Self {
+    pub(super) fn build(resolved_modules: &[&ResolvedModule]) -> Self {
         let mut groups: Vec<Vec<ExportKey>> = Vec::new();
         let mut group_of = FxHashMap::default();
         for resolved in resolved_modules {

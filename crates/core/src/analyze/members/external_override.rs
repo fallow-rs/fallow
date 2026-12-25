@@ -54,7 +54,7 @@ const GLOBAL_BASE_NAMES: &[&str] = &[
 /// Add `override` members of external bases to `accessed_members`, before
 /// the inheritance pass so subclasses that override them get the credit too.
 pub(super) fn credit_external_override_members(
-    resolved_modules: &[ResolvedModule],
+    resolved_modules: &[&ResolvedModule],
     modules: &[ModuleInfo],
     accessed_members: &mut FxHashMap<ExportKey, FxHashSet<String>>,
 ) {
