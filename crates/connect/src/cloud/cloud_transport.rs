@@ -393,6 +393,15 @@ fn decode_gzip_body(
 /// and a body with more than [`MAX_JSON_VALUES`] JSON values is refused, so a
 /// malformed or hostile answer cannot fill the memory.
 fn decode_body(bytes: &[u8], gzip: bool, operation: &str) -> Result<String, CloudError> {
+    decode_body_with_max_json_values(bytes, gzip, operation, MAX_JSON_VALUES)
+}
+
+fn decode_body_with_max_json_values(
+    bytes: &[u8],
+    gzip: bool,
+    operation: &str,
+    max_json_values: usize,
+) -> Result<String, CloudError> {
     let decoded = if gzip {
         decode_gzip_body(bytes, operation, MAX_DECODED_BODY_BYTES)?
     } else {
@@ -400,9 +409,9 @@ fn decode_body(bytes: &[u8], gzip: bool, operation: &str) -> Result<String, Clou
             CloudError::Server(format!("{operation} response is not UTF-8: {err}"))
         })?
     };
-    if json_value_count_exceeds(&decoded, MAX_JSON_VALUES) {
+    if json_value_count_exceeds(&decoded, max_json_values) {
         return Err(CloudError::Server(format!(
-            "{operation} response has more than {MAX_JSON_VALUES} JSON values"
+            "{operation} response has more than {max_json_values} JSON values"
         )));
     }
     Ok(decoded)
@@ -825,9 +834,13 @@ mod tests {
         use flate2::write::GzEncoder;
         use std::io::Write;
 
+        const TEST_MAX_JSON_VALUES: usize = 1_000;
+        const {
+            assert!(MAX_JSON_VALUES > TEST_MAX_JSON_VALUES);
+        }
         // Each `[0]` item is two JSON values in 4 bytes of text, the densest
         // form of a value. The gzip form stays far below the wire limit.
-        let items = MAX_JSON_VALUES / 2 + 1;
+        let items = TEST_MAX_JSON_VALUES / 2 + 1;
         let mut text = String::with_capacity(items * 4 + 10);
         text.push_str("{\"data\":[");
         text.push_str(&"[0],".repeat(items));
@@ -838,7 +851,9 @@ mod tests {
         assert!((compressed.len() as u64) < MAX_WIRE_BODY_BYTES);
         assert!((text.len() as u64) < MAX_DECODED_BODY_BYTES);
 
-        let Err(CloudError::Server(message)) = decode_body(&compressed, true, "test") else {
+        let Err(CloudError::Server(message)) =
+            decode_body_with_max_json_values(&compressed, true, "test", TEST_MAX_JSON_VALUES)
+        else {
             panic!("an answer with too many JSON values must be refused");
         };
         assert!(message.contains("JSON values"), "{message}");
