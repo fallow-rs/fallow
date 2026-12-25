@@ -205,6 +205,7 @@ fn add_shared_facts(info: &ModuleInfo, view: &mut FactView) {
         package_path_references,
         type_package_references,
         bin_path_references,
+        style_preprocessor_packages,
         package_resolve_sites,
         package_resolve_specifiers,
         command_invocations,

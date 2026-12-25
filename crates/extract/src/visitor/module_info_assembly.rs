@@ -294,6 +294,7 @@ impl ModuleInfoExtractor {
                 package_path_references: self.package_path_references.into_boxed_slice(),
                 type_package_references: self.type_package_references.into_boxed_slice(),
                 bin_path_references: self.bin_path_references.into_boxed_slice(),
+                style_preprocessor_packages: Box::default(),
                 package_resolve_sites: finish_package_resolve_sites(self.package_resolve_sites),
                 package_resolve_specifiers: finish_package_resolve_sites(
                     self.package_resolve_specifiers,

@@ -1220,6 +1220,14 @@ error by suppressing a downstream detector.
   credit is a `package_path_references` entry, so it does not make an
   undeclared target an `unlisted-dependency`. Only a string literal directly
   in the options of a `pino()` call is a dynamic import and does.
+- A reachable stylesheet credits the package that compiles it: `less` for
+  `.less`, and `stylus` for `.styl` and `.stylus`
+  (`credit_style_preprocessors` in `crates/core/src/package_credits.rs`). The
+  `lang` of a `<style>` block in a Vue, Svelte or Astro file counts too. Each
+  run applies the credit after the graph is built or loaded, because it needs
+  reachability. It is a build-time use, so it gives no
+  `dev-dependency-in-production` finding. The tooling catalogue always credits
+  `sass`.
 
 ## Value references and test reach
 

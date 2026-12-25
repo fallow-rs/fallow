@@ -58,7 +58,7 @@ pub fn try_load_analysis_graph_cache(
         );
         let mut graph = store.graph;
         let bins = &input.plugin_result.dependency_binaries;
-        credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
+        credit_tool_packages(&mut graph, modules, bins, input.workspaces, &excluded);
         crate::graph_build::import_elision_configs::read_decorator_metadata_options(
             &mut graph,
             &input.config.root,

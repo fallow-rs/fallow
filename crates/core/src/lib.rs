@@ -81,7 +81,7 @@ use fallow_config::{EntryPointRole, PackageJson, ResolvedConfig};
 use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::EntryPointSpans;
 use package_credits::{
-    credit_package_path_references, credit_runtime_binary_uses, credit_workspace_package_usage,
+    credit_package_path_references, credit_tool_packages, credit_workspace_package_usage,
 };
 use rayon::prelude::*;
 use results::AnalysisResults;
@@ -518,7 +518,7 @@ fn build_analysis_graph_timed(
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
-    credit_runtime_binary_uses(&mut graph, modules, bins, input.workspaces, &excluded);
+    credit_tool_packages(&mut graph, modules, bins, input.workspaces, &excluded);
     graph.set_no_discovered_symlinks(!input.discovered_symlinks.has_symlinks());
     TimedGraph {
         graph,

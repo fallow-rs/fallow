@@ -826,6 +826,8 @@ pub(crate) fn parse_astro_to_module_with_mode(
     info.complexity = complexity;
     info.line_offsets = line_offsets.into();
     crate::component_contracts::attach_sfc_default_export(&mut info);
+    let styles = crate::sfc::extract_sfc_styles(template);
+    crate::style_preprocessor::record_block_packages(&styles, &mut info);
     info
 }
 

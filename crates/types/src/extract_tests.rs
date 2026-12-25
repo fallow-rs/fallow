@@ -297,6 +297,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
             package_path_references: vec!["react".to_string()].into(),
             type_package_references: vec!["react".to_string()].into(),
             bin_path_references: vec!["vite".to_string()].into(),
+            style_preprocessor_packages: vec!["less".to_string()].into(),
             package_resolve_sites: vec![("react".to_string(), 0)].into(),
             package_resolve_specifiers: vec![("react/jsx-runtime".to_string(), 0)].into(),
             ..Default::default()
@@ -487,6 +488,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
     assert_released!(module.package_path_references());
     assert_released!(module.type_package_references());
     assert_released!(module.bin_path_references());
+    assert_released!(module.style_preprocessor_packages());
     assert_released!(module.whole_object_uses);
     assert_released!(module.unused_import_bindings);
     assert_released!(module.type_referenced_import_bindings);
