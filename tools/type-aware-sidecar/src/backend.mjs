@@ -196,7 +196,13 @@ export const withReadScope = (scope, fs = {}) => {
 const scopedApi = (api, scope) =>
   new Proxy(api, {
     get(target, property) {
-      if (property === "refusedFiles" || property === "startRevision") return scope[property];
+      if (
+        property === "refusedFiles" ||
+        property === "oversizedFiles" ||
+        property === "startRevision"
+      ) {
+        return scope[property];
+      }
       const value = Reflect.get(target, property, target);
       if (property === "updateSnapshot") {
         return (...args) => {

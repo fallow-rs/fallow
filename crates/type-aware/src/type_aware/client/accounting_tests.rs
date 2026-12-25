@@ -51,6 +51,7 @@ fn project_wire(config: &str, status: TypeAwareProjectStatus) -> SemanticProject
         reason_code: blocking.then_some(SemanticGapReason::BlockingDiagnostics),
         blocking_diagnostic_count: usize::from(blocking),
         blocking_diagnostics: Vec::new(),
+        unresolved_requests: None,
         source_file_count: 4,
         program_reused: true,
         program_reused_from_previous_snapshot: None,
@@ -793,35 +794,24 @@ fn legacy_seven_key_abstention_counts_deserialize_with_additive_defaults() {
 
 #[test]
 fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_query() {
+    let make_project = |config: &str, hash: &str| SemanticProjectResponse {
+        config: config.to_string(),
+        effective_config_hash: hash.to_string(),
+        source: TypeAwareProjectSource::Explicit,
+        status: TypeAwareProjectStatus::Unavailable,
+        reason_code: Some(SemanticGapReason::UnknownSymbol),
+        blocking_diagnostic_count: 0,
+        blocking_diagnostics: Vec::new(),
+        unresolved_requests: None,
+        source_file_count: 4,
+        program_reused: true,
+        program_reused_from_previous_snapshot: None,
+        snapshot_revision: None,
+        invalidation_kind: None,
+    };
     let projects = vec![
-        SemanticProjectResponse {
-            config: "tsconfig.a.json".to_string(),
-            effective_config_hash: "sha256:a".to_string(),
-            source: TypeAwareProjectSource::Explicit,
-            status: TypeAwareProjectStatus::Unavailable,
-            reason_code: Some(SemanticGapReason::UnknownSymbol),
-            blocking_diagnostic_count: 0,
-            blocking_diagnostics: Vec::new(),
-            source_file_count: 4,
-            program_reused: true,
-            program_reused_from_previous_snapshot: None,
-            snapshot_revision: None,
-            invalidation_kind: None,
-        },
-        SemanticProjectResponse {
-            config: "tsconfig.b.json".to_string(),
-            effective_config_hash: "sha256:b".to_string(),
-            source: TypeAwareProjectSource::Explicit,
-            status: TypeAwareProjectStatus::Unavailable,
-            reason_code: Some(SemanticGapReason::UnknownSymbol),
-            blocking_diagnostic_count: 0,
-            blocking_diagnostics: Vec::new(),
-            source_file_count: 4,
-            program_reused: true,
-            program_reused_from_previous_snapshot: None,
-            snapshot_revision: None,
-            invalidation_kind: None,
-        },
+        make_project("tsconfig.a.json", "sha256:a"),
+        make_project("tsconfig.b.json", "sha256:b"),
     ];
     let results = vec![
         // Unsuppressed shared query owned by [A, B], failed only in B.
@@ -906,6 +896,7 @@ fn unknown_symbol_project_wire(config: &str) -> SemanticProjectResponse {
         reason_code: Some(SemanticGapReason::UnknownSymbol),
         blocking_diagnostic_count: 0,
         blocking_diagnostics: Vec::new(),
+        unresolved_requests: None,
         source_file_count: 4,
         program_reused: true,
         program_reused_from_previous_snapshot: None,

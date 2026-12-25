@@ -784,6 +784,32 @@ pub struct TypeAwareBlockingDiagnostic {
     pub message: String,
 }
 
+/// Bounded summary of unresolved module requests in one TypeScript project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeAwareUnresolvedRequests {
+    /// Total unresolved non-side-effect module requests in project-local files.
+    pub count: usize,
+    /// Counts grouped by cause (`not-installed`, `not-built`, `no-declarations`,
+    /// `not-found`, `out-of-scope`, `too-large`).
+    pub causes: BTreeMap<String, usize>,
+    /// Bounded sample of up to 5 sorted unresolved requests.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<TypeAwareUnresolvedRequestSample>,
+}
+
+/// One sampled unresolved module request in a TypeScript project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TypeAwareUnresolvedRequestSample {
+    /// Importing source file path relative to the analysis root.
+    pub file: String,
+    /// Module specifier that failed to resolve.
+    pub specifier: String,
+    /// Classified cause of the unresolved request.
+    pub cause: String,
+}
+
 /// Bounded provenance for one TypeScript project handled by the sidecar.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -813,6 +839,9 @@ pub struct TypeAwareProjectMeta {
     /// Bounded sample of structural diagnostics that blocked scanning.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocking_diagnostics: Vec<TypeAwareBlockingDiagnostic>,
+    /// Unresolved module requests observed in project-local source files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved_requests: Option<TypeAwareUnresolvedRequests>,
     /// Source files loaded into this TypeScript program.
     pub source_file_count: usize,
     /// Whether this Program served more than one semantic query in the batch.

@@ -26,6 +26,7 @@ import {
 import { loadedSources, loadingStates, ownerStates } from "./project-ownership.mjs";
 import { projectResult, projectState } from "./project-state.mjs";
 import { refusedPackageNames, refusedPackageWarnings } from "./refused-packages.mjs";
+import { unresolvedRequestWarnings } from "./unresolved-requests.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -1814,13 +1815,18 @@ const semanticSetup = (root, projects, queries, api, sessionState) => {
     allowDefaultFallback,
     warnings,
     refusedFiles: () => api.refusedFiles?.() ?? [],
+    oversizedFiles: () => api.oversizedFiles?.() ?? [],
     ...semanticProjectSelection(snapshot, openProjects, openFiles, allowDefaultFallback),
   };
 };
 
-const semanticStates = (root, projects, selectedProjects) => {
+const semanticStates = (root, projects, setup) => {
   const source = projects.length > 0 ? "explicit" : "auto";
-  return selectedProjects.map((project) => projectState(root, project, source));
+  const options = {
+    refusedFiles: setup.refusedFiles(),
+    oversizedFiles: setup.oversizedFiles(),
+  };
+  return setup.selectedProjects.map((project) => projectState(root, project, source, options));
 };
 
 const graphProjectStates = (states, explicitProjects) => {
@@ -1847,7 +1853,7 @@ const executeSemanticAnalysis = ({
   }
   const projectSetupMs = performance.now() - setupStartedAt;
   const diagnosticsStartedAt = performance.now();
-  const states = semanticStates(root, projects, setup.selectedProjects);
+  const states = semanticStates(root, projects, setup);
   const diagnosticsMs = performance.now() - diagnosticsStartedAt;
   const statesByProject = new Map(states.map((state) => [state.project, state]));
   const graphStates = graphProjectStates(states, setup.explicitProjects);
@@ -1884,6 +1890,8 @@ const executeSemanticAnalysis = ({
   const results = queries.map((query) => analyzeSemanticQuery(context, query));
   recordProjectOutcomes(queries, resolvedByQuery);
   recordProgramReuse(states, graphStates, queries, resolvedByQuery);
+  const refused = refusedWarnings(root, setup);
+  const unresolvedWarnings = refused.length === 0 ? unresolvedRequestWarnings(states) : [];
   return {
     selectedTsconfigs: states.map((state) => state.config),
     projectResults: states.map(projectResult),
@@ -1893,7 +1901,7 @@ const executeSemanticAnalysis = ({
       diagnostics: diagnosticsMs,
       semantic_queries: performance.now() - queryStartedAt,
     },
-    warnings: [...setup.warnings, ...refusedWarnings(root, setup)],
+    warnings: [...setup.warnings, ...refused, ...unresolvedWarnings],
     sourceScanCount: symbolUseBatch.sourceScanCount,
     referenceScanCount: 0,
   };

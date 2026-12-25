@@ -267,6 +267,7 @@ mod tests {
                 .then_some(SemanticGapReason::BlockingDiagnostics),
             blocking_diagnostic_count: usize::from(status == TypeAwareProjectStatus::Unavailable),
             blocking_diagnostics: Vec::new(),
+            unresolved_requests: None,
             source_file_count: 1,
             program_reused: false,
             program_reused_from_previous_snapshot: None,

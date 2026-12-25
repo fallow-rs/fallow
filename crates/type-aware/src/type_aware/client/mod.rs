@@ -205,6 +205,8 @@ struct SemanticProjectResponse {
     blocking_diagnostic_count: usize,
     #[serde(default)]
     blocking_diagnostics: Vec<TypeAwareBlockingDiagnostic>,
+    #[serde(default)]
+    unresolved_requests: Option<fallow_types::envelope::TypeAwareUnresolvedRequests>,
     source_file_count: usize,
     program_reused: bool,
     #[serde(default)]

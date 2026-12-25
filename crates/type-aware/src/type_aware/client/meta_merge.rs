@@ -64,6 +64,11 @@ pub fn merge_type_aware_meta(base: &mut TypeAwareMeta, overlay: TypeAwareMeta) {
                 existing.blocking_diagnostic_count = overlay_project.blocking_diagnostic_count;
                 existing.blocking_diagnostics = overlay_project.blocking_diagnostics;
             }
+            if existing.unresolved_requests.is_none()
+                && overlay_project.unresolved_requests.is_some()
+            {
+                existing.unresolved_requests = overlay_project.unresolved_requests;
+            }
         } else {
             base.projects.push(overlay_project);
         }
