@@ -407,24 +407,6 @@ impl AnalysisSession {
         ))
     }
 
-    /// Build a session from a config and already discovered workspace metadata.
-    pub(crate) fn from_config_with_workspaces(
-        config: ResolvedConfig,
-        workspaces: Vec<WorkspaceInfo>,
-    ) -> Self {
-        Self::from_project_config(
-            ProjectConfig {
-                config,
-                path: None,
-                workspaces,
-                workspace_diagnostics: Vec::new(),
-                workspace_discovery_ms: Some(0.0),
-                duplication: DuplicationScope::SameAsSession,
-            },
-            None,
-        )
-    }
-
     /// Resolved project root.
     #[must_use]
     pub fn root(&self) -> &Path {

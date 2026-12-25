@@ -258,6 +258,24 @@ fn partition_groups<'a>(
     input: &HealthGroupingInput<'a>,
 ) -> Vec<GroupPartition<'a>> {
     let group_count = buckets.len();
+    let path_to_group = build_path_to_group(&buckets);
+    let mut partitions: Vec<GroupPartition<'a>> = std::iter::repeat_with(GroupPartition::default)
+        .take(group_count)
+        .collect();
+
+    partition_lists(input, &path_to_group, &mut partitions);
+    partition_modules_and_metrics(input, &path_to_group, &mut partitions);
+    drop(path_to_group);
+
+    for (partition, bucket) in partitions.iter_mut().zip(buckets) {
+        partition.key = bucket.key;
+        partition.owners = bucket.owners;
+        partition.total_files = bucket.paths.len();
+    }
+    partitions
+}
+
+fn build_path_to_group(buckets: &[GroupBucket]) -> FxHashMap<&Path, usize> {
     let total_paths: usize = buckets.iter().map(|bucket| bucket.paths.len()).sum();
     let mut path_to_group: FxHashMap<&Path, usize> =
         FxHashMap::with_capacity_and_hasher(total_paths, FxBuildHasher);
@@ -266,23 +284,26 @@ fn partition_groups<'a>(
             path_to_group.insert(path.as_path(), group_idx);
         }
     }
+    path_to_group
+}
 
-    let mut partitions: Vec<GroupPartition<'a>> = std::iter::repeat_with(GroupPartition::default)
-        .take(group_count)
-        .collect();
-
+fn partition_lists<'a>(
+    input: &HealthGroupingInput<'a>,
+    path_to_group: &FxHashMap<&Path, usize>,
+    partitions: &mut [GroupPartition<'a>],
+) {
     partition_into(
         input.findings,
-        &path_to_group,
-        &mut partitions,
+        path_to_group,
+        partitions,
         |f| &f.path,
         |p| &mut p.findings,
     );
     if input.lists.contains(GroupListSections::FINDINGS) {
         partition_into(
             input.threshold_findings,
-            &path_to_group,
-            &mut partitions,
+            path_to_group,
+            partitions,
             |f| &f.path,
             |p| &mut p.threshold_findings,
         );
@@ -294,24 +315,24 @@ fn partition_groups<'a>(
     {
         partition_into(
             input.file_scores,
-            &path_to_group,
-            &mut partitions,
+            path_to_group,
+            partitions,
             |s| &s.path,
             |p| &mut p.file_scores,
         );
     }
     partition_into(
         input.hotspots,
-        &path_to_group,
-        &mut partitions,
+        path_to_group,
+        partitions,
         |h| &h.path,
         |p| &mut p.hotspots,
     );
     if input.lists.contains(GroupListSections::TARGETS) {
         partition_into(
             input.targets,
-            &path_to_group,
-            &mut partitions,
+            path_to_group,
+            partitions,
             |t| &t.path,
             |p| &mut p.targets,
         );
@@ -319,12 +340,20 @@ fn partition_groups<'a>(
     if input.lists.contains(GroupListSections::LARGE_FUNCTIONS) {
         partition_into(
             input.large_functions,
-            &path_to_group,
-            &mut partitions,
+            path_to_group,
+            partitions,
             |f| &f.path,
             |p| &mut p.large_functions,
         );
     }
+}
+
+fn partition_modules_and_metrics<'a>(
+    input: &HealthGroupingInput<'a>,
+    path_to_group: &FxHashMap<&Path, usize>,
+    partitions: &mut [GroupPartition<'a>],
+) {
+    let group_count = partitions.len();
     for module in input.modules {
         if let Some(path) = input.file_paths.get(&module.file_id)
             && let Some(&group_idx) = path_to_group.get(path.as_path())
@@ -335,7 +364,7 @@ fn partition_groups<'a>(
     }
     if let Some(score_output) = input.score_output {
         let counts = score_output.analysis_snapshot.counts_by_group(
-            &path_to_group,
+            path_to_group,
             group_count,
             &score_output.analysis_counts,
         );
@@ -344,19 +373,11 @@ fn partition_groups<'a>(
         }
     }
     if let Some(report) = input.duplication_report {
-        let coverages = partition_clone_coverage(report, &path_to_group, group_count);
+        let coverages = partition_clone_coverage(report, path_to_group, group_count);
         for (partition, coverage) in partitions.iter_mut().zip(coverages) {
             partition.clone_coverage = Some(coverage);
         }
     }
-    drop(path_to_group);
-
-    for (partition, bucket) in partitions.iter_mut().zip(buckets) {
-        partition.key = bucket.key;
-        partition.owners = bucket.owners;
-        partition.total_files = bucket.paths.len();
-    }
-    partitions
 }
 
 /// Bucket every candidate path by the resolver key.

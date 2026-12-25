@@ -86,6 +86,24 @@ impl GraphChoice {
 }
 
 impl AnalysisSession {
+    /// Build a session from a config and already discovered workspace metadata.
+    pub(crate) fn from_config_with_workspaces(
+        config: ResolvedConfig,
+        workspaces: Vec<fallow_config::WorkspaceInfo>,
+    ) -> Self {
+        Self::from_project_config(
+            crate::project_config::ProjectConfig {
+                config,
+                path: None,
+                workspaces,
+                workspace_diagnostics: Vec::new(),
+                workspace_discovery_ms: Some(0.0),
+                duplication: crate::project_config::DuplicationScope::SameAsSession,
+            },
+            None,
+        )
+    }
+
     /// Run dead-code analysis and keep the module graph, without the trace
     /// provenance and pipeline timings that
     /// [`Self::analyze_dead_code_with_artifacts`] also collects when it keeps
