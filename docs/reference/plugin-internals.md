@@ -213,6 +213,7 @@ A plugin with more detail also has its own section in this file.
 - **PostCSS**: plugins (object keys, require() calls, string arrays)
 - **Prettier**: plugins array and `overrides[].options.plugins` (JSON, YAML, TOML and JS configs)
 - **nyc**: `extends` and `require` of `.nycrc*`, `nyc.config.*` and the `nyc` key of `package.json`
+- **NestJS**: `nestjs_cli_config.rs` reads `nest-cli.json` and `.nest-cli.json`. The entry file of the root application and of each application in `projects`, the bundler config of the builder, and the `compilerOptions.plugins` packages are used. A project value replaces the root value. A bundler build also credits the optional peer packages that the CLI loads for it, for example `ts-loader`. A library index file gets no credit. The builder decides which entry extensions apply and whether the plugins load. The reader does not see the `--config`, `--builder` and `--type-check` flags of a script.
 - **Next.js**: `pageExtensions`, `transpilePackages` and `swcPlugins`.
   - The local files of `images.loaderFile`, `cacheHandler` and `cacheHandlers` are used files.
 - **Astro**: `srcDir`, `fetchFile`, Starlight `components` and `customCss`, and `vite.resolve.alias`.

@@ -31,9 +31,9 @@ const ENTRY_PATTERNS: &[&str] = &[
     "src/**/*.resolver.ts",
 ];
 
-const ALWAYS_USED: &[&str] = &["nest-cli.json"];
+const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
 
-const CONFIG_PATTERNS: &[&str] = &["nest-cli.json"];
+const CONFIG_PATTERNS: &[&str] = &["nest-cli.json", ".nest-cli.json"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
     "@nestjs/core",
@@ -115,13 +115,18 @@ impl Plugin for NestJsPlugin {
     }
 
     /// The Nest CLI loads the schematics package that `collection` names, so
-    /// that package has no import in the project.
+    /// that package has no import in the project. It also starts and builds
+    /// from the files and packages that `nestjs_cli_config` reads.
     fn resolve_config(
         &self,
         ast: &config_parser::ParsedConfigAst<'_, '_>,
-        _root: &Path,
+        root: &Path,
     ) -> PluginResult {
         let mut result = PluginResult::default();
+        if super::nestjs_cli_config::is_shadowed(ast.path, root) {
+            return result;
+        }
+        super::nestjs_cli_config::apply(&mut result, ast.source, ast.path, root);
         if let Some(dep) = ast
             .string(&["collection"])
             .and_then(|raw| config_parser::config_string_package_name(&raw))
