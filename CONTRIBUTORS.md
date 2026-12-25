@@ -201,6 +201,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [revazi](https://github.com/revazi)
 - [rezamuliawijaya](https://github.com/rezamuliawijaya)
 - [riker-wamf](https://github.com/riker-wamf)
+- [rizen](https://github.com/rizen)
 - [robbtraister](https://github.com/robbtraister)
 - [robertrguerrero](https://github.com/robertrguerrero)
 - [robinvdvleuten](https://github.com/robinvdvleuten)
