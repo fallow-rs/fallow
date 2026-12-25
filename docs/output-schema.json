@@ -60,6 +60,17 @@
           },
           "description": "Applied package Git refs of the `dead_code` and `duplication` sections. The map\ndoes not narrow the `health` section."
         },
+        "grouped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GroupByMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Grouping axis requested via `--group-by`, absent when ungrouped."
+        },
         "_meta": {
           "anyOf": [
             {
@@ -63658,6 +63669,17 @@
             }
           ],
           "description": "Every narrowing or shaping request this run received, keyed by name,\nabsent when it was asked for nothing. An entry whose `status` is not\n`applied` means the run could not do what it was asked and reported\nsomething wider instead, so what follows is a valid report of a scope\nnobody requested. Honoured requests are published too, with\n`status: \"applied\"`, so an absent object means \"nothing was asked for\",\nnever \"nothing failed\". See [`crate::RequestOutcomes`]."
+        },
+        "grouped_by": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GroupByMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Grouping axis requested via `--group-by`, absent when ungrouped."
         },
         "_meta": {
           "anyOf": [

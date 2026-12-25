@@ -903,6 +903,7 @@ struct CombinedJsonPrintInput<'a> {
     root: &'a std::path::Path,
     elapsed: std::time::Duration,
     explain: bool,
+    grouped_by: Option<fallow_output::GroupByMode>,
     config_fixable: bool,
     gate_flags: CombinedGateFlags,
 }
@@ -930,6 +931,7 @@ fn combined_json_input<'a>(
         root: opts.root,
         elapsed,
         explain: opts.flags.contains(CombinedFlags::EXPLAIN),
+        grouped_by: opts.group_by.map(Into::into),
         config_fixable: crate::fix::is_config_fixable(opts.root, opts.config_path.as_ref()),
         gate_flags: CombinedGateFlags {
             fail_on_stale_baseline: opts.flags.contains(CombinedFlags::FAIL_ON_STALE_BASELINE),
@@ -978,6 +980,7 @@ fn print_combined_json(
             .map(|loaded| loaded.to_envelope(0));
         let run_id = crate::output_runtime::telemetry_analysis_run_id();
         let output_input = CombinedJsonOutputInput::<EngineCloneMetadata> {
+            grouped_by: input.grouped_by,
             package_baselines: fallow_engine::change_scope::first_package_baselines([
                 input
                     .check_result
@@ -1002,6 +1005,9 @@ fn print_combined_json(
             }),
             duplication: None,
             health: input.health_result.map(|result| &result.report),
+            health_grouping: input
+                .health_result
+                .and_then(|result| result.grouping.as_ref()),
             root: input.root,
             elapsed: input.elapsed,
             explain: input.explain,
@@ -1106,6 +1112,7 @@ fn build_combined_json_output(
     let workspace_diagnostics = combined_workspace_diagnostics(&input);
 
     fallow_output::combined_output::combined_render_model(CombinedJsonOutputInput {
+        grouped_by: input.grouped_by,
         package_baselines: fallow_engine::change_scope::first_package_baselines([
             input
                 .check_result
@@ -1130,6 +1137,9 @@ fn build_combined_json_output(
         }),
         duplication: duplication_payload.as_ref(),
         health: input.health_result.map(|result| &result.report),
+        health_grouping: input
+            .health_result
+            .and_then(|result| result.grouping.as_ref()),
         root: input.root,
         elapsed: input.elapsed,
         explain: input.explain,
@@ -1590,6 +1600,7 @@ mod tests {
         >(None, std::path::Path::new("."))
         .expect("empty duplication section should serialize");
         let health = fallow_output::combined_output::serialize_combined_health_json(
+            None,
             None,
             std::path::Path::new("."),
         )

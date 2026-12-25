@@ -1199,6 +1199,9 @@ fn saved_group_resolver(
     {
         return Ok(None);
     }
+    if kind == EnvelopeKind::Combined && !matches!(output, OutputFormat::Markdown) {
+        return Ok(None);
+    }
     let explicit = report_config.explicit(root);
     // The discovered config is loaded only when the explicit config gives no
     // CODEOWNERS path, as before. The explicit config, when it loads, is the

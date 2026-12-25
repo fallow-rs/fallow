@@ -439,6 +439,13 @@ pub(crate) fn retain_owned_counts(summary: &mut Object, kind: &str) {
     });
 }
 
+pub(crate) fn project_groups(groups: &mut [Value], kind: &str) {
+    for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+        let mut local = Counts::new();
+        project_rows(group, kind, &mut local);
+    }
+}
+
 fn project_section(body: &mut Object, kind: &str) -> Counts {
     let mut counts = Counts::new();
     let grouped = kind.ends_with("-grouped");

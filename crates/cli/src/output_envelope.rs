@@ -50,6 +50,7 @@ mod tests {
     fn combined_output() -> CombinedOutput<EngineCloneMetadata> {
         CombinedOutput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             schema_version: SchemaVersion(COMBINED_SCHEMA_VERSION),

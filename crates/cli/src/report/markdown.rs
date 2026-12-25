@@ -133,7 +133,7 @@ enum SavedMarkdown {
     Combined {
         check: Option<SavedDeadCode>,
         duplication: Option<Box<DuplicationReport>>,
-        health: Option<Box<fallow_output::HealthReport>>,
+        health: Option<Box<SavedHealth>>,
     },
 }
 
@@ -175,7 +175,7 @@ impl SavedMarkdown {
                 groups: fallow_output::build_health_groups_markdown(envelope, ""),
                 type_aware: saved_type_aware(envelope)?,
             })),
-            EnvelopeKind::Combined => parse_saved_combined(envelope, root),
+            EnvelopeKind::Combined => parse_saved_combined(envelope, root, resolver),
             EnvelopeKind::Audit | EnvelopeKind::Security | EnvelopeKind::Fix => {
                 Err(saved_markdown_unsupported(kind))
             }
@@ -204,8 +204,11 @@ impl SavedMarkdown {
                 if let Some(report) = duplication {
                     print_duplication_markdown(report, root);
                 }
-                if let Some(report) = health {
-                    print_health_markdown(report, root);
+                if let Some(health) = health {
+                    print_health_markdown(&health.report, root);
+                    if !health.groups.is_empty() {
+                        outln!("{}", health.groups);
+                    }
                 }
             }
         }
@@ -252,6 +255,7 @@ impl SavedDeadCode {
 fn parse_saved_combined(
     envelope: &serde_json::Value,
     root: &Path,
+    resolver: Option<&OwnershipResolver>,
 ) -> Result<SavedMarkdown, String> {
     if !super::ci::saved_type_aware_metadata(envelope)?.is_empty() {
         return Err(
@@ -261,13 +265,19 @@ fn parse_saved_combined(
         );
     }
     let check = present_section(envelope, "/check")
-        .map(|section| SavedDeadCode::parse(section, envelope, root, None, Some("dead-code")))
+        .map(|section| SavedDeadCode::parse(section, envelope, root, resolver, Some("dead-code")))
         .transpose()?;
     let duplication = present_section(envelope, "/duplication")
         .map(|section| parse_saved(section, "section `/duplication`").map(Box::new))
         .transpose()?;
     let health = present_section(envelope, "/health")
-        .map(|section| parse_saved(section, "section `/health`").map(Box::new))
+        .map(|section| {
+            Ok::<_, String>(Box::new(SavedHealth {
+                report: Box::new(parse_saved(section, "section `/health`")?),
+                groups: fallow_output::build_health_groups_markdown(section, ""),
+                type_aware: None,
+            }))
+        })
         .transpose()?;
     Ok(SavedMarkdown::Combined {
         check,

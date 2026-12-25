@@ -425,6 +425,7 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
     for pretty in [false, true] {
         let make_input = |with_payload: bool| CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: Some(CombinedCheckJsonSection {
@@ -436,6 +437,7 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
             }),
             duplication: with_payload.then_some(&dup_payload),
             health: Some(&health),
+            health_grouping: None,
             root,
             elapsed: Duration::from_millis(15),
             explain: true,
@@ -514,6 +516,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
         for pretty in [false, true] {
             let make_input = || CombinedJsonOutputInput::<TestMetadata> {
                 package_baselines: Vec::new(),
+                grouped_by: None,
                 gate_outcomes: None,
                 request_outcomes: None,
                 check: Some(CombinedCheckJsonSection {
@@ -525,6 +528,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
                 }),
                 duplication: None,
                 health: None,
+                health_grouping: None,
                 root,
                 elapsed: Duration::from_millis(10),
                 explain: false,
@@ -580,6 +584,7 @@ fn stream_combined_omits_the_section_that_skipped_names() {
         for explain in [false, true] {
             let make_input = || CombinedJsonOutputInput::<TestMetadata> {
                 package_baselines: Vec::new(),
+                grouped_by: None,
                 gate_outcomes: None,
                 request_outcomes: None,
                 check: Some(CombinedCheckJsonSection {
@@ -591,6 +596,7 @@ fn stream_combined_omits_the_section_that_skipped_names() {
                 }),
                 duplication: None,
                 health: None,
+                health_grouping: None,
                 root,
                 elapsed: Duration::from_millis(10),
                 explain,
@@ -663,6 +669,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
     };
     let combined = || CombinedJsonOutputInput::<TestMetadata> {
         package_baselines: Vec::new(),
+        grouped_by: None,
         gate_outcomes: None,
         request_outcomes: None,
         check: Some(CombinedCheckJsonSection {
@@ -674,6 +681,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
         }),
         duplication: None,
         health: None,
+        health_grouping: None,
         root,
         elapsed: Duration::ZERO,
         explain: false,
@@ -714,5 +722,55 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn stream_combined_matches_value_oracle_with_grouped_by_and_health_grouping() {
+    let root = Path::new("/repo");
+    let results = sample_results_with_f1_tail(root);
+    let health = sample_health_report(root);
+    let health_grouping = crate::HealthGrouping {
+        mode: "directory",
+        groups: Vec::new(),
+        filter: Some(vec!["src/*".to_owned()]),
+        unmatched_filters: Vec::new(),
+    };
+
+    for pretty in [false, true] {
+        let make_input = || CombinedJsonOutputInput::<TestMetadata> {
+            package_baselines: Vec::new(),
+            grouped_by: Some(crate::GroupByMode::Directory),
+            gate_outcomes: None,
+            request_outcomes: None,
+            check: Some(CombinedCheckJsonSection {
+                results: &results,
+                root,
+                elapsed: Duration::from_millis(5),
+                config_fixable: false,
+                extras: CheckJsonExtraOutputs::default(),
+            }),
+            duplication: None,
+            health: Some(&health),
+            health_grouping: Some(&health_grouping),
+            root,
+            elapsed: Duration::from_millis(12),
+            explain: false,
+            type_aware: None,
+            health_type_aware: None,
+            workspace_diagnostics: Vec::new(),
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: None,
+            skipped: Vec::new(),
+        };
+        let expected = render_combined_value_oracle(make_input(), None, pretty);
+        let mut actual = Vec::new();
+        write_combined_wire_json(&mut actual, make_input(), None, None, pretty)
+            .expect("stream grouped combined");
+        let actual = String::from_utf8(actual).expect("utf8");
+        assert_eq!(
+            actual, expected,
+            "grouped combined stream mismatch (pretty={pretty})"
+        );
     }
 }

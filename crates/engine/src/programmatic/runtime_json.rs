@@ -67,6 +67,7 @@ pub fn serialize_combined_programmatic_json(
                     .map(|run| run.output.package_baselines.as_slice()),
             ]),
             gate_outcomes: gates,
+            grouped_by: None,
             request_outcomes,
             check: dead_code.as_ref().map(|dead_code| {
                 fallow_output::combined_output::CombinedCheckJsonSection {
@@ -87,6 +88,7 @@ pub fn serialize_combined_programmatic_json(
                 .as_ref()
                 .map(|duplication| &duplication.output.report),
             health: health.as_ref().map(|health| &health.report),
+            health_grouping: None,
             root: &root,
             elapsed,
             explain,

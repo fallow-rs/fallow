@@ -39,6 +39,8 @@ pub struct CombinedCheckJsonSection<'a> {
 pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
     /// Applied refs for exact workspace package roots.
     pub package_baselines: Vec<crate::PackageBaselineStatus>,
+    /// Grouping axis requested via `--group-by`, absent when ungrouped.
+    pub grouped_by: Option<crate::GroupByMode>,
     /// Every gate this run evaluated, absent when it evaluated none. The
     /// programmatic route runs no CLI-layer gate and leaves this `None`.
     pub gate_outcomes: Option<crate::GateOutcomes>,
@@ -54,6 +56,8 @@ pub struct CombinedJsonOutputInput<'a, M: CloneMetadata> {
     pub duplication: Option<&'a DuplicationReportPayload<M>>,
     /// Health section; `None` omits `health` from the envelope.
     pub health: Option<&'a HealthReport>,
+    /// Precomputed health group buckets when `--group-by` is active.
+    pub health_grouping: Option<&'a crate::HealthGrouping>,
     /// Project root; its prefix is stripped from paths in every section.
     pub root: &'a Path,
     /// Total wall time across sections, emitted as the root `elapsed_ms`.
@@ -162,7 +166,8 @@ pub fn combined_render_model<M: CloneMetadata>(
         None
     };
     let duplication = serialize_combined_duplication_json(input.duplication, input.root)?;
-    let health = serialize_combined_health_json(health_report.as_ref(), input.root)?;
+    let health =
+        serialize_combined_health_json(health_report.as_ref(), input.health_grouping, input.root)?;
 
     let mut meta = input.explain.then(|| {
         combined_meta_for_output(check.is_some(), duplication.is_some(), health.is_some())
@@ -199,6 +204,7 @@ pub fn combined_render_model<M: CloneMetadata>(
 
     let output = CombinedOutput {
         package_baselines: input.package_baselines,
+        grouped_by: input.grouped_by,
         schema_version: SchemaVersion(COMBINED_SCHEMA_VERSION),
         version: ToolVersion(env!("CARGO_PKG_VERSION").to_string()),
         elapsed_ms: ElapsedMs(elapsed_ms_for_output(input.elapsed)),
@@ -261,12 +267,23 @@ pub fn serialize_combined_duplication_json<M: CloneMetadata>(
 /// Returns a serde error when the typed health payload cannot be serialized.
 pub fn serialize_combined_health_json(
     health: Option<&HealthReport>,
+    grouping: Option<&crate::HealthGrouping>,
     root: &Path,
 ) -> Result<Option<serde_json::Value>, serde_json::Error> {
     let Some(report) = health else {
         return Ok(None);
     };
     let mut json = serde_json::to_value(report)?;
+    if let (Some(grouping), Some(map)) = (grouping, json.as_object_mut()) {
+        map.insert("grouped_by".to_string(), serde_json::json!(grouping.mode));
+        if let Some(filter) = &grouping.filter {
+            map.insert("group_filter".to_string(), serde_json::to_value(filter)?);
+        }
+        map.insert(
+            "groups".to_string(),
+            serde_json::to_value(&grouping.groups)?,
+        );
+    }
     let root_prefix = format!("{}/", root.display());
     strip_root_prefix(&mut json, &root_prefix);
     insert_section_schema_version(&mut json, HEALTH_SCHEMA_VERSION);
@@ -310,11 +327,13 @@ mod tests {
     fn combined_json_root_contains_stable_envelope_fields() {
         let root = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: None,
             duplication: None,
             health: None,
+            health_grouping: None,
             root: std::path::Path::new("."),
             elapsed: Duration::from_millis(42),
             explain: false,
@@ -406,6 +425,7 @@ mod tests {
 
         let output = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: Some(CombinedCheckJsonSection {
@@ -417,6 +437,7 @@ mod tests {
             }),
             duplication: None,
             health: Some(&health),
+            health_grouping: None,
             root,
             elapsed: Duration::ZERO,
             explain: false,
@@ -448,11 +469,13 @@ mod tests {
         let health = HealthReport::default();
         let output = combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: None,
             duplication: Some(&duplication),
             health: Some(&health),
+            health_grouping: None,
             root: std::path::Path::new("."),
             elapsed: Duration::ZERO,
             explain: false,
@@ -483,6 +506,7 @@ mod tests {
         let results = AnalysisResults::default();
         combined_render_model(CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: include_check.then(|| CombinedCheckJsonSection {
@@ -494,6 +518,7 @@ mod tests {
             }),
             duplication: None,
             health: None,
+            health_grouping: None,
             root,
             elapsed: Duration::ZERO,
             explain: false,
