@@ -22,8 +22,8 @@ fn a_rule_pack_listed_many_times_is_read_once() {
     const REPEATS: usize = 2_000;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("p.json"), pack_with_rules(200)).unwrap();
-    let mut paths = vec!["p.json".to_owned(); REPEATS];
-    paths.push("./p.json".to_owned());
+    let mut paths = vec![RulePackRef::from("p.json"); REPEATS];
+    paths.push(RulePackRef::from("./p.json"));
 
     let start = Instant::now();
     let errors = load_rule_packs(dir.path(), &paths).expect_err("repeated pack path");
@@ -49,7 +49,7 @@ fn distinct_rule_packs_still_load() {
     )
     .unwrap();
 
-    let packs = load_rule_packs(dir.path(), &["a.json".to_owned(), "b.json".to_owned()])
+    let packs = load_rule_packs(dir.path(), &["a.json".into(), "b.json".into()])
         .expect("distinct packs load");
 
     assert_eq!(packs.len(), 2);
@@ -74,7 +74,7 @@ fn zone_errors(zones: &[String], configured_zone: &str) -> Vec<RulePackError> {
         { "id": "r", "kind": "banned-call", "callees": ["eval"], "zones": zones }
     ] });
     std::fs::write(dir.path().join("p.json"), pack.to_string()).unwrap();
-    let paths = ["p.json".to_owned()];
+    let paths = [RulePackRef::from("p.json")];
     let packs = load_rule_packs(dir.path(), &paths).unwrap();
     validate_rule_pack_zones(
         dir.path(),

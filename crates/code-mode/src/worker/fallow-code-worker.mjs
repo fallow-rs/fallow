@@ -346,6 +346,44 @@ function compileGlob(pattern) {
 
 const DEFAULT_GLOB_EXCLUDES = ["**/node_modules/**", "**/.git/**"];
 
+/**
+ * Extract the longest leading literal directory prefix of a normalized POSIX
+ * glob pattern (before any segment containing `*`, `?`, `[`, or `{`).
+ */
+function literalDirPrefix(pattern) {
+  const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
+  const segments = norm.split("/");
+  const literal = [];
+  // Keep every leading literal directory segment (never the final segment,
+  // which can be a literal file name).
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const seg = segments[i];
+    if (!seg || /[*?[{]/.test(seg)) {
+      break;
+    }
+    literal.push(seg);
+  }
+  return literal.join("/");
+}
+
+/**
+ * Deduplicate walk roots so an ancestor prefix subsumes its descendants and
+ * an empty prefix (`""`) collapses the walk to the project root once.
+ */
+function dedupeWalkRoots(patterns) {
+  const prefixes = [...new Set(patterns.map(literalDirPrefix))].toSorted();
+  if (prefixes.includes("")) {
+    return [""];
+  }
+  const roots = [];
+  for (const prefix of prefixes) {
+    if (!roots.some((existing) => prefix === existing || prefix.startsWith(`${existing}/`))) {
+      roots.push(prefix);
+    }
+  }
+  return roots;
+}
+
 function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
   async function resolveInsideRoot(relPath) {
     if (typeof relPath !== "string" || relPath.length === 0) {
@@ -440,6 +478,7 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
           : DEFAULT_GLOB_EXCLUDES;
       const excludeMatchers = excludePatterns.map(compileGlob);
       const skipDirNames = new Set(["node_modules", ".git"]);
+      const seenMatches = new Set();
       const matches = [];
 
       async function walk(dir, relPrefix) {
@@ -460,13 +499,40 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs) {
           }
           if (entry.isDirectory()) {
             await walk(path.join(dir, name), rel);
-          } else if (entry.isFile() && includeMatchers.some((re) => re.test(rel))) {
+          } else if (
+            entry.isFile() &&
+            !seenMatches.has(rel) &&
+            includeMatchers.some((re) => re.test(rel))
+          ) {
+            seenMatches.add(rel);
             matches.push(rel);
           }
         }
       }
 
-      await walk(canonicalRoot, "");
+      for (const walkPrefix of dedupeWalkRoots(list)) {
+        if (walkPrefix) {
+          const segs = walkPrefix.split("/");
+          if (segs.some((seg) => skipDirNames.has(seg))) {
+            continue;
+          }
+          let excluded = false;
+          let acc = "";
+          for (const seg of segs) {
+            acc = acc ? `${acc}/${seg}` : seg;
+            if (excludeMatchers.some((re) => re.test(acc))) {
+              excluded = true;
+              break;
+            }
+          }
+          if (excluded) {
+            continue;
+          }
+          await walk(path.join(canonicalRoot, ...segs), walkPrefix);
+        } else {
+          await walk(canonicalRoot, "");
+        }
+      }
       matches.sort();
       const key = `${list.join("\0")}\x01${excludePatterns.join("\0")}`;
       recordedGlobs.set(key, sha256Hex(Buffer.from(matches.join("\0"))));

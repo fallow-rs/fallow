@@ -1,10 +1,13 @@
 //! JavaScript runtime discovery, version floor enforcement, and command flags
 //! for the code-config worker.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::UNIX_EPOCH;
 
+use fallow_process::HostPaths;
 use fallow_process::js_runtime::{JsRuntime, RuntimeKind, discover_runtime};
+use serde::{Deserialize, Serialize};
 
 /// Search order across supported runtimes: first runtime meeting its floor wins.
 const RUNTIME_ORDER: [RuntimeKind; 3] = [RuntimeKind::Node, RuntimeKind::Bun, RuntimeKind::Deno];
@@ -87,6 +90,92 @@ pub fn find_supported_runtime() -> RuntimeLookup {
         },
         None => RuntimeLookup::NotFound,
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedRuntimeProbe {
+    search_path: String,
+    kind: String,
+    exe_path: PathBuf,
+    size: u64,
+    mtime_secs: u64,
+    mtime_nanos: u32,
+    version: String,
+    major: u32,
+    minor: u32,
+}
+
+fn exe_fingerprint(path: &Path) -> Option<(u64, u64, u32)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some((meta.len(), modified.as_secs(), modified.subsec_nanos()))
+}
+
+fn kind_from_str(name: &str) -> Option<RuntimeKind> {
+    match name {
+        "node" => Some(RuntimeKind::Node),
+        "bun" => Some(RuntimeKind::Bun),
+        "deno" => Some(RuntimeKind::Deno),
+        _ => None,
+    }
+}
+
+/// Like [`find_supported_runtime`], caching a successful probe in `cache_dir`
+/// keyed by `PATH` and the executable's `(size, mtime)` so warm runs avoid
+/// spawning an extra `<runtime> --version` subprocess.
+pub fn find_supported_runtime_cached(cache_dir: Option<&Path>) -> RuntimeLookup {
+    let search_path = HostPaths::from_env()
+        .search_path
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cache_file = cache_dir.map(|dir| dir.join("code-worker").join("runtime-cache.json"));
+
+    if let Some(ref file) = cache_file
+        && let Ok(text) = std::fs::read_to_string(file)
+        && let Ok(entry) = serde_json::from_str::<CachedRuntimeProbe>(&text)
+        && entry.search_path == search_path
+        && let Some(kind) = kind_from_str(&entry.kind)
+        && let Some((size, secs, nanos)) = exe_fingerprint(&entry.exe_path)
+        && (size, secs, nanos) == (entry.size, entry.mtime_secs, entry.mtime_nanos)
+        && meets_floor(kind, (entry.major, entry.minor))
+    {
+        return RuntimeLookup::Found {
+            runtime: JsRuntime {
+                kind,
+                path: entry.exe_path,
+                version: entry.version,
+            },
+            parsed_version: (entry.major, entry.minor),
+        };
+    }
+
+    let lookup = find_supported_runtime();
+    if let RuntimeLookup::Found {
+        ref runtime,
+        parsed_version: (major, minor),
+    } = lookup
+        && let Some(ref file) = cache_file
+        && let Some((size, mtime_secs, mtime_nanos)) = exe_fingerprint(&runtime.path)
+    {
+        let entry = CachedRuntimeProbe {
+            search_path,
+            kind: runtime.kind.name().to_owned(),
+            exe_path: runtime.path.clone(),
+            size,
+            mtime_secs,
+            mtime_nanos,
+            version: runtime.version.clone(),
+            major,
+            minor,
+        };
+        if let Some(parent) = file.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string(&entry) {
+            let _ = std::fs::write(file, json);
+        }
+    }
+    lookup
 }
 
 /// Whether Node needs `--experimental-strip-types` (versions 22.6..22.18 and 23.0..23.6).

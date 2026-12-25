@@ -973,7 +973,7 @@ fn resolve_plugin_settings(
     rule_pack_root: &Path,
     configured_plugins: &[String],
     framework: Vec<ExternalPluginDef>,
-    rule_packs: &[String],
+    rule_packs: &[crate::rule_pack::RulePackRef],
 ) -> ResolvedPluginSettings {
     let external_plugins = resolve_external_plugins(root, configured_plugins, framework);
 
@@ -986,7 +986,10 @@ fn resolve_plugin_settings(
             Vec::new()
         });
     let rule_pack_sources = if rule_packs.len() == configured_rule_packs.len() {
-        configured_rule_packs.iter().map(PathBuf::from).collect()
+        configured_rule_packs
+            .iter()
+            .map(|entry| PathBuf::from(entry.source_label()))
+            .collect()
     } else {
         Vec::new()
     };

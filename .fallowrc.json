@@ -52,7 +52,8 @@
     "ignore": [
       "npm/fallow/scripts/**",
       "editors/vscode/src/generated/output-contract.d.ts",
-      "npm/fallow/types/output-contract.d.ts"
+      "npm/fallow/types/output-contract.d.ts",
+      "npm/fallow/types/config.d.ts"
     ]
   }
 }

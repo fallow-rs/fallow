@@ -53112,6 +53112,17 @@
           },
           "description": "The imported names that a `banned-import` rule still allows."
         },
+        "denyNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The imported names that a `banned-import` rule explicitly bans."
+        },
+        "matchSubpaths": {
+          "type": "boolean",
+          "description": "Whether a `banned-import` rule also matches subpath imports (omitted when default `true`)."
+        },
         "allowedFiles": {
           "type": "array",
           "items": {

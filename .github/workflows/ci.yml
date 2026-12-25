@@ -134,6 +134,8 @@ jobs:
               - 'npm/fallow/capabilities.json'
               - 'npm/fallow/rule-registry.json'
               - 'npm/fallow/types/output-contract.d.ts'
+              - 'npm/fallow/types/config.d.ts'
+              - 'npm/fallow/config.mjs'
               - 'npm/fallow/skills/fallow/**'
               - 'npm/fallow/skills/fallow-setup/**'
               - '.agents/skills/fallow/**'

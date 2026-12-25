@@ -69,6 +69,17 @@
             "type": "string"
           }
         },
+        "denyNames": {
+          "description": "Imported names that a matched specifier must not bind (`banned-import`\nonly). Mutually exclusive with `allowNames`. Each entry is an exact\nimported name, with no globs. `\"default\"` bans a default import.\nNamespace imports, star re-exports, and non-destructured `require()` or\n`import()` forms always report because fallow cannot prove they exclude\nthe denied names; side-effect imports (`import \"pkg\"`) do not report.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "matchSubpaths": {
+          "description": "Whether `specifiers` entries in a `banned-import` rule also match\nsubpaths (default: `true`). Set to `false` to match only the exact\nspecifier (for example `\"effect\"` without matching `\"effect/Schema\"`).\nApplies only to `banned-import` rules and cannot be combined with a\ntrailing `/*` specifier pattern.",
+          "type": "boolean"
+        },
         "effects": {
           "description": "Effect classes to ban (`banned-effect` only). Effects are derived from\n`security_matchers.toml` catalogue rows and matched against captured\ncall sites after import-resolution canonicalization. `banned-effect`\nreads call expressions only. It does not read `new` expressions.",
           "type": "array",

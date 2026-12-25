@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { defineConfig, definePlugin, defineRule } from "../../../npm/fallow/config.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+test("fallow/config helpers are zero-mutation identity functions", () => {
+  const cfg = Object.freeze({ entry: ["src/index.ts"] });
+  assert.strictEqual(defineConfig(cfg), cfg);
+
+  const factory = async () => cfg;
+  assert.strictEqual(defineConfig(factory), factory);
+
+  const plugin = Object.freeze({ name: "custom", entryPoints: ["src/worker.ts"] });
+  assert.strictEqual(definePlugin(plugin), plugin);
+
+  const rule = Object.freeze({ namespace: "team", id: "no-raw-sql" });
+  assert.strictEqual(defineRule(rule), rule);
+});
+
+test("generated npm/fallow/types/config.d.ts typechecks under strict tsc with as const and inline rulePacks", () => {
+  const tscBin = path.join(
+    REPO_ROOT,
+    "editors/vscode/node_modules/.bin",
+    process.platform === "win32" ? "tsc.cmd" : "tsc",
+  );
+  if (!fs.existsSync(tscBin)) {
+    return;
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-config-sdk-tsc-"));
+  try {
+    fs.writeFileSync(
+      path.join(tmpDir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: false,
+        },
+        include: ["sample.ts"],
+      }),
+    );
+    const configDtsImport = path.join(REPO_ROOT, "npm/fallow/types/config.js").replace(/\\/g, "/");
+    fs.writeFileSync(
+      path.join(tmpDir, "sample.ts"),
+      `import {
+  defineConfig,
+  definePlugin,
+  defineRule,
+  type CodeConfigContext,
+  type CodeConfigInput,
+} from "${configDtsImport}";
+
+const entries = ["src/index.ts", "src/worker.ts"] as const;
+
+export const staticConfig: CodeConfigInput = defineConfig({
+  entry: entries,
+  ignorePatterns: ["dist/**"] as const,
+  framework: [
+    definePlugin({
+      name: "workspace-routes",
+      resolve: async (ctx: CodeConfigContext) => {
+        const files = await ctx.fs.glob("packages/*/src/entry.ts");
+        return {
+          entryPoints: files,
+          configDefaultExportOptOut: ["vite.config.*"] as const,
+        };
+      },
+    }),
+  ],
+  rulePacks: [
+    "packs/team.jsonc",
+    {
+      version: 1,
+      name: "inline-policy",
+      rules: [
+        {
+          id: "no-effect-root-sync",
+          kind: "banned-import",
+          specifiers: ["effect"] as const,
+          denyNames: ["runSync"] as const,
+          matchSubpaths: false,
+        },
+      ],
+    },
+  ],
+});
+
+export const factoryConfig = defineConfig(async (ctx) => {
+  const pkg = await ctx.fs.readJson<{ name?: string }>("package.json");
+  const mode = ctx.env.get("CI");
+  return {
+    entry: pkg?.name && mode ? entries : ["src/index.ts"],
+  };
+});
+
+export const rule = defineRule({ namespace: "custom", id: "check" });
+`,
+    );
+    execFileSync(tscBin, ["-p", path.join(tmpDir, "tsconfig.json")], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -236,14 +236,47 @@ pub fn collect_code_config_watch_paths(entry: &Path, root: &Path) -> Vec<PathBuf
     paths
 }
 
+fn literal_dir_prefix(pattern: &str) -> String {
+    let norm = pattern.replace('\\', "/");
+    let norm = norm.strip_prefix("./").unwrap_or(&norm);
+    let segments: Vec<&str> = norm.split('/').collect();
+    let mut literal = Vec::new();
+    for seg in segments.iter().take(segments.len().saturating_sub(1)) {
+        if seg.is_empty() || seg.contains(['*', '?', '[', '{']) {
+            break;
+        }
+        literal.push(*seg);
+    }
+    literal.join("/")
+}
+
+fn dedupe_walk_roots(patterns: &[&str]) -> Vec<String> {
+    let mut prefixes: Vec<String> = patterns.iter().map(|p| literal_dir_prefix(p)).collect();
+    prefixes.sort();
+    prefixes.dedup();
+    if prefixes.iter().any(String::is_empty) {
+        return vec![String::new()];
+    }
+    let mut roots: Vec<String> = Vec::new();
+    for prefix in prefixes {
+        if !roots
+            .iter()
+            .any(|existing| prefix == *existing || prefix.starts_with(&format!("{existing}/")))
+        {
+            roots.push(prefix);
+        }
+    }
+    roots
+}
+
 fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
     let (include_part, exclude_part) = match pattern_key.split_once('\x01') {
         Some((inc, exc)) => (inc, exc),
         None => (pattern_key, ""),
     };
-    let include_matchers: Vec<_> = include_part
-        .split('\0')
-        .filter(|p| !p.is_empty())
+    let include_patterns: Vec<&str> = include_part.split('\0').filter(|p| !p.is_empty()).collect();
+    let include_matchers: Vec<_> = include_patterns
+        .iter()
         .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
         .collect();
     let exclude_matchers: Vec<_> = exclude_part
@@ -252,8 +285,41 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
         .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
         .collect();
     let mut matches = Vec::new();
-    walk_glob_dir(root, "", &include_matchers, &exclude_matchers, &mut matches);
+    for walk_prefix in dedupe_walk_roots(&include_patterns) {
+        if walk_prefix.is_empty() {
+            walk_glob_dir(root, "", &include_matchers, &exclude_matchers, &mut matches);
+        } else {
+            let segs: Vec<&str> = walk_prefix.split('/').collect();
+            if segs.iter().any(|s| matches!(*s, "node_modules" | ".git")) {
+                continue;
+            }
+            let mut acc = String::new();
+            let mut excluded = false;
+            for seg in &segs {
+                if !acc.is_empty() {
+                    acc.push('/');
+                }
+                acc.push_str(seg);
+                if exclude_matchers.iter().any(|m| m.is_match(&acc)) {
+                    excluded = true;
+                    break;
+                }
+            }
+            if excluded {
+                continue;
+            }
+            let start = segs.iter().fold(root.to_path_buf(), |p, seg| p.join(seg));
+            walk_glob_dir(
+                &start,
+                &walk_prefix,
+                &include_matchers,
+                &exclude_matchers,
+                &mut matches,
+            );
+        }
+    }
     matches.sort();
+    matches.dedup();
     sha256_hex(matches.join("\0").as_bytes())
 }
 

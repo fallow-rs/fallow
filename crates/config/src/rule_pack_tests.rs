@@ -138,9 +138,9 @@ fn validates_proof_producer_factories_and_producer_only_fields() {
     );
 }
 
-fn write_pack(dir: &Path, name: &str, content: &str) -> String {
+fn write_pack(dir: &Path, name: &str, content: &str) -> RulePackRef {
     std::fs::write(dir.join(name), content).unwrap();
-    name.to_owned()
+    RulePackRef::Path(name.to_owned())
 }
 
 fn valid_pack_json() -> &'static str {
@@ -709,11 +709,8 @@ fn rejects_traversal_globs() {
 fn rejects_missing_pack_file_and_bad_extension() {
     let dir = tempfile::tempdir().unwrap();
     write_pack(dir.path(), "policy.toml", "version = 1");
-    let errors = load_rule_packs(
-        dir.path(),
-        &["missing.json".to_owned(), "policy.toml".to_owned()],
-    )
-    .unwrap_err();
+    let errors =
+        load_rule_packs(dir.path(), &["missing.json".into(), "policy.toml".into()]).unwrap_err();
     assert_eq!(errors.len(), 2);
     assert!(errors[0].message.contains("failed to read rule pack"));
     assert!(
@@ -735,7 +732,7 @@ fn rejects_paths_outside_root() {
         ] }"#,
     )
     .unwrap();
-    let errors = load_rule_packs(&inner, &["../outside.json".to_owned()]).unwrap_err();
+    let errors = load_rule_packs(&inner, &["../outside.json".into()]).unwrap_err();
     assert!(errors[0].message.contains("outside the project root"));
 }
 
@@ -746,8 +743,8 @@ fn outside_paths_get_one_message_whether_or_not_they_exist() {
     let inner = dir.path().join("project");
     std::fs::create_dir_all(&inner).unwrap();
     std::fs::write(dir.path().join("outside.json"), "{}").unwrap();
-    let existing = load_rule_packs(&inner, &["../outside.json".to_owned()]).unwrap_err();
-    let missing = load_rule_packs(&inner, &["../missing.json".to_owned()]).unwrap_err();
+    let existing = load_rule_packs(&inner, &["../outside.json".into()]).unwrap_err();
+    let missing = load_rule_packs(&inner, &["../missing.json".into()]).unwrap_err();
     assert!(existing[0].message.contains("outside the project root"));
     assert_eq!(existing[0].message, missing[0].message);
 }
@@ -758,7 +755,7 @@ fn outside_paths_get_one_message_whether_or_not_they_exist() {
 fn rejects_a_pack_link_to_a_device_outside_the_root() {
     let dir = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("/dev/null", dir.path().join("policy.json")).unwrap();
-    let errors = load_rule_packs(dir.path(), &["policy.json".to_owned()]).unwrap_err();
+    let errors = load_rule_packs(dir.path(), &["policy.json".into()]).unwrap_err();
     assert!(
         errors[0].message.contains("outside the project root"),
         "{}",
@@ -777,7 +774,7 @@ fn rejects_a_pack_link_to_a_pipe_inside_the_root() {
         .expect("run mkfifo");
     assert!(status.success(), "mkfifo must create the test pipe");
     std::os::unix::fs::symlink("pipe", dir.path().join("policy.json")).unwrap();
-    let errors = load_rule_packs(dir.path(), &["policy.json".to_owned()]).unwrap_err();
+    let errors = load_rule_packs(dir.path(), &["policy.json".into()]).unwrap_err();
     assert!(
         errors[0].message.contains("not a regular file"),
         "{}",
@@ -795,8 +792,8 @@ fn a_dot_dot_after_a_pack_link_is_outside_whether_or_not_the_file_exists() {
     std::fs::create_dir_all(root.join("sub")).unwrap();
     std::fs::write(outer.join("policy.json"), valid_pack_json()).unwrap();
     std::os::unix::fs::symlink(&root, root.join("sub/home")).unwrap();
-    let existing = load_rule_packs(&root, &["sub/home/../../policy.json".to_owned()]).unwrap_err();
-    let missing = load_rule_packs(&root, &["sub/home/../../missing.json".to_owned()]).unwrap_err();
+    let existing = load_rule_packs(&root, &["sub/home/../../policy.json".into()]).unwrap_err();
+    let missing = load_rule_packs(&root, &["sub/home/../../missing.json".into()]).unwrap_err();
     assert!(existing[0].message.contains("outside the project root"));
     assert_eq!(existing[0].message, missing[0].message);
 }
@@ -810,4 +807,110 @@ fn schema_validates_doc_example_shape() {
 
     let pack: RulePackDef = serde_json::from_str(valid_pack_json()).unwrap();
     assert_eq!(pack.version, 1);
+}
+
+#[test]
+fn inline_rule_pack_ref_deserializes_validates_and_preserves_unknown_field_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = r#"[
+        "packs/ext.json",
+        {
+            "version": 1,
+            "name": "inline-policy",
+            "rules": [
+                {
+                    "id": "no-legacy-root",
+                    "kind": "banned-import",
+                    "specifiers": ["effect"],
+                    "denyNames": ["runSync"],
+                    "matchSubpaths": false
+                }
+            ]
+        }
+    ]"#;
+    let refs: Vec<RulePackRef> = serde_json::from_str(json).unwrap();
+    assert_eq!(refs[0].as_path(), Some("packs/ext.json"));
+    assert!(refs[1].as_inline().is_some());
+
+    let loaded = load_rule_packs(dir.path(), std::slice::from_ref(&refs[1])).unwrap();
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].name, "inline-policy");
+    assert_eq!(loaded[0].rules[0].deny_names, ["runSync"]);
+    assert!(!loaded[0].rules[0].match_subpaths);
+
+    // Custom visitor preserves exact unknown-field errors instead of an untagged catch-all.
+    let bad = r#"{"version": 1, "name": "bad", "unknownKey": true, "rules": []}"#;
+    let err = serde_json::from_str::<RulePackRef>(bad)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("unknown field `unknownKey`"),
+        "expected exact unknown-field error, got: {err}"
+    );
+}
+
+#[test]
+fn validates_deny_names_and_match_subpaths_constraints() {
+    let dir = tempfile::tempdir().unwrap();
+    let cases = [
+        (
+            serde_json::json!({
+                "id": "both",
+                "kind": "banned-import",
+                "specifiers": ["pkg"],
+                "allowNames": ["a"],
+                "denyNames": ["b"]
+            }),
+            "mutually exclusive",
+        ),
+        (
+            serde_json::json!({
+                "id": "glob-deny",
+                "kind": "banned-import",
+                "specifiers": ["pkg"],
+                "denyNames": ["foo*"]
+            }),
+            "`denyNames` entry `foo*` contains `*`",
+        ),
+        (
+            serde_json::json!({
+                "id": "exact-star",
+                "kind": "banned-import",
+                "specifiers": ["pkg/*"],
+                "matchSubpaths": false
+            }),
+            "`matchSubpaths: false`",
+        ),
+        (
+            serde_json::json!({
+                "id": "wrong-kind-deny",
+                "kind": "banned-call",
+                "callees": ["eval"],
+                "denyNames": ["x"]
+            }),
+            "`denyNames` applies only to banned-import rules",
+        ),
+        (
+            serde_json::json!({
+                "id": "wrong-kind-subpaths",
+                "kind": "banned-call",
+                "callees": ["eval"],
+                "matchSubpaths": false
+            }),
+            "`matchSubpaths` applies only to banned-import rules",
+        ),
+    ];
+    for (rule, expected) in cases {
+        let def: RulePackDef = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "name": "p",
+            "rules": [rule]
+        }))
+        .unwrap();
+        let errs = load_rule_packs(dir.path(), &[RulePackRef::Inline(Box::new(def))]).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.message.contains(expected)),
+            "expected '{expected}', got: {errs:?}"
+        );
+    }
 }

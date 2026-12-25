@@ -468,6 +468,8 @@ mod tests {
             callees: Vec::new(),
             specifiers: Vec::new(),
             allow_names: Vec::new(),
+            deny_names: Vec::new(),
+            match_subpaths: true,
             effects: Vec::new(),
             exports: Vec::new(),
             factories: Vec::new(),

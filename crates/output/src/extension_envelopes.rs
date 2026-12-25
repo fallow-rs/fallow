@@ -25,6 +25,16 @@ pub struct RulePackListRule {
     /// The imported names that a `banned-import` rule still allows.
     #[serde(default, rename = "allowNames", skip_serializing_if = "Vec::is_empty")]
     pub allow_names: Vec<String>,
+    /// The imported names that a `banned-import` rule explicitly bans.
+    #[serde(default, rename = "denyNames", skip_serializing_if = "Vec::is_empty")]
+    pub deny_names: Vec<String>,
+    /// Whether a `banned-import` rule also matches subpath imports (omitted when default `true`).
+    #[serde(
+        default,
+        rename = "matchSubpaths",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub match_subpaths: Option<bool>,
     /// The files that can produce a proof. Present only for a proof producer rule.
     #[serde(
         default,

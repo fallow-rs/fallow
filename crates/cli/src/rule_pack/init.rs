@@ -153,7 +153,8 @@ fn write_rule_pack_file(
 }
 
 fn validate_generated_pack(ctx: &RulePackContext<'_>, rel_path: &str) -> Result<usize, ExitCode> {
-    fallow_config::load_rule_packs(ctx.root, std::slice::from_ref(&rel_path.to_string()))
+    let pack_ref = fallow_config::RulePackRef::from(rel_path);
+    fallow_config::load_rule_packs(ctx.root, std::slice::from_ref(&pack_ref))
         .map(|packs| packs.first().map_or(0, |pack| pack.rules.len()))
         .map_err(|errors| {
             let message = errors
