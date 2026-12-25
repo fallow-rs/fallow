@@ -11,6 +11,7 @@ mod public_signatures;
 mod queries;
 mod reconcile;
 mod response_path;
+mod response_validation;
 mod scope_files;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,6 +72,7 @@ use reconcile::semantic_only_candidate_stays_hidden;
 use response_path::{
     ResponseScope, contract_paths_in_scope, impact_paths, reference_paths_in_scope,
 };
+use response_validation::validate_response;
 use scope_files::{build_scope_files, guard_scope_files_request_size, protocol_path};
 
 const EVIDENCE_LIMIT: usize = 40;
@@ -1340,77 +1342,6 @@ const fn namespace_name(namespace: SemanticNamespace) -> &'static str {
         SemanticNamespace::Value => "value",
         SemanticNamespace::Type => "type",
     }
-}
-
-fn validate_response(
-    request: &SemanticRequest,
-    response: &SemanticResponse,
-) -> Result<(), TypeAwareError> {
-    if response.protocol_version != PROTOCOL_VERSION || response.operation != OPERATION {
-        return Err(TypeAwareError::from(format!(
-            "type-aware protocol mismatch: expected {PROTOCOL_VERSION}/{OPERATION}, received {}/{}. {}",
-            response.protocol_version,
-            response.operation,
-            super::transport::protocol_mismatch_hint()
-        )));
-    }
-    selected_backend()
-        .and_then(|backend| backend.check_reported(&response.backend, &response.backend_version))
-        .map_err(TypeAwareError::from)?;
-    let expected = request
-        .queries
-        .iter()
-        .map(|query| (query.id(), query.operation()))
-        .collect::<BTreeMap<_, _>>();
-    let known_projects: BTreeSet<&str> = response
-        .projects
-        .iter()
-        .map(|project| project.config.as_str())
-        .collect();
-    let mut seen = BTreeSet::new();
-    for result in &response.results {
-        let Some(operation) = expected.get(&result.query_id) else {
-            return Err(TypeAwareError::from(format!(
-                "type-aware response returned unknown query id {}",
-                result.query_id
-            )));
-        };
-        if *operation != result.operation || !seen.insert(result.query_id) {
-            return Err(TypeAwareError::from(format!(
-                "type-aware response returned a duplicate or mismatched query id {}",
-                result.query_id
-            )));
-        }
-        if !QUERY_OPERATIONS.contains(&result.operation.wire_name()) {
-            return Err(TypeAwareError::from(format!(
-                "type-aware response returned operation {} outside the protocol manifest",
-                result.operation.wire_name()
-            )));
-        }
-        project_metadata::validate_result_projects(result, &known_projects)?;
-        if result.total_evidence_count < result.evidence.len() {
-            return Err(TypeAwareError::from(format!(
-                "type-aware query {} reported fewer total evidence items than it returned",
-                result.query_id
-            )));
-        }
-        if result.status != SemanticCompleteness::Complete
-            && (result.reason_code.is_none()
-                || result.actions.is_empty()
-                || result.omissions.is_empty())
-        {
-            return Err(TypeAwareError::from(format!(
-                "type-aware query {} omitted the reason, action, or omission required for an incomplete result",
-                result.query_id
-            )));
-        }
-    }
-    if seen.len() != expected.len() {
-        return Err(TypeAwareError::from(
-            "type-aware response did not classify every query".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 fn decode_candidate_decision(
