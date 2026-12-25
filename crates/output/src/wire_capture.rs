@@ -316,19 +316,19 @@ pub fn write_compact_wire_row<T: Serialize>(
     writer
         .write_all(b"{\"rule\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, rule)?;
+    crate::json_writer::write_json_str(&mut *writer, rule)?;
     writer
         .write_all(b",\"finding_id\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, scratch.id_buf.as_str())?;
+    crate::json_writer::write_json_str(&mut *writer, scratch.id_buf.as_str())?;
     writer
         .write_all(b",\"severity\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, severity)?;
+    crate::json_writer::write_json_str(&mut *writer, severity)?;
     writer
         .write_all(b",\"location\":{\"path\":")
         .map_err(serde_json::Error::io)?;
-    serde_json::to_writer(&mut *writer, path)?;
+    crate::json_writer::write_json_str(&mut *writer, path)?;
     if let Some(l) = line {
         writer
             .write_all(b",\"line\":")
@@ -357,7 +357,7 @@ pub fn write_compact_wire_row<T: Serialize>(
             config_fixable_dup,
             lean_shared,
         );
-        serde_json::to_writer(&mut *writer, &actions_val)?;
+        crate::json_writer::write_compact(&mut *writer, &actions_val)?;
     } else {
         writer
             .write_all(&scratch.actions_buf)
@@ -409,26 +409,21 @@ fn write_unused_file_actions(
                 .write_all(cached_bytes)
                 .map_err(serde_json::Error::io);
         }
-        let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(actions, prefix))?;
+        let bytes = crate::json_writer::to_compact_vec(&crate::json_paths_stream::relative(
+            actions, prefix,
+        ))?;
         writer.write_all(&bytes).map_err(serde_json::Error::io)?;
         scratch.cached_unused_file_actions = Some((note.to_owned(), bytes));
         Ok(())
     } else {
-        serde_json::to_writer(writer, &crate::json_paths_stream::relative(actions, prefix))
+        crate::json_writer::write_compact(
+            writer,
+            &crate::json_paths_stream::relative(actions, prefix),
+        )
     }
 }
 
-fn write_json_str(writer: &mut JsonOut<'_>, s: &str) -> Result<(), serde_json::Error> {
-    if s.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
-        serde_json::to_writer(writer, s)
-    } else {
-        writer.write_all(b"\"").map_err(serde_json::Error::io)?;
-        writer
-            .write_all(s.as_bytes())
-            .map_err(serde_json::Error::io)?;
-        writer.write_all(b"\"").map_err(serde_json::Error::io)
-    }
-}
+use crate::json_writer::write_json_str;
 
 /// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
 /// `writer` without running `RowCaptureSerializer` or double-buffering.
@@ -504,7 +499,7 @@ pub fn write_compact_unused_file_row(
         writer
             .write_all(b",\"introduced\":")
             .map_err(serde_json::Error::io)?;
-        serde_json::to_writer(&mut *writer, &introduced)?;
+        crate::json_writer::write_compact(&mut *writer, &introduced)?;
     }
     if let Some(sev) = eff_sev {
         writer
@@ -526,7 +521,7 @@ pub fn write_compact_unused_file_row(
                 .write_all(cached_bytes)
                 .map_err(serde_json::Error::io)?;
         } else {
-            let bytes = serde_json::to_vec(&crate::json_paths_stream::relative(
+            let bytes = crate::json_writer::to_compact_vec(&crate::json_paths_stream::relative(
                 &item.reachability_caveats,
                 prefix,
             ))?;
@@ -623,10 +618,9 @@ macro_rules! forward_prim_to_json {
             value: &T,
         ) -> Result<(), Self::Error> {
             self.buf.push(b'{');
-            serde_json::to_writer(&mut *self.buf, variant)?;
+            crate::json_writer::write_json_str_to_vec(&mut *self.buf, variant)?;
             self.buf.push(b':');
-            let mut ser = serde_json::Serializer::new(&mut *self.buf);
-            value.serialize(&mut ser)?;
+            crate::json_writer::write_compact_to_vec(&mut *self.buf, value)?;
             self.buf.push(b'}');
             Ok(())
         }
@@ -639,7 +633,7 @@ macro_rules! forward_str_to_json {
             serde_json::to_writer(&mut *self.buf, &v)
         }
         fn serialize_str(self, v: &str) -> Result<(), Self::Error> {
-            serde_json::to_writer(&mut *self.buf, v)
+            crate::json_writer::write_json_str_to_vec(&mut *self.buf, v)
         }
         fn serialize_unit_variant(
             self,
@@ -647,7 +641,7 @@ macro_rules! forward_str_to_json {
             _idx: u32,
             variant: &'static str,
         ) -> Result<(), Self::Error> {
-            serde_json::to_writer(&mut *self.buf, variant)
+            crate::json_writer::write_json_str_to_vec(&mut *self.buf, variant)
         }
     };
 }
@@ -820,7 +814,7 @@ macro_rules! impl_scalar_tee {
             }
             fn serialize_str(self, v: &str) -> Result<(), Self::Error> {
                 self.$target.$rec_str(self.key, v);
-                serde_json::to_writer(&mut *self.buf, v)
+                crate::json_writer::write_json_str_to_vec(&mut *self.buf, v)
             }
             fn serialize_bytes(self, v: &[u8]) -> Result<(), Self::Error> {
                 serde_json::to_writer(&mut *self.buf, v)
@@ -847,7 +841,7 @@ macro_rules! impl_scalar_tee {
                 variant: &'static str,
             ) -> Result<(), Self::Error> {
                 self.$target.$rec_str(self.key, variant);
-                serde_json::to_writer(&mut *self.buf, variant)
+                crate::json_writer::write_json_str_to_vec(&mut *self.buf, variant)
             }
             fn serialize_newtype_struct<T: ?Sized + Serialize>(
                 self,
@@ -864,10 +858,9 @@ macro_rules! impl_scalar_tee {
                 value: &T,
             ) -> Result<(), Self::Error> {
                 self.buf.push(b'{');
-                serde_json::to_writer(&mut *self.buf, variant)?;
+                crate::json_writer::write_json_str_to_vec(&mut *self.buf, variant)?;
                 self.buf.push(b':');
-                let mut ser = serde_json::Serializer::new(&mut *self.buf);
-                value.serialize(&mut ser)?;
+                crate::json_writer::write_compact_to_vec(&mut *self.buf, value)?;
                 self.buf.push(b'}');
                 Ok(())
             }
@@ -1017,8 +1010,7 @@ impl RootObjSerializer<'_> {
     ) -> Result<(), serde_json::Error> {
         if key == "actions" {
             self.scratch.actions_buf.clear();
-            let mut ser = serde_json::Serializer::new(&mut self.scratch.actions_buf);
-            value.serialize(&mut ser)?;
+            crate::json_writer::write_compact_to_vec(&mut self.scratch.actions_buf, value)?;
             if self.scratch.actions_buf.first() != Some(&b'[') {
                 self.scratch.actions_buf.clear();
             }
@@ -1037,7 +1029,7 @@ impl RootObjSerializer<'_> {
             self.scratch.details_buf.push(b',');
         }
         self.first = false;
-        serde_json::to_writer(&mut self.scratch.details_buf, key)?;
+        crate::json_writer::write_json_str_to_vec(&mut self.scratch.details_buf, key)?;
         self.scratch.details_buf.push(b':');
 
         if let Some(site_idx) = SITE_ARRAY_KEYS.iter().position(|&k| k == key) {
@@ -1068,8 +1060,7 @@ impl RootObjSerializer<'_> {
             };
             value.serialize(&mut tee)
         } else {
-            let mut ser = serde_json::Serializer::new(&mut self.scratch.details_buf);
-            value.serialize(&mut ser)
+            crate::json_writer::write_compact_to_vec(&mut self.scratch.details_buf, value)
         }
     }
 }
@@ -1409,8 +1400,7 @@ impl SerializeSeq for JsonSeqForward<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        value.serialize(&mut ser)
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         self.buf.push(b']');
@@ -1450,8 +1440,7 @@ impl SerializeTupleVariant for JsonVariantSeqForward<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        value.serialize(&mut ser)
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         self.buf.extend_from_slice(b"]}");
@@ -1471,14 +1460,12 @@ impl SerializeMap for JsonMapForward<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        key.serialize(&mut ser)?;
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, key)?;
         self.buf.push(b':');
         Ok(())
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), Self::Error> {
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        value.serialize(&mut ser)
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         self.buf.push(b'}');
@@ -1497,10 +1484,9 @@ impl SerializeStruct for JsonMapForward<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        serde_json::to_writer(&mut *self.buf, key)?;
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, key)?;
         self.buf.push(b':');
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        value.serialize(&mut ser)
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         self.buf.push(b'}');
@@ -1524,10 +1510,9 @@ impl SerializeStructVariant for JsonVariantMapForward<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        serde_json::to_writer(&mut *self.buf, key)?;
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, key)?;
         self.buf.push(b':');
-        let mut ser = serde_json::Serializer::new(&mut *self.buf);
-        value.serialize(&mut ser)
+        crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
     }
     fn end(self) -> Result<(), Self::Error> {
         self.buf.extend_from_slice(b"}}");
@@ -1574,7 +1559,7 @@ impl<'a> Serializer for &'a mut SiteObjTee<'_> {
 
     fn serialize_str(self, v: &str) -> Result<(), Self::Error> {
         self.site.str_val = Some(v.to_owned());
-        serde_json::to_writer(&mut *self.buf, v)
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, v)
     }
     fn serialize_char(self, v: char) -> Result<(), Self::Error> {
         let mut b = [0_u8; 4];
@@ -1588,7 +1573,7 @@ impl<'a> Serializer for &'a mut SiteObjTee<'_> {
         variant: &'static str,
     ) -> Result<(), Self::Error> {
         self.site.str_val = Some(variant.to_owned());
-        serde_json::to_writer(&mut *self.buf, variant)
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, variant)
     }
     fn serialize_struct(
         self,
@@ -1631,7 +1616,7 @@ impl SiteObjMapTee<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        serde_json::to_writer(&mut *self.buf, key)?;
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, key)?;
         self.buf.push(b':');
         if PATH_KEYS.contains(&key) || matches!(key, "line" | "start_line" | "col" | "start_col") {
             let mut tee = SiteScalarTee {
@@ -1641,8 +1626,7 @@ impl SiteObjMapTee<'_> {
             };
             value.serialize(&mut tee)
         } else {
-            let mut ser = serde_json::Serializer::new(&mut *self.buf);
-            value.serialize(&mut ser)
+            crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
         }
     }
 }
@@ -1747,8 +1731,7 @@ impl SerializeSeq for SiteArraySeqTee<'_> {
             };
             value.serialize(&mut tee)
         } else {
-            let mut ser = serde_json::Serializer::new(&mut *self.buf);
-            value.serialize(&mut ser)
+            crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
         }
     }
     fn end(self) -> Result<(), Self::Error> {
@@ -1829,7 +1812,7 @@ impl ChainMapTee<'_> {
             self.buf.push(b',');
         }
         self.first = false;
-        serde_json::to_writer(&mut *self.buf, key)?;
+        crate::json_writer::write_json_str_to_vec(&mut *self.buf, key)?;
         self.buf.push(b':');
         if key == "hops" {
             let mut tee = SiteArrayTee {
@@ -1838,8 +1821,7 @@ impl ChainMapTee<'_> {
             };
             value.serialize(&mut tee)
         } else {
-            let mut ser = serde_json::Serializer::new(&mut *self.buf);
-            value.serialize(&mut ser)
+            crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
         }
     }
 }
@@ -1948,8 +1930,7 @@ impl SerializeSeq for FirstStrSeqTee<'_> {
             }
             Ok(())
         } else {
-            let mut ser = serde_json::Serializer::new(&mut *self.buf);
-            value.serialize(&mut ser)
+            crate::json_writer::write_compact_to_vec(&mut *self.buf, value)
         }
     }
     fn end(self) -> Result<(), Self::Error> {

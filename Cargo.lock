@@ -1700,6 +1700,7 @@ name = "fallow-types"
 version = "4.0.1"
 dependencies = [
  "bitcode",
+ "memchr",
  "oxc_span",
  "proptest",
  "rustc-hash",

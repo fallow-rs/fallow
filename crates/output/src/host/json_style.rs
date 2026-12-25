@@ -93,7 +93,13 @@ impl JsonStyle {
         if matches!(self, Self::Summary { .. }) {
             crate::wire::retain_summary(&mut document);
         }
-        self.serialize_document(&document)
+        let pretty = matches!(
+            self,
+            Self::Pretty
+                | Self::Summary { pretty: true }
+                | Self::Lean(LeanStyle { pretty: true, .. })
+        );
+        crate::json_writer::serialize_value_to_string(&document, pretty)
     }
 
     /// Format an independently versioned JSON document without report metadata.

@@ -30,6 +30,7 @@ schemars = { workspace = true, optional = true }
 # longer feature-gated (typed action wrappers in `output_dead_code` use
 # `FindingAction` at runtime), so `serde_json` ships unconditionally.
 serde_json = { workspace = true }
+memchr = { workspace = true }
 rustc-hash = { workspace = true }
 
 [features]

@@ -58,7 +58,7 @@ impl<'a, 'w> ObjWriter<'a, 'w> {
             self.writer.write_all(b",").map_err(serde_json::Error::io)?;
         }
         self.first = false;
-        write_compact(self.writer, name)?;
+        crate::json_writer::write_json_str(self.writer, name)?;
         self.writer.write_all(b":").map_err(serde_json::Error::io)
     }
 

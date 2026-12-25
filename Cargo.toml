@@ -1870,6 +1870,8 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.fallow-config]
 opt-level = "z"
+[profile.release.package.fallow-output]
+opt-level = "z"
 [profile.release.package.clap_lex]
 opt-level = "z"
 [profile.release.package.deser-yaml]

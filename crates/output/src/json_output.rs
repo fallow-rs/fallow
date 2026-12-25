@@ -263,11 +263,7 @@ pub fn render_check_json(
     lean: bool,
 ) -> Result<String, serde_json::Error> {
     let document = crate::wire::into_report(serde_json::to_value(check_document(input, lean))?);
-    if pretty {
-        serde_json::to_string_pretty(&document)
-    } else {
-        serde_json::to_string(&document)
-    }
+    crate::json_writer::serialize_value_to_string(&document, pretty)
 }
 
 /// Build a dead-code JSON payload without adding a root envelope.
