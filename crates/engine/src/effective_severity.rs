@@ -38,16 +38,16 @@ use fallow_types::output_dead_code::{
     MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, ThinWrapperFinding,
-    TypeOnlyDependencyFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
-    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
-    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
-    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
-    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
-    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding,
+    ReachabilityCaveat, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
+    ThinWrapperFinding, TypeOnlyDependencyFinding, UnlistedBinaryFinding,
+    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
+    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
+    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
+    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
+    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
+    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -63,12 +63,36 @@ fn gate(severity: Severity) -> Option<EffectiveSeverity> {
     }
 }
 
+/// Cap `Error` to `Warn` when a finding carries an incomplete-source caveat
+/// from Flow syntax and warnings are not being promoted (`--fail-on-findings` / `--ci`).
+fn cap_severity_for_caveats(
+    severity: Severity,
+    caveats: &[ReachabilityCaveat],
+    source: &SeveritySource<'_>,
+) -> Severity {
+    if !source.cap_flow_caveats || source.promote_warns || severity != Severity::Error {
+        return severity;
+    }
+    let has_incomplete_source = caveats.iter().any(|caveat| {
+        matches!(
+            caveat,
+            ReachabilityCaveat::IncompleteFileAnalysis | ReachabilityCaveat::IncompleteImportGraph
+        )
+    });
+    if has_incomplete_source {
+        Severity::Warn
+    } else {
+        severity
+    }
+}
+
 /// The rules that give a finding its severity.
 #[derive(Clone, Copy)]
 pub struct SeveritySource<'a> {
     base: &'a RulesConfig,
     overrides: Option<&'a ResolvedConfig>,
     promote_warns: bool,
+    cap_flow_caveats: bool,
 }
 
 impl<'a> SeveritySource<'a> {
@@ -92,7 +116,16 @@ impl<'a> SeveritySource<'a> {
             base,
             overrides: config.filter(|config| !config.overrides.is_empty()),
             promote_warns,
+            cap_flow_caveats: false,
         }
+    }
+
+    /// Cap Flow-caveated `error` findings to `warn` when `enabled` is true and
+    /// `promote_warns` is false.
+    #[must_use]
+    pub(crate) const fn with_flow_caveat_cap(mut self, enabled: bool) -> Self {
+        self.cap_flow_caveats = enabled;
+        self
     }
 
     fn for_path(&self, path: &Path, rule: impl FnOnce(&RulesConfig) -> Severity) -> Severity {
@@ -152,18 +185,33 @@ macro_rules! file_scoped {
     };
 }
 
-macro_rules! project_level {
-    ($($finding:ty => $rule:ident;)+) => {
+macro_rules! file_scoped_caveated {
+    ($($finding:ty => $path:ident . $field:ident, $rule:ident;)+) => {
         $(
             impl RuleSeverity for $finding {
                 fn rule_severity(&self, source: &SeveritySource<'_>) -> Severity {
-                    source.project(|rules| rules.$rule)
+                    let severity = source.for_path(&self.$path.$field, |rules| rules.$rule);
+                    cap_severity_for_caveats(severity, &self.reachability_caveats, source)
                 }
 
                 fn uniform_severity(source: &SeveritySource<'_>) -> Option<Severity> {
-                    Some(source.project(|rules| rules.$rule))
+                    if !source.cap_flow_caveats || source.promote_warns {
+                        return source.uniform(|rules| rules.$rule);
+                    }
+                    match source.uniform(|rules| rules.$rule) {
+                        Some(Severity::Off) => Some(Severity::Off),
+                        _ => None,
+                    }
                 }
             }
+        )+
+    };
+}
+
+macro_rules! project_level {
+    ($($finding:ty => $rule:ident $(@ $caveated:ident)?;)+) => {
+        $(
+            project_level!(@impl $finding => $rule $(@ $caveated)?);
         )+
 
         /// The rule fields of this list, for the test that compares it with
@@ -177,23 +225,55 @@ macro_rules! project_level {
             serde_json::to_value(rules).unwrap().as_object().unwrap().keys().cloned().collect()
         }
     };
+    (@impl $finding:ty => $rule:ident @ caveated) => {
+        impl RuleSeverity for $finding {
+            fn rule_severity(&self, source: &SeveritySource<'_>) -> Severity {
+                let severity = source.project(|rules| rules.$rule);
+                cap_severity_for_caveats(severity, &self.reachability_caveats, source)
+            }
+
+            fn uniform_severity(source: &SeveritySource<'_>) -> Option<Severity> {
+                if !source.cap_flow_caveats || source.promote_warns {
+                    return Some(source.project(|rules| rules.$rule));
+                }
+                match source.project(|rules| rules.$rule) {
+                    Severity::Off => Some(Severity::Off),
+                    _ => None,
+                }
+            }
+        }
+    };
+    (@impl $finding:ty => $rule:ident) => {
+        impl RuleSeverity for $finding {
+            fn rule_severity(&self, source: &SeveritySource<'_>) -> Severity {
+                source.project(|rules| rules.$rule)
+            }
+
+            fn uniform_severity(source: &SeveritySource<'_>) -> Option<Severity> {
+                Some(source.project(|rules| rules.$rule))
+            }
+        }
+    };
+}
+
+file_scoped_caveated! {
+    UnusedFileFinding => file.path, unused_files;
+    UnusedExportFinding => export.path, unused_exports;
+    UnusedTypeFinding => export.path, unused_types;
+    UnusedEnumMemberFinding => member.path, unused_enum_members;
+    UnusedNamespaceMemberFinding => member.path, unused_namespace_members;
+    UnusedProtectedClassMemberFinding => member.path, unused_protected_class_members;
+    UnusedStoreMemberFinding => member.path, unused_store_members;
 }
 
 file_scoped! {
     ThinWrapperFinding => wrapper.file, thin_wrapper;
     DuplicatePropShapeFinding => shape.file, duplicate_prop_shape;
-    UnusedFileFinding => file.path, unused_files;
-    UnusedExportFinding => export.path, unused_exports;
-    UnusedTypeFinding => export.path, unused_types;
     PrivateTypeLeakFinding => leak.path, private_type_leaks;
     DeprecatedExportInUseFinding => export.path, deprecated_exports_in_use;
-    UnusedEnumMemberFinding => member.path, unused_enum_members;
-    UnusedNamespaceMemberFinding => member.path, unused_namespace_members;
-    UnusedProtectedClassMemberFinding => member.path, unused_protected_class_members;
     NamespaceEscapeFinding => escape.path, namespace_escapes;
     TestOnlyExportFinding => export.path, test_only_exports;
     LowSignalTestFinding => test.path, low_signal_tests;
-    UnusedStoreMemberFinding => member.path, unused_store_members;
     UnprovidedInjectFinding => inject.path, unprovided_injects;
     UnresolvedImportFinding => import.path, unresolved_imports;
     UnrenderedComponentFinding => component.path, unrendered_components;
@@ -225,9 +305,9 @@ file_scoped! {
 }
 
 project_level! {
-    UnusedDependencyFinding => unused_dependencies;
-    UnusedDevDependencyFinding => unused_dev_dependencies;
-    UnusedOptionalDependencyFinding => unused_optional_dependencies;
+    UnusedDependencyFinding => unused_dependencies @ caveated;
+    UnusedDevDependencyFinding => unused_dev_dependencies @ caveated;
+    UnusedOptionalDependencyFinding => unused_optional_dependencies @ caveated;
     UnlistedDependencyFinding => unlisted_dependencies;
     UnlistedBinaryFinding => unlisted_binaries;
     DuplicateExportFinding => duplicate_exports;
@@ -242,7 +322,7 @@ impl RuleSeverity for UnusedClassMemberFinding {
     fn rule_severity(&self, source: &SeveritySource<'_>) -> Severity {
         use fallow_types::semantic::{SemanticCandidateDecisionKind, SemanticCompleteness};
 
-        source.for_path(&self.member.path, |rules| {
+        let severity = source.for_path(&self.member.path, |rules| {
             if rules.unused_class_members == Severity::Warn
                 && !rules.unused_class_members_configured
                 && self.reachability_caveats.is_empty()
@@ -256,7 +336,8 @@ impl RuleSeverity for UnusedClassMemberFinding {
             } else {
                 rules.unused_class_members
             }
-        })
+        });
+        cap_severity_for_caveats(severity, &self.reachability_caveats, source)
     }
 }
 
@@ -343,7 +424,8 @@ impl<T: GatedFinding + RuleSeverity> GatedRuleFinding for T {}
 /// overwrites any earlier value, so a second call with the same config gives
 /// the same result.
 pub fn apply_effective_severities(results: &mut AnalysisResults, config: &ResolvedConfig) {
-    let source = SeveritySource::from_config(config);
+    let source = SeveritySource::from_config(config)
+        .with_flow_caveat_cap(results.has_flow_parse_degradation);
     for_each_gated_finding(results, &mut |finding| {
         let severity = finding.rule_severity(&source);
         finding.set_effective_severity(gate(severity));
@@ -692,6 +774,7 @@ fn for_each_gated_finding(
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
         suppressed_semantic_groups: _,
+        has_flow_parse_degradation: _,
         // Security findings belong to `fallow security` and its own gate.
         security_findings: _,
         suppressed_security_findings: _,
@@ -846,6 +929,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
         suppressed_semantic_groups: _,
+        has_flow_parse_degradation: _,
         security_findings: _,
         suppressed_security_findings: _,
         security_unresolved_edge_files: _,

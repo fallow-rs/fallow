@@ -32,7 +32,8 @@ pub fn has_error_severity_findings(
     config: Option<&ResolvedConfig>,
     promote_warns: bool,
 ) -> bool {
-    let source = SeveritySource::new(rules, config, promote_warns);
+    let source = SeveritySource::new(rules, config, promote_warns)
+        .with_flow_caveat_cap(results.has_flow_parse_degradation);
     any_finding_with_severity(results, &source, Severity::Error)
 }
 
@@ -48,7 +49,8 @@ pub fn count_error_severity_findings(
     config: Option<&ResolvedConfig>,
     promote_warns: bool,
 ) -> usize {
-    let source = SeveritySource::new(rules, config, promote_warns);
+    let source = SeveritySource::new(rules, config, promote_warns)
+        .with_flow_caveat_cap(results.has_flow_parse_degradation);
     count_findings_with_severity(results, &source, Severity::Error)
 }
 

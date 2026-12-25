@@ -1414,13 +1414,19 @@ versions describe those releases.
   and the LSP offers no `Remove unused export` and no `Delete this unused file`
   quick fix while a caveat stands.
 
-  What stays the same: the finding is still reported, unfiltered, at the same
-  severity, with the same number of actions in the same order (`actions[0].type`
-  is unchanged) and its suppress alternative intact. Exit codes do not move. The
-  array is omitted when empty, so a run that read every file it discovered is
-  byte-identical and no `schema_version` moves. Store members carry the caveat as
-  disclosure only: no surface offers a mutation for one, so there is nothing to
-  withhold, but every surface that reports one still names it.
+  What stays the same: the finding is still reported, unfiltered, with the same
+  number of actions in the same order (`actions[0].type` is unchanged) and its
+  suppress alternative intact. For generic syntax errors, skipped large files,
+  and hidden folders, severity and exit codes do not move. When a run degrades
+  on Flow syntax (`source-parse-degraded` with `flow_syntax: true`), affected
+  dead-code findings carrying `incomplete-file-analysis` or
+  `incomplete-import-graph` are capped from `error` to `warn` so the default
+  `error-severity-findings` gate passes; `--fail-on-findings` and `--ci` still
+  promote them to `error`. The array is omitted when empty, so a run that read
+  every file it discovered is byte-identical and no `schema_version` moves.
+  Store members carry the caveat as disclosure only: no surface offers a
+  mutation for one, so there is nothing to withhold, but every surface that
+  reports one still names it.
 - **`fallow fix` withholds a mutation whose finding carries a caveat**: the
   write is declined, not attempted, and the decision is keyed on the presence of
   a caveat rather than on which diagnostic produced it.

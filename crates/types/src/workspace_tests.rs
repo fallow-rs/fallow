@@ -650,6 +650,7 @@ fn source_never_analyzed_covers_every_file_the_run_did_not_read() {
     let degraded = WorkspaceDiagnosticKind::SourceParseDegraded {
         error_count: 3,
         panicked: false,
+        flow_syntax: false,
     };
     assert!(
         !degraded.source_never_analyzed(),

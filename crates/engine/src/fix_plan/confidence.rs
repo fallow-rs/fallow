@@ -407,6 +407,7 @@ mod tests {
             WorkspaceDiagnosticKind::SourceParseDegraded {
                 error_count: 1,
                 panicked: false,
+                flow_syntax: false,
             },
             WorkspaceDiagnosticKind::SourceNestingTooDeep { limit: 1 },
         ];
@@ -430,6 +431,7 @@ mod tests {
         let parse = || WorkspaceDiagnosticKind::SourceParseDegraded {
             error_count: 1,
             panicked: false,
+            flow_syntax: false,
         };
         // `lib/a.ts` sorts before `src/.tool` by path alone, so only the
         // rank of the kind puts the hidden folder first.
@@ -536,6 +538,7 @@ mod tests {
                 WorkspaceDiagnosticKind::SourceParseDegraded {
                     error_count: 1,
                     panicked: false,
+                    flow_syntax: false,
                 },
             ),
             WorkspaceDiagnostic::new(

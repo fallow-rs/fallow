@@ -604,3 +604,180 @@ fn the_human_run_says_a_too_deep_file_nests_too_deep() {
         output.stderr
     );
 }
+
+fn flow_project() -> TempDir {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "flow-repro",
+  "version": "1.0.0",
+  "private": true,
+  "main": "src/index.js",
+  "dependencies": { "cors": "^2.8.5" },
+  "devDependencies": { "@babel/plugin-transform-flow-strip-types": "^7.0.0" }
+}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        root.join("src/index.js"),
+        "// @flow\nimport type { Opts } from './types';\nimport cors from 'cors';\nimport { load } from './load';\nexport function start(o: Opts): void { load(o); cors(); }\n",
+    )
+    .expect("index.js");
+    std::fs::write(
+        root.join("src/load.js"),
+        "// @flow\nimport { helper } from './helper';\nexport function load(o: { a?: number }): void { helper(o); }\n",
+    )
+    .expect("load.js");
+    std::fs::write(
+        root.join("src/helper.js"),
+        "export function helper(o) { return o; }\n",
+    )
+    .expect("helper.js");
+    std::fs::write(
+        root.join("src/types.js"),
+        "// @flow\nexport type Opts = {| a?: number |};\n",
+    )
+    .expect("types.js");
+    dir
+}
+
+#[test]
+fn flow_parse_degraded_downgrades_caveated_findings_to_warn_and_summarizes_stderr() {
+    let project = flow_project();
+    let (output, json) = run_json(&project, "dead-code", &[]);
+    assert_eq!(
+        output.code, 0,
+        "caveated findings from Flow parse errors must not fail error-severity-findings gate; stderr: {}",
+        output.stderr
+    );
+    assert_eq!(
+        json["gate_outcomes"]["error-severity-findings"]["status"], "pass",
+        "gate_outcomes: {}",
+        json["gate_outcomes"]
+    );
+    let findings = json["findings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected findings array in: {json}"));
+    assert!(!findings.is_empty(), "expected findings in: {json}");
+    for finding in findings {
+        assert_eq!(
+            finding["severity"], "warn",
+            "caveated finding must have warn severity: {finding}"
+        );
+        assert_eq!(
+            finding["details"]["effective_severity"], "warn",
+            "caveated finding must have warn effective_severity: {finding}"
+        );
+    }
+    let parse_diags: Vec<&Value> = json["workspace_diagnostics"]
+        .as_array()
+        .expect("workspace_diagnostics")
+        .iter()
+        .filter(|d| d["kind"] == "source-parse-degraded")
+        .collect();
+    assert_eq!(parse_diags.len(), 3, "parse_diags: {parse_diags:?}");
+    assert!(
+        parse_diags.iter().all(|d| d["flow_syntax"] == true),
+        "Flow files must set flow_syntax: {parse_diags:?}"
+    );
+    assert!(
+        parse_diags.iter().all(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Flow") && !m.contains("ignorePatterns"))
+        }),
+        "Flow diagnostics must mention Flow without suggesting ignorePatterns: {parse_diags:?}"
+    );
+
+    let (strict_output, strict_json) = run_json(&project, "dead-code", &["--fail-on-findings"]);
+    assert_eq!(
+        strict_output.code, 1,
+        "--fail-on-findings must still fail on Flow-caveated findings; stderr: {}",
+        strict_output.stderr
+    );
+    let strict_findings = strict_json["findings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected findings array in: {strict_json}"));
+    assert!(!strict_findings.is_empty());
+    assert!(
+        strict_findings
+            .iter()
+            .all(|f| f["details"]["effective_severity"] == "error"),
+        "--fail-on-findings must promote Flow-capped warnings to error: {strict_findings:?}"
+    );
+
+    let mut cmd = std::process::Command::new(crate::common::fallow_bin());
+    cmd.env_remove("RUST_LOG")
+        .env_remove("FALLOW_QUIET")
+        .env_remove("CI")
+        .args(["dead-code", "--root", root_arg(&project), "--no-cache"]);
+    let human = CommandOutput::from_process(cmd.output().expect("run fallow"));
+    assert_eq!(human.code, 0, "stderr: {}", human.stderr);
+    let parse_warning_lines: Vec<&str> = human
+        .stderr
+        .lines()
+        .filter(|line| line.contains("Flow"))
+        .collect();
+    assert_eq!(
+        parse_warning_lines.len(),
+        1,
+        "multiple Flow parse degradations must collapse into one stderr summary line; stderr:\n{}",
+        human.stderr
+    );
+    assert!(
+        parse_warning_lines[0].contains('3'),
+        "summary line must report the count: {}",
+        parse_warning_lines[0]
+    );
+}
+
+#[test]
+fn non_flow_syntax_error_keeps_dead_code_errors_and_audit_fails() {
+    let dir = TempDir::new().expect("temp project");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{ "name": "ts-syntax-repro", "version": "1.0.0", "private": true, "main": "src/index.ts" }"#,
+    )
+    .expect("package.json");
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").expect("index.ts");
+
+    git(root, &["init", "-q"]);
+    commit_all(root, "base");
+
+    std::fs::write(
+        root.join("src/index.ts"),
+        "export const ok = 1;\nconst y = ; foo(;\n",
+    )
+    .expect("broken index.ts");
+    std::fs::write(root.join("src/dead.ts"), "export const dead = 2;\n").expect("dead.ts");
+    commit_all(root, "add broken ts and dead file");
+
+    let (output, json) = run_json(&dir, "dead-code", &[]);
+    assert_eq!(
+        output.code, 1,
+        "non-Flow syntax error must not downgrade dead-code errors; stderr: {}",
+        output.stderr
+    );
+    let dead_finding = json["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .find(|f| f["rule"] == "unused-file")
+        .unwrap_or_else(|| panic!("expected unused-file finding in: {json}"));
+    assert_eq!(
+        dead_finding["details"]["effective_severity"], "error",
+        "non-Flow caveated finding must remain error: {dead_finding}"
+    );
+
+    let (audit_output, _) = run_json(&dir, "audit", &["--base", "HEAD~1"]);
+    assert_eq!(
+        audit_output.code, 1,
+        "audit --base on a commit adding a non-Flow syntax error + dead file must exit 1; stderr: {}",
+        audit_output.stderr
+    );
+}

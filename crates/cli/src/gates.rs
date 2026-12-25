@@ -450,6 +450,7 @@ mod tests {
             WorkspaceDiagnosticKind::SourceParseDegraded {
                 error_count: 2,
                 panicked,
+                flow_syntax: false,
             },
         )
     }

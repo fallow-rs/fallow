@@ -15075,6 +15075,10 @@
             "panicked": {
               "type": "boolean",
               "description": "`true` when the parser abandoned the file instead of recovering, so\nthe extracted module is a fragment at best."
+            },
+            "flow_syntax": {
+              "type": "boolean",
+              "description": "`true` when the file or project uses Flow syntax, which fallow does\nnot parse."
             }
           },
           "required": [
@@ -48648,6 +48652,10 @@
             "panicked": {
               "type": "boolean",
               "description": "`true` when the parser abandoned the file instead of recovering, so\nthe extracted module is a fragment at best."
+            },
+            "flow_syntax": {
+              "type": "boolean",
+              "description": "`true` when the file or project uses Flow syntax, which fallow does\nnot parse."
             }
           },
           "required": [

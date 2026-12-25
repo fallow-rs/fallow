@@ -357,6 +357,7 @@ pub fn parse_degraded_files(root: &Path, diagnostics: &[WorkspaceDiagnostic]) ->
             WorkspaceDiagnosticKind::SourceParseDegraded {
                 error_count,
                 panicked,
+                ..
             } => Some(GateFile {
                 path: fallow_types::path_util::display_relative(root, &diagnostic.path),
                 error_count,

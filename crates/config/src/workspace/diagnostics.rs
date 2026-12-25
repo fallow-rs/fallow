@@ -17,6 +17,9 @@
 //! surface is bounded.
 
 use std::path::{Path, PathBuf};
+
+#[path = "flow.rs"]
+mod flow;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -109,6 +112,7 @@ struct WarningGroups<'a> {
     glob_groups: Vec<(&'a str, Vec<&'a WorkspaceDiagnostic>)>,
     tsconfig_ref_misses: Vec<&'a WorkspaceDiagnostic>,
     missing_dir_groups: Vec<(&'a Path, Vec<&'a WorkspaceDiagnostic>)>,
+    flow_parse_degraded: Vec<&'a WorkspaceDiagnostic>,
 }
 
 /// Turn a batch of workspace diagnostics into the bounded set of stderr
@@ -138,6 +142,7 @@ fn plan_warnings(root: &Path, diagnostics: &[WorkspaceDiagnostic]) -> Vec<Planne
         glob_groups,
         tsconfig_ref_misses,
         missing_dir_groups,
+        flow_parse_degraded,
     } = group_warning_diagnostics(diagnostics, &canonical);
 
     for (pattern, group) in glob_groups {
@@ -186,6 +191,23 @@ fn plan_warnings(root: &Path, diagnostics: &[WorkspaceDiagnostic]) -> Vec<Planne
         });
     }
 
+    if let [only] = flow_parse_degraded.as_slice() {
+        plans.push(per_instance_warning(&canonical, only));
+    } else if !flow_parse_degraded.is_empty() {
+        let paths: Vec<&Path> = flow_parse_degraded
+            .iter()
+            .map(|d| d.path.as_path())
+            .collect();
+        plans.push(PlannedWarning {
+            dedupe_key: format!(
+                "{}::source-parse-degraded-flow-agg::{}",
+                canonical.display(),
+                paths.len(),
+            ),
+            message: build_flow_parse_degraded_group_message(root, &paths),
+        });
+    }
+
     plans
 }
 
@@ -197,6 +219,7 @@ fn group_warning_diagnostics<'a>(
     let mut glob_groups: Vec<(&str, Vec<&WorkspaceDiagnostic>)> = Vec::new();
     let mut tsconfig_ref_misses: Vec<&WorkspaceDiagnostic> = Vec::new();
     let mut missing_dir_groups: Vec<(&Path, Vec<&WorkspaceDiagnostic>)> = Vec::new();
+    let mut flow_parse_degraded: Vec<&WorkspaceDiagnostic> = Vec::new();
     for diag in diagnostics {
         if !diag.kind.warns_on_stderr() {
             continue;
@@ -216,6 +239,9 @@ fn group_warning_diagnostics<'a>(
                     None => missing_dir_groups.push((source, vec![diag])),
                 }
             }
+            WorkspaceDiagnosticKind::SourceParseDegraded {
+                flow_syntax: true, ..
+            } => flow_parse_degraded.push(diag),
             _ => plans.push(per_instance_warning(canonical, diag)),
         }
     }
@@ -224,6 +250,7 @@ fn group_warning_diagnostics<'a>(
         glob_groups,
         tsconfig_ref_misses,
         missing_dir_groups,
+        flow_parse_degraded,
     }
 }
 
@@ -658,11 +685,22 @@ fn source_read_failure_diagnostics(
         .collect()
 }
 
+/// Build the aggregated message for multiple Flow `source-parse-degraded` files
+/// (always called with `paths.len() >= 2`).
+fn build_flow_parse_degraded_group_message(root: &Path, paths: &[&Path]) -> String {
+    let (listed, count) = summarize_examples(root, paths);
+    format!(
+        "Could not parse {count} Flow files (e.g. {listed}). Fallow does not support Flow \
+         syntax. Imports, exports, and references they did not reach are missing from this run."
+    )
+}
+
 fn source_parse_degradation_diagnostics(
     config: &ResolvedConfig,
     degradations: &[fallow_types::extract::SourceParseDegradation],
 ) -> Vec<WorkspaceDiagnostic> {
     let root = config.root.as_path();
+    let project_flow = !degradations.is_empty() && flow::project_uses_flow(root);
     degradations
         .iter()
         .filter(|degradation| {
@@ -671,10 +709,11 @@ fn source_parse_degradation_diagnostics(
                 .is_ignored_path(root, &degradation.path)
         })
         .map(|degradation| {
-            let kind = degradation.nesting_limit.map_or(
-                WorkspaceDiagnosticKind::SourceParseDegraded {
+            let kind = degradation.nesting_limit.map_or_else(
+                || WorkspaceDiagnosticKind::SourceParseDegraded {
                     error_count: degradation.error_count,
                     panicked: degradation.panicked,
+                    flow_syntax: flow::is_flow_source_file(&degradation.path, project_flow),
                 },
                 |limit| WorkspaceDiagnosticKind::SourceNestingTooDeep { limit },
             );
