@@ -245,6 +245,10 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
   `declare module` block or with a literal key in a `declare global` block,
   because tools generate these for each module, and the original module that a
   mock factory only spreads.
+- JSDoc `typeof import("./a")` without a member qualifier in `jsdoc_imports.rs`
+  credits literal bracket keys (`(typeof import("./a"))["v3"]`) as named
+  imports, and credits every other form with a type-only namespace import and
+  a default import.
 - A `TSExternalModuleDeclaration` body (`declare module '<specifier>'`, a
   module augmentation or ambient module declaration) contributes no file-level export surface. Its
   body is still walked for `typeof import()` and type-space references, and a

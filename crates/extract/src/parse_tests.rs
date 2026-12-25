@@ -545,3 +545,98 @@ fn scan_jsdoc_brace_stack_matches_offset_zero_rescan() {
         }
     }
 }
+
+#[test]
+fn scan_jsdoc_typeof_import_without_member_credits_whole_module() {
+    let imports = scan(" * @type {typeof import('./a.js')}");
+    assert_eq!(imports.len(), 2);
+    assert_eq!(imports[0].source, "./a.js");
+    assert_eq!(imports[0].imported_name(), ImportedName::Namespace);
+    assert!(imports[0].is_type_only);
+    assert!(imports[0].is_type_only_star);
+    assert_eq!(imports[1].source, "./a.js");
+    assert_eq!(imports[1].imported_name(), ImportedName::Default);
+    assert!(imports[1].is_type_only);
+    assert!(imports[1].is_type_only_star);
+}
+
+#[test]
+fn scan_jsdoc_typeof_import_with_member_credits_only_that_member() {
+    let imports = scan(" * @type {typeof import('./a.js').foo}");
+    assert_eq!(imports.len(), 1);
+    assert_eq!(imports[0].source, "./a.js");
+    assert_eq!(imports[0].imported_name(), ImportedName::Named("foo"));
+    assert!(imports[0].is_type_only);
+    assert!(!imports[0].is_type_only_star);
+}
+
+#[test]
+fn scan_jsdoc_typeof_import_multiline_and_wrapped() {
+    for body in [
+        " * @type {typeof\n *   import('./a.js')}",
+        " * @type {(typeof import('./a.js'))}",
+        " * @type {Pick<typeof import('./a.js'), 'read'>}",
+        " * @type {keyof typeof import('./a.js')}",
+        " * @type {(typeof import('./a.js'))[string]}",
+    ] {
+        let imports = scan(body);
+        assert_eq!(imports.len(), 2, "{body:?}: {imports:?}");
+        assert_eq!(imports[0].imported_name(), ImportedName::Namespace);
+        assert_eq!(imports[1].imported_name(), ImportedName::Default);
+        assert!(imports[0].is_type_only_star && imports[1].is_type_only_star);
+    }
+}
+
+#[test]
+fn scan_jsdoc_typeof_import_indexed_literal_keys() {
+    let single = scan(" * @type {(typeof import('./a.js'))[\"read\"]}");
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].imported_name(), ImportedName::Named("read"));
+    assert!(!single[0].is_type_only_star);
+
+    let union = scan(" * @type {(typeof import('./a.js'))['read' | 'used']}");
+    assert_eq!(union.len(), 2);
+    assert_eq!(union[0].imported_name(), ImportedName::Named("read"));
+    assert_eq!(union[1].imported_name(), ImportedName::Named("used"));
+
+    let leading_pipe = scan(" * @type {(typeof import('./a.js'))[ | 'read' | 'used' ]}");
+    assert_eq!(leading_pipe.len(), 2);
+    assert_eq!(leading_pipe[0].imported_name(), ImportedName::Named("read"));
+    assert_eq!(leading_pipe[1].imported_name(), ImportedName::Named("used"));
+}
+
+#[test]
+fn scan_jsdoc_typeof_import_brace_on_line_after_tag() {
+    let whole = scan(" * @type\n * {typeof import('./a.js')}");
+    assert_eq!(whole.len(), 2);
+    assert_eq!(whole[0].imported_name(), ImportedName::Namespace);
+    assert_eq!(whole[1].imported_name(), ImportedName::Default);
+    assert!(whole[0].is_type_only_star && whole[1].is_type_only_star);
+
+    let indexed = scan(" * @type\n * {(typeof import('./a.js'))[\"read\"]}");
+    assert_eq!(indexed.len(), 1);
+    assert_eq!(indexed[0].imported_name(), ImportedName::Named("read"));
+
+    let param = scan(" * @param\n * { typeof import('./a.js') } a");
+    assert_eq!(param.len(), 2);
+    assert_eq!(param[0].imported_name(), ImportedName::Namespace);
+    assert_eq!(param[1].imported_name(), ImportedName::Default);
+
+    let continuation_member = scan(" * @type {typeof import('./a.js')\n * .read}");
+    assert_eq!(continuation_member.len(), 1);
+    assert_eq!(
+        continuation_member[0].imported_name(),
+        ImportedName::Named("read")
+    );
+}
+
+#[test]
+fn scan_jsdoc_typeof_requires_word_boundary_and_separator() {
+    let pref = scan(" * @type {mytypeof import('./a.js')}");
+    assert_eq!(pref.len(), 1);
+    assert_eq!(pref[0].imported_name(), ImportedName::SideEffect);
+
+    let glued = scan(" * @type {typeofimport('./a.js')}");
+    assert_eq!(glued.len(), 1);
+    assert_eq!(glued[0].imported_name(), ImportedName::SideEffect);
+}
