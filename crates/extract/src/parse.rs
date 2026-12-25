@@ -1422,6 +1422,7 @@ pub struct MockApiReferenceSpans {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SemanticUsage {
+    import_type_uses: crate::import_type_uses::ImportTypeUses,
     pub import_binding_usage: ImportBindingUsage,
     pub auto_import_candidates: Vec<String>,
     /// Names that a type position references and no binding of the program
@@ -1501,7 +1502,7 @@ fn report_unreferenced_import_equals_bindings(
 
 fallow_types::flag_set! {
     /// Flags for [`semantic_attachment::SemanticReferenceCandidates`].
-    struct CandidateFlags {
+    pub(crate) struct CandidateFlags {
         CALL_FACTS,
         COMPONENT_CONTRACTS,
         TEMPLATE_READS_ROOT,
@@ -1722,6 +1723,7 @@ fn compute_semantic_usage_with_candidates(
         },
     );
     SemanticUsage {
+        import_type_uses: crate::import_type_uses::collect(&semantic, imports, flags),
         import_binding_usage,
         auto_import_candidates,
         unresolved_type_names,
