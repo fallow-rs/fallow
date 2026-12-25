@@ -11,3 +11,6 @@
   spread.** In 4.0.1, `setupFiles: ["./setup.js"], ...ciOptions()` lost
   `./setup.js` when `ciOptions` returns its object only behind a condition. The
   file was then an `unused-file`.
+- **The job summary of `fallow audit` shows the growth of a function that also
+  exceeds a new limit.** In 4.0.1, the row of such a function had the status
+  `new` and no growth values.
