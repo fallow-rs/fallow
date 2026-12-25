@@ -159,7 +159,7 @@ fn settings_module_packages(source: &str) -> Vec<String> {
 
 /// The package name after the last `node_modules` path component of a module
 /// path. Both `/` and `\\` separate components.
-fn node_modules_package(module: &str) -> Option<String> {
+pub(super) fn node_modules_package(module: &str) -> Option<String> {
     if module.contains("://") {
         return None;
     }

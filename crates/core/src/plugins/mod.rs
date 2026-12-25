@@ -1776,6 +1776,7 @@ mod deno;
 mod dependency_cruiser;
 mod docusaurus;
 mod dotenv;
+mod dprint;
 mod drizzle;
 mod dumi;
 mod egg;
