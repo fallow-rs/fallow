@@ -6,7 +6,7 @@ use super::Plugin;
 
 const ENABLERS: &[&str] = &["dependency-cruiser"];
 
-const ALWAYS_USED: &[&str] = &[".dependency-cruiser.{js,cjs,mjs,json}"];
+const ALWAYS_USED: &[&str] = &[".dependency-cruiser.{js,cjs,mjs,ts,mts,cts,json}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["dependency-cruiser"];
 

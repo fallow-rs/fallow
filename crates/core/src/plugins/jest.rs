@@ -10,7 +10,7 @@
 //!
 //! 1. String paths / globs (`<rootDir>/packages/*` or
 //!    `<rootDir>/packages/*/jest.config.js`). Each match is resolved to a
-//!    concrete config file (`jest.config.{ts,js,mjs,cjs,json}` inside a
+//!    concrete config file (`jest.config.{ts,js,mjs,mts,cjs,cts,json}` inside a
 //!    matched directory, or the matched file itself) or a per-package
 //!    `package.json` carrying a top-level `"jest"` key. The resolved
 //!    config is parsed recursively.
@@ -69,7 +69,9 @@ const JEST_CONFIG_FILENAMES: &[&str] = &[
     "jest.config.ts",
     "jest.config.js",
     "jest.config.mjs",
+    "jest.config.mts",
     "jest.config.cjs",
+    "jest.config.cts",
     "jest.config.json",
 ];
 
@@ -94,15 +96,15 @@ define_plugin!(
     enablers: &["jest"],
     entry_patterns: DEFAULT_TEST_ENTRY_PATTERNS,
     config_patterns: &[
-        "jest.config.{ts,js,mjs,cjs}",
+        "jest.config.{ts,js,mjs,cjs,mts,cts}",
         "jest.config.json",
-        "jest-*.config.{ts,js,mjs,cjs}",
-        "jest.*.config.{ts,js,mjs,cjs}",
+        "jest-*.config.{ts,js,mjs,cjs,mts,cts}",
+        "jest.*.config.{ts,js,mjs,cjs,mts,cts}",
     ],
     always_used: &[
-        "jest.config.{ts,js,mjs,cjs}",
-        "jest-*.config.{ts,js,mjs,cjs}",
-        "jest.*.config.{ts,js,mjs,cjs}",
+        "jest.config.{ts,js,mjs,cjs,mts,cts}",
+        "jest-*.config.{ts,js,mjs,cjs,mts,cts}",
+        "jest.*.config.{ts,js,mjs,cjs,mts,cts}",
         "jest.setup.{ts,js,tsx,jsx}",
     ],
     tooling_dependencies: &["jest", "jest-environment-jsdom", "ts-jest", "babel-jest"],
@@ -364,7 +366,7 @@ fn inline_project_root_dir(raw: Option<&String>, config_dir: &Path) -> PathBuf {
 
 /// Resolve a `projects:` entry to one or more concrete Jest config files.
 ///
-/// Accepts directories (probed for any `jest.config.{ts,js,mjs,cjs,json}`,
+/// Accepts directories (probed for any `jest.config.{ts,js,mjs,mts,cjs,cts,json}`,
 /// then `package.json` with a `"jest"` key), direct config file paths,
 /// and glob patterns of either form.
 ///
@@ -411,7 +413,7 @@ fn expand_project_entry(
 }
 
 /// Probe a matched directory for a recognised Jest config in resolution
-/// order: dedicated `jest.config.{ts,js,mjs,cjs,json}` first, then
+/// order: dedicated `jest.config.{ts,js,mjs,mts,cjs,cts,json}` first, then
 /// `package.json` carrying a top-level `"jest"` key. A candidate that is a
 /// symlink to a file outside `project_root` is skipped.
 fn probe_directory_for_jest_config(dir: &Path, project_root: &Path) -> Option<PathBuf> {

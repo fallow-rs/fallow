@@ -54,10 +54,14 @@ const LINT_STAGED_JS_FILES: &[&str] = &[
     ".lintstagedrc.cjs",
     ".lintstagedrc.mjs",
     ".lintstagedrc.ts",
+    ".lintstagedrc.mts",
+    ".lintstagedrc.cts",
     "lint-staged.config.js",
     "lint-staged.config.cjs",
     "lint-staged.config.mjs",
     "lint-staged.config.ts",
+    "lint-staged.config.mts",
+    "lint-staged.config.cts",
 ];
 
 /// The package.json keys that hold hook or staged-file commands.

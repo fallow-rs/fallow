@@ -32,9 +32,9 @@ const ENTRY_PATTERNS: &[&str] = &[
 /// stays an ordinary module.
 const NESTED_THEME_COMPONENT: &str = "src/theme/**/[A-Z]*.{ts,tsx,js,jsx}";
 
-const CONFIG_PATTERNS: &[&str] = &["docusaurus.config.{js,ts,mjs}"];
+const CONFIG_PATTERNS: &[&str] = &["docusaurus.config.{js,ts,mjs,cjs,mts,cts}"];
 
-const ALWAYS_USED: &[&str] = &["docusaurus.config.{js,ts,mjs}"];
+const ALWAYS_USED: &[&str] = &["docusaurus.config.{js,ts,mjs,cjs,mts,cts}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
     "@docusaurus/core",

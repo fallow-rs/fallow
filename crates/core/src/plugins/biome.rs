@@ -7,7 +7,7 @@ use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["@biomejs/biome"];
 
-const CONFIG_PATTERNS: &[&str] = &["biome.json", "biome.jsonc"];
+const CONFIG_PATTERNS: &[&str] = &["biome.json", "biome.jsonc", ".biome.json", ".biome.jsonc"];
 
 const ALWAYS_USED: &[&str] = CONFIG_PATTERNS;
 

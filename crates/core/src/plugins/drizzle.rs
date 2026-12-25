@@ -14,9 +14,9 @@ const ENABLERS: &[&str] = &["drizzle-orm"];
 
 const ENTRY_PATTERNS: &[&str] = &["drizzle/**/*.{ts,js}"];
 
-const CONFIG_PATTERNS: &[&str] = &["drizzle.config.{ts,js,mjs}"];
+const CONFIG_PATTERNS: &[&str] = &["drizzle.config.{ts,js,mjs,json}"];
 
-const ALWAYS_USED: &[&str] = &["drizzle.config.{ts,js,mjs}"];
+const ALWAYS_USED: &[&str] = &["drizzle.config.{ts,js,mjs,json}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["drizzle-orm", "drizzle-kit"];
 

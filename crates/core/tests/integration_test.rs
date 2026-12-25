@@ -980,6 +980,8 @@ mod issue_6547_package_augmentation;
 mod issue_704_auto_import_components;
 #[path = "integration_test/issue_7239_tool_config_files.rs"]
 mod issue_7239_tool_config_files;
+#[path = "integration_test/issue_7388_tool_config_names.rs"]
+mod issue_7388_tool_config_names;
 #[path = "integration_test/issue_739_script_auto_imports.rs"]
 mod issue_739_script_auto_imports;
 #[path = "integration_test/issue_740_pinia_store_auto_imports.rs"]
