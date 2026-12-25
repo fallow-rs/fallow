@@ -29,6 +29,8 @@ pub fn find_boundary_violations(
 ) -> Vec<BoundaryViolation> {
     let mut violations = Vec::new();
     let mut zone_cache: FxHashMap<FileId, Option<String>> = FxHashMap::default();
+    let mut chain_origin_cache: FxHashMap<(FileId, &str, bool), Option<ChainOrigin>> =
+        FxHashMap::default();
     let mut ctx = BoundaryContext {
         graph,
         config,
@@ -40,7 +42,13 @@ pub fn find_boundary_violations(
     (ctx.public_files, ctx.public_file_ids) = collect_public_files(&mut zone_cache, &ctx);
 
     for node in graph.modules() {
-        collect_node_boundary_violations(&mut violations, node, &mut zone_cache, &ctx);
+        collect_node_boundary_violations(
+            &mut violations,
+            node,
+            &mut zone_cache,
+            &mut chain_origin_cache,
+            &ctx,
+        );
     }
 
     let classified_zones: FxHashSet<&str> =
@@ -119,11 +127,12 @@ fn classify_boundary_zone(
     zone
 }
 
-fn collect_node_boundary_violations(
+fn collect_node_boundary_violations<'a>(
     violations: &mut Vec<BoundaryViolation>,
     node: &ModuleNode,
     zone_cache: &mut FxHashMap<FileId, Option<String>>,
-    ctx: &BoundaryContext<'_>,
+    chain_origin_cache: &mut FxHashMap<(FileId, &'a str, bool), Option<ChainOrigin>>,
+    ctx: &BoundaryContext<'a>,
 ) {
     let Some(from_zone) = classify_boundary_zone(node.file_id, zone_cache, ctx) else {
         return;
@@ -161,12 +170,15 @@ fn collect_node_boundary_violations(
         if let Some(reason) = edge_violation(node.file_id, edge, zone_cache, ctx) {
             judged_targets.insert(summary.target);
             push_boundary_violation(violations, node, edge, reason, zone_cache, ctx);
-        } else {
+        } else if !ctx.graph.modules()[summary.target.0 as usize]
+            .re_exports
+            .is_empty()
+        {
             barrel_edges.push((summary.target, summary.symbols));
         }
     }
 
-    for edge in chain_origin_edges(node, &barrel_edges, zone_cache, ctx) {
+    for edge in chain_origin_edges(node, &barrel_edges, zone_cache, chain_origin_cache, ctx) {
         if !judged_targets.insert(edge.target_id) {
             continue;
         }
@@ -193,11 +205,12 @@ struct BoundaryEdge {
 /// Namespace, star, and side-effect edges stay judged by their direct target.
 /// A symbol whose chain holds a hop that is itself a boundary violation is
 /// dropped, because that hop already gets its own finding.
-fn chain_origin_edges(
+fn chain_origin_edges<'a>(
     node: &ModuleNode,
-    barrel_edges: &[(FileId, EdgeSymbols<'_>)],
+    barrel_edges: &[(FileId, EdgeSymbols<'a>)],
     zone_cache: &mut FxHashMap<FileId, Option<String>>,
-    ctx: &BoundaryContext<'_>,
+    chain_origin_cache: &mut FxHashMap<(FileId, &'a str, bool), Option<ChainOrigin>>,
+    ctx: &BoundaryContext<'a>,
 ) -> Vec<BoundaryEdge> {
     let import_refs = barrel_edges.iter().flat_map(|&(barrel_id, symbols)| {
         symbols
@@ -242,8 +255,14 @@ fn chain_origin_edges(
 
     let mut origins: Vec<BoundaryEdge> = Vec::new();
     for (barrel_id, name, is_type_only, span_start) in import_refs.chain(re_export_refs) {
-        let Some(origin) = resolve_chain_origin(barrel_id, name, is_type_only, zone_cache, ctx)
-        else {
+        let Some(origin) = resolve_chain_origin(
+            barrel_id,
+            name,
+            is_type_only,
+            zone_cache,
+            chain_origin_cache,
+            ctx,
+        ) else {
             continue;
         };
         if origin.file_id == barrel_id {
@@ -268,6 +287,7 @@ fn chain_origin_edges(
     origins
 }
 
+#[derive(Clone, Copy)]
 struct ChainOrigin {
     file_id: FileId,
     type_only: bool,
@@ -280,10 +300,34 @@ struct ChainOrigin {
 /// file (issue #4760). A barrel that is itself public returns itself, and the
 /// caller then keeps the verdict of the direct edge.
 ///
-/// Returns `None` when the name does not resolve to one declaration, when the
-/// chain has a cycle, or when a hop in the chain breaks the rules of the
-/// zone that owns the re-exporting file.
-fn resolve_chain_origin(
+/// Returns `None` when the target has no re-exports, when the name does not
+/// resolve to one declaration, when the chain has a cycle, or when a hop in
+/// the chain breaks the rules of the zone that owns the re-exporting file.
+fn resolve_chain_origin<'a>(
+    barrel_id: FileId,
+    name: &'a str,
+    import_type_only: bool,
+    zone_cache: &mut FxHashMap<FileId, Option<String>>,
+    chain_origin_cache: &mut FxHashMap<(FileId, &'a str, bool), Option<ChainOrigin>>,
+    ctx: &BoundaryContext<'a>,
+) -> Option<ChainOrigin> {
+    if ctx.graph.modules()[barrel_id.0 as usize]
+        .re_exports
+        .is_empty()
+        || is_public_file(barrel_id, ctx)
+    {
+        return None;
+    }
+    let key = (barrel_id, name, import_type_only);
+    if let Some(&cached) = chain_origin_cache.get(&key) {
+        return cached;
+    }
+    let origin = resolve_chain_origin_uncached(barrel_id, name, import_type_only, zone_cache, ctx);
+    chain_origin_cache.insert(key, origin);
+    origin
+}
+
+fn resolve_chain_origin_uncached(
     barrel_id: FileId,
     name: &str,
     import_type_only: bool,
@@ -1065,5 +1109,126 @@ mod tests {
             ),
             "base-revision warning must differ from the current-revision warning"
         );
+    }
+
+    #[test]
+    fn barrel_chain_origin_pins_shared_value_and_type_only_imports() {
+        let root = PathBuf::from("/tmp/boundary-chain-pin");
+        let boundaries = BoundaryConfig {
+            zones: vec![
+                BoundaryZone {
+                    name: "ui".to_string(),
+                    patterns: vec!["src/ui/**".to_string()],
+                    ..BoundaryZone::default()
+                },
+                BoundaryZone {
+                    name: "shared".to_string(),
+                    patterns: vec!["src/shared/**".to_string()],
+                    ..BoundaryZone::default()
+                },
+                BoundaryZone {
+                    name: "db".to_string(),
+                    patterns: vec!["src/db/**".to_string()],
+                    ..BoundaryZone::default()
+                },
+            ],
+            rules: vec![
+                BoundaryRule {
+                    from: "ui".to_string(),
+                    allow: vec!["shared".to_string()],
+                    allow_type_only: vec!["db".to_string()],
+                },
+                BoundaryRule {
+                    from: "shared".to_string(),
+                    allow: vec!["db".to_string()],
+                    allow_type_only: vec![],
+                },
+            ],
+            ..BoundaryConfig::default()
+        };
+        let config = make_config(root.clone(), boundaries);
+        let names = [
+            "src/ui/a.ts",
+            "src/ui/b.ts",
+            "src/shared/index.ts",
+            "src/db/query.ts",
+            "src/shared/leaf.ts",
+            "src/ui/c.ts",
+        ];
+        let files: Vec<DiscoveredFile> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| DiscoveredFile {
+                id: FileId(i as u32),
+                path: root.join(name),
+                size_bytes: 100,
+            })
+            .collect();
+        let entry_points = vec![EntryPoint {
+            path: files[0].path.clone(),
+            source: EntryPointSource::ManualEntry,
+        }];
+        let make_imp = |to: u32, imported: &str, type_only: bool| crate::resolve::ResolvedImport {
+            target: crate::resolve::ResolveResult::InternalModule(FileId(to)),
+            info: fallow_types::extract::ImportInfo::named("./x".to_string(), imported.to_string())
+                .with_spans(
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::new(0, 10),
+                    oxc_span::Span::default(),
+                )
+                .with_type_only(type_only),
+        };
+        let mut resolved: Vec<ResolvedModule> = files
+            .iter()
+            .map(|f| resolved_module(f.id, f.path.clone()))
+            .collect();
+        resolved[0].resolved_imports =
+            vec![make_imp(2, "runQuery", false), make_imp(4, "helper", false)];
+        resolved[1].resolved_imports = vec![
+            make_imp(2, "runQuery", false),
+            make_imp(2, "runQuery", true),
+        ];
+        // Type-only consumer: shares `(index, "runQuery")` with value consumers above,
+        // so `import_type_only` must stay part of the memo key.
+        resolved[5].resolved_imports = vec![make_imp(2, "runQuery", true)];
+        resolved[2].re_exports = vec![crate::resolve::ResolvedReExport {
+            target: crate::resolve::ResolveResult::InternalModule(FileId(3)),
+            info: fallow_types::extract::ReExportInfo {
+                source: "../db/query".to_string(),
+                imported_name: "runQuery".to_string(),
+                exported_name: "runQuery".to_string(),
+                is_type_only: false,
+                span: oxc_span::Span::new(0, 10),
+                statement_span: oxc_span::Span::new(0, 10),
+                source_span: oxc_span::Span::new(0, 10),
+                visibility: fallow_types::extract::VisibilityTag::None,
+                expected_unused_reason: None,
+            },
+        }];
+        resolved[3].exports = vec![fallow_types::extract::ExportInfo::named(
+            "runQuery".to_string(),
+            false,
+            oxc_span::Span::new(0, 10),
+        )]
+        .into();
+        resolved[4].exports = vec![fallow_types::extract::ExportInfo::named(
+            "helper".to_string(),
+            false,
+            oxc_span::Span::new(0, 10),
+        )]
+        .into();
+
+        let graph = ModuleGraph::build(&resolved, &entry_points, &files);
+        let violations = find_boundary_violations(
+            &graph,
+            &config,
+            &SuppressionContext::empty(),
+            &FxHashMap::default(),
+        );
+        assert_eq!(violations.len(), 2);
+        assert_eq!(violations[0].from_path, files[0].path);
+        assert_eq!(violations[0].to_path, files[3].path);
+        assert_eq!(violations[1].from_path, files[1].path);
+        assert_eq!(violations[1].to_path, files[3].path);
     }
 }

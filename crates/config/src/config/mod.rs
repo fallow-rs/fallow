@@ -44,6 +44,7 @@ mod tracked_deserializer;
 mod type_aware;
 mod used_class_members;
 mod workspace_settings;
+mod zone_matcher;
 
 pub use approved_dependencies::ApprovedDependencyRule;
 pub use audit_weakening::{FailOnWeakening, WeakeningKind};
