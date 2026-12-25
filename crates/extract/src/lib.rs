@@ -60,6 +60,7 @@ pub mod inventory;
 pub mod js_text;
 mod jsdoc_attach;
 mod jsdoc_deprecated;
+mod jsdoc_imports;
 mod literal_membership;
 pub mod mdx;
 mod module_info;
