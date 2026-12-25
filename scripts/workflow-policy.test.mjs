@@ -1187,7 +1187,7 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
     ),
   );
   assert.match(job, /fail-fast: false/);
-  for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == (\d+)/gmu)) {
+  for (const [, partition] of job.matchAll(/^ {8}if: .*matrix\.partition == '?(\d+)/gmu)) {
     assert.ok(partitions.includes(partition), `partition ${partition} is in the matrix`);
   }
   assert.match(
@@ -1218,7 +1218,11 @@ test("release runs the Windows tests, NAPI and lint checks without credentials",
   assert.match(lintJob, /type-aware-windows-candidate-smoke\.mjs/);
   assert.match(lintJob, /FALLOW_CANDIDATE_BIN:/);
   assert.match(job, /audit_orphan_sweep_removes_dead_pid_worktree/);
-  assert.match(job, /run_fallow_timeout_terminates_and_reaps_windows_job_tree/);
+  // The binary has no tests, so `--bin` selects none.
+  assert.match(
+    job,
+    /cargo test -p fallow-mcp --lib\n\s+server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree\n/,
+  );
 });
 
 test("release runs the test suite natively on arm64 Linux and Apple Silicon", () => {
