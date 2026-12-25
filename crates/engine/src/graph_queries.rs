@@ -459,59 +459,9 @@ impl<'a> QueryIndex<'a> {
             let Some(module) = self.modules_by_id.get(&node.file_id) else {
                 continue;
             };
-            for exp in module.exports.iter() {
-                if let Some(want_type_only) = filter.is_type_only
-                    && exp.is_type_only() != want_type_only
-                {
-                    continue;
-                }
-                let (name_str, is_default) = match &exp.name {
-                    ExportName::Default => ("default", true),
-                    ExportName::Named(n) => (n.as_str(), false),
-                };
-                if !name_set.is_empty() && !name_set.contains(name_str) {
-                    continue;
-                }
-                let (line, col) = span_to_line_col(&module.line_offsets, exp.span.start);
-                out.push(serde_json::json!({
-                    "path": rel,
-                    "line": line,
-                    "col": col,
-                    "name": name_str,
-                    "isTypeOnly": exp.is_type_only(),
-                    "isDefault": is_default,
-                    "isReExport": false,
-                    "reExportSource": serde_json::Value::Null,
-                }));
-            }
+            collect_local_export_facts(rel, module, &filter, &name_set, &mut out);
             if filter.include_re_exports {
-                for re_exp in &module.re_exports {
-                    if let Some(want_type_only) = filter.is_type_only
-                        && re_exp.is_type_only != want_type_only
-                    {
-                        continue;
-                    }
-                    let name_str = re_exp.exported_name.as_str();
-                    if !name_set.is_empty() && !name_set.contains(name_str) {
-                        continue;
-                    }
-                    let anchor = if re_exp.statement_span.start < re_exp.statement_span.end {
-                        re_exp.statement_span.start
-                    } else {
-                        re_exp.span.start
-                    };
-                    let (line, col) = span_to_line_col(&module.line_offsets, anchor);
-                    out.push(serde_json::json!({
-                        "path": rel,
-                        "line": line,
-                        "col": col,
-                        "name": name_str,
-                        "isTypeOnly": re_exp.is_type_only,
-                        "isDefault": name_str == "default",
-                        "isReExport": true,
-                        "reExportSource": re_exp.source,
-                    }));
-                }
+                collect_reexport_facts(rel, module, &filter, &name_set, &mut out);
             }
         }
 
@@ -690,6 +640,76 @@ struct DependencyAgg {
     files: Vec<String>,
     import_count: usize,
     all_type_only: bool,
+}
+
+fn collect_local_export_facts(
+    rel: &str,
+    module: &ModuleInfo,
+    filter: &ExportsFilter,
+    name_set: &FxHashSet<&str>,
+    out: &mut Vec<serde_json::Value>,
+) {
+    for exp in module.exports.iter() {
+        if let Some(want_type_only) = filter.is_type_only
+            && exp.is_type_only() != want_type_only
+        {
+            continue;
+        }
+        let (name_str, is_default) = match &exp.name {
+            ExportName::Default => ("default", true),
+            ExportName::Named(n) => (n.as_str(), false),
+        };
+        if !name_set.is_empty() && !name_set.contains(name_str) {
+            continue;
+        }
+        let (line, col) = span_to_line_col(&module.line_offsets, exp.span.start);
+        out.push(serde_json::json!({
+            "path": rel,
+            "line": line,
+            "col": col,
+            "name": name_str,
+            "isTypeOnly": exp.is_type_only(),
+            "isDefault": is_default,
+            "isReExport": false,
+            "reExportSource": serde_json::Value::Null,
+        }));
+    }
+}
+
+fn collect_reexport_facts(
+    rel: &str,
+    module: &ModuleInfo,
+    filter: &ExportsFilter,
+    name_set: &FxHashSet<&str>,
+    out: &mut Vec<serde_json::Value>,
+) {
+    for re_exp in &module.re_exports {
+        if let Some(want_type_only) = filter.is_type_only
+            && re_exp.is_type_only != want_type_only
+        {
+            continue;
+        }
+        let name_str = re_exp.exported_name.as_str();
+        if !name_set.is_empty() && !name_set.contains(name_str) {
+            continue;
+        }
+        let anchor = if re_exp.statement_span.start < re_exp.statement_span.end {
+            re_exp.statement_span.start
+        } else {
+            re_exp.span.start
+        };
+        let (line, col) = span_to_line_col(&module.line_offsets, anchor);
+        out.push(serde_json::json!({
+            "path": rel,
+            "line": line,
+            "col": col,
+            "name": name_str,
+            "isTypeOnly": re_exp.is_type_only,
+            "isDefault": name_str == "default",
+            "isReExport": true,
+            "reExportSource": re_exp.source,
+        }));
+    }
 }
 
 fn record_module_dependencies(
