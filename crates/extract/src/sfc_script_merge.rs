@@ -1,6 +1,7 @@
 //! Merge script-local extraction into host-file coordinates.
 use super::*;
 use crate::visitor::VisitorFlags;
+use fallow_types::extract::SvelteInstanceScriptFact;
 
 pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) kind: SfcKind,
@@ -134,6 +135,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     input
         .html_template_assets
         .append(&mut extractor.take_html_template_assets());
+    push_svelte_instance_script(input, &extractor);
     extractor.merge_into(input.combined);
     crate::visitor::mark_template_callers(input.combined);
     input.combined.update_sfc_facts(|facts| {
@@ -141,6 +143,28 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
             event.span_start += input.script.byte_offset as u32;
         }
     });
+}
+
+/// Record the byte range of a Svelte instance script that has an `export`, so
+/// that an analysis can separate its props from the exports of the module
+/// script.
+fn push_svelte_instance_script(
+    input: &mut SfcScriptMergeInput<'_>,
+    extractor: &ModuleInfoExtractor,
+) {
+    if input.kind != SfcKind::Svelte
+        || !is_template_visible_script(input.kind, input.script)
+        || extractor.exports.is_empty()
+    {
+        return;
+    }
+    let fact = SvelteInstanceScriptFact {
+        start: input.script.byte_offset as u32,
+        end: (input.script.byte_offset + input.script.body.len()) as u32,
+    };
+    let mut semantic_facts = std::mem::take(&mut input.combined.semantic_facts).to_vec();
+    semantic_facts.push(SemanticFact::SvelteInstanceScript(fact));
+    input.combined.semantic_facts = semantic_facts.into();
 }
 
 /// Add the bindings of one script block that markup can use. A name that the

@@ -43,6 +43,9 @@ use entry_star::{EntryStarCredit, EntryStarCreditInput};
 #[path = "unused_exports_namespace_escapes.rs"]
 mod namespace_escapes;
 pub(super) use namespace_escapes::find_namespace_escape_candidates;
+#[path = "unused_exports_svelte.rs"]
+mod svelte;
+use svelte::SvelteInstanceScripts;
 #[path = "unused_exports_test_only.rs"]
 mod test_only;
 pub(super) use test_only::find_test_only_export_candidates;
@@ -1353,8 +1356,13 @@ pub(super) fn find_duplicate_exports_with_plugins(
     resolved_modules: &[crate::resolve::ResolvedModule],
 ) -> Vec<DuplicateExport> {
     let dynamic_re_export_sources = build_dynamic_re_export_source_map(graph, resolved_modules);
-    let export_locations =
-        collect_duplicate_export_locations(graph, config, suppressions, plugin_result);
+    let export_locations = collect_duplicate_export_locations(
+        graph,
+        config,
+        suppressions,
+        plugin_result,
+        resolved_modules,
+    );
     let condition_families = ConditionTargetFamilies::build(resolved_modules);
     let collapse = AlternativeFiles {
         platform_families: is_react_native_active(plugin_result),
@@ -1399,10 +1407,12 @@ fn collect_duplicate_export_locations(
     config: &ResolvedConfig,
     suppressions: &SuppressionContext<'_>,
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
+    resolved_modules: &[crate::resolve::ResolvedModule],
 ) -> FxHashMap<String, Vec<ExportEntry>> {
     let ignore_matchers = config.compiled_ignore_exports.as_slice();
     let duplicate_contract_matchers = compile_duplicate_export_contract_matchers(plugin_result);
     let has_tanstack_router = is_tanstack_router_active(plugin_result);
+    let svelte_instance_scripts = SvelteInstanceScripts::collect(resolved_modules);
 
     let mut export_locations: FxHashMap<String, Vec<ExportEntry>> = FxHashMap::default();
 
@@ -1416,6 +1426,7 @@ fn collect_duplicate_export_locations(
                 ignore_matchers,
                 duplicate_contract_matchers: &duplicate_contract_matchers,
                 has_tanstack_router,
+                svelte_instance_scripts: &svelte_instance_scripts,
                 module_idx: idx,
                 module,
             },
@@ -1433,6 +1444,7 @@ struct DuplicateExportModuleInput<'a> {
     ignore_matchers: &'a [CompiledIgnoreExportRule],
     duplicate_contract_matchers: &'a PluginMatchers<'a>,
     has_tanstack_router: bool,
+    svelte_instance_scripts: &'a SvelteInstanceScripts<'a>,
     module_idx: usize,
     module: &'a ModuleNode,
 }
@@ -1488,6 +1500,12 @@ fn duplicate_export_entry(
         return None;
     }
     if export.span.start == 0 && export.span.end == 0 {
+        return None;
+    }
+    if input
+        .svelte_instance_scripts
+        .declares(input.module.file_id, export)
+    {
         return None;
     }
     let name = export.name.to_string();
