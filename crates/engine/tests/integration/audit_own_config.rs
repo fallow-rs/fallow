@@ -15,8 +15,9 @@ use serde_json::Value;
 
 use crate::common::{commit, git, run_audit, write};
 
-const ENTRY_INDEX_AND_EXTRA: &str = r#"{"entry": ["src/index.ts", "scripts/extra.ts"]}"#;
-const ENTRY_INDEX: &str = r#"{"entry": ["src/index.ts"]}"#;
+const ENTRY_INDEX_AND_EXTRA: &str =
+    r#"{"entry": ["src/index.ts", "scripts/extra.ts"], "rules": {"unused-file": "error"}}"#;
+const ENTRY_INDEX: &str = r#"{"entry": ["src/index.ts"], "rules": {"unused-file": "error"}}"#;
 
 /// `(path, introduced)` of each unused file in the dead-code section.
 fn unused_files(report: &Value) -> Vec<(String, bool)> {
