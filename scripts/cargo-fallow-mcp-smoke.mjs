@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Send each Rust route of the MCP server to a published cargo-fallow binary.
+// Send the Rust routes of the MCP server to a published cargo-fallow binary.
+// `mutation` with `kind: inspect` has no call, because it needs an earlier run.
 // The Rust tests use a stub that prints a report from the test, so they cannot
 // find a published release whose reports the server refuses.
 
@@ -13,6 +14,7 @@ import { fileURLToPath } from "node:url";
 
 const REPOSITORY = dirname(dirname(fileURLToPath(import.meta.url)));
 const TIMEOUT_MS = 120_000;
+const CLOSE_MS = 5_000;
 
 /** The published release. Change the version and the checksum together. */
 const VERSION = "0.7.1";
@@ -45,11 +47,21 @@ function download(folder) {
   const name = `cargo-fallow-${VERSION}-${TARGET}`;
   const archive = join(folder, `${name}.tar.gz`);
   const url = `https://github.com/fallow-rs/cargo-fallow/releases/download/v${VERSION}/${name}.tar.gz`;
-  const limits = ["--retry", "3", "--connect-timeout", "10", "--max-time", "60"];
-  execFileSync("curl", ["-fsSL", ...limits, "-o", archive, url], { stdio: "inherit" });
+  const limits = [
+    "--proto",
+    "=https",
+    "--retry",
+    "3",
+    "--connect-timeout",
+    "10",
+    "--max-time",
+    "30",
+  ];
+  const options = { stdio: "inherit", timeout: TIMEOUT_MS };
+  execFileSync("curl", ["-fsSL", ...limits, "-o", archive, url], options);
   const actual = createHash("sha256").update(readFileSync(archive)).digest("hex");
   if (actual !== SHA256) throw new Error(`${name} has the checksum ${actual}, not ${SHA256}`);
-  execFileSync("tar", ["-xzf", archive, "-C", folder], { stdio: "inherit" });
+  execFileSync("tar", ["-xzf", archive, "-C", folder], options);
   return join(folder, name, "cargo-fallow");
 }
 
@@ -61,15 +73,26 @@ function connect(server, cargoFallow, root) {
     stdio: ["pipe", "pipe", "inherit"],
   });
   const waiting = new Map();
-  createInterface({ input: child.stdout }).on("line", (line) => {
-    const message = JSON.parse(line);
-    waiting.get(message.id)?.(message);
+  let fail;
+  const failed = new Promise((_, reject) => {
+    fail = (reason) => reject(new Error(reason));
   });
-  const ended = new Promise((_, reject) => {
-    child.on("error", reject);
-    child.on("exit", (code) => reject(new Error(`the server ended with code ${code}`)));
+  failed.catch(() => {});
+  const timer = setTimeout(() => fail(`no answer after ${TIMEOUT_MS / 1000} seconds`), TIMEOUT_MS);
+  const closed = new Promise((done) => child.on("close", done));
+  child.on("error", (error) => fail(error.message));
+  child.on("exit", (code, signal) => fail(`the server ended with ${signal ?? `code ${code}`}`));
+  child.stdin.on("error", (error) => fail(`the server does not read: ${error.message}`));
+  const lines = createInterface({ input: child.stdout });
+  lines.on("close", () => fail("the server closed its output"));
+  lines.on("line", (line) => {
+    try {
+      const message = JSON.parse(line);
+      waiting.get(message.id)?.(message);
+    } catch {
+      fail(`the server printed a line that is not a message: ${line}`);
+    }
   });
-  ended.catch(() => {});
   const send = (message) =>
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   let id = 0;
@@ -79,9 +102,16 @@ function connect(server, cargoFallow, root) {
       id += 1;
       const answer = new Promise((done) => waiting.set(id, done));
       send({ id, method, params });
-      return Promise.race([answer, ended]);
+      return Promise.race([answer, failed]);
     },
-    close: () => child.kill(),
+    /** End the input, and kill a server that does not stop. */
+    async close() {
+      clearTimeout(timer);
+      const kill = setTimeout(() => child.kill("SIGKILL"), CLOSE_MS);
+      child.stdin.end();
+      await closed;
+      clearTimeout(kill);
+    },
   };
 }
 
@@ -98,11 +128,12 @@ async function run(server, cargoFallow, root) {
   const client = connect(server, cargoFallow, root);
   let failures = 0;
   try {
-    await client.request("initialize", {
+    const { error } = await client.request("initialize", {
       protocolVersion: "2025-11-25",
       capabilities: {},
       clientInfo: { name: "cargo-fallow-mcp-smoke", version: "0" },
     });
+    if (error) throw new Error(`the server refused initialize: ${JSON.stringify(error)}`);
     client.send({ method: "notifications/initialized" });
     for (const [name, args, kind] of ROUTES) {
       const reason = problem(
@@ -113,7 +144,7 @@ async function run(server, cargoFallow, root) {
       console.log(`${reason ? "FAIL" : "ok"} ${name} ${args.kind}${reason ? `: ${reason}` : ""}`);
     }
   } finally {
-    client.close();
+    await client.close();
   }
   return failures === 0 ? 0 : 1;
 }
@@ -136,9 +167,4 @@ if (paths.length !== 2 && !(paths.length === 1 && pinned)) {
   console.error(`Without <cargo-fallow>, Linux x64 downloads cargo-fallow ${VERSION}.`);
   process.exit(2);
 }
-const timer = setTimeout(() => {
-  console.error(`No answer after ${TIMEOUT_MS / 1000} seconds.`);
-  process.exit(1);
-}, TIMEOUT_MS);
 process.exitCode = await main(...paths.map((path) => resolve(path)));
-clearTimeout(timer);
