@@ -201,6 +201,97 @@ impl AnalysisCountsSnapshot {
             total_deps: defaults.total_deps,
         }
     }
+
+    /// Partition analysis counts across all groups in one pass over each
+    /// snapshot list.
+    ///
+    /// Matches [`Self::counts_for`] for every group bucket: a cycle counts once
+    /// per group that owns at least one cycle member, and an unused dependency
+    /// counts for each group that owns at least one file under the dependency's
+    /// workspace directory.
+    pub(crate) fn counts_by_group(
+        &self,
+        path_to_group: &rustc_hash::FxHashMap<&std::path::Path, usize>,
+        group_count: usize,
+        defaults: &crate::vital_signs::AnalysisCounts,
+    ) -> Vec<crate::vital_signs::AnalysisCounts> {
+        let mut out = vec![
+            crate::vital_signs::AnalysisCounts {
+                total_exports: 0,
+                dead_files: 0,
+                dead_exports: 0,
+                unused_deps: 0,
+                circular_deps: 0,
+                total_deps: defaults.total_deps,
+            };
+            group_count
+        ];
+        if group_count == 0 {
+            return out;
+        }
+        for path in &self.unused_file_paths {
+            if let Some(&group_idx) = path_to_group.get(path.as_path()) {
+                out[group_idx].dead_files += 1;
+            }
+        }
+        for path in &self.unused_export_paths {
+            if let Some(&group_idx) = path_to_group.get(path.as_path()) {
+                out[group_idx].dead_exports += 1;
+            }
+        }
+        for (path, &count) in &self.module_export_counts {
+            if let Some(&group_idx) = path_to_group.get(path.as_path()) {
+                out[group_idx].total_exports += count;
+            }
+        }
+        let mut cycle_groups: Vec<usize> = Vec::new();
+        for cycle in &self.circular_dep_groups {
+            cycle_groups.clear();
+            for path in cycle {
+                if let Some(&group_idx) = path_to_group.get(path.as_path()) {
+                    cycle_groups.push(group_idx);
+                }
+            }
+            cycle_groups.sort_unstable();
+            cycle_groups.dedup();
+            for &group_idx in &cycle_groups {
+                out[group_idx].circular_deps += 1;
+            }
+        }
+        if !self.unused_dep_package_paths.is_empty() {
+            let dep_roots: rustc_hash::FxHashSet<&std::path::Path> = self
+                .unused_dep_package_paths
+                .iter()
+                .filter_map(|dep_path| dep_path.parent())
+                .collect();
+            if !dep_roots.is_empty() {
+                let mut groups_by_root: rustc_hash::FxHashMap<
+                    &std::path::Path,
+                    rustc_hash::FxHashSet<usize>,
+                > = rustc_hash::FxHashMap::default();
+                for (&path, &group_idx) in path_to_group {
+                    for ancestor in path.ancestors() {
+                        if dep_roots.contains(ancestor) {
+                            groups_by_root
+                                .entry(ancestor)
+                                .or_default()
+                                .insert(group_idx);
+                        }
+                    }
+                }
+                for dep_path in &self.unused_dep_package_paths {
+                    if let Some(workspace_root) = dep_path.parent()
+                        && let Some(groups) = groups_by_root.get(workspace_root)
+                    {
+                        for &group_idx in groups {
+                            out[group_idx].unused_deps += 1;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Return true when an unused dependency's `package.json` path belongs to

@@ -65,19 +65,6 @@ pub(crate) struct AnalysisCounts {
     pub(crate) total_deps: usize,
 }
 
-/// Every unit's cyclomatic score, sorted, feeding the average, the critical
-/// share, and p90. The synthetic module-scope unit is included: its decision
-/// points are real branching, and leaving them out is what let a file's average
-/// read low while its top level was a guard ladder.
-fn collect_sorted_cyclomatic(input: &VitalSignsInput<'_>) -> Vec<u16> {
-    let mut values: Vec<u16> = input
-        .selected_modules()
-        .flat_map(|m| m.complexity.iter().map(|c| c.cyclomatic))
-        .collect();
-    values.sort_unstable();
-    values
-}
-
 fn average_cyclomatic(all_cyclomatic: &[u16]) -> f64 {
     if all_cyclomatic.is_empty() {
         return 0.0;
@@ -153,21 +140,26 @@ struct SelectedModuleMetrics {
     line_counts: Vec<u32>,
     param_counts: Vec<u8>,
     cyclomatic_population: fallow_output::CyclomaticPopulation,
+    all_cyclomatic: Vec<u16>,
 }
 
-fn selected_module_metrics(input: &VitalSignsInput<'_>) -> SelectedModuleMetrics {
+fn collect_module_metrics<'a>(
+    modules: impl Iterator<Item = &'a crate::source::ModuleInfo>,
+) -> SelectedModuleMetrics {
     let mut total_loc = 0;
     let mut line_counts = Vec::new();
     let mut param_counts = Vec::new();
     let mut cyclomatic_population = fallow_output::CyclomaticPopulation::default();
+    let mut all_cyclomatic = Vec::new();
 
-    for module in input.selected_modules() {
+    for module in modules {
         total_loc += module.line_offsets.len() as u64;
         // The synthetic module-scope unit is excluded from both distributions.
         // It has no parameter list, and its size is the distance between its
         // first and last decision point rather than a body anyone can shorten,
         // so it is not a refactoring signal in the unit-size profile.
         for unit in &module.complexity {
+            all_cyclomatic.push(unit.cyclomatic);
             let is_module = fallow_types::extract::is_synthetic_module_unit(&unit.name);
             let population = if is_module {
                 &mut cyclomatic_population.modules
@@ -186,55 +178,64 @@ fn selected_module_metrics(input: &VitalSignsInput<'_>) -> SelectedModuleMetrics
             param_counts.push(unit.param_count);
         }
     }
+    all_cyclomatic.sort_unstable();
 
     SelectedModuleMetrics {
         total_loc,
         line_counts,
         param_counts,
         cyclomatic_population,
+        all_cyclomatic,
     }
 }
 
-fn vital_sign_counts(input: &VitalSignsInput<'_>, total_loc: u64) -> Option<VitalSignsCounts> {
-    input.analysis_counts.as_ref().map(|ac| VitalSignsCounts {
-        total_files: input.total_files,
+fn vital_sign_counts(
+    ac: &AnalysisCounts,
+    total_files: usize,
+    file_scores: Option<&[FileHealthScore]>,
+    total_loc: u64,
+) -> VitalSignsCounts {
+    VitalSignsCounts {
+        total_files,
         total_exports: ac.total_exports,
         dead_files: ac.dead_files,
         dead_exports: ac.dead_exports,
         duplicated_lines: None,
         total_lines: Some(total_loc as usize),
-        files_scored: input.file_scores.map(<[_]>::len),
+        files_scored: file_scores.map(<[_]>::len),
         total_deps: ac.total_deps,
-    })
+    }
 }
 
-/// Compute vital signs from available health data.
-pub(crate) fn compute_vital_signs(input: &VitalSignsInput<'_>) -> VitalSigns {
-    let all_cyclomatic = collect_sorted_cyclomatic(input);
-    let avg_cyclomatic = average_cyclomatic(&all_cyclomatic);
-    let critical_complexity_pct = critical_complexity_pct(&all_cyclomatic);
-    let p90_cyclomatic = p90_cyclomatic(&all_cyclomatic);
+fn build_vital_signs_from_metrics(
+    module_metrics: SelectedModuleMetrics,
+    file_scores: Option<&[FileHealthScore]>,
+    hotspots: Option<&[HotspotEntry]>,
+    total_files: usize,
+    analysis_counts: Option<&AnalysisCounts>,
+) -> VitalSigns {
+    let avg_cyclomatic = average_cyclomatic(&module_metrics.all_cyclomatic);
+    let critical_complexity_pct = critical_complexity_pct(&module_metrics.all_cyclomatic);
+    let p90_cyclomatic = p90_cyclomatic(&module_metrics.all_cyclomatic);
 
     let (dead_file_pct, dead_export_pct, unused_dep_count, circular_dep_count) =
-        analysis_count_vitals(input.analysis_counts.as_ref(), input.total_files);
-    let unused_deps_per_k_files =
-        unused_dep_count.map(|count| per_k_files(count, input.total_files));
-    let circular_deps_per_k_files =
-        circular_dep_count.map(|count| per_k_files(count, input.total_files));
+        analysis_count_vitals(analysis_counts, total_files);
+    let unused_deps_per_k_files = unused_dep_count.map(|count| per_k_files(count, total_files));
+    let circular_deps_per_k_files = circular_dep_count.map(|count| per_k_files(count, total_files));
 
-    let (maintainability_avg, maintainability_low_pct) = maintainability_vitals(input.file_scores);
+    let (maintainability_avg, maintainability_low_pct) = maintainability_vitals(file_scores);
 
-    let (hotspot_count, hotspot_top_pct_count) = hotspot_vitals(input.hotspots, input.total_files);
+    let (hotspot_count, hotspot_top_pct_count) = hotspot_vitals(hotspots, total_files);
 
-    let module_metrics = selected_module_metrics(input);
-    let counts = vital_sign_counts(input, module_metrics.total_loc);
+    let counts = analysis_counts
+        .map(|ac| vital_sign_counts(ac, total_files, file_scores, module_metrics.total_loc));
     let functions_over_60_loc_per_k = functions_over_60_loc_per_k(&module_metrics.line_counts);
     let unit_size_profile = unit_size_profile(&module_metrics.line_counts);
 
     let unit_interfacing_profile =
-        unit_interfacing_profile(&module_metrics.param_counts, &all_cyclomatic);
+        unit_interfacing_profile(&module_metrics.param_counts, &module_metrics.all_cyclomatic);
 
-    let (p95_fan_in, coupling_high_pct) = if let Some(scores) = input.file_scores {
+    let (p95_fan_in, coupling_high_pct) = if let Some(scores) = file_scores {
         compute_coupling_concentration(scores)
     } else {
         (None, None)
@@ -275,6 +276,58 @@ pub(crate) fn compute_vital_signs(input: &VitalSignsInput<'_>) -> VitalSigns {
         top_render_fan_in: Vec::new(),
         total_loc: module_metrics.total_loc,
     }
+}
+
+/// Compute vital signs from available health data.
+pub(crate) fn compute_vital_signs(input: &VitalSignsInput<'_>) -> VitalSigns {
+    let module_metrics = collect_module_metrics(input.selected_modules());
+    build_vital_signs_from_metrics(
+        module_metrics,
+        input.file_scores,
+        input.hotspots,
+        input.total_files,
+        input.analysis_counts.as_ref(),
+    )
+}
+
+/// Compute vital signs and snapshot counts for a pre-partitioned module slice
+/// in one pass over the slice.
+pub(crate) fn compute_vital_signs_and_counts_for_slice(
+    modules: &[&crate::source::ModuleInfo],
+    file_scores: Option<&[FileHealthScore]>,
+    hotspots: Option<&[HotspotEntry]>,
+    total_files: usize,
+    analysis_counts: Option<AnalysisCounts>,
+) -> (VitalSigns, VitalSignsCounts) {
+    let module_metrics = collect_module_metrics(modules.iter().copied());
+    let total_lines = module_metrics.total_loc as usize;
+    let signs = build_vital_signs_from_metrics(
+        module_metrics,
+        file_scores,
+        hotspots,
+        total_files,
+        analysis_counts.as_ref(),
+    );
+    let (total_exports, dead_files, dead_exports, total_deps) =
+        analysis_counts.as_ref().map_or((0, 0, 0, 0), |counts| {
+            (
+                counts.total_exports,
+                counts.dead_files,
+                counts.dead_exports,
+                counts.total_deps,
+            )
+        });
+    let counts = VitalSignsCounts {
+        total_files,
+        total_exports,
+        dead_files,
+        dead_exports,
+        duplicated_lines: None,
+        total_lines: Some(total_lines),
+        files_scored: file_scores.map(<[_]>::len),
+        total_deps,
+    };
+    (signs, counts)
 }
 
 fn per_k_files(count: u32, total_files: usize) -> f64 {
