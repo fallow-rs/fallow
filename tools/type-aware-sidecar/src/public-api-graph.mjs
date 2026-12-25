@@ -10,6 +10,7 @@ import {
   isDeclaration,
   isProjectSource,
   resolveAlias,
+  sourceFileIdentity,
   stableDeclarationKey,
   stableSymbolIdentity,
   symbolForDeclaration,
@@ -17,8 +18,18 @@ import {
 import { signatureFingerprint } from "./signature-fingerprint.mjs";
 import { isTypePosition, location } from "./source-position.mjs";
 
-const { SignatureKind } = sync;
-const { isFunctionBody, isIdentifier, isPrivateIdentifier } = ast;
+const { SignatureKind, SymbolFlags } = sync;
+const {
+  isClassDeclaration,
+  isClassExpression,
+  isExportDeclaration,
+  isFunctionBody,
+  isIdentifier,
+  isImportTypeNode,
+  isPrivateIdentifier,
+  isQualifiedName,
+  isSourceFile,
+} = ast;
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 
@@ -53,9 +64,50 @@ const typeReferenceNodes = (declaration) => {
   return nodes;
 };
 
-const publicExportsFrom = (project, sourceFile) => {
+// `resolveAlias` keeps the alias when its module request does not resolve.
+const isUnresolvedAlias = (target) => (target.flags & SymbolFlags.Alias) !== 0;
+
+const isInInitializer = (declaration, node) => {
+  for (let current = node; current !== declaration; current = current.parent) {
+    if (current.parent.initializer === current) return true;
+  }
+  return false;
+};
+
+const isImportTypeName = (node) => {
+  const parent = node.parent;
+  return isImportTypeNode(parent) || (isQualifiedName(parent) && isImportTypeName(parent));
+};
+
+/** Whether a type name comes from a module request that does not resolve. */
+const isUnresolvedTypeName = (declaration, node, target) =>
+  !isInInitializer(declaration, node) &&
+  (target ? isUnresolvedAlias(target) : isImportTypeName(node));
+
+// The names behind `export * from` a module that does not resolve are not in
+// the exports of the entry point.
+const recordUnresolvedStarExports = (project, entryPoint, untypedExports) => {
+  const seen = new Set([entryPoint]);
+  for (const sourceFile of seen) {
+    const specifiers = sourceFile.statements
+      .filter((statement) => isExportDeclaration(statement) && !statement.exportClause)
+      .map((statement) => statement.moduleSpecifier);
+    if (specifiers.length === 0) continue;
+    project.checker.getSymbolAtLocation(specifiers).forEach((symbol, index) => {
+      if (!symbol) {
+        untypedExports.add(`${sourceFileIdentity(sourceFile)}\0* ${specifiers[index].text}`);
+      }
+      declarationsForSymbol(project, symbol)
+        .filter((declaration) => isSourceFile(declaration) && isProjectSource(project, declaration))
+        .forEach((declaration) => seen.add(declaration));
+    });
+  }
+};
+
+const publicExportsFrom = (project, sourceFile, untypedExports) => {
   const moduleSymbol = project.checker.getSymbolAtLocation(sourceFile);
   if (!moduleSymbol) return [];
+  recordUnresolvedStarExports(project, sourceFile, untypedExports);
   return project.checker.getExportsOfModule(moduleSymbol).flatMap((exportedSymbol) => {
     const target = resolveAlias(project.checker, exportedSymbol);
     return declarationsForSymbol(project, target)
@@ -73,11 +125,11 @@ const publicExportsFrom = (project, sourceFile) => {
   });
 };
 
-const collectPublicExports = (project, entryPoints) => {
+const collectPublicExports = (project, entryPoints, untypedExports) => {
   const exports = [];
   const publicKeys = new Set();
   entryPoints
-    .flatMap((sourceFile) => publicExportsFrom(project, sourceFile))
+    .flatMap((sourceFile) => publicExportsFrom(project, sourceFile, untypedExports))
     .forEach((entry) => {
       publicKeys.add(entry.key);
       exports.push(entry);
@@ -196,25 +248,42 @@ const recordPublicApiEdge = (root, project, state, exported, declaration, eviden
   }
 };
 
+// A member without a type annotation has no type name to scan.
+const inferredMemberTypes = (project, { declaration }) =>
+  isClassDeclaration(declaration) || isClassExpression(declaration)
+    ? declaration.members
+        .filter((member) => member.name && !member.type && !isPrivateMember(member))
+        .map((member) => symbolForDeclaration(project, member))
+        .filter(Boolean)
+        .map((symbol) =>
+          safeCheckerValue(
+            () => project.checker.getTypeOfSymbolAtLocation(symbol, declaration),
+            undefined,
+          ),
+        )
+    : [];
+
 const scanCheckerType = (root, project, state, exported) => {
   const symbol = symbolForDeclaration(project, exported.declaration);
   if (!symbol) return;
+  const target = resolveAlias(project.checker, symbol);
   const initial = safeCheckerValue(
-    () =>
-      project.checker.getTypeOfSymbolAtLocation(
-        resolveAlias(project.checker, symbol),
-        exported.declaration,
-      ),
+    () => project.checker.getTypeOfSymbolAtLocation(target, exported.declaration),
     undefined,
   );
   if (!initial) return;
-  const pending = [initial];
+  // The checker gives the error type as the value type of a symbol without a
+  // value: an interface, a type alias, or a namespace that holds only types.
+  const isTypeOnly =
+    (target.flags & SymbolFlags.Value) === 0 && !isUnresolvedAlias(target) && initial.isErrorType();
+  const pending = [...(isTypeOnly ? [] : [initial]), ...inferredMemberTypes(project, exported)];
   const seen = new Set();
   const evidence = location(root, exported.declaration);
   while (pending.length > 0) {
     const type = pending.pop();
     if (!type || seen.has(type.id)) continue;
     seen.add(type.id);
+    if (type.isErrorType()) state.untypedExports.add(exported.key);
     const namedDeclarations = checkerNamedTypeDeclarations(project, type);
     const declarations = namedDeclarations.filter((declaration) =>
       isProjectSource(project, declaration.getSourceFile()),
@@ -233,6 +302,9 @@ const scanPublicExport = (root, project, state, exported) => {
   const symbols = project.checker.getSymbolAtLocation(nodes);
   nodes.forEach((node, index) => {
     const target = resolveAlias(project.checker, symbols[index]);
+    if (isUnresolvedTypeName(exported.declaration, node, target)) {
+      state.untypedExports.add(exported.key);
+    }
     declarationsForSymbol(project, target)
       .filter((declaration) => publicTypeDeclaration(project, declaration))
       .forEach((declaration) =>
@@ -242,12 +314,13 @@ const scanPublicExport = (root, project, state, exported) => {
   scanCheckerType(root, project, state, exported);
 };
 
-const collectPublicApiEdges = (root, project, exports, publicKeys) => {
+const collectPublicApiEdges = (root, project, exports, { publicKeys, untypedExports }) => {
   const state = {
     edges: [],
     leaks: [],
     seenEdges: new Set(),
     publicKeys,
+    untypedExports,
     moduleExportsCache: new Map(),
   };
   exports.forEach((exported) => scanPublicExport(root, project, state, exported));
@@ -281,8 +354,22 @@ export const publicApiEntry = (root, project, edges, entry) => {
   };
 };
 
+/** The input gaps of a query that reads the public signatures. */
+export const signatureInputGaps = (untypedExports) =>
+  untypedExports.size > 0 ? [{ kind: "untyped-public-signature", count: untypedExports.size }] : [];
+
+/**
+ * The exports of `entryPoints`, the type edges and private type leaks of their
+ * signatures, and `untypedExports`: a key for each export that the checker
+ * cannot type, because its signature reaches the error type or its module
+ * request does not resolve.
+ */
 export const publicApiGraph = (root, project, entryPoints) => {
-  const { exports, publicKeys } = collectPublicExports(project, entryPoints);
-  const { edges, leaks } = collectPublicApiEdges(root, project, exports, publicKeys);
-  return { exports, edges, leaks };
+  const untypedExports = new Set();
+  const { exports, publicKeys } = collectPublicExports(project, entryPoints, untypedExports);
+  const { edges, leaks } = collectPublicApiEdges(root, project, exports, {
+    publicKeys,
+    untypedExports,
+  });
+  return { exports, edges, leaks, untypedExports };
 };

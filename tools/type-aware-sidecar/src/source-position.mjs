@@ -4,6 +4,7 @@ import { isDeclaration, relativePath } from "./semantic-identity.mjs";
 const {
   isExportDeclaration,
   isExportSpecifier,
+  isExpressionWithTypeArguments,
   isImportDeclaration,
   isImportSpecifier,
   isImportTypeNode,
@@ -31,7 +32,8 @@ const TYPE_POSITION_RULES = [
     (node) => isImportSpecifier(node) || isExportSpecifier(node),
     (node) => Boolean(node.isTypeOnly || node.parent?.parent?.isTypeOnly),
   ],
-  [isTypeNode, () => true],
+  // On tsrs, `isTypeNode` is false for the type of a heritage clause.
+  [(node) => isTypeNode(node) || isExpressionWithTypeArguments(node), () => true],
   [
     (node) => isDeclaration(node) || isImportDeclaration(node) || isExportDeclaration(node),
     () => false,

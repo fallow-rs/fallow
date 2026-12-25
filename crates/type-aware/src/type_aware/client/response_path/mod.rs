@@ -364,6 +364,7 @@ mod tests {
             ],
             total_evidence_count: 2,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             projects: Some(vec!["tsconfig.json".to_string()]),
             failed_projects: Vec::new(),
@@ -447,6 +448,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 2,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: vec![SemanticOmission {
                 reason_code: SemanticGapReason::DynamicBehavior,
                 count: 1,

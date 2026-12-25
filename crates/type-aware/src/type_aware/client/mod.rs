@@ -31,9 +31,9 @@ use fallow_types::semantic::{
     SemanticCandidateDecisionKind, SemanticCapability, SemanticCompleteness,
     SemanticContractEvidence, SemanticEditBlocker, SemanticEditGuard, SemanticFrameworkContract,
     SemanticFrameworkContractEvidence, SemanticGapReason, SemanticImpactConfidence,
-    SemanticImpactPath, SemanticNamespace, SemanticOmission, SemanticPrivateTypeLeak,
-    SemanticQuerySummary, SemanticReference, SemanticSourceLocation, SemanticSymbol,
-    SemanticSymbolImpact, SemanticSymbolTrace, TypeCouplingCycle, TypeCouplingEdge,
+    SemanticImpactPath, SemanticInputGap, SemanticNamespace, SemanticOmission,
+    SemanticPrivateTypeLeak, SemanticQuerySummary, SemanticReference, SemanticSourceLocation,
+    SemanticSymbol, SemanticSymbolImpact, SemanticSymbolTrace, TypeCouplingCycle, TypeCouplingEdge,
     TypeCouplingFile, TypeCouplingReport, TypeCouplingSummary,
 };
 use rustc_hash::FxHashMap;
@@ -231,6 +231,8 @@ struct SemanticQueryResponse {
     total_evidence_count: usize,
     truncated: bool,
     omissions: Vec<SemanticOmission>,
+    #[serde(default)]
+    input_gaps: Vec<SemanticInputGap>,
     #[serde(default)]
     projects: Option<Vec<String>>,
     #[serde(default)]
@@ -2036,6 +2038,7 @@ mod tests {
             evidence: vec![json!({"path": "src/config.ts"})],
             total_evidence_count: 1,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             projects: (operation == SemanticOperation::SymbolUse).then(Vec::new),
             failed_projects: Vec::new(),
@@ -2655,6 +2658,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 1,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             projects: None,
             failed_projects: Vec::new(),
@@ -2755,6 +2759,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: true,
+            input_gaps: Vec::new(),
             omissions: vec![SemanticOmission {
                 reason_code: SemanticGapReason::EvidenceLimit,
                 count: 1,
@@ -2821,6 +2826,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             projects: None,
             failed_projects: Vec::new(),
@@ -3066,6 +3072,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: vec![SemanticOmission {
                 reason_code: SemanticGapReason::BlockingDiagnostics,
                 count: 1,
@@ -3374,6 +3381,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             projects: Some(vec!["tsconfig.json".to_string()]),
             failed_projects: Vec::new(),

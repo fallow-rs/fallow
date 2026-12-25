@@ -4,7 +4,7 @@ import { createUnresolvedUses } from "./unresolved-uses.mjs";
 
 /**
  * Collect the uses that the checker cannot link to a source declaration, for
- * the edit blockers of the queries.
+ * the input gaps and the edit blockers of the queries.
  */
 export const createHiddenUses = (root, states) => {
   const packages = createPackageLookup(root);
@@ -13,9 +13,16 @@ export const createHiddenUses = (root, states) => {
   return {
     recordMemberReads: unresolved.recordMemberReads,
     tracksMemberReads: unresolved.tracksMemberReads,
-    editBlockers: (query, resolved) => [
-      ...buildOutput.editBlockers(query),
-      ...unresolved.editBlockers(query, resolved),
-    ],
+    /** The input gaps and edit blockers of a declaration that has no visible use. */
+    negativeEvidence: (query, resolved) => {
+      const inputGaps = unresolved.inputGaps(query, resolved);
+      return {
+        inputGaps,
+        editBlockers: [
+          ...buildOutput.editBlockers(query),
+          ...(inputGaps.length > 0 ? ["unresolved-types"] : []),
+        ],
+      };
+    },
   };
 };

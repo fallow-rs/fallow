@@ -49,6 +49,10 @@ fn add_type_aware_field_definitions(meta: &mut fallow_types::envelope::Meta) {
             "Bounded summary (count, causes, up to 5 sorted samples) of unresolved non-side-effect module requests in project-local files.".to_owned(),
         ),
         (
+            "type_aware.queries[].input_gaps".to_owned(),
+            "Unresolved types that can hide a use or a type from a query, as a count for each kind. Absent when the query has no gap. A gap does not change the query status.".to_owned(),
+        ),
+        (
             "type_aware.candidate_decisions".to_owned(),
             "Per-candidate Fallow decision with bounded checker evidence, contract relations, owning projects, and guarded-edit eligibility.".to_owned(),
         ),

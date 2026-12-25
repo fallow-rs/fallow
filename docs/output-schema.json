@@ -27178,6 +27178,13 @@
           },
           "description": "Counted omissions."
         },
+        "input_gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SemanticInputGap"
+          },
+          "description": "Input that the checker did not have, and that can change this result."
+        },
         "actions": {
           "type": "array",
           "items": {
@@ -55186,6 +55193,49 @@
         }
       ],
       "description": "Why a gate counts an item in another way than the report does.\n\nSerialized as kebab-case and published as an open set: a later version can\nadd a reason. A consumer that does not know a reason can still use `count`."
+    },
+    "SemanticInputGap": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "Kind of the missing input.",
+          "$ref": "#/definitions/SemanticInputGapKind"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Number of distinct requests, reads, classes or exports of this kind."
+        }
+      },
+      "required": [
+        "kind",
+        "count"
+      ],
+      "description": "Counted input that the checker did not have for one query.\n\nA gap does not change the status of the query."
+    },
+    "SemanticInputGapKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "unresolved-module-request",
+          "description": "An unresolved module request can name the module of the declaration."
+        },
+        {
+          "type": "string",
+          "const": "untyped-member-read",
+          "description": "A project with an unresolved request reads a member with the same name\nfrom a value without a known type."
+        },
+        {
+          "type": "string",
+          "const": "untyped-heritage",
+          "description": "A base class or an interface of the owning class has no known type."
+        },
+        {
+          "type": "string",
+          "const": "untyped-public-signature",
+          "description": "The signature of a public export has a part without a known type, or\nthe export comes from a module request that does not resolve."
+        }
+      ],
+      "description": "Kind of a use or a type that the checker cannot see, because a module\nrequest of a selected project does not resolve."
     },
     "FindingLocation": {
       "type": "object",

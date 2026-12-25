@@ -13,6 +13,7 @@ pub(super) fn query_summary(result: &SemanticQueryResponse) -> SemanticQuerySumm
         total_evidence_count: result.total_evidence_count,
         truncated: result.truncated,
         omissions: result.omissions.clone(),
+        input_gaps: result.input_gaps.clone(),
         actions: result.actions.clone(),
     }
 }

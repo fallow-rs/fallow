@@ -838,6 +838,11 @@ export type SemanticCompletenessRequirement = ("best-effort" | "complete")
  */
 export type SemanticGapReason = ("no-project" | "ambiguous-project" | "blocking-diagnostics" | "svelte-virtual-module-exports" | "unknown-symbol" | "unknown-entry-point" | "no-api-entry-point" | "evidence-limit" | "dynamic-behavior" | "virtual-dispatch" | "dynamic-member-access" | "decorated-declaration" | "optional-contract" | "accessor-pair" | "overload-set" | "attached-comment" | "abstract-declaration" | "incomplete-project-coverage" | "framework-contract-provenance" | "capacity" | "unsupported-syntax")
 /**
+ * Kind of a use or a type that the checker cannot see, because a module
+ * request of a selected project does not resolve.
+ */
+export type SemanticInputGapKind = ("unresolved-module-request" | "untyped-member-read" | "untyped-heritage" | "untyped-public-signature")
+/**
  * Value or type namespace for one exact declaration or reference.
  */
 export type SemanticNamespace = ("value" | "type")
@@ -5357,6 +5362,10 @@ truncated: boolean
  */
 omissions?: SemanticOmission[]
 /**
+ * Input that the checker did not have, and that can change this result.
+ */
+input_gaps?: SemanticInputGap[]
+/**
  * Plain next actions.
  */
 actions?: string[]
@@ -5368,6 +5377,18 @@ export interface SemanticOmission {
 reason_code: SemanticGapReason
 /**
  * Number of omitted items or relations.
+ */
+count: number
+}
+/**
+ * Counted input that the checker did not have for one query.
+ *
+ * A gap does not change the status of the query.
+ */
+export interface SemanticInputGap {
+kind: SemanticInputGapKind
+/**
+ * Number of distinct requests, reads, classes or exports of this kind.
  */
 count: number
 }

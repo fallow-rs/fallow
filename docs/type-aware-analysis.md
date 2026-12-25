@@ -154,7 +154,8 @@ files and demote out-of-scope hits to `edit_blockers`. Wire protocol 19 adds
 from wire `projects[]` entries so Fallow computes all global and per-project
 counts from final reconciled decisions. Wire protocol 23 adds the
 `unresolved-types` edit blocker. Wire protocol 24 adds the
-`build-output-types` edit blocker. `fallow setup type-aware cleanup` removes every install except
+`build-output-types` edit blocker. Wire protocol 25 adds the optional
+`input_gaps` field on query results. `fallow setup type-aware cleanup` removes every install except
 the one that Fallow uses now, and the `.partial-` and `.previous-`
 directories that an interrupted setup leaves. It keeps those directories
 while a setup holds the lock. It also asks for approval, or needs `--yes`.
@@ -755,6 +756,22 @@ blocker in these cases:
 
 An unresolved side-effect import and a missing dependency that nothing reads
 the member from do not give the blocker.
+
+The query also records these cases in `input_gaps`, in the query result and
+in `_meta.type_aware.queries[]`. Each item has a `kind` and a `count`. The
+field is absent when the query has no gap. A gap is a fact about the program,
+so it does not change the status, the assertion or the exit code.
+
+| `kind` | Query | `count` |
+| --- | --- | --- |
+| `unresolved-module-request` | `symbol-use` | Unresolved requests that can name the package of the declaration |
+| `untyped-member-read` | `symbol-use` | Reads of the member name from a value without a known type |
+| `untyped-heritage` | `symbol-use` | Class declarations of the member with a base type that has no known type |
+| `untyped-public-signature` | `api-surface`, `type-coupling` | Public exports whose signature reaches an unresolved type |
+
+A `symbol-use` query has gaps only when it found no use. The
+`build-output-types` edit blocker is not an input gap, because the types of
+the build output are known.
 
 A project that imports a built workspace package reads the declaration files
 of its build output. The checker then links a use to the output, not to the

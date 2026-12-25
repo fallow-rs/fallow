@@ -136,6 +136,7 @@ fn degrade_reason_when_gap_signatures_differ() {
         reason_code: None,
         total_evidence_count: 0,
         truncated: false,
+        input_gaps: Vec::new(),
         omissions: Vec::new(),
         actions: Vec::new(),
     }];

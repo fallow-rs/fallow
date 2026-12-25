@@ -303,6 +303,36 @@ pub struct SemanticOmission {
     pub count: usize,
 }
 
+/// Kind of a use or a type that the checker cannot see, because a module
+/// request of a selected project does not resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum SemanticInputGapKind {
+    /// An unresolved module request can name the module of the declaration.
+    UnresolvedModuleRequest,
+    /// A project with an unresolved request reads a member with the same name
+    /// from a value without a known type.
+    UntypedMemberRead,
+    /// A base class or an interface of the owning class has no known type.
+    UntypedHeritage,
+    /// The signature of a public export has a part without a known type, or
+    /// the export comes from a module request that does not resolve.
+    UntypedPublicSignature,
+}
+
+/// Counted input that the checker did not have for one query.
+///
+/// A gap does not change the status of the query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SemanticInputGap {
+    /// Kind of the missing input.
+    pub kind: SemanticInputGapKind,
+    /// Number of distinct requests, reads, classes or exports of this kind.
+    pub count: usize,
+}
+
 /// Conservative outcome for one existing Fallow dead-code candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -520,6 +550,9 @@ pub struct SemanticQuerySummary {
     /// Counted omissions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub omissions: Vec<SemanticOmission>,
+    /// Input that the checker did not have, and that can change this result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input_gaps: Vec<SemanticInputGap>,
     /// Plain next actions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<String>,

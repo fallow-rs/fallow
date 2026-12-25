@@ -51,7 +51,12 @@ import {
   collectStructuralAccessSite,
   resolveStructuralMemberUses,
 } from "./structural-member-uses.mjs";
-import { publicApiEntry, publicApiGraph, uniqueSorted } from "./public-api-graph.mjs";
+import {
+  publicApiEntry,
+  publicApiGraph,
+  signatureInputGaps,
+  uniqueSorted,
+} from "./public-api-graph.mjs";
 import { isTypePosition, location } from "./source-position.mjs";
 import { analyzeSymbolImpact } from "./symbol-impact.mjs";
 import { isJavaScriptFile, referenceNames } from "./reference-names.mjs";
@@ -186,6 +191,7 @@ const boundedResult = ({
   totalEvidenceCount,
   omissions: extraOmissions = [],
   evidenceLimitIsGap = true,
+  inputGaps,
   projects,
   failedProjects,
 }) => {
@@ -209,6 +215,7 @@ const boundedResult = ({
     totalEvidenceCount: totalEvidence,
     truncated: truncated || totalEvidence > returnedEvidenceCount,
     omissions,
+    ...(inputGaps === undefined ? {} : { inputGaps }),
     ...(projects === undefined ? {} : { projects }),
     ...(failedProjects === undefined ? {} : { failedProjects }),
     data,
@@ -1032,8 +1039,11 @@ const analyzeSymbolUse = (
   ];
   const isNegative =
     totalEvidenceCount === 0 && requiredContracts.length === 0 && frameworkContracts.length === 0;
+  const hidden = isNegative
+    ? hiddenUses.negativeEvidence(query, resolved)
+    : { inputGaps: [], editBlockers: [] };
   const editBlockers = mergeOutOfScopeEditBlockers(
-    [...resolved.editBlockers, ...(isNegative ? hiddenUses.editBlockers(query, resolved) : [])],
+    [...resolved.editBlockers, ...hidden.editBlockers],
     uncertainties,
     batchOutOfScopeUncertainties,
     compareText,
@@ -1056,6 +1066,7 @@ const analyzeSymbolUse = (
     omissions,
     // A capped use keeps one item per file. A negative assertion needs every reference.
     evidenceLimitIsGap: assertion !== "confirmed-used",
+    inputGaps: hidden.inputGaps,
     projects: resolved.owningProjects,
     failedProjects: resolved.failedProjects,
     data: {
@@ -1137,6 +1148,7 @@ const graphCollection = () => ({
   entries: [],
   leaks: [],
   edges: [],
+  untypedExports: new Set(),
   resolvedEntryPoints: new Set(),
 });
 
@@ -1160,6 +1172,7 @@ const collectApiSurfaceGraph = (root, query, ready, ownership) => {
     collected.entries.push(...ownedApiEntries(root, state.project, graph, ownership));
     collected.leaks.push(...graph.leaks);
     collected.edges.push(...graph.edges);
+    graph.untypedExports.forEach((key) => collected.untypedExports.add(key));
   });
   return collected;
 };
@@ -1214,6 +1227,7 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   return boundedResult({
     query,
     assertion: apiAssertion(orderedLeaks),
+    inputGaps: signatureInputGaps(collected.untypedExports),
     evidence: apiEvidence(orderedLeaks, orderedEdges),
     evidenceLimit,
     data: {

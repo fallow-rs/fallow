@@ -1065,6 +1065,7 @@ mod tests {
             reason_code: None,
             total_evidence_count: 1,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             actions: Vec::new(),
         }
@@ -1250,6 +1251,7 @@ mod tests {
                 evidence,
                 total_evidence_count,
                 truncated,
+                input_gaps: Vec::new(),
                 omissions: Vec::new(),
                 projects: Some(vec!["tsconfig.json".to_string()]),
                 failed_projects: Vec::new(),

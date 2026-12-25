@@ -293,6 +293,7 @@ fn confirmed_used_wire_result(
         })],
         total_evidence_count,
         truncated: total_evidence_count > 1,
+        input_gaps: Vec::new(),
         omissions: Vec::new(),
         projects: Some(owning_projects.clone()),
         failed_projects: Vec::new(),
@@ -325,6 +326,7 @@ fn unavailable_wire_result(
         evidence: Vec::new(),
         total_evidence_count: 0,
         truncated: false,
+        input_gaps: Vec::new(),
         omissions: vec![SemanticOmission {
             reason_code: reason,
             count: 1,
@@ -676,6 +678,7 @@ fn symbol_use_validation_response(
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: if partial {
                 vec![SemanticOmission {
                     reason_code: SemanticGapReason::UnknownSymbol,
@@ -825,6 +828,7 @@ fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_quer
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: vec![SemanticOmission {
                 reason_code: SemanticGapReason::UnknownSymbol,
                 count: 1,
@@ -847,6 +851,7 @@ fn suppressed_unknown_symbol_does_not_taint_healthy_sibling_owner_of_shared_quer
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: vec![SemanticOmission {
                 reason_code: SemanticGapReason::UnknownSymbol,
                 count: 1,
@@ -1108,6 +1113,7 @@ fn out_of_scope_contract_still_rejects_mismatched_wire_projects() {
         evidence: Vec::new(),
         total_evidence_count: 0,
         truncated: false,
+        input_gaps: Vec::new(),
         omissions: Vec::new(),
         projects: Some(vec!["tsconfig.b.json".to_string()]),
         failed_projects: Vec::new(),

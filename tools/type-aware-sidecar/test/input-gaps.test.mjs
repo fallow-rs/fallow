@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { normalizeSemanticResult } from "../src/response-normalization.mjs";
+import { analyzeSemanticQueries } from "../src/semantic.mjs";
+
+const STORE = "export class Store {\n  flush(): number {\n    return 2;\n  }\n}\n";
+
+/** The wire result of one `query` on a project with `files`. */
+const analyze = (files, query) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fallow-input-gaps-"));
+  try {
+    const layout = {
+      "package.json": JSON.stringify({ name: "own", types: "src/index.ts" }),
+      "tsconfig.json": JSON.stringify({
+        compilerOptions: { strict: true, module: "nodenext", skipLibCheck: true, types: [] },
+        include: ["src"],
+      }),
+      ...files,
+    };
+    for (const [file, content] of Object.entries(layout)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), content);
+    }
+    const { results } = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 40,
+      queries: [{ id: 0, ...query(root) }],
+    });
+    return normalizeSemanticResult(results[0]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+};
+
+const flushQuery = (root) => ({
+  operation: "symbol-use",
+  symbol: {
+    kind: "class_method",
+    declarationKind: "class_method",
+    namespace: "value",
+    file: "src/store.ts",
+    absolutePath: path.join(root, "src/store.ts"),
+    localName: "flush",
+    exportedName: "flush",
+    owner: "Store",
+    line: 2,
+    col: 2,
+  },
+});
+
+const graphQuery = (operation) => () => ({
+  operation,
+  entryPoints: [],
+  includeCycles: false,
+  privateLeakCandidates: [],
+});
+
+test("a negative symbol-use result counts each kind of input gap", () => {
+  const result = analyze(
+    {
+      "src/store.ts": `import { Base } from "absent";\n${STORE}`.replace(
+        "Store {",
+        "Store extends Base {",
+      ),
+      "src/use.ts":
+        'import { wrap } from "absent";\nimport "own/gone";\nexport * from "own/other";\n' +
+        "wrap().flush();\nwrap((store) => store.flush());\n",
+    },
+    (root) => {
+      const query = flushQuery(root);
+      return { ...query, symbol: { ...query.symbol, line: 3 } };
+    },
+  );
+  assert.deepEqual(result.input_gaps, [
+    { kind: "unresolved-module-request", count: 3 },
+    { kind: "untyped-member-read", count: 2 },
+    { kind: "untyped-heritage", count: 1 },
+  ]);
+  assert.equal(result.status, "complete");
+  assert.equal(result.assertion, "confirmed-no-static-references");
+  assert.deepEqual(result.data.edit_blockers, ["unresolved-types"]);
+});
+
+test("a symbol-use result with a use has no input gap", () => {
+  const result = analyze(
+    {
+      "src/store.ts": STORE,
+      "src/use.ts":
+        'import { Store } from "./store.js";\nexport * from "own/other";\nnew Store().flush();\n',
+    },
+    flushQuery,
+  );
+  assert.equal(result.assertion, "confirmed-used");
+  assert.equal("input_gaps" in result, false);
+});
+
+const ABSENT = 'import type { Foo } from "absent";\nimport { wrap } from "absent";\n';
+const SIGNATURES = [
+  ["a type annotation", 1, "export const a: Foo = null as any;"],
+  ["an inferred type", 1, "export const a = wrap();"],
+  [
+    "a parameter and a type argument",
+    2,
+    "export const a = (b: Foo) => 1;\nexport const c: Foo[] = [];",
+  ],
+  ["a type alias", 1, "export type A = { b: Foo };"],
+  ["an import type", 1, 'export type A = import("absent").Foo;'],
+  ["a base class", 1, "export class A extends wrap {}"],
+  ["an inferred class member", 1, "export class A {\n  b = wrap();\n}"],
+  ["a private class member", 0, "export class A {\n  private b = wrap();\n  c = 1;\n}"],
+  ["a named re-export", 1, 'export { a } from "absent";'],
+  ["a star re-export behind a local module", 1, 'export * from "./star.js";'],
+  ["an explicit any", 0, "export const a: any = 1;\nexport type A = { b: string };"],
+  ["a namespace of types", 0, "export namespace A {\n  export type B = { c: string };\n}"],
+  ["an unresolved type in a namespace", 1, "export namespace A {\n  export type B = Foo;\n}"],
+  ["an unresolved value in a namespace", 1, "export namespace A {\n  export const b = wrap();\n}"],
+  ["a function body", 0, "export function a(): number {\n  const b: Foo = wrap();\n  return b;\n}"],
+  ["an initializer with a known type", 0, "export const a: number = (wrap() as Foo).b;"],
+];
+
+for (const operation of ["api-surface", "type-coupling"]) {
+  for (const [name, count, source] of SIGNATURES) {
+    test(`${operation}: ${name} gives ${count} untyped exports`, () => {
+      const result = analyze(
+        {
+          "src/index.ts": `${ABSENT}${source}\n`,
+          "src/star.ts": 'export * from "absent";\nexport const own = 1;\n',
+        },
+        graphQuery(operation),
+      );
+      assert.equal(result.status, "complete");
+      assert.deepEqual(
+        result.input_gaps,
+        count === 0 ? undefined : [{ kind: "untyped-public-signature", count }],
+      );
+    });
+  }
+}
