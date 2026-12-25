@@ -703,6 +703,10 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
         return report_code;
     }
 
+    crate::gates::print_unresolved_types_note(
+        ctx.gate_outcomes.as_ref(),
+        options.flags.contains(HealthPrintFlags::QUIET),
+    );
     let code = fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref());
     if options.gates.flags.contains(HealthGateFlags::REPORT_ONLY) {
         note_stale_baseline_gate_stood_down(result, options);

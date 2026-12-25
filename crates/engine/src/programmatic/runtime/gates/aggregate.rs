@@ -69,6 +69,14 @@ pub(in crate::programmatic::runtime) fn combined_gates(
         for name in [GateName::HealthFindings, GateName::HealthCoverageGaps] {
             gates.insert_if(name, rows.get(&name).cloned());
         }
+        let name = GateName::TypeAwareUnresolvedTypes;
+        if let Some(mut note) = rows.get(&name).cloned() {
+            let dead_code = gates.get(&name).and_then(|own| own.observed);
+            note.observed = note
+                .observed
+                .map(|count| count + dead_code.unwrap_or_default());
+            gates.insert(name, note);
+        }
     }
     gates.insert_if(GateName::ParseError, merged_parse_error(dead_code, health));
     let baselines = [

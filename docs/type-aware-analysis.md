@@ -777,6 +777,14 @@ With `incomplete` and `require: "complete"`, a gap fails the
 { "typeAware": { "enabled": true, "require": "complete", "unresolvedTypes": "incomplete" } }
 ```
 
+With `warn` and `require: "complete"`, the gate passes a `complete` query that
+has a gap. The run then adds the note `type-aware-unresolved-types` to
+`gate_outcomes`, with `status: warn` and `enforced: false`. `observed` is the
+number of these queries. A run without `--quiet` also prints the note to
+stderr. The exit code does not change. `fallow setup type-aware status` reports
+the effective `require` and `unresolved_types`, and its human output warns
+about this combination. It runs no analysis, so it reports no count.
+
 | `kind` | Query | `count` |
 | --- | --- | --- |
 | `unresolved-module-request` | `symbol-use` | Unresolved requests that can name the package of the declaration |

@@ -362,3 +362,51 @@ fn gate_options_round_trip_and_keep_omitted_defaults() {
         gates
     );
 }
+
+/// Only a `complete` query with an input gap counts, and only under the
+/// `complete` policy. The note never fails a run.
+#[test]
+fn the_unresolved_types_note_counts_complete_queries_with_a_gap() {
+    use fallow_types::semantic::{
+        SemanticCapability, SemanticCompleteness, SemanticInputGap, SemanticInputGapKind,
+        SemanticQuerySummary,
+    };
+    let query = |status, gaps: usize| SemanticQuerySummary {
+        query_id: 0,
+        capability: SemanticCapability::SymbolUse,
+        assertion: String::new(),
+        status,
+        reason_code: None,
+        total_evidence_count: 0,
+        truncated: false,
+        omissions: Vec::new(),
+        input_gaps: vec![
+            SemanticInputGap {
+                kind: SemanticInputGapKind::UnresolvedModuleRequest,
+                count: 3,
+            };
+            gaps
+        ],
+        actions: Vec::new(),
+    };
+    let meta = |queries| fallow_types::envelope::TypeAwareMeta {
+        queries,
+        ..Default::default()
+    };
+    let affected = [
+        meta(vec![
+            query(SemanticCompleteness::Complete, 2),
+            query(SemanticCompleteness::Complete, 0),
+            query(SemanticCompleteness::Partial, 1),
+        ]),
+        meta(vec![query(SemanticCompleteness::Complete, 1)]),
+    ];
+    let note = super::unresolved_types_outcome(true, &affected).expect("two queries have a gap");
+    assert_eq!(note.status, fallow_output::GateStatus::Warn);
+    assert_eq!(note.observed, Some(2.0));
+    assert!(!note.fails_run());
+
+    assert_eq!(super::unresolved_types_outcome(false, &affected), None);
+    let clean = [meta(vec![query(SemanticCompleteness::Complete, 0)])];
+    assert_eq!(super::unresolved_types_outcome(true, &clean), None);
+}

@@ -317,6 +317,41 @@ pub fn type_aware_fallback_outcome(sidecar_missing: bool) -> Option<GateOutcome>
     sidecar_missing.then(|| GateOutcome::new(GateStatus::Skipped, false))
 }
 
+/// The `type-aware-unresolved-types` note for the metadata of each type-aware
+/// pass of the run: how many `complete` queries have an input gap. `None` when
+/// the run did not ask for the `complete` policy or when no such query exists.
+pub fn unresolved_types_outcome<'a>(
+    required: bool,
+    metas: impl IntoIterator<Item = &'a fallow_types::envelope::TypeAwareMeta>,
+) -> Option<GateOutcome> {
+    if !required {
+        return None;
+    }
+    let affected = metas
+        .into_iter()
+        .flat_map(|meta| &meta.queries)
+        .filter(|query| {
+            query.status == fallow_types::semantic::SemanticCompleteness::Complete
+                && !query.input_gaps.is_empty()
+        })
+        .count();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a query count never approaches the f64 integer limit"
+    )]
+    let observed = affected as f64;
+    (affected > 0).then(|| GateOutcome::measured(GateStatus::Warn, false, observed, 0.0))
+}
+
+/// [`unresolved_types_outcome`] for metadata that records its own policy.
+fn meta_unresolved_types_outcome(
+    meta: Option<&fallow_types::envelope::TypeAwareMeta>,
+) -> Option<GateOutcome> {
+    let required = meta?.required_completeness
+        == Some(fallow_types::semantic::SemanticCompletenessRequirement::Complete);
+    unresolved_types_outcome(required, meta)
+}
+
 /// The type-aware completeness gate's outcome, `None` unless the `complete`
 /// policy was requested.
 pub fn type_aware_outcome(
@@ -486,6 +521,13 @@ pub fn check_gate_outcomes(
         type_aware_outcome(input.type_aware_require, input.type_aware_meta),
     );
     gates.insert_if(
+        GateName::TypeAwareUnresolvedTypes,
+        unresolved_types_outcome(
+            input.type_aware_require == fallow_config::TypeAwareRequire::Complete,
+            input.type_aware_meta,
+        ),
+    );
+    gates.insert_if(
         GateName::TypeAwareFallback,
         type_aware_fallback_outcome(input.type_aware_sidecar_missing),
     );
@@ -589,6 +631,10 @@ pub fn health_gate_outcomes(
     gates.insert_if(
         GateName::TypeAwareRequire,
         type_aware_meta_outcome(input.type_aware_meta),
+    );
+    gates.insert_if(
+        GateName::TypeAwareUnresolvedTypes,
+        meta_unresolved_types_outcome(input.type_aware_meta),
     );
 
     if let Some((threshold, score)) = input.min_score {
@@ -710,6 +756,10 @@ pub fn audit_gate_outcomes(input: AuditGateInputs<'_>, advisory: bool) -> Option
         type_aware_meta_outcome(type_aware_meta),
     );
     gates.insert_if(
+        GateName::TypeAwareUnresolvedTypes,
+        meta_unresolved_types_outcome(type_aware_meta),
+    );
+    gates.insert_if(
         GateName::TypeAwareFallback,
         type_aware_fallback_outcome(type_aware_sidecar_missing),
     );
@@ -736,6 +786,8 @@ pub struct CombinedGateInputs<'a> {
     /// The type-aware completeness gate when the run requested it: whether
     /// it failed.
     pub type_aware_failed: Option<bool>,
+    /// The metadata of the type-aware pass of each section that ran one.
+    pub type_aware_metas: Vec<&'a fallow_types::envelope::TypeAwareMeta>,
     /// No type-aware sidecar was found for the dead-code section. See
     /// [`type_aware_fallback_outcome`].
     pub type_aware_sidecar_missing: bool,
@@ -777,6 +829,13 @@ pub fn combined_gate_outcomes(
             GateOutcome::new(status_of(failed), true),
         );
     }
+    gates.insert_if(
+        GateName::TypeAwareUnresolvedTypes,
+        unresolved_types_outcome(
+            input.type_aware_failed.is_some(),
+            input.type_aware_metas.iter().copied(),
+        ),
+    );
     gates.insert_if(
         GateName::TypeAwareFallback,
         type_aware_fallback_outcome(input.type_aware_sidecar_missing),

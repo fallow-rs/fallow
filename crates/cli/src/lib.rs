@@ -1812,6 +1812,7 @@ mod tests {
                         .to_string(),
                 ),
             },
+            &fallow_config::TypeAwareConfig::default(),
         );
 
         assert_eq!(

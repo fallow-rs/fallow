@@ -525,7 +525,11 @@ impl Analyses<'_> {
                     .and_then(|meta| meta.type_aware.as_ref());
                 let mut gates = GateOutcomes::new();
                 if let Some(outcomes) = &output.output.gate_outcomes {
-                    for name in [GateName::TypeAwareRequire, GateName::TypeAwareFallback] {
+                    for name in [
+                        GateName::TypeAwareRequire,
+                        GateName::TypeAwareFallback,
+                        GateName::TypeAwareUnresolvedTypes,
+                    ] {
                         gates.insert_if(name, outcomes.get(&name).cloned());
                     }
                 }

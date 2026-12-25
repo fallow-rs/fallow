@@ -1231,6 +1231,10 @@ pub fn print_check_result(result: &CheckResult, opts: PrintCheckOptions) -> Exit
         result,
         prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
     );
+    crate::gates::print_unresolved_types_note(
+        prepared.report_ctx.gate_outcomes.as_ref(),
+        prepared.flags.contains(PreparedPrintCheckFlags::QUIET),
+    );
 
     // Every gate is evaluated before any of them returns, so none can swallow
     // another's stderr line. The baseline gate is why: its condition appears in

@@ -1,6 +1,7 @@
 //! Type-aware command output envelopes.
 
 use crate::root_envelopes::serialize_named_json_output;
+use fallow_config::{TypeAwareRequire, TypeAwareUnresolvedTypes};
 use fallow_types::envelope::{SchemaVersion, ToolVersion};
 use serde::Serialize;
 
@@ -45,6 +46,13 @@ pub struct TypeAwareStatusOutput {
     pub backend_version: Option<String>,
     /// How to make the companion available, when it is not.
     pub remediation: Option<String>,
+    /// The completeness policy of a run without type-aware flags: the
+    /// `FALLOW_TYPE_AWARE_REQUIRE` variable, else `typeAware.require`.
+    pub require: TypeAwareRequire,
+    /// `typeAware.unresolvedTypes` in the config. With `require: complete` and
+    /// `warn`, the completeness gate passes a query that an unresolved import
+    /// can affect, and the run adds the `type-aware-unresolved-types` note.
+    pub unresolved_types: TypeAwareUnresolvedTypes,
 }
 
 /// Serialize the type-aware status envelope with its root discriminator.
@@ -75,6 +83,8 @@ mod tests {
             backend_family: Some("typescript-go".to_string()),
             backend_version: Some("7.0.2".to_string()),
             remediation: None,
+            require: TypeAwareRequire::Complete,
+            unresolved_types: TypeAwareUnresolvedTypes::Warn,
         })
         .expect("setup type-aware status should serialize");
 
