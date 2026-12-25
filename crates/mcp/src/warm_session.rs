@@ -1,25 +1,47 @@
-//! The parsed modules that typed tool calls share across calls.
+//! Shared parsed modules and persistent type-aware sessions across MCP calls.
 //!
-//! Each typed tool call builds a new analysis session. The server installs one
-//! store of parsed modules for the process, so a call on an unchanged project
-//! takes its modules from memory and does no parse work. Code Mode
-//! calls use the same store when the host runs an analysis in process.
+//! The server installs one parsed-module store and one bounded type-aware
+//! session pool for the process. Repeated calls on an unchanged project reuse
+//! parsed modules from memory and keep the TypeScript companion warm instead of
+//! reloading `ts.Program` on every request. Code Mode calls use the same stores
+//! when the host runs analysis in process.
 
 use std::ffi::OsString;
 use std::sync::Arc;
 
 use fallow_engine::warm_parse::{self, WarmParseLimits, WarmParseStore};
+use fallow_type_aware::{WarmTypeAwarePool, WarmTypeAwarePoolLimits, install_session_pool};
 
-/// Set this variable to `0`, `false`, `off` or `no` to turn the store off.
+/// Set this variable to `0`, `false`, `off` or `no` to turn the stores off.
 pub const WARM_SESSION_ENV: &str = "FALLOW_MCP_WARM_SESSION";
 
-/// Install the store unless [`WARM_SESSION_ENV`] turns it off.
-pub fn install_from_env() {
+/// Guard that uninstalls the warm stores and terminates pooled sidecars on drop.
+pub struct WarmSessionGuard;
+
+impl Drop for WarmSessionGuard {
+    fn drop(&mut self) {
+        shutdown();
+    }
+}
+
+/// Install the warm parse store and warm type-aware session pool unless
+/// [`WARM_SESSION_ENV`] turns them off.
+pub fn install_from_env() -> WarmSessionGuard {
     install(enabled_from(|name| std::env::var_os(name)));
+    WarmSessionGuard
+}
+
+/// Clear both warm stores and terminate every pooled type-aware sidecar process.
+pub fn shutdown() {
+    install_session_pool(None);
+    warm_parse::install(None);
 }
 
 fn install(enabled: bool) {
     warm_parse::install(enabled.then(|| Arc::new(WarmParseStore::new(WarmParseLimits::default()))));
+    install_session_pool(
+        enabled.then(|| Arc::new(WarmTypeAwarePool::new(WarmTypeAwarePoolLimits::default()))),
+    );
 }
 
 /// Whether the store is on, from a variable lookup. An unset or empty value

@@ -21,9 +21,10 @@ pub use type_aware::mutation::{run_mutation, run_mutation_with_progress};
 pub use type_aware::{
     DEFAULT_BACKEND_FAMILY as DEFAULT_TYPE_AWARE_BACKEND_FAMILY, SemanticCouplingOutcome,
     SemanticDeadCodeOutcome, SemanticInspectOutcome, TypeAwareError, TypeAwareFileChanges,
-    TypeAwareOutcome, TypeAwareSession, TypeAwareStatus,
-    configured_type_coupling as analyze_type_coupling, discard_unverified_semantic_candidates,
-    discover_companion, inspect_symbol as inspect_type_aware_symbol, merge_semantic_identity,
+    TypeAwareOutcome, TypeAwareSession, TypeAwareStatus, WarmTypeAwareCounts, WarmTypeAwarePool,
+    WarmTypeAwarePoolLimits, configured_type_coupling as analyze_type_coupling,
+    discard_unverified_semantic_candidates, discover_companion,
+    inspect_symbol as inspect_type_aware_symbol, install_session_pool, merge_semantic_identity,
     merge_type_aware_meta, refine_audit,
     refine_configured_dead_code_results as refine_type_aware_results_with_config,
     refine_configured_dead_code_results_with_signatures as refine_type_aware_results_with_signatures,

@@ -3,6 +3,7 @@
 mod discovery;
 mod process;
 mod session;
+mod session_pool;
 #[cfg(test)]
 mod setup_store_tests;
 
@@ -44,6 +45,9 @@ use process::{bounded_text, sanitize_search_path};
 #[cfg(all(test, unix))]
 use session::TypeAwareSessionProcess;
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
+pub use session_pool::{
+    WarmTypeAwareCounts, WarmTypeAwarePool, WarmTypeAwarePoolLimits, install_session_pool,
+};
 
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
@@ -416,6 +420,9 @@ where
     selected_backend()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
+    if let Some(pool) = session_pool::installed() {
+        return pool.run_semantic_request(&root, &sidecar, request);
+    }
     run_sidecar_json(
         &sidecar,
         &root,

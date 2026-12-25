@@ -72,6 +72,14 @@ pub struct PositionMapper {
 }
 
 impl PositionMapper {
+    /// Pre-populate a file's text from an in-memory buffer so column mapping
+    /// does not read that file from disk.
+    pub fn insert_text(&mut self, path: PathBuf, mut text: String) {
+        let mark_len = byte_order_mark_len(&text);
+        text.drain(..mark_len);
+        self.files.insert(path, Some(LineIndex::new(text)));
+    }
+
     /// Convert a 0-based byte column on a 0-based line to a UTF-16 column.
     pub fn utf16_col(&mut self, path: &Path, line0: u32, byte_col: u32) -> u32 {
         let Some(index) = self.line_index(path) else {

@@ -549,6 +549,43 @@ async fn hover_and_code_lens_need_the_content_that_the_run_read() {
     assert!(code_lens_count(&server, &uri).await > 0);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_code_lens_requests_and_edits_stay_consistent() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+
+    let backend = server.backend();
+    let requests = std::iter::repeat_with(|| {
+        let uri = uri.clone();
+        async move {
+            backend
+                .code_lens(CodeLensParams {
+                    text_document: TextDocumentIdentifier::new(uri),
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                    partial_result_params: PartialResultParams::default(),
+                })
+                .await
+                .expect("code_lens succeeds")
+        }
+    })
+    .take(8);
+    let results = futures::future::join_all(requests).await;
+    let first = results[0].as_ref().expect("expected non-empty lenses");
+    assert!(!first.is_empty());
+    for response in &results[1..] {
+        assert_eq!(response.as_ref(), Some(first));
+    }
+
+    // Editing invalidates code lenses until the buffer matches the last run again.
+    server.change(&uri, 2, &format!("{PREFIX}{LIB_DISK}")).await;
+    assert_eq!(code_lens_count(&server, &uri).await, 0);
+
+    server.change(&uri, 3, LIB_DISK).await;
+    assert_eq!(code_lens_count(&server, &uri).await, first.len());
+}
+
 async fn code_lens_count(server: &GatedServer, uri: &Uri) -> usize {
     server
         .backend()
