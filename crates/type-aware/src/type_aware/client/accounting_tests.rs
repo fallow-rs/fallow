@@ -224,6 +224,11 @@ const ALL_GAP_REASON_CASES: &[(
         Some(SemanticGapReason::AttachedComment),
         0,
     ),
+    (
+        SemanticCandidateDecisionKind::RetainedUnresolved,
+        Some(SemanticGapReason::UnresolvedTypes),
+        0,
+    ),
     (SemanticCandidateDecisionKind::RetainedUnresolved, None, 0),
 ];
 
@@ -246,6 +251,7 @@ fn every_gap_reason_and_none_case_maps_to_exact_abstention_bucket() {
         unsupported_syntax: 1,
         capacity: 1,
         incomplete_project_coverage: 1,
+        unresolved_types: 1,
         framework_contract_provenance: 1,
         evidence_limit: 1,
         dynamic_behavior: 1,

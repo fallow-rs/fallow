@@ -287,6 +287,9 @@ pub enum SemanticGapReason {
     /// An external framework declaration could not be attributed to an exact
     /// package.
     FrameworkContractProvenance,
+    /// A module request that does not resolve can hide a use or a type, and
+    /// `typeAware.unresolvedTypes` is `incomplete`.
+    UnresolvedTypes,
     /// A configured request or response capacity was reached.
     Capacity,
     /// The requested syntax or declaration kind is unsupported.

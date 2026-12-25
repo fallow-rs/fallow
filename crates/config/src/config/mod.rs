@@ -144,7 +144,7 @@ pub use run_plan::{
 };
 pub use security_levels::SecurityLevels;
 pub use similar_code::SimilarCodeConfig;
-pub use type_aware::{TypeAwareConfig, TypeAwareRequire};
+pub use type_aware::{TypeAwareConfig, TypeAwareRequire, TypeAwareUnresolvedTypes};
 pub use used_class_members::{ScopedUsedClassMemberRule, UsedClassMemberRule};
 pub use workspace_settings::ResolvedWorkspaceSettings;
 

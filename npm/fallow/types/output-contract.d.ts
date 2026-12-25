@@ -836,7 +836,7 @@ export type SemanticCompletenessRequirement = ("best-effort" | "complete")
 /**
  * Stable reason why semantic evidence is partial or unavailable.
  */
-export type SemanticGapReason = ("no-project" | "ambiguous-project" | "blocking-diagnostics" | "svelte-virtual-module-exports" | "unknown-symbol" | "unknown-entry-point" | "no-api-entry-point" | "evidence-limit" | "dynamic-behavior" | "virtual-dispatch" | "dynamic-member-access" | "decorated-declaration" | "optional-contract" | "accessor-pair" | "overload-set" | "attached-comment" | "abstract-declaration" | "incomplete-project-coverage" | "framework-contract-provenance" | "capacity" | "unsupported-syntax")
+export type SemanticGapReason = ("no-project" | "ambiguous-project" | "blocking-diagnostics" | "svelte-virtual-module-exports" | "unknown-symbol" | "unknown-entry-point" | "no-api-entry-point" | "evidence-limit" | "dynamic-behavior" | "virtual-dispatch" | "dynamic-member-access" | "decorated-declaration" | "optional-contract" | "accessor-pair" | "overload-set" | "attached-comment" | "abstract-declaration" | "incomplete-project-coverage" | "framework-contract-provenance" | "unresolved-types" | "capacity" | "unsupported-syntax")
 /**
  * Kind of a use or a type that the checker cannot see, because a module
  * request of a selected project does not resolve.
@@ -6008,6 +6008,11 @@ capacity: number
  * Candidates retained because not every owning project completed the query.
  */
 incomplete_project_coverage?: number
+/**
+ * Candidates retained because an unresolved import can hide a use, under
+ * `typeAware.unresolvedTypes: "incomplete"`.
+ */
+unresolved_types?: number
 /**
  * Candidates retained because external framework package provenance could
  * not be verified.

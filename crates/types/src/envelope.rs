@@ -541,6 +541,10 @@ pub struct TypeAwareAbstentionCounts {
     /// Candidates retained because not every owning project completed the query.
     #[serde(default)]
     pub incomplete_project_coverage: usize,
+    /// Candidates retained because an unresolved import can hide a use, under
+    /// `typeAware.unresolvedTypes: "incomplete"`.
+    #[serde(default)]
+    pub unresolved_types: usize,
     /// Candidates retained because external framework package provenance could
     /// not be verified.
     #[serde(default)]
@@ -603,6 +607,7 @@ impl TypeAwareAbstentionCounts {
             unsupported_syntax,
             capacity,
             incomplete_project_coverage,
+            unresolved_types,
             framework_contract_provenance,
             evidence_limit,
             dynamic_behavior,
@@ -624,6 +629,7 @@ impl TypeAwareAbstentionCounts {
             + unsupported_syntax
             + capacity
             + incomplete_project_coverage
+            + unresolved_types
             + framework_contract_provenance
             + evidence_limit
             + dynamic_behavior
@@ -649,6 +655,7 @@ impl TypeAwareAbstentionCounts {
             unsupported_syntax,
             capacity,
             incomplete_project_coverage,
+            unresolved_types,
             framework_contract_provenance,
             evidence_limit,
             dynamic_behavior,
@@ -670,6 +677,7 @@ impl TypeAwareAbstentionCounts {
         self.unsupported_syntax += unsupported_syntax;
         self.capacity += capacity;
         self.incomplete_project_coverage += incomplete_project_coverage;
+        self.unresolved_types += unresolved_types;
         self.framework_contract_provenance += framework_contract_provenance;
         self.evidence_limit += evidence_limit;
         self.dynamic_behavior += dynamic_behavior;

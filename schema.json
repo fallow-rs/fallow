@@ -2093,6 +2093,10 @@
           "description": "Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).",
           "$ref": "#/$defs/TypeAwareRequire"
         },
+        "unresolvedTypes": {
+          "description": "Whether an unresolved import only warns (`warn`, default) or makes each query that it can affect incomplete (`incomplete`).\n\nAn import does not resolve when a dependency is not installed, or when a workspace package has no build output. The type checker can then miss a use or a type. Set `incomplete` together with `require: \"complete\"` to fail the gate on such a gap.",
+          "$ref": "#/$defs/TypeAwareUnresolvedTypes"
+        },
         "apiEntryPoints": {
           "description": "Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).\n\nUse this (for example, `[\"src/api/index.ts\"]`) for an application with no `exports`, `main`, `module` or `types` field. When the list is set, the coupling query uses only these files and does not read `package.json`. A pattern that selects no file is reported as an unresolved entry point. The runtime `entry` setting does not select an API entry point. A single `*` matches within one path segment; use `**` to match across directories.",
           "type": "array",
@@ -2115,6 +2119,21 @@
           "description": "Fail the gate if any requested type-aware query is incomplete.",
           "type": "string",
           "const": "complete"
+        }
+      ]
+    },
+    "TypeAwareUnresolvedTypes": {
+      "description": "The effect of an unresolved import on the queries that it can affect.",
+      "oneOf": [
+        {
+          "description": "Record the gap in `input_gaps` and keep the query status (default).",
+          "type": "string",
+          "const": "warn"
+        },
+        {
+          "description": "Give each affected query the status `partial` with the reason `unresolved-types`. With `require: \"complete\"`, the gate fails.",
+          "type": "string",
+          "const": "incomplete"
         }
       ]
     },

@@ -370,6 +370,7 @@ impl EditorAnalysisSession {
                         .collect(),
                     require: *type_aware.require.value(),
                     require_explicit: dead_code.config().type_aware.require_explicit,
+                    unresolved_types: dead_code.config().type_aware.unresolved_types,
                     api_entry_points: dead_code.config().type_aware.api_entry_points.clone(),
                 }),
                 ..Default::default()

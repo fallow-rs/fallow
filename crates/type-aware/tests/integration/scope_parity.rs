@@ -123,6 +123,7 @@ fn symbol_inspection_uses_only_existing_named_projects() {
             &projects,
             symbol.clone(),
             &[root.join("index.ts")],
+            fallow_config::TypeAwareUnresolvedTypes::Warn,
         )
         .unwrap();
         assert_eq!(report.type_aware.meta.selected_tsconfigs, expected);

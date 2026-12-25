@@ -759,8 +759,22 @@ the member from do not give the blocker.
 
 The query also records these cases in `input_gaps`, in the query result and
 in `_meta.type_aware.queries[]`. Each item has a `kind` and a `count`. The
-field is absent when the query has no gap. A gap is a fact about the program,
-so it does not change the status, the assertion or the exit code.
+field is absent when the query has no gap. By default, a gap does not change
+the status, the assertion or the exit code. `typeAware.unresolvedTypes` sets
+the effect of a gap:
+
+- `warn` (default): Fallow only records the gap.
+- `incomplete`: each query with a gap gets the status `partial` and the reason
+  `unresolved-types`. A `symbol-use` result becomes `no-confirmed-use`, and
+  Fallow keeps each private type leak that the checker did not confirm. A
+  query that was already `partial` keeps its first reason.
+
+With `incomplete` and `require: "complete"`, a gap fails the
+`type-aware-require` gate:
+
+```json
+{ "typeAware": { "enabled": true, "require": "complete", "unresolvedTypes": "incomplete" } }
+```
 
 | `kind` | Query | `count` |
 | --- | --- | --- |
