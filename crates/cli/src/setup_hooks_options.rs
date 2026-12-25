@@ -36,6 +36,10 @@ pub struct SetupHooksOptions<'a> {
     /// `Some(false)` for `--no-strict`, `None` keeps the value of an existing
     /// fallow-written script (off for a new script).
     pub strict: Option<bool>,
+    /// Local-only mode of a project-scope gate script: `Some(true)` for
+    /// `--local-only`, `Some(false)` for `--no-local-only`, `None` keeps the
+    /// value of an existing fallow-written script (off for a new script).
+    pub local_only: Option<bool>,
 }
 
 impl SetupHooksOptions<'_> {

@@ -129,6 +129,7 @@ mod tests {
             flags: SetupHooksFlags::empty(),
             home: None,
             strict: None,
+            local_only: None,
         }
     }
 

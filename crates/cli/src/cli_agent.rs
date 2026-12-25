@@ -51,6 +51,14 @@ pub enum AgentCli {
         /// Disable strict mode in the commit gate script.
         #[arg(long, help_heading = "Gates")]
         no_strict: bool,
+
+        /// Restrict a project-scope commit gate script to the project's own fallow install (`node_modules/.bin/fallow` or Yarn PnP) and block if it is missing instead of falling back to `PATH`. Reinstalling without this flag keeps the script's current setting.
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_local_only")]
+        local_only: bool,
+
+        /// Allow the project-scope commit gate script to fall back to `fallow` on `PATH`.
+        #[arg(long, help_heading = "Gates")]
+        no_local_only: bool,
     },
 
     /// Show whether coding-agent files and hooks are installed, stale, edited, absent, or foreign.
@@ -96,6 +104,26 @@ pub fn run_agent_command(
             )
         }
         AgentCli::Install {
+            without,
+            local_only,
+            no_local_only,
+            ..
+        } if (local_only || no_local_only) && without.contains(&StepArg::Hooks) => {
+            crate::error::emit_input_error(
+                "--local-only and --no-local-only set the gate script, so they need the hooks step; remove --without hooks",
+                output,
+            )
+        }
+        AgentCli::Install {
+            user: true,
+            local_only,
+            no_local_only,
+            ..
+        } if local_only || no_local_only => crate::error::emit_input_error(
+            "--local-only and --no-local-only only apply to project-scope gates; remove --user",
+            output,
+        ),
+        AgentCli::Install {
             harness,
             user,
             without,
@@ -105,6 +133,8 @@ pub fn run_agent_command(
             gitignore_claude,
             strict,
             no_strict,
+            local_only,
+            no_local_only,
         } => run_agent_install(
             &AgentInstallOptions {
                 root,
@@ -119,6 +149,7 @@ pub fn run_agent_command(
                 harnesses: &harness,
                 without: &without,
                 strict: crate::setup_hooks::strict_choice(strict, no_strict),
+                local_only: crate::setup_hooks::local_only_choice(local_only, no_local_only),
             },
             output,
             json_style,

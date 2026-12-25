@@ -14,6 +14,7 @@ fn ctx(root: &Path, mode: Mode) -> Ctx {
         home: None,
         flags: CtxFlags::empty(),
         strict: None,
+        local_only: None,
         mode,
     }
 }

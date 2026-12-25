@@ -40,6 +40,8 @@ Every file or block carries a `<!-- fallow:agent-install v1 ... -->` marker. Re-
 | `--gitignore-claude` | `install` | Append `.claude/` to `.gitignore` |
 | `--strict` | `install` | Write strict mode into the gate script: the gate blocks a git commit or push when it cannot run the audit. Commit the script to turn on strict mode for each user of the repository. A reinstall without `--strict` or `--no-strict` keeps the value of the script. With `--user`, strict mode applies to each repository that the user gate audits. Refused with `--without hooks` |
 | `--no-strict` | `install` | Turn off the strict mode that `--strict` wrote into the gate script |
+| `--local-only` | `install` | Write local-only mode into a project-scope gate script: run only the project's own fallow (`node_modules/.bin/fallow` or Yarn PnP) and block with exit 2 when it is missing instead of falling back to `PATH` or `npx`. Works with `--strict`. A reinstall without `--local-only` or `--no-local-only` keeps the value of the script. Refused with `--without hooks` or `--user` |
+| `--no-local-only` | `install` | Turn off local-only mode in the gate script and allow falling back to `fallow` on `PATH` |
 
 Root: the git toplevel of the current directory unless `--root` is passed explicitly, so a run from a monorepo package still writes where the harnesses read. The chosen root is the first line of output and `root` in JSON.
 

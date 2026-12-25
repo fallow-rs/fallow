@@ -42,6 +42,8 @@ const GATE_SCOPE_PLACEHOLDER: &str = "@@FALLOW_GATE_SCOPE@@";
 const GATE_BIN_PLACEHOLDER: &str = "@@FALLOW_GATE_BIN@@";
 /// Marker for the strict mode value that the install writes.
 const GATE_STRICT_PLACEHOLDER: &str = "@@FALLOW_GATE_STRICT@@";
+/// Marker for the local-only mode value that the install writes.
+const GATE_LOCAL_ONLY_PLACEHOLDER: &str = "@@FALLOW_GATE_LOCAL_ONLY@@";
 /// Header comment that records which fallow version wrote the gate.
 const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
 /// Normalized line for a user-scope gate that records its fallow path.
@@ -50,10 +52,19 @@ const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
 const GATE_STRICT_ON_LINE: &str = "GATE_STRICT='1'";
 /// The line of a gate script that `--no-strict` or the default wrote.
 const GATE_STRICT_OFF_LINE: &str = "GATE_STRICT=''";
+/// The line of a gate script that `--local-only` wrote.
+const GATE_LOCAL_ONLY_ON_LINE: &str = "GATE_LOCAL_ONLY='1'";
+/// The line of a gate script that `--no-local-only` or the default wrote.
+const GATE_LOCAL_ONLY_OFF_LINE: &str = "GATE_LOCAL_ONLY=''";
 
 /// True when `script` is a gate script with strict mode on.
 pub fn is_strict_gate_script(script: &str) -> bool {
     script.lines().any(|line| line == GATE_STRICT_ON_LINE)
+}
+
+/// True when `script` is a gate script with local-only mode on.
+pub fn is_local_only_gate_script(script: &str) -> bool {
+    script.lines().any(|line| line == GATE_LOCAL_ONLY_ON_LINE)
 }
 
 /// Expected install scope of a gate script.
@@ -247,7 +258,7 @@ const KNOWN_HISTORICAL_GATE_SHA256: &[(&str, GateScope, bool)] = &[
 /// a valid user-scope binary path may vary. Every other byte must match.
 pub fn is_unmodified_gate_script(script: &str, scope: GateScope, shell_event: bool) -> bool {
     let user = scope == GateScope::User;
-    let trusted = render_event_script(user, None, false, shell_event);
+    let trusted = render_event_script(scope, None, false, false, shell_event);
     if gate_matches_template(script, &trusted, user) {
         return true;
     }
@@ -320,6 +331,8 @@ fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
             GATE_BIN_LINE
         } else if line == GATE_STRICT_ON_LINE || line == GATE_STRICT_OFF_LINE {
             GATE_STRICT_OFF_LINE
+        } else if line == GATE_LOCAL_ONLY_ON_LINE || line == GATE_LOCAL_ONLY_OFF_LINE {
+            GATE_LOCAL_ONLY_OFF_LINE
         } else {
             line
         }
@@ -334,15 +347,28 @@ fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
 #[must_use]
 #[cfg(test)]
 pub fn render_gate_script(user: bool, fallow_bin: Option<&str>, strict: bool) -> String {
-    render_event_script(user, fallow_bin, strict, false)
+    let scope = if user {
+        GateScope::User
+    } else {
+        GateScope::Project
+    };
+    render_event_script(scope, fallow_bin, strict, false, false)
+}
+
+#[must_use]
+#[cfg(test)]
+pub fn render_local_only_gate_script(strict: bool, local_only: bool) -> String {
+    render_event_script(GateScope::Project, None, strict, local_only, false)
 }
 
 pub fn render_event_script(
-    user: bool,
+    scope: GateScope,
     fallow_bin: Option<&str>,
     strict: bool,
+    local_only: bool,
     shell_event: bool,
 ) -> String {
+    let user = scope == GateScope::User;
     let bin = if user {
         fallow_bin
             .filter(|bin| is_recordable_path(bin))
@@ -350,6 +376,7 @@ pub fn render_event_script(
     } else {
         ""
     };
+    let effective_local_only = !user && local_only;
     FALLOW_GATE_SCRIPT
         .replace(INSTALLER_VERSION_PLACEHOLDER, env!("CARGO_PKG_VERSION"))
         .replace(
@@ -366,6 +393,10 @@ pub fn render_event_script(
         )
         .replace(GATE_BIN_PLACEHOLDER, bin)
         .replace(GATE_STRICT_PLACEHOLDER, if strict { "1" } else { "" })
+        .replace(
+            GATE_LOCAL_ONLY_PLACEHOLDER,
+            if effective_local_only { "1" } else { "" },
+        )
 }
 
 /// A path that fits in a single-quoted shell word on one line.

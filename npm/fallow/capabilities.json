@@ -11417,7 +11417,8 @@
     "FALLOW_GATE_OUTPUT": "Commit gate (installed by fallow setup agent install): set to json to print the full JSON report to stderr instead of the compact block message. Not read by the fallow binary.",
     "FALLOW_GATE_MIN_VERSION": "Commit gate (installed by fallow setup agent install): minimum fallow version required by the commit gate. Set to an empty string to disable the version check. Not read by the fallow binary.",
     "FALLOW_GATE_DEBUG": "Commit gate (installed by fallow setup agent install): set to any non-empty value to log commands skipped by the commit gate because they are not git commit or push. Not read by the fallow binary.",
-    "FALLOW_GATE_STRICT": "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary."
+    "FALLOW_GATE_STRICT": "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary.",
+    "FALLOW_GATE_LOCAL_ONLY": "Commit gate (installed by fallow setup agent install): set to 1 on a project-scope gate to run only the project's own fallow install (node_modules/.bin/fallow or Yarn PnP) and block if it is missing instead of falling back to PATH or npx. Values 0, false, no, or off allow falling back to PATH. Any non-empty value overrides the local-only setting written by fallow setup agent install --local-only. Not read by the fallow binary."
   },
   "severity_levels": [
     "error",

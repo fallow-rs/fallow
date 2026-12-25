@@ -35,12 +35,14 @@ mod script;
 pub mod user_launcher;
 use render::posix_single_quote;
 #[cfg(test)]
-pub use render::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 pub use render::{
-    GateScope, is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
-    is_user_scope_gate_script, render_event_script,
+    FALLOW_GATE_SCRIPT, render_gate_script, render_local_only_gate_script, rendered_gate_script,
 };
-pub use script::strict_choice;
+pub use render::{
+    GateScope, is_generated_gate_script, is_local_only_gate_script, is_strict_gate_script,
+    is_unmodified_gate_script, is_user_scope_gate_script, render_event_script,
+};
+pub use script::{local_only_choice, strict_choice};
 
 /// Static content of `.claude/settings.json` when no prior file exists.
 pub const CLAUDE_SETTINGS_DEFAULT: &str = include_str!("setup_hooks/settings.json");
@@ -1337,6 +1339,7 @@ mod tests {
             flags: SetupHooksFlags::empty(),
             home: None,
             strict: None,
+            local_only: None,
         }
     }
 
@@ -2285,6 +2288,40 @@ mod tests {
         );
         assert!(!install(Some(false)));
         assert!(!install(None));
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            rendered_gate_script()
+        );
+    }
+
+    #[test]
+    fn local_only_flag_writes_local_only_mode_and_a_reinstall_keeps_it() {
+        let tmp = tempdir().unwrap();
+        let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
+        let install = |strict: Option<bool>, local_only: Option<bool>| {
+            let mut o = opts(tmp.path());
+            o.agent = Some(HookAgentArg::Claude);
+            o.strict = strict;
+            o.local_only = local_only;
+            assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+            let content = std::fs::read_to_string(&script).unwrap();
+            (
+                is_strict_gate_script(&content),
+                is_local_only_gate_script(&content),
+            )
+        };
+
+        assert_eq!(install(None, None), (false, false));
+        assert_eq!(install(Some(true), Some(true)), (true, true));
+        let status = inspect_hooks(tmp.path()).report;
+        assert!(status.claude.installed);
+        assert!(!status.claude.user_edited);
+        assert_eq!(
+            install(None, None),
+            (true, true),
+            "a reinstall without flags keeps both strict and local-only modes"
+        );
+        assert_eq!(install(Some(false), Some(false)), (false, false));
         assert_eq!(
             std::fs::read_to_string(&script).unwrap(),
             rendered_gate_script()

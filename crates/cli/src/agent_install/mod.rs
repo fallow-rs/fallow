@@ -199,6 +199,8 @@ pub struct AgentInstallOptions<'a> {
     pub without: &'a [StepArg],
     /// See [`crate::setup_hooks::SetupHooksOptions::strict`].
     pub strict: Option<bool>,
+    /// See [`crate::setup_hooks::SetupHooksOptions::local_only`].
+    pub local_only: Option<bool>,
 }
 
 fallow_types::flag_set! {
@@ -236,6 +238,7 @@ pub struct Ctx {
     pub home: Option<PathBuf>,
     pub(crate) flags: CtxFlags,
     pub strict: Option<bool>,
+    pub local_only: Option<bool>,
     pub mode: Mode,
 }
 
@@ -363,6 +366,7 @@ pub fn run_agent_install(
             GITIGNORE_CLAUDE: opts.flags.contains(AgentInstallFlags::GITIGNORE_CLAUDE),
         }),
         strict: opts.strict,
+        local_only: opts.local_only,
         mode: Mode::Install,
     };
     let skip = |step: Step| opts.without.iter().any(|arg| Step::from(*arg) == step);
@@ -470,6 +474,7 @@ pub fn run_agent_uninstall(
             FORCE: opts.flags.contains(AgentUninstallFlags::FORCE),
         }),
         strict: None,
+        local_only: None,
         mode: Mode::Uninstall,
     };
 
@@ -606,6 +611,11 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
     match opts.strict {
         Some(true) => words.push("--strict".into()),
         Some(false) => words.push("--no-strict".into()),
+        None => {}
+    }
+    match opts.local_only {
+        Some(true) => words.push("--local-only".into()),
+        Some(false) => words.push("--no-local-only".into()),
         None => {}
     }
     let mut command = words.join(" ");

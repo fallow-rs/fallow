@@ -4,8 +4,8 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{
-    GateScope, ScriptOutcome, is_generated_gate_script, is_strict_gate_script,
-    is_unmodified_gate_script,
+    GateScope, ScriptOutcome, is_generated_gate_script, is_local_only_gate_script,
+    is_strict_gate_script, is_unmodified_gate_script,
 };
 
 /// True when `path` holds a fallow-written gate script with strict mode on.
@@ -16,12 +16,32 @@ pub(super) fn existing_gate_is_strict(path: &Path) -> bool {
         .is_ok_and(|script| is_generated_gate_script(&script) && is_strict_gate_script(&script))
 }
 
+/// True when `path` holds a fallow-written gate script with local-only mode on.
+/// A reinstall without `--local-only` or `--no-local-only` keeps that value, so
+/// a plain reinstall does not turn off the local-only policy of a team.
+pub(super) fn existing_gate_is_local_only(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .is_ok_and(|script| is_generated_gate_script(&script) && is_local_only_gate_script(&script))
+}
+
 /// The strict mode choice of the `--strict` and `--no-strict` flags.
 #[must_use]
 pub const fn strict_choice(strict: bool, no_strict: bool) -> Option<bool> {
     if strict {
         Some(true)
     } else if no_strict {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The local-only mode choice of the `--local-only` and `--no-local-only` flags.
+#[must_use]
+pub const fn local_only_choice(local_only: bool, no_local_only: bool) -> Option<bool> {
+    if local_only {
+        Some(true)
+    } else if no_local_only {
         Some(false)
     } else {
         None
