@@ -31,16 +31,37 @@ pub(super) struct SnippetLimits {
     pub(super) error_bytes: usize,
 }
 
+/// Lowest output byte cap honored from [`super::super::MAX_OUTPUT_BYTES_ENV`].
+const MIN_OUTPUT_BYTES: usize = 1_024;
+
+/// Resolve a snippet's output byte cap from an optional per-call parameter and
+/// `FALLOW_MCP_MAX_OUTPUT_BYTES`. When the environment variable sets a valid
+/// limit, it becomes both the default and the upper bound (clamped to
+/// `1024..=MAX_OUTPUT_BYTES`). When unset, the default is
+/// `DEFAULT_MAX_OUTPUT_BYTES` and an explicit parameter may raise it up to
+/// `MAX_OUTPUT_BYTES`.
+fn resolve_max_output_bytes(requested: Option<usize>, env_value: Option<&str>) -> usize {
+    let env_cap = env_value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|bytes| *bytes > 0)
+        .map(|bytes| bytes.clamp(MIN_OUTPUT_BYTES, MAX_OUTPUT_BYTES));
+    match (requested, env_cap) {
+        (Some(req), Some(cap)) => req.min(cap),
+        (Some(req), None) => req.min(MAX_OUTPUT_BYTES),
+        (None, Some(cap)) => cap,
+        (None, None) => DEFAULT_MAX_OUTPUT_BYTES,
+    }
+}
+
 impl SnippetLimits {
     pub(super) fn new(params: &CodeExecuteParams) -> Self {
         let timeout_ms = params
             .timeout_ms
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .min(MAX_TIMEOUT_MS);
-        let max_output_bytes = params
-            .max_output_bytes
-            .unwrap_or(DEFAULT_MAX_OUTPUT_BYTES)
-            .min(MAX_OUTPUT_BYTES);
+        let env_value = std::env::var(super::super::MAX_OUTPUT_BYTES_ENV).ok();
+        let max_output_bytes =
+            resolve_max_output_bytes(params.max_output_bytes, env_value.as_deref());
         Self {
             timeout_ms,
             max_output_bytes,
@@ -208,4 +229,43 @@ pub(super) fn reject_file_write_params(
          Call the standalone MCP {name} tool to write it.",
         name = tool.name()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_max_output_bytes_honors_env_and_explicit_params() {
+        assert_eq!(
+            resolve_max_output_bytes(None, None),
+            DEFAULT_MAX_OUTPUT_BYTES
+        );
+        assert_eq!(resolve_max_output_bytes(Some(50_000), None), 50_000);
+        assert_eq!(
+            resolve_max_output_bytes(Some(MAX_OUTPUT_BYTES + 1), None),
+            MAX_OUTPUT_BYTES
+        );
+        assert_eq!(
+            resolve_max_output_bytes(None, Some("8000000")),
+            MAX_OUTPUT_BYTES
+        );
+        assert_eq!(resolve_max_output_bytes(None, Some("2500000")), 2_500_000);
+        assert_eq!(
+            resolve_max_output_bytes(Some(1_500_000), Some("2500000")),
+            1_500_000
+        );
+        assert_eq!(
+            resolve_max_output_bytes(Some(2_000_000), Some("500000")),
+            500_000
+        );
+        assert_eq!(
+            resolve_max_output_bytes(None, Some("500")),
+            MIN_OUTPUT_BYTES
+        );
+        assert_eq!(
+            resolve_max_output_bytes(None, Some("invalid")),
+            DEFAULT_MAX_OUTPUT_BYTES
+        );
+    }
 }

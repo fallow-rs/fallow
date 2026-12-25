@@ -8,7 +8,9 @@
 use fallow_output::ProgrammaticError;
 use serde::{Deserialize, Serialize};
 
-use crate::graph_queries::{QueryIndex, SUPPORTED_QUERY_OPS, query_needs_complexity};
+use crate::graph_queries::{
+    QueryIndex, SUPPORTED_QUERY_OPS, query_needs_complexity, validate_query_params,
+};
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::run::{ProgrammaticEntry, resolve_programmatic_run};
 
@@ -83,18 +85,11 @@ fn validate_graph_query_options(options: &GraphQueryOptions) -> ProgrammaticResu
         .with_context("graph_query"));
     }
     for query in &options.queries {
-        if !SUPPORTED_QUERY_OPS.contains(&query.op.as_str()) {
-            return Err(ProgrammaticError::new(
-                format!(
-                    "unsupported query op '{}'; expected one of: {}",
-                    query.op,
-                    SUPPORTED_QUERY_OPS.join(", ")
-                ),
-                2,
-            )
-            .with_code("FALLOW_INVALID_QUERY")
-            .with_context("graph_query"));
-        }
+        validate_query_params(&query.op, &query.params).map_err(|msg| {
+            ProgrammaticError::new(msg, 2)
+                .with_code("FALLOW_INVALID_QUERY")
+                .with_context("graph_query")
+        })?;
     }
 
     if options

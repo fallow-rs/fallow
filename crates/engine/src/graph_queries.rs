@@ -43,6 +43,103 @@ pub fn query_needs_complexity(op: &str) -> bool {
     op == "facts.complexity"
 }
 
+/// Validate an operation name and its JSON filter parameters before building a
+/// module graph so malformed filters fail immediately.
+///
+/// # Errors
+///
+/// Returns a user-facing error message for unknown ops, invalid filter shapes,
+/// invalid globs, or unknown enum values.
+pub fn validate_query_params(op: &str, params: &serde_json::Value) -> Result<(), String> {
+    if op.starts_with("graph.") {
+        return validate_graph_op_params(op, params);
+    }
+    if op.starts_with("facts.") {
+        return validate_fact_op_params(op, params);
+    }
+    Err(unsupported_query_op_error(op))
+}
+
+fn unsupported_query_op_error(op: &str) -> String {
+    format!(
+        "unsupported query op '{op}'; expected one of: {}",
+        SUPPORTED_QUERY_OPS.join(", ")
+    )
+}
+
+fn validate_graph_op_params(op: &str, params: &serde_json::Value) -> Result<(), String> {
+    match op {
+        "graph.modules" => {
+            let filter: ModulesFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+            compile_source_globs(&filter.workspace)?;
+        }
+        "graph.importers" | "graph.imports" => {
+            let filter: TargetPathFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+        }
+        "graph.cycles" => {
+            let filter: CyclesFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &[])?;
+        }
+        "graph.shortestPath" => {
+            let _: ShortestPathFilter = parse_params(params)?;
+        }
+        "graph.impactClosure" | "graph.affectedWorkspaces" => {
+            let _: FilesInput = parse_params(params)?;
+        }
+        _ => return Err(unsupported_query_op_error(op)),
+    }
+    Ok(())
+}
+
+fn validate_fact_op_params(op: &str, params: &serde_json::Value) -> Result<(), String> {
+    match op {
+        "facts.imports" => {
+            let filter: ImportsFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+            compile_source_globs(&filter.source)?;
+            validate_import_kinds(&filter.kind)?;
+        }
+        "facts.exports" => {
+            let filter: ExportsFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+        }
+        "facts.callees" => {
+            let filter: CalleesFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+            compile_source_globs(&filter.name)?;
+        }
+        "facts.dependencies" => {
+            let filter: DependenciesFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+            compile_source_globs(&filter.package)?;
+        }
+        "facts.complexity" => {
+            let filter: ComplexityFilter = parse_params(params)?;
+            PathFilter::compile(&filter.files, &filter.exclude)?;
+        }
+        _ => return Err(unsupported_query_op_error(op)),
+    }
+    Ok(())
+}
+
+fn validate_import_kinds(kinds: &[String]) -> Result<FxHashSet<&str>, String> {
+    let mut want_kinds: FxHashSet<&str> = FxHashSet::default();
+    for kind in kinds {
+        if !matches!(
+            kind.as_str(),
+            "static" | "re-export" | "require" | "dynamic"
+        ) {
+            return Err(format!(
+                "invalid import kind '{kind}'; expected one of: static, re-export, require, dynamic"
+            ));
+        }
+        want_kinds.insert(kind.as_str());
+    }
+    Ok(want_kinds)
+}
+
 /// Pre-indexed read-only view of the current module graph and extracted facts,
 /// built once per query batch to answer queries in `O(matched)` time.
 pub struct QueryIndex<'a> {
@@ -126,10 +223,7 @@ impl<'a> QueryIndex<'a> {
             "facts.callees" => self.query_fact_callees(params),
             "facts.dependencies" => self.query_fact_dependencies(params),
             "facts.complexity" => self.query_fact_complexity(params),
-            other => Err(format!(
-                "unsupported query op '{other}'; expected one of: {}",
-                SUPPORTED_QUERY_OPS.join(", ")
-            )),
+            other => Err(unsupported_query_op_error(other)),
         }
     }
 
@@ -423,18 +517,7 @@ impl<'a> QueryIndex<'a> {
         let filter: ImportsFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
         let source_matchers = compile_source_globs(&filter.source)?;
-        let mut want_kinds: FxHashSet<&str> = FxHashSet::default();
-        for kind in &filter.kind {
-            if !matches!(
-                kind.as_str(),
-                "static" | "re-export" | "require" | "dynamic"
-            ) {
-                return Err(format!(
-                    "invalid import kind '{kind}'; expected one of: static, re-export, require, dynamic"
-                ));
-            }
-            want_kinds.insert(kind.as_str());
-        }
+        let want_kinds = validate_import_kinds(&filter.kind)?;
         let mut out = Vec::new();
 
         for node in self.graph.modules() {
@@ -836,74 +919,157 @@ fn collect_module_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_
     collect_runtime_import_facts(ctx, out);
 }
 
+struct GroupedImportFact<'a> {
+    anchor: u32,
+    source: &'a str,
+    names: Vec<String>,
+    all_type_only: bool,
+}
+
 fn collect_static_and_reexport_facts(
     ctx: &ImportFactContext<'_>,
     out: &mut Vec<serde_json::Value>,
 ) {
     let matches_kind = |k: &str| ctx.want_kinds.is_empty() || ctx.want_kinds.contains(k);
-    let matches_source = |s: &str| {
-        ctx.source_matchers.is_empty() || ctx.source_matchers.iter().any(|m| m.is_match(s))
-    };
-
     if matches_kind("static") {
-        for imp in &ctx.module.imports {
-            if !matches_source(&imp.source) {
-                continue;
-            }
-            let names: Vec<String> = match imp.imported_name() {
-                ImportedName::Default => vec!["default".to_owned()],
-                ImportedName::Namespace => vec!["*".to_owned()],
-                ImportedName::SideEffect => Vec::new(),
-                ImportedName::Named(n) => vec![n.to_owned()],
-            };
-            let target = find_static_target(ctx.resolved, &imp.source);
-            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
-            let anchor = if imp.statement_span.start < imp.statement_span.end {
-                imp.statement_span.start
-            } else {
-                imp.span.start
-            };
-            let (line, col) = span_to_line_col(&ctx.module.line_offsets, anchor);
-            out.push(serde_json::json!({
-                "path": ctx.rel,
-                "line": line,
-                "col": col,
-                "source": imp.source,
-                "packageName": package_name_for_target(&imp.source, target),
-                "resolvedPath": resolved_path,
-                "kind": "static",
-                "names": names,
-                "isTypeOnly": imp.is_type_only,
-            }));
+        collect_static_import_facts(ctx, out);
+    }
+    if matches_kind("re-export") {
+        collect_reexport_import_facts(ctx, out);
+    }
+}
+
+fn collect_static_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
+    let mut grouped: Vec<GroupedImportFact<'_>> = Vec::new();
+    let mut by_stmt: FxHashMap<(u32, u32, &str), usize> = FxHashMap::default();
+
+    for imp in &ctx.module.imports {
+        if !matches_source_globs(ctx.source_matchers, &imp.source) {
+            continue;
+        }
+        let span_key = statement_span_key(
+            imp.statement_span.start,
+            imp.statement_span.end,
+            imp.span.start,
+            imp.span.end,
+        );
+        let idx = *by_stmt
+            .entry((span_key.0, span_key.1, imp.source.as_str()))
+            .or_insert_with(|| {
+                let next = grouped.len();
+                grouped.push(GroupedImportFact {
+                    anchor: span_key.0,
+                    source: &imp.source,
+                    names: Vec::new(),
+                    all_type_only: true,
+                });
+                next
+            });
+        let entry = &mut grouped[idx];
+        let binding = match imp.imported_name() {
+            ImportedName::Default => Some("default"),
+            ImportedName::Namespace => Some("*"),
+            ImportedName::SideEffect => None,
+            ImportedName::Named(n) => Some(n),
+        };
+        if let Some(name) = binding
+            && !entry.names.iter().any(|existing| existing == name)
+        {
+            entry.names.push(name.to_owned());
+        }
+        if !imp.is_type_only {
+            entry.all_type_only = false;
         }
     }
 
-    if matches_kind("re-export") {
-        for re_exp in &ctx.module.re_exports {
-            if !matches_source(&re_exp.source) {
-                continue;
-            }
-            let target = find_re_export_target(ctx.resolved, &re_exp.source);
-            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
-            let anchor = if re_exp.statement_span.start < re_exp.statement_span.end {
-                re_exp.statement_span.start
-            } else {
-                re_exp.span.start
-            };
-            let (line, col) = span_to_line_col(&ctx.module.line_offsets, anchor);
-            out.push(serde_json::json!({
-                "path": ctx.rel,
-                "line": line,
-                "col": col,
-                "source": re_exp.source,
-                "packageName": package_name_for_target(&re_exp.source, target),
-                "resolvedPath": resolved_path,
-                "kind": "re-export",
-                "names": vec![re_exp.imported_name.clone()],
-                "isTypeOnly": re_exp.is_type_only,
-            }));
+    for entry in &grouped {
+        let target = find_static_target(ctx.resolved, entry.source);
+        push_grouped_import_fact(ctx, entry, "static", target, out);
+    }
+}
+
+fn collect_reexport_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
+    let mut grouped: Vec<GroupedImportFact<'_>> = Vec::new();
+    let mut by_stmt: FxHashMap<(u32, u32, &str), usize> = FxHashMap::default();
+
+    for re_exp in &ctx.module.re_exports {
+        if !matches_source_globs(ctx.source_matchers, &re_exp.source) {
+            continue;
+        }
+        let span_key = statement_span_key(
+            re_exp.statement_span.start,
+            re_exp.statement_span.end,
+            re_exp.span.start,
+            re_exp.span.end,
+        );
+        let idx = *by_stmt
+            .entry((span_key.0, span_key.1, re_exp.source.as_str()))
+            .or_insert_with(|| {
+                let next = grouped.len();
+                grouped.push(GroupedImportFact {
+                    anchor: span_key.0,
+                    source: &re_exp.source,
+                    names: Vec::new(),
+                    all_type_only: true,
+                });
+                next
+            });
+        let entry = &mut grouped[idx];
+        if !entry
+            .names
+            .iter()
+            .any(|existing| existing == &re_exp.imported_name)
+        {
+            entry.names.push(re_exp.imported_name.clone());
+        }
+        if !re_exp.is_type_only {
+            entry.all_type_only = false;
         }
     }
+
+    for entry in &grouped {
+        let target = find_re_export_target(ctx.resolved, entry.source);
+        push_grouped_import_fact(ctx, entry, "re-export", target, out);
+    }
+}
+
+fn matches_source_globs(source_matchers: &[GlobMatcher], source: &str) -> bool {
+    source_matchers.is_empty() || source_matchers.iter().any(|m| m.is_match(source))
+}
+
+const fn statement_span_key(
+    stmt_start: u32,
+    stmt_end: u32,
+    fallback_start: u32,
+    fallback_end: u32,
+) -> (u32, u32) {
+    if stmt_start < stmt_end {
+        (stmt_start, stmt_end)
+    } else {
+        (fallback_start, fallback_end)
+    }
+}
+
+fn push_grouped_import_fact(
+    ctx: &ImportFactContext<'_>,
+    entry: &GroupedImportFact<'_>,
+    kind: &str,
+    target: Option<&ResolveResult>,
+    out: &mut Vec<serde_json::Value>,
+) {
+    let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
+    let (line, col) = span_to_line_col(&ctx.module.line_offsets, entry.anchor);
+    out.push(serde_json::json!({
+        "path": ctx.rel,
+        "line": line,
+        "col": col,
+        "source": entry.source,
+        "packageName": package_name_for_target(entry.source, target),
+        "resolvedPath": resolved_path,
+        "kind": kind,
+        "names": entry.names,
+        "isTypeOnly": entry.all_type_only,
+    }));
 }
 
 fn collect_runtime_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {

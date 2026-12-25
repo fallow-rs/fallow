@@ -224,6 +224,11 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
     let calls = json["calls"].as_array().expect("calls");
     assert_eq!(calls.len(), 4, "every element stays in the trace: {output}");
     assert_eq!(calls[3]["cache_hit"], true);
+    assert_eq!(
+        calls[3]["output_bytes"], calls[0]["output_bytes"],
+        "repeated element must report cached output_bytes: {output}"
+    );
+    assert!(calls[3]["output_bytes"].as_u64().unwrap_or(0) > 0);
     assert!(calls[0].get("cache_hit").is_none());
 }
 

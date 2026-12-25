@@ -268,7 +268,7 @@ fn execute_isolated_in(
         code: params.code,
         root: params.root,
         timeout_ms: params.timeout_ms,
-        max_output_bytes: params.max_output_bytes,
+        max_output_bytes: Some(limits.max_output_bytes),
         allowed_tools: Some(
             access
                 .tools

@@ -1,0 +1,5 @@
+### Fixed
+
+- **`facts.imports` now emits one row per import or re-export statement.** Multi-binding ESM import and re-export statements collect all bound names into `names` instead of repeating one row per binding, and set `isTypeOnly` to `true` only when every binding in the statement is type-only.
+- **Graph query filter validation now runs before building the module graph.** Unknown parameter keys, invalid globs, and unknown `facts.imports` kinds fail immediately with `FALLOW_INVALID_QUERY` without parsing or resolving project files.
+- **MCP `code_execute` now honors `FALLOW_MCP_MAX_OUTPUT_BYTES` and reports cached byte counts for repeated `fallow.all` calls.** Setting `FALLOW_MCP_MAX_OUTPUT_BYTES` sets both the default and upper output byte cap for `code_execute` (clamped to `1024..=4000000`), repeated batch calls report their cached `output_bytes`, `over_limit_help` accurately describes `max_output_bytes` on typed routes, `FALLOW_CODE_CONFIG_UNTRUSTED` ends with a period, and the `inspect` and `code_execute` tool guides document query return shapes, filter semantics, and output limits.

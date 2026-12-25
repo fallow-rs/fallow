@@ -575,6 +575,10 @@ fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
                     "to": "src/does-not-exist.ts"
                 }),
             },
+            GraphQueryItem {
+                op: "facts.imports".to_owned(),
+                params: serde_json::json!({ "source": ["zod"] }),
+            },
         ],
     })
     .expect("query should succeed");
@@ -618,6 +622,9 @@ fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
         serde_json::json!(["src/does-not-exist.ts"])
     );
 
+    // 4: facts.imports groups multi-binding ESM statements into one row with all names.
+    assert_zod_grouped_imports(&output.results[4].data);
+
     // Serialized report includes standard Fallow report header.
     let report = serialize_graph_query_programmatic_json(output).expect("serialize report");
     assert_eq!(report["kind"], "graph-query");
@@ -626,6 +633,60 @@ fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
     assert_eq!(report["exit_code"], 0);
 
     assert_invalid_graph_queries(root);
+    assert_prebuild_query_validation_skips_graph_build();
+}
+
+fn assert_zod_grouped_imports(data: &serde_json::Value) {
+    let zod_imports = data.as_array().unwrap();
+    assert_eq!(
+        zod_imports.len(),
+        2,
+        "expected one static statement + one require statement for zod: {zod_imports:?}"
+    );
+    let static_zod = zod_imports
+        .iter()
+        .find(|row| row["kind"] == "static")
+        .expect("static zod import");
+    assert_eq!(
+        static_zod["names"],
+        serde_json::json!(["z", "ZodError", "ZodType"])
+    );
+    assert_eq!(static_zod["isTypeOnly"], false);
+}
+
+fn assert_prebuild_query_validation_skips_graph_build() {
+    // Non-existent root proves filter validation runs before config loading and graph building.
+    let missing_root = std::path::PathBuf::from("/nonexistent/fallow-query-prebuild-check");
+    for bad in [
+        GraphQueryItem {
+            op: "graph.modules".to_owned(),
+            params: serde_json::json!({ "minFanin": 1 }),
+        },
+        GraphQueryItem {
+            op: "facts.imports".to_owned(),
+            params: serde_json::json!({ "kind": ["Dynamic"] }),
+        },
+        GraphQueryItem {
+            op: "facts.imports".to_owned(),
+            params: serde_json::json!({ "source": ["[unclosed"] }),
+        },
+    ] {
+        let err = run_graph_query(&GraphQueryOptions {
+            analysis: AnalysisOptions {
+                root: Some(missing_root.clone()),
+                no_cache: true,
+                threads: Some(1),
+                ..AnalysisOptions::default()
+            },
+            queries: vec![bad.clone()],
+        })
+        .expect_err("invalid filter must fail before root/graph loading");
+        assert_eq!(
+            err.code.as_deref(),
+            Some("FALLOW_INVALID_QUERY"),
+            "expected FALLOW_INVALID_QUERY before root check for {bad:?}, got {err:?}"
+        );
+    }
 }
 
 fn assert_invalid_graph_queries(root: &Path) {

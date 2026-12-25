@@ -431,11 +431,18 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
                 INSPECT_TARGET_SECTIONS,
                 TRACE_EXPORT_SECTIONS,
                 IMPACT_CLOSURE_SECTIONS,
-                &[ToolGuideSection {
-                    topic: "query",
-                    summary: "Supported read-only graph and fact query operations for kind = query.",
-                    detail: "Pass 1 to 32 `{ op, params }` entries in `queries`. Supported ops: `graph.modules` (`files`, `exclude`, `workspace`, `reachable`, `entry`, `minFanIn`, `minFanOut`), `graph.importers` (`path`, `files`, `exclude`), `graph.imports` (`path`, `files`, `exclude`), `graph.cycles` (`files`), `graph.shortestPath` (`from`, `to`, `eagerOnly`), `graph.impactClosure` (`files`), `graph.affectedWorkspaces` (`files`), `facts.imports` (`files`, `exclude`, `source`, `kind`), `facts.exports` (`files`, `exclude`, `name`, `isTypeOnly`, `includeReExports`), `facts.callees` (`files`, `exclude`, `name`, `includeNew`), `facts.dependencies` (`files`, `exclude`, `package`), and `facts.complexity` (`files`, `exclude`, `minCyclomatic`, `minCognitive`, `minLines`). All entries share one module graph build and the warm parse store.",
-                }],
+                &[
+                    ToolGuideSection {
+                        topic: "query",
+                        summary: "Supported read-only graph and fact query operations for kind = query.",
+                        detail: "Pass 1 to 32 `{ op, params }` entries in `queries`. All entries share one module graph build and the warm parse store. Supported ops and params: `graph.modules` (`files`, `exclude`, `workspace`, `reachable`, `entry`, `minFanIn`, `minFanOut`), `graph.importers` (`path`, `files`, `exclude`), `graph.imports` (`path`, `files`, `exclude`), `graph.cycles` (`files`), `graph.shortestPath` (`from`, `to`, `eagerOnly`), `graph.impactClosure` (`files`), `graph.affectedWorkspaces` (`files`), `facts.imports` (`files`, `exclude`, `source`, `kind`: `static`, `re-export`, `require`, `dynamic`), `facts.exports` (`files`, `exclude`, `name`, `isTypeOnly`, `includeReExports`), `facts.callees` (`files`, `exclude`, `name`, `includeNew`), `facts.dependencies` (`files`, `exclude`, `package`), and `facts.complexity` (`files`, `exclude`, `minCyclomatic`, `minCognitive`, `minLines`). Semantics: `workspace` globs match package names from `package.json`, not directory paths; `graph.cycles` `files` returns only cycles where every member matches; `graph.importers` and `graph.imports` return `FALLOW_INVALID_QUERY` for unknown paths; `graph.shortestPath`, `graph.impactClosure`, and `graph.affectedWorkspaces` report unknown seeds in `unresolved`; `facts.imports` emits one row per import or re-export statement with all bound names in `names`; `facts.exports` with `includeReExports: true` reports `export *` with `name: \"*\"`.",
+                    },
+                    ToolGuideSection {
+                        topic: "query-shapes",
+                        summary: "Return shapes for each kind = query operation.",
+                        detail: "Each result in `results[]` has `{ op, data }`. `graph.modules`: `[{ path, workspace, isEntry, isReachable, isTestReachable, isRuntimeReachable, fanIn, fanOut, importCount, exportCount }]`. `graph.importers` and `graph.imports`: `[path]`. `graph.cycles`: `[[path, ...]]`. `graph.shortestPath`: `{ reachable, hops, path, edges: [{ from, to, isTypeOnly, isDynamic }], unresolved }`. `graph.impactClosure`: `{ inDiff, affected, affectedWorkspaces, coordinationGaps, unresolved }`. `graph.affectedWorkspaces`: `{ workspaces, unresolved }`. `facts.imports`: `[{ path, line, col, source, packageName, resolvedPath, kind, names, isTypeOnly }]`. `facts.exports`: `[{ path, line, col, name, isTypeOnly, isDefault, isReExport, reExportSource }]`. `facts.callees`: `[{ path, line, col, name, isNew, rootLocal }]`. `facts.dependencies`: `[{ packageName, workspace, files, importCount, isTypeOnly }]`. `facts.complexity`: `[{ path, name, line, col, cyclomatic, cognitive, lineCount, paramCount }]`.",
+                    },
+                ],
             ],
         ),
         guide("trace", TRACE_HINT, &[]),
@@ -481,7 +488,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "code_execute",
-            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.inspect({kind:"query",queries:[...]}) to run up to 32 read-only graph and fact queries in one host call and join them with analyze, audit, security or coverage. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. The timeout is 5000 ms by default and at most 30000 ms. The limits are 20000 code bytes, 8 host calls, 32 MiB of memory and 4000000 output bytes."#,
+            r#"Set code to a synchronous JavaScript function. For example, `({ fallow }) => fallow.analyze({kind:"dead-code",only_rules:["unused-export"]}).findings.map(f => f.details.export_name)` returns only the names. The v4 dead-code report has `findings: [{ rule, details }]`. Filter by rule and read the fields for that rule from details. Use fallow.inspect({kind:"query",queries:[...]}) to batch up to 32 read-only graph and fact queries into one host call and join them with analyze, audit, security or coverage. Use fallow.run(name, params) or fallow.all(requests) for read-only calls. Defaults: timeout_ms is 5000 (max 30000); max_output_bytes is 1000000 (or FALLOW_MCP_MAX_OUTPUT_BYTES when set, up to 4000000). Pass max_output_bytes up to 4000000 when a compound run joins large reports. Fixed limits: 20000 code bytes, 8 host calls and 32 MiB of memory."#,
             &[],
         ),
         guide(

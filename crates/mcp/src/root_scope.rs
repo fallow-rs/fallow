@@ -200,7 +200,7 @@ impl RootScope {
         Err(Refusal {
             code: "FALLOW_CODE_CONFIG_UNTRUSTED",
             message: format!(
-                "refusing to execute code config `{config}` outside the allowed project roots"
+                "refusing to execute code config `{config}` outside the allowed project roots."
             ),
             help: "Use a code config inside the allowed project roots.",
         })
