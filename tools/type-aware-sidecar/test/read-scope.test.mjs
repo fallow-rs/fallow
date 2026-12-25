@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -665,6 +667,27 @@ test("a reset checks the project link of a pnpm store again", () => {
     rmSync(path.join(root, "node_modules", "dep"));
     scope.reset();
     assert.equal(scope.readable(transitive), false, "no project link leads into the store");
+  });
+});
+
+test("a pnpm store path with another case is the same store only on Windows", () => {
+  withPnpmGlobalVirtualStore(({ root, storeRoot, subDir }) => {
+    // A second directory stands in for the same store on a file system that
+    // ignores case.
+    const otherCase = path.join(path.dirname(storeRoot), path.basename(storeRoot).toUpperCase());
+    if (!existsSync(otherCase)) cpSync(storeRoot, otherCase, { recursive: true });
+    const linked = path.join(root, "node_modules", "dep", "index.d.ts");
+    const transitive = path.join(otherCase, path.relative(storeRoot, subDir), "index.d.ts");
+    for (const [platform, expected] of [
+      ["win32", true],
+      ["linux", false],
+    ]) {
+      const scope = createReadScope(root, [], undefined, null, platform);
+      assert.equal(scope.readable(linked), true);
+      assert.equal(scope.readable(transitive), expected, platform);
+      scope.reset();
+      assert.equal(scope.readable(transitive), expected, `${platform} after a reset`);
+    }
   });
 });
 

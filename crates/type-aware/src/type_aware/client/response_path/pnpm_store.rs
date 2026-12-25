@@ -68,8 +68,8 @@ pub(super) fn project_links_to(links: &Path, root: &Path, base: &Path) -> bool {
 
 /// The resolved directories of the workspace packages below `base`.
 fn workspace_dirs(root: &Path, base: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = [root, base]
-        .into_iter()
+    let mut dirs: Vec<PathBuf> = std::iter::once(root)
+        .chain((base != root).then_some(base))
         .flat_map(fallow_config::discover_workspaces_serial)
         .filter_map(|workspace| dunce::canonicalize(workspace.root).ok())
         .filter(|dir| dir.starts_with(base))
