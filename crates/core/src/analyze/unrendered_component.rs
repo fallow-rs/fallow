@@ -1035,12 +1035,11 @@ fn collect_unrendered_angular_component_findings(
 ) -> Vec<UnrenderedComponent> {
     // Pass 2: emit.
     //
-    // Unlike the Vue/Svelte arm, an entry-point component is NOT skipped here: the
-    // Angular plugin blanket-marks every `src/app/**/*.component.ts` as an entry
-    // point (Angular's DI/module graph is not import-traceable), so skipping entry
-    // points would make the rule never fire. Render-equivalence is established by
-    // the selector-used / route / bootstrap / dynamic / public-API abstains
-    // instead. A component not reachable at all is left to `unused-file`.
+    // Unlike the Vue/Svelte arm, an entry-point component is NOT skipped here: a
+    // user `entry` glob can mark a component as an entry point without proving a
+    // template renders it. Render-equivalence is established by the
+    // selector-used / route / bootstrap / dynamic / public-API abstains instead.
+    // A component not reachable at all is left to `unused-file`.
     let mut findings = Vec::new();
     for node in scan.graph.modules() {
         let Some(module) = angular_component_scan_target(
