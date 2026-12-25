@@ -1,7 +1,7 @@
 //! Programmatic read-only graph and extraction query runner.
 //!
 //! Executes a batch of [`GraphQueryItem`] operations against one shared
-//! [`QueryIndex`] built from the session's live `ModuleGraph`, resolved
+//! `QueryIndex` built from the session's live `ModuleGraph`, resolved
 //! modules, and extracted `ModuleInfo` slice, without running dead-code
 //! detectors or spawning any external runtime.
 
