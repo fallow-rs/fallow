@@ -22,12 +22,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use fallow_config::{
+    CommandKind, EnvSnapshot, OutputFormat, PlannedAnalysis, RunInputs, SelectionInput, Surface,
+};
+use fallow_engine::change_scope::PackageBaselineCache;
+use fallow_engine::fix_plan::confidence::FixScope;
+use fallow_engine::programmatic::{self, FixMode, FixRequest, FixStop, ProgrammaticError};
+use fallow_engine::resolved_run;
+use fallow_types::sourced::{Given, Origin};
 use oxc_ast::ast::{
     BinaryOperator, Class, Expression, TSEnumDeclaration, TSEnumMemberName, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_span::SourceType;
-use rayon::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::{
     CommandOutput, copy_fixture_tree, fixture_path, parse_analysis, run_fallow_in_root,
@@ -465,15 +473,7 @@ fn run(root: &Path, type_aware: bool, subcommand: &str, args: &[&str]) -> Comman
     run_fallow_raw_with_type_aware_sidecar(&full)
 }
 
-/// The problems that `fix --plan` gives on a copy of the fixture at `source`.
-/// `None` when the fixture has no planned source fix. Also gives the type of
-/// each applied fix entry.
-fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
-    let name = source.file_name()?.to_string_lossy().to_string();
-    let type_aware = name.starts_with(TYPE_AWARE_PREFIX);
-
-    // Preview directly on the read-only fixture without cache writes so
-    // fixtures with no planned source fix skip the directory copy.
+fn has_planned_source_fix_cli(source: &Path, type_aware: bool) -> bool {
     let preview = run(
         source,
         type_aware,
@@ -481,17 +481,102 @@ fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
         &["--dry-run", "--no-cache", "--format", "json", "--quiet"],
     );
     let Ok(preview) = serde_json::from_str::<serde_json::Value>(&preview.stdout) else {
-        return None;
+        return false;
     };
-    let planned = preview["fixes"].as_array().is_some_and(|fixes| {
+    preview["fixes"].as_array().is_some_and(|fixes| {
         fixes.iter().any(|fix| {
             fix["type"]
                 .as_str()
                 .is_some_and(|kind| SOURCE_FIX_TYPES.contains(&kind))
                 && fix["skipped"] != true
         })
+    })
+}
+
+/// Preview directly in-process on the read-only fixture without cache writes so
+/// fixtures with no planned source fix skip both the subprocess spawn and the
+/// directory copy. Type-aware fixtures fall back to the CLI preview so the
+/// sidecar environment stays identical.
+fn has_planned_source_fix(source: &Path, type_aware: bool) -> bool {
+    if type_aware {
+        return has_planned_source_fix_cli(source, true);
+    }
+    let mut inputs = RunInputs::new(
+        Surface::Cli,
+        EnvSnapshot::none().with_cwd(source.to_path_buf()),
+        CommandKind::Fix,
+        SelectionInput::Single(PlannedAnalysis::DeadCode),
+    );
+    inputs.root = Some(Given {
+        value: source.to_path_buf(),
+        origin: Origin::Flag("--root"),
     });
-    if !planned {
+    inputs.threads = Some(Given {
+        value: 1,
+        origin: Origin::Flag("--threads"),
+    });
+    inputs.no_cache = Some(Given {
+        value: true,
+        origin: Origin::Flag("--no-cache"),
+    });
+    inputs.output = OutputFormat::Json;
+    inputs.quiet = true;
+    let Ok(resolved) = resolved_run::resolve_run(&inputs) else {
+        return false;
+    };
+    let resolved_run::AnalysisSlot::Runs(runnable) = resolved.analysis(PlannedAnalysis::DeadCode)
+    else {
+        return false;
+    };
+    let config = runnable.config();
+    if config.type_aware.enabled {
+        return has_planned_source_fix_cli(source, true);
+    }
+    let baselines = PackageBaselineCache::default();
+    let scope = FixScope::default();
+    let reload = || {
+        Err(ProgrammaticError::new(
+            "reload is not used during dry-run preview",
+            2,
+        ))
+    };
+    let request = FixRequest {
+        run: runnable,
+        config,
+        config_path: None,
+        mode: FixMode::Preview,
+        output: OutputFormat::Json,
+        no_create_config: false,
+        scope: &scope,
+        workspace: None,
+        diff: None,
+        changed_since: |_, _| None,
+        report_baselines: |_| {},
+        baselines: &baselines,
+        seed: |_| String::new(),
+        reload: &reload,
+        refine: |_, _, _| Ok(()),
+        stop: FixStop::default(),
+    };
+    let Ok(output) = programmatic::fix::run(&request) else {
+        return false;
+    };
+    output.fixes.iter().any(|fix| {
+        fix["type"]
+            .as_str()
+            .is_some_and(|kind| SOURCE_FIX_TYPES.contains(&kind))
+            && fix["skipped"] != true
+    })
+}
+
+/// The problems that `fix --plan` gives on a copy of the fixture at `source`.
+/// `None` when the fixture has no planned source fix. Also gives the type of
+/// each applied fix entry.
+fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
+    let name = source.file_name()?.to_string_lossy().to_string();
+    let type_aware = name.starts_with(TYPE_AWARE_PREFIX);
+
+    if !has_planned_source_fix(source, type_aware) {
         return None;
     }
 
@@ -561,10 +646,48 @@ fn fix_output_keeps_program_meaning() {
         .filter(|path| path.is_dir())
         .collect();
     fixtures.sort();
-    let checked: Vec<(Vec<String>, Vec<String>)> = fixtures
-        .par_iter()
-        .filter_map(|fixture| check_fixture(fixture))
-        .collect();
+    let workers = std::env::var("RAYON_NUM_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&count| count > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+        })
+        .min(fixtures.len().max(1));
+    let _ = fallow_engine::thread_pool::try_init_rayon_pool(workers);
+    let next = AtomicUsize::new(0);
+    let checked: Vec<(Vec<String>, Vec<String>)> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            let fixtures = &fixtures;
+            let next = &next;
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(fallow_engine::thread_pool::WORKER_STACK_SIZE)
+                    .spawn_scoped(scope, move || {
+                        fallow_engine::thread_pool::register_thread_stack(
+                            fallow_engine::thread_pool::WORKER_STACK_SIZE,
+                        );
+                        let mut local = Vec::new();
+                        loop {
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(fixture) = fixtures.get(index) else {
+                                break;
+                            };
+                            if let Some(result) = check_fixture(fixture) {
+                                local.push(result);
+                            }
+                        }
+                        local
+                    })
+                    .unwrap(),
+            );
+        }
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect()
+    });
     assert!(
         checked.len() >= MIN_CHECKED_FIXTURES,
         "only {} fixtures have a planned source fix",
