@@ -425,6 +425,7 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
     for pretty in [false, true] {
         let make_input = |with_payload: bool| CombinedJsonOutputInput {
             package_baselines: Vec::new(),
+            grouped_by: None,
             gate_outcomes: None,
             request_outcomes: None,
             check: Some(CombinedCheckJsonSection {
@@ -436,6 +437,7 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
             }),
             duplication: with_payload.then_some(&dup_payload),
             health: Some(&health),
+            health_grouping: None,
             root,
             elapsed: Duration::from_millis(15),
             explain: true,
@@ -514,6 +516,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
         for pretty in [false, true] {
             let make_input = || CombinedJsonOutputInput::<TestMetadata> {
                 package_baselines: Vec::new(),
+                grouped_by: None,
                 gate_outcomes: None,
                 request_outcomes: None,
                 check: Some(CombinedCheckJsonSection {
@@ -525,6 +528,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
                 }),
                 duplication: None,
                 health: None,
+                health_grouping: None,
                 root,
                 elapsed: Duration::from_millis(10),
                 explain: false,
@@ -580,6 +584,7 @@ fn stream_combined_omits_the_section_that_skipped_names() {
         for explain in [false, true] {
             let make_input = || CombinedJsonOutputInput::<TestMetadata> {
                 package_baselines: Vec::new(),
+                grouped_by: None,
                 gate_outcomes: None,
                 request_outcomes: None,
                 check: Some(CombinedCheckJsonSection {
@@ -591,6 +596,7 @@ fn stream_combined_omits_the_section_that_skipped_names() {
                 }),
                 duplication: None,
                 health: None,
+                health_grouping: None,
                 root,
                 elapsed: Duration::from_millis(10),
                 explain,
@@ -663,6 +669,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
     };
     let combined = || CombinedJsonOutputInput::<TestMetadata> {
         package_baselines: Vec::new(),
+        grouped_by: None,
         gate_outcomes: None,
         request_outcomes: None,
         check: Some(CombinedCheckJsonSection {
@@ -674,6 +681,7 @@ fn a_closed_sink_is_an_io_error_in_each_writer() {
         }),
         duplication: None,
         health: None,
+        health_grouping: None,
         root,
         elapsed: Duration::ZERO,
         explain: false,

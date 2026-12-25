@@ -2228,3 +2228,63 @@ fn viz_format_json_emits_json_error_envelope_for_write_failures() {
         assert_eq!(std::fs::read_to_string(&real).unwrap(), "secret");
     }
 }
+
+#[test]
+fn saved_bare_combined_report_preserves_group_by_in_markdown() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"bare-grouped-markdown","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src/a")).unwrap();
+    std::fs::create_dir_all(root.join("src/b")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    std::fs::write(root.join("src/a/unused.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(root.join("src/b/unused.ts"), "export const b = 2;\n").unwrap();
+
+    let live = crate::common::run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--group-by",
+        "directory",
+        "--format",
+        "markdown",
+        "--quiet",
+    ]);
+    assert!(
+        live.stdout.contains("(grouped)"),
+        "live bare markdown should be grouped: {}",
+        live.stdout
+    );
+
+    let json_run = crate::common::run_fallow_raw(&[
+        "--root",
+        root.to_str().unwrap(),
+        "--group-by",
+        "directory",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    let saved_json = crate::common::parse_json(&json_run);
+    assert_eq!(saved_json["kind"], "combined");
+    assert_eq!(saved_json["grouped_by"], "directory");
+
+    let saved_path = root.join("saved.json");
+    std::fs::write(&saved_path, &json_run.stdout).unwrap();
+
+    let replayed = crate::common::run_fallow_raw(&[
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "markdown",
+        "--quiet",
+    ]);
+    assert_eq!(replayed.code, 0, "stderr: {}", replayed.stderr);
+    assert_eq!(replayed.stdout, live.stdout);
+}

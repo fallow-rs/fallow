@@ -979,6 +979,9 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
             &relative(&input.package_baselines, &prefix),
         )?;
     }
+    if let Some(grouped_by) = input.grouped_by {
+        obj.field("grouped_by", &grouped_by)?;
+    }
     if let Some(meta) = &combined_meta.before_sections {
         obj.field("_meta", meta)?;
     }
@@ -1002,11 +1005,14 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
     if let Some(health) = input.health {
         write_combined_health_section(
             &mut obj,
-            health,
-            &prefix,
-            &harmonized,
-            health_counts.as_ref().unwrap_or(&Counts::new()),
-            &health_chains,
+            CombinedHealthSection {
+                report: health,
+                grouping: input.health_grouping,
+                prefix: &prefix,
+                harmonized: &harmonized,
+                counts: health_counts.as_ref().unwrap_or(&Counts::new()),
+                prop_drilling: &health_chains,
+            },
         )?;
     }
     if !input.workspace_diagnostics.is_empty() {
@@ -1498,14 +1504,44 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
     sec.close()
 }
 
+#[derive(Clone, Copy)]
+struct CombinedHealthSection<'a> {
+    report: &'a HealthReport,
+    grouping: Option<&'a crate::HealthGrouping>,
+    prefix: &'a RootPrefix<'a>,
+    harmonized: &'a HarmonizedComments,
+    counts: &'a Counts,
+    prop_drilling: &'a [(usize, &'a PropDrillingChainFinding)],
+}
+
+fn write_health_grouping_fields(
+    sec: &mut ObjWriter<'_, '_>,
+    grouping: &crate::HealthGrouping,
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    sec.field("grouped_by", &grouping.mode)?;
+    if let Some(filter) = &grouping.filter {
+        sec.field("group_filter", filter)?;
+    }
+    let mut groups_value = serde_json::to_value(relative(&grouping.groups, prefix))?;
+    if let Some(groups) = groups_value.as_array_mut() {
+        crate::wire::project_groups(groups, "health");
+    }
+    sec.field("groups", &groups_value)
+}
+
 fn write_combined_health_section(
     obj: &mut ObjWriter<'_, '_>,
-    report: &HealthReport,
-    prefix: &RootPrefix<'_>,
-    harmonized: &HarmonizedComments,
-    counts: &Counts,
-    prop_drilling: &[(usize, &PropDrillingChainFinding)],
+    section: CombinedHealthSection<'_>,
 ) -> Result<(), serde_json::Error> {
+    let CombinedHealthSection {
+        report,
+        grouping,
+        prefix,
+        harmonized,
+        counts,
+        prop_drilling,
+    } = section;
     let mut summary = serde_json::to_value(relative(&report.summary, prefix))?;
     let total_findings: usize = counts.values().sum();
     if let Value::Object(map) = &mut summary {
@@ -1520,6 +1556,9 @@ fn write_combined_health_section(
     sec.field("summary", &summary)?;
     write_health_score_and_gap_fields(&mut sec, report, prefix)?;
     write_health_runtime_and_style_fields(&mut sec, report, prefix)?;
+    if let Some(grouping) = grouping {
+        write_health_grouping_fields(&mut sec, grouping, prefix)?;
+    }
 
     sec.key("findings")?;
     let mut arr = ArrWriter::open(sec.writer)?;
@@ -1575,36 +1614,46 @@ fn write_combined_health_section(
             None,
         )?;
     }
-    if let Some(gaps) = &report.coverage_gaps {
-        for item in &gaps.files {
-            emit_projected_item(
-                &mut arr,
-                "health",
-                "files",
-                "untested-file",
-                item,
-                prefix,
-                None,
-                false,
-                None,
-            )?;
-        }
-        for item in &gaps.exports {
-            emit_projected_item(
-                &mut arr,
-                "health",
-                "exports",
-                "untested-export",
-                item,
-                prefix,
-                None,
-                false,
-                None,
-            )?;
-        }
-    }
+    write_health_coverage_gap_findings(&mut arr, report, prefix)?;
     arr.close()?;
     sec.close()
+}
+
+fn write_health_coverage_gap_findings(
+    arr: &mut ArrWriter<'_, '_>,
+    report: &HealthReport,
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    let Some(gaps) = &report.coverage_gaps else {
+        return Ok(());
+    };
+    for item in &gaps.files {
+        emit_projected_item(
+            arr,
+            "health",
+            "files",
+            "untested-file",
+            item,
+            prefix,
+            None,
+            false,
+            None,
+        )?;
+    }
+    for item in &gaps.exports {
+        emit_projected_item(
+            arr,
+            "health",
+            "exports",
+            "untested-export",
+            item,
+            prefix,
+            None,
+            false,
+            None,
+        )?;
+    }
+    Ok(())
 }
 
 fn write_health_score_and_gap_fields(
