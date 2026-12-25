@@ -179,12 +179,20 @@ struct InitResult {
     config: ConfigUpdateResult,
 }
 
+enum ManualReason {
+    SingleLine(String),
+    Diagnostic(String),
+}
+
 enum ConfigUpdateResult {
     Updated(String),
     AlreadyPresent(String),
     Skipped,
     Missing,
-    ManualSnippet { config_path: String, reason: String },
+    ManualSnippet {
+        config_path: String,
+        reason: ManualReason,
+    },
     Error(ExitCode),
 }
 
@@ -246,8 +254,10 @@ fn update_config(
     if fallow_config::is_code_config_path(&config_path) {
         return ConfigUpdateResult::ManualSnippet {
             config_path: config_display,
-            reason: "fallow never rewrites JavaScript or TypeScript code configs automatically"
-                .to_owned(),
+            reason: ManualReason::SingleLine(
+                "fallow never rewrites JavaScript or TypeScript code configs automatically"
+                    .to_owned(),
+            ),
         };
     }
     if let Some(guard_root) = guard_root
@@ -257,7 +267,7 @@ fn update_config(
         let reason = refusal_message(&config_display, &link.display().to_string());
         return ConfigUpdateResult::ManualSnippet {
             config_path: config_display,
-            reason,
+            reason: ManualReason::SingleLine(reason),
         };
     }
     match fallow_config::add_rule_pack_path(&config_path, config_entry) {
@@ -270,9 +280,13 @@ fn update_config(
             ),
             ctx.output,
         )),
+        Err(err @ ConfigWriteError::TomlParse(_)) => ConfigUpdateResult::ManualSnippet {
+            config_path: config_display,
+            reason: ManualReason::Diagnostic(err.to_string()),
+        },
         Err(err) => ConfigUpdateResult::ManualSnippet {
             config_path: config_display,
-            reason: err.to_string(),
+            reason: ManualReason::SingleLine(err.to_string()),
         },
     }
 }
@@ -379,7 +393,22 @@ fn emit_human_result(result: &InitResult) {
             config_path,
             reason,
         } => {
-            crate::report::sink::textln!("Could not update {config_path}: {reason}");
+            match reason {
+                ManualReason::SingleLine(reason) => {
+                    crate::report::sink::textln!("Could not update {config_path}: {reason}");
+                }
+                ManualReason::Diagnostic(diagnostic) => {
+                    let mut lines = diagnostic.trim_end().lines();
+                    if let Some(first) = lines.next() {
+                        crate::report::sink::textln!("Could not update {config_path}: {first}");
+                        for line in lines {
+                            crate::report::sink::textln!("  {line}");
+                        }
+                    } else {
+                        crate::report::sink::textln!("Could not update {config_path}");
+                    }
+                }
+            }
             print_snippet(&result.config_entry);
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
@@ -466,5 +495,37 @@ mod tests {
             "a completely novel template must not get a misleading suggestion: {message}"
         );
         assert!(message.contains("available templates: "), "{message}");
+    }
+
+    #[test]
+    fn malformed_toml_manual_snippet_keeps_caret_diagnostic_multiline() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let toml_path = dir.path().join("fallow.toml");
+        std::fs::write(&toml_path, "rulePacks = [\"a\", \n").expect("write malformed toml");
+        let err = fallow_config::add_rule_pack_path(&toml_path, "rules/starter.jsonc")
+            .expect_err("malformed toml must fail");
+        assert!(matches!(err, super::ConfigWriteError::TomlParse(_)));
+
+        let result = super::InitResult {
+            pack_path: "rules/starter.jsonc".to_owned(),
+            template: "starter".to_owned(),
+            rules: 1,
+            config_entry: "rules/starter.jsonc".to_owned(),
+            config: super::ConfigUpdateResult::ManualSnippet {
+                config_path: "fallow.toml".to_owned(),
+                reason: super::ManualReason::Diagnostic(err.to_string()),
+            },
+        };
+        let (stdout, ()) = crate::report::sink::capture(|| super::emit_human_result(&result));
+        assert!(
+            !stdout.contains(r"\n"),
+            "TOML diagnostic must stay multiline without literal \\n escapes:\n{stdout}"
+        );
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.trim_start().starts_with('|') && line.contains('^')),
+            "TOML diagnostic caret line must stay on its own line:\n{stdout}"
+        );
     }
 }
