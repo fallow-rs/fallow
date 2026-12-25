@@ -104,7 +104,7 @@ pub(super) fn named_modules(ast: &ParsedConfigAst<'_, '_>, keys: &[&str]) -> Vec
 pub(super) fn config_dir<'a>(ast: &ParsedConfigAst<'a, '_>, root: &'a Path) -> &'a Path {
     ast.path
         .parent()
-        .filter(|dir| dir.is_absolute())
+        .filter(|dir| !dir.as_os_str().is_empty() && (dir.is_absolute() || dir.starts_with(root)))
         .unwrap_or(root)
 }
 
