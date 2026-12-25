@@ -7,3 +7,6 @@
   `Required`, `Readonly`, `Pick`, `Omit`, `Record`, namespace interface,
   `export default interface`, or class keeps its required members while
   optional members stay reported.
+- **Fallow treats base classes of published classes as public API.** A member
+  on an internal base class that a published package class inherits is no
+  longer reported as unused.

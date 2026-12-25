@@ -705,6 +705,8 @@ struct PreparedMemberScan<'a> {
     self_accessed_members: FxHashMap<FileId, FxHashSet<String>>,
     whole_object_used_exports: FxHashSet<ExportKey>,
     public_class_exports: FxHashSet<ExportKey>,
+    /// Public classes and every project base class whose members they inherit.
+    public_classes: FxHashSet<ExportKey>,
     /// The declarations whose enum members are public API: those that a
     /// public package entry publishes, without the entries whose exports need
     /// a consumer in the project. `None` means `public_class_exports`.
@@ -882,7 +884,7 @@ impl MemberReportContext<'_, '_> {
         let module = target.module;
         let file_self_accesses = self.prepared.self_accessed_members.get(&module.file_id);
         let is_public_api_class_export =
-            is_entry_point_public_class_export(module, export, &self.prepared.public_class_exports);
+            is_entry_point_public_class_export(module, export, &self.prepared.public_classes);
         let is_declaration_file = crate::graph::is_declaration_file_path(&module.path);
         let namespace_members_exempt =
             is_declaration_file || self.prepared.public_class_exports.contains(export_key);
@@ -1101,6 +1103,11 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
             .iter()
             .chain(input.semantic_framework_candidates),
     );
+    let mut public_classes = public_class_exports.clone();
+    if !public_classes.is_empty() {
+        entry_surface::add_base_classes(&mut public_classes, package_contracts.parents());
+        class_aliases.unify_keys(&mut public_classes);
+    }
 
     PreparedMemberScan {
         ambiguity: input.graph.ambiguity_participants(),
@@ -1110,6 +1117,7 @@ fn prepare_member_scan(input: UnusedMemberScanInput<'_>) -> PreparedMemberScan<'
         self_accessed_members,
         whole_object_used_exports,
         public_class_exports,
+        public_classes,
         public_enums,
         error_subclass_keys,
         thenable_class_keys,

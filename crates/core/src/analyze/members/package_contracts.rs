@@ -120,6 +120,18 @@ impl<'a> PackageContracts<'a> {
         }
     }
 
+    /// The direct project base classes of each exported class.
+    pub(super) fn parents(&self) -> &FxHashMap<ExportKey, Vec<ExportKey>> {
+        self.parents.get_or_init(|| {
+            project_parents(
+                self.graph,
+                self.modules,
+                &self.indexes,
+                &self.parent_to_children,
+            )
+        })
+    }
+
     /// The package contract of the class at `key`, with the contracts that it
     /// inherits from its project base classes.
     pub(super) fn for_class(
@@ -127,14 +139,7 @@ impl<'a> PackageContracts<'a> {
         key: &ExportKey,
         interfaces: &RequiredTypeMemberIndex,
     ) -> PackageContract {
-        let parents = self.parents.get_or_init(|| {
-            project_parents(
-                self.graph,
-                self.modules,
-                &self.indexes,
-                &self.parent_to_children,
-            )
-        });
+        let parents = self.parents();
         let mut visited: FxHashSet<&ExportKey> = FxHashSet::default();
         let mut classes: Vec<(FileId, &ClassHeritageInfo)> = Vec::new();
         let mut pending = vec![key];

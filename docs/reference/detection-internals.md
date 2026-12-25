@@ -565,7 +565,9 @@ error by suppressing a downstream detector.
   more barrels) are not reported either (issue #5261). The public package
   entries are the entries of a root package that is not private, the entries
   of the workspaces that `publicPackages` selects, and the source-index
-  fallback of such a package. Class members use the same set. For enum
+  fallback of such a package. Class members use the same set, plus every
+  transitive project base class of a published class, because consumers of the
+  published subclass inherit its base members. For enum
   members, the set does not include an entry that is consumer-checked or that
   `includeEntryExports` covers. A workspace entry outside `publicPackages` is
   internal, so fallow reports the unused members of the enums that it

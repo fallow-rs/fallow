@@ -356,3 +356,89 @@ console.log(new Direct(), new Parent(), new Barrel());
         vec!["Barrel.dead", "Direct.dead", "Direct.maybe", "Parent.dead"]
     );
 }
+
+#[test]
+fn members_that_a_published_class_inherits_are_public_api() {
+    let source_files = [
+        (
+            "src/root.ts",
+            r"
+export class Root {
+  atRoot(): void {}
+}
+",
+        ),
+        (
+            "src/generated.ts",
+            r"
+import { Root } from './root';
+
+class Middle extends Root {}
+
+export class Generated extends Middle {
+  list(): void {}
+}
+",
+        ),
+        (
+            "src/client.ts",
+            r"
+import { Generated } from './generated';
+
+export class Client extends Generated {
+  own(): void {}
+}
+",
+        ),
+        (
+            "src/other.ts",
+            r"
+export class Other {
+  alone(): void {}
+}
+",
+        ),
+        (
+            "src/internal.ts",
+            r"
+import { Other } from './other';
+
+export class Internal extends Other {
+  dead(): void {}
+}
+",
+        ),
+        (
+            "src/index.ts",
+            r"
+export { Client } from './client';
+import { Internal } from './internal';
+
+console.log(new Internal());
+",
+        ),
+    ];
+
+    let mut published = vec![(
+        "package.json",
+        r#"{"name":"sdk","version":"1.0.0","main":"src/index.ts"}"#,
+    )];
+    published.extend(source_files);
+    assert_eq!(
+        unused_members(&published),
+        vec!["Internal.dead", "Other.alone"]
+    );
+
+    let mut private = vec![APP];
+    private.extend(source_files);
+    assert_eq!(
+        unused_members(&private),
+        vec![
+            "Client.own",
+            "Generated.list",
+            "Internal.dead",
+            "Other.alone",
+            "Root.atRoot",
+        ]
+    );
+}
