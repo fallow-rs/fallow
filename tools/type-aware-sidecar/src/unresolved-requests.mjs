@@ -132,7 +132,8 @@ const expandTsconfigPathTargets = (specifier, compilerOptions, configDir) => {
     }
     for (const replacement of replacements) {
       if (typeof replacement !== "string") continue;
-      const expanded = wildcard === null ? replacement : replacement.replace("*", wildcard);
+      const expanded =
+        wildcard === null ? replacement : replacement.replaceAll("*", () => wildcard);
       const full = path.resolve(baseDir, expanded);
       targets.push(full.replaceAll("\\", "/"));
       const real = resolveRealOrLexical(full);

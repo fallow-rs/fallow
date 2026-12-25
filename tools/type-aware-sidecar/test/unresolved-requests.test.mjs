@@ -180,6 +180,47 @@ test("oversized declaration file only blocks the project that requests it", () =
   }
 });
 
+test("wildcard paths aliases expand literally to the oversized target", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "alias-oversized" }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        paths: { "@gen/*/types": ["./generated/*/index"] },
+      },
+      include: ["src"],
+    }),
+    "src/index.ts": [
+      'import type { A } from "@gen/api/types";',
+      'import type { B } from "@gen/$$route/types";',
+      'import type { C } from "@gen/other/types";',
+      "export const all: [A, B, C] = null as any;",
+    ].join("\n"),
+  });
+  const api = createApi({ cwd: root });
+  let snapshot;
+  try {
+    const config = path.join(root, "tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const oversizedFiles = ["api", "$$route"].map((name) => ({
+      file: path.join(root, "generated", name, "index.d.ts"),
+      size: MAX_CHECKER_READ_BYTES + 1,
+    }));
+    const state = projectState(root, snapshot.getProject(config), "auto", {
+      refusedFiles: [],
+      oversizedFiles,
+    });
+    assert.deepEqual(state.unresolved_requests.causes, { "not-found": 1, "too-large": 2 });
+  } finally {
+    snapshot?.dispose();
+    api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("read scope clears oversized state when file shrinks or disappears", () => {
   const root = makeProject({
     "big.d.ts": "",
