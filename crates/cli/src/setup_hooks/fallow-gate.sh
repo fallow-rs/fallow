@@ -209,7 +209,7 @@ gate_skip_not_git_write() {
 # `commit` or `push` word, or `git` before an expansion, a brace, a glob or a
 # backquote, in any letter case. A program name from an expansion or a glob
 # (`$G commit`, `g?t push`) still has the `commit` or `push` word. The match drops quote and backslash
-# characters first, as gate_loose_write does, so `g''it commit` still goes to
+# characters first, so `g''it commit` still goes to
 # the exact parse. A JSON `\u` escape can hide a word, so such a hook input
 # always goes there too.
 gate_input_can_write() {
@@ -1516,41 +1516,927 @@ is_git_write_command() {
   return "$found"
 }
 
-# A coarse second check for a command with quotes, escapes or expansions,
-# which the scan above can split wrong (`git -C "a b" commit`, `bash -c 'git
-# push'`, `eval "git commit"`). It drops the quote and escape characters and
-# counts a `git` word followed later by a `commit` or `push` word in the same
-# simple command. Parentheses become spaces, so `git -C "$(pwd)" commit`
-# stays one command. It can count a command that does not write: that only adds
-# an audit.
-gate_loose_write() {
-  local text="$1" segment word seen_git
+# Returns 0 when a single token value contains a `git` word followed later by
+# `commit`, `push`, or a `$` subcommand expansion (for example `ssh host "git
+# push"`, `git -c "alias.x=!git push" x`, `env -vS "git commit -m x"`, or
+# `bash -c "git $x"`).
+gate_token_has_git_write() {
+  local text="$1" word seen_git=0 skip_next=0
   case "$text" in
-    *[\'\"\\\$\`]*) ;;
+    *[[:space:]]* | *';'* | *'|'* | *'&'* | *'('* | *')'* | *'!'* | *'`'*) ;;
     *) return 1 ;;
   esac
-  gate_replace "$text" "\\\\$GATE_NL" " "
-  gate_replace "$GATE_OUT" "[\\'\"\\\\]" ""
-  gate_replace "$GATE_OUT" "[;|&\\\`]" "$GATE_NL"
-  gate_replace "$GATE_OUT" "[()]" " "
-  gate_split_lines "$GATE_OUT"
-  for segment in ${GATE_LINES[@]+"${GATE_LINES[@]}"}; do
-    seen_git=0
-    # Intentional word splitting; globbing is disabled below.
-    # shellcheck disable=SC2086
-    for word in $segment; do
-      if gate_git_word "$word"; then
-        seen_git=1
+  shopt -s nocasematch
+  case "$text" in
+    *git*) ;;
+    *)
+      shopt -u nocasematch
+      return 1
+      ;;
+  esac
+  shopt -u nocasematch
+  gate_replace "$text" "[;|&()\`'\"!]" " "
+  # Intentional word splitting; globbing is disabled by caller.
+  # shellcheck disable=SC2086
+  for word in $GATE_OUT; do
+    if [ "$skip_next" -eq 1 ]; then
+      skip_next=0
+      continue
+    fi
+    if gate_git_word "$word"; then
+      seen_git=1
+      continue
+    fi
+    if [ "$seen_git" -eq 1 ]; then
+      case "$word" in
+        commit | push) return 0 ;;
+        -C | -c | --work-tree | --git-dir | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
+          skip_next=1
+          continue
+          ;;
+        -*) continue ;;
+        '$'*) return 0 ;;
+        *) seen_git=2 ;;
+      esac
+    elif [ "$seen_git" -eq 2 ]; then
+      case "$word" in
+        commit | push) return 0 ;;
+      esac
+    fi
+  done
+  return 1
+}
+
+# Classifies one completed token of gate_quoted_write and updates the segment
+# state. Sets gw_hit=1 when the token proves a git write, a dynamic git
+# subcommand, an embedded git write string, a shell/eval wrapper that can
+# execute a write, or a dynamic program word in a command that contains
+# `commit` or `push`.
+gate_write_finish_token() {
+  local val="$tok_val" dyn="$tok_dyn" assign="$tok_assign" has_dollar="$tok_dollar"
+  local seen="$tok_seen" quoted="$tok_quoted" base has_tok_write=0
+  tok_val=""
+  tok_dyn=0
+  tok_assign=0
+  tok_dollar=0
+  tok_seen=0
+  tok_quoted=0
+  [ "$seen" -eq 1 ] || return 0
+
+  if [ "$seg_after_redir" -eq 2 ]; then
+    seg_after_redir=0
+    gw_hd_delim+=("$val")
+    gw_hd_strip+=("$gw_hd_next_strip")
+    gw_hd_quoted+=("$quoted")
+    gw_hd_next_strip=0
+    return 0
+  fi
+
+  if gate_token_has_git_write "$val"; then
+    gw_hit=1
+    return 0
+  fi
+
+  if [ "$seg_after_redir" -eq 1 ]; then
+    seg_after_redir=0
+    return 0
+  fi
+
+  if [ "$seg_state" = case_hdr ]; then
+    if [ "$quoted" -eq 0 ] && [ "$dyn" -eq 0 ] && [ "$val" = in ]; then
+      seg_state=case_pat
+    fi
+    return 0
+  fi
+
+  if [ "$seg_state" = case_pat ]; then
+    if [ "$quoted" -eq 0 ] && [ "$dyn" -eq 0 ] && [ "$val" = "esac" ]; then
+      [ "$case_depth" -eq 0 ] || case_depth=$((case_depth - 1))
+      seg_state=other
+    fi
+    return 0
+  fi
+
+  shopt -s nocasematch
+  case "$val" in
+    *commit* | *push*) has_tok_write=1 ;;
+  esac
+  shopt -u nocasematch
+
+  if [ "$seg_state" = git_read ]; then
+    return 0
+  fi
+
+  if [ "$seg_state" = other ]; then
+    if gate_git_word "$val"; then
+      seg_state=git_opts
+    fi
+    return 0
+  fi
+
+  if [ "$seg_state" = shell_code ]; then
+    if [ "$has_tok_write" -eq 1 ]; then
+      gw_hit=1
+    elif { [ "$cmd_has_write" -eq 1 ] || [ "$cmd_has_git" -eq 1 ]; } && { [ "$dyn" -eq 1 ] || [ "$has_dollar" -eq 1 ]; }; then
+      gw_hit=1
+    fi
+    return 0
+  fi
+
+  if [ "$seg_state" = shell_args ]; then
+    if [ "$seg_skip" -eq 1 ]; then
+      seg_skip=0
+      return 0
+    fi
+    if [ "$val" = -- ]; then
+      seg_state=shell_script
+      return 0
+    fi
+    case "$val" in
+      --command | -c | -[!c]*c* | -c?*)
+        seg_state=shell_code
+        return 0
+        ;;
+      -o | +o)
+        seg_skip=1
+        return 0
+        ;;
+      -?* | +?*)
+        return 0
+        ;;
+    esac
+    if [ "$dyn" -eq 1 ] && [ "$cmd_has_write" -eq 1 ]; then
+      gw_hit=1
+      return 0
+    fi
+    seg_state=other
+    return 0
+  fi
+
+  if [ "$seg_state" = shell_script ]; then
+    if [ "$dyn" -eq 1 ] && [ "$cmd_has_write" -eq 1 ]; then
+      gw_hit=1
+      return 0
+    fi
+    seg_state=other
+    return 0
+  fi
+
+  if [ "$seg_state" = dyn_cmd ]; then
+    if [ "$has_tok_write" -eq 1 ] || { [ "$cmd_has_write" -eq 1 ] && [ "$dyn" -eq 1 ]; }; then
+      gw_hit=1
+    elif gate_git_word "$val"; then
+      seg_state=git_opts
+    fi
+    return 0
+  fi
+
+  if [ "$seg_state" = git_opts ]; then
+    if [ "$seg_skip" -eq 1 ]; then
+      seg_skip=0
+      return 0
+    fi
+    if [ "$dyn" -eq 1 ]; then
+      case "$val" in
+        -C | -c | --work-tree | --git-dir | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
+          seg_skip=1
+          return 0
+          ;;
+        -*) return 0 ;;
+        *)
+          gw_hit=1
+          return 0
+          ;;
+      esac
+    fi
+    case "$val" in
+      commit | push)
+        gw_hit=1
+        return 0
+        ;;
+      -C | -c | --work-tree | --git-dir | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
+        seg_skip=1
+        return 0
+        ;;
+      -*) return 0 ;;
+      *)
+        seg_state=git_read
+        return 0
+        ;;
+    esac
+  fi
+
+  if [ "$seg_state" = wrapper ]; then
+    if [ "$seg_skip" -eq 1 ]; then
+      seg_skip=0
+      return 0
+    fi
+    if [ "$val" = -- ]; then
+      seg_state=cmd
+      seg_wrapper=""
+      seg_need_arg=0
+      return 0
+    fi
+    case "$seg_wrapper" in
+      env)
+        if [ "$assign" -eq 1 ]; then
+          return 0
+        fi
+        case "$val" in
+          -S | --split-string | -*S)
+            seg_state=shell_code
+            seg_wrapper=""
+            return 0
+            ;;
+          -S?* | --split-string=*)
+            seg_state=shell_code
+            seg_wrapper=""
+            [ "$has_tok_write" -eq 0 ] || gw_hit=1
+            return 0
+            ;;
+          -u | -C | --unset | --chdir)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      timeout)
+        case "$val" in
+          -k | -s | --kill-after | --signal)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        if [ "$seg_need_arg" -eq 1 ]; then
+          seg_need_arg=0
+          return 0
+        fi
+        ;;
+      nice)
+        case "$val" in
+          -n | --adjustment)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      sudo)
+        case "$val" in
+          -u | -g | -C | -h | -p | -r | -t | -U | -D | -R | -T | --user | --group)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      doas)
+        case "$val" in
+          -u | -C)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      xargs)
+        case "$val" in
+          -I | -L | -n | -P | -s | -E | -d | -a | -J | -R | -S | --max-args | --max-procs)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      exec)
+        case "$val" in
+          -a)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      stdbuf)
+        case "$val" in
+          -i | -o | -e)
+            seg_skip=1
+            return 0
+            ;;
+          -*) return 0 ;;
+        esac
+        ;;
+      *)
+        case "$val" in
+          -*) return 0 ;;
+        esac
+        ;;
+    esac
+    seg_state=cmd
+    seg_wrapper=""
+    seg_need_arg=0
+  fi
+
+  # seg_state == cmd
+  if [ "$assign" -eq 1 ]; then
+    return 0
+  fi
+  if [ "$quoted" -eq 0 ] && [ "$dyn" -eq 0 ]; then
+    case "$val" in
+      case)
+        case_depth=$((case_depth + 1))
+        seg_state=case_hdr
+        return 0
+        ;;
+      "esac")
+        [ "$case_depth" -eq 0 ] || case_depth=$((case_depth - 1))
+        seg_state=other
+        return 0
+        ;;
+      if | then | elif | else | do | while | until | '{' | '}' | '!')
+        return 0
+        ;;
+      function | coproc)
+        seg_state=other
+        return 0
+        ;;
+    esac
+  fi
+
+  if [ "$dyn" -eq 1 ]; then
+    if [ "$has_tok_write" -eq 1 ]; then
+      gw_hit=1
+      return 0
+    fi
+    if [ "$cmd_has_write" -eq 1 ] && [ "$has_dollar" -eq 1 ]; then
+      gw_hit=1
+      return 0
+    fi
+    seg_state=dyn_cmd
+    return 0
+  fi
+
+  if gate_git_word "$val"; then
+    seg_state=git_opts
+    return 0
+  fi
+
+  base="${val##*/}"
+  shopt -s nocasematch
+  case "$base" in
+    *.exe) base="${base%.*}" ;;
+  esac
+  case "$val" in
+    eval | source | '.' | trap)
+      shopt -u nocasematch
+      seg_state=shell_code
+      return 0
+      ;;
+    alias)
+      shopt -u nocasematch
+      if [ "$cmd_has_write" -eq 1 ]; then
+        gw_hit=1
+      else
+        seg_state=shell_code
+      fi
+      return 0
+      ;;
+  esac
+  case "$base" in
+    sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
+      sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
+      shopt -u nocasematch
+      seg_state=shell_args
+      return 0
+      ;;
+  esac
+  shopt -u nocasematch
+
+  case "$val" in
+    builtin | command | exec)
+      seg_state=wrapper
+      seg_wrapper="$val"
+      return 0
+      ;;
+  esac
+  case "$base" in
+    env | nice | timeout | sudo | doas | xargs | stdbuf)
+      seg_state=wrapper
+      seg_wrapper="$base"
+      [ "$base" != timeout ] || seg_need_arg=1
+      return 0
+      ;;
+    time | nohup | chroot | setsid | unbuffer | rlwrap)
+      seg_state=wrapper
+      seg_wrapper=generic
+      return 0
+      ;;
+  esac
+
+  seg_state=other
+}
+
+# Pushes the current lexer state of gate_quoted_write onto the nesting stacks
+# and resets to a fresh inner command segment. $1 is the return quote mode
+# ("" or '"' or 'u' or '`' or '"`' or 'H' or 'Hb').
+gate_write_push_nested() {
+  quote_stack+=("$1")
+  param_stack+=("$param_depth")
+  seg_stack+=("$seg_state:$seg_wrapper:$seg_skip:$seg_need_arg:$seg_after_redir:$case_depth")
+  tok_val_stack+=("$tok_val")
+  tok_meta_stack+=("$tok_dyn:$tok_assign:$tok_dollar:$tok_seen:$tok_quoted")
+  quote=""
+  param_depth=0
+  seg_state=cmd
+  seg_wrapper=""
+  seg_skip=0
+  seg_need_arg=0
+  seg_after_redir=0
+  case_depth=0
+  tok_val=""
+  tok_dyn=0
+  tok_assign=0
+  tok_dollar=0
+  tok_seen=0
+  tok_quoted=0
+}
+
+# Pops the top nesting frame of gate_quoted_write and sets GW_POPPED to its
+# saved quote tag.
+gate_write_pop_nested() {
+  local top_idx=$((${#quote_stack[@]} - 1))
+  GW_POPPED="${quote_stack[top_idx]}"
+  param_depth="${param_stack[top_idx]}"
+  IFS=: read -r seg_state seg_wrapper seg_skip seg_need_arg seg_after_redir case_depth <<<"${seg_stack[top_idx]}"
+  tok_val="${tok_val_stack[top_idx]}"
+  IFS=: read -r tok_dyn tok_assign tok_dollar tok_seen tok_quoted <<<"${tok_meta_stack[top_idx]}"
+  unset 'quote_stack[top_idx]' 'param_stack[top_idx]' 'seg_stack[top_idx]' 'tok_val_stack[top_idx]' 'tok_meta_stack[top_idx]'
+  case "$GW_POPPED" in
+    u | '`' | H | Hb) quote="" ;;
+    '"`') quote='"' ;;
+    *) quote="$GW_POPPED" ;;
+  esac
+}
+
+# Quote-aware check for commands with quotes, escapes, expansions, braces, or
+# globs (issues #3696, #7579). Tokenizes each simple command segment (and any
+# nested command substitution, backtick substitution, process substitution, or
+# unquoted here-document body) so real git writes and shell wrappers are
+# audited while non-write arguments such as `git log --grep "commit"` and
+# `grep -rn "push(" app/*.vue` are skipped.
+gate_quoted_write() {
+  local LC_ALL=C
+  local cmd="$1" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
+  local quote="" param_depth=0 case_depth=0
+  local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0
+  local seg_state=cmd seg_wrapper="" seg_skip=0 seg_need_arg=0 seg_after_redir=0
+  local cmd_has_write=0 cmd_has_git=0 gw_hit=0
+  local in_hd=0 hd_idx=0 gw_hd_next_strip=0 hd_line_end hd_line hd_body_end hd_prefix hd_matched
+  local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
+  local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
+  case "$cmd" in
+    *[\'\"\\\$\{\`\?\*\[]*) ;;
+    *) return 1 ;;
+  esac
+
+  gate_replace "$cmd" "[\\'\"\\\\]" ""
+  shopt -s nocasematch
+  case "$GATE_OUT" in
+    *commit* | *push*) cmd_has_write=1 ;;
+  esac
+  case "$GATE_OUT" in
+    *git*) cmd_has_git=1 ;;
+  esac
+  shopt -u nocasematch
+  if [ "$cmd_has_write" -eq 0 ] && [ "$cmd_has_git" -eq 0 ]; then
+    return 1
+  fi
+
+  n="${#cmd}"
+  if [ "$n" -gt "$GATE_TRACK_LIMIT" ]; then
+    return 0
+  fi
+
+  while [ "$i" -lt "$n" ] && [ "$gw_hit" -eq 0 ]; do
+    if [ "$in_hd" -eq 1 ]; then
+      # Inside a here-document body: check delimiter at start of each line.
+      # Quotes are literal text in an unquoted here-document; only `$(...)`
+      # and backtick command substitutions execute.
+      if [ "$i" -eq 0 ] || [ "${cmd:i-1:1}" = "$GATE_NL" ]; then
+        hd_line_end="$i"
+        while [ "$hd_line_end" -lt "$n" ] && [ "${cmd:hd_line_end:1}" != "$GATE_NL" ]; do
+          hd_line_end=$((hd_line_end + 1))
+        done
+        hd_line="${cmd:i:hd_line_end-i}"
+        hd_matched=0
+        if [ "$hd_line" = "${gw_hd_delim[hd_idx]}" ]; then
+          hd_matched=1
+        elif [ "${gw_hd_strip[hd_idx]}" -eq 1 ]; then
+          case "$hd_line" in
+            *"${gw_hd_delim[hd_idx]}")
+              hd_prefix="${hd_line%"${gw_hd_delim[hd_idx]}"}"
+              case "$hd_prefix" in
+                *[!"$tab"]*) ;;
+                *) hd_matched=1 ;;
+              esac
+              ;;
+          esac
+        fi
+        if [ "$hd_matched" -eq 1 ]; then
+          i=$((hd_line_end + 1))
+          hd_idx=$((hd_idx + 1))
+          if [ "$hd_idx" -ge "${#gw_hd_delim[@]}" ]; then
+            in_hd=0
+            hd_idx=0
+            gw_hd_delim=()
+            gw_hd_strip=()
+            gw_hd_quoted=()
+          fi
+          continue
+        fi
+        if [ "${gw_hd_quoted[hd_idx]}" -eq 1 ]; then
+          i=$((hd_line_end + 1))
+          continue
+        fi
+      fi
+      c="${cmd:i:1}"
+      if [ "$c" = \\ ]; then
+        next="${cmd:i+1:1}"
+        case "$next" in
+          '$' | '`' | \\ | "$GATE_NL") i=$((i + 2)) ;;
+          *) i=$((i + 1)) ;;
+        esac
         continue
       fi
-      # A subcommand from an expansion (`git $cmd`) can be a write too.
-      [ "$seen_git" -eq 1 ] && [ "${word:0:1}" = '$' ] && return 0
-      [ "$seen_git" -ne 0 ] && seen_git=2
-      if [ "$seen_git" -eq 2 ] && { [ "$word" = commit ] || [ "$word" = push ]; }; then
-        return 0
+      if [ "$c" = '$' ] && [ "${cmd:i+1:1}" = '(' ]; then
+        in_hd=0
+        gate_write_push_nested "H"
+        i=$((i + 2))
+        continue
       fi
-    done
+      if [ "$c" = '`' ]; then
+        in_hd=0
+        gate_write_push_nested "Hb"
+        i=$((i + 1))
+        continue
+      fi
+      i=$((i + 1))
+      continue
+    fi
+
+    c="${cmd:i:1}"
+    if [ "$quote" = "'" ]; then
+      if [ "$c" = "'" ]; then
+        quote=""
+      else
+        tok_val+="$c"
+        [ "$c" != '$' ] || tok_dollar=1
+      fi
+      i=$((i + 1))
+      continue
+    fi
+    if [ "$quote" = '$' ]; then
+      if [ "$c" = \\ ]; then
+        i=$((i + 1))
+        if [ "$i" -lt "$n" ]; then
+          tok_val+="${cmd:i:1}"
+        fi
+      elif [ "$c" = "'" ]; then
+        quote=""
+      else
+        tok_val+="$c"
+      fi
+      i=$((i + 1))
+      continue
+    fi
+    if [ "$quote" = '"' ]; then
+      case "$c" in
+        '"')
+          quote=""
+          ;;
+        \\)
+          next="${cmd:i+1:1}"
+          if [ "$next" = "$GATE_NL" ]; then
+            i=$((i + 2))
+            continue
+          fi
+          case "$next" in
+            '$' | '`' | '"' | \\)
+              tok_val+="$next"
+              i=$((i + 1))
+              ;;
+            *)
+              tok_val+="$c"
+              ;;
+          esac
+          ;;
+        '`')
+          tok_dyn=1
+          tok_dollar=1
+          gate_write_push_nested '"`'
+          i=$((i + 1))
+          continue
+          ;;
+        '$')
+          tok_dyn=1
+          tok_dollar=1
+          next="${cmd:i+1:1}"
+          if [ "$next" = '(' ]; then
+            gate_write_push_nested '"'
+            i=$((i + 2))
+            continue
+          fi
+          tok_val+="$c"
+          ;;
+        *)
+          tok_val+="$c"
+          ;;
+      esac
+      i=$((i + 1))
+      continue
+    fi
+
+    # Unquoted state inside `${...}` parameter expansion.
+    if [ "$param_depth" -gt 0 ]; then
+      case "$c" in
+        "'" | '"')
+          quote="$c"
+          tok_seen=1
+          tok_quoted=1
+          ;;
+        \\)
+          next="${cmd:i+1:1}"
+          if [ "$next" = "$GATE_NL" ]; then
+            i=$((i + 2))
+            continue
+          fi
+          if [ "$((i + 1))" -lt "$n" ]; then
+            tok_val+="$next"
+            i=$((i + 1))
+          fi
+          ;;
+        '`')
+          tok_dyn=1
+          tok_dollar=1
+          gate_write_push_nested '`'
+          i=$((i + 1))
+          continue
+          ;;
+        '$')
+          tok_dyn=1
+          tok_dollar=1
+          next="${cmd:i+1:1}"
+          if [ "$next" = '(' ]; then
+            gate_write_push_nested ""
+            i=$((i + 2))
+            continue
+          elif [ "$next" = '{' ]; then
+            param_depth=$((param_depth + 1))
+            tok_val+='$'
+            tok_val+='{'
+            i=$((i + 2))
+            continue
+          fi
+          tok_val+="$c"
+          ;;
+        '}')
+          param_depth=$((param_depth - 1))
+          tok_val+="$c"
+          ;;
+        *)
+          tok_val+="$c"
+          ;;
+      esac
+      i=$((i + 1))
+      continue
+    fi
+
+    case "$c" in
+      ' ' | $'\t')
+        gate_write_finish_token
+        ;;
+      $'\n')
+        gate_write_finish_token
+        seg_state=cmd
+        seg_wrapper=""
+        seg_skip=0
+        seg_need_arg=0
+        seg_after_redir=0
+        if [ "${#gw_hd_delim[@]}" -gt 0 ] && [ "${#quote_stack[@]}" -eq 0 ]; then
+          in_hd=1
+          hd_idx=0
+        fi
+        ;;
+      ';')
+        gate_write_finish_token
+        if [ "$case_depth" -gt 0 ] && [ "${cmd:i+1:1}" = ';' ]; then
+          i=$((i + 1))
+          seg_state=case_pat
+        else
+          seg_state=cmd
+        fi
+        seg_wrapper=""
+        seg_skip=0
+        seg_need_arg=0
+        seg_after_redir=0
+        ;;
+      '|' | '&')
+        gate_write_finish_token
+        seg_state=cmd
+        seg_wrapper=""
+        seg_skip=0
+        seg_need_arg=0
+        seg_after_redir=0
+        ;;
+      '#')
+        if [ "$tok_seen" -eq 0 ]; then
+          while [ "$i" -lt "$n" ] && [ "${cmd:i:1}" != "$GATE_NL" ]; do
+            i=$((i + 1))
+          done
+          continue
+        fi
+        tok_val+="$c"
+        ;;
+      "'")
+        quote="'"
+        tok_seen=1
+        tok_quoted=1
+        ;;
+      '"')
+        quote='"'
+        tok_seen=1
+        tok_quoted=1
+        ;;
+      \\)
+        next="${cmd:i+1:1}"
+        if [ "$next" = "$GATE_NL" ]; then
+          i=$((i + 2))
+          continue
+        fi
+        tok_seen=1
+        tok_quoted=1
+        if [ "$((i + 1))" -lt "$n" ]; then
+          tok_val+="$next"
+          i=$((i + 1))
+        fi
+        ;;
+      '`')
+        top_tag=""
+        [ "${#quote_stack[@]}" -eq 0 ] || top_tag="${quote_stack[${#quote_stack[@]}-1]}"
+        if [ "$top_tag" = '`' ] || [ "$top_tag" = '"`' ] || [ "$top_tag" = Hb ]; then
+          gate_write_finish_token
+          gate_write_pop_nested
+          [ "$GW_POPPED" != Hb ] || in_hd=1
+        else
+          tok_seen=1
+          tok_dyn=1
+          tok_dollar=1
+          gate_write_push_nested '`'
+        fi
+        ;;
+      '$')
+        tok_seen=1
+        tok_dyn=1
+        tok_dollar=1
+        next="${cmd:i+1:1}"
+        if [ "$next" = '(' ]; then
+          gate_write_push_nested ""
+          i=$((i + 2))
+          continue
+        elif [ "$next" = "'" ]; then
+          quote='$'
+          tok_quoted=1
+          i=$((i + 2))
+          continue
+        elif [ "$next" = '{' ]; then
+          param_depth=$((param_depth + 1))
+          tok_val+='$'
+          tok_val+='{'
+          i=$((i + 2))
+          continue
+        fi
+        tok_val+="$c"
+        ;;
+      '(')
+        gate_write_finish_token
+        gate_write_push_nested "u"
+        ;;
+      ')')
+        gate_write_finish_token
+        if [ "$seg_state" = case_pat ]; then
+          seg_state=cmd
+          seg_wrapper=""
+          seg_skip=0
+          seg_need_arg=0
+          seg_after_redir=0
+        elif [ "${#quote_stack[@]}" -gt 0 ]; then
+          gate_write_pop_nested
+          [ "$GW_POPPED" != H ] || in_hd=1
+        else
+          # Unmatched `)` starts a new command segment.
+          seg_state=cmd
+          seg_wrapper=""
+          seg_skip=0
+          seg_need_arg=0
+          seg_after_redir=0
+        fi
+        ;;
+      '<' | '>')
+        next="${cmd:i+1:1}"
+        if [ "$next" = '(' ]; then
+          # Process substitution `<(...)` or `>(...)`: scan inner command.
+          tok_seen=1
+          tok_dyn=1
+          gate_write_push_nested ""
+          i=$((i + 2))
+          continue
+        fi
+        # Numeric fd prefix (`2>/dev/null`) belongs to the redirection, not a word.
+        if [ "$tok_seen" -eq 1 ]; then
+          case "$tok_val" in
+            '' | *[!0-9]*) gate_write_finish_token ;;
+            *)
+              tok_val=""
+              tok_dyn=0
+              tok_assign=0
+              tok_dollar=0
+              tok_seen=0
+              tok_quoted=0
+              ;;
+          esac
+        fi
+        if [ "$c" = '<' ] && [ "$next" = '<' ] && [ "${cmd:i+2:1}" != '<' ]; then
+          i=$((i + 2))
+          gw_hd_next_strip=0
+          if [ "${cmd:i:1}" = '-' ]; then
+            gw_hd_next_strip=1
+            i=$((i + 1))
+          fi
+          seg_after_redir=2
+          continue
+        fi
+        if [ "$next" = '&' ]; then
+          i=$((i + 2))
+          case "${cmd:i:1}" in
+            [0-9-])
+              while [ "$i" -lt "$n" ]; do
+                case "${cmd:i:1}" in
+                  [0-9-]) i=$((i + 1)) ;;
+                  *) break ;;
+                esac
+              done
+              ;;
+            *) seg_after_redir=1 ;;
+          esac
+          continue
+        fi
+        while [ "$((i + 1))" -lt "$n" ] && { [ "${cmd:i+1:1}" = "$c" ] || [ "${cmd:i+1:1}" = '-' ] || [ "${cmd:i+1:1}" = '|' ]; }; do
+          i=$((i + 1))
+        done
+        seg_after_redir=1
+        ;;
+      '?' | '*' | '[' | '{')
+        tok_seen=1
+        if [ "$c" != '{' ] || [ -n "$tok_val" ] || { [ "$((i + 1))" -lt "$n" ] && [ "${cmd:i+1:1}" != ' ' ] && [ "${cmd:i+1:1}" != $'\t' ] && [ "${cmd:i+1:1}" != "$GATE_NL" ]; }; then
+          tok_dyn=1
+        fi
+        tok_val+="$c"
+        ;;
+      '=')
+        tok_seen=1
+        if [ "$tok_quoted" -eq 0 ] && [ "$tok_dyn" -eq 0 ] && [ "$tok_assign" -eq 0 ]; then
+          hd_body_end="${tok_val%+}"
+          case "$hd_body_end" in
+            [A-Za-z_] | [A-Za-z_]*[A-Za-z0-9_])
+              case "$hd_body_end" in
+                *[!A-Za-z0-9_]*) ;;
+                *) tok_assign=1 ;;
+              esac
+              ;;
+          esac
+        fi
+        tok_val+="$c"
+        ;;
+      *)
+        tok_seen=1
+        tok_val+="$c"
+        ;;
+    esac
+    i=$((i + 1))
   done
+
+  if [ "$gw_hit" -eq 0 ]; then
+    gate_write_finish_token
+  fi
+  if [ "$gw_hit" -eq 1 ]; then
+    return 0
+  fi
+  # Unclosed quote or substitution: fail closed when the command mentions a write.
+  if [ -n "$quote" ] || [ "$param_depth" -gt 0 ] || [ "${#quote_stack[@]}" -gt 0 ]; then
+    [ "$cmd_has_write" -eq 1 ] && return 0
+  fi
   return 1
 }
 
@@ -2117,26 +3003,6 @@ gate_strip_quoted_heredocs() {
   IFS="$saved_ifs"
 }
 
-# Returns 0 for a command that the two checks above cannot read and that
-# holds a `commit` or `push` word in any letter case. Such a command names a
-# program or a word with an expansion, a brace, a glob or a backquote
-# (`$G commit`, `git {commit,status}`, `g?t push`), so the gate counts it as a
-# possible git write and the trusted fallow audits it.
-gate_unread_write() {
-  local hit=1
-  case "$1" in
-    *[\$\{\`\?\*\[]*) ;;
-    *) return 1 ;;
-  esac
-  gate_replace "$1" "[\\'\"\\\\]" ""
-  shopt -s nocasematch
-  case "$GATE_OUT" in
-    *commit* | *push*) hit=0 ;;
-  esac
-  shopt -u nocasematch
-  return "$hit"
-}
-
 # The exact check below reads the command before the gate starts any
 # fallow. The small reader above decodes a hook input up to
 # GATE_SMALL_INPUT_LIMIT characters; its work grows with the square of the
@@ -2243,10 +3109,11 @@ fi
 set -f
 gate_strip_quoted_heredocs "$CMD"
 GATE_SCAN_CMD="$GATE_OUT"
-if is_git_write_command "$GATE_SCAN_CMD" || gate_loose_write "$GATE_SCAN_CMD" || gate_unread_write "$GATE_SCAN_CMD"; then
+GIT_WRITE=0
+if is_git_write_command "$GATE_SCAN_CMD"; then
   GIT_WRITE=1
-else
-  GIT_WRITE=0
+elif gate_quoted_write "$GATE_SCAN_CMD"; then
+  GIT_WRITE=1
 fi
 set +f
 if [ "$GIT_WRITE" -eq 0 ]; then
