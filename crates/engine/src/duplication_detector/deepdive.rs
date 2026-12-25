@@ -91,16 +91,7 @@ impl CloneFingerprintSet {
         if let Some(assigned) = Self::from_assigned(groups.iter()) {
             return assigned;
         }
-        let entries: Vec<_> = groups
-            .par_iter()
-            .map(|group| {
-                (
-                    group,
-                    hash_instances(&group.instances),
-                    CloneFingerprintKey::from_group(group),
-                )
-            })
-            .collect();
+        let entries: Vec<_> = groups.par_iter().map(hashed_entry).collect();
         Self::from_hashed_entries_ordered(&entries)
     }
 
@@ -109,23 +100,11 @@ impl CloneFingerprintSet {
     #[must_use]
     pub(crate) fn from_group_refs(groups: &[&CloneGroup]) -> Self {
         Self::from_assigned(groups.iter().copied())
-            .unwrap_or_else(|| Self::from_group_refs_with_ordered(groups))
-            .0
-    }
-
-    /// Assign new handles, also to a group that has a stored one.
-    fn from_group_refs_with_ordered(groups: &[&CloneGroup]) -> (Self, Vec<String>) {
-        let entries: Vec<_> = groups
-            .par_iter()
-            .map(|group| {
-                (
-                    *group,
-                    hash_instances(&group.instances),
-                    CloneFingerprintKey::from_group(group),
-                )
+            .unwrap_or_else(|| {
+                let entries: Vec<_> = groups.par_iter().map(|group| hashed_entry(group)).collect();
+                Self::from_hashed_entries_ordered(&entries)
             })
-            .collect();
-        Self::from_hashed_entries_ordered(&entries)
+            .0
     }
 
     /// Return the assigned fingerprint for a clone group.
@@ -319,12 +298,9 @@ fn handle_bases(
     entries
         .iter()
         .zip(digests)
-        .map(|((_, hash, _), digest)| {
-            let handle = fingerprint_for_hash(*hash);
-            match digest {
-                Some(digest) if differs.contains(hash) => format!("{handle}-d{digest:08x}"),
-                _ => handle,
-            }
+        .map(|((_, hash, _), digest)| match digest {
+            Some(digest) if differs.contains(hash) => details_handle(*hash, digest),
+            _ => fingerprint_for_hash(*hash),
         })
         .collect()
 }
@@ -360,110 +336,112 @@ pub fn clone_fingerprints(groups: &[CloneGroup]) -> Vec<String> {
 /// in a file of the user: it changes when the tokenizer learns more syntax.
 #[must_use]
 pub fn clone_identity(instances: &[CloneInstance]) -> String {
-    format!(
-        "{}-d{:08x}",
-        clone_fingerprint(instances),
-        hash_details(instances)
+    details_handle(hash_instances(instances), hash_details(instances))
+}
+
+/// Store a report handle in each group of `parts`, in this order: first the
+/// groups of each part that `is_kept` keeps, then the other groups of each
+/// part. A group never changes the handle of a group before it. A group that the
+/// report does not show thus cannot change a handle that it shows.
+pub(super) fn assign_handles<const N: usize>(
+    parts: [&mut [CloneGroup]; N],
+    is_kept: impl Fn(&CloneGroup) -> bool,
+) {
+    let (mut rounds, mut dropped) = (Vec::with_capacity(2 * N), Vec::with_capacity(N));
+    for part in parts {
+        let (kept, rest): (Vec<_>, Vec<_>) = part.iter_mut().partition(|group| is_kept(group));
+        rounds.push(kept);
+        dropped.push(rest);
+    }
+    rounds.append(&mut dropped);
+
+    let mut buckets: FxHashMap<u64, HandleBucket<'_>> = FxHashMap::default();
+    for mut round in rounds {
+        let handles = handles_after(&mut buckets, &round);
+        for (group, (handle, _)) in round.iter_mut().zip(&handles) {
+            group.handle = Some(handle.clone());
+        }
+        for (group, (_, hash)) in round.into_iter().zip(handles) {
+            if let Some(hash) = hash {
+                buckets.entry(hash).or_default().uncounted.push(group);
+            }
+        }
+    }
+}
+
+/// The groups of the earlier rounds with one content hash.
+#[derive(Default)]
+struct HandleBucket<'g> {
+    /// Groups that `by_details` does not count yet. Most buckets never get
+    /// another group, so their details are not read.
+    uncounted: Vec<&'g CloneGroup>,
+    /// For each digest of the details, the handle without its `-rN` suffix and
+    /// the number of groups.
+    by_details: FxHashMap<u32, (String, usize)>,
+}
+
+impl HandleBucket<'_> {
+    /// Count one more group. A group with the details of an earlier one counts
+    /// on after it. Another group gets a suffix from its own details.
+    fn next_handle(&mut self, hash: u64, instances: &[CloneInstance]) -> String {
+        for group in self.uncounted.drain(..) {
+            let handle = group.handle.as_deref().unwrap_or_default();
+            let base = handle.split_once("-r").map_or(handle, |(base, _)| base);
+            self.by_details
+                .entry(hash_details(&group.instances))
+                .or_insert_with(|| (base.to_owned(), 0))
+                .1 += 1;
+        }
+        let details = hash_details(instances);
+        if let Some((base, count)) = self.by_details.get_mut(&details) {
+            *count += 1;
+            return format!("{base}-r{count}");
+        }
+        let handle = details_handle(hash, details);
+        self.by_details.insert(details, (handle.clone(), 1));
+        handle
+    }
+}
+
+/// A handle for each group of one round. The content hash comes with it when no
+/// earlier round has it.
+fn handles_after(
+    buckets: &mut FxHashMap<u64, HandleBucket<'_>>,
+    round: &[&mut CloneGroup],
+) -> Vec<(String, Option<u64>)> {
+    let entries: Vec<_> = round.par_iter().map(|group| hashed_entry(group)).collect();
+    let (_, handles) = CloneFingerprintSet::from_hashed_entries_ordered(&entries);
+    let mut handles: Vec<_> = handles
+        .into_iter()
+        .zip(&entries)
+        .map(|(handle, (_, hash, _))| (handle, Some(*hash)))
+        .collect();
+    let mut later: Vec<usize> = (0..entries.len())
+        .filter(|&index| buckets.contains_key(&entries[index].1))
+        .collect();
+    later.sort_by_cached_key(|&index| {
+        let (group, _, key) = &entries[index];
+        (key.fragments_digest, sorted_locations(&group.instances))
+    });
+    for index in later {
+        let (group, hash, _) = &entries[index];
+        if let Some(bucket) = buckets.get_mut(hash) {
+            handles[index] = (bucket.next_handle(*hash, &group.instances), None);
+        }
+    }
+    handles
+}
+
+fn hashed_entry(group: &CloneGroup) -> (&CloneGroup, u64, CloneFingerprintKey) {
+    (
+        group,
+        hash_instances(&group.instances),
+        CloneFingerprintKey::from_group(group),
     )
 }
 
-/// Store a report handle in each group of `groups` that no group of `before`
-/// has. The groups that `is_kept` drops get theirs last, so a group that the
-/// report does not show cannot change the handle of one that it shows.
-pub(super) fn assign_handles(
-    groups: &mut [CloneGroup],
-    before: &[CloneGroup],
-    is_kept: impl Fn(&CloneGroup) -> bool,
-) {
-    let parts: (Vec<_>, Vec<_>) = groups.iter_mut().partition(|group| is_kept(group));
-    let mut taken = TakenHandles::default();
-    for group in before {
-        taken.insert(group);
-    }
-    for mut part in <[Vec<_>; 2]>::from(parts) {
-        let handles = taken.free_handles(&part);
-        for (group, handle) in part.iter_mut().zip(handles) {
-            group.handle = Some(handle);
-        }
-        for group in part {
-            taken.insert(group);
-        }
-    }
-}
-
-/// The handles that groups of one report have.
-#[derive(Default)]
-struct TakenHandles<'g> {
-    owners: FxHashMap<&'g str, CloneFingerprintKey>,
-    by_hash: FxHashMap<&'g str, Vec<&'g CloneGroup>>,
-}
-
-impl<'g> TakenHandles<'g> {
-    fn insert(&mut self, group: &'g CloneGroup) {
-        if let Some(handle) = group.handle.as_deref() {
-            self.owners
-                .insert(handle, CloneFingerprintKey::from_group(group));
-            self.by_hash
-                .entry(content_hash_of(handle))
-                .or_default()
-                .push(group);
-        }
-    }
-
-    /// A handle for each of `groups` that no other group has.
-    fn free_handles(&self, groups: &[&mut CloneGroup]) -> Vec<String> {
-        let groups: Vec<&CloneGroup> = groups.iter().map(|group| &**group).collect();
-        let mut handles = CloneFingerprintSet::from_group_refs_with_ordered(&groups).1;
-        let mut added: FxHashMap<String, CloneFingerprintKey> = FxHashMap::default();
-        for (group, handle) in groups.into_iter().zip(&mut handles) {
-            let Some(siblings) = self.by_hash.get(content_hash_of(handle)) else {
-                continue;
-            };
-            let key = CloneFingerprintKey::from_group(group);
-            let is_free = |handle: &str| {
-                let owner = self.owners.get(handle).or_else(|| added.get(handle));
-                owner.is_none_or(|owner| *owner == key)
-            };
-            *handle = free_handle(group, siblings, is_free);
-            added.insert(handle.clone(), key);
-        }
-        handles
-    }
-}
-
-/// The first free handle of `group` in a bucket that has `siblings`. A group
-/// with the details of a sibling counts on after it. Another group gets a
-/// suffix from its own details.
-fn free_handle(
-    group: &CloneGroup,
-    siblings: &[&CloneGroup],
-    is_free: impl Fn(&str) -> bool,
-) -> String {
-    let identity = clone_identity(&group.instances);
-    let mut equal = siblings
-        .iter()
-        .filter(|sibling| clone_identity(&sibling.instances) == identity);
-    let (base, taken) = match equal.next().and_then(|sibling| sibling.handle.as_deref()) {
-        Some(handle) => {
-            let base = handle.split_once("-r").map_or(handle, |(base, _)| base);
-            (base.to_owned(), equal.count() + 1)
-        }
-        None if is_free(&identity) => return identity,
-        None => (identity, 0),
-    };
-    let mut ordinal = taken + 1;
-    loop {
-        let handle = format!("{base}-r{ordinal}");
-        if is_free(&handle) {
-            return handle;
-        }
-        ordinal += 1;
-    }
-}
-
-/// `dup:<16hex>` of a handle that can have suffixes.
-fn content_hash_of(handle: &str) -> &str {
-    handle.split_once('-').map_or(handle, |(hash, _)| hash)
+fn details_handle(hash: u64, details: u32) -> String {
+    format!("{}-d{details:08x}", fingerprint_for_hash(hash))
 }
 
 /// The digest leaves out `\r`. It orders the groups of one full-hash
@@ -542,7 +520,14 @@ fn hash_details(instances: &[CloneInstance]) -> u32 {
     let mut digests = distinct_fragment_inputs(instances)
         .into_iter()
         .map(|(kind, fragment)| {
-            let tokens = super::tokenize::tokenize_file(kind.path(), fragment, false).tokens;
+            let tokenize =
+                |code: &str| super::tokenize::tokenize_file(kind.path(), code, false).tokens;
+            let mut tokens = tokenize(fragment);
+            if tokens.is_empty() {
+                // The body of a function has no token for its last brace, so the
+                // clone of a whole function ends before it.
+                tokens = tokenize(&format!("{fragment}}}"));
+            }
             let mut hasher = Xxh3::new();
             for (token, kind, text) in tokens.details() {
                 hasher.update(&(token as u64).to_le_bytes());

@@ -9,6 +9,8 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_syntax::precedence::{GetPrecedence, Precedence};
 
+use fallow_extract::JsText as _;
+
 use super::token_stream::DetailKind;
 use super::token_types::IdentifierRole;
 use super::token_visitor::TokenExtractor;
@@ -71,21 +73,45 @@ impl<'a> TokenExtractor<'_, 'a> {
         }
     }
 
-    /// Details of a node whose syntax has no token. An operator of a type has
-    /// the number of its operands, so their nesting needs no parentheses.
+    /// The end of a node that [`Self::mark_node`] opens. The end mark tells
+    /// `{ a: { b }, c }` from `{ a: { b, c } }`. A count of the members at the
+    /// start would also do that, but it would split copies that end before a
+    /// member that only one of them has.
+    pub(super) fn mark_node_end(&mut self, kind: AstKind<'a>) {
+        match kind {
+            AstKind::JSXFragment(_) => self.mark_after("</>"),
+            AstKind::ParenthesizedExpression(it) if is_sequence(it) => self.mark_after(")"),
+            AstKind::ObjectPattern(_)
+            | AstKind::ObjectAssignmentTarget(_)
+            | AstKind::TSTypeLiteral(_) => self.mark_after("}"),
+            AstKind::ArrayPattern(_)
+            | AstKind::ArrayAssignmentTarget(_)
+            | AstKind::TSTupleType(_) => self.mark_after("]"),
+            AstKind::TSUnionType(it) if it.types.len() > 1 => self.mark_after("|"),
+            AstKind::TSIntersectionType(it) if it.types.len() > 1 => self.mark_after("&"),
+            _ => {}
+        }
+    }
+
+    /// The holes of an array: `[, a]` is not `[a]`.
+    fn mark_holes(&mut self, is_hole: impl Iterator<Item = bool>) {
+        let elements: String = is_hole.map(|hole| if hole { ',' } else { 'x' }).collect();
+        if elements.contains(',') {
+            self.mark_before(&elements);
+        }
+    }
+
+    /// Details of a node whose syntax has no token.
     pub(super) fn mark_node(&mut self, kind: AstKind<'a>) {
         match kind {
             AstKind::JSXText(it) => {
-                let mut words = String::with_capacity(it.value.len());
-                for word in it.value.split_whitespace() {
-                    if !words.is_empty() {
-                        words.push(' ');
-                    }
-                    words.push_str(word);
+                let text = rendered_text(it.value.as_str());
+                if !text.is_empty() {
+                    self.tokens.extend_text_detail_after(&text);
                 }
-                if !words.is_empty() {
-                    self.tokens.extend_text_detail_after(&words);
-                }
+            }
+            AstKind::JSXElement(it) => {
+                self.mark_flags_before(&[(it.closing_element.is_none(), "/>")]);
             }
             AstKind::JSXFragment(_) => self.mark_after("<>"),
             AstKind::JSXAttribute(it) => self.mark_flags_before(&[(it.value.is_some(), "=")]),
@@ -104,13 +130,6 @@ impl<'a> TokenExtractor<'_, 'a> {
                     .push_detail_after(DetailKind::Number, it.value.as_str());
             }
             AstKind::ParenthesizedExpression(it) if is_sequence(it) => self.mark_before("("),
-            AstKind::PrivateInExpression(it) => {
-                self.tokens.push_detail_before(
-                    DetailKind::Name(IdentifierRole::Member),
-                    it.left.name.as_str(),
-                );
-                self.mark_before("in");
-            }
             AstKind::ImportExpression(it) => {
                 self.mark_before(it.phase.map_or("import()", ImportPhase::as_str));
             }
@@ -119,18 +138,14 @@ impl<'a> TokenExtractor<'_, 'a> {
                 (it.generator, "*"),
                 (it.declare && !self.stripping_declarations(), "declare"),
             ]),
-            AstKind::ArrayExpression(it)
-                if it.elements.iter().any(ArrayExpressionElement::is_elision) =>
-            {
-                let holes = it
-                    .elements
-                    .iter()
-                    .map(|element| if element.is_elision() { ',' } else { 'x' });
-                self.mark_before(&holes.collect::<String>());
+            AstKind::ArrayExpression(it) => {
+                let holes = it.elements.iter().map(ArrayExpressionElement::is_elision);
+                self.mark_holes(holes);
             }
             AstKind::ObjectProperty(it) => self.mark_flags_before(&[
                 (it.kind == PropertyKind::Get, "get"),
                 (it.kind == PropertyKind::Set, "set"),
+                (it.method, "method"),
                 (it.computed, "[]"),
             ]),
             _ => self.mark_binding_node(kind),
@@ -144,20 +159,24 @@ impl<'a> TokenExtractor<'_, 'a> {
                 self.mark_before("...");
             }
             AstKind::ArrayPattern(it) => {
-                let elements = it
-                    .elements
-                    .iter()
-                    .map(|element| if element.is_none() { ',' } else { 'x' });
-                let elements = std::iter::once('[').chain(elements);
-                self.mark_before(&elements.collect::<String>());
+                self.mark_before("[");
+                self.mark_holes(it.elements.iter().map(Option::is_none));
             }
             AstKind::ArrayAssignmentTarget(it) => {
-                let elements = it
-                    .elements
-                    .iter()
-                    .map(|element| if element.is_none() { ',' } else { 'x' });
-                let elements = std::iter::once('[').chain(elements);
-                self.mark_before(&elements.collect::<String>());
+                self.mark_before("[");
+                self.mark_holes(it.elements.iter().map(Option::is_none));
+            }
+            AstKind::ObjectPattern(_) | AstKind::ObjectAssignmentTarget(_) => {
+                self.mark_before("{");
+            }
+            AstKind::AssignmentPattern(_) | AstKind::AssignmentTargetWithDefault(_) => {
+                self.mark_before("=");
+            }
+            AstKind::AssignmentTargetPropertyIdentifier(it) => {
+                self.mark_flags_before(&[(it.init.is_some(), "=")]);
+            }
+            AstKind::AssignmentTargetPropertyProperty(it) => {
+                self.mark_flags_before(&[(it.computed, "[]")]);
             }
             AstKind::BindingProperty(it) => self.mark_flags_before(&[(it.computed, "[]")]),
             AstKind::VariableDeclaration(it) => self.mark_flags_after(&[
@@ -247,20 +266,17 @@ impl<'a> TokenExtractor<'_, 'a> {
     fn mark_type_node(&mut self, kind: AstKind<'a>) {
         match kind {
             AstKind::TSArrayType(_) => self.mark_after("T[]"),
-            AstKind::TSTupleType(it) => {
-                self.mark_after(&format!("tuple {}", it.element_types.len()));
-            }
-            AstKind::TSUnionType(it) => self.mark_after(&format!("| {}", it.types.len())),
-            AstKind::TSIntersectionType(it) => self.mark_after(&format!("& {}", it.types.len())),
-            AstKind::TSTypeLiteral(it) => {
-                self.mark_after(&format!("type {{}} {}", it.members.len()));
-            }
+            AstKind::TSTupleType(_) => self.mark_after("[T"),
+            AstKind::TSUnionType(it) if it.types.len() > 1 => self.mark_after("| T"),
+            AstKind::TSIntersectionType(it) if it.types.len() > 1 => self.mark_after("& T"),
+            AstKind::TSTypeLiteral(_) => self.mark_after("type {"),
             AstKind::TSOptionalType(_) => self.mark_after("T?"),
             AstKind::TSRestType(_) => self.mark_after("...T"),
             AstKind::TSNamedTupleMember(it) if it.optional => self.mark_after("name?"),
             AstKind::TSTypeOperator(it) => self.mark_after(it.operator.to_str()),
             AstKind::TSTypeQuery(_) => self.mark_after("typeof T"),
             AstKind::TSIndexedAccessType(_) => self.mark_after("T[K]"),
+            AstKind::TSQualifiedName(_) => self.mark_after("T.name"),
             AstKind::TSConditionalType(_) => self.mark_after("T extends ? :"),
             AstKind::TSInferType(_) => self.mark_after("infer"),
             _ => self.mark_type_signature_node(kind),
@@ -279,15 +295,14 @@ impl<'a> TokenExtractor<'_, 'a> {
                 });
             }
             AstKind::TSMappedType(it) => self.mark_after(&format!(
-                "mapped readonly {:?} optional {:?} as {}",
-                it.readonly,
-                it.optional,
+                "mapped readonly {} optional {} as {}",
+                modifier_sign(it.readonly),
+                modifier_sign(it.optional),
                 it.name_type.is_some()
             )),
             AstKind::TSTemplateLiteralType(it) => {
-                let quasis = it.quasis.iter().map(|quasi| quasi.value.raw.as_str());
-                let text = quasis.collect::<Vec<_>>().join("${}");
-                self.tokens.push_detail_after(DetailKind::Text, &text);
+                self.tokens
+                    .push_detail_after(DetailKind::Text, &template_text(&it.quasis));
             }
             AstKind::TSTypeParameter(it) => self.mark_flags_before(&[
                 (it.r#const, "const"),
@@ -334,7 +349,7 @@ impl<'a> TokenExtractor<'_, 'a> {
             AstKind::TSTypeAssertion(_) if !self.stripping_declarations() => {
                 self.mark_after("<T>value");
             }
-            AstKind::TSExportAssignment(_) => self.mark_after("export ="),
+            AstKind::TSExportAssignment(_) => self.mark_before("export ="),
             _ => {}
         }
     }
@@ -376,6 +391,25 @@ impl<'a> TokenExtractor<'_, 'a> {
         }
     }
 
+    /// The value before a type operator: `as`, `satisfies` or `!`. Stripped
+    /// types group nothing.
+    pub(super) fn visit_type_operand(&mut self, expr: &Expression<'a>, parent: Precedence) {
+        if self.stripping_declarations() {
+            self.visit_expression(expr);
+        } else {
+            self.visit_operand(expr, parent, Operand::Loose);
+        }
+    }
+
+    /// `if (a); b()` does not run `b` in the branch, and `if (a) b()` does.
+    pub(super) fn mark_empty_body(&mut self, body: &Statement<'a>) {
+        self.mark_flags_after(&[(matches!(body, Statement::EmptyStatement(_)), "empty body")]);
+    }
+
+    pub(super) fn mark_module(&mut self, declare: bool) {
+        self.mark_before(if declare { "declare module" } else { "module" });
+    }
+
     /// The two operands of a binary operator. Only `**` groups from the right.
     pub(super) fn operand_sides(parent: Precedence) -> (Operand, Operand) {
         if parent == Precedence::Exponentiation {
@@ -399,9 +433,65 @@ fn joined_flags(flags: &[(bool, &str)]) -> String {
     set.collect::<Vec<_>>().join(" ")
 }
 
+/// The text that JSX renders, with one space for a run of spaces. A line break
+/// and the spaces around it are layout. Another space at the start or the end
+/// is part of the text: `a <b />` is not `a<b />`.
+fn rendered_text(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    let mut lines = value.split('\n').enumerate().peekable();
+    while let Some((index, mut line)) = lines.next() {
+        if index > 0 {
+            line = line.trim_ascii_start();
+        }
+        if lines.peek().is_some() {
+            line = line.trim_ascii_end();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        for char in line.chars() {
+            if !char.is_ascii_whitespace() {
+                text.push(char);
+            } else if !text.ends_with(' ') {
+                text.push(' ');
+            }
+        }
+    }
+    text
+}
+
+/// `+readonly` is `readonly`, and `+?` is `?`.
+const fn modifier_sign(modifier: Option<TSMappedTypeModifierOperator>) -> &'static str {
+    match modifier {
+        None => "",
+        Some(TSMappedTypeModifierOperator::True | TSMappedTypeModifierOperator::Plus) => "+",
+        Some(TSMappedTypeModifierOperator::Minus) => "-",
+    }
+}
+
+/// The text of a template with `${}` for each value. The cooked value matches
+/// the value of a string literal, so escapes compare the same way. A quasi with
+/// an invalid escape has no cooked value and uses the raw text.
+pub(super) fn template_text(quasis: &[TemplateElement<'_>]) -> String {
+    let mut text = String::new();
+    for (index, quasi) in quasis.iter().enumerate() {
+        if index > 0 {
+            text.push_str("${}");
+        }
+        match &quasi.value.cooked {
+            Some(cooked) => text.push_str(&cooked.text()),
+            None => text.push_str(quasi.value.raw.as_str()),
+        }
+    }
+    text
+}
+
 /// Whether the parentheses hold a comma expression. `f((a, b))` has one
 /// argument and `f(a, b)` has two.
-pub(super) const fn is_sequence(it: &ParenthesizedExpression<'_>) -> bool {
+const fn is_sequence(it: &ParenthesizedExpression<'_>) -> bool {
     matches!(it.expression, Expression::SequenceExpression(_))
 }
 
@@ -425,7 +515,7 @@ fn binding_strength(expr: &Expression<'_>) -> Precedence {
         | Expression::TSTypeAssertion(_) => Precedence::Prefix,
         Expression::UpdateExpression(_) => Precedence::Postfix,
         Expression::ChainExpression(_) => Precedence::New,
-        Expression::CallExpression(_) | Expression::NewExpression(_) => Precedence::Call,
+        Expression::CallExpression(_) => Precedence::Call,
         _ => Precedence::Member,
     }
 }

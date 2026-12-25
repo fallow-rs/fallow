@@ -13,7 +13,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::precedence::{GetPrecedence, Precedence};
 use oxc_syntax::scope::ScopeFlags;
 
-use super::token_details::{Operand, is_sequence};
+use super::token_details::{Operand, template_text};
 use super::token_roles::LocalScopeStack;
 use super::token_stream::{DetailKind, TokenKindRef, TokenStream};
 use super::token_types::{
@@ -413,11 +413,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn leave_node(&mut self, kind: AstKind<'a>) {
-        match kind {
-            AstKind::JSXFragment(_) => self.mark_after("</>"),
-            AstKind::ParenthesizedExpression(it) if is_sequence(it) => self.mark_after(")"),
-            _ => {}
-        }
+        self.mark_node_end(kind);
     }
 
     fn visit_program(&mut self, program: &Program<'a>) {
@@ -482,12 +478,14 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             PunctuationType::CloseParen,
             self.next_text(stmt.test.span().end, ")"),
         );
+        self.mark_empty_body(&stmt.consequent);
         self.visit_statement(&stmt.consequent);
         if let Some(alt) = &stmt.alternate {
             self.push_keyword(
                 KeywordType::Else,
                 self.next_text(stmt.consequent.span().end, "else"),
             );
+            self.mark_empty_body(alt);
             self.visit_statement(alt);
         }
     }
@@ -496,6 +494,12 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::For, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
+        self.mark_flags_after(&[
+            (stmt.init.is_some(), "init"),
+            (stmt.test.is_some(), "test"),
+            (stmt.update.is_some(), "update"),
+        ]);
+        self.mark_empty_body(&stmt.body);
         self.scopes.enter();
         if let Some(ForStatementInit::VariableDeclaration(decl)) = &stmt.init
             && decl.kind != VariableDeclarationKind::Var
@@ -526,6 +530,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             PunctuationType::CloseParen,
             self.next_text(stmt.right.span().end, ")"),
         );
+        self.mark_empty_body(&stmt.body);
         self.visit_statement(&stmt.body);
         self.scopes.leave();
     }
@@ -549,6 +554,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             PunctuationType::CloseParen,
             self.next_text(stmt.right.span().end, ")"),
         );
+        self.mark_empty_body(&stmt.body);
         self.visit_statement(&stmt.body);
         self.scopes.leave();
     }
@@ -557,6 +563,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         let keyword = self.word(stmt.span.start);
         self.push_keyword(KeywordType::While, keyword);
         self.push_punc(PunctuationType::OpenParen, self.next_text(keyword.end, "("));
+        self.mark_empty_body(&stmt.body);
         walk::walk_while_statement(self, stmt);
         self.push_punc(PunctuationType::CloseParen, tail(stmt.span));
     }
@@ -703,19 +710,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_template_literal(&mut self, lit: &TemplateLiteral<'a>) {
-        // The cooked value matches the value of a string literal, so escapes
-        // compare the same way. A quasi with an invalid escape has no cooked
-        // value and uses the raw text.
-        let mut text = String::new();
-        for (index, quasi) in lit.quasis.iter().enumerate() {
-            if index > 0 {
-                text.push_str("${}");
-            }
-            match &quasi.value.cooked {
-                Some(cooked) => text.push_str(&cooked.text()),
-                None => text.push_str(quasi.value.raw.as_str()),
-            }
-        }
+        let text = template_text(&lit.quasis);
         self.push(TokenKindRef::TemplateLiteral(&text), lit.span);
         walk::walk_template_literal(self, lit);
     }
@@ -873,6 +868,15 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             self.next_text(expr.left.span().end, expr.operator.as_str()),
         );
         self.visit_operand(&expr.right, parent, right);
+    }
+
+    fn visit_private_in_expression(&mut self, expr: &PrivateInExpression<'a>) {
+        self.tokens.push_detail_before(
+            DetailKind::Name(IdentifierRole::Member),
+            expr.left.name.as_str(),
+        );
+        self.mark_before("in");
+        self.visit_operand(&expr.right, Precedence::Compare, Operand::Tight);
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
@@ -1257,6 +1261,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             return;
         }
         self.push_keyword(KeywordType::Interface, self.word(decl.span.start));
+        self.mark_flags_after(&[(decl.declare, "declare")]);
         if decl.declare {
             self.non_local_binding_depth += 1;
         }
@@ -1283,6 +1288,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
             return;
         }
         self.push_keyword(KeywordType::Type, self.word(decl.span.start));
+        self.mark_flags_after(&[(decl.declare, "declare")]);
         if decl.declare {
             self.non_local_binding_depth += 1;
         }
@@ -1302,6 +1308,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         if self.stripping_declarations() && decl.declare {
             return;
         }
+        self.mark_module(decl.declare);
         if decl.declare {
             self.non_local_binding_depth += 1;
             walk::walk_ts_namespace_declaration(self, decl);
@@ -1323,6 +1330,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         if self.stripping_declarations() && decl.declare {
             return;
         }
+        self.mark_module(decl.declare);
         if decl.declare {
             self.non_local_binding_depth += 1;
             walk::walk_ts_external_module_declaration(self, decl);
@@ -1333,6 +1341,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_ts_global_declaration(&mut self, decl: &TSGlobalDeclaration<'a>) {
+        self.mark_before("global");
         self.non_local_binding_depth += 1;
         walk::walk_ts_global_declaration(self, decl);
         self.non_local_binding_depth -= 1;
@@ -1440,11 +1449,13 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
         if self.stripping_declarations() {
             return;
         }
+        self.mark_after("<T");
         let preserve = matches!(self.type_stripping, TypeStripping::FunctionBodies);
         if preserve {
             self.preserved_type_arg_depth += 1;
         }
         walk::walk_ts_type_parameter_instantiation(self, inst);
+        self.mark_after(">");
         if preserve {
             self.preserved_type_arg_depth -= 1;
         }
@@ -1463,7 +1474,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_ts_as_expression(&mut self, expr: &TSAsExpression<'a>) {
-        self.visit_expression(&expr.expression);
+        self.visit_type_operand(&expr.expression, Precedence::Compare);
         if !self.stripping_declarations() {
             self.push_keyword(
                 KeywordType::As,
@@ -1474,7 +1485,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_ts_satisfies_expression(&mut self, expr: &TSSatisfiesExpression<'a>) {
-        self.visit_expression(&expr.expression);
+        self.visit_type_operand(&expr.expression, Precedence::Compare);
         if !self.stripping_declarations() {
             self.push_keyword(
                 KeywordType::Satisfies,
@@ -1485,7 +1496,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_ts_non_null_expression(&mut self, expr: &TSNonNullExpression<'a>) {
-        self.visit_expression(&expr.expression);
+        self.visit_type_operand(&expr.expression, Precedence::Call);
         if !self.stripping_declarations() {
             self.mark_after("!");
         }
@@ -1561,6 +1572,7 @@ impl<'a> Visit<'a> for TokenExtractor<'_, 'a> {
     }
 
     fn visit_jsx_closing_element(&mut self, elem: &JSXClosingElement<'a>) {
+        self.mark_before("</");
         self.push_punc(PunctuationType::OpenBracket, head(elem.span));
         walk::walk_jsx_closing_element(self, elem);
         self.push_punc(PunctuationType::CloseBracket, tail(elem.span));

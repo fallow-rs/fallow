@@ -927,7 +927,8 @@ error by suppressing a downstream detector.
   identifier hash, so existing v3 modes keep exact hash and `dup:` fingerprint
   parity.
 - Some syntax has no token of its own: `?.`, `!`, `#private` names, class
-  member modifiers, JSX text and type operators. The visitor records it as a
+  member modifiers, JSX text, closing JSX tags, the braces of a pattern and type
+  operators. The visitor records it as a
   `Detail` of a neighbor token, and normalization adds it to the hash of that
   token. The token count, the token spans and `minTokens` do not change.
   `ignoreIdentifiers` and `ignoreStringValues` blind a detail as they blind a
@@ -939,6 +940,10 @@ error by suppressing a downstream detector.
   `minOccurrences` remove groups. A later filter thus cannot change a suffix.
   Groups below the configured minimums get their handles last, so a group that
   the report does not show cannot change the handle of one that it shows.
+- A detail must describe only the code next to it. A pattern gets a mark at its
+  start and at its end, not a count of its members, because a count would split
+  copies that end before the first different member.
+- The last brace of a function has no token and no detail.
 - The audit compares groups with `clone_identity`, which always reads the
   details. No file of the user holds this value.
 - The one-to-one check of names (`consistentIdentifiers`) reads tokens only. It

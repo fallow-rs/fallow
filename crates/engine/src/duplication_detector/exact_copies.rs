@@ -148,8 +148,7 @@ pub(super) fn add_uncovered_groups(
         return;
     }
     // Users save the handles of `groups`, so an added group must not change one.
-    assign_handles(groups, &[], &is_kept);
-    assign_handles(&mut exact, groups, &is_kept);
+    assign_handles([groups, &mut exact], &is_kept);
     remove_covered_groups(groups, &exact, can_cover);
     groups.append(&mut exact);
 }

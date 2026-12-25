@@ -264,7 +264,12 @@ impl TokenStream {
         let token = u32::try_from(self.tokens.len().saturating_sub(1)).unwrap_or(u32::MAX);
         match self.details.last().copied() {
             Some(last) if last.kind == DetailKind::Text && last.token == token => {
-                let joined = format!("{}{text}", self.text(last.text));
+                let before = self.text(last.text);
+                let text = match text.strip_prefix(' ') {
+                    Some(rest) if before.ends_with(' ') => rest,
+                    _ => text,
+                };
+                let joined = format!("{before}{text}");
                 let joined = self.push_text(&joined);
                 if let Some(last) = self.details.last_mut() {
                     last.text = joined;

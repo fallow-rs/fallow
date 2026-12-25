@@ -530,7 +530,7 @@ fn detect_and_postprocess(
             .any(|group| group.handle.is_none())
         {
             let is_kept = |group: &types::CloneGroup| location::meets_minimums(group, config);
-            deepdive::assign_handles(&mut report.clone_groups, &[], is_kept);
+            deepdive::assign_handles([&mut report.clone_groups], is_kept);
         }
         let ignored = apply_ignored_clones_filter(report, &config.ignored_clones);
         if location::apply_test_minimums(report, config)

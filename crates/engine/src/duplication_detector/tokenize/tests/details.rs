@@ -86,6 +86,37 @@ const PAIRS: &[(&str, &str)] = &[
         "function f(a): a is T { return a; }",
         "function f(a): asserts a is T { return a; }",
     ),
+    ("f(a?.b!.c)", "f((a?.b)!.c)"),
+    ("f(a + b!)", "f((a + b)!)"),
+    ("f(a || b as T)", "f((a || b) as T)"),
+    ("f(a === b satisfies T)", "f((a === b) satisfies T)"),
+    ("f(#a in b ?? c)", "f(#a in (b ?? c))"),
+    ("f(<a><b></b></a>)", "f(<a><b /><b /></a>)"),
+    ("f(<a><a></a></a>)", "f(<><a></a><a></a></>)"),
+    ("f(<p>One <b /></p>)", "f(<p>One<b /></p>)"),
+    ("f(<p>One {/* c */} two</p>)", "f(<p>Onetwo</p>)"),
+    (
+        "const { a: { b: c, d: e } } = f",
+        "const { a: { b: c }, d: e } = f",
+    ),
+    ("({ a: { b: c, d: e } } = f)", "({ a: { b: c }, d: e } = f)"),
+    ("const [a = b, c] = d", "const [a, b = c] = d"),
+    ("[a = b, c] = d", "[a, b = c] = d"),
+    ("const { a: b = c } = d", "const { a: { b: c } } = d"),
+    ("({ a = b } = c)", "({ a: b } = c)"),
+    ("({ [a]: b } = c)", "({ a: b } = c)"),
+    ("for (; a; b) c()", "for (a; b;) c()"),
+    ("if (a); b()", "if (a) b()"),
+    ("for (const a of b); c()", "for (const a of b) c()"),
+    ("type A = T<U, V>", "type A = T<U<V>>"),
+    ("type A = T<U>", "type A = T.U"),
+    ("type A = [[T], U]", "type A = [[T, U]]"),
+    (
+        "type A = { a: { b: T }; c: U }",
+        "type A = { a: { b: T; c: U } }",
+    ),
+    ("declare interface A { a: T }", "interface A { a: T }"),
+    ("declare namespace A {}", "namespace A {}"),
 ];
 
 /// The new syntax changes a hash, never the number of tokens. The minimum
@@ -141,6 +172,8 @@ fn layout_is_not_a_detail() {
         ("f(<p>One{/* c */}two</p>)", "f(<p>Onetwo</p>)"),
         ("() => { return (<p />); }", "() => { return <p />; }"),
         ("f(a?.b)", "f(a /* c */ ?. b)"),
+        ("f(<p>One {/* c */} two</p>)", "f(<p>One two</p>)"),
+        ("f(new (new a())())", "f(new new a()())"),
     ] {
         assert_eq!(
             hashes("a.tsx", left, DetectionMode::Exact),
@@ -148,6 +181,43 @@ fn layout_is_not_a_detail() {
             "{left} and {right}"
         );
     }
+}
+
+#[test]
+fn an_optional_sign_or_escape_in_a_type_is_not_a_detail() {
+    for (left, right) in [
+        (
+            "type A = { +readonly [K in T]+?: U }",
+            "type A = { readonly [K in T]?: U }",
+        ),
+        ("type A = `\\n${T}`", "type A = `\n${T}`"),
+        ("f((a as T) as U, a!, (a)!)", "f(a as T as U, a!, a!)"),
+    ] {
+        assert_eq!(
+            hashes("a.ts", left, DetectionMode::Exact),
+            hashes("a.ts", right, DetectionMode::Exact),
+            "{left} and {right}"
+        );
+    }
+}
+
+/// Two parameter lists that start with the same members have equal tokens up to
+/// the first member that only one of them has.
+#[test]
+fn a_later_member_does_not_change_the_tokens_before_it() {
+    let short = hashes(
+        "a.ts",
+        "const { a, b, c }: { a: T; b: T; c: T } = d",
+        DetectionMode::Exact,
+    );
+    let long = hashes(
+        "a.ts",
+        "const { a, b, c }: { a: T; b: T; c: T; e: T } = d",
+        DetectionMode::Exact,
+    );
+    let common = short.iter().zip(&long).take_while(|(a, b)| a == b).count();
+    // All but `= d;` after the type, and the `;` that ends it.
+    assert_eq!(common, short.len() - 4);
 }
 
 /// `crossLanguage` compares `.ts` with `.js`, so syntax that only TypeScript
