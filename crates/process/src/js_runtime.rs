@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use crate::{BoundedOutput, HostPaths, output_with_timeout, without_bun_node_dirs};
 
-/// Time limit for `<runtime> --version` probes.
-const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time limit for `<runtime> --version` probes (matches the type-aware Node probe).
+const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The kind of a JavaScript runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,6 +224,18 @@ fn kind_names(kinds: &[RuntimeKind]) -> String {
         .join(" or ")
 }
 
+/// Whether `path` names the plain `node` executable (`node`, `node.exe`, or `node.cmd`).
+fn is_plain_node_name(path: &Path) -> bool {
+    let Some(name) = path.to_str() else {
+        return false;
+    };
+    name == "node"
+        || (cfg!(windows)
+            && (name.eq_ignore_ascii_case("node")
+                || name.eq_ignore_ascii_case("node.exe")
+                || name.eq_ignore_ascii_case("node.cmd")))
+}
+
 /// [`discover_runtime`] with a relative explicit path resolved against
 /// `cwd` and a bare explicit name looked up on `search_path`. The child
 /// starts in the project root, so the stored path must not depend on the
@@ -241,7 +253,7 @@ fn discover_runtime_in(
             );
         }
         let path = if is_bare_name(path) {
-            let skip_bun_node = RuntimeKind::from_executable(path) == RuntimeKind::Node;
+            let skip_bun_node = is_plain_node_name(path);
             find_on_path(
                 search_path,
                 &bare_name_candidates(path.as_os_str(), cfg!(windows)),
@@ -352,6 +364,21 @@ mod tests {
             find_kinds_on_path(&search, &[RuntimeKind::Node]),
             Some((RuntimeKind::Node, real_node))
         );
+    }
+
+    #[test]
+    fn explicit_versioned_node_name_is_not_skipped_beside_a_bun_node_shim() {
+        let root = tempfile::tempdir().expect("dir");
+        let dir = root.path().join("bun-node-12345");
+        std::fs::create_dir(&dir).expect("mkdir");
+        fake_runtime(&dir, "node", "v24.0.0-bun");
+        let node24 = fake_runtime(&dir, "node24", "v24.20.0");
+        let search = std::env::join_paths([&dir]).expect("join");
+        let runtime = discover_runtime_in(Some(Path::new("node24")), BOTH, root.path(), &search)
+            .expect("versioned node name must still resolve");
+        assert_eq!(runtime.path, node24);
+        assert_eq!(runtime.kind, RuntimeKind::Node);
+        assert_eq!(runtime.version, "v24.20.0");
     }
 
     #[test]

@@ -194,11 +194,6 @@ package parity.
   that such a run resolves no specifier.
 - Runtime and cloud data must enter through explicit options or typed evidence
   fields. Static analyzers should not hide network or filesystem side effects.
-- Optional JavaScript and TypeScript config evaluation (`fallow.config.{ts,mts,js,mjs}`)
-  is isolated to `fallow-code-mode` in a child process behind an explicit
-  `CodeConfigTrust` opt-in. `fallow-core`, `fallow-extract`, and `fallow-graph`
-  never execute user project code, and projects with static JSON or TOML configs
-  never spawn a JavaScript runtime.
 
 ## Contract Rules
 
