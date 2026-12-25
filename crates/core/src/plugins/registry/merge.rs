@@ -91,6 +91,7 @@ impl AggregatedPluginResult {
             active_plugin_scopes,
             fixture_patterns,
             scss_include_paths,
+            style_load_paths,
             static_dir_mappings,
             framework_static_dir_mappings,
             provided_dependencies,
@@ -135,6 +136,7 @@ impl AggregatedPluginResult {
         push_missing(&mut self.active_plugin_scopes, active_plugin_scopes);
         self.fixture_patterns.extend(fixture_patterns);
         self.scss_include_paths.extend(scss_include_paths);
+        push_missing(&mut self.style_load_paths, style_load_paths);
         self.static_dir_mappings.extend(static_dir_mappings);
         self.framework_static_dir_mappings
             .extend(framework_static_dir_mappings);
