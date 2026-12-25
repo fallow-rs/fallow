@@ -78,13 +78,21 @@ pub fn mask_comments(src: &str, line_comments: bool) -> String {
     let mut out = String::with_capacity(src.len());
     let mut copied = 0;
     let mut at = 0;
+    // A failed search is not repeated for a later opener that it also covers,
+    // so many unclosed openers do not make the scan quadratic.
+    let mut has_comment_end = true;
+    let mut unclosed_url_until = 0;
     while let Some(next) = bytes[at..]
         .iter()
         .position(|byte| matches!(byte, b'"' | b'\'' | b'/' | b'('))
     {
         at += next;
         let comment_end = match (bytes[at], bytes.get(at + 1)) {
-            (b'/', Some(b'*')) => find(at + 2, b"*/").map(|end| end + 2),
+            (b'/', Some(b'*')) if has_comment_end => {
+                let end = find(at + 2, b"*/");
+                has_comment_end = end.is_some();
+                end.map(|end| end + 2)
+            }
             (b'/', Some(b'/')) if line_comments => Some(find(at, b"\n").unwrap_or(bytes.len())),
             _ => None,
         };
@@ -97,7 +105,15 @@ pub fn mask_comments(src: &str, line_comments: bool) -> String {
         }
         at = match bytes[at] {
             quote @ (b'"' | b'\'') => string_end(bytes, at + 1, quote),
-            b'(' if opens_unquoted_url(bytes, at) => unquoted_url_end(bytes, at + 1),
+            b'(' if at >= unclosed_url_until && opens_unquoted_url(bytes, at) => {
+                match unquoted_url_end(bytes, at + 1) {
+                    Ok(end) => end,
+                    Err(line_end) => {
+                        unclosed_url_until = line_end;
+                        at + 1
+                    }
+                }
+            }
             _ => at + 1,
         };
     }
@@ -131,14 +147,14 @@ fn opens_unquoted_url(bytes: &[u8], open: usize) -> bool {
             .is_some_and(|byte| !matches!(byte, b'"' | b'\''))
 }
 
-/// The position after an unquoted `url(...)` value, or `start` when the line
-/// does not close it.
-fn unquoted_url_end(bytes: &[u8], start: usize) -> usize {
-    bytes[start..]
-        .iter()
-        .position(|byte| matches!(byte, b')' | b'\n'))
-        .filter(|end| bytes[start + end] == b')')
-        .map_or(start, |end| start + end + 1)
+/// The position after an unquoted `url(...)` value, or the end of the line as
+/// the error when the line does not close it.
+fn unquoted_url_end(bytes: &[u8], start: usize) -> Result<usize, usize> {
+    let end = memchr::memchr2(b')', b'\n', &bytes[start..]).map(|at| start + at);
+    match end {
+        Some(end) if bytes[end] == b')' => Ok(end + 1),
+        _ => Err(end.unwrap_or(bytes.len())),
+    }
 }
 
 /// Mask capture group 1 of every match of `re` in `src` with ASCII spaces of
@@ -217,6 +233,18 @@ mod tests {
         }
         assert!(!masked.contains("note") && !masked.contains("off"));
         assert!(mask_comments("a // b", false).contains("// b"));
+    }
+
+    /// A scan that searches again for each unclosed opener needs minutes here.
+    #[test]
+    #[cfg_attr(miri, ignore = "a large input is slow under Miri")]
+    fn many_unclosed_openers_take_linear_time() {
+        for opener in ["/* ", "url(a "] {
+            let src = opener.repeat(1_000_000);
+            let started = std::time::Instant::now();
+            assert_eq!(mask_comments(&src, true), src);
+            assert!(started.elapsed().as_secs() < 10, "{opener}");
+        }
     }
 
     #[test]
