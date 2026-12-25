@@ -107,9 +107,11 @@ test("classifies paths aliases, #imports, URL schemes, assets, non-modules, and 
     ].join("\n"),
   });
   const api = createApi({ cwd: root });
+  let snapshot;
   try {
-    const snapshot = api.updateSnapshot({ openProject: path.join(root, "tsconfig.json") });
-    const project = snapshot.getProjects()[0];
+    const config = path.join(root, "tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const project = snapshot.getProject(config);
     const state = projectState(root, project, "auto", {
       refusedFiles: api.refusedFiles?.() ?? [],
       oversizedFiles: api.oversizedFiles?.() ?? [],
@@ -124,6 +126,7 @@ test("classifies paths aliases, #imports, URL schemes, assets, non-modules, and 
       "virtual-module": 2,
     });
   } finally {
+    snapshot?.dispose();
     api.close();
     rmSync(root, { recursive: true, force: true });
   }
@@ -146,16 +149,14 @@ test("oversized declaration file only blocks the project that requests it", () =
     "packages/b/src/index.ts": "export const b = 1;\n",
   });
   const api = createApi({ cwd: root });
+  let snapshot;
   try {
     const bigDecl = path.join(root, "node_modules/huge-pkg/index.d.ts");
-    const snapA = api.updateSnapshot({ openProject: path.join(root, "packages/a/tsconfig.json") });
-    const snapB = api.updateSnapshot({ openProject: path.join(root, "packages/b/tsconfig.json") });
-    const projA = snapA
-      .getProjects()
-      .find((p) => p.configFileName.endsWith("packages/a/tsconfig.json"));
-    const projB = snapB
-      .getProjects()
-      .find((p) => p.configFileName.endsWith("packages/b/tsconfig.json"));
+    const configA = path.join(root, "packages/a/tsconfig.json");
+    const configB = path.join(root, "packages/b/tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [configA, configB] });
+    const projA = snapshot.getProject(configA);
+    const projB = snapshot.getProject(configB);
     const opts = {
       refusedFiles: [],
       oversizedFiles: [{ file: bigDecl, size: MAX_CHECKER_READ_BYTES + 1 }],
@@ -173,6 +174,7 @@ test("oversized declaration file only blocks the project that requests it", () =
     assert.equal(stateB.status, "complete");
     assert.equal(stateB.reason_code, null);
   } finally {
+    snapshot?.dispose();
     api.close();
     rmSync(root, { recursive: true, force: true });
   }
@@ -229,9 +231,11 @@ test("warnings select reportable specifiers before 5-sample cap and do not suppr
     ].join("\n"),
   });
   const api = createApi({ cwd: root });
+  let snapshot;
   try {
-    const snapshot = api.updateSnapshot({ openProject: path.join(root, "tsconfig.json") });
-    const project = snapshot.getProjects()[0];
+    const config = path.join(root, "tsconfig.json");
+    snapshot = api.updateSnapshot({ openProjects: [config] });
+    const project = snapshot.getProject(config);
     const refusedFiles = ["a-refused", "b-refused", "c-refused", "d-refused", "e-refused"].map(
       (name) => ({ file: `/outside/node_modules/${name}/index.d.ts`, name }),
     );
@@ -244,6 +248,7 @@ test("warnings select reportable specifiers before 5-sample cap and do not suppr
     assert.ok(warnings[0].includes("z-missing"), `got: ${warnings[0]}`);
     assert.ok(!warnings[0].includes("()"), `got: ${warnings[0]}`);
   } finally {
+    snapshot?.dispose();
     api.close();
     rmSync(root, { recursive: true, force: true });
   }
