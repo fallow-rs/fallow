@@ -13,6 +13,7 @@ mod reconcile;
 mod response_path;
 mod response_validation;
 mod scope_files;
+mod send;
 mod unresolved_types;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,6 +77,7 @@ use response_path::{
 };
 use response_validation::validate_response;
 use scope_files::{build_scope_files, guard_scope_files_request_size, protocol_path};
+use send::{SemanticRequestTransport, run_single_query};
 use unresolved_types::accept_response;
 
 const EVIDENCE_LIMIT: usize = 40;
@@ -600,44 +602,6 @@ pub fn discard_unverified_semantic_candidates(results: &mut AnalysisResults) {
     results
         .unused_class_members
         .retain(|finding| !finding.semantic_only_candidate);
-}
-
-enum SemanticRequestTransport<'a> {
-    OneShot,
-    Session(
-        &'a mut super::transport::TypeAwareSession,
-        Option<&'a super::transport::TypeAwareFileChanges>,
-    ),
-}
-
-impl SemanticRequestTransport<'_> {
-    fn serialized_byte_len(&self, request: &SemanticRequest) -> Result<usize, TypeAwareError> {
-        match self {
-            Self::OneShot => serde_json::to_vec(request)
-                .map(|bytes| bytes.len())
-                .map_err(|error| {
-                    TypeAwareError::from(format!("failed to serialize type-aware request: {error}"))
-                }),
-            Self::Session(_, changes) => {
-                super::transport::TypeAwareSession::serialized_request_byte_len(request, *changes)
-            }
-        }
-    }
-
-    fn send(
-        &mut self,
-        root: &Path,
-        request: &SemanticRequest,
-        unresolved_types: TypeAwareUnresolvedTypes,
-    ) -> Result<SemanticResponse, TypeAwareError> {
-        let response: SemanticResponse = match self {
-            Self::OneShot => super::transport::run_semantic_request(root, request)?,
-            Self::Session(session, changes) => {
-                session.run_semantic_request(root, request, *changes)?
-            }
-        };
-        accept_response(request, response, unresolved_types)
-    }
 }
 
 /// The outcome of a dead-code batch without a query to send.
@@ -1302,38 +1266,6 @@ fn build_coupling_outcome(
         warnings,
     };
     SemanticCouplingOutcome { type_aware, report }
-}
-
-fn run_single_query(
-    root: &Path,
-    projects: &[PathBuf],
-    query: SemanticQuery,
-    unresolved_types: TypeAwareUnresolvedTypes,
-) -> Result<(SemanticRequest, SemanticResponse), TypeAwareError> {
-    let canonical_root = dunce::canonicalize(root).map_err(|error| {
-        TypeAwareError::from(format!(
-            "failed to resolve project root {}: {error}",
-            root.display()
-        ))
-    })?;
-    let request = SemanticRequest {
-        protocol_version: PROTOCOL_VERSION,
-        operation: OPERATION,
-        root: canonical_root.to_string_lossy().into_owned(),
-        projects: projects
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect(),
-        evidence_limit: EVIDENCE_LIMIT,
-        scope_files: None,
-        queries: vec![query],
-    };
-    let response = accept_response(
-        &request,
-        super::transport::run_semantic_request(&canonical_root, &request)?,
-        unresolved_types,
-    )?;
-    Ok((request, response))
 }
 
 fn semantic_identity(
