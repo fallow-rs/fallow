@@ -278,6 +278,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.finish_local_import_loaders();
         self.finish_promise_import_bindings();
         self.finish_register_loader_new_urls();
+        self.finish_react_declared_props(program);
         self.record_jsx_import_source_pragma(program);
         self.record_program_postcss_mixins(program);
     }

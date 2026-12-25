@@ -554,6 +554,41 @@ A consumer of these facts reads them together with other facts:
   CommonJS wrapper), and an ambient declaration.
 
 
+### Unread members of a React props type
+
+`crates/extract/src/visitor/react_declared_props.rs` fills
+`ReactFacts.react_unread_declared_props`. The walk captures each component
+with a typed props parameter. The type is an inline object type, or a bare
+name that resolves to a same-file object type without a parent and without
+type parameters. The parameter annotation gives the type, or else the second
+type argument of `forwardRef`.
+
+After the walk, the pass groups the components by props type and collects the
+members that no component of the group reads. It walks the program a second
+time only when such a member exists. The second walk matches names as text and
+checks these conditions for the group:
+
+- The file binds each component name and the type name one time.
+- Each use of the type name gives a component of the group its props. An
+  exported type fails this condition.
+- Each use of a component is a JSX element name, an export, or an assignment
+  to `displayName`. `memo` and `forwardRef` calls can wrap the component in a
+  default export and in a module-scope binding. The pass then checks each use
+  of that binding in the same way. A higher-order component, a slot or
+  `typeof` can fix the shape of the props, so it fails.
+- No `memo` call around a component has a comparator, at any depth.
+- No component reads `arguments`.
+
+A group that fails a condition reports nothing. A rest parameter, a rest
+element, a computed key and any use of the whole props object also stop the
+report, because they can read any prop. The pass never records `key`, `ref`,
+or a member that only selects an arm of a union (`never`, `undefined`, `null`,
+`void`, or an optional boolean literal). A `_props` parameter without a reference exists for
+a shared signature, so its component is not named in a finding. A finding names
+the first other component of the group in source order. Each record also lists
+all components of the group, because one exported component makes the analyzer
+skip the record.
+
 ### Optional scans: feature flags, component contracts and security facts
 
 Three more scans run only for a reader. `ParseNeeds` names each optional fact

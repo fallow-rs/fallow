@@ -22,7 +22,7 @@ use std::path::Path;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use fallow_types::extract::ModuleInfo;
+use fallow_types::extract::{ComponentFunction, ComponentPropSource, ModuleInfo};
 
 use crate::discover::FileId;
 use crate::graph::{ModuleGraph, ModuleNode};
@@ -184,10 +184,16 @@ pub struct ReactPropScan {
     pub exempted: usize,
 }
 
-/// Find React/Preact component props declared on a component but read NOWHERE in
-/// that component's body (the inline-destructured-literal-prop v1 scope). Returns
-/// an empty scan unless the project declares `react` / `react-dom` / `next` /
+/// Find React/Preact component props that no component reads. Returns an empty
+/// scan unless the project declares `react` / `react-dom` / `next` /
 /// `preact`.
+///
+/// Two kinds of rows feed the scan:
+/// - `react_props`: a destructured prop whose local has no reference in its
+///   component.
+/// - `react_unread_declared_props`: a member of a same-file props type that no
+///   component of the type destructures or reads. The extractor applies the
+///   abstain rules of this kind, and only `is_exported` applies here.
 ///
 /// React is just another producer of the SAME `unused-component-prop` finding:
 /// it emits into `results.unused_component_props` alongside the Vue arm.
@@ -202,7 +208,9 @@ pub struct ReactPropScan {
 /// - `ComponentFunction.is_exported`: a prop on an EXPORTED component is part of
 ///   its public contract (consumers pass it; the component need not read it).
 ///   The whole component abstains, reusing the public-API posture the
-///   `unrendered-component` / entry-export logic takes.
+///   `unrendered-component` / entry-export logic takes. For
+///   `react_unread_declared_props`, one exported component makes the shared
+///   props type abstain, in each source order.
 #[must_use]
 pub fn find_unused_react_props(
     graph: &ModuleGraph,
@@ -259,45 +267,53 @@ fn collect_module_unused_react_props(
         return;
     }
     scan.components_scanned += module.component_functions().len();
-    if module.react_props().is_empty() {
+    if module.react_props().is_empty() && module.react_unread_declared_props().is_empty() {
         return;
     }
 
-    let abstained = react_prop_abstained_components(module);
-    for prop in module.react_props() {
-        if prop.used_in_script {
-            continue;
-        }
-        if abstained.contains(prop.component.as_str()) {
-            continue;
-        }
+    let abstained = react_components(module, |c| c.has_unharvestable_props || c.is_exported);
+    let exported = react_components(module, |c| c.is_exported);
+    let destructured = module.react_props().iter().filter(|prop| {
+        prop.source == ComponentPropSource::Binding
+            && !prop.used_in_script
+            && !abstained.contains(prop.component.as_str())
+    });
+    let declared = module.react_unread_declared_props().iter().filter(|prop| {
+        !prop
+            .type_components
+            .iter()
+            .any(|component| exported.contains(component.as_str()))
+    });
+    let unread = destructured
+        .map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start))
+        .chain(declared.map(|prop| (&prop.component, &prop.name, &prop.local, prop.span_start)));
+    for (component, name, local, span_start) in unread {
         // Opt-in `unusedComponentProps.ignorePattern`: exempt props whose local
-        // binding name matches (the React arm's `ComponentProp.local` is the
-        // destructure alias, e.g. `_props`).
-        if matches_ignore_pattern(ignore_pattern, &prop.local) {
+        // binding name matches: the destructure alias, or the props parameter.
+        if matches_ignore_pattern(ignore_pattern, local) {
             scan.exempted += 1;
             continue;
         }
-        let (line, col) =
-            byte_offset_to_line_col(line_offsets_by_file, node.file_id, prop.span_start);
+        let (line, col) = byte_offset_to_line_col(line_offsets_by_file, node.file_id, span_start);
         scan.findings.push(UnusedComponentProp {
             path: node.path.clone(),
-            component_name: prop.component.clone(),
-            prop_name: prop.name.clone(),
+            component_name: component.clone(),
+            prop_name: name.clone(),
             line,
             col,
         });
     }
 }
 
-fn react_prop_abstained_components(module: &ModuleInfo) -> FxHashSet<&str> {
-    // Per-component abstain set: a component whose props are unharvestable
-    // (rest/spread, bare props param, computed/nested key) or that is exported
-    // (public contract) flags no props. Built once per file.
+/// The names of the components in the file that `matches` accepts.
+fn react_components(
+    module: &ModuleInfo,
+    matches: impl Fn(&ComponentFunction) -> bool,
+) -> FxHashSet<&str> {
     module
         .component_functions()
         .iter()
-        .filter(|c| c.has_unharvestable_props || c.is_exported)
-        .map(|c| c.name.as_str())
+        .filter(|component| matches(component))
+        .map(|component| component.name.as_str())
         .collect()
 }

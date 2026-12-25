@@ -17,7 +17,7 @@
 //! the detector skips the whole file rather than risk a false positive.
 
 use crate::js_text::JsText;
-use fallow_types::extract::{ComponentEmit, ComponentProp};
+use fallow_types::extract::{ComponentEmit, ComponentProp, ComponentPropSource};
 use oxc_ast::ast::*;
 use oxc_semantic::SemanticBuilder;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -161,11 +161,11 @@ fn finalize_define_props(
             span_start,
             used_in_script,
             used_in_template: false,
-            // Vue: one component per `.vue` file; the detector derives the
-            // component name from the file stem, so this stays empty.
+            // One component per file: the detector takes its name from the file stem.
             component: String::new(),
             // React-only forward-vs-consume signal; Vue does not compute it.
             used_outside_forward: false,
+            source: ComponentPropSource::Binding,
         });
     }
 
@@ -244,12 +244,11 @@ pub fn harvest_svelte_props(program: &Program<'_>) -> DefinePropsHarvest {
             span_start,
             used_in_script,
             used_in_template: false,
-            // Svelte: one component per `.svelte` file; the detector (a future
-            // consumer) derives the component name from the file stem, so this
-            // stays empty, matching the Vue harvest.
+            // One component per file: the detector takes its name from the file stem.
             component: String::new(),
             // React-only forward-vs-consume signal; Svelte does not compute it.
             used_outside_forward: false,
+            source: ComponentPropSource::Binding,
         });
     }
 
@@ -649,10 +648,10 @@ pub fn harvest_astro_props(program: &Program<'_>) -> DefinePropsHarvest {
             span_start,
             used_in_script,
             used_in_template: false,
-            // One component per `.astro` file; the detector derives the name from
-            // the file stem, so this stays empty (as for Vue/Svelte).
+            // One component per file: the detector takes its name from the file stem.
             component: String::new(),
             used_outside_forward: false,
+            source: ComponentPropSource::Binding,
         });
     }
     harvest
@@ -1309,11 +1308,11 @@ pub fn harvest_options_api_props(program: &Program<'_>) -> DefinePropsHarvest {
             span_start,
             used_in_script,
             used_in_template: false,
-            // Vue: one component per `.vue` file; the detector derives the name
-            // from the file stem, so this stays empty.
+            // One component per file: the detector takes its name from the file stem.
             component: String::new(),
             // React-only forward-vs-consume signal; Vue does not compute it.
             used_outside_forward: false,
+            source: ComponentPropSource::Binding,
         });
     }
 

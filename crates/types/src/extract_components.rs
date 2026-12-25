@@ -78,6 +78,42 @@ pub struct ComponentProp {
     /// the root of forwarded child attribute values, i.e. a pure pass-through.
     /// Always `false` for Vue (no forward-vs-consume distinction is computed).
     pub used_outside_forward: bool,
+    /// Which syntax declared the prop.
+    pub source: ComponentPropSource,
+}
+
+/// Which syntax declared a [`ComponentProp`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub enum ComponentPropSource {
+    /// A destructured binding, or a prop of a Vue, Svelte or Astro component.
+    Binding,
+    /// A member of the props type of a React component that keeps its props in
+    /// one parameter (`(props: Props) => ...`). [`ReactDeclaredProp`] holds the
+    /// members without a reader.
+    TypeMember,
+}
+
+/// A member of a same-file React props type that no component of the type
+/// reads. The `unused-component-prop` rule reports it. The extractor records it
+/// only when it knows each use of the type and of its components.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ReactDeclaredProp {
+    /// The component that the finding names: the first component of the props
+    /// type in source order that is not an unused `_props` parameter.
+    pub component: String,
+    /// The declared prop name.
+    pub name: String,
+    /// Start byte offset of the type member (anchors the finding).
+    pub span_start: u32,
+    /// The name that `unusedComponentProps.ignorePattern` matches: the props
+    /// parameter (`props`), or the prop name when the component destructures
+    /// its props.
+    pub local: String,
+    /// The name of the props type. `None` for an inline object type.
+    pub props_type: Option<String>,
+    /// Each component of the props type in source order. One exported component
+    /// makes the type a part of its public contract.
+    pub type_components: Vec<String>,
 }
 
 /// A Vue `<script setup>` `defineEmits` declared event, harvested from the type

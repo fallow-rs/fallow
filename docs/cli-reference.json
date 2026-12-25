@@ -24309,7 +24309,7 @@
         "name": "Unused component props",
         "summary": "A Vue, Svelte, or React component prop is referenced nowhere in its own component",
         "rationale": "Callers pass a value the component ignores, misleading them into thinking it affects behavior. The unused prop also clutters the component's type signature and call sites.",
-        "example": "`Widget.vue` declares `defineProps<{ size: string }>()`, or a React component `Widget({ size })` destructures `size`, without reading `size` anywhere in the component.",
+        "example": "`Widget.vue` declares `defineProps<{ size: string }>()`, or a React component `Widget({ size })` destructures `size`, without reading `size` anywhere in the component. In `({ label }: { label: string; size: string })`, no code can read `size`.",
         "example_files": [
           {
             "path": "src/App.vue",

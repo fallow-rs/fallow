@@ -930,6 +930,18 @@ fn renamed_prop_with_default_value_is_harvested() {
 }
 
 #[test]
+fn prop_read_only_in_a_parameter_default_is_used() {
+    let info = parse_tsx("const App = ({ a, b = a, dead }) => <div>{b}</div>;");
+    assert!(
+        typed_prop(&info, "a").used_in_script,
+        "the default of `b` reads `a`",
+    );
+    assert!(typed_prop(&info, "a").used_outside_forward);
+    assert!(typed_prop(&info, "b").used_in_script);
+    assert!(!typed_prop(&info, "dead").used_in_script);
+}
+
+#[test]
 fn string_key_prop_is_harvested() {
     // `harvest_destructured_props` StringLiteral key branch.
     let info = parse_tsx("export const App = ({ 'data-id': dataId }) => <div id={dataId} />;");
@@ -1417,6 +1429,15 @@ fn computed_member_access_on_props_abstains() {
     );
 }
 
+#[test]
+fn computed_key_in_a_props_destructure_abstains() {
+    // The pattern can take any prop, as `props[key]` can.
+    let info = parse_tsx(
+        "interface Props { size: number }\nconst App = (props: Props) => { const { [key]: value } = props; return <div>{value}</div>; };",
+    );
+    assert_eq!(unharvestable_components(&info), vec!["App"]);
+}
+
 // ---------------------------------------------------------------------------
 // Feature A v2: forwardRef / memo prop harvest shape-parity matrix.
 // The inner render function's body is what is scanned for usage; the props
@@ -1728,6 +1749,29 @@ const Card = memo(
 export const App = () => <Card label=\"a\" nonce=\"n\" />;",
     );
     assert_eq!(unharvestable_components(&info), vec!["Card"]);
+}
+
+#[test]
+fn memo_comparator_makes_a_component_in_an_inner_wrapper_abstain() {
+    for definition in [
+        "const Card = ({ label, nonce }: CardProps) => <div>{label}</div>;
+export default memo(memo(Card), (prev, next) => prev.nonce === next.nonce);",
+        "const Card = memo(memo(function Card({ label, nonce }: CardProps) {
+  return <div>{label}</div>;
+}), (prev, next) => prev.nonce === next.nonce);",
+        "const Card = memo(forwardRef(function Card({ label, nonce }: CardProps, ref) {
+  return <div>{label}</div>;
+}), (prev, next) => prev.nonce === next.nonce);",
+    ] {
+        let info = parse_tsx(&format!(
+            "type CardProps = {{ label: string; nonce: string }};\n{definition}"
+        ));
+        assert_eq!(
+            unharvestable_components(&info),
+            vec!["Card"],
+            "{definition}"
+        );
+    }
 }
 
 #[test]

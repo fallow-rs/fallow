@@ -279,6 +279,7 @@ impl ModuleInfoExtractor {
             react_facts: fallow_types::extract::ReactFacts {
                 component_functions: self.component_functions,
                 react_props: self.react_props,
+                react_unread_declared_props: self.react_unread_declared_props,
                 hook_uses: self.hook_uses,
                 render_edges: self.render_edges,
             }
