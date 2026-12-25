@@ -14,3 +14,8 @@
 - **The job summary of `fallow audit` shows the growth of a function that also
   exceeds a new limit.** In 4.0.1, the row of such a function had the status
   `new` and no growth values.
+- **Unused `.js` files of a workspace package with a Mintlify site are reported
+  again.** In 4.0.1, a run from the repository root took each `.js` file below a
+  `docs.json` as a script of the site. Now this applies only to a site folder
+  without a `package.json`, and not to a workspace package below it. A run with
+  `--root` on the package gives the same result.

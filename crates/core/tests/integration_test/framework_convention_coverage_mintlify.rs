@@ -74,3 +74,47 @@ fn mintlify_docs_root_keeps_css_module_classes_checked() {
         "a CSS Module under the docs root is not a global stylesheet, so its unread class must stay reported: {unused_exports:?}"
     );
 }
+
+#[test]
+fn mintlify_scripts_of_a_workspace_package_stay_checked() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    for folder in ["apps/docs/scripts", "site/examples/basic"] {
+        std::fs::create_dir_all(root.join(folder)).expect("create folder");
+    }
+    let docs_json = r#"{"$schema":"https://mintlify.com/docs.json","navigation":[]}"#;
+    for (path, text) in [
+        (
+            "package.json",
+            r#"{"name":"repo","private":true,"workspaces":["apps/*","site/examples/*"]}"#,
+        ),
+        (
+            "apps/docs/package.json",
+            r#"{"name":"docs","private":true,"main":"index.js"}"#,
+        ),
+        ("apps/docs/index.js", "export const ok = 1;\n"),
+        ("apps/docs/docs.json", docs_json),
+        ("apps/docs/scripts/old.js", "console.log(1);\n"),
+        ("site/docs.json", docs_json),
+        ("site/custom.js", "console.log(1);\n"),
+        (
+            "site/examples/basic/package.json",
+            r#"{"name":"basic","private":true,"main":"index.js"}"#,
+        ),
+        ("site/examples/basic/index.js", "export const ok = 1;\n"),
+        ("site/examples/basic/dead.js", "console.log(1);\n"),
+    ] {
+        std::fs::write(root.join(path), text).expect("write fixture");
+    }
+
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
+    let mut unused_files = collect_unused_files(&root, &results);
+    unused_files.sort();
+    assert_eq!(
+        unused_files,
+        vec![
+            "apps/docs/scripts/old.js".to_string(),
+            "site/examples/basic/dead.js".to_string(),
+        ]
+    );
+}

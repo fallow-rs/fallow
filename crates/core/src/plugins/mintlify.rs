@@ -7,8 +7,9 @@
 //! files under its directory alive, and credits the Mintlify CLI dependency
 //! as tooling. A `*.module.css` file is a CSS Module, not a global stylesheet,
 //! so it stays under normal analysis. Mintlify also loads each `.js` file of the
-//! content directory on every page. The plugin keeps these files alive only for
-//! a site below the package root, because a package root also holds other code.
+//! content directory on every page. It leaves out the `.js` files of a site in
+//! the package root, of a site folder with a `package.json`, and of each
+//! workspace package below a site, because a package also holds other code.
 //! A stylesheet or a script that `.mintignore` excludes is not loaded.
 //!
 //! A site is often a folder without a `package.json`. A `docs.json` below the
@@ -112,9 +113,13 @@ impl Plugin for MintlifyPlugin {
                 .with_excluded_globs(ignored.clone()),
         );
         if !relative_dir.is_empty() {
-            result
-                .entry_patterns
-                .push(PathRule::new(docs_glob("**/*.js")).with_excluded_globs(ignored));
+            if !crate::discover::project_read::is_probed_file(&docs_dir.join("package.json")) {
+                result.entry_patterns.push(
+                    PathRule::new(docs_glob("**/*.js"))
+                        .with_excluded_globs(ignored)
+                        .with_excluded_globs(nested_package_globs(root, docs_dir)),
+                );
+            }
             result.scoped_path_aliases.push(ScopedPathAlias {
                 scope: relative_dir.to_owned(),
                 prefix: "/".to_owned(),
@@ -124,6 +129,23 @@ impl Plugin for MintlifyPlugin {
 
         result
     }
+}
+
+/// Globs for each workspace package below `docs_dir`, relative to `root`.
+/// A nested folder with a `package.json` that is no workspace package keeps
+/// the credit, because Mintlify loads its scripts.
+fn nested_package_globs(root: &Path, docs_dir: &Path) -> Vec<String> {
+    let project_root = crate::discover::project_read::config_project_root(root);
+    super::extends_walk::workspace_package_dirs(&project_root)
+        .into_iter()
+        .filter(|dir| dir != docs_dir && dir.starts_with(docs_dir))
+        .filter_map(|dir| {
+            let relative = dir.strip_prefix(root).ok()?;
+            let dir = relative.to_string_lossy().replace('\\', "/");
+            let dir = dir.trim_matches('/');
+            (!dir.is_empty()).then(|| fallow_config::glob_validation::literal_dir_glob(dir, "**"))
+        })
+        .collect()
 }
 
 /// Whether a `$schema` value names a schema of Mintlify, such as
