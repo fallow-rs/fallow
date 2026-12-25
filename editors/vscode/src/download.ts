@@ -211,10 +211,14 @@ const withRedirects = <T>(
           reject(new Error(`Too many redirects (limit ${MAX_REDIRECTS})`));
           return;
         }
-        withRedirects(response.headers.location, handleResponse, signal, redirectDepth + 1).then(
-          resolve,
-          reject,
-        );
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(response.headers.location, url).toString();
+        } catch {
+          reject(new Error(`Invalid redirect location: ${response.headers.location}`));
+          return;
+        }
+        withRedirects(nextUrl, handleResponse, signal, redirectDepth + 1).then(resolve, reject);
         return;
       }
 
