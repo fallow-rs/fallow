@@ -21,7 +21,7 @@ pub fn resolve_file_inputs(root: &Path, files: &[PathBuf], quiet: bool) -> Vec<P
         .collect();
     if !quiet {
         for (original, path) in missing_file_inputs(files, &resolved) {
-            eprintln!(
+            errln!(
                 "Warning: --file '{}' (resolved to '{}') was not found in the project",
                 original.display(),
                 path.display()

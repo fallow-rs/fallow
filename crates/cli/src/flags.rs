@@ -304,7 +304,7 @@ fn run_regression_gate(
         SaveRegressionTarget::None => Ok(()),
         SaveRegressionTarget::File(_) if regression.scoped => {
             if !opts.quiet {
-                eprintln!(
+                errln!(
                     "Warning: --changed-since or --workspace is active; the flags regression \
                      baseline was not saved (counts not comparable to full-project baseline)"
                 );
@@ -334,7 +334,7 @@ fn warn_on_ignored_regression_flag(opts: &FlagsOptions<'_>) {
     if let Some(flag) = opts.regression_flag
         && !opts.quiet
     {
-        eprintln!(
+        errln!(
             "warning: {flag} has no effect on fallow flags without --retirement. \
              Add --retirement to gate on the flag counts."
         );
@@ -359,7 +359,7 @@ fn print_gate_verdicts(report: &FlagRetirementReport, quiet: bool) {
     };
     match gate.status {
         RegressionStatus::Skipped => {
-            eprintln!(
+            errln!(
                 "Flag age check skipped: {}. Fetch the full git history (for example \
                  `fetch-depth: 0` in GitHub Actions) to check --max-flag-age {}.",
                 gate.reason.as_deref().unwrap_or("no flag age was measured"),
@@ -369,7 +369,7 @@ fn print_gate_verdicts(report: &FlagRetirementReport, quiet: bool) {
         }
         RegressionStatus::Pass => {
             if !quiet {
-                eprintln!("{}", age_gate_pass_line(gate));
+                errln!("{}", age_gate_pass_line(gate));
             }
             return;
         }
@@ -392,7 +392,7 @@ fn print_gate_verdicts(report: &FlagRetirementReport, quiet: bool) {
     } else {
         format!("{} flags are", gate.flags.len())
     };
-    eprintln!(
+    errln!(
         "Flag age check failed: {count} older than {} days: {}{tail}",
         gate.max_days,
         names.join(", ")
@@ -486,12 +486,12 @@ fn build_retirement_report(
     let root = session.root();
     let print_progress = |progress: PickaxeProgress| {
         if progress.done == 0 {
-            eprintln!(
+            errln!(
                 "Reading git history for {} flag names (--flag-age pickaxe)",
                 progress.total
             );
         } else {
-            eprintln!("  {}/{} flag names read", progress.done, progress.total);
+            errln!("  {}/{} flag names read", progress.done, progress.total);
         }
     };
     let build = build_retirement(RetirementRequest {
@@ -524,7 +524,7 @@ fn build_retirement_report(
         .collect();
     if !opts.quiet && matches!(opts.output, OutputFormat::Human) {
         for diagnostic in &diagnostics {
-            eprintln!("warning: {}", diagnostic.message);
+            errln!("warning: {}", diagnostic.message);
         }
         if let Some(state) = &build.report.vendor_state {
             warn_on_stale_export(state);
@@ -539,10 +539,11 @@ fn warn_on_stale_export(state: &RetirementVendorState) {
         .export_age_days
         .filter(|days| *days > STALE_EXPORT_DAYS)
     {
-        eprintln!(
+        errln!(
             "warning: the {} flag state export is {days} days old (exported_at {}). \
              Export it again to get the current states.",
-            state.source, state.exported_at
+            state.source,
+            state.exported_at
         );
     }
 }
@@ -840,7 +841,7 @@ fn print_empty_flags_custom_hint(
     if heuristics {
         parts.push("config-object heuristics enabled".to_string());
     }
-    eprintln!(
+    errln!(
         "  {}",
         format!(
             "Scanned {files_scanned} {files_label} with your custom flag config: {}.",
@@ -862,26 +863,26 @@ fn print_empty_flags_default_hint(files_scanned: usize, files_label: &str) {
         .join(", ");
     let providers = fallow_engine::flags::builtin_sdk_providers().join(", ");
 
-    eprintln!(
+    errln!(
         "  {}",
         format!("Scanned {files_scanned} {files_label} for:").dimmed()
     );
-    eprintln!(
+    errln!(
         "    {} Env prefixes: {}",
         "\u{00b7}".dimmed(),
         env_prefixes.dimmed()
     );
-    eprintln!("    {} SDKs: {}", "\u{00b7}".dimmed(), providers.dimmed());
-    eprintln!(
+    errln!("    {} SDKs: {}", "\u{00b7}".dimmed(), providers.dimmed());
+    errln!(
         "  {}",
         "Using a different SDK (in-house, or one not listed)? Add it via `flags.sdkPatterns` in your config.".dimmed()
     );
-    eprintln!(
+    errln!(
         "  {}",
         "For property-access patterns (config.featureX), enable `flags.configObjectHeuristics`."
             .dimmed()
     );
-    eprintln!(
+    errln!(
         "  {}",
         "Docs: https://fallow.tools/docs/cli/flags/#configuration".dimmed()
     );
@@ -982,7 +983,7 @@ fn print_flags_human(
         if crate::report::sink::is_redirected() {
             outln!("No feature flags detected");
         } else if !quiet {
-            eprintln!(
+            errln!(
                 "{} No feature flags detected ({:.2}s)",
                 "\u{2713}".green().bold(),
                 elapsed.as_secs_f64()
@@ -997,7 +998,7 @@ fn print_flags_human(
 
     if !quiet {
         let elapsed_str = format!("{:.2}s", elapsed.as_secs_f64());
-        eprintln!(
+        errln!(
             "\n{} {} flags detected ({})",
             "\u{2713}".green().bold(),
             flags.len(),

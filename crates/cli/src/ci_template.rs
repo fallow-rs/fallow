@@ -75,7 +75,7 @@ pub fn run_gitlab_template(opts: &GitlabTemplateOptions) -> ExitCode {
 
 fn vendor_gitlab_files(root: &Path, force: bool) -> ExitCode {
     if let Some((path, link)) = outside_link(root) {
-        eprintln!(
+        errln!(
             "Error: {}",
             refusal_message(&display_path(root, &path), &display_path(root, &link))
         );
@@ -84,7 +84,7 @@ fn vendor_gitlab_files(root: &Path, force: bool) -> ExitCode {
     for file in GITLAB_FILES {
         let path = root.join(file.path);
         if let Err(err) = write_vendored_file(&path, file.content, file.executable, force) {
-            eprintln!("Error: failed to write {}: {err}", path.display());
+            errln!("Error: failed to write {}: {err}", path.display());
             return exit_invalid_input();
         }
     }

@@ -9,7 +9,7 @@ pub fn print_regression_outcome(outcome: &RegressionOutcome) {
         } => {
             let delta = crate::count_delta::signed_delta(*current_total, *baseline_total);
             let sign = if delta >= 0 { "+" } else { "" };
-            eprintln!(
+            errln!(
                 "Regression check passed: {current_total} findings (baseline: {baseline_total}, \
                  delta: {sign}{delta})"
             );
@@ -25,13 +25,13 @@ pub fn print_regression_outcome(outcome: &RegressionOutcome) {
                 Tolerance::Percentage(pct) => format!("{pct}%"),
                 Tolerance::Absolute(abs) => format!("{abs}"),
             };
-            eprintln!(
+            errln!(
                 "Regression detected: {current_total} findings (baseline: {baseline_total}, \
                  delta: +{delta}, tolerance: {tol_str})"
             );
             for (name, d) in type_deltas {
                 let sign = if *d > 0 { "+" } else { "" };
-                eprintln!("  {name}: {sign}{d}");
+                errln!("  {name}: {sign}{d}");
             }
         }
         RegressionOutcome::Skipped { .. } => {}

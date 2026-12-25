@@ -1938,7 +1938,7 @@ where
                     } else {
                         "transient server error"
                     };
-                    eprintln!(
+                    errln!(
                         "fallow: {provider} {label} ({status}); retrying in {wait}s ({attempt}/{max_attempts})"
                     );
                     std::thread::sleep(std::time::Duration::from_secs(wait));
@@ -1971,7 +1971,7 @@ fn compute_retry_wait(headers: &http::HeaderMap, floor_delay: u64, provider: &st
         .get("Retry-After")
         .and_then(|value| value.to_str().ok())
     {
-        eprintln!(
+        errln!(
             "fallow: {provider} returned non-numeric Retry-After {raw:?}; \
              falling back to {floor_delay}s floor"
         );

@@ -485,7 +485,7 @@ fn print_human(issue: &Issue, outcome: &Outcome) {
             fallow_output::host::sink::outln!("Or open this link: {}", issue.url);
         }
         Outcome::Manual { reason } => {
-            crate::errln!("The issue was not created: {reason}.");
+            errln!("The issue was not created: {reason}.");
             fallow_output::host::sink::outln!("Open this link to file the issue: {}", issue.url);
             if issue.url_truncated {
                 fallow_output::host::sink::outln!(

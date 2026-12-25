@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stderr,
-    reason = "human stderr notes (no-git, bot patterns, CODEOWNERS) preserved verbatim from the CLI health path"
-)]
-
 use crate::health::HealthExecutionFlags;
 use fallow_config::ResolvedConfig;
 use fallow_output::{ClockProvenance, ClockSource, FileHealthScore, HotspotEntry, HotspotSummary};
@@ -196,7 +191,7 @@ pub(super) fn fetch_churn_data(
 
     if !crate::churn::is_git_repo(opts.root) {
         if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-            eprintln!("note: hotspot analysis skipped: no git repository found at project root");
+            errln!("note: hotspot analysis skipped: no git repository found at project root");
         }
         // Outside the quiet guard: the note is for a human, the diagnostic is
         // for the consumer that runs fallow with `--quiet` (issue #2689).
@@ -263,7 +258,7 @@ fn record_unborn_head(opts: &HealthOptions<'_>, config: &ResolvedConfig) {
         return;
     }
     if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-        eprintln!("note: hotspot analysis skipped: the current branch has no commits yet");
+        errln!("note: hotspot analysis skipped: the current branch has no commits yet");
     }
     super::diagnostics::record_health_diagnostic(
         config,
@@ -487,7 +482,7 @@ fn warn_unpinned_clock(
         return;
     }
     if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-        eprintln!(
+        errln!(
             "Warning: no commit timestamp available, so churn recency and \
              ownership staleness were measured against the wall clock and will \
              drift between runs. Set FALLOW_CLOCK_EPOCH to pin them."
@@ -506,12 +501,12 @@ fn warn_shallow_clone(opts: &HealthOptions<'_>, config: &ResolvedConfig, shallow
         return;
     }
     if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-        eprintln!(
+        errln!(
             "Warning: shallow clone detected. Hotspot analysis may be incomplete. \
              Use `git fetch --unshallow` for full history."
         );
         if opts.flags.contains(HealthExecutionFlags::OWNERSHIP) {
-            eprintln!(
+            errln!(
                 "Warning: shallow clones inflate single-author dominance, so \
                  ownership signals will be skewed."
             );
@@ -536,7 +531,7 @@ fn load_ownership_bot_globs(
         .then(|| {
             compile_bot_globs(&config.health.ownership.bot_patterns).unwrap_or_else(|e| {
                 if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-                    eprintln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
+                    errln!("Warning: invalid bot pattern in health.ownership.botPatterns: {e}");
                 }
                 super::diagnostics::record_health_diagnostic(
                     config,
@@ -573,7 +568,7 @@ fn load_ownership_codeowners(
                     // note nor the diagnostic.
                     if !e.contains("no CODEOWNERS file found") {
                         if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-                            eprintln!("Warning: failed to parse CODEOWNERS: {e}");
+                            errln!("Warning: failed to parse CODEOWNERS: {e}");
                         }
                         super::diagnostics::record_health_diagnostic(
                         config,

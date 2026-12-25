@@ -52,7 +52,7 @@ pub(super) fn save_baseline_file(
         }
     }
     if !io.quiet {
-        eprintln!("Baseline saved to {}", baseline_path.display());
+        errln!("Baseline saved to {}", baseline_path.display());
     }
     fallow_engine::baseline_location::warn_if_in_cache_dir(
         baseline_path,
@@ -66,7 +66,7 @@ pub(super) fn save_baseline_file(
         .scope_reasons
         .contains(fallow_output::ScopeReason::PackageBaselines)
     {
-        eprintln!(
+        errln!(
             "Warning: workspaces.changedSince narrowed this run, so the baseline {} holds only the \
              findings in changed files of the mapped packages. Save it with \
              --no-package-baselines to cover the whole project.",

@@ -119,14 +119,14 @@ pub fn run_migrate(
     if let Some(result) = from.and_then(|path| baseline::from_file(root, path)) {
         return match result {
             Ok(json) => {
-                eprintln!(
+                errln!(
                     "Review the analysis settings before use. Missing settings use the defaults."
                 );
                 crate::report::sink::stdoutln!("{json}");
                 ExitCode::SUCCESS
             }
             Err(error) => {
-                eprintln!("Error: {error}");
+                errln!("Error: {error}");
                 exit_invalid_input()
             }
         };
@@ -175,7 +175,7 @@ fn emit_migrate_error(
     if matches!(report_format, fallow_config::OutputFormat::Json) {
         return crate::error::emit_input_error(json_message, report_format);
     }
-    eprintln!("{human_line}");
+    errln!("{human_line}");
     exit_invalid_input()
 }
 
@@ -193,7 +193,7 @@ fn emit_empty_migration_error(
     if matches!(report_format, fallow_config::OutputFormat::Json) {
         return crate::error::emit_input_error(message, report_format);
     }
-    eprintln!("{message}");
+    errln!("{message}");
     if !warnings.is_empty() {
         report_warnings(warnings);
     }
@@ -214,7 +214,7 @@ fn render_migration_output(
     }
     match format {
         OutputFormat::Toml => generate_toml(result).map_err(|error| {
-            eprintln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
+            errln!("Cannot write TOML. {error}. Use JSONC to keep the original values.");
             exit_invalid_input()
         }),
         OutputFormat::Jsonc | OutputFormat::Json => Ok(generate_jsonc(
@@ -228,17 +228,17 @@ fn write_migration_file(root: &Path, filename: &str, content: &str) -> Result<()
     let output_path = root.join(filename);
     if let Some(link) = fallow_io::path_guard::outside_link(root, &output_path) {
         let link = link.strip_prefix(root).unwrap_or(&link);
-        eprintln!(
+        errln!(
             "Error: {}",
             refusal_message(filename, &link.display().to_string())
         );
         return Err(exit_invalid_input());
     }
     if let Err(e) = std::fs::write(&output_path, content) {
-        eprintln!("Error: failed to write {filename}: {e}");
+        errln!("Error: failed to write {filename}: {e}");
         return Err(exit_invalid_input());
     }
-    eprintln!("Created {filename}");
+    errln!("Created {filename}");
     Ok(())
 }
 
@@ -256,14 +256,14 @@ fn reject_existing_fallow_config(root: &Path) -> Option<ExitCode> {
     for name in &existing_names {
         if let Some(link) = fallow_io::path_guard::outside_link(root, &root.join(name)) {
             let link = link.strip_prefix(root).unwrap_or(&link);
-            eprintln!(
+            errln!(
                 "Error: {}",
                 check_refusal_message(name, &link.display().to_string())
             );
             return Some(exit_invalid_input());
         }
         if root.join(name).exists() {
-            eprintln!("Error: {name} already exists. Remove it first or use --dry-run to preview.");
+            errln!("Error: {name} already exists. Remove it first or use --dry-run to preview.");
             return Some(exit_invalid_input());
         }
     }
@@ -303,24 +303,24 @@ warning does not fail a run.";
 /// after a successful migration.
 fn report_migration_outcome(result: &MigrationResult) {
     for source in &result.sources {
-        eprintln!("Migrated from: {}", source_head(source));
+        errln!("Migrated from: {}", source_head(source));
     }
 
     report_warnings(&result.warnings);
 
     if should_emit_glob_caveat(result) {
-        eprintln!();
-        eprintln!("{KNIP_GLOB_ENGINE_NOTE}");
+        errln!();
+        errln!("{KNIP_GLOB_ENGINE_NOTE}");
     }
 
     if knip_contributed(result) {
-        eprintln!();
-        eprintln!("{KNIP_IGNORE_SCOPE_NOTE}");
+        errln!();
+        errln!("{KNIP_IGNORE_SCOPE_NOTE}");
     }
 
     if let Some(note) = severity_note(result) {
-        eprintln!();
-        eprintln!("{note}");
+        errln!();
+        errln!("{note}");
     }
 }
 
@@ -348,10 +348,10 @@ fn report_warnings(warnings: &[MigrationWarning]) {
     }
     let count = warnings.len();
     let header = if count == 1 { "Warning" } else { "Warnings" };
-    eprintln!();
-    eprintln!("{header} ({count}):");
+    errln!();
+    errln!("{header} ({count}):");
     for warning in warnings {
-        eprintln!("  {warning}");
+        errln!("  {warning}");
     }
 }
 

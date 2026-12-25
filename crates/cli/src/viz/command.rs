@@ -384,7 +384,7 @@ fn write_text_format(opts: &VizOptions<'_>, content: &str, output: OutputFormat)
         return emit_input_error(&message, output);
     }
     if !opts.flags.contains(VizFlags::QUIET) {
-        eprintln!("  → {}", path.display());
+        errln!("  → {}", path.display());
     }
     ExitCode::SUCCESS
 }
@@ -444,24 +444,24 @@ fn write_html(
             + data.summary.circular_deps
             + data.summary.clone_groups
             + data.summary.boundary_violations;
-        eprintln!(
+        errln!(
             "Visualization generated in {:.0}ms ({file_count} files, {finding_count} findings)",
             elapsed.as_secs_f64() * 1000.0,
         );
-        eprintln!("  → {}", output_path.display());
+        errln!("  → {}", output_path.display());
     }
 
     #[cfg(feature = "viz")]
     if !opts.flags.contains(VizFlags::NO_OPEN)
         && let Err(e) = fallow_viz::open_browser(&output_path)
     {
-        eprintln!("Could not open browser: {e}");
-        eprintln!("Open manually: {}", output_path.display());
+        errln!("Could not open browser: {e}");
+        errln!("Open manually: {}", output_path.display());
     }
 
     #[cfg(not(feature = "viz"))]
     if !opts.flags.contains(VizFlags::NO_OPEN) && !opts.flags.contains(VizFlags::QUIET) {
-        eprintln!("Open the map in your browser: {}", output_path.display());
+        errln!("Open the map in your browser: {}", output_path.display());
     }
     ExitCode::SUCCESS
 }

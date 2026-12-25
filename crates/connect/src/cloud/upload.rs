@@ -55,9 +55,9 @@ impl UploadError {
         } else {
             "error".red().bold()
         };
-        eprintln!("{log_prefix}: {severity}: {body}");
+        errln!("{log_prefix}: {severity}: {body}");
         if soft_fail {
-            eprintln!("  -> --ignore-upload-errors set, continuing with exit 0");
+            errln!("  -> --ignore-upload-errors set, continuing with exit 0");
             return ExitCode::SUCCESS;
         }
         ExitCode::from(code)

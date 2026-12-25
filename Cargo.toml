@@ -675,6 +675,16 @@ owner = "fallow-process"
 # config, core, extract, graph, and engine. This token-pattern rule adds a
 # pre-commit check across the remaining crates.
 [[workspace.metadata.fallow.boundaries.sources]]
+rule = "stderr-through-errln"
+paths = ["crates"]
+deny = ["eprintln!", "eprint!"]
+scope = "production"
+message = "{path} calls eprintln! or eprint!, which panic when stderr is a closed pipe. Use fallow_io::errln! or fallow_io::errprint! instead"
+allow = [
+    { path = "crates/coverage-runner/src/bin/stub_sidecar.rs", max = 19 },
+]
+
+[[workspace.metadata.fallow.boundaries.sources]]
 rule = "disk-globs-through-expand-disk-glob"
 paths = ["crates"]
 deny = ["glob::glob(", "glob::glob_with("]

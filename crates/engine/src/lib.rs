@@ -23,6 +23,9 @@
     )
 )]
 
+#[macro_use(errln)]
+extern crate fallow_io;
+
 pub mod ci_env;
 pub mod companion_install;
 pub mod release_signature;

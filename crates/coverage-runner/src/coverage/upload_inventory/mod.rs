@@ -421,7 +421,7 @@ fn collect_inventory(
         let source = match std::fs::read_to_string(&file.path) {
             Ok(content) => content,
             Err(err) => {
-                eprintln!(
+                errln!(
                     "{LOG_PREFIX}: {}: skipping {} (read failed: {err})",
                     "warning".yellow().bold(),
                     file.path.display(),
@@ -720,7 +720,7 @@ fn warn_on_truncated_caller_edges(edges: &CallerEdges) {
     if edges.truncated_functions == 0 {
         return;
     }
-    eprintln!(
+    errln!(
         "{LOG_PREFIX}: {}: {} function(s) have more than {} importers; the extra importer sites were dropped from the upload.",
         "warning".yellow().bold(),
         format_count(edges.truncated_functions),
@@ -809,7 +809,7 @@ fn collect_graph_context(
     }) {
         Ok(artifacts) => artifacts,
         Err(err) => {
-            eprintln!(
+            errln!(
                 "{LOG_PREFIX}: {}: import graph build failed, uploading without caller edges ({err})",
                 "warning".yellow().bold(),
             );
@@ -886,7 +886,7 @@ fn collect_route_candidates(
     {
         Ok(listing) => listing.entry_points.unwrap_or_default(),
         Err(err) => {
-            eprintln!(
+            errln!(
                 "{LOG_PREFIX}: {}: plugin stage failed, uploading without file-based entry routes ({})",
                 "warning".yellow().bold(),
                 err.message(),
@@ -1028,22 +1028,22 @@ fn print_overlap_warning_if_needed(overlap: &PathOverlap) {
     if overlap.matched.saturating_mul(2) >= overlap.sampled {
         return;
     }
-    eprintln!(
+    errln!(
         "{LOG_PREFIX}: {}: inventory paths don't overlap with runtime coverage for this SHA ({}/{} runtime paths matched).",
         "warning".yellow().bold(),
         overlap.matched,
         overlap.sampled,
     );
     if let Some(example) = overlap.example_mismatch.as_ref() {
-        eprintln!("  runtime:   {}", example.runtime_path);
-        eprintln!("  inventory: {}", example.inventory_path);
-        eprintln!(
+        errln!("  runtime:   {}", example.runtime_path);
+        errln!("  inventory: {}", example.inventory_path);
+        errln!(
             "  -> If your app runs in a container, pass --path-prefix matching the deployed WORKDIR"
         );
-        eprintln!("     (e.g. --path-prefix /app). Without a matching prefix, the dashboard's");
-        eprintln!("     Untracked filter will fill with false positives.");
+        errln!("     (e.g. --path-prefix /app). Without a matching prefix, the dashboard's");
+        errln!("     Untracked filter will fill with false positives.");
     } else {
-        eprintln!(
+        errln!(
             "  -> If your app runs in a container, pass --path-prefix matching the deployed WORKDIR (e.g. --path-prefix /app)."
         );
     }

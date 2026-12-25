@@ -35,8 +35,8 @@ pub(super) fn print_test_minimum_note(stats: &fallow_engine::duplication::Duplic
         return;
     }
     let noun = if hidden == 1 { "group" } else { "groups" };
-    eprintln!("note: hid {hidden} test clone {noun} below the test minimum");
-    eprintln!("  (duplication.tests.minTokens and duplication.tests.minLines)");
+    errln!("note: hid {hidden} test clone {noun} below the test minimum");
+    errln!("  (duplication.tests.minTokens and duplication.tests.minLines)");
 }
 
 /// The files of a duplication run that an earlier analysis of the run

@@ -1,7 +1,3 @@
-#![expect(
-    clippy::print_stderr,
-    reason = "CLI binary produces intentional terminal output"
-)]
 #![cfg_attr(
     test,
     allow(
@@ -10,6 +6,9 @@
         reason = "tests use unwrap and expect to keep fixture setup concise"
     )
 )]
+
+#[macro_use(errln, errprint)]
+extern crate fallow_io;
 
 use crate::combined::CombinedFlags;
 use crate::fix::FixFlags;
@@ -394,7 +393,7 @@ fn finalize_report_file(
     // that errored before producing output sends its error to stdout, not the
     // file), so we never claim "Report written" over an empty file.
     if !quiet && report::sink::wrote() {
-        eprintln!("Report written to {}", path.display());
+        errln!("Report written to {}", path.display());
     }
     Ok(())
 }
@@ -547,7 +546,7 @@ fn run_command() -> ExitCode {
 
     let env = fallow_config::EnvSnapshot::capture();
     if let Some(note) = write_scope::default_cache_dir_note(&cli, &root, &env) {
-        eprintln!("{note}");
+        errln!("{note}");
         cli.global.no_cache = true;
     }
 

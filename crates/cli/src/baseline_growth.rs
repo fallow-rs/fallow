@@ -21,11 +21,6 @@
 //! the reason [`crate::baseline_gate`] documents: a gate that the repository
 //! armed must say what it decided in every output format.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "the gate explains a non-zero exit on stderr, like the other CLI gates"
-)]
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -152,14 +147,14 @@ impl GrowthGate {
     fn report(&self) -> bool {
         for judged in &self.baselines {
             match &judged.verdict {
-                Verdict::New => eprintln!(
+                Verdict::New => errln!(
                     "Note: --fail-on-baseline-growth found no {} at {}, so it is a new \
                      baseline. The gate passes. The next change compares against it.",
                     judged.path.display(),
                     self.base.label(),
                 ),
                 Verdict::Compared(growth) if !growth.is_empty() => {
-                    eprintln!(
+                    errln!(
                         "Baseline growth gate failed: {} has {} {} that {} does not have. \
                          Fix the new findings, or get a review for each new key:",
                         judged.path.display(),
@@ -173,7 +168,7 @@ impl GrowthGate {
                     );
                     for grown in &growth.categories {
                         for key in &grown.keys {
-                            eprintln!("  {}: {key}", grown.category);
+                            errln!("  {}: {key}", grown.category);
                         }
                     }
                 }
@@ -261,7 +256,7 @@ pub fn run_gated(
 /// Say that a run which asked for the gate deliberately did not apply it.
 pub fn note_stood_down(flags: GrowthFlags<'_>, reason: &str) {
     if flags.enabled {
-        eprintln!("Note: --fail-on-baseline-growth did not run: {reason}.");
+        errln!("Note: --fail-on-baseline-growth did not run: {reason}.");
     }
 }
 

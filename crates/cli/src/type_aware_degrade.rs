@@ -111,13 +111,9 @@ pub fn refuse_degraded_baseline_save(
     )
 }
 
-#[expect(
-    clippy::print_stderr,
-    reason = "degradation notice belongs on stderr next to other CLI warnings"
-)]
 fn emit_warning(message: &str, quiet: bool) {
     if !quiet {
-        eprintln!("Warning: {message}");
+        errln!("Warning: {message}");
     }
 }
 

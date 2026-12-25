@@ -85,7 +85,7 @@ pub(super) fn warn_about_a_narrower_saved_baseline(
     } else {
         " Save it again from a run without that narrowing to cover the whole project."
     };
-    eprintln!(
+    errln!(
         "Warning: the baseline {} was saved from a run narrowed by {}, so it lists only part of \
          the findings. This run is wider and can report old findings as new.{remedy}",
         fallow_output::display_path(baseline_path),
@@ -110,7 +110,7 @@ pub(super) fn warn_about_another_install_state(
         content,
         fallow_config::node_modules_state(&io.config.root),
     )?;
-    eprintln!("Warning: {}", diagnostic.message);
+    errln!("Warning: {}", diagnostic.message);
     Some(diagnostic)
 }
 

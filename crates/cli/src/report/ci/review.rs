@@ -325,7 +325,7 @@ fn print_review_envelope_from_ci_findings(
     let review_id = match review_id_from_env() {
         Ok(review_id) => review_id,
         Err(error) => {
-            eprintln!("Error: {error}");
+            errln!("Error: {error}");
             return exit_invalid_input();
         }
     };
@@ -355,7 +355,7 @@ fn print_review_envelope_from_ci_findings(
     let mut value = match value {
         Ok(value) => value,
         Err(error) => {
-            eprintln!("Error: failed to serialize review envelope: {error}");
+            errln!("Error: failed to serialize review envelope: {error}");
             return exit_invalid_input();
         }
     };

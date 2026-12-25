@@ -1,7 +1,6 @@
 //! Network commands and opt-in delivery for the Fallow command host.
 #![allow(
     clippy::print_stdout,
-    clippy::print_stderr,
     reason = "Interactive commands own their terminal output"
 )]
 #![cfg_attr(
@@ -12,6 +11,9 @@
         reason = "Test fixture setup"
     )
 )]
+
+#[macro_use(errln, errprint)]
+extern crate fallow_io;
 
 #[cfg(all(feature = "test-sidecar-key", not(debug_assertions)))]
 compile_error!("Test keys must never be enabled in release builds");
@@ -281,15 +283,6 @@ fn print_notice(
 ) -> bool {
     (success && opt_in()) || (!cache_notice && (hint() || (success && update())))
 }
-
-/// Write one line to stderr without panicking when the reader closes the pipe.
-macro_rules! errln {
-    ($($arg:tt)*) => {{
-        use ::std::io::Write as _;
-        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
-    }};
-}
-pub(crate) use errln;
 
 #[cfg(test)]
 mod tests {

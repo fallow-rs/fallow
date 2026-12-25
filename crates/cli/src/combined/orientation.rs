@@ -44,7 +44,7 @@ impl OrientationHeader<'_> {
         report::render_health_trend(&mut score_lines, &self.health.report);
         let rendered_score = !score_lines.is_empty();
         for line in &score_lines {
-            eprintln!("{line}");
+            errln!("{line}");
         }
         rendered_score
     }
@@ -60,9 +60,9 @@ impl OrientationHeader<'_> {
         let parts = Self::vital_sign_parts(vs);
         if !parts.is_empty() {
             if !rendered_score {
-                eprintln!();
+                errln!();
             }
-            eprintln!(
+            errln!(
                 "{} {} {}",
                 "\u{25a0}".dimmed(),
                 "Metrics:".dimmed(),
@@ -162,7 +162,7 @@ impl OrientationHeader<'_> {
                 let _ = write!(scope, " +{}", plugin_count - 5);
             }
         }
-        eprintln!("{}", scope.dimmed());
+        errln!("{}", scope.dimmed());
     }
 
     fn print_target_hint(&self) {
@@ -192,7 +192,7 @@ impl OrientationHeader<'_> {
             total_findings,
             start.as_ref().map(|(file, label)| (file.as_str(), *label)),
         );
-        eprintln!("{}", line.dimmed());
+        errln!("{}", line.dimmed());
     }
 }
 
@@ -288,7 +288,7 @@ pub fn print_entry_point_summary(results: &fallow_types::results::AnalysisResult
         return;
     };
     if summary.total == 0 {
-        eprintln!("{}", NO_ENTRY_POINTS_WARNING.yellow());
+        errln!("{}", NO_ENTRY_POINTS_WARNING.yellow());
         return;
     }
     use std::fmt::Write as _;
@@ -305,7 +305,7 @@ pub fn print_entry_point_summary(results: &fallow_types::results::AnalysisResult
             .collect();
         let _ = write!(line, " ({})", parts.join(", "));
     }
-    eprintln!("{}", line.dimmed());
+    errln!("{}", line.dimmed());
 }
 
 #[cfg(test)]

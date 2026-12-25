@@ -52,7 +52,7 @@ pub(super) fn enforce_clean_worktree(
     }
     if state == WorktreeState::Unknown {
         if allow_dirty || explicit_git_sha {
-            eprintln!(
+            errln!(
                 "{log_prefix}: {}: could not check the working tree with `git status`. Proceeding because --git-sha or --allow-dirty was set, but {working_copy_subject} from the working copy and may not match the uploaded git SHA.",
                 "warning".yellow().bold(),
             );
@@ -63,7 +63,7 @@ pub(super) fn enforce_clean_worktree(
         )));
     }
     if allow_dirty {
-        eprintln!(
+        errln!(
             "{log_prefix}: {}: working tree has uncommitted changes. Proceeding because --allow-dirty was set, but {working_copy_subject} from the working copy and may not match the uploaded git SHA.",
             "warning".yellow().bold(),
         );

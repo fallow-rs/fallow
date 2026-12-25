@@ -18,7 +18,7 @@ use fallow_output::{GateStatus, ThresholdOverrideState, ThresholdOverrideStatus}
 /// its file globs, function names, reason and the fix.
 pub fn print_verdict(verdict: &Verdict, entries: &[HealthThresholdOverride]) {
     for unjudged in &verdict.unjudged {
-        eprintln!(
+        errln!(
             "{}",
             fallow_output::display_text(&format!(
                 "Note: the stale-threshold-override gate did not judge thresholdOverrides[{}]: \
@@ -36,7 +36,7 @@ pub fn print_verdict(verdict: &Verdict, entries: &[HealthThresholdOverride]) {
     } else {
         "entries are"
     };
-    eprintln!(
+    errln!(
         "{}",
         crate::report::human_status_line(
             crate::report::HumanStatus::Failure,
@@ -48,7 +48,7 @@ pub fn print_verdict(verdict: &Verdict, entries: &[HealthThresholdOverride]) {
     for offender in &verdict.offenders {
         let entry = entries.get(offender.index);
         let fix = fix_text(offender, entry, &verdict.offenders);
-        eprintln!("  {}", offender_line(offender, entry, &fix));
+        errln!("  {}", offender_line(offender, entry, &fix));
     }
 }
 

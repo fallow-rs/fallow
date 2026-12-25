@@ -232,7 +232,7 @@ fn print_audit_format(
             print_audit_github_format(result)
         }
         OutputFormat::Badge => {
-            eprintln!("Error: badge format is not supported for the audit command");
+            errln!("Error: badge format is not supported for the audit command");
             exit_invalid_input()
         }
     }
@@ -417,8 +417,8 @@ fn print_audit_human(result: &AuditResult, quiet: bool, explain: bool, output: O
 
     if !quiet {
         let scope = format_scope_line(result);
-        eprintln!();
-        eprintln!("{scope}");
+        errln!();
+        errln!("{scope}");
     }
 
     // Preamble, not epilogue: check and the combined run both print these
@@ -1008,8 +1008,8 @@ fn print_audit_explain_tip(show_headers: bool) {
 /// Emit a blank line followed by a section header when headers are enabled.
 pub(super) fn print_audit_section_header(show_headers: bool, header: &str) {
     if show_headers {
-        eprintln!();
-        eprintln!("{header}");
+        errln!();
+        errln!("{header}");
     }
 }
 
@@ -1150,7 +1150,7 @@ fn print_audit_status_line(result: &AuditResult) {
                 fail_on_findings_reason(result)
             ),
         };
-        eprintln!(
+        errln!(
             "{}",
             format!(
                 "\u{2717} {findings}, parse-error gate failed: {failed_parse_files} {noun} not parse ({elapsed_str})"
@@ -1171,7 +1171,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
         let worsened = result.attribution.complexity_worsened;
         let inherited = gate_excluded_inherited(result);
         if worsened > 0 {
-            eprintln!(
+            errln!(
                 "  {}",
                 format!(
                     "{worsened} inherited complexity finding{} got worse since {} ({})",
@@ -1183,7 +1183,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
             );
         }
         if inherited > 0 {
-            eprintln!(
+            errln!(
                 "  {}",
                 format!(
                     "audit gate excluded {inherited} inherited finding{} (run with --gate all to enforce)",
@@ -1195,7 +1195,7 @@ fn print_audit_inherited_note(result: &AuditResult) {
         }
     }
     if result.performance {
-        eprintln!(
+        errln!(
             "  {}",
             format!("base_snapshot_skipped: {}", result.base_snapshot_skipped).dimmed()
         );
@@ -1223,7 +1223,7 @@ fn print_audit_demotion_note(result: &AuditResult) {
         .as_ref()
         .map_or_else(|| "unknown".to_string(), |s| s.label(&result.base_ref));
     let verb = if demoted == 1 { "was" } else { "were" };
-    eprintln!(
+    errln!(
         "    {}",
         format!(
             "of which {demoted} clone group{} {verb} reclassified as pre-existing: no duplicated line was added by this change (diff source: {source})",

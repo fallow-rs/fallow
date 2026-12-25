@@ -142,11 +142,11 @@ fn run_setup_hooks_with_label(opts: &SetupHooksOptions<'_>, command_label: &str)
             ExitCode::SUCCESS
         }
         Ok(None) => {
-            eprintln!("No agent hooks found. Pass --agent claude, --agent codex, or --agent grok.");
+            errln!("No agent hooks found. Pass --agent claude, --agent codex, or --agent grok.");
             crate::exit_codes::exit_invalid_input()
         }
         Err(msg) => {
-            eprintln!("{msg}");
+            errln!("{msg}");
             crate::exit_codes::exit_invalid_input()
         }
     }
@@ -1152,10 +1152,10 @@ pub fn print_summary(
     } else {
         ""
     };
-    eprintln!("{command_label} ({verb}){suffix}:");
+    errln!("{command_label} ({verb}){suffix}:");
 
     let print_gate = |gate: &GateReport| {
-        eprintln!(
+        errln!(
             "  {:<42}  {}",
             display_rel(opts.root, &gate.settings_path),
             describe_settings(
@@ -1163,7 +1163,7 @@ pub fn print_summary(
                 opts.flags.contains(SetupHooksFlags::DRY_RUN)
             )
         );
-        eprintln!(
+        errln!(
             "  {:<42}  {}",
             display_rel(opts.root, &gate.script_path),
             describe_script(
@@ -1184,7 +1184,7 @@ pub fn print_summary(
     if let Some(codex) = &report.codex {
         print_gate(&codex.gate);
         if let Some(block) = &codex.agents_block {
-            eprintln!(
+            errln!(
                 "  {:<42}  {}",
                 display_rel(opts.root, &block.path),
                 describe_agents(
@@ -1197,7 +1197,7 @@ pub fn print_summary(
     }
 
     if let Some(block) = &report.agents_block {
-        eprintln!(
+        errln!(
             "  {:<42}  {}",
             display_rel(opts.root, &block.path),
             describe_agents(
@@ -1214,7 +1214,7 @@ pub fn print_summary(
             (true, true) => "would add .claude/",
             (false, _) => "unchanged (.claude/ already listed)",
         };
-        eprintln!("  {:<42}  {outcome}", ".gitignore");
+        errln!("  {:<42}  {outcome}", ".gitignore");
     }
 }
 
@@ -1667,7 +1667,7 @@ mod tests {
             .output()
             .is_err()
         {
-            eprintln!("skipping: jq not on PATH");
+            errln!("skipping: jq not on PATH");
             return;
         }
 
@@ -1772,7 +1772,7 @@ mod tests {
             .output()
             .is_err()
         {
-            eprintln!("skipping: jq not on PATH");
+            errln!("skipping: jq not on PATH");
             return;
         }
 
@@ -1834,7 +1834,7 @@ mod tests {
             .output()
             .is_err()
         {
-            eprintln!("skipping: jq not on PATH");
+            errln!("skipping: jq not on PATH");
             return;
         }
 

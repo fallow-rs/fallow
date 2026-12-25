@@ -97,6 +97,8 @@ pub fn setup_tracing(quiet: bool) {
         .with_writer(move || crate::log_writer::EscapedStderr::new(ansi))
         .with_ansi(ansi)
         .with_target(false)
+        // A failed write otherwise calls `eprintln!`, which panics.
+        .log_internal_errors(false)
         .with_timer(tracing_subscriber::fmt::time::uptime())
         .finish()
         .with(build_tracing_filter(rust_log.as_deref(), quiet))
@@ -876,7 +878,7 @@ fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation]
         return;
     }
     for entry in entries {
-        eprintln!("{}", crate::schema::deprecations::option_warning(entry));
+        errln!("{}", crate::schema::deprecations::option_warning(entry));
     }
 }
 
@@ -1271,7 +1273,7 @@ fn handle_cli_parse_error(err: &clap::Error) -> ExitCode {
     ) && !(parse_error_uses_json_envelope(std::env::args_os(), exit_code)
         && crate::subcommand_help::names_nested_command(std::env::args_os().skip(1)))
     {
-        eprint!("{err}");
+        errprint!("{err}");
         return crate::exit_codes::exit_invalid_input();
     }
 
@@ -1582,7 +1584,7 @@ fn init_cli_diff_filter(
         emit_known_failure(&msg, INVALID_INPUT, output, telemetry::FailureReason::Diff)
     })?;
     if diff_source.is_some() && cli.changed_since.is_some() && !quiet {
-        eprintln!(
+        errln!(
             "fallow: --diff-file precedes --changed-since for line-level \
              filtering; --changed-since still scopes file discovery. Drop \
              one of them to disable this combination."

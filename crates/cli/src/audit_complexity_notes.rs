@@ -273,7 +273,7 @@ pub(super) fn print_estimated_crap_note(result: &AuditResult) {
         return;
     };
     if let Some(note) = estimated_crap_note(&health.report) {
-        eprintln!("  {}", note.dimmed());
+        errln!("  {}", note.dimmed());
     }
 }
 

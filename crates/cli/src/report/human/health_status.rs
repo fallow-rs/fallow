@@ -68,12 +68,12 @@ pub(super) fn print_health_final_status(
         elapsed.as_secs_f64()
     );
     if has_findings || run_fails {
-        eprintln!("{}", super::findings_status_line(&text, run_fails));
+        errln!("{}", super::findings_status_line(&text, run_fails));
     } else {
-        eprintln!("{}", format!("\u{2713} {text}").green().bold());
+        errln!("{}", format!("\u{2713} {text}").green().bold());
     }
     if s.average_maintainability.is_some_and(|mi| mi < 85.0) {
-        eprintln!(
+        errln!(
             "{}",
             "  Maintainability scale: good \u{2265}85, moderate \u{2265}65, low <65 (0\u{2013}100)"
                 .dimmed()

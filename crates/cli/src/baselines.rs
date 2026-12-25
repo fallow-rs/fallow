@@ -7,11 +7,6 @@
 //! Prune never adds an entry, so it needs no growth gate. A file saved in another
 //! mode than the run is refused, because the run cannot see its findings.
 
-#![expect(
-    clippy::print_stderr,
-    reason = "the human report goes to stderr like the other baseline notes"
-)]
-
 use crate::combined::CombinedFlags;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -996,7 +991,7 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
         let path = display_path(&outcome.path, root);
         let kind = outcome.kind.as_str();
         match outcome.status {
-            Status::Unchanged => eprintln!(
+            Status::Unchanged => errln!(
                 "{kind} baseline {path}: nothing to prune ({} {})",
                 outcome.entries_before,
                 entry_noun(outcome.entries_before)
@@ -1022,12 +1017,12 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
                         |command| format!("Run: {command}"),
                     ),
                 };
-                eprintln!(
+                errln!(
                     "Skipped the {kind} baseline {path}: {}. {remedy}",
                     reason_clause(outcome),
                 );
             }
-            Status::Error => eprintln!(
+            Status::Error => errln!(
                 "Error: {kind} baseline {path}: {}. To save it: {}",
                 reason_clause(outcome),
                 save_command(outcome, root, opts.mode_flags)
@@ -1051,7 +1046,7 @@ fn print_human(outcomes: &[FileOutcome], opts: &BaselinesPruneOptions<'_>) {
             (false, true) => "tighten",
             _ => "remove",
         };
-        eprintln!(
+        errln!(
             "Run `{}` to {action} these entries.",
             rerun_prune_command(opts)
         );
@@ -1072,11 +1067,11 @@ fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
     match (removed > 0, tightened > 0) {
         (false, false) => {
             let verb = if applied { "Lowered" } else { "Would lower" };
-            eprintln!("{verb} complexity anchors in the {kind} baseline {path}");
+            errln!("{verb} complexity anchors in the {kind} baseline {path}");
         }
         (true, false) => {
             let verb = if applied { "Pruned" } else { "Would prune" };
-            eprintln!(
+            errln!(
                 "{verb} {removed} {} from the {kind} baseline {path} ({} -> {})",
                 entry_noun(removed),
                 outcome.entries_before,
@@ -1089,7 +1084,7 @@ fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
             } else {
                 "Would tighten"
             };
-            eprintln!(
+            errln!(
                 "{verb} {tightened} {} in the {kind} baseline {path} ({} {})",
                 entry_noun(tightened),
                 outcome.entries_before,
@@ -1099,7 +1094,7 @@ fn print_pruned_outcome(outcome: &FileOutcome, kind: &str, path: &str) {
         _ => {
             let verb = if applied { "Pruned" } else { "Would prune" };
             let tighten_verb = if applied { "tightened" } else { "tighten" };
-            eprintln!(
+            errln!(
                 "{verb} {removed} {} and {tighten_verb} {tightened} {} in the {kind} baseline {path} ({} -> {})",
                 entry_noun(removed),
                 entry_noun(tightened),
@@ -1119,14 +1114,14 @@ fn print_removed(removed: &[PrunedEntry]) {
         } else {
             String::new()
         };
-        eprintln!(
+        errln!(
             "  {}: {}{count}",
             entry.category,
             entry.key.replace('\0', "#")
         );
     }
     if removed.len() > HUMAN_REMOVED_KEY_LIMIT {
-        eprintln!(
+        errln!(
             "  ... and {} more (use --format json for the full list)",
             removed.len() - HUMAN_REMOVED_KEY_LIMIT
         );
@@ -1140,7 +1135,7 @@ fn print_tightened(tightened: &[TightenedEntry]) {
         } else {
             String::new()
         };
-        eprintln!(
+        errln!(
             "  {}: {} -> {}{count}",
             entry.key.replace('\0', "#"),
             entry.from,
@@ -1148,7 +1143,7 @@ fn print_tightened(tightened: &[TightenedEntry]) {
         );
     }
     if tightened.len() > HUMAN_REMOVED_KEY_LIMIT {
-        eprintln!(
+        errln!(
             "  ... and {} more (use --format json for the full list)",
             tightened.len() - HUMAN_REMOVED_KEY_LIMIT
         );

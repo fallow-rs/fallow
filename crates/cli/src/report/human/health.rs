@@ -55,7 +55,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
         .type_aware
         .and_then(|meta| meta.type_coupling.as_ref());
     if !quiet {
-        eprintln!();
+        errln!();
     }
 
     let has_score = report.health_score.is_some();
@@ -96,7 +96,7 @@ pub(in crate::report) fn print_health_human(input: &PrintHealthHumanInput<'_>) {
             has_findings,
             run_fails,
         ) {
-            eprintln!(
+            errln!(
                 "{}",
                 format!(
                     "\u{2713} Type coupling analyzed ({:.2}s)",
@@ -116,7 +116,7 @@ fn print_health_empty_state(report: &fallow_output::HealthReport, elapsed: Durat
         return;
     }
 
-    eprintln!(
+    errln!(
         "{}",
         format!(
             "\u{2713} No functions exceed complexity thresholds ({:.2}s)",
@@ -125,7 +125,7 @@ fn print_health_empty_state(report: &fallow_output::HealthReport, elapsed: Durat
         .green()
         .bold()
     );
-    eprintln!(
+    errln!(
         "{}",
         format!(
             "  {} functions analyzed (max cyclomatic: {}, max cognitive: {}, max CRAP: {:.1})",
@@ -2442,7 +2442,7 @@ pub(in crate::report) fn print_health_summary(
     print_health_summary_coverage(report);
 
     if !quiet {
-        eprintln!(
+        errln!(
             "{}",
             format!(
                 "\u{2713} {} functions analyzed ({:.2}s)",
@@ -2541,7 +2541,7 @@ pub(in crate::report) fn print_health_grouping(
         return;
     }
     if !quiet {
-        eprintln!();
+        errln!();
     }
     outln!(
         "{} {}",
@@ -2573,12 +2573,12 @@ pub(in crate::report) fn print_health_grouping(
     }
     if !quiet {
         if has_root_bucket {
-            eprintln!(
+            errln!(
                 "  {}",
                 "(root) = files outside any workspace package".dimmed()
             );
         }
-        eprintln!(
+        errln!(
             "  {}",
             "per-group summary only; --format json includes per-group findings, file scores, and hotspots"
                 .dimmed()

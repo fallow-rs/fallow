@@ -152,7 +152,7 @@ impl AuditMutationReport {
         diff_index: Option<&fallow_output::DiffIndex>,
     ) -> Vec<FocusFileCount> {
         if !quiet && !self.matches_root(root) {
-            eprintln!(
+            errln!(
                 "Note: no file of the --mutation-report file exists under {}. Pass the \
                  report of a mutation run at the same root.",
                 root.display()

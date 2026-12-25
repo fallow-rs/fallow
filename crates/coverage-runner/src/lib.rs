@@ -1,8 +1,4 @@
 //! Runtime coverage, sidecar verification and cloud evidence.
-#![expect(
-    clippy::print_stderr,
-    reason = "The command and sidecar report diagnostics on stderr"
-)]
 #![cfg_attr(
     test,
     allow(
@@ -11,6 +7,10 @@
         reason = "Tests require valid fixtures"
     )
 )]
+
+#[macro_use(errln, errprint)]
+extern crate fallow_io;
+
 use fallow_connect::license;
 use fallow_output::exit_code as exit_codes;
 use fallow_output::host::HostContext;

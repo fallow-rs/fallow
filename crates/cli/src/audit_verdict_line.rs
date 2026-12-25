@@ -17,7 +17,7 @@ pub(super) fn fail_on_findings_reason(result: &AuditResult) -> String {
 pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, elapsed_str: &str) {
     match result.verdict {
         AuditVerdict::Pass => {
-            eprintln!(
+            errln!(
                 "{}",
                 format!(
                     "\u{2713} No {} in {files_str} ({elapsed_str})",
@@ -29,7 +29,7 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
         }
         AuditVerdict::Warn => {
             let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
-            eprintln!(
+            errln!(
                 "{}",
                 format!("\u{26a0} {summary} (warn) \u{00b7} {files_str} ({elapsed_str})")
                     .yellow()
@@ -39,7 +39,7 @@ pub(super) fn print_audit_verdict_line(result: &AuditResult, files_str: &str, el
         AuditVerdict::Fail => {
             let summary = build_status_parts(&result.summary, &result.diff_risk).join(" \u{00b7} ");
             let reason = fail_on_findings_reason(result);
-            eprintln!(
+            errln!(
                 "{}",
                 format!("\u{2717} {summary}{reason} \u{00b7} {files_str} ({elapsed_str})")
                     .red()

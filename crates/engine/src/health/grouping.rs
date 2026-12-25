@@ -615,10 +615,6 @@ pub(super) fn snapshot_grouping(built: &BuiltHealthGrouping) -> fallow_output::S
 /// `trend-group-baseline-unavailable` diagnostic. A group that the `--group`
 /// selection of the baseline run left out also gets `no_group_baseline`,
 /// because that run did not measure it. The project trend is not affected.
-#[expect(
-    clippy::print_stderr,
-    reason = "the stderr note mirrors the diagnostic for a human reader, as the other trend notes do"
-)]
 pub(super) fn apply_group_trends(
     built: &mut BuiltHealthGrouping,
     baseline: &vital_signs::TrendBaseline,
@@ -643,7 +639,7 @@ pub(super) fn apply_group_trends(
         if !quiet {
             let diagnostic =
                 WorkspaceDiagnostic::new(&config.root, baseline.path.clone(), kind.clone());
-            eprintln!("note: {}", diagnostic.message);
+            errln!("note: {}", diagnostic.message);
         }
         super::diagnostics::record_health_diagnostic(config, Some(&baseline.path), kind);
         for group in &mut built.grouping.groups {

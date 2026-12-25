@@ -1,7 +1,3 @@
-#![expect(
-    clippy::print_stderr,
-    reason = "schema-emit binary prints errors to stderr"
-)]
 #![cfg_attr(
     test,
     allow(
@@ -26,6 +22,7 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value};
 
 use fallow_config::{AuthoredRule, LogicalGroup, LogicalGroupStatus};
+use fallow_io::errln;
 use fallow_output::duplication_output::{
     AttributedCloneGroup, AttributedCloneGroupFinding, AttributedInstance, CloneFamilyFinding,
     CloneGroupFinding, DuplicationGroup, DuplicationReportPayload,
@@ -179,7 +176,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => finish_stdout(ExitCode::SUCCESS),
         Err(err) => {
-            eprintln!("fallow-schema-emit: {err}");
+            errln!("fallow-schema-emit: {err}");
             ExitCode::from(fallow_output::exit_code::EXIT_INVALID_INPUT)
         }
     }
@@ -1236,7 +1233,7 @@ fn merge_with_committed(source: &str, derived: &Map<String, Value>) -> Result<Va
     wire::project(definitions)?;
     for name in removed {
         if !definitions.contains_key(&name) {
-            eprintln!("fallow-schema-emit: pruned stale definition `{name}`");
+            errln!("fallow-schema-emit: pruned stale definition `{name}`");
         }
     }
     rewrite_document_root_one_of(&mut document)?;

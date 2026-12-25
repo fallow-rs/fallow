@@ -287,7 +287,7 @@ pub(crate) fn emit_json<T: serde::Serialize + ?Sized>(value: &T, kind: &str) -> 
     match write_pretty_report(value) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Error: failed to serialize {kind} output: {e}");
+            errln!("Error: failed to serialize {kind} output: {e}");
             exit_invalid_input()
         }
     }
@@ -643,7 +643,7 @@ fn print_check_github_format(
             target,
         ),
         Err(e) => {
-            eprintln!("Error: failed to serialize results: {e}");
+            errln!("Error: failed to serialize results: {e}");
             exit_invalid_input()
         }
     }
@@ -734,7 +734,7 @@ fn print_results_ci_comment(
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
-        eprintln!("Error: badge format is only supported for the health command");
+        errln!("Error: badge format is only supported for the health command");
         exit_invalid_input()
     })
 }
@@ -939,7 +939,7 @@ fn print_duplication_github_format(
             target,
         ),
         Err(e) => {
-            eprintln!("Error: failed to serialize duplication report: {e}");
+            errln!("Error: failed to serialize duplication report: {e}");
             exit_invalid_input()
         }
     }
@@ -981,7 +981,7 @@ fn print_duplication_ci_comment(
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
-        eprintln!("Error: badge format is only supported for the health command");
+        errln!("Error: badge format is only supported for the health command");
         exit_invalid_input()
     })
 }
@@ -1060,7 +1060,7 @@ fn print_grouped_duplication_report(
             ExitCode::SUCCESS
         }
         OutputFormat::Badge => {
-            eprintln!("Error: badge format is only supported for the health command");
+            errln!("Error: badge format is only supported for the health command");
             exit_invalid_input()
         }
     }
@@ -1128,7 +1128,7 @@ fn print_ci_comment_format_with_status(
 /// rendered.
 fn note_dropped_grouping(mode: Option<&str>, output: OutputFormat) -> Option<&str> {
     if let Some(mode) = mode {
-        eprintln!(
+        errln!(
             "note: --group-by {mode} is not supported for {format} output, falling back to \
              ungrouped output (use --format json for the full grouped envelope)",
             format = output.flag_label()
@@ -1293,7 +1293,7 @@ fn print_health_github_format(
             target,
         ),
         Err(e) => {
-            eprintln!("Error: failed to serialize health report: {e}");
+            errln!("Error: failed to serialize health report: {e}");
             exit_invalid_input()
         }
     }
@@ -1388,7 +1388,7 @@ fn print_health_ci_comment(
         fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
-        eprintln!("Error: badge format is only supported for the health command");
+        errln!("Error: badge format is only supported for the health command");
         exit_invalid_input()
     })
 }
@@ -1584,8 +1584,8 @@ pub(crate) fn print_performance(
                 process,
             };
             match json_style.serialize(&document) {
-                Ok(json) => eprintln!("{json}"),
-                Err(e) => eprintln!("Error: failed to serialize timings: {e}"),
+                Ok(json) => errln!("{json}"),
+                Err(e) => errln!("Error: failed to serialize timings: {e}"),
             }
         }
         _ => human::print_performance_human(timings, process.as_ref(), duplication_concurrent),
@@ -1601,8 +1601,8 @@ pub(crate) fn print_health_performance(
 ) {
     match format {
         OutputFormat::Json => match json_style.serialize(timings) {
-            Ok(json) => eprintln!("{json}"),
-            Err(e) => eprintln!("Error: failed to serialize timings: {e}"),
+            Ok(json) => errln!("{json}"),
+            Err(e) => errln!("Error: failed to serialize timings: {e}"),
         },
         _ => human::print_health_performance_human(timings),
     }

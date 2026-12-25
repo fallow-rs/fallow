@@ -124,11 +124,7 @@ pub fn requested_json_style() -> JsonStyle {
     }
 }
 
-/// Write one line to stderr without a panic when stderr is closed or full.
-pub fn write_stderr_line(args: std::fmt::Arguments<'_>) {
-    use std::io::Write as _;
-    let _ = writeln!(std::io::stderr().lock(), "{args}");
-}
+pub use fallow_io::stderr::write_stderr_line;
 
 /// Preserve the error code and remediation hint in JSON. In human output,
 /// print the hint on a separate line after the message.

@@ -15,7 +15,7 @@ pub fn print_run_notices(diagnostics: &[WorkspaceDiagnostic], output: OutputForm
         return;
     }
     for message in notes(diagnostics) {
-        eprintln!("Note: {message}");
+        errln!("Note: {message}");
     }
 }
 

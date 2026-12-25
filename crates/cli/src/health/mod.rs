@@ -788,7 +788,7 @@ fn stale_threshold_override_gate_failed(
         return false;
     };
     let Some(verdict) = stale_threshold_override::result_verdict(result, level) else {
-        eprintln!(
+        errln!(
             "Note: the stale-threshold-override gate did not run: the run analyzed only part \
              of the project, so an entry can match nothing only because its file was not \
              analyzed."
@@ -822,7 +822,7 @@ fn unmatched_coverage_gate_failed(result: &HealthResult, options: HealthPrintOpt
             let noun = if count == 1 { "function" } else { "functions" };
             format!("the coverage map does not match {count} {noun} at the CRAP threshold")
         };
-        eprintln!(
+        errln!(
             "{}",
             crate::report::human_status_line(
                 crate::report::HumanStatus::Failure,
@@ -853,9 +853,11 @@ fn print_health_gate_notes(
         && matches!(result.config.output, OutputFormat::Human)
         && let (Some(hs), Some(threshold)) = (&result.report.health_score, options.gates.min_score)
     {
-        eprintln!(
+        errln!(
             "Health score {:.1} ({}) is below minimum threshold {:.0}",
-            hs.score, hs.grade, threshold
+            hs.score,
+            hs.grade,
+            threshold
         );
     }
     if !options.flags.contains(HealthPrintFlags::QUIET)
@@ -873,7 +875,7 @@ fn print_health_gate_notes(
             let count = result.findings_gate.blocking_at_or_above(floor);
             let noun = if count == 1 { "finding" } else { "findings" };
             let label = outcome.threshold_label.as_deref().unwrap_or("threshold");
-            eprintln!(
+            errln!(
                 "{}",
                 crate::report::human_status_line(
                     crate::report::HumanStatus::Failure,
@@ -894,7 +896,7 @@ fn print_health_gate_notes(
         {
             let count = result.findings_gate.blocking();
             let noun = if count == 1 { "finding" } else { "findings" };
-            eprintln!(
+            errln!(
                 "{}",
                 crate::report::human_status_line(
                     crate::report::HumanStatus::Failure,
@@ -975,7 +977,7 @@ fn warn_measured_crap_coverage_without_map(result: &HealthResult, opts: &HealthO
     {
         return;
     }
-    eprintln!(
+    errln!(
         "{}",
         crate::report::human_status_line(
             crate::report::HumanStatus::Warning,

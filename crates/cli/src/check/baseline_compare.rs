@@ -56,7 +56,7 @@ pub(super) fn load_and_compare_baseline(
     })?;
     if !io.quiet {
         let shown = fallow_output::display_path(baseline_path);
-        eprintln!("Comparing against baseline: {shown}");
+        errln!("Comparing against baseline: {shown}");
         fallow_engine::baseline::BaselineKind::DeadCode.warn_on_staleness(
             staleness,
             baseline_path,

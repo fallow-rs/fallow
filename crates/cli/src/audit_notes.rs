@@ -56,7 +56,7 @@ fn note_stale_baseline_gate_inert(opts: &AuditOptions<'_>) {
     if !stale_baseline_gate_is_inert(opts) {
         return;
     }
-    eprintln!(
+    errln!(
         "Note: --fail-on-stale-baseline did not run: `fallow audit` analyzes only the files that \
          changed against its base, which cannot judge a whole-project baseline. Run the gate on \
          `fallow dead-code`, `fallow duplication` or `fallow health` instead."
@@ -75,7 +75,7 @@ pub(super) fn note_empty_audit_scope(result: &AuditResult) {
         return;
     }
     if result.shallow_clone_without_base {
-        eprintln!(
+        errln!(
             "Warning: this is a shallow clone, and the detected base is HEAD ({}) itself. \
              The audit compared HEAD with itself, so its verdict checked nothing. Fetch the \
              full history (for example `fetch-depth: 0` on actions/checkout), or pass \
@@ -84,7 +84,7 @@ pub(super) fn note_empty_audit_scope(result: &AuditResult) {
         );
         return;
     }
-    eprintln!(
+    errln!(
         "Note: the audit compared no changed files against {}, so its verdict checked nothing. \
          In CI, run it on pull or merge requests, or pass --base <ref> with the ref to compare \
          with.",

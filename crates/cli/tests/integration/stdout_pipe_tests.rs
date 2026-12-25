@@ -4,6 +4,9 @@
 //! Bun sets `O_NONBLOCK` on a pipe that it shares with a child. A large write
 //! then fails with `EAGAIN`. The report must still arrive complete, and a
 //! closed reader must not cause an error message or a different exit code.
+//!
+//! The same applies to stderr (issue #7486): a message that Fallow cannot write
+//! must not change the exit code or stop the report on stdout.
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
@@ -200,4 +203,92 @@ fn stdout_write_error_exits_with_code_2() {
         stderr.contains("failed to write the report to stdout"),
         "stderr must name the write failure, got: {stderr}"
     );
+}
+
+/// Write a project with one unused file and a declared dependency that is not
+/// installed. Fallow then logs a warning and prints the gate summary on stderr.
+fn write_small_project(root: &Path) {
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"small","version":"1.0.0","main":"src/index.ts","dependencies":{"left-pad":"1.0.0"}}"#,
+    )
+    .expect("write package.json");
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).expect("create src");
+    std::fs::write(
+        src.join("index.ts"),
+        "import pad from 'left-pad';\nconsole.log(pad);\n",
+    )
+    .expect("write index");
+    std::fs::write(src.join("unused.ts"), "export const unused = 1;\n").expect("write unused");
+}
+
+/// Run `dead-code` with `args` and compare a run on `stderr` with a run that
+/// can write each message.
+fn assert_stderr_failure_is_ignored(args: &[&str], rust_log: Option<&str>, stderr: Stdio) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_small_project(dir.path());
+    let command = || {
+        let mut cmd = Command::new(fallow_bin());
+        scrub_analysis_env(&mut cmd);
+        cmd.arg("dead-code")
+            .arg("--root")
+            .arg(dir.path())
+            .args(["--format", "compact", "--no-cache"])
+            .args(args)
+            .env("NO_COLOR", "1")
+            .env("FALLOW_TELEMETRY_DISABLED", "1");
+        if let Some(rust_log) = rust_log {
+            cmd.env("RUST_LOG", rust_log);
+        }
+        cmd
+    };
+
+    let expected = command().output().expect("run fallow");
+    assert!(
+        !expected.stderr.is_empty(),
+        "{args:?}: the run must write to stderr, or it proves nothing"
+    );
+    assert_eq!(expected.status.code(), Some(1), "{args:?}: unused file");
+
+    let actual = command().stderr(stderr).output().expect("run fallow");
+    assert_eq!(
+        actual.status.code(),
+        expected.status.code(),
+        "{args:?}: a failed stderr write keeps the exit code"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&actual.stdout),
+        String::from_utf8_lossy(&expected.stdout),
+        "{args:?}: a failed stderr write keeps the full report"
+    );
+}
+
+/// A stderr pipe whose reader is gone, so every write gets `EPIPE`.
+fn closed_pipe() -> Stdio {
+    let (reader, writer) = std::io::pipe().expect("create pipe");
+    drop(reader);
+    Stdio::from(writer)
+}
+
+#[test]
+fn closed_stderr_reader_keeps_the_report_and_the_exit_code() {
+    assert_stderr_failure_is_ignored(&[], None, closed_pipe());
+    assert_stderr_failure_is_ignored(&["--quiet"], None, closed_pipe());
+}
+
+/// `tracing_subscriber` reports a failed write with `eprintln!` by default.
+#[test]
+fn closed_stderr_reader_does_not_stop_a_run_that_logs() {
+    assert_stderr_failure_is_ignored(&["--quiet"], Some("debug"), closed_pipe());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_stderr_device_keeps_the_report_and_the_exit_code() {
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    assert_stderr_failure_is_ignored(&[], None, Stdio::from(full));
 }

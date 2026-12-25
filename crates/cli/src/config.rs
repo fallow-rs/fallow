@@ -152,9 +152,9 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
 /// format.
 fn print_config(input: RunConfigInput<'_>, config: &FallowConfig, provenance: &str) -> ExitCode {
     if !input.quiet {
-        eprintln!("{provenance}");
+        errln!("{provenance}");
         if can_promote_class_members(input, config) {
-            eprintln!("{CONFIRMED_CLASS_MEMBER_NOTE}");
+            errln!("{CONFIRMED_CLASS_MEMBER_NOTE}");
         }
     }
     match input.json_style.serialize(config) {

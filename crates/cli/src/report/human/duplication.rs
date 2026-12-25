@@ -38,7 +38,7 @@ pub(in crate::report) fn print_duplication_human(
     let explain = flags.contains(HumanFlags::EXPLAIN);
     let run_fails = flags.contains(HumanFlags::RUN_FAILS);
     if !quiet {
-        eprintln!();
+        errln!();
     }
 
     for line in super::duplication_range_markers::range_marker_problem_lines(
@@ -60,7 +60,7 @@ pub(in crate::report) fn print_duplication_human(
     // dozens of clone groups.
     if report.clone_groups_total() == 0 && report.near_clone_groups.is_empty() {
         if !quiet {
-            eprintln!(
+            errln!(
                 "{}",
                 format!(
                     "\u{2713} No code duplication found ({:.2}s)",
@@ -92,7 +92,7 @@ pub(in crate::report) fn print_duplication_human(
 /// Prints the duplication stats line and the high-rate mirrored-dir note.
 fn print_duplication_stats(report: &DuplicationReport, elapsed: Duration, run_fails: bool) {
     let stats = &report.stats;
-    eprintln!(
+    errln!(
         "{}",
         super::findings_status_line(
             &format!(
@@ -111,11 +111,11 @@ fn print_duplication_stats(report: &DuplicationReport, elapsed: Duration, run_fa
         )
     );
     if stats.duplication_percentage > 80.0 {
-        eprintln!(
+        errln!(
             "  {}",
             "Note: rates above 80% often indicate mirrored or generated directories.".dimmed()
         );
-        eprintln!("  {}", "Consider ignorePatterns for them.".dimmed());
+        errln!("  {}", "Consider ignorePatterns for them.".dimmed());
     }
 }
 
@@ -523,7 +523,7 @@ pub(in crate::report) fn print_duplication_summary(
 ) {
     if report.clone_groups_total() == 0 {
         if !quiet {
-            eprintln!(
+            errln!(
                 "{}",
                 format!(
                     "\u{2713} No duplication found ({:.2}s)",
@@ -552,7 +552,7 @@ pub(in crate::report) fn print_duplication_summary(
     print_duplication_summary_scope_note(report);
 
     if !quiet {
-        eprintln!(
+        errln!(
             "{}",
             super::findings_status_line(
                 &format!(
@@ -634,7 +634,7 @@ pub(in crate::report) fn print_grouped_duplication_human(
     run_fails: bool,
 ) {
     if !quiet {
-        eprintln!();
+        errln!();
     }
 
     if print_empty_grouped_duplication(grouping, elapsed, quiet) {
@@ -657,7 +657,7 @@ fn print_empty_grouped_duplication(
         return false;
     }
     if !quiet {
-        eprintln!(
+        errln!(
             "{}",
             format!(
                 "\u{2713} No code duplication found ({:.2}s)",
@@ -824,7 +824,7 @@ fn print_grouped_duplication_footer(
 ) {
     let stats = &report.stats;
     if !quiet {
-        eprintln!(
+        errln!(
             "{}",
             super::findings_status_line(
                 &format!(
@@ -839,7 +839,7 @@ fn print_grouped_duplication_footer(
             )
         );
         for line in grouped_duplication_notes(grouping.mode) {
-            eprintln!("{line}");
+            errln!("{line}");
         }
     }
 }

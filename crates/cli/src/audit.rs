@@ -1023,7 +1023,7 @@ fn print_audit_warnings(
     if let Some(message) = outcome.attribution.worsened_diagnostic
         && !matches!(opts.output, fallow_config::OutputFormat::Json)
     {
-        eprintln!("{message}");
+        errln!("{message}");
     }
     if !matches!(opts.output, fallow_config::OutputFormat::Human)
         || opts.flags.contains(AuditFlags::QUIET)
@@ -1041,7 +1041,7 @@ fn print_audit_warnings(
     .into_iter()
     .flatten()
     {
-        eprintln!(
+        errln!(
             "{}",
             crate::report::human_status_line(
                 crate::report::HumanStatus::Warning,

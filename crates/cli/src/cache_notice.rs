@@ -74,7 +74,7 @@ pub fn maybe_print_created_notice() -> bool {
     if candidate.existed_before || !candidate.cache_dir.exists() {
         return false;
     }
-    eprintln!(
+    errln!(
         "note: caching analysis to {} (set FALLOW_CACHE_DIR or cache.dir to relocate, --no-cache to disable)",
         display_cache_dir(&candidate.root, &candidate.cache_dir)
     );

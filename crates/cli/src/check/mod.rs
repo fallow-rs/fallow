@@ -545,7 +545,7 @@ fn warn_scoped_regression_save(opts: &CheckOptions<'_>) {
     {
         return;
     }
-    eprintln!(
+    errln!(
         "Warning: saving regression baseline from a scoped run (--changed-since, \
          --workspace, --changed-workspaces, a path, or --only-analyses/--skip-analyses architecture). \
          The baseline will reflect only scoped results, not the full project."
@@ -781,7 +781,7 @@ fn warn_test_side_filters_in_production(filters: &FindingFilters) {
         .explicit()
         .includes(Selector::TestOnlyExports)
     {
-        eprintln!(
+        errln!(
             "Warning: --only-rules test-only-export finds nothing in production mode. A production run can report unused exports and unused types."
         );
     }
@@ -790,7 +790,7 @@ fn warn_test_side_filters_in_production(filters: &FindingFilters) {
         .explicit()
         .includes(Selector::LowSignalTests)
     {
-        eprintln!(
+        errln!(
             "Warning: --only-rules low-signal-test finds nothing in production mode because production mode skips test files."
         );
     }
@@ -1314,7 +1314,7 @@ fn envelope_baseline_staleness(result: &CheckResult) -> Option<fallow_output::Ba
 
 fn print_type_aware_completeness_failure(result: &CheckResult, quiet: bool) {
     if !quiet && type_aware_completeness_incomplete(result) {
-        eprintln!(
+        errln!(
             "{}",
             crate::report::human_status_line(
                 crate::report::HumanStatus::Warning,
@@ -1339,7 +1339,7 @@ fn print_type_aware_warnings(result: &CheckResult, quiet: bool) {
         return;
     }
     for warning in &result.type_aware_warnings {
-        eprintln!(
+        errln!(
             "{}",
             crate::report::human_status_line(
                 crate::report::HumanStatus::Warning,
@@ -1356,7 +1356,7 @@ fn print_load_data_key_abstain_note(result: &CheckResult, quiet: bool) {
     {
         return;
     }
-    eprintln!(
+    errln!(
         "Note: unused-load-data-key abstained project-wide (a whole-object use of \
          page.data / $page.data was seen; any returned key could be read reflectively)."
     );
@@ -1376,7 +1376,7 @@ fn print_unused_component_props_exempted_note(result: &CheckResult, quiet: bool)
     }
     let count = result.results.unused_component_props_exempted;
     let noun = if count == 1 { "prop" } else { "props" };
-    eprintln!(
+    errln!(
         "Note: {count} component {noun} exempted by unusedComponentProps.ignorePattern \
          (matched on the local binding name, e.g. _stage, not the public prop name)."
     );
@@ -1421,7 +1421,7 @@ fn print_finding_id_query_note(result: &CheckResult, quiet: bool) {
             reasons.join(", ")
         )
     };
-    eprintln!(
+    errln!(
         "Finding ids: {} requested, {} found, {} missing{verdict}.",
         query.requested.len(),
         query.found.len(),

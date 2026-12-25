@@ -49,7 +49,7 @@ fn tool_missing(tool: &str) -> bool {
 fn skip_without_tools() -> bool {
     for tool in ["jq", "git"] {
         if tool_missing(tool) {
-            eprintln!("skipping: {tool} not on PATH");
+            errln!("skipping: {tool} not on PATH");
             return true;
         }
     }

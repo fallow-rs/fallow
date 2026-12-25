@@ -303,7 +303,7 @@ pub(super) fn note_inert_health_flags(
     .filter_map(|(set, flag)| set.then_some(flag))
     .collect();
     if !inert.is_empty() {
-        eprintln!(
+        errln!(
             "Note: {} did not run: this audit skips the health sub-analysis.",
             inert.join(", ")
         );

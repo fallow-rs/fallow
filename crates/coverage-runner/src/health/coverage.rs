@@ -1178,7 +1178,7 @@ fn run_sidecar(
 
     if !output_data.stderr.is_empty() && !quiet {
         let stderr = String::from_utf8_lossy(&output_data.stderr);
-        eprint!("{stderr}");
+        errprint!("{stderr}");
     }
 
     check_sidecar_exit_status(&output_data)?;

@@ -1851,13 +1851,9 @@ pub fn run_stdio_server() -> std::process::ExitCode {
     let runtime = match runtime::build_server_runtime() {
         Ok(runtime) => runtime,
         Err(error) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "startup failure diagnostic writes to stderr by design"
-            )]
-            {
-                eprintln!("fallow-lsp: failed to start tokio runtime: {error}");
-            }
+            fallow_output::host::error_emit::write_stderr_line(format_args!(
+                "fallow-lsp: failed to start tokio runtime: {error}"
+            ));
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -1875,6 +1871,7 @@ async fn serve_stdio() -> std::process::ExitCode {
         .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
         .with_writer(std::io::stderr)
         .with_ansi(false)
+        .log_internal_errors(false)
         .finish()
         .with(stderr_log::stderr_log_filter(
             std::env::var("RUST_LOG").ok().as_deref(),

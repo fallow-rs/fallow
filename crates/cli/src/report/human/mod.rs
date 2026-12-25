@@ -110,14 +110,14 @@ const WARN_ONLY_HINT: &str =
 /// Describe the default behavior so the hint also applies inside an audit.
 pub fn print_warn_only_hint(run_fails: bool) {
     if !run_fails {
-        eprintln!("  {}", WARN_ONLY_HINT.dimmed());
+        errln!("  {}", WARN_ONLY_HINT.dimmed());
     }
 }
 
 /// Print the final status line of a dead-code report that has findings, and
 /// then the hint of [`print_warn_only_hint`].
 pub fn print_check_status_line(text: &str, run_fails: bool) {
-    eprintln!("{}", findings_status_line(text, run_fails));
+    errln!("{}", findings_status_line(text, run_fails));
     print_warn_only_hint(run_fails);
 }
 

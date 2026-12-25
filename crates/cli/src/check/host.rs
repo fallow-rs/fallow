@@ -88,7 +88,7 @@ impl fallow_engine::programmatic::DeadCodeHost for CheckHost<'_> {
         if let Some(hidden) = results.misplaced_dependencies_hidden
             && (hidden > 0 || opts.regression_opts.fail_on_regression)
         {
-            eprintln!(
+            errln!(
                 "Note: This selection excludes misplaced dependencies ({hidden} before baseline comparison). Use --only-rules unused-deps,misplaced-deps to keep the v3 selection."
             );
         }

@@ -46,7 +46,7 @@ pub(in crate::report) fn print_performance_human(
     duplication_concurrent: bool,
 ) {
     for line in build_performance_report_lines(t, process, duplication_concurrent) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 
@@ -442,7 +442,7 @@ fn push_work_counter_lines(lines: &mut Vec<String>, c: &PipelineCounters) {
 
 pub(in crate::report) fn print_health_performance_human(t: &fallow_output::HealthTimings) {
     for line in build_health_performance_lines(t) {
-        eprintln!("{line}");
+        errln!("{line}");
     }
 }
 

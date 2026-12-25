@@ -1,10 +1,5 @@
 //! Health baseline filesystem IO.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "health baseline save/load preserves existing human stderr notes"
-)]
-
 use crate::baseline::{
     BaselineFile, BaselineKind, BaselineSettings, HealthBaselineData, HealthBaselineMode,
 };
@@ -67,7 +62,7 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
                 }
             }
             if !quiet {
-                eprintln!("Saved health baseline to {}", display_path(save_path));
+                errln!("Saved health baseline to {}", display_path(save_path));
             }
             crate::baseline_location::warn_if_in_cache_dir(save_path, cache_dir, config_root);
             Ok(())
@@ -147,7 +142,7 @@ pub(super) fn load_health_baseline(
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
-        eprintln!("Comparing against health baseline: {shown}");
+        errln!("Comparing against health baseline: {shown}");
     }
     let counts = StalenessCounts {
         baseline_entries,
@@ -172,7 +167,7 @@ pub(super) fn load_health_baseline(
             root,
         );
         if counts.moved_entries > 0 {
-            eprintln!(
+            errln!(
                 "Note: {} baseline entr{} matched through a followed file move.",
                 counts.moved_entries,
                 if counts.moved_entries == 1 {

@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stderr,
-    reason = "human stderr notes for snapshots and trends are preserved from the health pipeline"
-)]
-
 use std::path::Path;
 
 use crate::health::HealthExecutionFlags;
@@ -333,7 +328,7 @@ fn save_snapshot(input: SnapshotInput<'_>) -> Result<(), HealthError> {
     match vital_signs::save_snapshot(&snapshot, input.opts.root, explicit) {
         Ok(saved_path) => {
             if !input.opts.flags.contains(HealthExecutionFlags::QUIET) {
-                eprintln!("Saved vital signs snapshot to {}", saved_path.display());
+                errln!("Saved vital signs snapshot to {}", saved_path.display());
             }
             Ok(())
         }
@@ -352,7 +347,7 @@ fn load_health_trend_baseline(
         return Ok(None);
     }
     if opts.changed_since.is_some() && !opts.flags.contains(HealthExecutionFlags::QUIET) {
-        eprintln!(
+        errln!(
             "warning: --trend comparison may be inaccurate with --changed-since; \
              snapshots are typically from full-project runs"
         );
@@ -372,7 +367,7 @@ fn load_health_trend_baseline(
         .map_err(|message| HealthError::message(message, 2))?;
     let Some(baseline) = baseline else {
         if !opts.flags.contains(HealthExecutionFlags::QUIET) {
-            eprintln!(
+            errln!(
                 "No snapshots found. Run `fallow health --save-snapshot` to save a \
                  baseline, then use --trend on subsequent runs to track progress."
             );

@@ -23,11 +23,6 @@
 //! emitted whenever a baseline was loaded, with or without this flag, so the
 //! flag still changes nothing but the exit code and the stderr line.
 
-#![allow(
-    clippy::print_stderr,
-    reason = "the gate explains a non-zero exit on stderr, like the other CLI gates"
-)]
-
 use fallow_engine::baseline::{BaselineKind, BaselineStaleness, health_stale_baseline_gate_trips};
 use fallow_output::{BaselineMode, BaselineScopeReasons, ScopeReason};
 use std::path::{Path, PathBuf};
@@ -116,7 +111,7 @@ pub fn gate_failed(
         return false;
     };
     if loaded.staleness.less_complete {
-        eprintln!(
+        errln!(
             "Note: --fail-on-stale-baseline did not run: the type-aware result of this run is \
              less complete than the result that saved {}, so this run can miss findings that \
              the file holds.",
@@ -193,7 +188,7 @@ pub fn note_stood_down(path: Option<&Path>, enabled: bool, reason: &str) {
     let Some(path) = path else {
         return;
     };
-    eprintln!(
+    errln!(
         "Note: --fail-on-stale-baseline did not run: {reason}, so the baseline {} was not judged.",
         path.display(),
     );
@@ -299,7 +294,7 @@ fn report_gate(report: &GateReport<'_>) -> bool {
         // and `--changed-since` are ordinary CI shapes, and a job that believes
         // it gates would otherwise stay green forever.
         if change_scoped && entries > 0 {
-            eprintln!(
+            errln!(
                 "Note: --fail-on-stale-baseline did not run: {}",
                 stand_down_note(report)
             );
@@ -309,19 +304,19 @@ fn report_gate(report: &GateReport<'_>) -> bool {
     let stale = entries.saturating_sub(matched);
     let prune_cmd = expected.prune_command_for_root(path, saved_mode, report.root);
     match (stale > 0, tightenable > 0) {
-        (true, false) => eprintln!(
+        (true, false) => errln!(
             "Baseline gate failed: {stale} of {entries} entries in {} matched no current {noun}. \
              Remove only the stale entries with: {prune_cmd}, or re-save with: --save-baseline {}",
             path.display(),
             path.display(),
         ),
-        (false, true) => eprintln!(
+        (false, true) => errln!(
             "Baseline gate failed: {tightenable} of {entries} entries in {} can be tightened to a \
              lower severity. Tighten them with: {prune_cmd}, or re-save with: --save-baseline {}",
             path.display(),
             path.display(),
         ),
-        _ => eprintln!(
+        _ => errln!(
             "Baseline gate failed: {stale} of {entries} entries in {} matched no current {noun}, \
              and {tightenable} can be tightened to a lower severity. Update the baseline with: \
              {prune_cmd}, or re-save with: --save-baseline {}",

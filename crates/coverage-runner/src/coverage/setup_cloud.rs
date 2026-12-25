@@ -178,7 +178,7 @@ fn print_and_exit(
     ) {
         Ok(payload) => payload,
         Err(err) => {
-            eprintln!("fallow coverage setup --cloud: failed to build JSON output: {err}");
+            errln!("fallow coverage setup --cloud: failed to build JSON output: {err}");
             return exit_invalid_input();
         }
     };
@@ -189,7 +189,7 @@ fn print_and_exit(
             ExitCode::from(exit)
         }
         Err(err) => {
-            eprintln!("fallow coverage setup --cloud: failed to write JSON output: {err}");
+            errln!("fallow coverage setup --cloud: failed to write JSON output: {err}");
             exit_invalid_input()
         }
     }
@@ -717,7 +717,7 @@ fn wait_for_activation(
                 if progress {
                     let report = progress_line(&data);
                     if report != last_report {
-                        eprintln!("{report}");
+                        errln!("{report}");
                         last_report = report;
                     }
                 }
@@ -733,7 +733,7 @@ fn wait_for_activation(
             }
             Err(ReadError::Retry(message)) => {
                 if progress {
-                    eprintln!("fallow coverage setup --cloud: {message}; retrying");
+                    errln!("fallow coverage setup --cloud: {message}; retrying");
                 }
             }
             Err(ReadError::Stop(err)) => {
