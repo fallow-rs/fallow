@@ -310,6 +310,8 @@ mod strapi_plugin;
 mod stylelint_config_strings;
 #[path = "integration_test/svelte_dead_event.rs"]
 mod svelte_dead_event;
+#[path = "integration_test/svelte_props_duplicate_export.rs"]
+mod svelte_props_duplicate_export;
 #[path = "integration_test/symlink_root_containment.rs"]
 mod symlink_root_containment;
 #[path = "integration_test/tool_convention_entries.rs"]

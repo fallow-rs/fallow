@@ -2576,6 +2576,10 @@ Two modules that overlay each other both stay. A module that imports `X` under
 an alias and declares its own `X` without the star re-export is a wrapper.
 Importers see two `X` exports with different behavior, so the group keeps the
 wrapper.
+A group also drops each export of a Svelte instance script. Such an `export`
+declares a prop or a member of the component instance, not a module export. The
+extractor records the byte range of that script as the semantic fact
+`SvelteInstanceScript`. The module script keeps its exports in the group.
 `duplicate-export-alias` is a different rule: it reads the export surface of one
 file, not the names of several files. It groups the `ResolvedModule` exports by
 binding: a local export by its local name and type-only flag, a named re-export

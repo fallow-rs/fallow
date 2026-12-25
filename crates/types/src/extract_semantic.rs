@@ -173,6 +173,23 @@ pub enum SemanticFact {
     /// An `async` static method that resolves to an instance of its class.
     /// Appended because bitcode encodes enum variants by ordinal.
     AsyncStaticFactory(AsyncStaticFactoryFact),
+    /// The bytes of a Svelte instance script that has an `export`.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    SvelteInstanceScript(SvelteInstanceScriptFact),
+}
+
+/// The byte range of the instance script of a Svelte component.
+///
+/// An `export` in this script declares a prop or a member of the component
+/// instance. Only the module script (`<script context="module">` or
+/// `<script module>`) declares module exports.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SvelteInstanceScriptFact {
+    /// Byte offset of the start of the script body.
+    pub start: u32,
+    /// Byte offset of the end of the script body.
+    pub end: u32,
 }
 
 /// A string URL of a worker script.
