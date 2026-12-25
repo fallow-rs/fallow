@@ -34,6 +34,7 @@ const fn gap_reason_phrase(reason: Option<SemanticGapReason>) -> &'static str {
         Some(SemanticGapReason::FrameworkContractProvenance) => {
             "unverified framework package provenance"
         }
+        Some(SemanticGapReason::UnresolvedTypes) => "an unresolved import that can hide a use",
         Some(SemanticGapReason::Capacity) => "the configured semantic capacity",
         Some(SemanticGapReason::UnsupportedSyntax) => "unsupported declaration syntax",
         None => "incomplete semantic evidence",

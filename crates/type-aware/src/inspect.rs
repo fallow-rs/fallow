@@ -64,8 +64,14 @@ impl api::InspectHost for InspectCompanion<'_> {
             .map(PathBuf::from)
             .collect::<Vec<_>>();
         api::inspect_symbol(session, file, export_name, |symbol, entries| {
-            let result = crate::inspect_type_aware_symbol(&config.root, &projects, symbol, entries)
-                .map_err(|e| e.to_string())?;
+            let result = crate::inspect_type_aware_symbol(
+                &config.root,
+                &projects,
+                symbol,
+                entries,
+                config.type_aware.unresolved_types,
+            )
+            .map_err(|e| e.to_string())?;
             Ok(api::InspectSymbol {
                 trace: result.trace,
                 api_surface: result.api_surface,

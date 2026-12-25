@@ -95,6 +95,7 @@ impl TypeAwareValues {
                 .collect(),
             require: self.require,
             require_explicit: section.require_explicit,
+            unresolved_types: section.unresolved_types,
             api_entry_points: section.api_entry_points.clone(),
         }
     }

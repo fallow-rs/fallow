@@ -266,6 +266,7 @@ pub fn refine_configured_dead_code_results_with_signatures(
         include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
         public_signature_entry_points,
         config.production(),
+        config.type_aware.unresolved_types,
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);
@@ -303,6 +304,7 @@ pub fn refine_configured_dead_code_results_in_session(
         include_private_type_leaks,
         include_type_coupling.then(|| coupling_entry_points.as_deref().unwrap_or(entry_points)),
         config.production(),
+        config.type_aware.unresolved_types,
     )?;
     fallow_engine::dead_code::stamp_missing_finding_ids(results, &config.root);
     fallow_engine::dead_code::filter_configured_ignored_findings(results, config);
@@ -322,7 +324,12 @@ pub fn configured_type_coupling(
 ) -> Result<SemanticCouplingOutcome, TypeAwareError> {
     let entry_points =
         fallow_engine::project_analysis::configured_api_entry_paths(config).unwrap_or_default();
-    type_coupling(root, projects, &entry_points)
+    type_coupling(
+        root,
+        projects,
+        &entry_points,
+        config.type_aware.unresolved_types,
+    )
 }
 
 fn programmatic_semantic_error(error: &TypeAwareError) -> ProgrammaticError {

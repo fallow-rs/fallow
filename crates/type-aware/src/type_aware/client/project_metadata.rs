@@ -42,6 +42,7 @@ pub(super) fn record_abstention_reason(
         SemanticGapReason::UnknownSymbol => counts.unknown_symbol += 1,
         SemanticGapReason::UnsupportedSyntax => counts.unsupported_syntax += 1,
         SemanticGapReason::Capacity => counts.capacity += 1,
+        SemanticGapReason::UnresolvedTypes => counts.unresolved_types += 1,
         SemanticGapReason::IncompleteProjectCoverage => {
             counts.incomplete_project_coverage += 1;
         }

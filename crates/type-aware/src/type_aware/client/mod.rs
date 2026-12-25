@@ -13,10 +13,13 @@ mod reconcile;
 mod response_path;
 mod response_validation;
 mod scope_files;
+mod send;
+mod unresolved_types;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use fallow_config::TypeAwareUnresolvedTypes;
 use fallow_engine::programmatic::public_signature_coverage::EntryPointSignatures;
 use fallow_types::envelope::{
     TypeAwareAbstentionCounts, TypeAwareBlockingDiagnostic, TypeAwareInvalidationKind,
@@ -74,6 +77,8 @@ use response_path::{
 };
 use response_validation::validate_response;
 use scope_files::{build_scope_files, guard_scope_files_request_size, protocol_path};
+use send::{SemanticRequestTransport, run_single_query};
+use unresolved_types::accept_response;
 
 const EVIDENCE_LIMIT: usize = 40;
 /// A type-coupling result is one project-wide report, not one symbol, so it
@@ -532,6 +537,7 @@ pub fn refine_dead_code_results(
     type_coupling: Option<&[PathBuf]>,
     public_signature_entry_points: Option<&[PathBuf]>,
     production: bool,
+    unresolved_types: TypeAwareUnresolvedTypes,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     let candidates = std::mem::take(&mut results.constant_parameter_candidates);
     let outcome = refine_dead_code_results_with_transport(
@@ -545,6 +551,7 @@ pub fn refine_dead_code_results(
             type_coupling,
             public_signature_entry_points,
             production,
+            unresolved_types,
         },
         SemanticRequestTransport::OneShot,
     );
@@ -568,6 +575,7 @@ pub fn refine_dead_code_results_in_session(
     include_private_type_leaks: bool,
     type_coupling: Option<&[PathBuf]>,
     production: bool,
+    unresolved_types: TypeAwareUnresolvedTypes,
 ) -> Result<Option<SemanticDeadCodeOutcome>, TypeAwareError> {
     call_evidence::drop_candidates(results);
     let outcome = refine_dead_code_results_with_transport(
@@ -581,6 +589,7 @@ pub fn refine_dead_code_results_in_session(
             type_coupling,
             public_signature_entry_points: None,
             production,
+            unresolved_types,
         },
         SemanticRequestTransport::Session(session, changes),
     );
@@ -593,44 +602,6 @@ pub fn discard_unverified_semantic_candidates(results: &mut AnalysisResults) {
     results
         .unused_class_members
         .retain(|finding| !finding.semantic_only_candidate);
-}
-
-enum SemanticRequestTransport<'a> {
-    OneShot,
-    Session(
-        &'a mut super::transport::TypeAwareSession,
-        Option<&'a super::transport::TypeAwareFileChanges>,
-    ),
-}
-
-impl SemanticRequestTransport<'_> {
-    fn serialized_byte_len(&self, request: &SemanticRequest) -> Result<usize, TypeAwareError> {
-        match self {
-            Self::OneShot => serde_json::to_vec(request)
-                .map(|bytes| bytes.len())
-                .map_err(|error| {
-                    TypeAwareError::from(format!("failed to serialize type-aware request: {error}"))
-                }),
-            Self::Session(_, changes) => {
-                super::transport::TypeAwareSession::serialized_request_byte_len(request, *changes)
-            }
-        }
-    }
-
-    fn send(
-        &mut self,
-        root: &Path,
-        request: &SemanticRequest,
-    ) -> Result<SemanticResponse, TypeAwareError> {
-        let response: SemanticResponse = match self {
-            Self::OneShot => super::transport::run_semantic_request(root, request)?,
-            Self::Session(session, changes) => {
-                session.run_semantic_request(root, request, *changes)?
-            }
-        };
-        validate_response(request, &response)?;
-        Ok(response)
-    }
 }
 
 /// The outcome of a dead-code batch without a query to send.
@@ -660,6 +631,7 @@ fn refine_dead_code_results_with_transport(
         type_coupling,
         public_signature_entry_points,
         production,
+        unresolved_types,
     } = scope;
     if !include_symbol_use {
         discard_unverified_semantic_candidates(results);
@@ -714,7 +686,7 @@ fn refine_dead_code_results_with_transport(
         &mut request,
         &mut targets,
         has_signature_query,
-        |request| transport.send(&canonical_root, request),
+        |request| transport.send(&canonical_root, request, unresolved_types),
     )?;
     let mut outcome = match sent.response {
         Some(response) => apply_dead_code_response(
@@ -755,6 +727,8 @@ pub fn trace_symbol(
             id: 0,
             symbol: symbol.clone(),
         },
+        // This operation has no input gaps.
+        TypeAwareUnresolvedTypes::Warn,
     )?;
     let result = response.results.first().ok_or_else(|| {
         TypeAwareError::from("type-aware trace response omitted its query result".to_string())
@@ -838,6 +812,8 @@ pub fn symbol_impact(
             id: 0,
             symbol: symbol.clone(),
         },
+        // This operation has no input gaps.
+        TypeAwareUnresolvedTypes::Warn,
     )?;
     let result = response.results.first().ok_or_else(|| {
         TypeAwareError::from("type-aware impact response omitted its query result".to_string())
@@ -963,6 +939,7 @@ pub fn inspect_symbol(
     projects: &[PathBuf],
     symbol: SemanticSymbol,
     entry_points: &[PathBuf],
+    unresolved_types: TypeAwareUnresolvedTypes,
 ) -> Result<SemanticInspectOutcome, TypeAwareError> {
     let canonical_root = dunce::canonicalize(root).map_err(|error| {
         TypeAwareError::from(format!(
@@ -1004,9 +981,11 @@ pub fn inspect_symbol(
             },
         ],
     };
-    let response: SemanticResponse =
-        super::transport::run_semantic_request(&canonical_root, &request)?;
-    validate_response(&request, &response)?;
+    let response = accept_response(
+        &request,
+        super::transport::run_semantic_request(&canonical_root, &request)?,
+        unresolved_types,
+    )?;
     let trace_result = response
         .results
         .iter()
@@ -1104,6 +1083,7 @@ pub fn type_coupling(
     root: &Path,
     projects: &[PathBuf],
     entry_points: &[PathBuf],
+    unresolved_types: TypeAwareUnresolvedTypes,
 ) -> Result<SemanticCouplingOutcome, TypeAwareError> {
     let canonical_root = dunce::canonicalize(root).map_err(|error| {
         TypeAwareError::from(format!(
@@ -1121,6 +1101,7 @@ pub fn type_coupling(
             include_cycles: true,
             evidence_limit: TYPE_COUPLING_EVIDENCE_LIMIT,
         },
+        unresolved_types,
     )?;
     let result = response.results.first().ok_or_else(|| {
         TypeAwareError::from("type-aware coupling response omitted its query result".to_string())
@@ -1285,34 +1266,6 @@ fn build_coupling_outcome(
         warnings,
     };
     SemanticCouplingOutcome { type_aware, report }
-}
-
-fn run_single_query(
-    root: &Path,
-    projects: &[PathBuf],
-    query: SemanticQuery,
-) -> Result<(SemanticRequest, SemanticResponse), TypeAwareError> {
-    let canonical_root = dunce::canonicalize(root).map_err(|error| {
-        TypeAwareError::from(format!(
-            "failed to resolve project root {}: {error}",
-            root.display()
-        ))
-    })?;
-    let request = SemanticRequest {
-        protocol_version: PROTOCOL_VERSION,
-        operation: OPERATION,
-        root: canonical_root.to_string_lossy().into_owned(),
-        projects: projects
-            .iter()
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect(),
-        evidence_limit: EVIDENCE_LIMIT,
-        scope_files: None,
-        queries: vec![query],
-    };
-    let response = super::transport::run_semantic_request(&canonical_root, &request)?;
-    validate_response(&request, &response)?;
-    Ok((request, response))
 }
 
 fn semantic_identity(
@@ -1725,6 +1678,7 @@ const fn unresolved_gap(reason: Option<SemanticGapReason>) -> bool {
                 | SemanticGapReason::UnknownSymbol
                 | SemanticGapReason::IncompleteProjectCoverage
                 | SemanticGapReason::FrameworkContractProvenance
+                | SemanticGapReason::UnresolvedTypes
                 | SemanticGapReason::Capacity
         )
     )

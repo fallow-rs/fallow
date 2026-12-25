@@ -235,7 +235,7 @@ const MAX_EXTENDS_DEPTH: usize = 8;
 ///   external plugins, rule packs);
 /// - the settings that a surface changes after resolution: production mode,
 ///   `includeEntryExports`, `showCascade`, the effective rules, the type-aware mode,
-///   requirement and project list, the file size limit;
+///   requirement, unresolved types policy and project list, the file size limit;
 /// - the root-relative path and content of the repository ignore files, the
 ///   `package.json` files, the `tsconfig*.json` and `jsconfig*.json` files and
 ///   the `extends` files they name, the files that can name a Tailwind config
@@ -262,9 +262,10 @@ fn analysis_fingerprint_for_version(config: &ResolvedConfig, version: &str) -> S
         .map(|project| root_relative_text(&config.root, project))
         .collect();
     let type_aware = format!(
-        "{}:{}:{}",
+        "{}:{}:{}:{}",
         config.type_aware.enabled,
         serde_json::to_string(&config.type_aware.require).unwrap_or_default(),
+        serde_json::to_string(&config.type_aware.unresolved_types).unwrap_or_default(),
         projects.join("|")
     );
     let max_file_size = config

@@ -54,6 +54,7 @@ pub(super) struct DeadCodeRequestScope<'a> {
     pub(super) type_coupling: Option<&'a [PathBuf]>,
     pub(super) public_signature_entry_points: Option<&'a [PathBuf]>,
     pub(super) production: bool,
+    pub(super) unresolved_types: TypeAwareUnresolvedTypes,
 }
 
 /// The semantic queries of one dead-code batch.
@@ -75,6 +76,7 @@ pub(super) fn build_dead_code_queries_for_scope(
         type_coupling,
         public_signature_entry_points,
         production: _,
+        unresolved_types: _,
     } = scope;
     let mut queries = Vec::new();
     let mut targets = BTreeMap::new();
@@ -179,6 +181,7 @@ pub(super) fn build_dead_code_queries(
             type_coupling,
             public_signature_entry_points: None,
             production: false,
+            unresolved_types: TypeAwareUnresolvedTypes::Warn,
         },
     )
 }
@@ -612,6 +615,7 @@ mod tests {
                 type_coupling: None,
                 public_signature_entry_points: Some(&sig_entry),
                 production: false,
+                unresolved_types: fallow_config::TypeAwareUnresolvedTypes::Warn,
             },
         )
         .expect("build batch with signature reservation");

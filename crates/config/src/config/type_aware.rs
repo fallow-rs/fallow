@@ -35,6 +35,18 @@ impl From<TypeAwareRequire> for fallow_types::semantic::SemanticCompletenessRequ
     }
 }
 
+/// The effect of an unresolved import on the queries that it can affect.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum TypeAwareUnresolvedTypes {
+    /// Record the gap in `input_gaps` and keep the query status (default).
+    #[default]
+    Warn,
+    /// Give each affected query the status `partial` with the reason `unresolved-types`. With `require: "complete"`, the gate fails.
+    Incomplete,
+}
+
 /// Shared opt-in configuration for type-aware analysis.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -55,6 +67,15 @@ pub struct TypeAwareConfig {
     #[doc(hidden)]
     pub require_explicit: bool,
 
+    /// Whether an unresolved import only warns (`warn`, default) or makes each query that it can affect incomplete (`incomplete`).
+    ///
+    /// An import does not resolve when a dependency is not installed, or when a workspace package has no build output. The type checker can then miss a use or a type. Set `incomplete` together with `require: "complete"` to fail the gate on such a gap.
+    #[serde(
+        default,
+        skip_serializing_if = "is_default_type_aware_unresolved_types"
+    )]
+    pub unresolved_types: TypeAwareUnresolvedTypes,
+
     /// Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).
     ///
     /// Use this (for example, `["src/api/index.ts"]`) for an application with no `exports`, `main`, `module` or `types` field. When the list is set, the coupling query uses only these files and does not read `package.json`. A pattern that selects no file is reported as an unresolved entry point. The runtime `entry` setting does not select an API entry point. A single `*` matches within one path segment; use `**` to match across directories.
@@ -70,13 +91,22 @@ fn is_default_type_aware_require(value: &TypeAwareRequire) -> bool {
     matches!(value, TypeAwareRequire::BestEffort)
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if callbacks receive field values by reference"
+)]
+fn is_default_type_aware_unresolved_types(value: &TypeAwareUnresolvedTypes) -> bool {
+    matches!(value, TypeAwareUnresolvedTypes::Warn)
+}
+
 impl TypeAwareConfig {
-    /// True when the section equals its default (disabled, no projects, best-effort, no API entry points), so serialization can omit it.
+    /// True when the section equals its default (disabled, no projects, best-effort, unresolved types only warn, no API entry points), so serialization can omit it.
     #[must_use]
     pub fn is_default(&self) -> bool {
         !self.enabled
             && self.projects.is_empty()
             && self.require == TypeAwareRequire::BestEffort
+            && self.unresolved_types == TypeAwareUnresolvedTypes::Warn
             && self.api_entry_points.is_empty()
     }
 }

@@ -326,6 +326,13 @@ export type StaleThresholdOverrideLevel = "no-match" | "stale";
  */
 export type TypeAwareRequire = "best-effort" | "complete";
 /**
+ * The effect of an unresolved import on the queries that it can affect.
+ *
+ * This interface was referenced by `FallowConfig`'s JSON-Schema
+ * via the `definition` "TypeAwareUnresolvedTypes".
+ */
+export type TypeAwareUnresolvedTypes = "warn" | "incomplete";
+/**
  * Single callee pattern or list of patterns for a `from` zone.
  *
  * This interface was referenced by `FallowConfig`'s JSON-Schema
@@ -1796,6 +1803,12 @@ export interface TypeAwareConfig {
    * Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).
    */
   require?: "best-effort" | "complete";
+  /**
+   * Whether an unresolved import only warns (`warn`, default) or makes each query that it can affect incomplete (`incomplete`).
+   *
+   * An import does not resolve when a dependency is not installed, or when a workspace package has no build output. The type checker can then miss a use or a type. Set `incomplete` together with `require: "complete"` to fail the gate on such a gap.
+   */
+  unresolvedTypes?: "warn" | "incomplete";
   /**
    * Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).
    *
@@ -4920,6 +4933,12 @@ export interface TypeAwareConfig1 {
    * Whether incomplete type-aware analysis only warns (`best-effort`, default) or fails the gate (`complete`).
    */
   require?: "best-effort" | "complete";
+  /**
+   * Whether an unresolved import only warns (`warn`, default) or makes each query that it can affect incomplete (`incomplete`).
+   *
+   * An import does not resolve when a dependency is not installed, or when a workspace package has no build output. The type checker can then miss a use or a type. Set `incomplete` together with `require: "complete"` to fail the gate on such a gap.
+   */
+  unresolvedTypes?: "warn" | "incomplete";
   /**
    * Project-root-relative source files or globs that select the public API entry points of the type-coupling scope (default: `[]`).
    *

@@ -50,7 +50,7 @@ fn add_type_aware_field_definitions(meta: &mut fallow_types::envelope::Meta) {
         ),
         (
             "type_aware.queries[].input_gaps".to_owned(),
-            "Unresolved types that can hide a use or a type from a query, as a count for each kind. Absent when the query has no gap. A gap does not change the query status.".to_owned(),
+            "Unresolved types that can hide a use or a type from a query, as a count for each kind. Absent when the query has no gap. A gap changes the query status only when typeAware.unresolvedTypes is incomplete.".to_owned(),
         ),
         (
             "type_aware.candidate_decisions".to_owned(),
@@ -315,6 +315,13 @@ const ABSTENTION_REASON_METRICS: &[(&str, &str, &str, &str, &str)] = &[
         "Candidates retained because the type checker could not resolve named Svelte virtual-module exports.",
         UNRESOLVED_RANGE,
         "zero means no candidate depended on unavailable Svelte virtual-module exports",
+    ),
+    (
+        "type_aware.abstention_reasons.unresolved_types",
+        "Unresolved-types Reason Count",
+        "Candidates retained because an unresolved import can hide a use, when typeAware.unresolvedTypes is incomplete.",
+        UNRESOLVED_RANGE,
+        "zero means no retained candidate depends on an unresolved import",
     ),
     (
         "type_aware.abstention_reasons.unknown_symbol",
