@@ -41,6 +41,7 @@ mod audit_fail_on_findings_tests;
 mod audit_fail_on_weakening_tests;
 mod audit_focus_components_tests;
 mod audit_introduced_clone_rule_tests;
+mod audit_merge_base_tests;
 mod audit_moved_code_tests;
 mod audit_orphaned_code_tests;
 mod audit_policy_relaxed_tests;

@@ -753,11 +753,23 @@ fn retain_gate_newly_reachable(
              --diff-file and --diff-stdin do not identify a base tree.",
         ));
     };
-    let Some(base_sha) = resolve_base_sha(opts.root(), base_ref) else {
+    let Some(tip) = resolve_base_sha(opts.root(), base_ref) else {
         return Err(input_error(format!(
             "fallow security --gate newly-reachable could not resolve base ref '{base_ref}'."
         )));
     };
+    // The tip of a base branch can miss an import that the branch still has.
+    // A shallow clone can have the base commit without a merge base. GitLab
+    // names the merge base itself there, so the gate compares with the ref.
+    let merge_base = crate::resolved_audit_base::compare_commit(opts.root(), base_ref);
+    let base_sha = merge_base.unwrap_or_else(|| {
+        tracing::warn!(
+            "fallow security --gate newly-reachable found no merge base of '{base_ref}' and HEAD, \
+             so it compares with commit {tip}. In a shallow clone, fetch more history \
+             (`fetch-depth: 0` in GitHub Actions, `GIT_DEPTH: 0` in GitLab CI)."
+        );
+        tip
+    });
     let base = cached_or_computed_base(opts, config, &base_sha, || {
         compute_base_security_snapshot(opts, config, base_ref, &base_sha)
     })?;
@@ -822,7 +834,8 @@ fn compute_base_security_snapshot(
 
 fn resolve_base_sha(root: &Path, base: &str) -> Option<String> {
     let result = crate::changed_files::git_command_in(root)
-        .args(["rev-parse", "--verify", "--end-of-options", base])
+        .args(["rev-parse", "--verify", "--end-of-options"])
+        .arg(format!("{base}^{{commit}}"))
         .output()
         .ok()?;
     result

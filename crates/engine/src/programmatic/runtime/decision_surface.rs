@@ -32,7 +32,10 @@ pub fn run_decision_surface(
     options: &DecisionSurfaceOptions,
 ) -> ProgrammaticResult<DecisionSurfaceProgrammaticOutput> {
     let start = Instant::now();
-    let (surface, exit_code) = match compare(options, false)? {
+    let base = super::audit_base_ref::resolve_audit_base_ref(&audit_options_for_decision_surface(
+        options,
+    ))?;
+    let (surface, exit_code) = match compare(options, &base, false)? {
         Compared::Changes(comparison) => (comparison.surface, EXIT_OK),
         Compared::NoChanges => (fallow_output::DecisionSurface::default(), EXIT_OK),
         Compared::NoBase => (
@@ -65,9 +68,11 @@ struct Comparison {
     base: AuditKeySnapshot,
 }
 
-fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<Compared> {
-    let audit_options = audit_options_for_decision_surface(options);
-    let resolved_base = super::audit_base_ref::resolve_audit_base_ref(&audit_options)?;
+fn compare(
+    options: &DecisionSurfaceOptions,
+    resolved_base: &repo_refs::ResolvedAuditBase,
+    brief: bool,
+) -> ProgrammaticResult<Compared> {
     let analysis = AnalysisOptions {
         changed_since: Some(resolved_base.git_ref.clone()),
         ..options.analysis.clone()
@@ -84,12 +89,13 @@ fn compare(options: &DecisionSurfaceOptions, brief: bool) -> ProgrammaticResult<
     let head =
         resolved.install(|| analyze(&resolved, &analysis, Some(&changed_files), None, brief))?;
     let manifests = changed_manifests(&resolved.root, &changed_files);
-    let renames = renamed_files(&resolved.root, &resolved_base.git_ref);
+    let compare_commit = resolved_base.compare_commit(&resolved.root);
+    let renames = renamed_files(&resolved.root, &compare_commit);
     let old_paths = renamed_old_paths(&resolved.root, &renames);
     let mut base = compute_base_decision_snapshot(
         options,
         &resolved.root,
-        &resolved_base.git_ref,
+        &compare_commit,
         &BaseManifests {
             manifests: &manifests,
             old_paths: &old_paths,
@@ -901,6 +907,83 @@ mod tests {
         assert!(
             inherited.is_empty() && emitted.is_empty(),
             "the inherited base must absorb the default-branch work: {inherited:?}"
+        );
+    }
+
+    #[test]
+    fn audit_brief_treats_the_changes_of_an_inherited_base_as_inherited() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        branch_that_merged_the_default_branch(root);
+        let brief = super::super::run_audit_brief(crate::programmatic::AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            ..crate::programmatic::AuditOptions::default()
+        })
+        .expect("brief should run");
+        // The change set is not empty, so the empty deltas come from the compare.
+        assert_eq!(brief["changed_files_count"], 1, "{brief}");
+        for key in ["public_api_added", "public_api_removed"] {
+            let rows = brief["deltas"][key].as_array();
+            assert!(rows.is_none_or(Vec::is_empty), "{key}: {brief}");
+        }
+    }
+
+    /// After the fork, `main` removed the unused export `dead` and added the
+    /// public export `fresh`. The branch did neither.
+    #[test]
+    fn typed_runs_compare_with_the_merge_base_of_a_named_base() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        let write = |path: &str, text: &str| {
+            std::fs::write(root.join(path), text).expect("write fixture file");
+        };
+        let util = "export const used = (n: number) => n + 1;\n";
+        let dead = "\n\n\nexport const dead = 1;\n";
+        let index = "import { used } from \"./util\";\nexport const kept = used(1);\n";
+        write(
+            "package.json",
+            r#"{"name": "lib", "version": "1.0.0", "exports": {".": "./index.ts"}}"#,
+        );
+        write(".fallowrc.json", r#"{"publicPackages": ["lib"]}"#);
+        write("index.ts", index);
+        write("util.ts", &format!("{util}{dead}"));
+        git(root, &["init", "-b", "main"]);
+        git(root, &["add", "."]);
+        commit(root, "fork point");
+        git(root, &["checkout", "-b", "feature"]);
+        write("util.ts", &format!("{}{dead}", util.replace("+ 1", "+ 2")));
+        git(root, &["add", "."]);
+        commit(root, "feature");
+        git(root, &["checkout", "main"]);
+        write("util.ts", util);
+        write("index.ts", &format!("{index}export const fresh = 2;\n"));
+        git(root, &["add", "."]);
+        commit(root, "main moves");
+        git(root, &["checkout", "feature"]);
+
+        let audit = crate::programmatic::run_audit(&crate::programmatic::AuditOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                ..AnalysisOptions::default()
+            },
+            base: Some("main".to_owned()),
+            ..crate::programmatic::AuditOptions::default()
+        })
+        .expect("audit should run");
+        assert_eq!(audit.base_ref, "main");
+        assert_eq!(audit.attribution.dead_code_introduced, 0);
+        assert_eq!(audit.attribution.dead_code_inherited, 1);
+
+        let (keys, _) = decision_signals(root, Some("main".to_owned()));
+        assert!(!keys.is_empty(), "the edit of a used export is a decision");
+        assert!(
+            keys.iter().all(|key| !key.starts_with("removed:")),
+            "{keys:?}"
         );
     }
 

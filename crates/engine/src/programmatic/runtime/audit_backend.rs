@@ -158,7 +158,7 @@ pub struct PreparedAudit<'a, H> {
     pub root: &'a Path,
     /// Cache excluded from changed-file comparison.
     pub cache_dir: &'a Path,
-    /// Resolved base ref.
+    /// The commit that the run compares with.
     pub base_ref: &'a str,
     /// Additional inherited revisions.
     pub inherited_base_refs: &'a [String],
