@@ -24,6 +24,7 @@ use crate::template_usage::StaticSinkValue;
 
 use super::super::ModuleInfoExtractor;
 use super::unwrap_static_expr;
+use super::visit_param_sources::trpc_named_handler;
 
 /// The value of a function-scope `const` that cannot carry caller input.
 #[derive(Debug, Clone)]
@@ -75,8 +76,12 @@ impl ConstantBindings {
 /// Collects the names that a program writes: an assignment, an update, a
 /// `for...in` or `for...of` head, a destructuring assignment, a write through
 /// a TypeScript wrapper such as `(x as T) = v`, or a `var` declaration.
-struct WrittenNames<'s> {
-    names: &'s mut FxHashSet<String>,
+///
+/// The same walk collects the named tRPC handlers, because a handler can be
+/// declared before the call that passes it. One walk serves both sets.
+struct ProgramNameFacts<'s> {
+    written: &'s mut FxHashSet<String>,
+    trpc_handlers: &'s mut FxHashSet<String>,
 }
 
 fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
@@ -86,7 +91,7 @@ fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
     }
 }
 
-impl<'a> Visit<'a> for WrittenNames<'_> {
+impl<'a> Visit<'a> for ProgramNameFacts<'_> {
     fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
         let name = match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.as_str()),
@@ -105,7 +110,7 @@ impl<'a> Visit<'a> for WrittenNames<'_> {
             _ => None,
         };
         if let Some(name) = name {
-            self.names.insert(name.to_string());
+            self.written.insert(name.to_string());
         }
         walk::walk_simple_assignment_target(self, target);
     }
@@ -114,7 +119,7 @@ impl<'a> Visit<'a> for WrittenNames<'_> {
         &mut self,
         property: &AssignmentTargetPropertyIdentifier<'a>,
     ) {
-        self.names.insert(property.binding.name.to_string());
+        self.written.insert(property.binding.name.to_string());
         walk::walk_assignment_target_property_identifier(self, property);
     }
 
@@ -122,23 +127,32 @@ impl<'a> Visit<'a> for WrittenNames<'_> {
         if declaration.kind == VariableDeclarationKind::Var {
             for declarator in &declaration.declarations {
                 for id in declarator.id.get_binding_identifiers() {
-                    self.names.insert(id.name.to_string());
+                    self.written.insert(id.name.to_string());
                 }
             }
         }
         walk::walk_variable_declaration(self, declaration);
     }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if let Some(handler) = trpc_named_handler(call) {
+            self.trpc_handlers.insert(handler.to_string());
+        }
+        walk::walk_call_expression(self, call);
+    }
 }
 
 impl ModuleInfoExtractor {
-    /// Record the names that `program` writes. An SFC visits several
-    /// programs with one extractor, so the set keeps the names of each.
-    pub(in crate::visitor) fn record_program_written_names(&mut self, program: &Program<'_>) {
+    /// Record the names that `program` writes and the named tRPC handlers.
+    /// An SFC visits several programs with one extractor, so the set of
+    /// written names keeps the names of each.
+    pub(in crate::visitor) fn record_program_name_facts(&mut self, program: &Program<'_>) {
         if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
-        WrittenNames {
-            names: &mut self.constant_bindings.written,
+        ProgramNameFacts {
+            written: &mut self.constant_bindings.written,
+            trpc_handlers: &mut self.trpc_named_handlers,
         }
         .visit_program(program);
     }

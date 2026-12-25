@@ -1308,3 +1308,17 @@ pub(super) fn loop_head_declaration<'s, 'a>(
         _ => None,
     }
 }
+
+/// The names that a loop head declares with `let`, `const` or `using`. A `var`
+/// belongs to the function, so it gives no name.
+pub(super) fn lexical_head_names(
+    declaration: Option<&VariableDeclaration<'_>>,
+) -> FxHashSet<String> {
+    declaration
+        .filter(|declaration| declaration.kind.is_lexical())
+        .into_iter()
+        .flat_map(|declaration| &declaration.declarations)
+        .flat_map(|declarator| declarator.id.get_binding_identifiers())
+        .map(|id| id.name.to_string())
+        .collect()
+}

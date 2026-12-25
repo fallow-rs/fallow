@@ -822,7 +822,7 @@ impl<'a> ModuleInfoExtractor {
         }
 
         let Some(init) = &declarator.init else {
-            self.record_uninitialized_variable_bindings(declarator);
+            self.record_uninitialized_variable_bindings(decl.kind, declarator);
             self.record_projection_declarator(declarator);
             return;
         };

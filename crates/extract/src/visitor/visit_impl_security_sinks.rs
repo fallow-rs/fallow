@@ -567,7 +567,7 @@ fn collect_arg_idents(expr: &Expression<'_>) -> Vec<String> {
     out
 }
 
-fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
+pub(super) fn collect_arg_source_paths(expr: &Expression<'_>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     collect_source_paths_into(expr, &mut out);
     out
@@ -834,7 +834,7 @@ impl ModuleInfoExtractor {
             object_property_keys: Vec::new(),
             object_property_keys_complete: false,
             arg_idents: collect_arg_idents(input_expr),
-            arg_source_paths: collect_arg_source_paths(input_expr),
+            arg_source_paths: self.collect_arg_source_paths_with_params(input_expr),
             arg_reads_only_identifiers: false,
             span_start: expr.span.start,
             span_end: expr.span.end,
@@ -985,7 +985,7 @@ impl ModuleInfoExtractor {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(arg_expr)
+                self.collect_arg_source_paths_with_params(arg_expr)
             } else {
                 Vec::new()
             },
@@ -1803,7 +1803,7 @@ impl ModuleInfoExtractor {
                 Vec::new()
             },
             arg_source_paths: if arg_is_non_literal {
-                collect_arg_source_paths(&expr.right)
+                self.collect_arg_source_paths_with_params(&expr.right)
             } else {
                 Vec::new()
             },
@@ -1843,6 +1843,7 @@ impl ModuleInfoExtractor {
             collect_idents_into(substitution, &mut arg_idents);
             collect_source_paths_into(substitution, &mut arg_source_paths);
         }
+        self.apply_param_object_sources(&mut arg_source_paths);
         self.security_sinks.push(SinkSite {
             sink_shape: SinkShape::TaggedTemplate,
             callee_path,
@@ -1983,7 +1984,7 @@ impl ModuleInfoExtractor {
             object_property_keys: object_keys.keys,
             object_property_keys_complete: object_keys.complete,
             arg_idents: collect_arg_idents(value_expr),
-            arg_source_paths: collect_arg_source_paths(value_expr),
+            arg_source_paths: self.collect_arg_source_paths_with_params(value_expr),
             arg_reads_only_identifiers: false,
             regex_pattern: None,
             span_start: span.start,

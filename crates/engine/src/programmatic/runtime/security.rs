@@ -748,7 +748,9 @@ fn apply_security_gate(
 /// default report can miss their candidates, so each one would count as new.
 /// Version 4004 adds tainted locals, destructured request properties, and nested
 /// request chains behind `?.` (#7334).
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
+/// Version 4005 tracks tRPC parameter-object input sources (#7315). A snapshot
+/// from an earlier version can miss those candidates and report them as new.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

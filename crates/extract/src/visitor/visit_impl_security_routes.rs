@@ -18,11 +18,11 @@ pub(super) fn is_route_registration_method(method: &str) -> bool {
     )
 }
 
-pub(super) fn is_trpc_procedure_method(method: &str) -> bool {
-    matches!(method, "query" | "mutation" | "subscription")
+pub(in crate::visitor) fn is_trpc_procedure_method(method: &str) -> bool {
+    matches!(method, "query" | "mutation" | "subscription" | "use")
 }
 
-pub(super) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
+pub(in crate::visitor) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
     let Expression::StaticMemberExpression(member) = unwrap_parens(expr) else {
         return false;
     };
