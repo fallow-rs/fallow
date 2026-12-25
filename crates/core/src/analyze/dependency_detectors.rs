@@ -82,6 +82,9 @@ fn populate_unlisted_binary_findings(
             workspaces: input.workspaces,
             modules: input.modules,
             line_offsets_by_file: input.line_offsets_by_file,
+            dependency_binaries: input
+                .plugin_result
+                .map(|result| &result.dependency_binaries),
         })
         .into_iter()
         .map(fallow_types::output_dead_code::UnlistedBinaryFinding::with_actions)

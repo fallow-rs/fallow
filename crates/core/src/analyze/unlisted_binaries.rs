@@ -272,6 +272,7 @@ pub struct UnlistedBinaryInput<'a> {
     pub workspaces: &'a [fallow_config::WorkspaceInfo],
     pub modules: &'a [ModuleInfo],
     pub line_offsets_by_file: &'a LineOffsetsMap<'a>,
+    pub dependency_binaries: Option<&'a scripts::DependencyBinaries>,
 }
 
 /// One manifest of the project: its directory and its parsed `package.json`.
@@ -304,10 +305,10 @@ fn callable_scripts<'a>(
 
 /// What the project provides: the declared dependencies, their binaries, and
 /// the binaries of the project packages themselves.
-struct Provision {
+struct Provision<'a> {
     root: PathBuf,
-    bin_map: FxHashMap<String, String>,
-    declared: FxHashSet<String>,
+    bin_map: std::borrow::Cow<'a, FxHashMap<String, String>>,
+    declared: std::borrow::Cow<'a, FxHashSet<String>>,
     own_bins: FxHashSet<String>,
     /// Independent projects below the root that have no `node_modules`: each
     /// has its own lockfile or `pnpm-workspace.yaml`, and no root workspace
@@ -316,7 +317,7 @@ struct Provision {
     uninstalled_projects: Vec<PathBuf>,
 }
 
-impl Provision {
+impl Provision<'_> {
     fn is_uninstalled(&self, package_dir: &Path) -> bool {
         self.uninstalled_projects
             .iter()
@@ -467,21 +468,34 @@ fn collect_manifests<'a>(input: &UnlistedBinaryInput<'a>) -> Vec<Manifest<'a>> {
     manifests
 }
 
-fn build_provision(input: &UnlistedBinaryInput<'_>, manifests: &[Manifest<'_>]) -> Provision {
+fn build_provision<'a>(
+    input: &UnlistedBinaryInput<'a>,
+    manifests: &[Manifest<'_>],
+) -> Provision<'a> {
     let manifest_refs: Vec<&PackageJson> = manifests.iter().map(|m| m.pkg.as_ref()).collect();
-    let dep_names = scripts::all_dependency_names(&manifest_refs);
-    let declared: FxHashSet<String> = dep_names.iter().cloned().collect();
-    let nm_roots: Vec<&Path> = manifests
-        .iter()
-        .map(|m| m.dir.as_path())
-        .filter(|dir| dir.join("node_modules").is_dir())
-        .collect();
-    let bin_map = scripts::project_bin_map(
-        &nm_roots,
-        &dep_names,
-        manifest_refs.iter().copied(),
-        &declared,
-    );
+    let (bin_map, declared) = if let Some(bins) = input
+        .dependency_binaries
+        .filter(|bins| bins.root() == input.config.root)
+    {
+        (
+            std::borrow::Cow::Borrowed(bins.bin_map()),
+            std::borrow::Cow::Borrowed(bins.declared_packages()),
+        )
+    } else {
+        let dep_names = scripts::all_dependency_names(&manifest_refs);
+        let declared: FxHashSet<String> = dep_names.into_iter().collect();
+        let ws_entries: Vec<(&Path, &PackageJson)> = manifests
+            .iter()
+            .skip(1)
+            .map(|m| (m.dir.as_path(), m.pkg.as_ref()))
+            .collect();
+        let bin_map =
+            scripts::project_bin_map(&input.config.root, Some(input.pkg), &ws_entries, &declared);
+        (
+            std::borrow::Cow::Owned(bin_map),
+            std::borrow::Cow::Owned(declared),
+        )
+    };
     let own_bins = manifest_refs
         .iter()
         .flat_map(|pkg| scripts::package_bin_names(pkg))
