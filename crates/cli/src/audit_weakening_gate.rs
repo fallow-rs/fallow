@@ -103,6 +103,7 @@ impl WeakeningGateResult {
             enforced: true,
             observed: Some(observed),
             threshold: Some(0.0),
+            observed_adjustment: None,
             threshold_label: Some(self.gate.label()),
             files: Vec::new(),
         }

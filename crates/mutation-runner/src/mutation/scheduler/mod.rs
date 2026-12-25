@@ -33,11 +33,13 @@ mod dry_facts;
 mod dry_phase;
 mod dry_store;
 mod error_kill;
+mod error_proof;
 mod evidence;
 mod findings;
 mod first_pass;
 mod isolated_kill;
 mod jobs;
+mod kill;
 mod kill_order;
 mod loop_rest;
 mod overlay;
@@ -72,9 +74,11 @@ use dry_phase::{WarmLink, checked_jobs, holds, no_coverage_for_all, read_dry_pha
 pub use dry_store::StoredTest;
 use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
-use findings::{no_covering_test_message, undiscovered_finding};
+use findings::{lost_kill_message, undiscovered_finding};
 use first_pass::{record_first_runs, run_first_pass};
 use jobs::build_jobs;
+use kill::{KillState, verdict_accessors};
+pub use kill::{Killers, MutantVerdict, PendingCause, SettledVerdict};
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
 use targets::{TargetFiles, check_targets, config_targets};
@@ -241,8 +245,6 @@ fallow_types::flag_set! {
     pub(crate) struct MutantOutcomeFlags {
         /// Both watchdogs stopped the mutant and the control did not pass.
         CLOCK_UNCONFIRMED,
-        /// True only for exact requested membership with terminal pass or fail results.
-        KILL_MATRIX_COMPLETE,
         STATIC_MUTANT,
         /// True when the status comes from a first run and a retry.
         RETRIED,
@@ -259,13 +261,10 @@ fallow_types::flag_set! {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MutantOutcome {
     pub(crate) flags: MutantOutcomeFlags,
-    pub status: MutantStatus,
+    pub verdict: MutantVerdict,
     /// The `prune_reason` when `status` is `Pruned` (`no-target-coverage` or
     /// `ignored-static`). `None` for other statuses.
     pub prune_reason: Option<&'static str>,
-    pub killed_by: Option<String>,
-    /// All observed failing tests, sorted. Timeouts do not count.
-    pub killing_tests: Vec<String>,
     pub covering_tests: Vec<String>,
     pub duration_ms: Option<u64>,
     /// The first run and the retry of a `retried` mutant. Empty otherwise.
@@ -279,14 +278,14 @@ pub struct MutantOutcome {
     pub failure_kind: Option<MutantFailureKind>,
 }
 
+verdict_accessors!(MutantOutcome);
+
 impl MutantOutcome {
     fn no_coverage() -> Self {
         Self {
             flags: MutantOutcomeFlags::empty(),
-            status: MutantStatus::NoCoverage,
+            verdict: MutantVerdict::without_killer(MutantStatus::NoCoverage),
             prune_reason: None,
-            killed_by: None,
-            killing_tests: Vec::new(),
             covering_tests: Vec::new(),
             duration_ms: None,
             attempts: Vec::new(),
@@ -498,6 +497,10 @@ fallow_types::flag_set! {
         /// Each `error` kill of the job needs a passing control run, also on a
         /// quiet host (issue #7301).
         CONTROLS_ERROR_KILL,
+        /// The job is the retry of a kill by a test that then failed with no
+        /// active mutant. The first run is no evidence, so this retry alone
+        /// decides the status (issue #7324).
+        REPLACES_VOID_KILL,
         /// True when `--mutant-time-cap` stopped this job before all covering
         /// tests ran, so its `tests` are a strict subset of its covering tests.
         PARTIAL_STAGES,
@@ -685,6 +688,8 @@ struct Attempt {
     killed_by: Option<String>,
     /// All observed failing tests, sorted. Timeouts do not count.
     killing_tests: Vec<String>,
+    /// What the runs of the attempt show about a kill.
+    kill: KillState,
     flags: AttemptFlags,
     duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
@@ -801,6 +806,7 @@ impl<'a> Worker<'a> {
         bail: bool,
     ) -> Result<Attempt, ScheduleError> {
         let mut allow_check = true;
+        let mut had_kill = false;
         loop {
             let needs_reload = !caps.hot_switch
                 || (job.flags.contains(JobFlags::STATIC_MUTANT) && !caps.fresh_modules_per_run);
@@ -820,7 +826,7 @@ impl<'a> Worker<'a> {
                     self.known_tests.contains(test) && !self.memo.is_failed(test)
                 });
             if tests.is_empty() {
-                return Ok(self.no_tests_left(job, dropped_tests));
+                return Ok(self.no_tests_left(job, dropped_tests, had_kill));
             }
             let exact_files = job.part.is_none() && dropped_tests.is_empty();
             let run_mode = match self.worker_mode_for(job, &tests, caps, allow_check, exact_files) {
@@ -837,6 +843,7 @@ impl<'a> Worker<'a> {
                 load_kill,
                 mut has_error_killer,
                 loop_rest,
+                errors,
             } = self.dispatch_run(job, &tests, bail, run_mode, caps)?;
             attempt.record_dropped_tests(dropped_tests);
             let attempt = self.complete_isolated_pass(job, attempt);
@@ -852,46 +859,51 @@ impl<'a> Worker<'a> {
             if attempt.needs_exact_control(job) {
                 return Ok(attempt);
             }
+            had_kill |= attempt.status == MutantStatus::Killed;
             let attempt = match self.prove_taken(job, &tests, caps, attempt, &taken)? {
                 Proven::Kept(attempt) => attempt,
                 Proven::Rerun => continue,
                 Proven::Fault(fault) => return Ok(fault),
             };
-            match self.confirm_kill(
-                (job, caps),
-                &tests,
-                attempt,
-                (bail, load_kill, has_error_killer),
-                &taken,
-            )? {
-                error_kill::ErrorKillCheck::Kept(attempt) => return Ok(attempt),
-                error_kill::ErrorKillCheck::Rerun => {
-                    if reserve::expired(self.config) {
-                        return Ok(Attempt::decided(MutantStatus::Pending, None, None));
-                    }
-                }
+            let run = (bail, load_kill, has_error_killer);
+            let checked = self.check_kill((job, caps), &tests, attempt, run, (&taken, &errors))?;
+            if let Some(attempt) = checked {
+                return Ok(attempt);
+            }
+            if reserve::expired(self.config) {
+                return Ok(self.expired_after_check(job, had_kill));
             }
         }
     }
 
-    /// The attempt of a job with no covering test left in the companion:
-    /// `no_coverage` when each test failed in a control run, otherwise a
-    /// `runtime_error`.
-    fn no_tests_left(&self, job: &Job, dropped_tests: Vec<String>) -> Attempt {
-        if dropped_tests.iter().all(|test| self.memo.is_failed(test)) {
-            return Attempt::uncovered(dropped_tests);
+    /// The attempt of a job that must run again after a control run, when the
+    /// time budget ended. The kill is refuted when each covering test failed
+    /// with no active mutant. Otherwise it has no check.
+    fn expired_after_check(&self, job: &Job, had_kill: bool) -> Attempt {
+        if job.tests.iter().all(|test| self.memo.is_failed(test)) {
+            return self.no_tests_left(job, job.tests.clone(), had_kill);
         }
-        let mut attempt = Attempt::runtime_error(
-            job,
-            format!(
+        Attempt::unchecked_kill()
+    }
+
+    /// The attempt of a job with no covering test left in the companion. With
+    /// `had_kill`, a run of the job had a kill by one of these tests, and the
+    /// kill is no evidence. Otherwise the mutant did not run and stays
+    /// `pending` with the reason `no-passing-test`.
+    fn no_tests_left(&self, job: &Job, dropped_tests: Vec<String>, had_kill: bool) -> Attempt {
+        let each_failed = dropped_tests.iter().all(|test| self.memo.is_failed(test));
+        if had_kill {
+            let message = format!(
                 "{}{}",
-                no_covering_test_message(&dropped_tests),
+                lost_kill_message(&dropped_tests),
                 parallel_state_hint(self.workers)
-            ),
-            None,
-        );
-        attempt.dropped_tests = dropped_tests;
-        attempt
+            );
+            Attempt::refuted_kill(job, message, dropped_tests, each_failed)
+        } else {
+            let mut attempt = Attempt::not_run(dropped_tests);
+            attempt.flags = attempt.flags.with_value(AttemptFlags::SETTLED, each_failed);
+            attempt
+        }
     }
 
     /// Keeps a kill with no executed test only when `tests` pass in a control
@@ -927,25 +939,23 @@ impl<'a> Worker<'a> {
             );
             dropped.sort();
             dropped.dedup();
-            return Ok(Attempt::uncovered(dropped));
+            return Ok(self.no_tests_left(job, dropped, true));
         }
         let dropped_tests = attempt.dropped_tests.clone();
         let failed = |detail: &str, settled: bool| {
-            let mut failed = Attempt::runtime_error(
+            Attempt::refuted_kill(
                 job,
                 format!(
                     "the run executed no tests and reported an error, and the same tests do not pass in a control run with no active mutant: {detail}"
                 ),
-                None,
-            );
-            failed.dropped_tests.clone_from(&dropped_tests);
-            failed.flags = failed.flags.with_value(AttemptFlags::SETTLED, settled);
-            failed
+                dropped_tests.clone(),
+                settled,
+            )
         };
         Ok(match self.check_control(&tests, job, caps)? {
             ControlCheck::Passed => attempt,
             ControlCheck::Failed { detail, settled } => failed(&detail, settled),
-            ControlCheck::NoTime => Attempt::decided(MutantStatus::Pending, None, None),
+            ControlCheck::NoTime => Attempt::unchecked_kill(),
         })
     }
 
@@ -997,18 +1007,15 @@ impl<'a> Worker<'a> {
             ControlCheck::Failed {
                 detail,
                 settled: false,
-            } => {
-                let mut fault = Attempt::runtime_error(
-                    job,
-                    format!(
-                        "the run killed the mutant in a context that the first run did not have, and the control run of the same tests gave no result: {detail}"
-                    ),
-                    None,
-                );
-                fault.dropped_tests = attempt.dropped_tests;
-                fault
-            }
-            ControlCheck::NoTime => Attempt::decided(MutantStatus::Pending, None, None),
+            } => Attempt::refuted_kill(
+                job,
+                format!(
+                    "the run killed the mutant in a context that the first run did not have, and the control run of the same tests gave no result: {detail}"
+                ),
+                attempt.dropped_tests,
+                false,
+            ),
+            ControlCheck::NoTime => Attempt::unchecked_kill(),
         })
     }
 
@@ -1111,15 +1118,21 @@ impl<'a> Worker<'a> {
     }
 
     /// Runs `job`, with one retry in a new companion after a runtime error
-    /// (section 10).
+    /// (section 10) and after a companion with no covering test. A retry with
+    /// no covering test does not take the place of a kill that is no evidence.
     fn run_with_retry(&mut self, job: &Job, caps: Capabilities) -> Result<Attempt, ScheduleError> {
         let first = self.attempt(job, caps)?;
-        if first.status != MutantStatus::RuntimeError || first.flags.contains(AttemptFlags::SETTLED)
-        {
+        let is_fault = first.status == MutantStatus::RuntimeError
+            && !first.flags.contains(AttemptFlags::SETTLED);
+        let retry_not_run = first.is_not_run() && !first.flags.contains(AttemptFlags::SETTLED);
+        if !is_fault && !retry_not_run {
             return Ok(first);
         }
         self.reset();
         let second = self.attempt(job, caps)?;
+        if first.kill == KillState::Refuted && second.kill == KillState::NoTest {
+            return Ok(first);
+        }
         Ok(second)
     }
 }
@@ -1266,6 +1279,16 @@ impl Phase<'_> {
         jobs.remove(index)
     }
 
+    /// True when the companion of another busy worker holds `file`.
+    fn is_held(&self, slot: usize, file: &str) -> bool {
+        let file = [file.to_owned()];
+        self.held.lock().is_ok_and(|held| {
+            held.iter().enumerate().any(|(other, loaded)| {
+                other != slot && loaded.is_some() && holds(loaded.as_deref(), &file)
+            })
+        })
+    }
+
     /// Ends the claim of the worker in `slot` on the jobs of its share.
     fn release(&self, slot: usize) {
         if let Ok(mut held) = self.held.lock() {
@@ -1276,7 +1299,10 @@ impl Phase<'_> {
     /// True when a new job must stay `pending`: the time budget ended, or a
     /// signal stopped the run.
     fn halted(&self) -> bool {
-        self.deadline.as_ref().is_some_and(PhaseDeadline::passed)
+        let workers = u32::try_from(self.workers.max(1)).unwrap_or(u32::MAX);
+        self.deadline
+            .as_ref()
+            .is_some_and(|deadline| deadline.passed(self.memo.error_kills.open_time() / workers))
             || fallow_process::stop_requested()
     }
 
@@ -1333,6 +1359,11 @@ impl Phase<'_> {
                     break;
                 }
             }
+        }
+        if !self.stop.load(Ordering::SeqCst)
+            && let Err(error) = self.check_open_kills(slot, &mut worker)
+        {
+            self.fail(error);
         }
         self.release(slot);
         worker.reset();
@@ -1431,6 +1462,7 @@ fn record(
     attempt: Attempt,
 ) {
     let can_store = attempt.can_store(&job);
+    let verdict = attempt.verdict();
     let attempts = if attempt.host_retry.is_some() {
         attempt.records().collect()
     } else {
@@ -1482,17 +1514,14 @@ fn record(
             flags: fallow_types::flag_set!(MutantOutcomeFlags {
                 CLOCK_UNCONFIRMED: attempt.status == MutantStatus::Pending
                     && attempt.flags.contains(AttemptFlags::NO_RESULT),
-                KILL_MATRIX_COMPLETE: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
                 STATIC_MUTANT: job.flags.contains(JobFlags::STATIC_MUTANT),
                 RETRIED: !attempts.is_empty(),
             }),
             failure_kind: attempt
                 .failure_kind
                 .filter(|_| attempt.status == MutantStatus::Killed),
-            status: attempt.status,
+            verdict,
             prune_reason: None,
-            killing_tests: attempt.killing_tests,
-            killed_by: attempt.killed_by,
             covering_tests,
             duration_ms: attempt.duration_ms,
             attempts,
@@ -1654,6 +1683,7 @@ fn finish_no_dry_run(
         fallow_process::report_on_signal();
         let empty_facts = DryRunFacts::empty();
         overlay::run_overlay_pass(runner, plan, ready, &[], &empty_facts, outcome)?;
+        unreliable::mark_unreliable_run((plan, runner.config), &empty_facts, outcome, memo);
         finish_outcome(outcome, memo);
         outcome.interrupted = fallow_process::stop_requested();
     }
@@ -1771,7 +1801,7 @@ pub fn run_schedule_with_progress(
     outcome.timings.retry += config.clock.now().saturating_duration_since(repeat_started);
     start.restore_covering(&mut outcome);
     overlay::run_overlay_pass(runner, plan, &ready, &dry_files, &facts, &mut outcome)?;
-    unreliable::mark_unreliable_run(plan, &facts, &mut outcome, &memo);
+    unreliable::mark_unreliable_run((plan, config), &facts, &mut outcome, &memo);
     finish_outcome(&mut outcome, &memo);
     outcome.interrupted = fallow_process::stop_requested();
     Ok(outcome)

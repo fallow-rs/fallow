@@ -32623,6 +32623,17 @@
           ],
           "description": "The configured limit that the gate compared `observed` against, when\nthere is one. Absent for a gate that compares no number."
         },
+        "observed_adjustment": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GateAdjustment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why `observed` differs from the value that the report publishes for the\nsame measurement. Absent when the gate compared the published value."
+        },
         "threshold_label": {
           "type": [
             "string",
@@ -37744,7 +37755,7 @@
             "string",
             "null"
           ],
-          "description": "Why a `pending` mutant has no final status, kebab-case.\n`clock-unconfirmed` means the watchdog stopped both attempts and the\ncontrol run did not pass or could not start.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the measured test time of the mutant\nreached `--mutant-time-cap` before each covering test ran, and the\ntests that ran did not kill the mutant; `tests_run`,\n`estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost. A\nmutant that the mutant limit or the time budget left out has no\nreason."
+          "description": "Why a `pending` mutant has no final status, kebab-case.\n`clock-unconfirmed` means the watchdog stopped both attempts and the\ncontrol run did not pass or could not start.\n`sampled-out`: the `--mutants-per-line` limit left the mutant out of\nthe plan. `mutant-time-cap`: the measured test time of the mutant\nreached `--mutant-time-cap` before each covering test ran, and the\ntests that ran did not kill the mutant; `tests_run`,\n`estimated_test_ms`, `time_cap_ms` and `duration_ms` give the cost.\n`time-budget` and `interrupted`: a test killed the mutant with an error\nthat is no assertion failure, and the time budget or a signal ended the\nrun before a control run showed that the test passes without the mutant.\n`no-passing-test`: the mutant did not run, because no covering test\npasses with no active mutant any more. A mutant that the mutant limit\nor the time budget left out has no reason."
         },
         "tests_run": {
           "type": [
@@ -38032,6 +38043,14 @@
           "type": "integer",
           "description": "The `pending` mutants that reached `--mutant-time-cap` with no kill.\nThey are part of `counts.pending`."
         },
+        "unchecked_kills": {
+          "type": "integer",
+          "description": "The `pending` mutants with the `pending_reason` `time-budget` or\n`interrupted`: a test killed each of them with an error, and no control\nrun shows that the test passes without the mutant. They are part of\n`counts.pending`, so they are not in `score`. Absent when zero."
+        },
+        "no_passing_test": {
+          "type": "integer",
+          "description": "The `pending` mutants with the `pending_reason` `no-passing-test`. They\nare part of `counts.pending`, so they are not in `score`. Absent when\nzero."
+        },
         "clock_timeouts": {
           "type": "integer",
           "description": "The `timeout` mutants with the `timeout_cause` `clock`. They are part\nof `counts.timeout` and count as detected in `score`. Host load can\ncause a clock timeout, so this count shows how much of the score\ndepends on the wall clock. A report from a version before this field\nhas no such field, so it reads as 0."
@@ -38142,7 +38161,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`,\n`typecheck-before-tests-failed`, `typecheck-failed`,\n`unreliable-baseline`, `worktree-changed` or `worktree-check-failed`."
+          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`,\n`typecheck-before-tests-failed`, `typecheck-failed`,\n`unproven-kill`, `unreliable-baseline`, `worktree-changed` or\n`worktree-check-failed`."
         },
         "message": {
           "type": "string",
@@ -55129,6 +55148,34 @@
         "cause"
       ],
       "description": "One sampled unresolved module request in a TypeScript project."
+    },
+    "GateAdjustment": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "Why the gate counts these items in another way.",
+          "$ref": "#/definitions/GateAdjustmentReason"
+        },
+        "count": {
+          "type": "integer",
+          "description": "The number of these items."
+        }
+      },
+      "required": [
+        "reason",
+        "count"
+      ],
+      "description": "Items that a gate counts in another way than the report does."
+    },
+    "GateAdjustmentReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "unproven-kill",
+          "description": "The killing test of a mutant also fails with no active mutant. The\nscore of the report leaves the mutant out, and the score gate counts it\nas a survivor."
+        }
+      ],
+      "description": "Why a gate counts an item in another way than the report does.\n\nSerialized as kebab-case and published as an open set: a later version can\nadd a reason. A consumer that does not know a reason can still use `count`."
     },
     "FindingLocation": {
       "type": "object",

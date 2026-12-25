@@ -315,15 +315,18 @@ impl Worker<'_> {
         }
         let fault = |worker: &mut Self, detail: String| {
             worker.reset();
-            let mut fault = Attempt::runtime_error(
-                job,
-                format!(
-                    "the control run of the tests that a restarted companion took from the first dry run gave no result: {detail}"
-                ),
-                None,
+            let message = format!(
+                "the control run of the tests that a restarted companion took from the first dry run gave no result: {detail}"
             );
-            fault.dropped_tests.clone_from(&attempt.dropped_tests);
-            Proven::Fault(fault)
+            let dropped = attempt.dropped_tests.clone();
+            Proven::Fault(if attempt.status == MutantStatus::Killed {
+                Attempt::refuted_kill(job, message, dropped, false)
+            } else {
+                Attempt {
+                    dropped_tests: dropped,
+                    ..Attempt::runtime_error(job, message, None)
+                }
+            })
         };
         if self.link.is_some() && !caps.hot_switch {
             self.reload();

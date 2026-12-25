@@ -676,7 +676,24 @@ fn failed_gate_headline(view: &MutationCiView) -> Option<String> {
     }
 }
 
+/// The headline, and the reason why the score gate compared another score than
+/// the table shows.
 fn headline(view: &MutationCiView) -> String {
+    let result = result_headline(view);
+    match view
+        .min_score_gate
+        .as_ref()
+        .and_then(|gate| gate.observed_adjustment)
+    {
+        Some(adjustment) => format!(
+            "{result} For the minimum score, {}.",
+            crate::gate_adjustment_text(adjustment)
+        ),
+        None => result,
+    }
+}
+
+fn result_headline(view: &MutationCiView) -> String {
     if let Some(failed) = failed_gate_headline(view) {
         return failed;
     }

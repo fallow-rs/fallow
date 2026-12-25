@@ -335,7 +335,7 @@ pub fn apply_mutation_verdicts(
 
 #[cfg(test)]
 #[expect(clippy::unwrap_used, reason = "tests unwrap to keep assertions short")]
-mod tests {
+pub(in crate::mutation) mod tests {
     use fallow_output::{
         AuthoredMutantResult, MutantEquivalenceHint, MutantLocation, MutantResult,
         MutationCompletion, MutationFunctionResult, MutationSchemaVersion, MutationScopeKind,
@@ -397,7 +397,7 @@ mod tests {
         }
     }
 
-    fn report(mutants: Vec<MutantResult>) -> MutationReport {
+    pub(in crate::mutation) fn report(mutants: Vec<MutantResult>) -> MutationReport {
         let mut counts = MutationStatusCounts::default();
         let mut survived = Vec::new();
         for result in &mutants {

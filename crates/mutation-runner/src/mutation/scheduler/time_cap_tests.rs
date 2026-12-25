@@ -1,6 +1,9 @@
 //! The cap of test time of one mutant and the cheapest-first order (issue
 //! #5501).
 
+use std::sync::atomic::AtomicBool;
+
+use super::load_resilience_tests::error_kill;
 use super::*;
 use crate::mutation::scheduler::MutantOutcomeFlags;
 
@@ -455,8 +458,8 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
 
     // Positive control: m2 fits inside the cap, so its retry ran every covering test.
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert!(m2.is_matrix_complete());
     assert_eq!(
         m2.attempts
             .iter()
@@ -474,11 +477,11 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
         [vec![tid("t1"), tid("t2")], vec![tid("t1"), tid("t2")]]
     );
     let m1 = &outcome.results["m1"];
-    assert_eq!(m1.status, MutantStatus::Killed);
-    assert_eq!(m1.killing_tests, [tid("t1")]);
+    assert_eq!(m1.status(), MutantStatus::Killed);
+    assert_eq!(m1.killing_tests(), [tid("t1")]);
     assert_eq!(m1.covering_tests, [tid("t1"), tid("t2"), t3()]);
     assert!(
-        !m1.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !m1.is_matrix_complete(),
         "a retry over partial stages must not mark kill_matrix_complete true"
     );
     assert_eq!(
@@ -529,6 +532,124 @@ fn the_serial_repeat_of_a_capped_kill_does_not_complete_its_kill_matrix() {
     assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
     assert_eq!(runs_of(&spawner, "m1").len(), 2);
-    let flags = outcome.results["m1"].flags;
-    assert!(!flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+    assert!(!outcome.results["m1"].is_matrix_complete());
+}
+
+/// The kill of the first stage is no evidence, because `t1` then fails with no
+/// active mutant. The test of the other stage did not run, so the mutant is
+/// no survivor.
+#[test]
+fn a_mutant_is_pending_when_the_kill_that_ended_its_stages_is_void() {
+    let controls = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        |_, run| {
+            Ok(if run.test_ids.contains(&tid("t1")) {
+                error_kill(run, &tid("t1"), 5.0)
+            } else {
+                passing_control(run)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        let is_first = controls.fetch_add(1, Ordering::SeqCst) == 0;
+        Ok(if !is_first && run.test_ids.contains(&tid("t1")) {
+            error_kill(run, &tid("t1"), 5.0)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert_eq!(outcome.capped["m1"].tests_run, 2);
+    assert!(!outcome.cache_keys.contains_key("m1"));
+}
+
+/// Each test passes, and the file then throws an error.
+fn error_after_the_tests(run: &RunRequest) -> Response {
+    let Response::Run(mut result) = passing_control(run) else {
+        unreachable!("passing_control gives a run response")
+    };
+    result.status = RunStatus::Killed;
+    result.unhandled_errors.push(UnhandledError {
+        origin: Some(crate::mutation::protocol::ErrorOrigin::Unhandled),
+        message: "listen EADDRNOTAVAIL".to_owned(),
+        file: Some("test/a.test.ts".to_owned()),
+    });
+    Response::Run(result)
+}
+
+/// The file of the first stage throws an error outside its tests, also once
+/// with no active mutant. The retry passes and drops no test, but the test of the other stage did not
+/// run. A journal line would give `survived` to a later `--resume`.
+#[test]
+fn the_retry_of_a_void_kill_in_a_stage_is_not_in_the_journal() {
+    let runs = AtomicUsize::new(0);
+    let controls = AtomicUsize::new(0);
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..capped_config()
+    };
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        move |_, run| {
+            Ok(if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                error_after_the_tests(run)
+            } else {
+                passing_control(run)
+            })
+        },
+    ))
+    .with_control(move |_, run| {
+        Ok(if controls.fetch_add(1, Ordering::SeqCst) == 1 {
+            error_after_the_tests(run)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Pending);
+    assert_eq!(journal.ids(), Vec::<String>::new());
+}
+
+/// The companion does not name the test file that did not load. Each file of
+/// the run can be the cause, so each of them needs a control run.
+#[test]
+fn a_load_error_with_no_test_file_needs_a_control_run_of_each_file() {
+    let is_lost = Arc::new(AtomicBool::new(false));
+    let lost_in_control = Arc::clone(&is_lost);
+    let journal = Arc::new(FakeJournal::default());
+    let cfg = ScheduleConfig {
+        journal: Some(Arc::clone(&journal) as Arc<dyn OutcomeJournal>),
+        ..config(1)
+    };
+    let spawner = FakeSpawner::new(script(
+        |_| {
+            let mut dry = wide_dry();
+            for ids in dry.hits.values_mut() {
+                *ids = vec!["m1".into(), "m2".into()];
+            }
+            dry
+        },
+        move |_, run| {
+            is_lost.fetch_or(run.mutant_id.as_deref() == Some("m2"), Ordering::SeqCst);
+            Ok(load_failure(run))
+        },
+    ))
+    .with_control(move |_, run| {
+        let is_lost = lost_in_control.load(Ordering::SeqCst);
+        Ok(if is_lost && run.test_ids.contains(&t3()) {
+            load_failure(run)
+        } else {
+            passing_control(run)
+        })
+    });
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+
+    assert_eq!(status(&outcome, "m2"), MutantStatus::RuntimeError);
+    assert!(!outcome.cache_keys.contains_key("m2"));
+    assert_eq!(journal.ids(), Vec::<String>::new());
 }

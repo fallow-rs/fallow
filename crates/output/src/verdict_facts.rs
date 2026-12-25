@@ -15,7 +15,9 @@
 
 use serde_json::Value;
 
-use crate::{GateFile, GateFileReason, GateName, RequestName};
+use crate::{
+    GateAdjustment, GateAdjustmentReason, GateFile, GateFileReason, GateName, RequestName,
+};
 
 /// One entry of `gate_outcomes`, read off a saved or live envelope.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +35,8 @@ pub struct GateVerdict {
     pub observed: Option<f64>,
     /// The limit that the gate compared `observed` against.
     pub threshold: Option<f64>,
+    /// Why `observed` differs from the value that the report publishes.
+    pub observed_adjustment: Option<GateAdjustment>,
     /// How the limit was spelled, for a gate whose number has no unit.
     pub threshold_label: Option<String>,
     /// The files that a file-judging gate named, in wire order.
@@ -187,6 +191,7 @@ pub fn read_gate_verdicts(gate_outcomes: Option<&Value>) -> Vec<GateVerdict> {
                     .unwrap_or(false),
                 observed: entry.get("observed").and_then(Value::as_f64),
                 threshold: entry.get("threshold").and_then(Value::as_f64),
+                observed_adjustment: read_gate_adjustment(entry),
                 threshold_label: entry
                     .get("threshold_label")
                     .and_then(Value::as_str)
@@ -195,6 +200,34 @@ pub fn read_gate_verdicts(gate_outcomes: Option<&Value>) -> Vec<GateVerdict> {
             })
         })
         .collect()
+}
+
+/// Read the `observed_adjustment` of one gate entry. `None` for a reason that
+/// this build does not know, because it has no sentence for it.
+#[must_use]
+pub fn read_gate_adjustment(entry: &Value) -> Option<GateAdjustment> {
+    let adjustment = entry.get("observed_adjustment")?;
+    let reason = match adjustment.get("reason")?.as_str()? {
+        "unproven-kill" => GateAdjustmentReason::UnprovenKill,
+        _ => return None,
+    };
+    let count = usize::try_from(adjustment.get("count")?.as_u64()?).ok()?;
+    Some(GateAdjustment { reason, count })
+}
+
+/// The clause that says why a gate compared another value than the report
+/// publishes, for example `1 mutant with an unproven kill counts as a
+/// survivor`.
+#[must_use]
+pub fn gate_adjustment_text(adjustment: GateAdjustment) -> String {
+    match (adjustment.reason, adjustment.count) {
+        (GateAdjustmentReason::UnprovenKill, 1) => {
+            "1 mutant with an unproven kill counts as a survivor".to_owned()
+        }
+        (GateAdjustmentReason::UnprovenKill, count) => {
+            format!("{count} mutants with an unproven kill count as survivors")
+        }
+    }
 }
 
 /// Read the `files` of one gate entry. An item without a `path` is skipped.

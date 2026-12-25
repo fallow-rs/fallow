@@ -72,12 +72,13 @@ impl PhaseDeadline {
         })
     }
 
-    /// Whether a new job must stay pending.
-    pub(super) fn passed(&self) -> bool {
+    /// Whether a new job must stay pending. The control runs of the open
+    /// `error` kills need `checks`.
+    pub(super) fn passed(&self, checks: Duration) -> bool {
         let needed = self
             .reserve
             .as_ref()
-            .map_or(Duration::ZERO, ConfirmationReserve::needed);
+            .map_or(Duration::ZERO, |reserve| reserve.needed() + checks);
         self.clock
             .now()
             .checked_add(needed)

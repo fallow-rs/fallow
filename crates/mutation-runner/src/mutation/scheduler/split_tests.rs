@@ -192,7 +192,7 @@ fn the_test_files_of_a_wide_mutant_run_on_more_than_one_idle_worker() {
         "two companions run the mutant at the same time"
     );
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Survived);
+    assert_eq!(result.status(), MutantStatus::Survived);
     assert!(
         result.flags.contains(MutantOutcomeFlags::RETRIED),
         "a split survivor still gets its retry"
@@ -223,9 +223,9 @@ fn a_split_mutant_names_the_first_killer_in_the_fixed_test_order() {
     let outcome = run_schedule(&spawner, &wide_plan(), &config(4)).expect("run");
 
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Killed);
+    assert_eq!(result.status(), MutantStatus::Killed);
     assert_eq!(
-        result.killed_by.as_deref(),
+        result.killed_by().map(String::as_str),
         Some(file_test_id("test/c.test.ts").as_str())
     );
     assert!(result.duration_ms.is_some());
@@ -252,15 +252,14 @@ fn a_split_kill_matrix_keeps_each_killing_test() {
     assert!(runs.len() > 1, "the matrix run splits: {runs:?}");
     assert!(runs.iter().all(|(_, tests)| tests.len() == 1));
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Killed);
+    assert_eq!(result.status(), MutantStatus::Killed);
     let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
-    assert_eq!(result.killing_tests, all);
-    assert!(
-        result
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    assert_eq!(result.killing_tests(), all);
+    assert!(result.is_matrix_complete());
+    assert_eq!(
+        result.killed_by().map(String::as_str),
+        Some(all[0].as_str())
     );
-    assert_eq!(result.killed_by.as_deref(), Some(all[0].as_str()));
 }
 
 #[test]
@@ -424,7 +423,7 @@ fn a_test_that_fails_in_one_part_of_the_self_check_is_a_baseline_failure() {
 
     let failing = file_test_id("test/c.test.ts");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Survived);
+    assert_eq!(result.status(), MutantStatus::Survived);
     assert!(!result.covering_tests.contains(&failing));
     assert_eq!(result.covering_tests.len(), FILES.len() - 1);
     assert!(
@@ -500,10 +499,13 @@ impl ResultLookup for CachedKillByD {
 
     fn get(&self, mutant_id: &str, _: &str) -> Option<CachedResult> {
         (mutant_id == "m1").then(|| CachedResult {
-            status: MutantStatus::Killed,
-            killing_tests: Vec::new(),
-            kill_matrix_complete: false,
-            killed_by: Some(file_test_id("test/d.test.ts")),
+            verdict: SettledVerdict::from_store(
+                MutantStatus::Killed,
+                Killers {
+                    killed_by: Some(file_test_id("test/d.test.ts")),
+                    ..Killers::default()
+                },
+            ),
             duration_ms: Some(3),
             retried: false,
             timeout_cause: None,
@@ -544,8 +546,11 @@ fn a_split_mutant_runs_the_killer_of_its_function_first_and_alone() {
         .collect();
     assert_eq!(m2_runs, [vec![file_test_id("test/d.test.ts")]]);
     let result = &outcome.results["m2"];
-    assert_eq!(result.status, MutantStatus::Killed);
-    assert_eq!(result.killed_by, Some(file_test_id("test/d.test.ts")));
+    assert_eq!(result.status(), MutantStatus::Killed);
+    assert_eq!(
+        result.killed_by().cloned(),
+        Some(file_test_id("test/d.test.ts"))
+    );
     assert_eq!(result.covering_tests.len(), FILES.len());
 }
 
@@ -607,7 +612,7 @@ fn a_probe_part_with_no_kill_runs_the_other_parts() {
     ran.sort();
     let all: Vec<String> = FILES.iter().map(|file| file_test_id(file)).collect();
     assert_eq!(ran, all, "a survivor still runs each covering test");
-    assert_eq!(outcome.results["m2"].status, MutantStatus::Survived);
+    assert_eq!(outcome.results["m2"].status(), MutantStatus::Survived);
     assert!(
         meeting.met(),
         "two workers run the held parts at the same time"

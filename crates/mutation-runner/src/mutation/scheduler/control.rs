@@ -28,6 +28,11 @@ pub(super) struct ControlFault {
     /// The requested tests that ran and failed. A failed test is a baseline
     /// failure of the run, not a fault of the run path.
     pub(super) failed_tests: Vec<FailedTest>,
+    /// The tests that passed in the run.
+    pub(super) passed_tests: Vec<String>,
+    /// The test file of each error outside a test. `None` when the companion
+    /// names no file.
+    pub(super) error_files: Vec<Option<String>>,
     pub(super) detail: String,
 }
 
@@ -58,7 +63,30 @@ impl ControlFault {
         Self {
             no_tests: false,
             failed_tests: Vec::new(),
+            passed_tests: Vec::new(),
+            error_files: Vec::new(),
             detail,
+        }
+    }
+
+    /// Adds what `result` shows about each test and each test file.
+    fn with_evidence(self, result: &RunResult) -> Self {
+        if result.mutant_id.is_some() {
+            return self;
+        }
+        Self {
+            passed_tests: result
+                .tests
+                .iter()
+                .filter(|test| test.status == TestStatus::Pass)
+                .map(|test| test.test_id.clone())
+                .collect(),
+            error_files: result
+                .unhandled_errors
+                .iter()
+                .map(|error| error.file.clone())
+                .collect(),
+            ..self
         }
     }
 }
@@ -73,12 +101,11 @@ pub(super) fn control_fault(tests: &[String], result: &RunResult) -> Option<Cont
     if result.tests_executed == 0 {
         return Some(ControlFault {
             no_tests: true,
-            failed_tests: Vec::new(),
-            detail: format!(
+            ..ControlFault::untrusted(format!(
                 "0 of {} requested tests ran{}",
                 tests.len(),
                 first_error.unwrap_or_default()
-            ),
+            ))
         });
     }
     if let Some(id) = &result.mutant_id {
@@ -97,10 +124,10 @@ pub(super) fn control_fault(tests: &[String], result: &RunResult) -> Option<Cont
         })
         .collect();
     if let Some(first) = failed_tests.first() {
+        let detail = format!("the test `{}` failed", first.test_id);
         return Some(ControlFault {
-            no_tests: false,
-            detail: format!("the test `{}` failed", first.test_id),
             failed_tests,
+            ..ControlFault::untrusted(detail)
         });
     }
     if let Some(first_error) = first_error {
@@ -148,7 +175,9 @@ pub(super) fn control_outcome(
     {
         return ControlOutcome::Fault(super::classification::runtime_error_reason(result));
     }
-    control_fault(tests, result).map_or(ControlOutcome::Passed, ControlOutcome::Failed)
+    control_fault(tests, result).map_or(ControlOutcome::Passed, |fault| {
+        ControlOutcome::Failed(fault.with_evidence(result))
+    })
 }
 
 /// The message of a test that fails in a control run. The dry run runs the
@@ -265,8 +294,8 @@ pub(super) struct ControlMemo {
     pub(super) failed_tests: Mutex<BTreeMap<String, String>>,
     restarted_failures: Mutex<BTreeMap<String, TestFailure>>,
     /// The tests that failed in a control run although they ran after the same
-    /// tests as in the dry run, with their failure. See [`super::unreliable`].
-    pub(super) contradicted: Mutex<super::unreliable::ContradictedTests>,
+    /// tests as in the dry run. See [`super::unreliable`].
+    pub(super) contradictions: Mutex<super::unreliable::Contradictions>,
     /// The tests that passed in a companion that already ran them.
     pub(super) repeated: Mutex<FxHashSet<String>>,
     /// The control result of each killer of a run of part of a test file,
@@ -280,6 +309,10 @@ pub(super) struct ControlMemo {
     pub(super) load: super::error_kill::LoadTracker,
     /// Set when more than one worker ran a phase, see [`super::serial_repeat`].
     pub(super) parallel: AtomicBool,
+    /// The `error` kills of the mutants, and their proof.
+    pub(super) error_kills: super::error_proof::ErrorKills,
+    /// The `error` kills of the overlay edits, and their proof.
+    pub(super) overlay_kills: super::error_proof::ErrorKills,
 }
 
 /// The control result of one killer alone: `Some(true)` when the killer

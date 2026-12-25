@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::mutation::protocol::{Adopted, RunWorkerMode, WorkersChecked};
-use MutantStatus::{Flaky, Killed, NoCoverage, Pending, RuntimeError, Survived, Timeout};
+use MutantStatus::{Flaky, Killed, Pending, RuntimeError, Survived, Timeout};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reply {
@@ -97,19 +97,19 @@ fn check_schedule(
     let mut hits = 0;
     for &(id, verdict) in expected {
         let result = &outcome.results[id];
-        assert_eq!(result.status, verdict, "{id} in {case:?}");
-        let complete = result
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE);
+        assert_eq!(result.status(), verdict, "{id} in {case:?}");
+        let complete = result.is_matrix_complete();
         let retried = result.flags.contains(MutantOutcomeFlags::RETRIED);
+        let lost_test = outcome
+            .baseline_failures
+            .iter()
+            .any(|failure| failure.mutant_ids.iter().any(|mutant| mutant == id));
         let reusable = !outcome.unretried.iter().any(|skipped| skipped == id)
+            && (verdict != Survived || !lost_test)
             && result.failure_kind != Some(MutantFailureKind::Crash)
             && (!cfg.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || complete);
         let report = CachedResult {
-            status: verdict,
-            killed_by: result.killed_by.clone(),
-            killing_tests: result.killing_tests.clone(),
-            kill_matrix_complete: complete,
+            verdict: SettledVerdict::from_store(verdict, result.verdict.killers().clone()),
             duration_ms: result.duration_ms,
             retried,
             timeout_cause: result.timeout_cause,
@@ -168,12 +168,7 @@ fn check_history(history: &[Event], expected: MutantStatus) {
         if matches!(expected, Killed | Survived)
             && matches!(history.last(), Some(Mutant(Kill | Pass)))
         {
-            assert_eq!(
-                result
-                    .flags
-                    .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
-                matrix
-            );
+            assert_eq!(result.is_matrix_complete(), matrix);
         }
         if let Some(position) = history
             .iter()
@@ -206,6 +201,7 @@ enum State {
     WatchdogProof,
     CheckError,
     RepeatError,
+    ProveRepeat,
     RepeatPass,
     ConfirmPass,
     Alone,
@@ -266,13 +262,18 @@ impl State {
             ],
             CheckError => vec![
                 (Control(Pass), RepeatError),
-                (Control(Kill), Done(NoCoverage)),
+                (Control(Kill), Done(RuntimeError)),
                 (Control(Silent), Done(RuntimeError)),
             ],
             RepeatError => vec![
                 (Mutant(Kill), Done(Killed)),
                 (Mutant(Pass), Done(Flaky)),
                 (Mutant(TimedOut), Done(Flaky)),
+                (Mutant(Error), ProveRepeat),
+            ],
+            ProveRepeat => vec![
+                (Control(Pass), Done(Killed)),
+                (Control(Kill), Done(RuntimeError)),
             ],
             RepeatPass | ConfirmPass => vec![
                 (Mutant(Pass), Done(Survived)),
@@ -287,7 +288,10 @@ impl State {
                 ),
             ],
             Alone => vec![(Control(Pass), Done(Killed)), (Control(Kill), Prefix)],
-            Prefix => vec![(Control(Kill), Done(NoCoverage)), (Control(Pass), Widened)],
+            Prefix => vec![
+                (Control(Kill), Done(RuntimeError)),
+                (Control(Pass), Widened),
+            ],
             Widened => vec![(Mutant(Kill), Done(Killed)), (Mutant(Pass), RepeatPass)],
             Done(_) => Vec::new(),
         }
@@ -354,13 +358,18 @@ fn checked_workers_prove_adopted_tests_once_per_companion() {
                     proof.send(run)
                 }
             });
-            // A proven kill contradicts the three survivors. A failed
-            // proof leaves the companion with no runnable covering test.
-            let verdict = if proof == Pass { Flaky } else { RuntimeError };
+            // A proven kill contradicts the three survivors. A failed proof
+            // leaves the companion with no runnable covering test: the kill of
+            // `m1` is no evidence, and the other two do not run again.
+            let (first, others) = if proof == Pass {
+                (Flaky, Flaky)
+            } else {
+                (RuntimeError, Survived)
+            };
             check_schedule(
                 &spawner,
                 config(1),
-                &[("m1", verdict), ("m2", verdict), ("m3", verdict)],
+                &[("m1", first), ("m2", others), ("m3", others)],
                 &(check, proof),
             );
             let expected = check.filter(|mode| *mode != Isolated);
@@ -423,11 +432,7 @@ fn a_partial_stage_never_completes_the_kill_matrix() {
                 .all(|(_, run)| run.test_ids == [tid("t1")])
         );
         let result = &outcome.results["m1"];
-        assert!(
-            !result
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-        );
+        assert!(!result.is_matrix_complete());
         assert_eq!(result.attempts.len(), 2);
         assert!(
             result

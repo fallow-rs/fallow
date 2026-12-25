@@ -65,10 +65,11 @@ impl Suspects {
     /// True when a suspect test gives the kill of `result`. A kill with no
     /// named test can come from each test of the run.
     fn gave_kill(&self, facts: &DryRunFacts, result: &MutantOutcome) -> bool {
-        let mut killers = result
+        let killers = result.verdict.observed_run().1;
+        let mut killers = killers
             .killed_by
             .iter()
-            .chain(&result.killing_tests)
+            .chain(&killers.killing_tests)
             .peekable();
         if killers.peek().is_none() {
             return !self.tests.is_empty() || !self.files.is_empty();
@@ -100,7 +101,7 @@ impl Suspects {
                 .iter()
                 .skip_while(|attempt| attempt.status != MutantStatus::Killed);
             if let Some(kill) = attempts.next()
-                && result.status != MutantStatus::Killed
+                && result.verdict.observed_run().0 != MutantStatus::Killed
                 && attempts.any(|attempt| attempt.status == MutantStatus::Survived)
             {
                 suspects.note_files(facts, kill.killed_by.iter().chain(&kill.killing_tests));
@@ -131,7 +132,11 @@ impl Suspects {
         self.tests.extend(attempt.dropped_tests.iter().cloned());
         self.tests.extend(memo.contradicted_tests());
         if attempt.status != MutantStatus::Killed {
-            self.note_files(facts, result.killed_by.iter().chain(&result.killing_tests));
+            let killers = result.verdict.observed_run().1;
+            self.note_files(
+                facts,
+                killers.killed_by.iter().chain(&killers.killing_tests),
+            );
         }
     }
 }
@@ -150,7 +155,10 @@ impl MutantOutcome {
         {
             return Some(Reason::AfterPass);
         }
-        self.killed_by
+        self.verdict
+            .observed_run()
+            .1
+            .killed_by
             .as_ref()
             .is_some_and(|killer| !self.covering_tests.contains(killer))
             .then_some(Reason::NewKiller)
@@ -158,14 +166,13 @@ impl MutantOutcome {
 
     /// The record of the only run of a mutant with no retry.
     fn first_attempt(&self) -> MutantAttempt {
+        let (status, killers) = self.verdict.observed_run();
         MutantAttempt {
-            status: self.status,
+            status,
             duration_ms: self.duration_ms,
-            killed_by: self.killed_by.clone(),
-            killing_tests: self.killing_tests.clone(),
-            kill_matrix_complete: self
-                .flags
-                .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+            killed_by: killers.killed_by.clone(),
+            killing_tests: killers.killing_tests.clone(),
+            kill_matrix_complete: killers.is_matrix_complete,
             failure_kind: self.failure_kind,
             detail: None,
             watchdog: false,
@@ -203,7 +210,7 @@ fn doubts(
         .results
         .iter()
         .filter(|(id, result)| {
-            result.status == MutantStatus::Killed
+            result.verdict.observed_run().0 == MutantStatus::Killed
                 && !result.flags.contains(MutantOutcomeFlags::CACHED)
                 && result.failure_kind != Some(MutantFailureKind::Crash)
                 && !seen.contains(*id)
@@ -400,10 +407,7 @@ fn record_repeat(
     }
     // The first run can have stopped at a time cap. The repeat runs the same
     // tests, so it does not complete the matrix.
-    if !result
-        .flags
-        .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
-    {
+    if !result.verdict.observed_run().1.is_matrix_complete {
         attempt.flags = attempt.flags.without(AttemptFlags::KILL_MATRIX_COMPLETE);
     }
     let kept = attempt.status == MutantStatus::Killed;
@@ -412,11 +416,13 @@ fn record_repeat(
     } else {
         MutantStatus::Killed
     };
-    result.status = if kept {
+    let status = if kept {
         MutantStatus::Killed
     } else {
         retried_status(before, attempt.status)
     };
+    result.verdict =
+        super::MutantVerdict::observed(status, attempt.killers(), attempt.kill.clone());
     result.attempts.extend(attempt.records());
     result.duration_ms = if kept {
         attempt.duration_ms
@@ -424,18 +430,12 @@ fn record_repeat(
         result.attempts[0].duration_ms
     };
     result.failure_kind = attempt.failure_kind.filter(|_| kept);
-    result.killed_by.clone_from(&attempt.killed_by);
-    result.killing_tests.clone_from(&attempt.killing_tests);
     result.flags = result
         .flags
         .with(MutantOutcomeFlags::RETRIED)
-        .without(MutantOutcomeFlags::RESUMED)
-        .with_value(
-            MutantOutcomeFlags::KILL_MATRIX_COMPLETE,
-            attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
-        );
+        .without(MutantOutcomeFlags::RESUMED);
     if kept && attempt.can_store(job) {
-        journal_repeat(runner.config, job, &attempt);
+        journal_repeat((runner.config, runner.memo), job, &attempt);
     } else {
         outcome.cache_keys.remove(&doubt.id);
     }
@@ -452,7 +452,7 @@ fn record_no_repeat(outcome: &mut ScheduleOutcome, doubt: &Doubt) {
         return;
     };
     if doubt.reason == Reason::AfterPass {
-        result.status = MutantStatus::Flaky;
+        result.verdict = super::MutantVerdict::without_killer(MutantStatus::Flaky);
         result.failure_kind = None;
     } else {
         result.flags = result.flags.without(MutantOutcomeFlags::RETRIED);

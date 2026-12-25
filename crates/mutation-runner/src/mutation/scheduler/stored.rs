@@ -2,12 +2,13 @@
 //! journal of an interrupted run, and the journal writes of a running
 //! schedule.
 
-use crate::mutation::scheduler::AttemptFlags;
 use crate::mutation::scheduler::ScheduleConfigFlags;
 use fallow_output::{MutantStatus, MutantTimeoutCause};
 
 use super::super::protocol::Ready;
+use super::control::ControlMemo;
 use super::first_pass::retry_of;
+use super::kill::{KillState, Killers, MutantVerdict, SettledVerdict, verdict_accessors};
 use super::reserve::Retry;
 use super::verdict::Verdict;
 use super::{
@@ -18,18 +19,15 @@ use super::{
 /// A result of an earlier run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedResult {
-    pub status: MutantStatus,
-    pub killed_by: Option<String>,
-    /// All observed failing tests, sorted. Timeouts do not count.
-    pub killing_tests: Vec<String>,
-    /// True only for exact requested membership with terminal pass or fail results.
-    pub kill_matrix_complete: bool,
+    pub verdict: SettledVerdict,
     pub duration_ms: Option<u64>,
     /// True when the stored status came from a first run and a retry.
     pub retried: bool,
     /// What stopped a cached `timeout` run. `None` for each other status.
     pub timeout_cause: Option<MutantTimeoutCause>,
 }
+
+verdict_accessors!(CachedResult);
 
 /// The cache and journal entry id of one overlay edit, keyed by its patch
 /// digest so renaming a document entry reuses its stored result.
@@ -133,7 +131,7 @@ fn stored_result(
                 .and_then(|cache| cache.get(&mutant.id, key))
                 .map(|hit| (hit, StoredSource::Cache))
         })
-        .filter(|(hit, _)| !context.collects_evidence() || hit.kill_matrix_complete)
+        .filter(|(hit, _)| !context.collects_evidence() || hit.is_matrix_complete())
 }
 
 /// The outcome of a result of an earlier run, with its covering `tests`.
@@ -146,28 +144,25 @@ fn stored_outcome(
     covering_tests.sort_unstable();
     MutantOutcome {
         flags: fallow_types::flag_set!(crate::mutation::scheduler::MutantOutcomeFlags {
-            KILL_MATRIX_COMPLETE: hit.kill_matrix_complete,
             STATIC_MUTANT: static_mutant,
             // The cache records whether the stored result was retried. The journal
             // has no `retried` field yet and stores a survivor only after its retry.
             RETRIED: match source {
                 StoredSource::Cache => hit.retried,
-                StoredSource::Journal => hit.retried || hit.status == MutantStatus::Survived,
+                StoredSource::Journal => hit.retried || hit.status() == MutantStatus::Survived,
             },
             CACHED: source == StoredSource::Cache,
             RESUMED: source == StoredSource::Journal,
         }),
-        status: hit.status,
         prune_reason: None,
-        killing_tests: hit.killing_tests,
-        killed_by: hit.killed_by,
         covering_tests,
         duration_ms: hit.duration_ms,
         attempts: Vec::new(),
         timeout_cause: hit
             .timeout_cause
-            .filter(|_| hit.status == MutantStatus::Timeout),
+            .filter(|_| hit.status() == MutantStatus::Timeout),
         failure_kind: None,
+        verdict: MutantVerdict::Settled(hit.verdict),
     }
 }
 
@@ -236,9 +231,9 @@ pub(super) fn record_stored(
     // example a test that a control run or the second dry run dropped, is no
     // evidence, so the mutant runs again.
     let Some(stored) = stored_result(context, key, mutant).filter(|(hit, _)| {
-        hit.killed_by
-            .iter()
-            .chain(&hit.killing_tests)
+        hit.killed_by()
+            .into_iter()
+            .chain(hit.killing_tests())
             .all(|test| facts.passing.contains_key(test))
     }) else {
         return false;
@@ -259,22 +254,52 @@ pub(super) fn record_stored(
 }
 
 /// Adds a final result of `job` to the journal of `config`. A job without a
-/// key has no journal.
-fn journal_result(config: &ScheduleConfig, job: &Job, result: &CachedResult) {
+/// key has no journal. A kill by an error waits for its proof, see
+/// [`super::error_proof`].
+fn journal_result(
+    (config, memo): (&ScheduleConfig, &ControlMemo),
+    job: &Job,
+    (status, killers, kill): (MutantStatus, Killers, KillState),
+    run: FinalRun,
+) {
     if (config.flags.contains(ScheduleConfigFlags::KILL_MATRIX) || !config.targets.is_empty())
-        && !result.kill_matrix_complete
+        && !killers.is_matrix_complete
     {
         return;
     }
     if let (Some(journal), Some(key)) = (&config.journal, &job.cache_key) {
-        journal.append(&job.id, key, result);
+        let verdict = MutantVerdict::observed(status, killers, kill);
+        memo.error_kills
+            .journal(journal.as_ref(), (&job.id, key), verdict, run);
+    }
+}
+
+/// The facts of a final result that do not depend on its killers.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FinalRun {
+    pub(super) duration_ms: Option<u64>,
+    pub(super) retried: bool,
+}
+
+impl FinalRun {
+    pub(super) const fn stored(self, verdict: SettledVerdict) -> CachedResult {
+        CachedResult {
+            verdict,
+            duration_ms: self.duration_ms,
+            retried: self.retried,
+            timeout_cause: None,
+        }
     }
 }
 
 /// Journals the first run of a job when its status is final: a kill, a
 /// mutant that no target kills, or a survivor with no retry. Each job that
 /// gets a retry, and each other status, runs again in a later run.
-pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &Attempt) {
+pub(super) fn journal_first_run(
+    (config, memo): (&ScheduleConfig, &ControlMemo),
+    job: &Job,
+    attempt: &Attempt,
+) {
     let final_status = matches!(
         attempt.status,
         MutantStatus::Killed | MutantStatus::Survived | MutantStatus::NotKilledByTarget
@@ -287,16 +312,12 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
         return;
     }
     journal_result(
-        config,
+        (config, memo),
         job,
-        &CachedResult {
-            status: attempt.status,
-            killing_tests: attempt.killing_tests.clone(),
-            kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
-            killed_by: attempt.killed_by.clone(),
+        (attempt.status, attempt.killers(), attempt.kill.clone()),
+        FinalRun {
             duration_ms: attempt.duration_ms,
             retried: attempt.host_retry.is_some(),
-            timeout_cause: None,
         },
     );
 }
@@ -304,7 +325,7 @@ pub(super) fn journal_first_run(config: &ScheduleConfig, job: &Job, attempt: &At
 /// Only final kills and survivors with all covering tests can be resumed.
 /// Timeout confirmation uses the same decision as the report.
 pub(super) fn journal_verdict(
-    config: &ScheduleConfig,
+    context: (&ScheduleConfig, &ControlMemo),
     job: &Job,
     attempt: &Attempt,
     verdict: Verdict,
@@ -315,34 +336,34 @@ pub(super) fn journal_verdict(
     {
         return;
     }
+    let killers = Killers {
+        is_matrix_complete: verdict.kill_matrix_complete,
+        ..attempt.killers()
+    };
     journal_result(
-        config,
+        context,
         job,
-        &CachedResult {
-            status: verdict.status,
-            killing_tests: attempt.killing_tests.clone(),
-            kill_matrix_complete: verdict.kill_matrix_complete,
-            killed_by: attempt.killed_by.clone(),
+        (verdict.status, killers, attempt.kill.clone()),
+        FinalRun {
             duration_ms: verdict.duration_ms,
             retried: true,
-            timeout_cause: None,
         },
     );
 }
 
 /// Journals a kill that its serial repeat confirmed.
-pub(super) fn journal_repeat(config: &ScheduleConfig, job: &Job, attempt: &Attempt) {
+pub(super) fn journal_repeat(
+    context: (&ScheduleConfig, &ControlMemo),
+    job: &Job,
+    attempt: &Attempt,
+) {
     journal_result(
-        config,
+        context,
         job,
-        &CachedResult {
-            status: attempt.status,
-            killing_tests: attempt.killing_tests.clone(),
-            kill_matrix_complete: attempt.flags.contains(AttemptFlags::KILL_MATRIX_COMPLETE),
-            killed_by: attempt.killed_by.clone(),
+        (attempt.status, attempt.killers(), attempt.kill.clone()),
+        FinalRun {
             duration_ms: attempt.duration_ms,
             retried: true,
-            timeout_cause: None,
         },
     );
 }

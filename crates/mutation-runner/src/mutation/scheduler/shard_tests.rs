@@ -109,7 +109,7 @@ pub(super) fn verdicts(outcome: &ScheduleOutcome) -> Vec<(String, MutantStatus)>
     let mut verdicts: Vec<_> = outcome
         .results
         .iter()
-        .map(|(id, result)| (id.clone(), result.status))
+        .map(|(id, result)| (id.clone(), result.status()))
         .collect();
     verdicts.sort();
     verdicts
@@ -144,7 +144,7 @@ fn the_dry_run_divides_the_test_files_over_the_companions() {
     assert_eq!(verdicts(&outcome), verdicts(&expected));
     assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
     assert_eq!(
-        outcome.results["m2"].killed_by.as_deref(),
+        outcome.results["m2"].killed_by().map(String::as_str),
         Some("test/b.test.ts::u1")
     );
     assert_eq!(outcome.test_files, expected.test_files);

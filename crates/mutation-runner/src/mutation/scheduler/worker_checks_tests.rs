@@ -154,7 +154,7 @@ fn verdicts(outcome: &ScheduleOutcome) -> Vec<(String, MutantStatus)> {
     let mut verdicts: Vec<_> = outcome
         .results
         .iter()
-        .map(|(id, result)| (id.clone(), result.status))
+        .map(|(id, result)| (id.clone(), result.status()))
         .collect();
     verdicts.sort();
     verdicts

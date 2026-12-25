@@ -101,11 +101,11 @@ fn targets_run_without_bail_then_the_other_tests_run_with_bail() {
             .contains(MutantOutcomeFlags::RETRIED)
     );
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert_eq!(m2.killed_by, Some(tid("t2")));
-    assert_eq!(m2.killing_tests, [tid("t2")]);
-    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Pruned);
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert_eq!(m2.killed_by().cloned(), Some(tid("t2")));
+    assert_eq!(m2.killing_tests(), [tid("t2")]);
+    assert!(m2.is_matrix_complete());
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Pruned);
     assert_eq!(
         outcome.targets,
         [targets::ResolvedTarget {
@@ -120,11 +120,11 @@ fn targets_run_without_bail_then_the_other_tests_run_with_bail() {
 fn the_first_other_killer_joins_the_target_killers() {
     let (outcome, _) = run_targets(&[tid("t2")], &["t1", "t2"]);
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert_eq!(m2.killed_by, Some(tid("t2")));
-    assert_eq!(m2.killing_tests, [tid("t1"), tid("t2")]);
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert_eq!(m2.killed_by().cloned(), Some(tid("t2")));
+    assert_eq!(m2.killing_tests(), [tid("t1"), tid("t2")]);
     assert!(
-        m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        m2.is_matrix_complete(),
         "the control run of the other tests passed"
     );
 }
@@ -147,10 +147,10 @@ fn an_other_killer_that_fails_without_the_mutant_leaves_incomplete_evidence() {
     let outcome =
         run_schedule(&spawner, &plan(&["m2"]), &target_config(&[tid("t2")])).expect("schedule");
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert_eq!(m2.killed_by, Some(tid("t2")));
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert_eq!(m2.killed_by().cloned(), Some(tid("t2")));
     assert!(
-        !m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !m2.is_matrix_complete(),
         "an unconfirmed other killer must not remove the uniqueness of a target kill"
     );
     assert!(
@@ -174,10 +174,10 @@ fn a_target_survivor_gets_its_status_from_the_other_tests_in_the_full_mode() {
         .with(crate::mutation::scheduler::ScheduleConfigFlags::TARGET_FULL);
     let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &config).expect("schedule");
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Killed);
-    assert_eq!(m2.killed_by, Some(tid("t1")));
-    assert_eq!(m2.killing_tests, [tid("t1")]);
-    assert!(m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+    assert_eq!(m2.status(), MutantStatus::Killed);
+    assert_eq!(m2.killed_by().cloned(), Some(tid("t1")));
+    assert_eq!(m2.killing_tests(), [tid("t1")]);
+    assert!(m2.is_matrix_complete());
 }
 
 #[test]
@@ -192,12 +192,11 @@ fn a_file_target_selects_each_test_of_the_file_and_needs_no_other_run() {
         ],
         "only the unique kill of m1 gets a retry"
     );
-    assert_eq!(outcome.results["m2"].killing_tests, [tid("t1"), tid("t2")]);
-    assert!(
-        outcome.results["m2"]
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE)
+    assert_eq!(
+        outcome.results["m2"].killing_tests(),
+        [tid("t1"), tid("t2")]
     );
+    assert!(outcome.results["m2"].is_matrix_complete());
     assert_eq!(outcome.targets[0].test_ids, [tid("t1"), tid("t2")]);
 }
 
@@ -238,8 +237,8 @@ fn a_pruned_mutant_leaves_its_place_inside_the_limit() {
     let mut plan = plan(&["m1"]);
     plan.pending = vec![scheduled_mutant("m2")];
     let outcome = run_schedule(&spawner, &plan, &target_config(&[tid("t2")])).expect("schedule");
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Pruned);
-    assert_eq!(outcome.results["m2"].status, MutantStatus::Killed);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Pruned);
+    assert_eq!(outcome.results["m2"].status(), MutantStatus::Killed);
     assert_eq!(outcome.promoted, ["m2"]);
 }
 
@@ -258,8 +257,8 @@ fn a_target_timeout_skips_the_other_tests_and_leaves_incomplete_evidence() {
     let outcome =
         run_schedule(&spawner, &plan(&["m2"]), &target_config(&[tid("t2")])).expect("schedule");
     let m2 = &outcome.results["m2"];
-    assert_eq!(m2.status, MutantStatus::Timeout);
-    assert!(!m2.flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
+    assert_eq!(m2.status(), MutantStatus::Timeout);
+    assert!(!m2.is_matrix_complete());
     assert!(
         mutant_runs(&spawner)
             .iter()
@@ -287,9 +286,7 @@ fn a_target_killer_that_fails_without_the_other_tests_leaves_incomplete_evidence
     let outcome =
         run_schedule(&spawner, &plan(&["m2"]), &target_config(&[tid("t2")])).expect("schedule");
     assert!(
-        !outcome.results["m2"]
-            .flags
-            .contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE),
+        !outcome.results["m2"].is_matrix_complete(),
         "an unconfirmed target killer must not give complete evidence"
     );
     assert!(
@@ -322,7 +319,7 @@ fn a_duplicate_test_id_is_reported_and_the_run_goes_on() {
         .find(|finding| finding.code == DUPLICATE_TEST_IDS_CODE)
         .expect("a duplicate test id is reported");
     assert!(finding.message.contains(&tid("t2")), "{}", finding.message);
-    assert_eq!(outcome.results["m1"].status, MutantStatus::Survived);
+    assert_eq!(outcome.results["m1"].status(), MutantStatus::Survived);
     assert_eq!(outcome.duplicate_test_ids, [tid("t2")]);
 }
 
@@ -412,7 +409,7 @@ fn a_target_that_reaches_no_planned_code_is_reported_and_the_other_targets_run()
     // the dry run does not run it.
     let (outcome, spawner) = run_targets_result(&[tid("t2"), "test/b.test.ts".to_owned()], &["t2"])
         .expect("one matched target is enough");
-    assert_eq!(outcome.results["m2"].killing_tests, [tid("t2")]);
+    assert_eq!(outcome.results["m2"].killing_tests(), [tid("t2")]);
     assert!(!mutant_runs(&spawner).is_empty());
     assert_eq!(outcome.targets.len(), 2);
     assert_eq!(
@@ -425,7 +422,7 @@ fn a_target_that_reaches_no_planned_code_is_reported_and_the_other_targets_run()
 fn a_target_outside_the_test_files_of_the_runner_is_reported_and_the_other_targets_run() {
     let (outcome, _) = run_targets_result(&[tid("t1"), "test/missing.test.ts".to_owned()], &["t1"])
         .expect("one matched target is enough");
-    assert_eq!(outcome.results["m1"].killing_tests, [tid("t1")]);
+    assert_eq!(outcome.results["m1"].killing_tests(), [tid("t1")]);
     assert_eq!(
         outcome.targets[1],
         unmatched("test/missing.test.ts", Unmatched::NotATestFile)

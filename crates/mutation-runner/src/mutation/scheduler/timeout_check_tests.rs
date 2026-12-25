@@ -161,7 +161,7 @@ fn a_watchdog_timeout_in_each_run_marks_each_attempt() {
     let spawner = FakeSpawner::new(script(|_| standard_dry(), |_, _| Err(LinkFault::Timeout)));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Timeout);
+    assert_eq!(result.status(), MutantStatus::Timeout);
     let marks: Vec<bool> = result
         .attempts
         .iter()
@@ -178,7 +178,7 @@ fn a_test_timeout_of_the_runner_is_no_watchdog_timeout() {
     ));
     let outcome = run_schedule(&spawner, &plan(&["m1"]), &config(1)).expect("run");
     let result = &outcome.results["m1"];
-    assert_eq!(result.status, MutantStatus::Timeout);
+    assert_eq!(result.status(), MutantStatus::Timeout);
     assert!(result.flags.contains(MutantOutcomeFlags::RETRIED));
     assert!(result.attempts.iter().all(|attempt| !attempt.watchdog));
 }
