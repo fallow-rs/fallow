@@ -2103,14 +2103,20 @@ fn gate_local_only_runs_working_local_launcher_and_never_runs_path_fallow() {
 }
 
 /// Yarn Plug'n'Play projects have no `node_modules/.bin`, so `yarn exec` must
-/// run before `PATH` fallback both with and without `--local-only`.
+/// run before `PATH` fallback when a `.pnp.*` manifest exists (at the install
+/// root or in a workspace ancestor up to the git root), both with and without
+/// `--local-only`.
 #[test]
 fn gate_prefers_yarn_plug_n_play_over_path_fallow() {
     let tmp = tempdir().unwrap();
     let base = tmp.path().canonicalize().unwrap();
-    let project = base.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(project.join("package.json"), "{}\n").unwrap();
+    let repo = base.join("repo");
+    let workspace = repo.join("packages/app");
+    std::fs::create_dir_all(&workspace).unwrap();
+    git_init(&repo);
+    std::fs::write(repo.join(".pnp.cjs"), "module.exports = {};\n").unwrap();
+    std::fs::write(repo.join("package.json"), "{}\n").unwrap();
+    std::fs::write(workspace.join("package.json"), "{}\n").unwrap();
     let yarn_log = base.join("yarn-calls.log");
     let path_log = base.join("path-calls.log");
     let bin = base.join("bin");
@@ -2131,32 +2137,87 @@ fn gate_prefers_yarn_plug_n_play_over_path_fallow() {
     link_host_jq(&bin);
     let path = format!("{}:/usr/bin:/bin", bin.display());
 
-    for local_only in [false, true] {
-        let _ = std::fs::remove_file(&yarn_log);
-        let _ = std::fs::remove_file(&path_log);
-        let output = probe_gate_with_path(
-            &render_local_only_gate_script(false, local_only),
-            &project.join(".claude/hooks/fallow-gate.sh"),
-            &project,
-            &path,
-            br#"{"tool_input":{"command":"git commit -m x"}}"#,
-            &[("FALLOW_GATE_MIN_VERSION", Path::new(""))],
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "local_only={local_only}: {stderr}"
-        );
-        assert!(
-            calls(&yarn_log).contains("yarn exec fallow -- audit"),
-            "local_only={local_only}: {}",
-            calls(&yarn_log)
-        );
-        assert!(
-            calls(&path_log).is_empty(),
-            "PATH fallow must not run when Yarn PnP resolves fallow (local_only={local_only}): {}",
-            calls(&path_log)
-        );
+    for (label, target) in [("root", &repo), ("workspace", &workspace)] {
+        for local_only in [false, true] {
+            let _ = std::fs::remove_file(&yarn_log);
+            let _ = std::fs::remove_file(&path_log);
+            let output = probe_gate_with_path(
+                &render_local_only_gate_script(false, local_only),
+                &target.join(".claude/hooks/fallow-gate.sh"),
+                target,
+                &path,
+                br#"{"tool_input":{"command":"git commit -m x"}}"#,
+                &[("FALLOW_GATE_MIN_VERSION", Path::new(""))],
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{label} local_only={local_only}: {stderr}"
+            );
+            assert!(
+                calls(&yarn_log).contains("yarn exec fallow -- audit"),
+                "{label} local_only={local_only}: {}",
+                calls(&yarn_log)
+            );
+            assert!(
+                calls(&path_log).is_empty(),
+                "PATH fallow must not run when Yarn PnP resolves fallow ({label} local_only={local_only}): {}",
+                calls(&path_log)
+            );
+        }
     }
+}
+
+/// In a non-PnP repository (no `.pnp.*` manifest), default mode must not
+/// invoke `yarn` before `PATH` when a working `fallow` is on `PATH`. Invoking
+/// `yarn` eagerly can trigger corepack auto-pinning (`packageManager` edits)
+/// or network stalls in npm/pnpm projects.
+#[test]
+fn gate_default_mode_does_not_invoke_yarn_in_non_pnp_repo_when_path_fallow_works() {
+    let tmp = tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let project = base.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    git_init(&project);
+    std::fs::write(project.join("package.json"), "{}\n").unwrap();
+    let yarn_log = base.join("yarn-calls.log");
+    let path_log = base.join("path-calls.log");
+    let bin = base.join("bin");
+    write_stale_fallow(
+        &bin.join("yarn"),
+        &format!(
+            "#!/bin/sh\necho \"yarn $*\" >> '{}'\nexit 1\n",
+            yarn_log.display()
+        ),
+    );
+    write_stale_fallow(
+        &bin.join("fallow"),
+        &format!(
+            "#!/bin/sh\necho \"path $*\" >> '{}'\ncase \"$1 $2 $3\" in\n  'hooks gate-runtime probe') echo fallow-gate-json-v1; exit 0 ;;\n  'hooks gate-runtime report') printf 'pass\\0\\0\\0'; exit 0 ;;\nesac\ncase \"$1\" in\n  --version) echo 'fallow 4.0.1' ;;\n  audit) printf '{{\"verdict\":\"pass\"}}\\n' ;;\n  *) exit 1 ;;\nesac\n",
+            path_log.display()
+        ),
+    );
+    link_host_jq(&bin);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let output = probe_gate_with_path(
+        &rendered_gate_script(),
+        &project.join(".claude/hooks/fallow-gate.sh"),
+        &project,
+        &path,
+        br#"{"tool_input":{"command":"git commit -m x"}}"#,
+        &[("FALLOW_GATE_MIN_VERSION", Path::new(""))],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(
+        calls(&path_log).contains("path audit"),
+        "{}",
+        calls(&path_log)
+    );
+    assert!(
+        calls(&yarn_log).is_empty(),
+        "yarn must not be invoked before PATH in a non-PnP repo: {}",
+        calls(&yarn_log)
+    );
 }

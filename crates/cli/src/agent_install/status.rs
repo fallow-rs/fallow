@@ -150,6 +150,23 @@ fn native_gate_probe(
     ))
 }
 
+fn has_yarn_pnp(root: &Path) -> bool {
+    let mut dir = Some(root);
+    while let Some(current) = dir {
+        if current.join(".pnp.cjs").is_file()
+            || current.join(".pnp.js").is_file()
+            || current.join(".pnp.mjs").is_file()
+        {
+            return true;
+        }
+        if current.join(".git").exists() {
+            return false;
+        }
+        dir = current.parent();
+    }
+    false
+}
+
 fn native_reader_inventory(root: &Path, local_only: bool) -> NativeGateState {
     let current = std::env::current_exe()
         .ok()
@@ -163,17 +180,21 @@ fn native_reader_inventory(root: &Path, local_only: bool) -> NativeGateState {
             NativeGateState::Unverified
         }
     };
-    // The gate tries the launcher of its install root, then Yarn PnP, then
-    // (unless local-only) the fallow on PATH and npx --no-install. It never
-    // uses a launcher of a parent directory.
+    // The gate tries the launcher of its install root, then Yarn PnP when a
+    // `.pnp.*` manifest exists, then (unless local-only) the fallow on PATH,
+    // then non-PnP yarn and npx --no-install. It never uses a launcher of a
+    // parent directory.
     let local = root.join("node_modules/.bin/fallow");
     if is_executable_file(&local) {
         return candidate_state(&local);
     }
+    if has_yarn_pnp(root)
+        && mcp::find_on_path("yarn").is_some()
+        && root.join("package.json").is_file()
+    {
+        return NativeGateState::Unverified;
+    }
     if local_only {
-        if mcp::find_on_path("yarn").is_some() && root.join("package.json").is_file() {
-            return NativeGateState::Unverified;
-        }
         return NativeGateState::Missing;
     }
     if let Some(path) = mcp::find_on_path("fallow") {
