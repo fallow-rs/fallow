@@ -175,6 +175,14 @@ SARIF upload uses GitHub Code Scanning. Code Scanning is available for public re
 
 The upload requires the job to grant `permissions: security-events: write`. Without it, `github/codeql-action/upload-sarif` fails the step. On public repositories, a missing permission fails the job. Add the permission alongside `sarif: true`.
 
+With `sarif: true`, the v4 Action uploads these categories:
+
+- Combined run (no `command`): `fallow/dead-code/`, `fallow/duplication/`, and `fallow/health/`.
+- `command: audit`: `fallow/audit/dead-code/`, `fallow/audit/duplication/`, `fallow/audit/health/`, and `fallow/audit/diff-risk/`.
+- Single-command run (`dead-code`, `duplication`, `health`, `architecture`, `security`): `fallow`.
+
+When you upgrade from v3 with `sarif: true`, run v4 once on the default branch and then delete the old code scanning configuration (`fallow`, `fallow/dupes/`, or `fallow/audit/dupes/`) under **Security > Code scanning > Tool status** so stale alerts do not remain open. Keep `fallow` if another job runs a single command, because that job still uses it.
+
 Inline review comments target the current PR file state (`side: RIGHT`). Findings on deleted lines are not modeled yet. fallow's diagnostics are current-state oriented in normal use.
 
 Sticky PR comments are posted through `fallow ci post-pr-comment`, so lookup, retry, create/update, and clean-run skip policy live in Rust instead of the shell wrapper.
@@ -186,6 +194,8 @@ GitHub Check Runs are posted from the typed PR decision sidecar by a dedicated `
 - `auto` (default): posts a `Fallow` Check Run when `comment: true` on a `pull_request` event.
 - `true`: posts a `Fallow` Check Run independently of `comment` on `pull_request`, `merge_group`, `push`, `schedule`, and `workflow_dispatch` events (skipped for `command: fix` and `command: security`). `pull_request_target` is excluded.
 - `false`: disables Check Run publication even when `comment: true`.
+
+The Check Run is `neutral` with the title `Quality gate failed` when a gate fails without a finding, for example a stale baseline. It is `neutral` with the title `No change checked` when an audit finds no changed file against its base, and with the title `Quality gate not complete` when a required step did not complete, for example a baseline that a changed-files run cannot judge. GitHub accepts `neutral` for a required check. To block the merge when a gate fails, make the workflow job the required check.
 
 Grant `permissions: checks: write` to publish the native Check Run. without that permission (including read-only `GITHUB_TOKEN` on fork PRs) the step warns and exits 0. On public repositories with fork PRs, make the workflow job itself the required branch-protection check rather than the API-posted Check Run. The render step also writes `fallow-pr-details.json` as a CI artifact for full finding drilldown.
 
@@ -226,9 +236,9 @@ steps:
 
 Set `mutation: true` to run `fallow mutation` before the analysis. The step runs the tests of the project, so install the dependencies in an earlier step. The default scope is the lines that the PR adds, with a time budget of `10m`.
 
-The step `Resolve change scope` runs first. It writes one diff to `$RUNNER_TEMP/fallow-scope/`, and the mutation run, the analysis, the comment and the review all read it. Only this step gets `GH_TOKEN`. the mutation step gets no token. A PR with `auto-changed-since: false` and no `changed-since` still gets the PR diff, so the comment, the review and the `changed` mutation scope use the lines of the PR.
+The step `Resolve change scope` runs first. It writes one diff to `$RUNNER_TEMP/fallow-scope/`, and the mutation run, the analysis, the comment and the review all read it. When the pull request changes the Fallow config of the run and the run compares a dead-code baseline, the analysis and the comment do not read it. The step does not find a change of another file that the config names in `extends`, for example `./config/base.json`. Only this step gets `GH_TOKEN`. the mutation step gets no token. A PR with `auto-changed-since: false` and no `changed-since` still gets the PR diff, so the comment, the review and the `changed` mutation scope use the lines of the PR.
 
-The comment, the review, the annotations and the job summary render the result with `fallow report --mutation-report`. The comment and the job summary get one "Mutation testing" section. Survived mutants on the changed lines are findings with the rule `fallow/mutation-survived`: rows in the **Tests** table, inline review comments and `::warning` annotations, 20 at most. The check run gets a `mutation` row, and `mutation-min-score` and `mutation-min-coverage` rows when those minimums are set. The aggregate conclusion does not read the gate rows. To block a merge on a mutation gate, use `--split-gates` and make `Fallow / mutation-min-score` or `Fallow / mutation-min-coverage` a required check.
+The comment, the review, the annotations and the job summary render the result with `fallow report --mutation-report`. The comment and the job summary get one "Mutation testing" section. Survived mutants on the changed lines are findings with the rule `fallow/mutation-survived`: rows in the **Tests** table, inline review comments and `::warning` annotations, 20 at most. The check run gets a `mutation` row, and `mutation-min-score` and `mutation-min-coverage` rows when those minimums are set. A failed mutation gate or a failed mutation run changes the aggregate conclusion from `success` to `neutral`, and never to `failure`. To block a merge on a mutation gate, use `--split-gates` and make `Fallow / mutation-min-score` or `Fallow / mutation-min-coverage` a required check.
 
 A failed `mutation-min-score` or `mutation-min-coverage` fails the job with exit code 1 in the last step, after the comment. A tool failure, an interrupted run and a refused event fail it with exit code 2. A set minimum is always enforced. leave `mutation-min-score`, `mutation.minScore`, and `mutation.minCoverage` unset for an advisory run. The `gates-*` outputs name `mutation-min-score` and `mutation-min-coverage` when the report has those gates.
 

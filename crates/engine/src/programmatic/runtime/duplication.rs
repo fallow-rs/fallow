@@ -263,6 +263,7 @@ pub(super) fn run_duplication_with_session(
             ignored_clone_groups: analysis.ignored_clone_groups,
             default_ignore_skips: analysis.default_ignore_skips,
             focused_on_changed_files: global_files.is_some(),
+            source_problems: analysis.source_problems,
         },
         &change_scope,
         start,
@@ -281,6 +282,8 @@ pub(super) struct DuplicationRunReport {
     pub default_ignore_skips: crate::duplication::DefaultIgnoreSkips,
     /// True when a changed-file set selected the focused detection.
     pub focused_on_changed_files: bool,
+    /// Files that the run could not read or fully parse.
+    pub source_problems: crate::results::DuplicationSourceProblems,
 }
 
 pub(super) fn run_duplication_report_with_session(
@@ -313,6 +316,7 @@ pub(super) fn run_duplication_report_with_session(
         session.root(),
     );
     let mut workspace_diagnostics = duplication_diagnostics(session, options);
+    workspace_diagnostics.extend(run_report.source_problems.report(session.config()));
     let clones = crate::duplication::measure_clones(
         &mut report,
         session.config(),

@@ -774,9 +774,9 @@ fallow audit --config scripts/fallow-file-length.json --base <merge-base> --no-c
 ```
 
 The script gives the merge base of `HEAD` and the ref to `--base`, not the
-ref. `fallow audit` reads the base files at the commit that `--base` names.
-When the base branch removed lines from a long file after the branch started,
-a compare with the ref shows growth that the branch did not add.
+ref. An installed `fallow` of version 4.0.1 or older reads the base files at
+the ref itself. When the base branch removed lines from a long file after the
+branch started, such a compare shows growth that the branch did not add.
 
 - The `file-length` pre-commit step compares the working tree with `HEAD`.
   It reads the working tree, not the staged blob.

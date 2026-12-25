@@ -193,6 +193,10 @@ A plugin with more detail also has its own section in this file.
   - `rollupOptions.input` of the top-level `build` and of each `environments.<name>.build`, and `lib.entry`.
   - The include and exclude lists of `optimizeDeps`, and `ssr.external` and `ssr.noExternal`.
   - `resolve.alias`. Regex entries credit their replacement packages. See "Package and exact aliases".
+  - The load paths of `css.preprocessorOptions`: `loadPaths` and `includePaths` of the `scss` and `sass` blocks.
+    - `sass_options` in `style_load_paths.rs` selects the Sass option from the installed major version of Vite and the `api` option. Vite 7 and later read only `loadPaths`. Vite 6 also has the legacy API with `includePaths`, and Vite 5 uses it by default. The legacy API also reads the working directory. An unknown version reads both options.
+    - The same function reads the Vite options in a Vitest, Astro, Nuxt, VitePress and electron-vite config.
+    - A value that the plugin cannot read, or a Sass importer, sets `has_unknown_dirs`. The paragraph about `apply_config_load_paths` in the detection reference describes its effect.
 - **Jest**: the plugin reads `preset`, `setupFiles`, `globalSetup`, `globalTeardown` and `testMatch`, also from a JSON config.
   - `moduleNameMapper` gives `<rootDir>` file targets and package targets.
   - `jest_modules.rs` lists the options that name a module, such as `transform`, `reporters` and `resolver`. A `<rootDir>` or relative value is a used file. Another value is a package.

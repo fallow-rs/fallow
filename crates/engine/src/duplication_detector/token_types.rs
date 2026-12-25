@@ -388,6 +388,29 @@ pub enum PunctuationType {
     Dot,
 }
 
+/// How much of a source file the tokenizer read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ParseStatus {
+    /// Every parse was clean.
+    #[default]
+    Clean,
+    /// A parse gave errors, so the tokens can be incomplete.
+    Errors,
+    /// The file or one of its scripts nests too deep, so it was not parsed.
+    TooDeep,
+}
+
+impl ParseStatus {
+    /// The status of one parse.
+    pub(super) fn of(parsed: &oxc_parser::ParserReturn<'_>) -> Self {
+        if parsed.fatal_error || !parsed.diagnostics.is_empty() {
+            Self::Errors
+        } else {
+            Self::Clean
+        }
+    }
+}
+
 /// Result of tokenizing a source file.
 #[derive(Debug, Clone)]
 pub struct FileTokens {
@@ -408,6 +431,8 @@ pub struct FileTokens {
     pub source: String,
     /// Total number of lines in the source.
     pub line_count: usize,
+    /// Whether the tokens cover the complete file.
+    pub parse_status: ParseStatus,
 }
 
 /// Create a 1-byte span at the given byte position.

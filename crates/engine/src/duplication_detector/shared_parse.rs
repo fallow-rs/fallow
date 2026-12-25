@@ -334,6 +334,20 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
             },
         );
     }
+
+    /// Only a full entry can reach the token cache, and a later run reads the
+    /// problem from there.
+    fn observe_parse_errors(&self, path: &Path, error_count: u32, panicked: bool) {
+        if let Ok(mut entries) = self.entries[shard_index(path)].lock()
+            && let Some(SharedParseEntry::Full(entry)) = entries.get_mut(path)
+        {
+            entry.parse_problem = Some(super::source_problems::ParseProblem {
+                error_count,
+                panicked,
+                nesting_limit: None,
+            });
+        }
+    }
 }
 
 impl SharedParseTokens {
@@ -437,6 +451,7 @@ pub(super) fn tokenized_file_from_entry(
         file_suppressed,
         detail: super::TokenDetail::Full,
         source_digest: None,
+        parse_problem: entry.parse_problem,
     })))
 }
 
@@ -470,6 +485,7 @@ pub(super) fn tokenized_file_from_shared(
                     literal_argument_spans,
                     source: String::new(),
                     line_count,
+                    parse_status: super::token_types::ParseStatus::Clean,
                 },
                 metadata,
                 suppressions: Vec::new(),
@@ -477,6 +493,7 @@ pub(super) fn tokenized_file_from_shared(
                 file_suppressed: false,
                 detail: super::TokenDetail::Exact(exact),
                 source_digest: Some(source_digest),
+                parse_problem: None,
             })))
         }
         SharedParseEntry::Deferred {
@@ -497,6 +514,7 @@ pub(super) fn tokenized_file_from_shared(
                     literal_argument_spans: Vec::new(),
                     source: String::new(),
                     line_count,
+                    parse_status: super::token_types::ParseStatus::Clean,
                 },
                 metadata,
                 suppressions: Vec::new(),
@@ -504,6 +522,7 @@ pub(super) fn tokenized_file_from_shared(
                 file_suppressed: false,
                 detail: super::TokenDetail::Deferred(source_digest),
                 source_digest: None,
+                parse_problem: None,
             })))
         }
         SharedParseEntry::Full(entry) => {

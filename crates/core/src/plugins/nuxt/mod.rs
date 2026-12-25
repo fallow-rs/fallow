@@ -398,10 +398,10 @@ fn resolve_nuxt_main_config(
         add_src_dir_support(result, configured_src_dir);
     }
 
-    let imports = ast.imports();
-    add_referenced_packages(result, &imports);
+    add_referenced_packages(result, &ast.imports());
     ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
     icons::credit_icon_sets(result, ast);
+    crate::plugins::style_load_paths::add_style_load_paths(result, ast, root, &["vite"]);
 
     let modules = extract_nuxt_modules(ast);
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);

@@ -134,7 +134,7 @@ fn the_root_is_the_complete_list_of_each_selection() {
         (&["--only-analyses", "dead-code"], &[READ, SKIPPED, PARSED]),
         (&["--only-analyses", "health"], &[READ, SKIPPED, PARSED]),
         (&["--skip-analyses", "dead-code"], &[READ, SKIPPED, PARSED]),
-        // The duplication analysis records no read or parse diagnostic.
+        // The duplication analysis does not read test files by default.
         (
             &["--production-dead-code", "--production-health"],
             &[SKIPPED],

@@ -50,7 +50,6 @@ pub use base_files::{
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
-pub(crate) use manifests::{ManifestText, read_manifest_text};
 use outcome::realign_styling_introductions;
 pub use outcome::{
     ComparisonOutcome, DupeBase, DupeDemotionDiffSource, RunChange, SharedDiff, VerdictPolicy,
@@ -467,7 +466,7 @@ pub struct AuditRunInput<'a> {
     pub fail_on_findings: bool,
     /// Gate complexity findings in test files (`audit.gateTestFiles`).
     pub gate_test_files: bool,
-    /// Resolved base ref.
+    /// The commit that the run compares with.
     pub base_ref: &'a str,
     /// Cache directory of the run. A changed file inside it never blocks the
     /// reuse of the head run as the base snapshot.

@@ -629,6 +629,7 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &scoped_aliases,
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &project_root,

@@ -109,7 +109,13 @@ fn tokenize_with_cache(
     let steps: Vec<FileStep<'_>> = files
         .par_iter()
         .filter_map(|&file| {
-            let metadata = std::fs::metadata(&file.path).ok()?;
+            let metadata = match std::fs::metadata(&file.path) {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    ctx.problems.read_failure(file, &error);
+                    return None;
+                }
+            };
             if cache
                 .get(&file.path, &metadata, ctx.token_cache_mode)
                 .is_some()
@@ -137,6 +143,7 @@ fn tokenize_with_cache(
                             file_tokens: &file.file_tokens,
                             suppressions: &file.suppressions,
                             range_problems: &file.range_problems,
+                            parse_problem: file.parse_problem,
                         },
                     );
                 }
@@ -169,7 +176,14 @@ fn tokenize_with_cache(
             let (file, entry) = cached?;
             entry
                 .filter(|entry| !entry.needs_source(min_tokens, reads_names))
-                .and_then(|entry| entry.into_outcome(&file.path, min_tokens, reads_names).ok())
+                .and_then(|entry| {
+                    let problem = entry.parse_problem();
+                    let outcome = entry
+                        .into_outcome(&file.path, min_tokens, reads_names)
+                        .ok()?;
+                    ctx.problems.parse(file, problem);
+                    Some(outcome)
+                })
                 .unwrap_or_else(|| tokenize_uncached_file(file, ctx, None))
         })
         .collect();
@@ -194,7 +208,13 @@ pub(super) fn read_token_cache_entry(
     file: &DiscoveredFile,
     ctx: &DuplicationTokenizeContext<'_>,
 ) -> Option<TokenCacheEntry> {
-    let raw = std::fs::read_to_string(&file.path).ok()?;
+    let raw = match std::fs::read_to_string(&file.path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            ctx.problems.read_failure(file, &error);
+            return None;
+        }
+    };
     let track_roles =
         ctx.normalization.identifiers == super::normalize::IdentifierBlinding::LocalsOnly;
     let file_tokens = tokenize::tokenize_owned_with_options(
@@ -212,11 +232,17 @@ pub(super) fn read_token_cache_entry(
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(&file_tokens.source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
     let hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, ctx.normalization);
+    let parse_problem = super::source_problems::ParseProblem::of(
+        file,
+        &file_tokens.source,
+        file_tokens.parse_status,
+    );
     Some(TokenCacheEntry {
         hashed_tokens,
         file_tokens,
         suppressions: parsed.suppressions,
         range_problems: parsed.range_problems,
+        parse_problem,
     })
 }
 

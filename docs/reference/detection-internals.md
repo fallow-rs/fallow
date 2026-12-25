@@ -876,6 +876,11 @@ error by suppressing a downstream detector.
 - Styling and CSS-in-JS extraction must preserve source line mapping.
 - Duplication token or normalization changes require the duplication cache
   version to move with the changed semantics.
+- A duplication run that shares no parse with the dead-code analysis reports the
+  files that it could not read or parse. The token cache stores the parse errors
+  of each file, also when the dead-code parse filled the cache, so a warm run
+  reports them again. The duplication run does not write these entries to the run
+  registry, because the parse stage owns them there.
 - Exact duplication uses the configured `exact`, `structural`, or `loose` token
   normalization (plus any `duplication.normalization` overrides). The opt-in `duplication.near` pass is orthogonal: it compares
   function-like spans with semantic shingles while retaining exact results from
@@ -2320,7 +2325,21 @@ import. `resolve_specifier` uses the CSS lookup first and the Sass lookup next.
 import tries `.css` first and reads the `style` condition. A Sass import tries
 `.scss` first and reads the `sass` and `style` conditions. It also uses a
 workspace package as a load path, so the `exports` map does not hide a
-stylesheet from it. React Native platform variants must remain
+stylesheet from it.
+
+The load paths of a Vite config go after each other lookup, also after a package.
+`try_config_load_paths` in `style_load_paths.rs` reads the nearest config above
+the stylesheet first. An `@import` that Sass passes on to the CSS step does not
+read the load paths. The `scss` and `sass` blocks apply to both Sass syntaxes,
+because the options of the entry file stay active in the files that it loads.
+`apply_config_load_paths` adds the other files with the same name in a load path,
+because Fallow does not always know the order of the directories. It also handles
+a config with paths that Fallow cannot read. A bare name then also uses each
+stylesheet whose path ends with that name, by full path segments. Without a
+match, the name gives no `unresolved-import`. An explicit `../` path still gives
+the finding.
+
+React Native platform variants must remain
 reachable alongside standard source extensions. When a platform extension
 makes a specifier resolve to the importing file, for example `./Button` in
 `Button.ios.tsx`, the resolver tries the specifier again without platform

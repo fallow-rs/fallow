@@ -200,12 +200,14 @@ pub(super) fn measure_clones(
     clones
 }
 
-/// The diagnostics of a duplication walk, with each `duplication.ignore` glob
-/// that matches no file. A run that reuses the discovery of the dead-code
-/// pass takes neither: the dead-code section states them.
-pub(super) fn session_workspace_diagnostics(
+/// The diagnostics of a duplication walk, with each file that the detector
+/// could not read or parse and each `duplication.ignore` glob that matches no
+/// file. A run that reuses the discovery of the dead-code pass takes none of
+/// them: the dead-code section states them.
+pub(super) fn session_diagnostics(
     session: &fallow_engine::programmatic::AnalysisSession,
     opts: &DuplicationOptions<'_>,
+    analysis: &fallow_engine::duplication::DuplicationAnalysis,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     let mut diagnostics = session.workspace_diagnostics().to_vec();
     diagnostics.extend(
@@ -221,6 +223,7 @@ pub(super) fn session_workspace_diagnostics(
             session.files(),
         ),
     );
+    diagnostics.extend(analysis.source_problems.report(session.config()));
     diagnostics
 }
 

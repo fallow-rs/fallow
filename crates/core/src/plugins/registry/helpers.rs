@@ -85,6 +85,7 @@ impl PluginResult {
             && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
+            && self.style_load_paths.is_empty()
             && self.static_dir_mappings.is_empty()
             && self.framework_static_dir_mappings.is_empty()
             && self.federation_sources.is_empty()
@@ -521,7 +522,7 @@ impl ConfigCandidateIndex {
     ) -> impl Iterator<Item = (&'a Path, &'a FxHashSet<OsString>)> + 'a {
         let sorted = self.sorted_dirs.get_or_init(|| {
             let mut sorted: Vec<PathBuf> = self.dirs.keys().cloned().collect();
-            sorted.sort_unstable();
+            sorted.sort_unstable_by(|a, b| fallow_types::cmp_paths(a, b));
             sorted
         });
         let start = sorted.partition_point(|dir| dir.as_path() < root);
@@ -1266,6 +1267,7 @@ fn merge_plugin_result_fields(
     result
         .scss_include_paths
         .extend(plugin_result.scss_include_paths);
+    super::push_missing(&mut result.style_load_paths, plugin_result.style_load_paths);
     result
         .static_dir_mappings
         .extend(plugin_result.static_dir_mappings);

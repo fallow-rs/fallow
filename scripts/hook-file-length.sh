@@ -33,12 +33,12 @@ if [ ! -x "$fallow" ]; then
   fallow=fallow
 fi
 
-# `fallow audit` reads the base files at the commit that `--base` names. When
-# the base branch removed lines from a long file after the branch started, a
-# small edit on the branch then looks like growth. The merge base holds the
-# files that the branch started from, so the script compares with it. CI
-# compares the merge commit of the pull request with the base branch, and
-# that merge commit holds the change of the base branch too.
+# `fallow audit` of version 4.0.1 or older reads the base files at the commit
+# that `--base` names. When the base branch removed lines from a long file
+# after the branch started, a small edit on the branch then looks like growth.
+# The merge base holds the files that the branch started from, so the script
+# compares with it. CI compares the merge commit of the pull request with the
+# base branch, and that merge commit holds the change of the base branch too.
 for base in "$@"; do
   if git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
     merge_base=$(git merge-base HEAD "$base" 2>/dev/null) || merge_base=$base

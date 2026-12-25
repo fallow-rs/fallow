@@ -61,7 +61,7 @@ inputs:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
   auto-changed-since:
-    description: 'On a pull request or merge_group event, the action uses the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set.'
+    description: 'On a pull request or merge_group event, the action uses the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set. The analysis is not limited to the changed files when the pull request changes the Fallow config of the run and the run compares a dead-code baseline. A change of another file that the config names in `extends`, for example `./config/base.json`, does not remove the limit.'
     required: false
     default: 'true'
   baseline:

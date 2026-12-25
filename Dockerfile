@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS download
 
-ARG FALLOW_VERSION=4.0.0
+ARG FALLOW_VERSION=4.0.1
 ARG TARGETARCH
 
 RUN apt-get update \
@@ -14,11 +14,11 @@ RUN set -eux; \
   case "${TARGETARCH}" in \
     amd64) \
       asset="fallow-linux-x64-musl"; \
-      sha256="f1b88c5530b313603dc8c56e1f5476259251a7aed552c353ca43e73becc6bbd7"; \
+      sha256="c3bc1c9e3ae71391d6dbdc0800a2894ba484f67b2be58d4db376dc43ccc46327"; \
       ;; \
     arm64) \
       asset="fallow-linux-arm64-musl"; \
-      sha256="0ea49cbafa55c226e59f6c3a0c492741c7b2a28226e469e8a572b436656e886c"; \
+      sha256="f5b671d00bf730c95741b47f9ea33bd8cc79d97b680efb91ef4b083373752631"; \
       ;; \
     *) \
       echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; \

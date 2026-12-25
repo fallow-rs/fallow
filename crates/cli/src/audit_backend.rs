@@ -30,6 +30,7 @@ impl AuditArtifacts<'_> {
         &'a self,
         options: &'a programmatic::AuditOptions,
         changed_files: FxHashSet<PathBuf>,
+        base_commit: &'a str,
         inherited_base_refs: &'a [String],
     ) -> PreparedAudit<'a, Self> {
         PreparedAudit {
@@ -38,7 +39,7 @@ impl AuditArtifacts<'_> {
             host: self,
             root: self.opts.root,
             cache_dir: self.opts.cache_dir,
-            base_ref: self.base_ref,
+            base_ref: base_commit,
             inherited_base_refs,
             changed_files,
             include_base_sha: true,

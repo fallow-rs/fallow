@@ -6227,8 +6227,9 @@ When the report has a gate entry, the existing gate rows add a
 `this run`. The survivor annotations of the decision come after the analysis
 annotations.
 
-The aggregate conclusion of the check run does not read the gate rows, so a
-failed mutation gate does not change it. To block a merge on the score, post
+A failed mutation gate or a failed mutation run changes the aggregate
+conclusion of the check run from `success` to `neutral`, and never to
+`failure`. GitHub accepts `neutral` for a required check. To block a merge on the score, post
 the gates as separate checks with `--split-gates` and make
 `Fallow / mutation-min-score` a required check. The job itself fails in the
 result step.

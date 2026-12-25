@@ -315,7 +315,7 @@ mod tests {
     use super::super::suffix_array::build_suffix_array;
     use super::*;
     use crate::duplication::normalize::HashedToken;
-    use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
+    use crate::duplication::tokenize::{FileTokens, ParseStatus, SourceToken, TokenKind};
 
     /// Token value that the test files mark as a boundary token.
     const BOUNDARY_TOKEN: u32 = 0;
@@ -352,6 +352,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: String::new(),
                 line_count: 1,
+                parse_status: ParseStatus::default(),
             },
         }
     }

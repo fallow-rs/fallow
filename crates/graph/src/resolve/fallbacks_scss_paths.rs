@@ -13,7 +13,10 @@ use crate::resolve::style_context::{StyleLookup, stylesheet_candidates};
 
 /// Look up an absolute candidate path in the file index, falling back to
 /// canonical path lookup for intra-project symlinks.
-pub(super) fn lookup_scss_path(candidate: &Path, ctx: &ResolveContext<'_>) -> Option<FileId> {
+pub(in crate::resolve) fn lookup_scss_path(
+    candidate: &Path,
+    ctx: &ResolveContext<'_>,
+) -> Option<FileId> {
     if let Some(&file_id) = ctx.raw_path_to_id.get(candidate) {
         return Some(file_id);
     }

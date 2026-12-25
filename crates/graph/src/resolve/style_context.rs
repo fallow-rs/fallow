@@ -15,6 +15,8 @@ use super::fallbacks::{
 };
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
 use super::react_native::build_condition_names;
+use super::specifier::resolve_request;
+use super::style_load_paths::try_config_load_paths;
 use super::types::{ResolveContext, ResolveResult};
 use super::workspace_alias::try_unscoped_sass_workspace_fallback;
 use crate::read_trace::Resolver;
@@ -182,7 +184,7 @@ pub(super) fn style_lookup(style: StyleImport, from_file: &Path) -> StyleLookup 
 
 /// The kind of a plain Sass import in this file: a Sass file, or an SFC with a
 /// Sass `<style>` block.
-pub(super) fn sass_import_of(from_file: &Path) -> StyleImport {
+fn sass_import_of(from_file: &Path) -> StyleImport {
     match style_lookup(StyleImport::None, from_file) {
         StyleLookup::Sass => StyleImport::None,
         StyleLookup::Script | StyleLookup::Css => StyleImport::Sass,
@@ -275,6 +277,31 @@ pub(super) fn try_scss_fallbacks(
         .or_else(|| try_scss_include_path_fallback(ctx, from_file, specifier))
         .or_else(|| try_unscoped_sass_workspace_fallback(ctx, from_file, specifier, style))
         .or_else(|| try_scss_node_modules_fallback(ctx, from_file, specifier))
+}
+
+/// Resolve a single import specifier to a target.
+///
+/// `style` is the stylesheet syntax of the import. It enables the Sass
+/// fallbacks for a Sass `<style>` block of an SFC, without applying them to the
+/// script imports of the same file.
+pub(super) fn resolve_specifier(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> ResolveResult {
+    if style == StyleImport::CssFromSass {
+        // A bare path has the `./` prefix of a Sass path, so the CSS lookup alone
+        // can miss a package.
+        let target = resolve_request(ctx, from_file, specifier, StyleImport::Css);
+        if target.internal_file_id().is_some() || matches!(target, ResolveResult::ExternalFile(_)) {
+            return target;
+        }
+        // The CSS step does not read the load paths of Sass.
+        return resolve_request(ctx, from_file, specifier, sass_import_of(from_file));
+    }
+    let target = resolve_request(ctx, from_file, specifier, style);
+    try_config_load_paths(ctx, from_file, specifier, style, &target).unwrap_or(target)
 }
 
 #[cfg(test)]

@@ -15,84 +15,6 @@ const CONFIG_EXPORTS: &[&str] = &["default"];
 const CSS_IMPLEMENTATION_SELECTOR_PATHS: &[&[&str]] =
     &[&["css", "transformer"], &["build", "cssMinify"]];
 
-fn additional_data_entry_pattern(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-) -> Option<String> {
-    let normalized = source.normalized.trim_start_matches("./");
-    if normalized.is_empty()
-        || normalized.starts_with('/')
-        || is_additional_data_package_import(root, source, normalized)
-    {
-        return None;
-    }
-    // Sass resolves `@use "src/styles/tokens"` to `_tokens.scss`, `tokens.scss`
-    // or a directory index. An entry pattern is a glob, so it must name the
-    // file that Sass loads, not the specifier text.
-    Some(local_style_candidate(root, normalized).unwrap_or_else(|| normalized.to_string()))
-}
-
-fn additional_data_package_name(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-) -> Option<String> {
-    let normalized = source.normalized.trim_start_matches("./");
-    is_additional_data_package_import(root, source, normalized)
-        .then(|| crate::resolve::extract_package_name(normalized))
-}
-
-fn is_additional_data_package_import(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-    normalized: &str,
-) -> bool {
-    let raw = source.raw.strip_prefix("pkg:").unwrap_or(&source.raw);
-    if raw.starts_with('.') || raw.starts_with('/') || raw.contains(':') {
-        return false;
-    }
-    local_style_candidate(root, normalized).is_none()
-}
-
-/// The root-relative path of the local style file that a preprocessor loads
-/// for `normalized`: the exact file, then `<name>.<ext>`, the `_<name>.<ext>`
-/// partial, and the `<name>/_index.<ext>` and `<name>/index.<ext>` indexes.
-fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<String> {
-    let path = std::path::Path::new(normalized);
-    if root.join(path).is_file() {
-        return Some(normalized.to_string());
-    }
-
-    let has_style_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "css" | "scss" | "sass" | "less" | "stylus"
-        )
-    });
-    if has_style_ext {
-        return None;
-    }
-
-    let file_name = path.file_name().and_then(|name| name.to_str())?;
-    let parent = normalized
-        .rsplit_once('/')
-        .map(|(parent, _)| parent)
-        .filter(|parent| !parent.is_empty());
-    let with_parent =
-        |name: &str| parent.map_or_else(|| name.to_string(), |p| format!("{p}/{name}"));
-
-    ["scss", "sass", "css", "less", "stylus"]
-        .iter()
-        .flat_map(|ext| {
-            [
-                with_parent(&format!("{file_name}.{ext}")),
-                with_parent(&format!("_{file_name}.{ext}")),
-                format!("{normalized}/_index.{ext}"),
-                format!("{normalized}/index.{ext}"),
-            ]
-        })
-        .find(|candidate| root.join(candidate).is_file())
-}
-
 /// Credit the CSS implementation package named under one of the CSS keys.
 ///
 /// The first key that carries a catalogued value wins; Vite loads one
@@ -372,21 +294,9 @@ fn resolve_vite(
 
     super::paraglide::credit_project(&mut result, ast, root);
 
-    for preprocessor in ["scss", "sass", "less", "stylus"] {
-        let body =
-            ast.string_or_array(&["css", "preprocessorOptions", preprocessor, "additionalData"]);
-        let is_scss_like = matches!(preprocessor, "scss" | "sass");
-        for blob in body {
-            for spec in fallow_extract::css::extract_css_import_sources(&blob, is_scss_like) {
-                if let Some(dep) = additional_data_package_name(root, &spec) {
-                    result.referenced_dependencies.push(dep);
-                }
-                if let Some(pattern) = additional_data_entry_pattern(root, &spec) {
-                    result.push_entry_pattern(pattern);
-                }
-            }
-        }
-    }
+    super::style_load_paths::add_style_load_paths(&mut result, ast, root, &[]);
+
+    super::vite_additional_data::credit_additional_data(&mut result, ast, root);
 
     result.set_config_production_output_bundling(
         config_path,

@@ -446,3 +446,37 @@ jq -e '
 ' ".fallow-clean-dupes-$$/fallow-results.sarif" >/dev/null
 grep -Fx "sarif=.fallow-clean-dupes-$$/fallow-results.sarif" "$GITHUB_OUTPUT"
 rm -rf ".fallow-clean-dupes-$$"
+
+# A config change can add findings in unchanged files. Only the config names the
+# baseline here, so the run must read its key from `fallow config show`.
+drift="$work/config-drift"
+mkdir -p "$drift/src"
+git init -q -b main "$drift"
+drift_commit() {
+  git -C "$drift" add .
+  git -C "$drift" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm "$1"
+}
+echo '{"name":"config-drift","main":"src/index.ts"}' > "$drift/package.json"
+echo 'export const used = 1; console.log(used);' > "$drift/src/index.ts"
+echo 'export const orphan = 2;' > "$drift/src/orphan.ts"
+echo '{"rules":{"unused-file":"off"}}' > "$drift/.fallowrc.json"
+fallow dead-code --root "$drift" --save-baseline "$drift/baseline.json" --quiet > /dev/null
+analyze_script="$PWD/action/scripts/analyze.sh"
+for expected in deadCode:1 health:0; do
+  jq -n --arg key "${expected%:*}" '{baselines: {($key): "baseline.json"}, rules: {"unused-file": "off"}}' \
+    > "$drift/.fallowrc.json"
+  drift_commit "base with ${expected%:*}"
+  base=$(git -C "$drift" rev-parse HEAD)
+  jq '.rules["unused-file"] = "error"' "$drift/.fallowrc.json" > "$work/config" && mv "$work/config" "$drift/.fallowrc.json"
+  drift_commit "enable the rule"
+  status=0
+  (
+    cd "$drift"
+    INPUT_ROOT=. INPUT_COMMAND=dead-code INPUT_FORMAT=json INPUT_ARTIFACTS_DIR=.artifacts \
+      INPUT_REPORT_ONLY=false INPUT_FINDINGS_GATE=true INPUT_AUTO_CHANGED_SINCE=true \
+      EVENT_NAME=pull_request PR_BASE_SHA="$base" bash "$analyze_script"
+  ) > "$work/drift.log" 2>&1 || status=$?
+  test "$status" = "${expected#*:}"
+  jq -e --argjson count "${expected#*:}" '.summary.total_findings == $count' "$drift/.artifacts/fallow-results.json" > /dev/null
+  rm -rf "$drift/.artifacts"
+done

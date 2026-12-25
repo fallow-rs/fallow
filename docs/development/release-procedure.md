@@ -513,13 +513,25 @@ The steps below publish a stable release. A release candidate
     VSIX publishers wait for that approval because the VS Code extension
     downloads its binary from the GitHub Release of its own version, and that
     release is created after the approval. Before approving, prove that the
-    staged bytes are the tarball this exact run built. One command does the
-    check and the approval:
+    staged bytes are the tarball this exact run built. Two modes run the same
+    checks:
 
-    ```bash
-    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
-      --commit "$RELEASE_COMMIT"
-    ```
+    - **Approve on npmjs.com (preferred):** run `--verify-only` (no 2FA) to
+      complete steps 1 to 3, then approve the verified stage on
+      `https://www.npmjs.com/package/fallow?activeTab=versions`:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --verify-only --version "$VERSION" \
+        --run "$RUN_ID" --commit "$RELEASE_COMMIT"
+      ```
+
+    - **Approve in the terminal:** omit `--verify-only` to also run
+      `npm stage approve` (npm asks for 2FA) and verify public provenance:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
+        --commit "$RELEASE_COMMIT"
+      ```
 
     `$RUN_ID` is the run that the dispatch started. Run `npm login` first
     when `npm whoami` fails. Start the script when the `Publish to npm` job
@@ -1026,7 +1038,7 @@ The release workflow does these steps:
    musl: the mimalloc allocator, plus QuickJS in MCP and multicall.
 7. On the PGO legs, `.github/scripts/pgo-profile-match.mjs` counts the
    warnings for functions without a profile record in the log of the first
-   build. The leg fails when that count is more than 20% of the profile
+   build. The leg fails when that count is more than 1% of the profile
    functions. Do not count the log of the second build: Cargo prints the
    stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
@@ -1217,7 +1229,7 @@ other PGO targets need runners that run only in a release. It builds
 and compares the held-out fixtures query, vite, and astro with interleaved
 runs. The gate fails when these conditions occur:
 
-- More than 20% of the profile functions have no profile record in the PGO
+- More than 1% of the profile functions have no profile record in the PGO
   build.
 - The PGO geomean wall time on Linux x64 is not at least 5% lower than base.
 - A PGO binary is larger than its base binary.

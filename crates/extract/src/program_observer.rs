@@ -33,4 +33,9 @@ pub struct ObservedProgram<'p, 'a> {
 pub trait ProgramObserver: Sync {
     /// Read the program of one file.
     fn observe(&self, program: &ObservedProgram<'_, '_>);
+
+    /// Record that the parse of `path` was not clean. The call follows
+    /// [`Self::observe`] of the same file, and the counts are those of the
+    /// parse that the extraction kept.
+    fn observe_parse_errors(&self, path: &Path, error_count: u32, panicked: bool);
 }

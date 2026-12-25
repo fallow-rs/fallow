@@ -969,9 +969,11 @@ fn execute_audit_for_host(
         base_run: OnceLock::new(),
     };
     let options = opts.engine_options();
+    let compare_commit = base.compare_commit(opts.root);
     let audit = fallow_engine::programmatic::run_audit(host.prepared(
         &options,
         changed_files,
+        &compare_commit,
         &base.inherited_refs,
     ))?;
     let Some(run) = audit.comparison else {

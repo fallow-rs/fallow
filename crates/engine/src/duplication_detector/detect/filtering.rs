@@ -741,7 +741,7 @@ mod tests {
     }
 
     fn make_file_data(source: &str) -> FileData {
-        use crate::duplication::tokenize::FileTokens;
+        use crate::duplication::tokenize::{FileTokens, ParseStatus};
         FileData {
             exact: None,
             source_digest: None,
@@ -754,6 +754,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
+                parse_status: ParseStatus::default(),
             },
         }
     }
@@ -808,7 +809,7 @@ mod tests {
     )]
     fn make_test_file_data(path: &str, source: &str, num_tokens: usize) -> FileData {
         use crate::duplication::normalize::HashedToken;
-        use crate::duplication::tokenize::{FileTokens, SourceToken, TokenKind};
+        use crate::duplication::tokenize::{FileTokens, ParseStatus, SourceToken, TokenKind};
         use oxc_span::Span;
 
         let tokens: Vec<SourceToken> = (0..num_tokens)
@@ -837,6 +838,7 @@ mod tests {
                 literal_argument_spans: Vec::new(),
                 source: source.to_string(),
                 line_count: source.lines().count().max(1),
+                parse_status: ParseStatus::default(),
             },
         }
     }

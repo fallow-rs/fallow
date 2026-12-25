@@ -1,6 +1,6 @@
 {
   "name": "@fallow-cli/fallow-node",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "description": "Native Node.js bindings for fallow: dead code, duplication, architecture rules, import cycles, complexity hotspots, and health checks for TypeScript and JavaScript.",
   "main": "loader.js",
   "types": "index.d.ts",
@@ -73,15 +73,15 @@
     "ajv": "8.20.0"
   },
   "optionalDependencies": {
-    "@fallow-cli/fallow-node-darwin-arm64": "4.0.0",
-    "@fallow-cli/fallow-node-darwin-x64": "4.0.0",
-    "@fallow-cli/fallow-node-linux-arm64-gnu": "4.0.0",
-    "@fallow-cli/fallow-node-linux-arm64-musl": "4.0.0",
-    "@fallow-cli/fallow-node-linux-x64-gnu": "4.0.0",
-    "@fallow-cli/fallow-node-linux-x64-musl": "4.0.0",
-    "@fallow-cli/fallow-node-win32-arm64-msvc": "4.0.0",
-    "@fallow-cli/fallow-node-win32-x64-msvc": "4.0.0",
-    "fallow-similar-code": "4.0.0",
-    "fallow-type-aware": "4.0.0"
+    "@fallow-cli/fallow-node-darwin-arm64": "4.0.1",
+    "@fallow-cli/fallow-node-darwin-x64": "4.0.1",
+    "@fallow-cli/fallow-node-linux-arm64-gnu": "4.0.1",
+    "@fallow-cli/fallow-node-linux-arm64-musl": "4.0.1",
+    "@fallow-cli/fallow-node-linux-x64-gnu": "4.0.1",
+    "@fallow-cli/fallow-node-linux-x64-musl": "4.0.1",
+    "@fallow-cli/fallow-node-win32-arm64-msvc": "4.0.1",
+    "@fallow-cli/fallow-node-win32-x64-msvc": "4.0.1",
+    "fallow-similar-code": "4.0.1",
+    "fallow-type-aware": "4.0.1"
   }
 }
