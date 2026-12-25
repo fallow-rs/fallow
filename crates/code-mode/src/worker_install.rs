@@ -308,9 +308,8 @@ fn unique_suffix() -> String {
 
 #[cfg(test)]
 #[expect(
-    clippy::unwrap_used,
     clippy::expect_used,
-    reason = "tests unwrap to keep assertions short"
+    reason = "tests use expect to keep assertions short"
 )]
 mod tests {
     use super::*;
@@ -356,10 +355,14 @@ mod tests {
         let parent = tempfile::tempdir().expect("parent");
         let installed = install_ephemeral(parent.path(), WORKER_FILES).expect("ephemeral");
         let dir = installed.dir.clone();
-        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        let mode = fs::metadata(&dir)
+            .expect("dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
         assert_eq!(mode, 0o700);
         drop(installed);
         assert!(!dir.exists());
-        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(parent.path()).expect("parent dir").count(), 0);
     }
 }
