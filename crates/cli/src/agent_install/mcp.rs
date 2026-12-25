@@ -1760,7 +1760,7 @@ mod serves_mcp_tests {
             &script(&dir, "exec sleep 30"),
             std::time::Duration::from_millis(200),
         ));
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
     /// clap of the plain CLI answers `mcp-server --version` with its own

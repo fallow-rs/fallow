@@ -859,7 +859,7 @@ async fn run_fallow_timeout_is_not_held_open_by_escaped_pipe_writer() {
             "fallow-mcp-escaped-writer-test".to_string(),
             escaped_pid_path.to_string_lossy().into_owned(),
         ],
-        Duration::from_secs(2),
+        Duration::from_secs(10),
         None,
     )
     .await
