@@ -1147,8 +1147,8 @@ jobs:
       - name: Install type-aware sidecar dependencies
         run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
       # These checks compare resolved paths, and Windows uses other separators.
-      - name: Test Windows paths of unresolved requests
-        run: node --test tools/type-aware-sidecar/test/unresolved-uses.test.mjs
+      - name: Test Windows paths of hidden uses
+        run: node --test tools/type-aware-sidecar/test/unresolved-uses.test.mjs tools/type-aware-sidecar/test/build-output-uses.test.mjs
       - name: Test Rust type-aware transport
         run: cargo test -p fallow-type-aware type_aware::transport
       - name: Build current CLI binary

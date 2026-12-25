@@ -47352,6 +47352,11 @@
           "type": "string",
           "const": "unresolved-types",
           "description": "A module request of a selected project does not resolve, so the type\nchecker cannot see a use of the declaration behind that request."
+        },
+        {
+          "type": "string",
+          "const": "build-output-types",
+          "description": "A selected project loads the declaration files of the package that\nholds the declaration, so a use there names the build output and not\nthis source declaration."
         }
       ],
       "description": "Stable reason why a semantically confirmed finding is withheld from\nautomatic source edits while remaining semantically complete."

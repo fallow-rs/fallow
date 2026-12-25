@@ -27,7 +27,7 @@ import { loadedSources, loadingStates, ownerStates } from "./project-ownership.m
 import { projectResult, projectState } from "./project-state.mjs";
 import { refusedPackageNames, refusedPackageWarnings } from "./refused-packages.mjs";
 import { unresolvedRequestWarnings } from "./unresolved-requests.mjs";
-import { createUnresolvedUses } from "./unresolved-uses.mjs";
+import { createHiddenUses } from "./hidden-uses.mjs";
 import {
   declarationName,
   declarationNamespaces,
@@ -591,7 +591,7 @@ const scanSymbolUseFile = (root, state, project, sourceFile, names, inScope) => 
   });
   const symbols = project.checker.getSymbolAtLocation(nodes);
   const references = shorthandReferenceSymbols(project, nodes, symbols, state);
-  state.unresolvedUses.recordMemberReads(project, nodes, references.symbols, state);
+  state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
   references.unresolved.forEach((node) =>
     recordNameUncertainty(state, projectEntries, node, inScope),
   );
@@ -622,7 +622,7 @@ const replaySharedFileUncertainties = (state, project, sourceFile, names, inScop
   const hasExportWork =
     (state.exportEntriesByProject.get(project)?.size ?? 0) > 0 || state.exportedNames.size > 0;
   const projectEntries = classMemberEntrySetForProject(state, project);
-  const tracksMemberReads = state.unresolvedUses.tracksMemberReads(project, state);
+  const tracksMemberReads = state.hiddenUses.tracksMemberReads(project, state);
   if (!hasExportWork && projectEntries.size === 0 && !tracksMemberReads) return;
   const fileNames = isJavaScriptFile(sourceFile) ? undefined : names;
   const nodes = [];
@@ -642,7 +642,7 @@ const replaySharedFileUncertainties = (state, project, sourceFile, names, inScop
   const symbols = project.checker.getSymbolAtLocation(nodes);
   if (projectEntries.size > 0 || tracksMemberReads) {
     const references = shorthandReferenceSymbols(project, nodes, symbols, state);
-    state.unresolvedUses.recordMemberReads(project, nodes, references.symbols, state);
+    state.hiddenUses.recordMemberReads(project, nodes, references.symbols, state);
     references.unresolved.forEach((node) =>
       recordNameUncertainty(state, projectEntries, node, inScope),
     );
@@ -682,11 +682,11 @@ const batchSymbolUseEvidence = (
   scanProjects,
   evidenceLimit,
   scopeFileIdentities,
-  unresolvedUses,
+  hiddenUses,
 ) => {
   const state = {
     ...symbolUseBatchState(resolvedQueries, evidenceLimit, scopeFileIdentities),
-    unresolvedUses,
+    hiddenUses,
   };
   resolvedQueries.forEach((entry) => registerSymbolTargets(root, state, entry));
   const names = referenceNames(scanProjects, [...state.candidateNames, ...state.targetNames]);
@@ -701,7 +701,7 @@ const batchSymbolUseEvidence = (
     contractRelationsByQuery: state.contractRelationsByQuery,
     uncertaintiesByQuery: state.uncertaintiesByQuery,
     outOfScopeUncertaintiesByQuery: state.outOfScopeUncertaintiesByQuery,
-    unresolvedUses,
+    hiddenUses,
     sourceScanCount,
   };
 };
@@ -1063,7 +1063,7 @@ const analyzeSymbolUse = (
   totalEvidenceCount,
   batchUncertainties,
   batchOutOfScopeUncertainties,
-  unresolvedUses,
+  hiddenUses,
 ) => {
   const uncertainties = new Set([...resolved.declarationUncertainties, ...batchUncertainties]);
   const requiredContracts = resolved.contractRelations.filter(
@@ -1080,7 +1080,7 @@ const analyzeSymbolUse = (
   const isNegative =
     totalEvidenceCount === 0 && requiredContracts.length === 0 && frameworkContracts.length === 0;
   const editBlockers = mergeOutOfScopeEditBlockers(
-    [...resolved.editBlockers, ...(isNegative ? unresolvedUses.editBlockers(query, resolved) : [])],
+    [...resolved.editBlockers, ...(isNegative ? hiddenUses.editBlockers(query, resolved) : [])],
     uncertainties,
     batchOutOfScopeUncertainties,
     compareText,
@@ -1639,7 +1639,7 @@ const runSymbolUseBatch = (
   semanticProjects,
   evidenceLimit,
   scopeFileIdentities,
-  unresolvedUses,
+  hiddenUses,
 ) => {
   const resolvedSymbolUses = queries
     .filter((query) => query.symbol)
@@ -1665,7 +1665,7 @@ const runSymbolUseBatch = (
     semanticProjects,
     evidenceLimit,
     scopeFileIdentities,
-    unresolvedUses,
+    hiddenUses,
   );
 };
 
@@ -1699,7 +1699,7 @@ const analyzeSymbolUseQuery = (root, query, resolved, evidenceLimit, symbolUseBa
     total === undefined ? 0 : total,
     symbolUseBatch.uncertaintiesByQuery.get(query.id) ?? new Set(),
     symbolUseBatch.outOfScopeUncertaintiesByQuery.get(query.id) ?? new Set(),
-    symbolUseBatch.unresolvedUses,
+    symbolUseBatch.hiddenUses,
   );
 };
 
@@ -1877,7 +1877,7 @@ const executeSemanticAnalysis = ({
     semanticProjects,
     evidenceLimit,
     scopeFileIdentities,
-    createUnresolvedUses(root, states),
+    createHiddenUses(root, states),
   );
   const context = {
     root,
