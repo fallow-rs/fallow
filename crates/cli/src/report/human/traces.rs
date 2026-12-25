@@ -1715,6 +1715,7 @@ mod tests {
             end_col: 10,
             fragment: fragment.to_string(),
             added: None,
+            token_end: None,
         }
     }
 }

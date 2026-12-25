@@ -784,6 +784,7 @@ mod tests {
             end_col: 0,
             fragment: String::new(),
             added: None,
+            token_end: None,
         }
     }
 

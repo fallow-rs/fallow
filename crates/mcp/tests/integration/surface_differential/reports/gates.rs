@@ -232,7 +232,7 @@ fn explain_skipped() {
     );
     failed(&report, "duplication-threshold");
     assert_eq!(report["stats"]["clone_instances"], 2);
-    assert_eq!(report["stats"]["duplication_percentage"], 96.875);
+    assert_eq!(report["stats"]["duplication_percentage"], 100.0);
 }
 
 fn health(args: &[&str], params: Value) -> Value {

@@ -1048,6 +1048,7 @@ mod tests {
                     end_col: 1,
                     fragment: "copy();".to_string(),
                     added: None,
+                    token_end: None,
                 }],
                 token_count: 10,
                 line_count: 4,
@@ -1084,6 +1085,7 @@ mod tests {
             end_col: 1,
             fragment: "copy();".to_string(),
             added: None,
+            token_end: None,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {
@@ -1121,6 +1123,7 @@ mod tests {
             end_col: 1,
             fragment: "copy();".to_string(),
             added: None,
+            token_end: None,
         };
         DuplicationReport {
             clone_groups: vec![CloneGroup {

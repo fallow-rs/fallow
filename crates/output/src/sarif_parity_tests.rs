@@ -330,6 +330,7 @@ fn duplication_report(
                 fragment: String::new(),
                 is_symlink: false,
                 added: None,
+                token_end: None,
             })
             .collect::<Vec<_>>();
         grades.push(CloneGroupSarifGrade {

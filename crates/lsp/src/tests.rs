@@ -3472,6 +3472,7 @@ fn muted_analysis_output(source: &Path) -> BlockingAnalysisOutput {
                 end_col: 27,
                 fragment: "export const duplicate = 2;".to_string(),
                 added: None,
+                token_end: None,
             }],
             token_count: 5,
             line_count: 1,

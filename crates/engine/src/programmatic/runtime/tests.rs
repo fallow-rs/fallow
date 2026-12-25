@@ -1793,6 +1793,7 @@ fn instance(path: &str, start_line: usize, end_line: usize) -> CloneInstance {
         end_col: 0,
         fragment: String::new(),
         added: None,
+        token_end: None,
     }
 }
 

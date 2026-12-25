@@ -270,7 +270,7 @@ fn clone_group_key(group: &crate::duplication::CloneGroup, root: &Path) -> Strin
                 "{}:{}-{}",
                 relative_path(&i.file, root),
                 i.start_line,
-                i.end_line
+                i.identity_end_line()
             )
         })
         .collect();
@@ -285,7 +285,7 @@ fn legacy_clone_group_fingerprint_key(group: &crate::duplication::CloneGroup) ->
         .instances
         .iter()
         .min_by(|a, b| (a.file.as_path(), a.start_line).cmp(&(b.file.as_path(), b.start_line)))
-        .map_or("", |i| i.fragment.as_str());
+        .map_or("", |i| i.identity_fragment());
     let hash = if representative.as_bytes().contains(&b'\r') {
         xxhash_rust::xxh3::xxh3_64(representative.replace('\r', "").as_bytes())
     } else {

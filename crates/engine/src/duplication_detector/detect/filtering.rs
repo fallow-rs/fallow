@@ -14,7 +14,7 @@ use super::candidates::Candidates;
 use super::concatenation::SuffixIndex;
 use super::extraction::RawGroup;
 use super::utils::SourcePosition;
-use crate::duplication::types::{CloneGroup, CloneInstance};
+use crate::duplication::types::{CloneGroup, CloneInstance, CloneTokenEnd};
 
 /// Sorted interval lists indexed by a numeric slot (file id or path index).
 pub(super) struct IntervalIndex {
@@ -303,7 +303,7 @@ fn build_clone_group_with_sources(
     min_lines: usize,
     skip_local: bool,
 ) -> Option<CloneGroup> {
-    let mut raw_ranges = Vec::with_capacity(rg.instances.len());
+    let mut ranges: Vec<CloneRange<'_>> = Vec::with_capacity(rg.instances.len());
     for &(file_id, offset) in &rg.instances {
         let file = &files[file_id];
         if let Some((start, end)) = token_span_for_raw_instance(file, offset, rg.length) {
@@ -311,42 +311,23 @@ fn build_clone_group_with_sources(
                 continue;
             };
             let next_token_start = file.span(offset + rg.length).map(|span| span.start);
-            raw_ranges.push(RawCloneRange {
+            let start_pos = SourcePosition::at(source, start as usize, &line_tables[file_id]);
+            let end_pos = SourcePosition::at(source, end as usize, &line_tables[file_id]);
+            ranges.push(CloneRange {
                 file_id,
                 file,
                 source,
-                start,
-                end,
+                start: start_pos,
+                token_end: end_pos,
+                end: end_pos,
                 next_token_start,
             });
         }
     }
-    extend_ranges_to_closing_function_braces(&mut raw_ranges);
-    let mut ranges: Vec<CloneRange<'_>> = raw_ranges
-        .into_iter()
-        .map(|range| CloneRange {
-            file: range.file,
-            source: range.source,
-            start: SourcePosition::at(
-                range.source,
-                range.start as usize,
-                &line_tables[range.file_id],
-            ),
-            end: SourcePosition::at(
-                range.source,
-                range.end as usize,
-                &line_tables[range.file_id],
-            ),
-        })
-        .collect();
-    let line_count = ranges
-        .iter()
-        .map(|range| range.end.line - range.start.line + 1)
-        .max()?;
-    if line_count < min_lines {
-        return None;
-    }
 
+    // Merge overlapping token ranges before extending to closing function
+    // braces so adjacent functions that share a `}, next() {` line stay
+    // distinct instances instead of collapsing into one range.
     merge_overlapping_ranges(&mut ranges);
     if ranges.len() < 2 {
         return None;
@@ -357,6 +338,16 @@ fn build_clone_group_with_sources(
             return None;
         }
     }
+
+    extend_ranges_to_closing_function_braces(&mut ranges, line_tables);
+    let line_count = ranges
+        .iter()
+        .map(|range| range.end.line - range.start.line + 1)
+        .max()?;
+    if line_count < min_lines {
+        return None;
+    }
+
     Some(CloneGroup {
         instances: ranges.into_iter().map(CloneRange::into_instance).collect(),
         token_count: rg.length,
@@ -366,21 +357,15 @@ fn build_clone_group_with_sources(
     })
 }
 
-struct RawCloneRange<'a> {
-    file_id: usize,
-    file: &'a FileData,
-    source: &'a str,
-    start: u32,
-    end: u32,
-    next_token_start: Option<u32>,
-}
-
 /// Extend every instance to include closing `}` characters of functions that
 /// started inside the clone and have no remaining tokens after the clone.
 ///
 /// Function bodies do not emit brace tokens, so a clone covering a full
 /// function otherwise stops at the last statement and misses the closing line.
-fn extend_ranges_to_closing_function_braces(ranges: &mut [RawCloneRange<'_>]) {
+fn extend_ranges_to_closing_function_braces(
+    ranges: &mut [CloneRange<'_>],
+    line_tables: &[Vec<usize>],
+) {
     if ranges.is_empty() {
         return;
     }
@@ -388,11 +373,17 @@ fn extend_ranges_to_closing_function_braces(ranges: &mut [RawCloneRange<'_>]) {
     loop {
         next_ends.clear();
         for range in ranges.iter() {
+            let Ok(start) = u32::try_from(range.start.offset) else {
+                return;
+            };
+            let Ok(end) = u32::try_from(range.end.offset) else {
+                return;
+            };
             let Some(next_end) = next_closing_function_brace(
                 range.file,
                 range.source,
-                range.start,
-                range.end,
+                start,
+                end,
                 range.next_token_start,
             ) else {
                 return;
@@ -400,7 +391,8 @@ fn extend_ranges_to_closing_function_braces(ranges: &mut [RawCloneRange<'_>]) {
             next_ends.push(next_end);
         }
         for (range, next_end) in ranges.iter_mut().zip(next_ends.iter().copied()) {
-            range.end = next_end;
+            range.end =
+                SourcePosition::at(range.source, next_end as usize, &line_tables[range.file_id]);
         }
     }
 }
@@ -432,14 +424,21 @@ fn next_closing_function_brace(
 }
 
 struct CloneRange<'a> {
+    file_id: usize,
     file: &'a FileData,
     source: &'a str,
     start: SourcePosition,
+    token_end: SourcePosition,
     end: SourcePosition,
+    next_token_start: Option<u32>,
 }
 
 impl CloneRange<'_> {
     fn into_instance(self) -> CloneInstance {
+        let token_end = (self.end.offset > self.token_end.offset).then_some(CloneTokenEnd {
+            end_line: self.token_end.line,
+            fragment_len: self.token_end.offset - self.start.offset,
+        });
         CloneInstance {
             file: self.file.path.clone(),
             start_line: self.start.line,
@@ -449,6 +448,7 @@ impl CloneRange<'_> {
             fragment: self.source[self.start.offset..self.end.offset].to_owned(),
             is_symlink: false,
             added: None,
+            token_end,
         }
     }
 }
@@ -463,6 +463,8 @@ fn merge_overlapping_ranges(ranges: &mut Vec<CloneRange<'_>>) {
         }
         if next.end.offset > current.end.offset {
             current.end = next.end;
+            current.token_end = next.token_end;
+            current.next_token_start = next.next_token_start;
         }
         true
     });
@@ -1150,6 +1152,7 @@ mod tests {
                     end_col: 0,
                     fragment: String::new(),
                     added: None,
+                    token_end: None,
                 })
                 .collect(),
             token_count,

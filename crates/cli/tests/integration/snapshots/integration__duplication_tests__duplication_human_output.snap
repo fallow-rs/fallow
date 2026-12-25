@@ -4,7 +4,7 @@ expression: redacted
 ---
 ● Duplication (2 clone groups)
 
-     28 lines  2 instances  dup:f4625178830a143f
+     28 lines  2 instances  dup:7433669c4e50b434
     src/copy1.ts:1-28
     src/original.ts:1-28
 

@@ -450,7 +450,7 @@ fn details_handle(hash: u64, details: u32) -> String {
 fn hash_distinct_fragments(instances: &[CloneInstance]) -> u128 {
     let mut fragments = instances
         .iter()
-        .map(|instance| without_carriage_returns(&instance.fragment))
+        .map(|instance| without_carriage_returns(instance.identity_fragment()))
         .collect::<Vec<_>>();
     fragments.sort_unstable();
     fragments.dedup();
@@ -556,7 +556,7 @@ fn distinct_fragment_inputs(instances: &[CloneInstance]) -> Vec<(FragmentTokeniz
                     &instance.file,
                     FragmentTokenizationStrategy::Fingerprint,
                 ),
-                instance.fragment.as_str(),
+                instance.identity_fragment(),
             )
         })
         .collect::<Vec<_>>();
@@ -923,6 +923,7 @@ mod tests {
             end_col: 0,
             fragment: fragment.to_string(),
             added: None,
+            token_end: None,
         }
     }
 

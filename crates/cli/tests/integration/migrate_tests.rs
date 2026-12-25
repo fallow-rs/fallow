@@ -2012,7 +2012,7 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
     let dupes_path = root.join(".fallow-baselines/dupes.json");
     fs::write(
         &dupes_path,
-        r#"{"normalized_clone_fingerprints":["dup:81629398:2","dup:deadbeef:3"]}"#,
+        r#"{"normalized_clone_fingerprints":["dup:6b4b42b6:2","dup:deadbeef:3"]}"#,
     )
     .unwrap();
 
@@ -2057,7 +2057,7 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
         .as_array()
         .unwrap();
     assert_eq!(keys.len(), 1);
-    assert!(keys[0].as_str().unwrap().ends_with("81629398:2"));
+    assert!(keys[0].as_str().unwrap().ends_with("6b4b42b6:2"));
 
     let second = migrate();
     assert_eq!(second.code, 0, "{} {}", second.stdout, second.stderr);

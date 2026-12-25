@@ -45,7 +45,7 @@ fn grouped_clone_findings_keep_the_owner_of_each_region_in_live_and_saved_report
             })
             .collect();
         regions.sort_unstable();
-        assert_eq!(regions, [(12, "@team-b"), (27, "@team-a")]);
+        assert_eq!(regions, [(12, "@team-b"), (28, "@team-a")]);
     }
 }
 

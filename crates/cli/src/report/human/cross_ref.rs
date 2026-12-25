@@ -114,6 +114,7 @@ mod tests {
                     end_col: 0,
                     fragment: String::new(),
                     added: None,
+                    token_end: None,
                 },
                 dead_code_kind: DeadCodeKind::UnusedFile,
                 group_index: 0,
@@ -142,6 +143,7 @@ mod tests {
                     end_col: 0,
                     fragment: String::new(),
                     added: None,
+                    token_end: None,
                 },
                 dead_code_kind: DeadCodeKind::UnusedExport {
                     export_name: "processData".to_string(),
@@ -170,6 +172,7 @@ mod tests {
                     end_col: 0,
                     fragment: String::new(),
                     added: None,
+                    token_end: None,
                 },
                 dead_code_kind: DeadCodeKind::UnusedType {
                     type_name: "OldConfig".to_string(),

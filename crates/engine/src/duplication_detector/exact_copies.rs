@@ -303,6 +303,7 @@ mod tests {
                     fragment: String::new(),
                     is_symlink: false,
                     added: None,
+                    token_end: None,
                 })
                 .collect(),
             ..CloneGroup::default()

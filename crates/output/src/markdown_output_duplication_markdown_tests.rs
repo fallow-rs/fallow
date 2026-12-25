@@ -17,6 +17,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
             end_col: 10,
             fragment: "const a = 1;".to_string(),
             added: None,
+            token_end: None,
         }],
         token_count: 8,
         line_count: 4,

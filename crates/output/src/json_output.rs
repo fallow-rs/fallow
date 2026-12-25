@@ -689,6 +689,7 @@ mod tests {
             fragment: "const duplicated = 42;".to_string(),
             is_symlink: false,
             added: None,
+            token_end: None,
         };
         let group = CloneGroup {
             instances: vec![make_inst("src/a.ts"), make_inst("src/b.ts")],

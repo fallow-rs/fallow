@@ -2731,8 +2731,9 @@ of all identifiers and literals of the file are in one buffer. A reader gets a
 writes into the stream, so it allocates no string for each token.
 
 The token cache stores only the data that exact detection reads: the hash, the
-span and the `ExactKind` of each token, the invocation and literal argument
-spans, the line count, the suppression markers, and a digest of the source. A
+span and the `ExactKind` of each token, the function, invocation, and literal
+argument spans, the line count, the suppression markers, and a digest of the
+source. A
 change of these parts or of a token hash needs a `DUPLICATION_CACHE_VERSION`
 bump. The cache does not store the source or the token texts, so a warm run
 reads a source again in these cases:
