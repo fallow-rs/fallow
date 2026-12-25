@@ -30,6 +30,8 @@ pub const SESSION_INPUT_FILE_NAMES: &[&str] = &[
     "deno.json",
     "deno.jsonc",
     "deno.lock",
+    "nx.json",
+    "project.json",
     ".gitignore",
 ];
 
@@ -347,6 +349,8 @@ mod tests {
             "deno.json",
             "deno.jsonc",
             "deno.lock",
+            "nx.json",
+            "packages/app/project.json",
             ".gitignore",
             "packages/app/.gitignore",
             "tsconfig.json",

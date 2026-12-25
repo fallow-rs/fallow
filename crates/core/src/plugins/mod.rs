@@ -1837,6 +1837,7 @@ mod nodemon;
 pub(crate) mod nuxt;
 mod nuxthub;
 mod nx;
+pub mod nx_target_options;
 mod nyc;
 mod obsidian;
 mod openapi_ts;

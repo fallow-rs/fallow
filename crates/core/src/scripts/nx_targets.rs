@@ -1,11 +1,13 @@
 //! Commands of Nx `run-commands` targets.
 //!
-//! An Nx project can run a command through a `project.json` target instead of
-//! a `package.json` script. Fallow reads those commands as scripts, so a
-//! `--config` file, an entry file, or a binary in them is credited the same
-//! way.
+//! An Nx project can run a command through a target in `project.json`, or in
+//! `nx.targets` of `package.json`, instead of a `package.json` script. Fallow
+//! reads those commands as scripts, so a `--config` file, an entry file, or a
+//! binary in them is credited the same way.
 
-use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
 use super::shell;
@@ -26,90 +28,206 @@ const MAX_INLINE_DEPTH: usize = 4;
 /// reads is not trusted, so the growth needs a hard bound.
 const INLINE_BYTE_BUDGET: usize = 256 * 1024;
 
-/// The commands that the `run-commands` targets of a `project.json` run, keyed
-/// by target name. A configuration that sets its own command adds
-/// `target:configuration`.
+/// The commands that run from one directory, keyed by target name. A
+/// configuration that sets its own command adds `target:configuration`.
+pub type Commands = FxHashMap<String, String>;
+
+/// The commands that the `run-commands` targets of a `project.json` run from
+/// the project directory.
 ///
 /// `project_root` is the project directory relative to the workspace root, or
-/// empty for a root project. Nx runs a command from `cwd`, which is the
-/// workspace root when unset. Fallow resolves the paths of a command against
-/// the project directory, so a target that runs from another directory gives no
-/// script: a path in it would point at the wrong file.
+/// empty for a root project.
 #[must_use]
-pub fn run_commands_scripts(project_json: &str, project_root: &str) -> FxHashMap<String, String> {
+pub fn run_commands_scripts(project_json: &str, project_root: &str) -> Commands {
+    target_commands(project_json, &["targets"], project_root, |_| true)
+        .remove(&normalize_dir(project_root))
+        .unwrap_or_default()
+}
+
+/// The commands of the targets at `targets_path`, grouped by the directory
+/// that they run from, relative to the workspace root.
+///
+/// Nx runs a command from `cwd`, which is the workspace root when unset. A
+/// `cwd` outside the workspace gives no command. `keep` selects the targets by
+/// name.
+#[must_use]
+pub fn target_commands(
+    source: &str,
+    targets_path: &[&str],
+    project_root: &str,
+    keep: impl Fn(&str) -> bool,
+) -> BTreeMap<String, Commands> {
+    let mut groups: BTreeMap<String, Commands> = BTreeMap::new();
     // Nx reads `project.json` as JSONC, so comments and trailing commas are
     // valid there.
-    let source = project_json.trim_start_matches('\u{FEFF}');
+    let source = source.trim_start_matches('\u{FEFF}');
     let Ok(project) = fallow_config::jsonc::parse_to_value::<Value>(source) else {
-        return FxHashMap::default();
+        return groups;
     };
-    let Some(targets) = project.get("targets").and_then(Value::as_object) else {
-        return FxHashMap::default();
+    let Some(targets) = targets_path
+        .iter()
+        .try_fold(&project, |value, key| value.get(key))
+        .and_then(Value::as_object)
+    else {
+        return groups;
     };
 
-    let mut commands: FxHashMap<String, String> = FxHashMap::default();
+    let project = NxProject {
+        root: project_root,
+        name: project.get("name").and_then(Value::as_str),
+    };
     for (name, target) in targets {
-        if !is_run_commands(target) {
+        if !keep(name) || !is_run_commands(target) {
             continue;
         }
-        let options = target.get("options");
-        if let Some(command) = target_command(options, options, project_root) {
-            commands.insert(name.clone(), command);
-        }
-        let Some(configurations) = target.get("configurations").and_then(Value::as_object) else {
-            continue;
-        };
-        for (configuration, overrides) in configurations {
-            if overrides.get("command").is_none() && overrides.get("commands").is_none() {
-                continue;
-            }
-            if let Some(command) = target_command(Some(overrides), options, project_root) {
-                commands.insert(format!("{name}:{configuration}"), command);
+        let configurations = target.get("configurations").and_then(Value::as_object);
+        let overridden = configurations
+            .into_iter()
+            .flatten()
+            .filter(|(_, overrides)| {
+                ["command", "commands", "cwd"]
+                    .iter()
+                    .any(|key| overrides.get(key).is_some())
+            })
+            .map(|(configuration, overrides)| (format!("{name}:{configuration}"), Some(overrides)));
+        for (name, overrides) in std::iter::once((name.clone(), None)).chain(overridden) {
+            let options = TargetOptions { target, overrides };
+            if let Some((cwd, command)) = target_command(options, project) {
+                groups.entry(cwd).or_default().insert(name, command);
             }
         }
     }
 
-    let targets = commands.clone();
     let mut budget = INLINE_BYTE_BUDGET;
+    for commands in groups.values_mut() {
+        inline_group(commands, &mut budget);
+    }
+    groups
+}
+
+/// Inline the calls between the targets that run from one directory.
+fn inline_group(commands: &mut Commands, budget: &mut usize) {
+    let targets = commands.clone();
     let mut names: Vec<String> = commands.keys().cloned().collect();
     names.sort();
-    names
+    for name in names {
+        let command = inline_targets(&targets[&name], &targets, MAX_INLINE_DEPTH, budget);
+        commands.insert(name, command);
+    }
+}
+
+/// A target with a `command` and no `executor` runs `nx:run-commands`.
+fn is_run_commands(target: &Value) -> bool {
+    match target.get("executor") {
+        Some(executor) => executor
+            .as_str()
+            .is_some_and(|executor| RUN_COMMANDS_EXECUTORS.contains(&executor)),
+        None => target.get("command").is_some_and(Value::is_string),
+    }
+}
+
+/// The options of a target with the values of one configuration on top.
+#[derive(Clone, Copy)]
+struct TargetOptions<'a> {
+    target: &'a Value,
+    overrides: Option<&'a Value>,
+}
+
+impl<'a> TargetOptions<'a> {
+    fn get(self, key: &str) -> Option<&'a Value> {
+        // The `command` of a target replaces the `command` of its options.
+        let shorthand = || self.target.get(key).filter(|_| key == "command");
+        self.overrides
+            .and_then(|overrides| overrides.get(key))
+            .or_else(shorthand)
+            .or_else(|| self.target.get("options")?.get(key))
+    }
+}
+
+/// The targets of a `project.json` that name an executor or a command. Nx
+/// uses such a target instead of a `package.json` target with the same name
+/// and another command.
+#[must_use]
+pub fn defined_targets(project_json: &str) -> FxHashSet<String> {
+    let source = project_json.trim_start_matches('\u{FEFF}');
+    let Ok(project) = fallow_config::jsonc::parse_to_value::<Value>(source) else {
+        return FxHashSet::default();
+    };
+    let targets = project.get("targets").and_then(Value::as_object);
+    targets
         .into_iter()
-        .map(|name| {
-            let command = inline_targets(&commands[&name], &targets, MAX_INLINE_DEPTH, &mut budget);
-            (name, command)
-        })
+        .flatten()
+        .filter(|(_, target)| target.get("executor").is_some() || target.get("command").is_some())
+        .map(|(name, _)| name.clone())
         .collect()
 }
 
-fn is_run_commands(target: &Value) -> bool {
-    target
-        .get("executor")
-        .and_then(Value::as_str)
-        .is_some_and(|executor| RUN_COMMANDS_EXECUTORS.contains(&executor))
+/// The project values that Nx puts in place of its tokens.
+#[derive(Clone, Copy)]
+struct NxProject<'a> {
+    root: &'a str,
+    name: Option<&'a str>,
 }
 
-/// One target (or configuration) as a single command line, or `None` when it
-/// has no command or runs from another directory. `own` holds the command and
-/// may hold a `cwd`; `base` holds the `cwd` that `own` inherits.
-fn target_command(own: Option<&Value>, base: Option<&Value>, project_root: &str) -> Option<String> {
-    let cwd = own
-        .and_then(|options| options.get("cwd"))
-        .or_else(|| base.and_then(|options| options.get("cwd")))
-        .and_then(Value::as_str);
-    if !runs_in_project(cwd, project_root) {
-        return None;
+impl NxProject<'_> {
+    /// Replace the tokens of an option value as Nx does. Nx removes a leading
+    /// `{workspaceRoot}/` and rejects the token in another position. The other
+    /// tokens become plain text, so a path stays relative to the directory
+    /// that the command runs from.
+    fn resolve_tokens(self, value: &str) -> Option<String> {
+        let value = value
+            .strip_prefix("{workspaceRoot}")
+            .map_or(value, |rest| rest.strip_prefix('/').unwrap_or(rest));
+        if value.contains("{workspaceRoot}") {
+            return None;
+        }
+        let root = if self.root.is_empty() { "." } else { self.root };
+        let value = value.replace("{projectRoot}", root);
+        if value.contains("{projectName}") {
+            return Some(value.replace("{projectName}", self.name?));
+        }
+        Some(value)
     }
-    let own = own?;
-    let parts: Vec<String> = match (own.get("commands"), own.get("command")) {
-        (Some(Value::Array(commands)), _) => commands.iter().filter_map(command_text).collect(),
-        (_, Some(Value::String(command))) => vec![command.clone()],
+}
+
+/// One target (or configuration) as the directory that it runs from and a
+/// single command line, or `None` when it has no command. Nx ignores
+/// `commands` when there is a `command`.
+fn target_command(options: TargetOptions<'_>, project: NxProject<'_>) -> Option<(String, String)> {
+    let cwd = options
+        .get("cwd")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let cwd = working_directory(&project.resolve_tokens(cwd)?)?;
+    let command = match options.get("command") {
+        Some(Value::String(command)) => Some(command.clone()),
+        Some(Value::Array(words)) => words
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<&str>>>()
+            .map(|words| words.join(" ")),
+        _ => None,
+    };
+    let commands = match (command, options.get("commands")) {
+        (Some(command), _) if !command.is_empty() => vec![command],
+        (_, Some(Value::Array(commands))) => commands.iter().filter_map(command_text).collect(),
         _ => Vec::new(),
     };
-    if parts.is_empty() {
+    let commands: Vec<String> = commands
+        .iter()
+        .filter_map(|command| project.resolve_tokens(command))
+        .collect();
+    (!commands.is_empty()).then(|| (cwd, commands.join(" && ")))
+}
+
+/// The directory that `cwd` names, relative to the workspace root. `None` for
+/// a directory outside the workspace, and for a value with an unknown token.
+fn working_directory(cwd: &str) -> Option<String> {
+    if cwd.starts_with('/') {
         return None;
     }
-    Some(expand_tokens(&parts.join(" && "), project_root))
+    let cwd = normalize_dir(cwd);
+    (!cwd.contains(['{', '$']) && !cwd.split('/').any(|part| part == "..")).then_some(cwd)
 }
 
 fn command_text(command: &Value) -> Option<String> {
@@ -120,16 +238,6 @@ fn command_text(command: &Value) -> Option<String> {
     }
 }
 
-fn runs_in_project(cwd: Option<&str>, project_root: &str) -> bool {
-    let Some(cwd) = cwd else {
-        return project_root.is_empty();
-    };
-    let cwd = cwd
-        .replace("{projectRoot}", project_root)
-        .replace("{workspaceRoot}", "");
-    normalize_dir(&cwd) == normalize_dir(project_root)
-}
-
 /// A directory path without empty or `.` parts. A `..` part stays, so a path
 /// that leaves the directory never equals the directory.
 fn normalize_dir(path: &str) -> String {
@@ -137,27 +245,6 @@ fn normalize_dir(path: &str) -> String {
         .filter(|part| !part.is_empty() && *part != ".")
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// Replace the Nx path tokens. A command runs from the project directory, so
-/// `{projectRoot}` is `.` and `{workspaceRoot}` is the way up to the workspace
-/// root.
-fn expand_tokens(command: &str, project_root: &str) -> String {
-    let up = if project_root.is_empty() {
-        ".".to_string()
-    } else {
-        vec![
-            "..";
-            project_root
-                .split('/')
-                .filter(|part| !part.is_empty())
-                .count()
-        ]
-        .join("/")
-    };
-    command
-        .replace("{projectRoot}", ".")
-        .replace("{workspaceRoot}", &up)
 }
 
 /// Replace each `nx <target>` call to a target of the same project with the
@@ -268,15 +355,66 @@ mod tests {
         );
     }
 
+    /// Nx puts the path from the workspace root in place of `{projectRoot}`,
+    /// whatever the `cwd` is. It rejects `{workspaceRoot}` inside a value.
     #[test]
-    fn expands_tokens_for_the_project_and_the_workspace() {
-        let json = r#"{"targets":{"gen":{"executor":"nx:run-commands","options":{"cwd":"{projectRoot}","command":"tsx {workspaceRoot}/tools/gen.ts {projectRoot}/schema.json"}}}}"#;
+    fn expands_tokens_as_plain_text() {
+        let json = r#"{"name":"app","targets":{
+            "gen":{"executor":"nx:run-commands","options":{"cwd":"{projectRoot}","command":"tsx gen/{projectName}.ts {projectRoot}/schema.json"}},
+            "late":{"executor":"nx:run-commands","options":{"cwd":"{projectRoot}","command":"tsx {workspaceRoot}/tools/gen.ts"}}
+        }}"#;
         assert_eq!(
             scripts(json, "packages/app"),
             vec![(
                 "gen".to_string(),
-                "tsx ../../tools/gen.ts ./schema.json".to_string()
+                "tsx gen/app.ts packages/app/schema.json".to_string()
             )]
+        );
+        assert_eq!(
+            scripts(json, ""),
+            vec![(
+                "gen".to_string(),
+                "tsx gen/app.ts ./schema.json".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn groups_the_commands_by_working_directory() {
+        let json = r#"{"nx":{"targets":{
+            "lint":{"executor":"nx:run-commands","options":{"command":"eslint {projectRoot}"}},
+            "seed":{"command":"node {projectRoot}/seed.js","options":{"cwd":"tools"}},
+            "words":{"executor":"nx:run-commands","options":{"command":["node","{projectRoot}/a.js"]},"configurations":{"ci":{"cwd":"ci"},"fast":{"parallel":true}}},
+            "moved":{"executor":"nx:run-commands","options":{"cwd":"tools","command":"node m.js","commands":["node dead.js"]},"configurations":{"root":{"cwd":"{workspaceRoot}"}}},
+            "late":{"executor":"nx:run-commands","options":{"command":"node {workspaceRoot}/b.js"}},
+            "replaced":{"command":"node old.js"},
+            "own":{"executor":"nx:run-commands","options":{"cwd":"{projectRoot}","command":"jest"}},
+            "outside":{"executor":"nx:run-commands","options":{"cwd":"../x","command":"tsc"}},
+            "script":{"options":{"command":"ignored"}}
+        }}}"#;
+        let groups = target_commands(json, &["nx", "targets"], "packages/app", |name| {
+            name != "replaced"
+        });
+        let mut found: Vec<(&str, &str, &str)> = groups
+            .iter()
+            .flat_map(|(cwd, commands)| {
+                commands
+                    .iter()
+                    .map(move |(name, command)| (cwd.as_str(), name.as_str(), command.as_str()))
+            })
+            .collect();
+        found.sort_unstable();
+        assert_eq!(
+            found,
+            [
+                ("", "lint", "eslint packages/app"),
+                ("", "moved:root", "node m.js"),
+                ("", "words", "node packages/app/a.js"),
+                ("ci", "words:ci", "node packages/app/a.js"),
+                ("packages/app", "own", "jest"),
+                ("tools", "moved", "node m.js"),
+                ("tools", "seed", "node packages/app/seed.js"),
+            ]
         );
     }
 
