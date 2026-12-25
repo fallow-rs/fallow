@@ -3,8 +3,8 @@
 //!
 //! The graph-cache manifest fingerprints discovered source files only. The
 //! resolver also reads `package.json` (`imports`, `exports`, `name`), Deno
-//! configs (`name`, `exports`, import maps) and every `tsconfig.json` that
-//! `oxc_resolver` discovers next to a source file, plus its `extends` and
+//! configs (`name`, `exports`, import maps) and every `tsconfig.json` and
+//! `jsconfig.json` next to a source file or above it, plus its `extends` and
 //! `references` chain. An edit to one of these files changes import targets
 //! without a change to any source file, so the mode must cover them.
 //!
@@ -28,10 +28,10 @@ use rustc_hash::{FxHashSet, FxHasher};
 /// workspace root (package maps, Deno names, exports and import maps).
 const PACKAGE_MANIFESTS: &[&str] = &["package.json", "deno.json", "deno.jsonc"];
 
-/// Files that `oxc_resolver` looks up in every ancestor directory of an
+/// Files that the resolver looks up in every ancestor directory of an
 /// importing file: the nearest `package.json` (for `imports`) and the nearest
-/// owning `tsconfig.json` (automatic tsconfig discovery).
-const NEAREST_CONFIGS: &[&str] = &["package.json", "tsconfig.json"];
+/// owning `tsconfig.json` or `jsconfig.json`.
+const NEAREST_CONFIGS: &[&str] = &["package.json", "tsconfig.json", "jsconfig.json"];
 
 /// Lockfiles and install markers that change when a package manager adds,
 /// removes or updates a package in `node_modules`. Each path is relative to
@@ -446,7 +446,7 @@ fn root_level_tsconfigs(dir: &Path) -> Vec<PathBuf> {
 fn is_tsconfig_name(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("tsconfig"))
+        .is_some_and(|name| name.starts_with("tsconfig") || name.starts_with("jsconfig"))
         && path.extension().is_some_and(|extension| {
             extension.eq_ignore_ascii_case("json") || extension.eq_ignore_ascii_case("jsonc")
         })
@@ -668,6 +668,7 @@ mod tests {
     fn tsconfig_names_match_root_level_variants_only() {
         assert!(is_tsconfig_name(Path::new("tsconfig.json")));
         assert!(is_tsconfig_name(Path::new("tsconfig.app.jsonc")));
+        assert!(is_tsconfig_name(Path::new("jsconfig.json")));
         assert!(!is_tsconfig_name(Path::new("package.json")));
         assert!(!is_tsconfig_name(Path::new("tsconfig.ts")));
     }

@@ -4,12 +4,12 @@
 
 use std::path::Path;
 
-use oxc_resolver::{Resolution, ResolveError};
+use oxc_resolver::{Resolution, ResolveContext as OxcResolveContext, ResolveError};
 
 use super::react_native::{may_be_platform_self_resolution, without_platform_extensions};
 use super::specifier::same_path;
 use super::style_context::{StyleLookup, is_style_file};
-use super::tsconfig_scope::root_tsconfigs_leave_file_unowned;
+use super::tsconfig_scope::{ConfigOwner, config_owner};
 use super::types::ResolveContext;
 use crate::read_trace::Resolver;
 
@@ -172,16 +172,39 @@ pub(super) fn resolve_file_with_resolver_and_tsconfig_fallback(
 /// A root with no tsconfig on that walk keeps the tsconfig above it. A
 /// workspace package without its own tsconfig, analysed with `--root`, then
 /// keeps the `paths` of the monorepo tsconfig.
+///
+/// The discovery finds no `jsconfig.json`, so this function loads the one
+/// that owns the file and gives it to the resolver.
 pub(super) fn resolve_file_in_root(
     ctx: &ResolveContext<'_>,
     resolver: &Resolver,
     from_file: &Path,
     specifier: &str,
 ) -> Result<Resolution, ResolveError> {
-    if root_tsconfigs_leave_file_unowned(ctx, from_file) {
-        resolver.resolve(from_file.parent().unwrap_or(from_file), specifier)
-    } else {
-        resolver.resolve_file(from_file, specifier)
+    let dir = from_file.parent().unwrap_or(from_file);
+    match config_owner(ctx, from_file) {
+        ConfigOwner::Discovered => resolver.resolve_file(from_file, specifier),
+        ConfigOwner::Unowned => resolver.resolve(dir, specifier),
+        ConfigOwner::Jsconfig(path) => {
+            let config = resolver
+                .resolve_tsconfig(&*path)
+                .map_err(load_error_source)?;
+            resolver.resolve_with_context(
+                dir,
+                specifier,
+                Some(&config),
+                &mut OxcResolveContext::default(),
+            )
+        }
+    }
+}
+
+/// The cause of a config load error, which [`is_tsconfig_error`] accepts. The
+/// caller then retries without the config.
+fn load_error_source(err: ResolveError) -> ResolveError {
+    match err {
+        ResolveError::TsconfigLoadFailed { source, .. } => *source,
+        other => other,
     }
 }
 

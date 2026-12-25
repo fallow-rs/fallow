@@ -589,7 +589,8 @@ impl CanonicalizeCache {
 pub(super) enum NearestTsconfig {
     /// This directory has not been probed yet.
     Unknown,
-    /// This directory was probed; `Some(path)` is the nearest `tsconfig.json`.
+    /// This directory was probed; `Some(path)` is the nearest
+    /// `tsconfig.json` or `jsconfig.json`.
     Found(Option<PathBuf>),
 }
 
@@ -604,7 +605,7 @@ pub(super) struct TsconfigCache {
         DashMap<PathBuf, Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>>, FxBuildHasher>,
     references: DashMap<PathBuf, Arc<[PathBuf]>, FxBuildHasher>,
     nearest: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
-    unowned: DashMap<PathBuf, bool, FxBuildHasher>,
+    owners: DashMap<PathBuf, super::tsconfig_scope::ConfigOwner, FxBuildHasher>,
 }
 
 impl TsconfigCache {
@@ -680,7 +681,7 @@ impl TsconfigCache {
         found
     }
 
-    /// Look up a cached nearest `tsconfig.json` entry for `dir`.
+    /// Look up a cached nearest config entry for `dir`.
     pub fn get_nearest(&self, dir: &Path) -> NearestTsconfig {
         match self.nearest.get(dir) {
             Some(entry) => NearestTsconfig::Found(entry.clone()),
@@ -688,20 +689,23 @@ impl TsconfigCache {
         }
     }
 
-    /// Cache the nearest `tsconfig.json` result for `dir`.
+    /// Cache the nearest config for `dir`.
     pub fn insert_nearest(&self, dir: &Path, found: Option<PathBuf>) {
         self.nearest.insert(dir.to_path_buf(), found);
     }
 
-    /// Return whether the tsconfig files inside the root leave a source file
-    /// unowned, computing it on first miss.
-    pub fn unowned(&self, from_file: &Path, compute: impl FnOnce() -> bool) -> bool {
-        if let Some(entry) = self.unowned.get(from_file) {
-            return *entry;
+    /// Return the config that owns a source file, finding it on first miss.
+    pub fn owner(
+        &self,
+        from_file: &Path,
+        find: impl FnOnce() -> super::tsconfig_scope::ConfigOwner,
+    ) -> super::tsconfig_scope::ConfigOwner {
+        if let Some(owner) = self.owners.get(from_file) {
+            return owner.clone();
         }
-        let unowned = compute();
-        self.unowned.insert(from_file.to_path_buf(), unowned);
-        unowned
+        let owner = find();
+        self.owners.insert(from_file.to_path_buf(), owner.clone());
+        owner
     }
 
     /// Return the cached tsconfig chain for a source file, if one exists.
