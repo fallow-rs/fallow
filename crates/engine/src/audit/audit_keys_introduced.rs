@@ -101,5 +101,6 @@ pub(super) fn classify_introduced_dead_code_fields(
         semantic_framework_contracts: _semantic_framework_contracts,
         constant_parameter_candidates: _constant_parameter_candidates,
         suppressed_semantic_groups: _,
+        has_flow_parse_degradation: _,
     } = results;
 }

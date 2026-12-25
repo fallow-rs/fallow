@@ -31,6 +31,7 @@ impl AnalysisResults {
             .suppressed_unused_files
             .extend(parts.cascade.suppressed_unused_files);
         self.cascade.hidden.extend(parts.cascade.hidden);
+        self.has_flow_parse_degradation |= parts.has_flow_parse_degradation;
         self.unused_component_props_exempted += parts.unused_component_props_exempted;
         if self.entry_point_summary.is_none() {
             self.entry_point_summary = parts.entry_point_summary;

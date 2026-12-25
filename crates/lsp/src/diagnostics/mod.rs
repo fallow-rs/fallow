@@ -623,6 +623,7 @@ mod severity_gate {
             semantic_framework_contracts: _,
             constant_parameter_candidates: _,
             suppressed_semantic_groups: _,
+            has_flow_parse_degradation: _,
             // No editor surface in v1: TypeScript already strikes deprecated
             // names through in the editor. The finding is for cleanup sweeps
             // and JSON consumers.

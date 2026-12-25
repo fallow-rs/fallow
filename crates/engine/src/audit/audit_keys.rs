@@ -649,7 +649,12 @@ pub(crate) fn dead_code_audit_ledger(
     config: &ResolvedConfig,
     base: Option<&FxHashSet<String>>,
 ) -> DeadCodeAuditLedger {
-    let mut collector = DeadCodeKeyCollector::for_comparison(root, config, base);
+    let mut collector = DeadCodeKeyCollector::for_comparison(
+        root,
+        config,
+        base,
+        results.has_flow_parse_degradation,
+    );
     collector.add_all_findings(results);
     collector.into_ledger()
 }
@@ -723,6 +728,7 @@ impl DeadCodeKeyCollector<'_> {
             cascade_hidden: _cascade_hidden,
             misplaced_dependencies_hidden: _,
             cascade: _cascade,
+            has_flow_parse_degradation: _,
             suppression_count: _suppression_count,
             unused_component_props_exempted: _unused_component_props_exempted,
             active_suppressions: _active_suppressions,
@@ -850,6 +856,7 @@ struct DeadCodeKeyCollector<'a> {
     collection_counts: FxHashMap<&'static str, usize>,
     config: Option<&'a ResolvedConfig>,
     base: Option<&'a FxHashSet<String>>,
+    cap_flow_caveats: bool,
     #[cfg(test)]
     classifications: usize,
 }
@@ -865,6 +872,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
             collection_counts: FxHashMap::default(),
             config: None,
             base: None,
+            cap_flow_caveats: false,
             #[cfg(test)]
             classifications: 0,
         }
@@ -874,6 +882,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
         root: &'a Path,
         config: &'a ResolvedConfig,
         base: Option<&'a FxHashSet<String>>,
+        cap_flow_caveats: bool,
     ) -> Self {
         Self {
             root,
@@ -884,6 +893,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
             collection_counts: FxHashMap::default(),
             config: Some(config),
             base,
+            cap_flow_caveats,
             #[cfg(test)]
             classifications: 0,
         }
@@ -952,7 +962,9 @@ impl<'a> DeadCodeKeyCollector<'a> {
         item: &impl crate::dead_code::RuleSeverity,
     ) {
         let effective = self.config.map_or(Severity::Off, |config| {
-            item.rule_severity(&crate::dead_code::SeveritySource::from_config(config))
+            let source = crate::dead_code::SeveritySource::from_config(config)
+                .with_flow_caveat_cap(self.cap_flow_caveats);
+            item.rule_severity(&source)
         });
         self.insert(collection, key, effective);
     }

@@ -270,6 +270,10 @@ pub enum WorkspaceDiagnosticKind {
         /// `true` when the parser abandoned the file instead of recovering, so
         /// the extracted module is a fragment at best.
         panicked: bool,
+        /// `true` when the file or project uses Flow syntax, which fallow does
+        /// not parse.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flow_syntax: bool,
     },
     /// A source file nests brackets deeper than the parser cap, or needs more
     /// stack than fallow reserves, so it was not parsed at all. The file can be
@@ -1345,18 +1349,27 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
         WorkspaceDiagnosticKind::SourceParseDegraded {
             error_count,
             panicked,
+            flow_syntax,
         } => {
             let outcome = if *panicked {
                 "the parser stopped there"
             } else {
                 "the parser recovered and continued"
             };
-            format!(
-                "Parsed '{display}' with {error_count} error(s); {outcome}. Imports, exports, and \
-                 references it did not reach are missing from this run, so files and symbols it \
-                 uses can be reported as unused. Fix the syntax, or ignore this if the file uses \
-                 syntax newer than fallow's parser."
-            )
+            if *flow_syntax {
+                format!(
+                    "Parsed '{display}' with {error_count} error(s); {outcome}. This file uses \
+                     Flow syntax, which fallow does not support. Imports, exports, and references \
+                     it did not reach are missing from this run."
+                )
+            } else {
+                format!(
+                    "Parsed '{display}' with {error_count} error(s); {outcome}. Imports, exports, \
+                     and references it did not reach are missing from this run, so files and \
+                     symbols it uses can be reported as unused. Fix the syntax, or ignore this if \
+                     the file uses syntax newer than fallow's parser."
+                )
+            }
         }
         WorkspaceDiagnosticKind::SourceNestingTooDeep { limit } => format!(
             "Did not parse '{display}': it nests brackets deeper than {limit} levels, or it \

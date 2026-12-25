@@ -104,5 +104,6 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         semantic_framework_contracts: _semantic_framework_contracts,
         constant_parameter_candidates: _,
         suppressed_semantic_groups: _,
+        has_flow_parse_degradation: _,
     } = results;
 }

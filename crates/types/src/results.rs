@@ -484,6 +484,14 @@ pub struct AnalysisResults {
     #[serde(skip)]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub cascade: CascadeState,
+    /// Whether this run encountered at least one Flow syntax file whose parse
+    /// degraded. Used to cap `error` to `warn` for Flow-caveated dead-code
+    /// findings while keeping generic syntax errors, skipped large files, and
+    /// hidden folders at full severity. Skipped in machine output so the public
+    /// JSON contract stays unchanged.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub has_flow_parse_degradation: bool,
     /// Number of suppression entries that matched a finding during analysis.
     /// Human output uses this for the suppression footer; it is skipped in
     /// machine output to avoid changing the public JSON finding contract.
@@ -750,6 +758,7 @@ struct AnalysisResultsMetadataMergeParts {
     cascade_hidden: usize,
     misplaced_dependencies_hidden: Option<usize>,
     cascade: CascadeState,
+    has_flow_parse_degradation: bool,
     suppression_count: usize,
     unused_component_props_exempted: usize,
     active_suppressions: Vec<ActiveSuppression>,

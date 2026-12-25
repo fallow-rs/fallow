@@ -73,8 +73,12 @@
 //! evidence. The finding is still reported, the caveat says exactly why the
 //! write was withheld, and resolving the diagnostic restores every removal.
 //!
-//! Nothing here suppresses, filters, reorders, or downgrades a finding. It
-//! does reach every mutation surface: `fallow fix`, the LSP quick fix, the MCP
+//! Nothing here suppresses, filters, or reorders a finding. Only when a run
+//! degrades on Flow syntax (`source-parse-degraded` with `flow_syntax: true`),
+//! `effective_severity` caps affected `error` findings to `warn` unless
+//! `--fail-on-findings` or `--ci` promotes warnings; generic syntax errors,
+//! skipped large files, and hidden folders keep full severity. Every caveat
+//! reaches every mutation surface: `fallow fix`, the LSP quick fix, the MCP
 //! fix tools, and the `auto_fixable` flag an agent plans against all ask
 //! `MutationEvidence::may_auto_apply_mutation`, which is true exactly when the
 //! finding carries no caveat. That single predicate is why widening the class
@@ -118,7 +122,7 @@ use rustc_hash::FxHashSet;
 
 use fallow_config::FindingIgnoreMatcher;
 use fallow_types::output_dead_code::{CaveatedFinding, ReachabilityCaveat};
-use fallow_types::workspace::WorkspaceDiagnostic;
+use fallow_types::workspace::{WorkspaceDiagnostic, WorkspaceDiagnosticKind};
 
 use crate::extract::ModuleInfo;
 use crate::graph::ModuleGraph;
@@ -134,6 +138,8 @@ pub(super) struct GraphConfidenceContext<'a> {
     incomplete_paths: FxHashSet<&'a Path>,
     /// Whether some import edge this run's verdicts rest on may be missing.
     graph_incomplete: bool,
+    /// Whether at least one non-ignored degraded file used Flow syntax.
+    has_flow_parse_degradation: bool,
     /// Package manifest paths (`<package_root>/package.json`) whose peer
     /// closure could not read at least one required installed manifest.
     incomplete_peer_manifests: FxHashSet<PathBuf>,
@@ -180,7 +186,18 @@ impl<'a> GraphConfidenceContext<'a> {
             incomplete_paths.insert(node.path.as_path());
             graph_incomplete = graph_incomplete || node.is_reachable() || node.is_entry_point();
         }
+        let mut has_flow_parse_degradation = false;
         for diagnostic in diagnostics {
+            if matches!(
+                diagnostic.kind,
+                WorkspaceDiagnosticKind::SourceParseDegraded {
+                    flow_syntax: true,
+                    ..
+                }
+            ) && !ignore_findings.is_ignored_path(root, &diagnostic.path)
+            {
+                has_flow_parse_degradation = true;
+            }
             if !diagnostic.kind.source_never_analyzed() {
                 continue;
             }
@@ -190,6 +207,7 @@ impl<'a> GraphConfidenceContext<'a> {
         Self {
             incomplete_paths,
             graph_incomplete,
+            has_flow_parse_degradation,
             incomplete_peer_manifests: FxHashSet::default(),
         }
     }
@@ -293,6 +311,7 @@ impl<'a> GraphConfidenceContext<'a> {
     /// finding with no caveat rather than a caveated finding with a live
     /// auto-fix.
     pub(super) fn annotate(&self, results: &mut AnalysisResults) {
+        results.has_flow_parse_degradation = self.has_flow_parse_degradation;
         if self.is_clean() {
             return;
         }

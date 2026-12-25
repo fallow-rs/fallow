@@ -556,6 +556,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
         suppressed_semantic_groups: _,
+        has_flow_parse_degradation: _,
     } = results;
 
     visitor.visit(unused_files);

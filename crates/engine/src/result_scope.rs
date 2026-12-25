@@ -177,6 +177,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         semantic_framework_contracts: _,
         constant_parameter_candidates: _,
         suppressed_semantic_groups,
+        has_flow_parse_degradation: _,
     } = results;
 
     if let Some(inventory) = shared_state {

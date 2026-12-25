@@ -309,6 +309,11 @@ error_count: number
  * the extracted module is a fragment at best.
  */
 panicked: boolean
+/**
+ * `true` when the file or project uses Flow syntax, which fallow does
+ * not parse.
+ */
+flow_syntax?: boolean
 } | {
 kind: "source-nesting-too-deep"
 /**
@@ -1040,6 +1045,11 @@ error_count: number
  * the extracted module is a fragment at best.
  */
 panicked: boolean
+/**
+ * `true` when the file or project uses Flow syntax, which fallow does
+ * not parse.
+ */
+flow_syntax?: boolean
 } | {
 kind: "source-nesting-too-deep"
 /**
