@@ -690,14 +690,26 @@ mod tests {
     #[test]
     fn a_directory_inside_the_scope_base_is_checked_once() {
         let base = Path::new("/scope-cache-test/base");
-        let dir = base.join("packages/a");
         let checks = std::cell::Cell::new(0);
         let check = || {
             checks.set(checks.get() + 1);
             true
         };
-        assert!(dir_inside_scope_base(base, &dir, check));
-        assert!(dir_inside_scope_base(base, &dir, check));
+        // The tests of the process share the cache, and a clear by another test
+        // removes the kept directory. The generation shows such a clear, so
+        // only a pair of calls in one generation counts. Each pair has its own
+        // directory, because an earlier pair can leave its directory in the
+        // cache.
+        for pair in 0.. {
+            let dir = base.join(format!("packages/{pair}"));
+            let generation = scope_generation();
+            checks.set(0);
+            assert!(dir_inside_scope_base(base, &dir, check));
+            assert!(dir_inside_scope_base(base, &dir, check));
+            if scope_generation() == generation {
+                break;
+            }
+        }
         assert_eq!(checks.get(), 1);
 
         let outside = base.join("packages/out");
