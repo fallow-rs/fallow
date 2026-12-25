@@ -152,3 +152,81 @@ fn set_executable_bit(path: &Path) {
 
 #[cfg(not(unix))]
 fn set_executable_bit(_path: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        HookAgentArg, Mode, SetupHooksFlags, SetupHooksOptions, execute_agent_hooks, inspect_hooks,
+        is_local_only_gate_script, is_strict_gate_script, rendered_gate_script,
+    };
+    use tempfile::tempdir;
+
+    #[test]
+    fn strict_flag_writes_strict_mode_and_a_reinstall_keeps_it() {
+        let tmp = tempdir().unwrap();
+        let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
+        let install = |strict: Option<bool>| {
+            let o = SetupHooksOptions {
+                root: tmp.path(),
+                agent: Some(HookAgentArg::Claude),
+                flags: SetupHooksFlags::empty(),
+                home: None,
+                strict,
+                local_only: None,
+            };
+            execute_agent_hooks(&o, Mode::Install).unwrap().unwrap();
+            is_strict_gate_script(&std::fs::read_to_string(&script).unwrap())
+        };
+
+        assert!(!install(None), "a new script is not strict");
+        assert!(install(Some(true)));
+        assert!(
+            install(None),
+            "a reinstall without a flag keeps strict mode"
+        );
+        assert!(!install(Some(false)));
+        assert!(!install(None));
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            rendered_gate_script()
+        );
+    }
+
+    #[test]
+    fn local_only_flag_writes_local_only_mode_and_a_reinstall_keeps_it() {
+        let tmp = tempdir().unwrap();
+        let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
+        let install = |strict: Option<bool>, local_only: Option<bool>| {
+            let o = SetupHooksOptions {
+                root: tmp.path(),
+                agent: Some(HookAgentArg::Claude),
+                flags: SetupHooksFlags::empty(),
+                home: None,
+                strict,
+                local_only,
+            };
+            execute_agent_hooks(&o, Mode::Install).unwrap().unwrap();
+            let content = std::fs::read_to_string(&script).unwrap();
+            (
+                is_strict_gate_script(&content),
+                is_local_only_gate_script(&content),
+            )
+        };
+
+        assert_eq!(install(None, None), (false, false));
+        assert_eq!(install(Some(true), Some(true)), (true, true));
+        let status = inspect_hooks(tmp.path()).report;
+        assert!(status.claude.installed);
+        assert!(!status.claude.user_edited);
+        assert_eq!(
+            install(None, None),
+            (true, true),
+            "a reinstall without flags keeps both strict and local-only modes"
+        );
+        assert_eq!(install(Some(false), Some(false)), (false, false));
+        assert_eq!(
+            std::fs::read_to_string(&script).unwrap(),
+            rendered_gate_script()
+        );
+    }
+}
