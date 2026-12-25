@@ -22,8 +22,8 @@ miss:
 - **`--production` filtering**: test-only and story-only exports that stay used
   in default mode and surface as unused in `--production` mode.
 - **Duplication token-cache pressure**: non-trivial TypeScript modules with
-  exact and near-duplicate validation and response blocks across packages, with
-  `minCorpusSizeForTokenCache: 1` in `.fallowrc.json`.
+  exact cross-package duplicate validation and response blocks (`exact` mode)
+  and `minCorpusSizeForTokenCache: 1` in `.fallowrc.json`.
 
 ### Tracked Benchmarks
 

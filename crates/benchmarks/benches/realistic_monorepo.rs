@@ -9,6 +9,8 @@
 
 use std::hint::black_box;
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use fallow_benchmarks::monorepo::create_realistic_monorepo;
@@ -16,6 +18,7 @@ use fallow_engine::programmatic::{
     AnalysisOptions, DeadCodeOptions, DuplicationOptions, ProjectInfoFlags, ProjectInfoOptions,
     run_dead_code, run_duplication, run_project_info,
 };
+use fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS;
 
 #[path = "support/threads.rs"]
 mod threads;
@@ -92,6 +95,10 @@ fn realistic_monorepo_duplication_token_cache(c: &mut Criterion) {
         analysis: analysis_options(fixture.root(), false, false),
         ..DuplicationOptions::default()
     };
+
+    // Wait past the fingerprint settle window so priming stores settled
+    // metadata fingerprints and measured iterations hit the metadata-only path.
+    thread::sleep(Duration::from_nanos(TIMESTAMP_SETTLE_WINDOW_NS) + Duration::from_millis(200));
 
     // Prime the on-disk duplication token cache outside the timed loop.
     let primed = run_duplication(&options).expect("duplication cache priming succeeds");

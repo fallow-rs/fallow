@@ -5,8 +5,8 @@
 //! re-exports, `tsconfig.json` paths and project references, hoisted and nested
 //! `node_modules` layouts with `.bin` shims, ignored build output directories,
 //! active framework plugins (Next.js, Vite, Vitest, ESLint, Tailwind CSS, and
-//! Storybook), `--production` entry filtering, and cross-package exact and
-//! near-duplicate code blocks for duplication token-cache pressure.
+//! Storybook), `--production` entry filtering, and cross-package exact
+//! duplicate code blocks for duplication token-cache pressure.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -22,7 +22,7 @@ use tempfile::TempDir;
 /// Number of workspace packages in the generated monorepo corpus.
 pub const WORKSPACE_PACKAGE_COUNT: usize = 16;
 
-pub(super) const DOMAIN_PACKAGES: &[&str] = &[
+const DOMAIN_PACKAGES: &[&str] = &[
     "auth",
     "analytics",
     "billing",
@@ -95,11 +95,7 @@ pub fn create_realistic_monorepo() -> io::Result<RealisticMonorepoFixture> {
     })
 }
 
-pub(super) fn write_file(
-    root: &Path,
-    relative_path: &str,
-    contents: impl AsRef<str>,
-) -> io::Result<()> {
+fn write_file(root: &Path, relative_path: &str, contents: impl AsRef<str>) -> io::Result<()> {
     let path = root.join(relative_path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -107,7 +103,7 @@ pub(super) fn write_file(
     fs::write(path, contents.as_ref())
 }
 
-pub(super) fn pascal_case(slug: &str) -> String {
+fn pascal_case(slug: &str) -> String {
     slug.split('-')
         .map(|segment| {
             let mut chars = segment.chars();

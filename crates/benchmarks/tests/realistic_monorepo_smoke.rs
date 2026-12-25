@@ -3,13 +3,17 @@
     reason = "smoke tests use expect for concise fixture assertions"
 )]
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use fallow_benchmarks::monorepo::{WORKSPACE_PACKAGE_COUNT, create_realistic_monorepo};
 use fallow_engine::programmatic::{
     AnalysisOptions, DeadCodeOptions, DuplicationOptions, ProjectInfoFlags, ProjectInfoOptions,
     run_dead_code, run_duplication, run_project_info,
 };
+use fallow_types::source_fingerprint::TIMESTAMP_SETTLE_WINDOW_NS;
 
 fn base_options(root: &Path, no_cache: bool, production: bool) -> AnalysisOptions {
     AnalysisOptions {
@@ -160,6 +164,21 @@ fn realistic_monorepo_dead_code_is_deterministic_and_production_filters_tests_an
     );
 }
 
+fn find_duplication_token_cache(root: &Path) -> Option<PathBuf> {
+    let cache_dir = root.join(".fallow").join("cache");
+    let entries = fs::read_dir(cache_dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("duplication-tokens-v") {
+            let candidate = entry.path().join("cache.bin");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn realistic_monorepo_duplication_exercises_token_cache_and_clone_groups() {
     let fixture = create_realistic_monorepo().expect("fixture generates");
@@ -168,14 +187,39 @@ fn realistic_monorepo_duplication_exercises_token_cache_and_clone_groups() {
         ..DuplicationOptions::default()
     };
 
+    // Wait past the fingerprint settle window so priming writes settled entries
+    // and the warm run hits the metadata-only path without rewriting cache.bin.
+    thread::sleep(Duration::from_nanos(TIMESTAMP_SETTLE_WINDOW_NS) + Duration::from_millis(200));
+
     let cold = run_duplication(&options).expect("cold duplication run succeeds");
     assert!(
         cold.clone_groups().len() >= 2,
-        "expected cross-package exact and near-duplicate clone groups, got {}",
+        "expected cross-package exact clone groups, got {}",
         cold.clone_groups().len()
     );
 
+    let cache_file = find_duplication_token_cache(fixture.root())
+        .expect("priming run must write duplication token cache.bin");
+    let before_meta = fs::metadata(&cache_file).expect("cache.bin metadata readable");
+    assert!(before_meta.len() > 0, "cache.bin must be non-empty");
+    let before_modified = before_meta.modified().expect("cache.bin mtime readable");
+
+    thread::sleep(Duration::from_millis(20));
+
     let warm = run_duplication(&options).expect("warm token-cache duplication run succeeds");
+    let after_meta = fs::metadata(&cache_file).expect("cache.bin metadata still readable");
+    let after_modified = after_meta
+        .modified()
+        .expect("cache.bin mtime still readable");
+    assert_eq!(
+        before_modified, after_modified,
+        "warm token-cache run must not rewrite settled cache.bin"
+    );
+    assert_eq!(
+        before_meta.len(),
+        after_meta.len(),
+        "warm token-cache run must preserve cache.bin size"
+    );
     assert_eq!(
         cold.clone_groups().len(),
         warm.clone_groups().len(),

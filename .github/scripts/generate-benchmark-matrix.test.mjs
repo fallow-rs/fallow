@@ -90,11 +90,10 @@ test("component bench file changes select the matching shard", () => {
   assert.deepEqual(names(selectFastTargets(["crates/benchmarks/benches/component_cache.rs"])), [
     "component_cache",
   ]);
-  assert.deepEqual(
-    names(selectFastTargets(["crates/benchmarks/benches/realistic_monorepo.rs"])),
-    ["realistic_monorepo"],
-  );
-  assert.deepEqual(names(selectFastTargets(["crates/benchmarks/src/monorepo.rs"])), [
+  assert.deepEqual(names(selectFastTargets(["crates/benchmarks/benches/realistic_monorepo.rs"])), [
+    "realistic_monorepo",
+  ]);
+  assert.deepEqual(names(selectFastTargets(["crates/benchmarks/src/monorepo/mod.rs"])), [
     "realistic_monorepo",
   ]);
 });
