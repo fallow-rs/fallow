@@ -1,10 +1,12 @@
 //! The string values of a config expression that holds one path or a list
 //! of paths.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use fallow_extract::JsText;
-use oxc_ast::ast::{Expression, ObjectPropertyKind};
+use oxc_ast::ast::{
+    ArrayExpression, ArrayExpressionElement, Expression, ObjectPropertyKind, Program,
+};
 
 use super::{
     ParsedConfigAst, PathScope, expression_to_string, find_property, find_stable_binding_init,
@@ -161,4 +163,149 @@ pub(super) fn join_path_segments(segments: &[String]) -> String {
         joined.push(segment);
     }
     joined.to_string_lossy().replace('\\', "/")
+}
+
+/// Collect only top-level string values from an expression.
+///
+/// For arrays, extracts direct string elements and the first string element of sub-arrays
+/// (to handle `["pkg-name", { options }]` tuples). Does NOT recurse into objects.
+pub fn collect_shallow_string_values(expr: &Expression) -> Vec<String> {
+    let mut values = Vec::new();
+    collect_shallow_values_in(expr, None, &mut values);
+    values
+}
+
+/// Collect top-level string and statically recoverable path values from an
+/// expression.
+///
+/// Handles the same shapes as [`collect_shallow_string_values`], and also
+/// evaluates path expressions such as `path.resolve(__dirname, "./file.ts")`
+/// and `fileURLToPath(new URL("./file.ts", import.meta.url))` against the
+/// directory of `config_path`.
+pub fn collect_shallow_path_values(
+    expr: &Expression<'_>,
+    program: &Program<'_>,
+    config_path: &Path,
+) -> Vec<String> {
+    let scope = match config_path.parent() {
+        Some(dir) if dir.is_absolute() => PathScope::ProgramIn { program, dir },
+        _ => PathScope::Program(program),
+    };
+    let mut values = Vec::new();
+    collect_shallow_values_in(expr, Some(scope), &mut values);
+    values
+}
+
+fn collect_shallow_values_in(
+    expr: &Expression<'_>,
+    scope: Option<PathScope<'_>>,
+    values: &mut Vec<String>,
+) {
+    let expr = expr.get_inner_expression();
+    match expr {
+        Expression::StringLiteral(s) => {
+            values.push(s.value.text().into_owned());
+        }
+        Expression::ArrayExpression(arr) => collect_shallow_array_values(arr, scope, values),
+        Expression::ObjectExpression(obj) => {
+            for prop in &obj.properties {
+                if let ObjectPropertyKind::ObjectProperty(p) = prop {
+                    match p.value.get_inner_expression() {
+                        Expression::StringLiteral(s) => {
+                            values.push(s.value.text().into_owned());
+                        }
+                        Expression::ArrayExpression(sub_arr) => {
+                            if let Some(first) = sub_arr.elements.first()
+                                && let Some(first_expr) = first.as_expression()
+                                && let Some(s) = shallow_leaf_value(first_expr, scope)
+                            {
+                                values.push(s);
+                            }
+                        }
+                        other => {
+                            if let Some(scope) = scope
+                                && let Some(s) = path_string_in(other, scope)
+                            {
+                                values.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        other => {
+            if let Some(scope) = scope
+                && let Some(s) = path_string_in(other, scope)
+            {
+                values.push(s);
+            }
+        }
+    }
+}
+
+fn shallow_leaf_value(expr: &Expression<'_>, scope: Option<PathScope<'_>>) -> Option<String> {
+    match scope {
+        Some(scope) => path_string_in(expr, scope),
+        None => expression_to_string(expr),
+    }
+}
+
+/// Collect the strings and the first string of each tuple in an array. A
+/// spread of an array literal, also behind a condition such as
+/// `...(isCI ? ['a'] : [])`, adds the values of each branch.
+fn collect_shallow_array_values(
+    arr: &ArrayExpression<'_>,
+    scope: Option<PathScope<'_>>,
+    values: &mut Vec<String>,
+) {
+    for element in &arr.elements {
+        let inner = match element {
+            ArrayExpressionElement::SpreadElement(spread) => {
+                collect_spread_array_values(&spread.argument, scope, values);
+                continue;
+            }
+            element => match element.as_expression() {
+                Some(expr) => expr.get_inner_expression(),
+                None => continue,
+            },
+        };
+        match inner {
+            Expression::StringLiteral(s) => values.push(s.value.text().into_owned()),
+            Expression::ArrayExpression(sub_arr) => {
+                if let Some(first) = sub_arr.elements.first()
+                    && let Some(first_expr) = first.as_expression()
+                    && let Some(s) = shallow_leaf_value(first_expr, scope)
+                {
+                    values.push(s);
+                }
+            }
+            other => {
+                if let Some(scope) = scope
+                    && let Some(s) = path_string_in(other, scope)
+                {
+                    values.push(s);
+                }
+            }
+        }
+    }
+}
+
+/// Collect the values of a spread argument that is an array literal or a
+/// condition with array literal branches.
+fn collect_spread_array_values(
+    expr: &Expression<'_>,
+    scope: Option<PathScope<'_>>,
+    values: &mut Vec<String>,
+) {
+    match expr.get_inner_expression() {
+        Expression::ArrayExpression(arr) => collect_shallow_array_values(arr, scope, values),
+        Expression::ConditionalExpression(conditional) => {
+            collect_spread_array_values(&conditional.consequent, scope, values);
+            collect_spread_array_values(&conditional.alternate, scope, values);
+        }
+        Expression::LogicalExpression(logical) => {
+            collect_spread_array_values(&logical.right, scope, values);
+        }
+        _ => {}
+    }
 }
