@@ -187,8 +187,8 @@ fn cwd_option<'a, 'b>(arg: &'b Argument<'a>) -> Option<&'b Expression<'a>> {
 
 impl ModuleInfoExtractor {
     /// The path below the module directory that `expr` holds: the module
-    /// directory, a `const` of such a path, or a join of one with literal
-    /// segments.
+    /// directory, a `const` of such a path, a join of one with literal
+    /// segments, or the file path of a `new URL("./dir", import.meta.url)`.
     pub(super) fn module_relative_path(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
         if self.is_current_module_dir_expression(expr) {
             return Some(ModuleRelativePath::default());
@@ -197,7 +197,11 @@ impl ModuleInfoExtractor {
             Expression::Identifier(ident) => self.bound_module_relative_path(ident.name.as_str()),
             Expression::CallExpression(call) => self
                 .kit_resolver_path(call)
-                .or_else(|| self.module_relative_join(call)),
+                .or_else(|| self.module_relative_join(call))
+                .or_else(|| self.module_relative_url(expr)),
+            Expression::StaticMemberExpression(member) if member.property.name == "pathname" => {
+                self.module_relative_url(expr)
+            }
             Expression::ParenthesizedExpression(paren) => {
                 self.module_relative_path(&paren.expression)
             }
@@ -230,7 +234,8 @@ impl ModuleInfoExtractor {
     }
 
     /// The path of `new URL("./x.ts", import.meta.url)`, with an optional
-    /// `.href` or `.pathname`, also inside `fileURLToPath(...)`.
+    /// `.href` or `.pathname`, also inside `fileURLToPath(...)`. The URL can
+    /// name a directory, with or without a `/` at its end.
     pub(super) fn module_relative_url(&self, expr: &Expression<'_>) -> Option<ModuleRelativePath> {
         match expr.get_inner_expression() {
             Expression::NewExpression(url) => {
@@ -240,11 +245,7 @@ impl ModuleInfoExtractor {
                 let target = target.value.text();
                 let is_url =
                     matches!(&url.callee, Expression::Identifier(name) if name.name == "URL");
-                if !is_url
-                    || !is_meta_url_arg(base)
-                    || target.contains(':')
-                    || target.ends_with('/')
-                {
+                if !is_url || !is_meta_url_arg(base) || target.contains(':') {
                     return None;
                 }
                 let mut path = ModuleRelativePath::default();
