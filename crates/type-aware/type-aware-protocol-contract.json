@@ -1,6 +1,6 @@
 {
   "description": "SHA-256 of the type-aware wire contract sources. scripts/type-aware-protocol-contract.mjs owns this file.",
   "hash_method": 3,
-  "wire_protocol_version": 24,
-  "contract_sha256": "245058c1e935e5acad62b3c6d0722af83de226efb9cfe1ceb25cd46c96a3562f"
+  "wire_protocol_version": 25,
+  "contract_sha256": "6de0d18bc37d61bdf753f17ce1f94bf2e2adef03d407aff20c96cd259c289210"
 }

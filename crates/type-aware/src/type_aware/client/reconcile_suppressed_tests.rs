@@ -151,6 +151,7 @@ fn build_suppressed_query_response(
         total_evidence_count: evidence.len(),
         truncated: false,
         evidence,
+        input_gaps: Vec::new(),
         omissions: Vec::new(),
         actions: Vec::new(),
         projects: Some(projects),

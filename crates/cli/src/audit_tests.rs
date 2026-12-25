@@ -86,18 +86,18 @@ fn audit_review_benchmark_rendered_bytes_ignore_wall_clock() {
 
 #[test]
 fn completeness_gate_uses_effective_metadata_requirement() {
+    use fallow_types::semantic;
     let meta = fallow_types::envelope::TypeAwareMeta {
-        required_completeness: Some(
-            fallow_types::semantic::SemanticCompletenessRequirement::Complete,
-        ),
-        queries: vec![fallow_types::semantic::SemanticQuerySummary {
+        required_completeness: Some(semantic::SemanticCompletenessRequirement::Complete),
+        queries: vec![semantic::SemanticQuerySummary {
             query_id: 0,
-            capability: fallow_types::semantic::SemanticCapability::SymbolUse,
+            capability: semantic::SemanticCapability::SymbolUse,
             assertion: "candidate usage refinement".to_string(),
-            status: fallow_types::semantic::SemanticCompleteness::Partial,
+            status: semantic::SemanticCompleteness::Partial,
             reason_code: None,
             total_evidence_count: 0,
             truncated: false,
+            input_gaps: Vec::new(),
             omissions: Vec::new(),
             actions: Vec::new(),
         }],

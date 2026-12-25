@@ -325,6 +325,7 @@ mod tests {
             evidence: Vec::new(),
             total_evidence_count: 0,
             truncated: entries.len() < total_entry_count,
+            input_gaps: Vec::new(),
             omissions,
             actions: Vec::new(),
             projects: None,

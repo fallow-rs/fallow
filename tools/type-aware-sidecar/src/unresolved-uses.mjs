@@ -1,14 +1,16 @@
 // Uses that the checker cannot see, because a module request of a project does
-// not resolve. Such a use gives a declaration the edit blocker
-// `unresolved-types`, so an automatic fix keeps the declaration.
+// not resolve. Such a use gives the query of a declaration an input gap, and
+// the edit blocker `unresolved-types`, so an automatic fix keeps the
+// declaration.
 
 import { isBuiltin } from "node:module";
 import path from "node:path";
 
 import { ast } from "./backend.mjs";
+import { canonicalFileIdentity } from "./file-identity.mjs";
 import { hasUntypedHeritage } from "./heritage-provenance.mjs";
 import { isInPackage, realPath } from "./package-lookup.mjs";
-import { ownerDeclaration } from "./semantic-identity.mjs";
+import { ownerDeclaration, sourceFileIdentity } from "./semantic-identity.mjs";
 import { isLiteralMemberName, isRenamingKey, patternOfKey } from "./shorthand-references.mjs";
 import {
   findInstalledPackageDir,
@@ -18,7 +20,6 @@ import {
 
 const { isPropertyAccessExpression } = ast;
 
-const UNRESOLVED_TYPES = "unresolved-types";
 // A dependency with one of these specifiers can be a project package with
 // another name. `workspace:*` and `workspace:^1.0.0` keep the name.
 const RENAMED_LOCAL_DEPENDENCY = /^(?:link:|file:|portal:|workspace:(?:\.|@?[a-z]))/iu;
@@ -81,42 +82,49 @@ const createRequestReach = (root, packages) => {
 };
 
 /**
- * A test of whether an unresolved request of `states` can name the module of
- * a file. The states include the projects that Fallow did not scan.
+ * The number of distinct unresolved requests of `states` that can name the
+ * module of a file. The states include the projects that Fallow did not scan.
+ * Projects that share a file can resolve its request to different `paths`, so
+ * each project has its own reach, and the count joins them on the request.
  */
-const createModuleGapTest = (root, states, packages) => {
+const createModuleGapCount = (root, states, packages) => {
   const requests = states.flatMap((state) => state._hiddenRequests ?? []);
-  if (requests.length === 0) return () => false;
-  const reaches = requests.map(createRequestReach(root, packages).reach);
+  if (requests.length === 0) return () => 0;
+  const { reach } = createRequestReach(root, packages);
+  const reaches = requests.map((request) => ({
+    ...reach(request),
+    key: `${canonicalFileIdentity(request.fileName)}\0${request.specifier}`,
+  }));
   const results = new Map();
   return (file) => {
     const { names, nearest, dirs } = packages.holders(file);
     if (!results.has(nearest)) {
-      results.set(
-        nearest,
-        reaches.some(
-          ({ any, paths, name, dir }) =>
-            any ||
-            names.has(name) ||
-            (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
-            paths.some((target) => isInPackage(nearest, target)),
-        ),
+      const matched = reaches.filter(
+        ({ any, paths, name, dir }) =>
+          any ||
+          names.has(name) ||
+          (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
+          paths.some((target) => isInPackage(nearest, target)),
       );
+      results.set(nearest, new Set(matched.map(({ key }) => key)).size);
     }
     return results.get(nearest);
   };
 };
 
+const presentGaps = (counts) =>
+  counts.filter(([, count]) => count > 0).map(([kind, count]) => ({ kind, count }));
+
 /**
- * Collect the unresolved requests of the project `states` for the edit
- * blockers of the queries.
+ * Collect the unresolved requests of the project `states` for the input gaps
+ * of the queries.
  */
 export const createUnresolvedUses = (root, states, packages) => {
-  const canNameModule = createModuleGapTest(root, states, packages);
+  const moduleGapCount = createModuleGapCount(root, states, packages);
   const projects = new Set(
     states.filter((state) => state._hiddenRequests?.length > 0).map((state) => state.project),
   );
-  const memberNames = new Set();
+  const memberReads = new Map();
   return {
     /** Whether {@link recordMemberReads} needs the names that `project` reads. */
     tracksMemberReads: (project, { classMemberEntriesByName }) =>
@@ -128,22 +136,29 @@ export const createUnresolvedUses = (root, states, packages) => {
     recordMemberReads: (project, nodes, readSymbols, { classMemberEntriesByName }) => {
       if (!projects.has(project)) return;
       nodes.forEach((node, index) => {
-        if (!classMemberEntriesByName.has(node.text) || memberNames.has(node.text)) return;
-        if (isUntypedMemberRead(node, readSymbols[index])) memberNames.add(node.text);
+        if (!classMemberEntriesByName.has(node.text)) return;
+        if (!isUntypedMemberRead(node, readSymbols[index])) return;
+        const reads = memberReads.get(node.text) ?? new Set();
+        reads.add(`${sourceFileIdentity(node.getSourceFile())}\0${node.pos}`);
+        memberReads.set(node.text, reads);
       });
     },
-    /** The edit blockers of a declaration that has no visible use. */
-    editBlockers: ({ symbol }, { ownerContexts }) => {
-      const isMember = ["class_method", "class_property"].includes(symbol.declarationKind);
-      const isHidden =
-        canNameModule(symbol.absolutePath) ||
-        (isMember &&
-          (memberNames.has(symbol.localName) ||
-            ownerContexts.some(
-              ({ project, declaration }) =>
-                projects.has(project) && hasUntypedHeritage(project, ownerDeclaration(declaration)),
-            )));
-      return isHidden ? [UNRESOLVED_TYPES] : [];
+    /** The input gaps of a declaration that has no visible use. */
+    inputGaps: ({ symbol }, { ownerContexts }) => {
+      const requests = moduleGapCount(symbol.absolutePath);
+      if (!["class_method", "class_property"].includes(symbol.declarationKind)) {
+        return presentGaps([["unresolved-module-request", requests]]);
+      }
+      const untypedOwners = ownerContexts
+        .filter(({ project }) => projects.has(project))
+        .map(({ project, declaration }) => ({ project, owner: ownerDeclaration(declaration) }))
+        .filter(({ project, owner }) => hasUntypedHeritage(project, owner))
+        .map(({ owner }) => `${sourceFileIdentity(owner.getSourceFile())}\0${owner.pos}`);
+      return presentGaps([
+        ["unresolved-module-request", requests],
+        ["untyped-member-read", memberReads.get(symbol.localName)?.size ?? 0],
+        ["untyped-heritage", new Set(untypedOwners).size],
+      ]);
     },
   };
 };

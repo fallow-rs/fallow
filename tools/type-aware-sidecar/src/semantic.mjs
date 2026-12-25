@@ -4,7 +4,7 @@ import path from "node:path";
 import { accessorPairExists, countsAsAccessorUse } from "./accessor-direction.mjs";
 import { hasAttachedComment } from "./attached-comment.mjs";
 import { declarationEditGuard } from "./edit-guard.mjs";
-import { ast, createApi as createBackendApi, sync } from "./backend.mjs";
+import { ast, createApi as createBackendApi } from "./backend.mjs";
 import {
   collectOptionalContractDeclarations,
   optionalContractDeclaration,
@@ -35,12 +35,10 @@ import {
   findDeclaration,
   isDeclaration,
   isExportAnchor,
-  isProjectSource,
   nodeText,
   ownerDeclaration,
   projectExportIndex,
   projectSourceFiles,
-  relativePath,
   resolveAlias,
   semanticQueryIdentity,
   sourceFileIdentity,
@@ -53,7 +51,13 @@ import {
   collectStructuralAccessSite,
   resolveStructuralMemberUses,
 } from "./structural-member-uses.mjs";
-import { signatureFingerprint } from "./signature-fingerprint.mjs";
+import {
+  publicApiEntry,
+  publicApiGraph,
+  signatureInputGaps,
+  uniqueSorted,
+} from "./public-api-graph.mjs";
+import { isTypePosition, location } from "./source-position.mjs";
 import { analyzeSymbolImpact } from "./symbol-impact.mjs";
 import { isJavaScriptFile, referenceNames } from "./reference-names.mjs";
 import { recordComputedMemberAccess } from "./computed-member-access.mjs";
@@ -98,10 +102,9 @@ import {
   projectsNamed,
   graphProjects,
 } from "./semantic-input.mjs";
-import { confirmedPrivateLeakIds, isPrivateTypeLeakTarget } from "./private-type-leaks.mjs";
+import { confirmedPrivateLeakIds } from "./private-type-leaks.mjs";
 import { actionForReason } from "./gap-reasons.mjs";
 
-const { SignatureKind } = sync;
 const {
   isCallExpression,
   isClassDeclaration,
@@ -109,17 +112,13 @@ const {
   isDecorator,
   isExportDeclaration,
   isExportSpecifier,
-  isFunctionBody,
   isIdentifier,
   isImportDeclaration,
   isImportSpecifier,
   isImportTypeNode,
   isNamespaceImport,
   isPropertyAccessExpression,
-  isPrivateIdentifier,
   isStringLiteralLikeNode,
-  isTypeNode,
-  isTypeQueryNode,
 } = ast;
 
 const DECLARATION_KINDS = new Set([
@@ -137,18 +136,6 @@ const DECLARATION_KINDS = new Set([
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
 const locationKey = ({ path: filePath, line, col }) => `${filePath}\0${line}\0${col}`;
-
-const location = (root, node) => {
-  const sourceFile = node.getSourceFile();
-  const start = node.getStart(sourceFile);
-  const { line } = sourceFile.getLineAndCharacterOfPosition(start);
-  const lineStart = sourceFile.getPositionOfLineAndCharacter(line, 0);
-  return {
-    path: relativePath(root, sourceFile.fileName),
-    line: line + 1,
-    col: Buffer.byteLength(sourceFile.text.slice(lineStart, start), "utf8"),
-  };
-};
 
 const visit = (node, callback) => {
   callback(node);
@@ -204,6 +191,7 @@ const boundedResult = ({
   totalEvidenceCount,
   omissions: extraOmissions = [],
   evidenceLimitIsGap = true,
+  inputGaps,
   projects,
   failedProjects,
 }) => {
@@ -227,39 +215,11 @@ const boundedResult = ({
     totalEvidenceCount: totalEvidence,
     truncated: truncated || totalEvidence > returnedEvidenceCount,
     omissions,
+    ...(inputGaps === undefined ? {} : { inputGaps }),
     ...(projects === undefined ? {} : { projects }),
     ...(failedProjects === undefined ? {} : { failedProjects }),
     data,
   };
-};
-
-const TYPE_POSITION_RULES = [
-  [isTypeQueryNode, () => false],
-  [isImportTypeNode, (node) => !node.isTypeOf],
-  [
-    (node) => isImportSpecifier(node) || isExportSpecifier(node),
-    (node) => Boolean(node.isTypeOnly || node.parent?.parent?.isTypeOnly),
-  ],
-  [isTypeNode, () => true],
-  [
-    (node) => isDeclaration(node) || isImportDeclaration(node) || isExportDeclaration(node),
-    () => false,
-  ],
-];
-
-const typePositionAt = (node) => {
-  const rule = TYPE_POSITION_RULES.find(([matches]) => matches(node));
-  return rule?.[1](node);
-};
-
-const isTypePosition = (node) => {
-  let current = node.parent;
-  while (current) {
-    const result = typePositionAt(current);
-    if (result !== undefined) return result;
-    current = current.parent;
-  }
-  return false;
 };
 
 const referenceRoleAt = (node) => {
@@ -1079,8 +1039,11 @@ const analyzeSymbolUse = (
   ];
   const isNegative =
     totalEvidenceCount === 0 && requiredContracts.length === 0 && frameworkContracts.length === 0;
+  const hidden = isNegative
+    ? hiddenUses.negativeEvidence(query, resolved)
+    : { inputGaps: [], editBlockers: [] };
   const editBlockers = mergeOutOfScopeEditBlockers(
-    [...resolved.editBlockers, ...(isNegative ? hiddenUses.editBlockers(query, resolved) : [])],
+    [...resolved.editBlockers, ...hidden.editBlockers],
     uncertainties,
     batchOutOfScopeUncertainties,
     compareText,
@@ -1103,6 +1066,7 @@ const analyzeSymbolUse = (
     omissions,
     // A capped use keeps one item per file. A negative assertion needs every reference.
     evidenceLimitIsGap: assertion !== "confirmed-used",
+    inputGaps: hidden.inputGaps,
     projects: resolved.owningProjects,
     failedProjects: resolved.failedProjects,
     data: {
@@ -1153,264 +1117,6 @@ const analyzeSymbolTrace = (
   });
 };
 
-const isPrivateMember = (node) =>
-  Boolean(node.name && isPrivateIdentifier(node.name)) ||
-  Boolean(node.modifiers?.some((modifier) => modifier.getText(node.getSourceFile()) === "private"));
-
-const skipTypeReferenceNode = (declaration, node) => {
-  if (isFunctionBody(node)) return true;
-  return node !== declaration && isDeclaration(node) && isPrivateMember(node);
-};
-
-const scanTypeReferenceNode = (declaration, nodes, node) => {
-  if (skipTypeReferenceNode(declaration, node)) return;
-  if (isIdentifier(node) && isTypePosition(node)) nodes.push(node);
-  node.forEachChild((child) => {
-    scanTypeReferenceNode(declaration, nodes, child);
-    return undefined;
-  });
-};
-
-const typeReferenceNodes = (declaration) => {
-  const nodes = [];
-  scanTypeReferenceNode(declaration, nodes, declaration);
-  return nodes;
-};
-
-const publicExportsFrom = (project, sourceFile) => {
-  const moduleSymbol = project.checker.getSymbolAtLocation(sourceFile);
-  if (!moduleSymbol) return [];
-  return project.checker.getExportsOfModule(moduleSymbol).flatMap((exportedSymbol) => {
-    const target = resolveAlias(project.checker, exportedSymbol);
-    return declarationsForSymbol(project, target)
-      .filter((declaration) => isProjectSource(project, declaration.getSourceFile()))
-      .map((declaration) => {
-        const namespace = declarationNamespaces(declaration).has("type") ? "type" : "value";
-        return {
-          exportedName: exportedSymbol.name,
-          declaration,
-          namespace,
-          key: stableDeclarationKey(declaration, namespace),
-          entryPoint: sourceFile,
-        };
-      });
-  });
-};
-
-const collectPublicExports = (project, entryPoints) => {
-  const exports = [];
-  const publicKeys = new Set();
-  entryPoints
-    .flatMap((sourceFile) => publicExportsFrom(project, sourceFile))
-    .forEach((entry) => {
-      publicKeys.add(entry.key);
-      exports.push(entry);
-    });
-  return { exports, publicKeys };
-};
-
-const publicTypeDeclaration = (project, declaration) =>
-  isProjectSource(project, declaration.getSourceFile()) &&
-  isDeclaration(declaration) &&
-  declarationNamespaces(declaration).has("type");
-
-const safeCheckerValue = (operation, fallback) => {
-  try {
-    return operation() ?? fallback;
-  } catch {
-    return fallback;
-  }
-};
-
-const checkerNamedTypeDeclarations = (project, type) => {
-  const symbols = [type.getAliasSymbol(), type.getSymbol()].filter(Boolean);
-  const declarations = symbols.flatMap((symbol) =>
-    declarationsForSymbol(project, resolveAlias(project.checker, symbol)),
-  );
-  return uniqueSorted(
-    declarations.filter(
-      (declaration) => isDeclaration(declaration) && declarationNamespaces(declaration).has("type"),
-    ),
-    (declaration) => stableDeclarationKey(declaration, "type"),
-  );
-};
-
-const signatureTypes = (project, type, anchor) =>
-  [SignatureKind.Call, SignatureKind.Construct].flatMap((kind) =>
-    safeCheckerValue(() => project.checker.getSignaturesOfType(type, kind), []).flatMap(
-      (signature) => [
-        safeCheckerValue(() => project.checker.getReturnTypeOfSignature(signature), undefined),
-        ...signature.getParameters().map((parameter) => {
-          const declaration =
-            declarationsForSymbol(project, parameter).find((candidate) =>
-              isProjectSource(project, candidate.getSourceFile()),
-            ) ?? anchor;
-          return safeCheckerValue(
-            () => project.checker.getTypeOfSymbolAtLocation(parameter, declaration),
-            undefined,
-          );
-        }),
-      ],
-    ),
-  );
-
-const checkerTypeChildren = (project, type, anchor, hasNamedDeclaration) => {
-  if (type.isTypeParameter()) {
-    const constraint = safeCheckerValue(() => project.checker.getConstraintOfTypeParameter(type));
-    return constraint ? [constraint] : [];
-  }
-  const structural = [
-    ...(type.getTypes() ?? []),
-    ...safeCheckerValue(() => type.getAliasTypeArguments(), []),
-    // On tsrs, this call panics to stderr for a type that is not a reference.
-    ...(type.isTypeReference()
-      ? safeCheckerValue(() => project.checker.getTypeArguments(type), [])
-      : []),
-  ].filter(Boolean);
-  if (hasNamedDeclaration) return structural;
-  const direct = [...structural, ...signatureTypes(project, type, anchor)];
-  if (direct.length > 0) return direct;
-  return safeCheckerValue(() => project.checker.getPropertiesOfType(type), []).flatMap(
-    (property) => {
-      const declaration =
-        declarationsForSymbol(project, property).find((candidate) =>
-          isProjectSource(project, candidate.getSourceFile()),
-        ) ?? anchor;
-      const propertyType = safeCheckerValue(
-        () => project.checker.getTypeOfSymbolAtLocation(property, declaration),
-        undefined,
-      );
-      return propertyType ? [propertyType] : [];
-    },
-  );
-};
-
-const publicApiEdge = (root, exported, declaration, evidence) => ({
-  source: stableSymbolIdentity(
-    root,
-    exported.declaration,
-    exported.namespace,
-    exported.exportedName,
-  ),
-  target: stableSymbolIdentity(
-    root,
-    declaration,
-    "type",
-    declarationName(declaration) ?? "default",
-  ),
-  relation: "public API depends on",
-  evidence,
-});
-
-const recordPublicApiEdge = (root, project, state, exported, declaration, evidence) => {
-  const targetKey = stableDeclarationKey(declaration, "type");
-  if (targetKey === exported.key) return;
-  const edgeKey = `${exported.key}\0${targetKey}`;
-  if (state.seenEdges.has(edgeKey)) return;
-  state.seenEdges.add(edgeKey);
-  const edge = publicApiEdge(root, exported, declaration, evidence);
-  state.edges.push(edge);
-  if (isPrivateTypeLeakTarget(project, state, exported, declaration, targetKey)) {
-    state.leaks.push({
-      exposed_symbol: edge.source,
-      private_declaration: edge.target,
-      relation: "public-signature-private-type",
-      evidence,
-    });
-  }
-};
-
-const scanCheckerType = (root, project, state, exported) => {
-  const symbol = symbolForDeclaration(project, exported.declaration);
-  if (!symbol) return;
-  const initial = safeCheckerValue(
-    () =>
-      project.checker.getTypeOfSymbolAtLocation(
-        resolveAlias(project.checker, symbol),
-        exported.declaration,
-      ),
-    undefined,
-  );
-  if (!initial) return;
-  const pending = [initial];
-  const seen = new Set();
-  const evidence = location(root, exported.declaration);
-  while (pending.length > 0) {
-    const type = pending.pop();
-    if (!type || seen.has(type.id)) continue;
-    seen.add(type.id);
-    const namedDeclarations = checkerNamedTypeDeclarations(project, type);
-    const declarations = namedDeclarations.filter((declaration) =>
-      isProjectSource(project, declaration.getSourceFile()),
-    );
-    declarations.forEach((declaration) =>
-      recordPublicApiEdge(root, project, state, exported, declaration, evidence),
-    );
-    pending.push(
-      ...checkerTypeChildren(project, type, exported.declaration, namedDeclarations.length > 0),
-    );
-  }
-};
-
-const scanPublicExport = (root, project, state, exported) => {
-  const nodes = typeReferenceNodes(exported.declaration);
-  const symbols = project.checker.getSymbolAtLocation(nodes);
-  nodes.forEach((node, index) => {
-    const target = resolveAlias(project.checker, symbols[index]);
-    declarationsForSymbol(project, target)
-      .filter((declaration) => publicTypeDeclaration(project, declaration))
-      .forEach((declaration) =>
-        recordPublicApiEdge(root, project, state, exported, declaration, location(root, node)),
-      );
-  });
-  scanCheckerType(root, project, state, exported);
-};
-
-const collectPublicApiEdges = (root, project, exports, publicKeys) => {
-  const state = {
-    edges: [],
-    leaks: [],
-    seenEdges: new Set(),
-    publicKeys,
-    moduleExportsCache: new Map(),
-  };
-  exports.forEach((exported) => scanPublicExport(root, project, state, exported));
-  return state;
-};
-
-const comparableSymbolIdentity = ({ path: filePath, namespace, local_name, line, col }) =>
-  JSON.stringify([filePath, namespace, local_name, line, col]);
-
-const sameSymbolIdentity = (left, right) =>
-  comparableSymbolIdentity(left) === comparableSymbolIdentity(right);
-
-const referencedTypes = (edges, exposed) =>
-  edges
-    .filter((edge) => sameSymbolIdentity(edge.source, exposed))
-    .map((edge) => ({ declaration: edge.target, relation: edge.relation }))
-    .toSorted((left, right) => compareText(JSON.stringify(left), JSON.stringify(right)));
-
-const publicApiEntry = (root, project, edges, entry) => {
-  const exposed = stableSymbolIdentity(
-    root,
-    entry.declaration,
-    entry.namespace,
-    entry.exportedName,
-  );
-  return {
-    exposed,
-    origin: exposed,
-    signature_fingerprint: signatureFingerprint(project, entry),
-    referenced_types: referencedTypes(edges, exposed),
-  };
-};
-
-const publicApiGraph = (root, project, entryPoints) => {
-  const { exports, publicKeys } = collectPublicExports(project, entryPoints);
-  const { edges, leaks } = collectPublicApiEdges(root, project, exports, publicKeys);
-  return { exports, edges, leaks };
-};
-
 // Only an owner project of an entry point makes the entries of that entry point.
 const ownedApiEntries = (root, project, graph, ownership) =>
   graph.exports.flatMap((exported) => {
@@ -1442,6 +1148,7 @@ const graphCollection = () => ({
   entries: [],
   leaks: [],
   edges: [],
+  untypedExports: new Set(),
   resolvedEntryPoints: new Set(),
 });
 
@@ -1465,15 +1172,10 @@ const collectApiSurfaceGraph = (root, query, ready, ownership) => {
     collected.entries.push(...ownedApiEntries(root, state.project, graph, ownership));
     collected.leaks.push(...graph.leaks);
     collected.edges.push(...graph.edges);
+    graph.untypedExports.forEach((key) => collected.untypedExports.add(key));
   });
   return collected;
 };
-
-const uniqueSorted = (values, projection = (value) => value) =>
-  [...new Map(values.map((value) => [JSON.stringify(projection(value)), value])).values()].toSorted(
-    (left, right) =>
-      compareText(JSON.stringify(projection(left)), JSON.stringify(projection(right))),
-  );
 
 const missingEntryPoints = (query, resolvedEntryPoints) =>
   query.entryPoints.filter(
@@ -1525,6 +1227,7 @@ const analyzeApiSurface = (root, query, states, evidenceLimit) => {
   return boundedResult({
     query,
     assertion: apiAssertion(orderedLeaks),
+    inputGaps: signatureInputGaps(collected.untypedExports),
     evidence: apiEvidence(orderedLeaks, orderedEdges),
     evidenceLimit,
     data: {

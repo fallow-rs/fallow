@@ -1,4 +1,5 @@
 import { findCycles } from "./graph-algorithms.mjs";
+import { signatureInputGaps } from "./public-api-graph.mjs";
 import { projectSourceFiles, sourceFileIdentity } from "./semantic-identity.mjs";
 
 const compareText = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
@@ -11,6 +12,7 @@ const percentile = (values, ratio) => {
 
 const couplingCollection = () => ({
   edges: [],
+  untypedExports: new Set(),
   projectFiles: new Set(),
   resolvedEntryPoints: new Set(),
   projectsWithoutEntryPoint: 0,
@@ -25,11 +27,9 @@ const collectProjectCoupling = (root, query, collected, state, services) => {
     collected.resolvedEntryPoints.add(sourceFileIdentity(entryPoint)),
   );
   if (entries.length === 0) collected.projectsWithoutEntryPoint++;
-  collected.edges.push(
-    ...services
-      .publicApiGraph(root, state.project, entries)
-      .edges.filter((edge) => edge.source.path !== edge.target.path),
-  );
+  const graph = services.publicApiGraph(root, state.project, entries);
+  graph.untypedExports.forEach((key) => collected.untypedExports.add(key));
+  collected.edges.push(...graph.edges.filter((edge) => edge.source.path !== edge.target.path));
 };
 
 const collectTypeCoupling = (root, query, ready, services) => {
@@ -140,6 +140,7 @@ export const analyzeTypeCoupling = ({ root, query, states, evidenceLimit }, serv
   return services.boundedResult({
     query,
     assertion: edges.length > 0 ? "coupling-found" : "no-coupling-found",
+    inputGaps: signatureInputGaps(collected.untypedExports),
     evidence: couplingEvidence(edges),
     evidenceLimit,
     data: {
