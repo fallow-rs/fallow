@@ -100,15 +100,16 @@ define_plugin! {
                     .push(PathRule::from_extglob(&pattern).with_excluded_extglobs(&all_excludes));
                 if !is_file {
                     let trimmed = pattern.trim_end_matches('/');
-                    let dir_glob = match strategy {
-                        EntryPointStrategy::Resolve => {
-                            format!("{trimmed}/index.{{{INDEX_EXTENSIONS}}}")
-                        }
-                        EntryPointStrategy::Expand => format!("{trimmed}/**/*"),
+                    let (dir_glob, dir_excludes) = match strategy {
+                        EntryPointStrategy::Resolve => (
+                            format!("{trimmed}/index.{{{INDEX_EXTENSIONS}}}"),
+                            &negated_excludes,
+                        ),
+                        EntryPointStrategy::Expand => (format!("{trimmed}/**/*"), &all_excludes),
                         EntryPointStrategy::Skip => continue,
                     };
                     result.entry_patterns.push(
-                        PathRule::from_extglob(&dir_glob).with_excluded_extglobs(&all_excludes),
+                        PathRule::from_extglob(&dir_glob).with_excluded_extglobs(dir_excludes),
                     );
                 }
             } else if is_file {
@@ -289,6 +290,20 @@ mod tests {
         );
         assert!(super::super::entry_rules_match(&resolve, "src/a/index.ts"));
         assert!(!super::super::entry_rules_match(&resolve, "src/a/dead.ts"));
+
+        let resolve_with_exclude = TypedocPlugin.resolve_fixture(
+            Path::new("/project/typedoc.json"),
+            r#"{"entryPoints":["packages/*/src"],"exclude":["**/index.ts"]}"#,
+            Path::new("/project"),
+        );
+        assert!(super::super::entry_rules_match(
+            &resolve_with_exclude,
+            "packages/p/src/index.ts"
+        ));
+        assert!(!super::super::entry_rules_match(
+            &resolve_with_exclude,
+            "packages/p/src/dead.ts"
+        ));
 
         let expand = TypedocPlugin.resolve_fixture(
             Path::new("/project/typedoc.json"),

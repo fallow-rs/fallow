@@ -56,9 +56,13 @@ fn extract_swc_options(ast: &super::config_parser::ParsedConfigAst<'_, '_>) -> (
         .extension()
         .is_none_or(|ext| ext == "json" || ext == "jsonc");
     if is_json_like
-        && let Ok(serde_json::Value::Array(items)) =
-            fallow_config::jsonc::parse_to_value::<serde_json::Value>(ast.source)
+        && let Ok(parsed) = fallow_config::jsonc::parse_to_value::<serde_json::Value>(ast.source)
     {
+        let items = match parsed {
+            serde_json::Value::Array(items) => items,
+            obj @ serde_json::Value::Object(_) => vec![obj],
+            _ => Vec::new(),
+        };
         for item in items {
             let Some(jsc) = item.get("jsc") else {
                 continue;
@@ -80,6 +84,7 @@ fn extract_swc_options(ast: &super::config_parser::ParsedConfigAst<'_, '_>) -> (
                         .as_array()
                         .and_then(|tuple| tuple.first())
                         .and_then(serde_json::Value::as_str)
+                        && !plugins.iter().any(|existing| existing == name)
                     {
                         plugins.push(name.to_owned());
                     }
@@ -154,6 +159,27 @@ mod tests {
             result
                 .referenced_dependencies
                 .contains(&"@swc/helpers".to_string())
+        );
+    }
+
+    #[test]
+    fn swcrc_object_with_leading_jsonc_comment_credits_plugins_and_helpers() {
+        let source = r#"
+            // SWC config with leading comment
+            {
+                "jsc": {
+                    "externalHelpers": true,
+                    "experimental": {
+                        "plugins": [["@swc/plugin-emotion", {}]]
+                    }
+                }
+            }
+        "#;
+        let result =
+            SwcPlugin.resolve_fixture(Path::new("/project/.swcrc"), source, Path::new("/project"));
+        assert_eq!(
+            result.referenced_dependencies,
+            ["@swc/plugin-emotion", "@swc/helpers"]
         );
     }
 }
