@@ -652,6 +652,7 @@ impl<'a> ModuleInfoExtractor {
             self.factory_call_candidates
                 .push(crate::visitor::FactoryCallCandidate {
                     local_name: id.name.to_string(),
+                    local_start: id.span.start,
                     callee_object: callee_object.name.to_string(),
                     callee_method: member.property.name.to_string(),
                 });

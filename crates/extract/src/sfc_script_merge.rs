@@ -26,6 +26,24 @@ pub(super) struct SfcScriptMergeInput<'a> {
     pub(super) gates: crate::module_parse::ExtractionGates,
 }
 
+/// Order Svelte scripts so `<script module>` merges before the instance script,
+/// regardless of source order.
+pub(super) fn order_sfc_scripts(kind: SfcKind, scripts: &[SfcScript]) -> Vec<&SfcScript> {
+    if kind == SfcKind::Svelte && scripts.len() > 1 {
+        scripts
+            .iter()
+            .filter(|script| !is_template_visible_script(kind, script))
+            .chain(
+                scripts
+                    .iter()
+                    .filter(|script| is_template_visible_script(kind, script)),
+            )
+            .collect()
+    } else {
+        scripts.iter().collect()
+    }
+}
+
 pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     if input.kind == SfcKind::Vue
         && let Some(src) = &input.script.src
@@ -49,6 +67,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
     extractor.set_template_reads_root(
         input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),
     );
+    seed_svelte_module_script_factories(input, &mut extractor, &parser_return.program);
     extractor.visit_program(&parser_return.program);
     crate::iconify::IconClassNames::of_script(&parser_return.program).add_to(input.combined);
     let empty_template_used = FxHashSet::default();
@@ -167,6 +186,35 @@ fn push_svelte_instance_script(
     input.combined.semantic_facts = semantic_facts.into();
 }
 
+/// Share factory imports and factory-initialized locals from Svelte
+/// `<script module>` into the instance script, excluding names redeclared at
+/// top level in the instance script.
+fn seed_svelte_module_script_factories(
+    input: &SfcScriptMergeInput<'_>,
+    extractor: &mut ModuleInfoExtractor,
+    program: &oxc_ast::ast::Program<'_>,
+) {
+    if input.kind != SfcKind::Svelte
+        || !is_template_visible_script(input.kind, input.script)
+        || !input.shares_imports
+    {
+        return;
+    }
+    if input.script_binding_context.factory_bindings.is_empty()
+        && input
+            .script_binding_context
+            .factory_import_locals
+            .is_empty()
+    {
+        return;
+    }
+    let declared = crate::template_usage::top_level_declared_names(program);
+    extractor.use_script_binding_context(
+        std::sync::Arc::new(input.script_binding_context.factory_scope()),
+        &declared,
+    );
+}
+
 /// Add the bindings of one script block that markup can use. A name that the
 /// block declares again hides the same name of an earlier block.
 fn extend_binding_context(
@@ -177,6 +225,7 @@ fn extend_binding_context(
     let context = &mut *input.script_binding_context;
     context.drop_redeclared_factories(program);
     extractor.extend_template_factories(context);
+    extractor.extend_shared_script_factories(context, program);
     extractor.extend_script_binding_context(context);
 }
 

@@ -1,8 +1,8 @@
 use fallow_types::extract::{SinkArgKind, SinkLiteralValue, SinkShape, SinkSite};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BinaryOperator, CallExpression, Declaration, Expression, ObjectExpression, ObjectPropertyKind,
-    Program, Statement,
+    BinaryOperator, CallExpression, Declaration, Expression, ImportDeclarationSpecifier,
+    ObjectExpression, ObjectPropertyKind, Program, Statement,
 };
 use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
@@ -67,7 +67,74 @@ pub enum TemplateFactory {
     Method { object: String, method: String },
 }
 
+/// Collect the names that the top level of `program` binds to a value. They
+/// shadow module-script bindings in Svelte instance scripts and markup. A
+/// type-only import binds no value.
+pub fn top_level_declared_names<'a>(program: &'a Program<'_>) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    for statement in &program.body {
+        if let Statement::ImportDeclaration(import) = statement {
+            if !import.import_kind.is_type() {
+                names.extend(
+                    import
+                        .specifiers
+                        .iter()
+                        .flatten()
+                        .filter(|specifier| {
+                            !matches!(specifier, ImportDeclarationSpecifier::ImportSpecifier(named)
+                                if named.import_kind.is_type())
+                        })
+                        .map(|specifier| specifier.local().name.as_str()),
+                );
+            }
+            continue;
+        }
+        let declaration = match statement {
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            statement => statement.as_declaration(),
+        };
+        match declaration {
+            Some(Declaration::VariableDeclaration(variables)) => names.extend(
+                variables
+                    .declarations
+                    .iter()
+                    .flat_map(|declarator| declarator.id.get_binding_identifiers())
+                    .map(|id| id.name.as_str()),
+            ),
+            Some(Declaration::FunctionDeclaration(function)) => {
+                names.extend(function.id.as_ref().map(|id| id.name.as_str()));
+            }
+            Some(Declaration::ClassDeclaration(class)) => {
+                names.extend(class.id.as_ref().map(|id| id.name.as_str()));
+            }
+            Some(Declaration::TSEnumDeclaration(enumeration)) => {
+                names.push(enumeration.id.name.as_str());
+            }
+            Some(Declaration::TSNamespaceDeclaration(namespace)) => {
+                names.push(namespace.id.name.as_str());
+            }
+            Some(Declaration::TSImportEqualsDeclaration(import))
+                if !import.import_kind.is_type() =>
+            {
+                names.push(import.id.name.as_str());
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 impl ScriptBindingContext {
+    /// Clone only the factory imports and bindings so a Svelte instance script
+    /// can see module-script factories without inheriting markup-only state.
+    pub(crate) fn factory_scope(&self) -> Self {
+        Self {
+            factory_bindings: self.factory_bindings.clone(),
+            factory_import_locals: self.factory_import_locals.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Remove the factories of an earlier script block that the top level of
     /// `program` declares again. The Svelte instance script can hide a name of
     /// the module script.
@@ -75,32 +142,9 @@ impl ScriptBindingContext {
         if self.factory_bindings.is_empty() && self.factory_import_locals.is_empty() {
             return;
         }
-        for statement in &program.body {
-            let declaration = match statement {
-                Statement::ExportDeclaration(export) => Some(&export.declaration),
-                statement => statement.as_declaration(),
-            };
-            let mut names: Vec<&str> = Vec::new();
-            match declaration {
-                Some(Declaration::VariableDeclaration(variables)) => names.extend(
-                    variables
-                        .declarations
-                        .iter()
-                        .flat_map(|declarator| declarator.id.get_binding_identifiers())
-                        .map(|id| id.name.as_str()),
-                ),
-                Some(Declaration::FunctionDeclaration(function)) => {
-                    names.extend(function.id.as_ref().map(|id| id.name.as_str()));
-                }
-                Some(Declaration::ClassDeclaration(class)) => {
-                    names.extend(class.id.as_ref().map(|id| id.name.as_str()));
-                }
-                _ => {}
-            }
-            for name in names {
-                self.factory_bindings.remove(name);
-                self.factory_import_locals.remove(name);
-            }
+        for name in top_level_declared_names(program) {
+            self.factory_bindings.remove(name);
+            self.factory_import_locals.remove(name);
         }
     }
 

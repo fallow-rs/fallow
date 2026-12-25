@@ -4,6 +4,7 @@
 use crate::visitor::VisitorFlags;
 use std::sync::Arc;
 
+use oxc_ast::ast::{BindingPattern, Declaration, Program, Statement};
 use rustc_hash::FxHashSet;
 
 use fallow_types::extract::SemanticFact;
@@ -65,6 +66,28 @@ pub(super) fn append_shared<T: Clone>(shared: &mut Arc<[T]>, added: &mut Vec<T>)
     *shared = merged.into();
 }
 
+/// The span starts of the plain locals that the top level of `program`
+/// declares.
+fn top_level_local_starts(program: &Program<'_>) -> FxHashSet<u32> {
+    program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::VariableDeclaration(variables) => Some(variables),
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::VariableDeclaration(variables) => Some(variables),
+                _ => None,
+            },
+            _ => None,
+        })
+        .flat_map(|variables| &variables.declarations)
+        .filter_map(|declarator| match &declarator.id {
+            BindingPattern::BindingIdentifier(id) => Some(id.span.start),
+            _ => None,
+        })
+        .collect()
+}
+
 impl ModuleInfoExtractor {
     /// Give a markup snippet extractor the bindings that the script pass of
     /// the same component declares. A markup snippet has no declarations of
@@ -119,6 +142,57 @@ impl ModuleInfoExtractor {
                     }
                 };
                 context.factory_bindings.insert(local.to_string(), factory);
+            }
+        }
+    }
+
+    /// Add the top-level locals of a Svelte instance script that hold the
+    /// result of a factory from the module script. A nested local can have the
+    /// name of a top-level one, so the span start of the declarator decides.
+    /// [`Self::extend_template_factories`] adds the factories that this script
+    /// imports itself.
+    pub(crate) fn extend_shared_script_factories(
+        &self,
+        context: &mut ScriptBindingContext,
+        program: &Program<'_>,
+    ) {
+        if self.markup.script.is_none() {
+            return;
+        }
+        let top_level_starts = top_level_local_starts(program);
+        let is_shared = |local: &str, start: u32, callee: &str| {
+            top_level_starts.contains(&start)
+                && !self.identifier_write_values.contains_key(local)
+                && self.markup_imports_factory(callee)
+        };
+        for candidate in &self.factory_call_candidates {
+            if is_shared(
+                &candidate.local_name,
+                candidate.local_start,
+                &candidate.callee_object,
+            ) {
+                context.factory_bindings.insert(
+                    candidate.local_name.clone(),
+                    TemplateFactory::Method {
+                        object: candidate.callee_object.clone(),
+                        method: candidate.callee_method.clone(),
+                    },
+                );
+            }
+        }
+        for candidate in &self.factory_return_candidates {
+            if candidate.property_path.is_none()
+                && !candidate.awaited
+                && is_shared(
+                    &candidate.local_name,
+                    candidate.local_start,
+                    &candidate.callee_name,
+                )
+            {
+                context.factory_bindings.insert(
+                    candidate.local_name.clone(),
+                    TemplateFactory::Function(candidate.callee_name.clone()),
+                );
             }
         }
     }

@@ -186,6 +186,7 @@ impl ModuleInfoExtractor {
                 local_name,
                 callee_object,
                 callee_method,
+                ..
             } = candidate;
 
             if self.binding_target_names.contains_key(&local_name) {
@@ -208,7 +209,7 @@ impl ModuleInfoExtractor {
                 continue;
             }
 
-            if self.has_imported_local(&callee_object) {
+            if self.imports_factory_local(&callee_object) {
                 self.binding_target_names.insert(
                     local_name,
                     BindingTarget::FactoryCall {

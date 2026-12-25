@@ -352,6 +352,7 @@ impl ModuleInfoExtractor {
                 self.factory_return_candidates
                     .push(crate::visitor::FactoryReturnCandidate {
                         local_name: id.name.to_string(),
+                        local_start: id.span.start,
                         callee_name,
                         awaited,
                         property_path: None,
@@ -435,6 +436,7 @@ impl ModuleInfoExtractor {
             self.factory_return_candidates
                 .push(crate::visitor::FactoryReturnCandidate {
                     local_name: local.name.to_string(),
+                    local_start: local.span.start,
                     callee_name: callee_name.to_string(),
                     awaited,
                     property_path: Some(key.text().into_owned()),
@@ -655,6 +657,7 @@ impl ModuleInfoExtractor {
             self.factory_call_candidates
                 .push(crate::visitor::FactoryCallCandidate {
                     local_name: this_key.to_string(),
+                    local_start: u32::MAX,
                     callee_object: callee_object.name.to_string(),
                     callee_method: member.property.name.to_string(),
                 });
@@ -679,6 +682,7 @@ impl ModuleInfoExtractor {
         self.factory_return_candidates
             .push(crate::visitor::FactoryReturnCandidate {
                 local_name: target.name.to_string(),
+                local_start: target.span.start,
                 callee_name,
                 awaited,
                 property_path: None,
