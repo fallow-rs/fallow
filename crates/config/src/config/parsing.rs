@@ -175,14 +175,28 @@ fn parse_config_to_value_in(
                 )
             })
         }
-        ConfigFormat::Json => crate::jsonc::parse_to_value(content).map_err(|e| {
-            let reason = if inside {
-                crate::parse_error::describe_jsonc(&e)
-            } else {
-                crate::parse_error::position_only(Some(crate::parse_error::jsonc_position(&e)))
-            };
-            miette::miette!("Failed to parse config file {}: {reason}", path.display())
-        }),
+        ConfigFormat::Json => {
+            let value: serde_json::Value = crate::jsonc::parse_to_value(content).map_err(|e| {
+                let reason = if inside {
+                    crate::parse_error::describe_jsonc(&e)
+                } else {
+                    crate::parse_error::position_only(Some(crate::parse_error::jsonc_position(&e)))
+                };
+                miette::miette!("Failed to parse config file {}: {reason}", path.display())
+            })?;
+            if value.is_null()
+                && jsonc_parser::parse_to_value(content, &crate::jsonc::parse_options())
+                    .ok()
+                    .flatten()
+                    .is_none()
+            {
+                return Err(miette::miette!(
+                    "Config file {} is empty; `{{}}` is the smallest valid config",
+                    path.display()
+                ));
+            }
+            Ok(value)
+        }
     }
 }
 
@@ -1458,14 +1472,17 @@ impl FallowConfig {
         rule_names::check(path, merged, local_values)?;
 
         let require_explicit = merged.pointer("/typeAware/require").is_some();
-        let mut config = Self::deserialize(merged).map_err(|e| {
-            if super::outside_root::has_outside(local_values) {
-                return super::outside_root::merged_error(path, local_values);
-            }
-            let reason = crate::parse_error::describe_json(&e);
-            let hint = unknown_field_hint(path, &reason);
-            miette::miette!("{reason} in {}{hint}", path.display())
-        })?;
+        let mut config: Self = super::tracked_deserializer::deserialize_with_path(merged).map_err(
+            |(key_path, e)| {
+                if super::outside_root::has_outside(local_values) {
+                    return super::outside_root::merged_error(path, local_values);
+                }
+                let reason = crate::parse_error::describe_json(&e);
+                let hint = unknown_field_hint(path, &reason);
+                let detail = format_tracked_error(key_path.as_deref(), reason);
+                miette::miette!("{detail} in {}{hint}", path.display())
+            },
+        )?;
         config.outside_keys = outside_keys;
         config.type_aware.require_explicit = require_explicit;
         config.production_sources = production_sources;
@@ -1927,6 +1944,22 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
         .or_else(|| crate::levenshtein::closest_match(unknown, &mut known))
         .map(|known| format!(" (did you mean `{known}`?)"))
         .unwrap_or_default()
+}
+
+fn reason_starts_with_key(reason: &str, key: &str) -> bool {
+    reason
+        .strip_prefix(key)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|ch| ch == ':' || ch.is_whitespace())
+}
+
+fn format_tracked_error(key_path: Option<&str>, reason: String) -> String {
+    match (key_path, reason.strip_prefix('.')) {
+        (Some(outer), Some(nested)) => format!("{outer}.{nested}"),
+        (None, Some(nested)) => nested.to_owned(),
+        (Some(key), None) if !reason_starts_with_key(&reason, key) => format!("{key}: {reason}"),
+        (_, None) => reason,
+    }
 }
 
 #[path = "parsing_migration.rs"]

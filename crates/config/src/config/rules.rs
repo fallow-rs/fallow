@@ -643,6 +643,16 @@ pub(super) fn expand_groups(value: &mut serde_json::Value) {
     }
 }
 
+fn map_tracked_rule_error<E: serde::de::Error>(
+    (key, err): (Option<String>, serde_json::Error),
+) -> E {
+    let reason = crate::parse_error::describe_json(&err);
+    match key {
+        Some(key) => E::custom(crate::parse_error::own_message(format!(".{key}: {reason}"))),
+        None => E::custom(crate::parse_error::own_message(reason)),
+    }
+}
+
 pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<PartialRulesConfig, D::Error> {
@@ -651,9 +661,11 @@ pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
         .get("security-sinks")
         .map(Deserialize::deserialize)
         .transpose()
-        .map_err(serde::de::Error::custom)?;
+        .map_err(|err| map_tracked_rule_error((Some("security-sinks".to_owned()), err)))?;
     expand_groups(&mut value);
-    let mut partial = PartialRulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
+    let mut partial: PartialRulesConfig =
+        super::tracked_deserializer::deserialize_with_path(&value)
+            .map_err(map_tracked_rule_error)?;
     partial.sink_group = sinks;
     Ok(partial)
 }
@@ -673,7 +685,8 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
         .fold(RuleSet::empty(), RuleSet::with);
     let private_type_leaks_configured = value.get("private-type-leak").is_some();
     let configured = value.get("unused-class-member").is_some();
-    let mut rules = RulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
+    let mut rules: RulesConfig = super::tracked_deserializer::deserialize_with_path(&value)
+        .map_err(map_tracked_rule_error)?;
     rules.explicitly_disabled = explicitly_disabled;
     rules.private_type_leaks_configured = private_type_leaks_configured;
     rules.unused_class_members_configured = configured;
