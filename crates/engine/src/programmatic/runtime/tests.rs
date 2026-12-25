@@ -1147,6 +1147,266 @@ fn combined_health_counts_the_cascade_hidden_exports() {
     );
 }
 
+fn assert_health_dead_code_counts_match_standalone(
+    standalone_health: &serde_json::Value,
+    combined: &serde_json::Value,
+    case: &str,
+) {
+    let standalone_counts = &standalone_health["vital_signs"]["counts"];
+    let combined_counts = &combined["health"]["vital_signs"]["counts"];
+    for field in ["dead_files", "dead_exports"] {
+        assert!(
+            standalone_counts[field].is_u64(),
+            "{case}: standalone health report misses vital_signs.counts.{field}"
+        );
+        assert!(
+            combined_counts[field].is_u64(),
+            "{case}: combined report misses health.vital_signs.counts.{field}"
+        );
+        assert_eq!(
+            combined_counts[field], standalone_counts[field],
+            "{case}: combined health vital_signs.counts.{field} must match standalone health"
+        );
+    }
+}
+
+/// Without retaining pre-filter results for health, a dead-code baseline
+/// lowers the health metrics of a combined run (issue #7467).
+#[test]
+fn combined_health_metrics_ignore_dead_code_baseline() {
+    let project = cascade_project();
+    let root = project.path();
+    let initial = run_dead_code(&DeadCodeOptions {
+        analysis: analysis_at(root),
+        ..DeadCodeOptions::default()
+    })
+    .expect("initial dead-code");
+    let baseline = crate::baseline::BaselineData::from_results_with_identity(
+        initial.results(),
+        initial.root(),
+        fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+    );
+    let mut baseline_file = crate::baseline::BaselineFile::default();
+    baseline_file.dead_code = Some(baseline);
+    let baseline_path = root.join(".fallow-baseline.json");
+    write_json(
+        baseline_path,
+        &serde_json::to_string_pretty(&baseline_file).expect("serialize baseline"),
+    );
+    write_json(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":".fallow-baseline.json"}}"#,
+    );
+
+    let standalone = serialize_health_programmatic_json(
+        run_health(&ComplexityOptions {
+            analysis: analysis_at(root),
+            ..ComplexityOptions::default()
+        })
+        .expect("standalone health"),
+    )
+    .expect("standalone health json");
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_files"], 2);
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_exports"], 2);
+
+    for (label, flags) in [
+        ("baseline", CombinedFlags::ALL_DOMAINS),
+        (
+            "baseline+show-cascade",
+            CombinedFlags::ALL_DOMAINS.with(CombinedFlags::SHOW_CASCADE),
+        ),
+    ] {
+        let combined = serialize_combined_programmatic_json(
+            run_combined(&CombinedOptions {
+                analysis: analysis_at(root),
+                flags,
+                ..CombinedOptions::default()
+            })
+            .expect("combined output"),
+        )
+        .expect("combined json");
+        assert_eq!(
+            combined["dead_code"]["unused_files"]
+                .as_array()
+                .map_or(0, Vec::len),
+            0,
+            "{label}: baseline must still hide dead files from the dead-code report"
+        );
+        assert_health_dead_code_counts_match_standalone(&standalone, &combined, label);
+    }
+}
+
+/// Without retaining pre-filter results for health, a per-file rule override
+/// lowers the health metrics of a combined run (issue #7467).
+#[test]
+fn combined_health_metrics_ignore_rule_overrides() {
+    let project = cascade_project();
+    let root = project.path();
+    write_json(
+        root.join(".fallowrc.json"),
+        r#"{"overrides":[{"files":["src/dead.ts"],"rules":{"unused-export":"off"}}]}"#,
+    );
+
+    let standalone = serialize_health_programmatic_json(
+        run_health(&ComplexityOptions {
+            analysis: analysis_at(root),
+            ..ComplexityOptions::default()
+        })
+        .expect("standalone health"),
+    )
+    .expect("standalone health json");
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_files"], 2);
+    assert_eq!(standalone["vital_signs"]["counts"]["dead_exports"], 2);
+
+    for (label, flags) in [
+        ("override", CombinedFlags::ALL_DOMAINS),
+        (
+            "override+show-cascade",
+            CombinedFlags::ALL_DOMAINS.with(CombinedFlags::SHOW_CASCADE),
+        ),
+    ] {
+        let combined = serialize_combined_programmatic_json(
+            run_combined(&CombinedOptions {
+                analysis: analysis_at(root),
+                flags,
+                ..CombinedOptions::default()
+            })
+            .expect("combined output"),
+        )
+        .expect("combined json");
+        assert_eq!(
+            combined["dead_code"]["unused_exports"]
+                .as_array()
+                .map_or(0, Vec::len),
+            0,
+            "{label}: override must still hide unused exports from the dead-code report"
+        );
+        assert_health_dead_code_counts_match_standalone(&standalone, &combined, label);
+    }
+}
+
+struct RefiningExportHost {
+    config: fallow_config::ResolvedConfig,
+    drop_name: &'static str,
+}
+
+impl super::DeadCodeHost for RefiningExportHost {
+    type Error = String;
+
+    fn config(&self) -> &fallow_config::ResolvedConfig {
+        &self.config
+    }
+
+    fn analysis_error(&self, error: &crate::EngineError) -> Self::Error {
+        error.to_string()
+    }
+
+    fn needs_refinement(&self) -> bool {
+        true
+    }
+
+    fn refine(
+        &mut self,
+        results: &mut fallow_types::results::AnalysisResults,
+        _graph: Option<&crate::module_graph::RetainedModuleGraph>,
+    ) -> Result<bool, Self::Error> {
+        let before = results.unused_exports.len();
+        results
+            .unused_exports
+            .retain(|item| item.export.export_name != self.drop_name);
+        Ok(results.unused_exports.len() != before)
+    }
+
+    fn baseline(
+        &mut self,
+        _results: &mut fallow_types::results::AnalysisResults,
+    ) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Type-aware refinement removes false-positive unused exports from the
+/// retained health results so combined health `dead_exports` drops to match.
+#[test]
+fn combined_health_dead_exports_drop_after_type_aware_refinement() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path();
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).expect("src dir");
+    write_json(
+        root.join("package.json"),
+        r#"{"name":"refine-health","main":"src/index.ts"}"#,
+    );
+    std::fs::write(
+        src.join("index.ts"),
+        "import { used } from './lib';\nconsole.log(used);\n",
+    )
+    .expect("index.ts");
+    std::fs::write(
+        src.join("lib.ts"),
+        "export const used = 1;\nexport const refinedAway = 2;\nexport const stillUnused = 3;\n",
+    )
+    .expect("lib.ts");
+
+    let options = ComplexityOptions {
+        analysis: analysis_at(root),
+        ..ComplexityOptions::default()
+    };
+    let resolved = resolve_programmatic_analysis_context(&options.analysis)
+        .expect("programmatic context resolves");
+    let session = crate::session::AnalysisSession::load(root, None).expect("session loads");
+    let mut artifacts = session
+        .analyze_dead_code_with_artifacts(true, true)
+        .expect("dead-code artifacts");
+    assert_eq!(artifacts.results.unused_exports.len(), 2);
+
+    let mut host = RefiningExportHost {
+        config: session.config().clone(),
+        drop_name: "refinedAway",
+    };
+    let selection = fallow_types::finding_filter_set::Selection::Default;
+    let (_, evidence) = super::DeadCodePipeline {
+        scope: crate::dead_code::DeadCodeScope {
+            workspace_roots: None,
+            changes: None,
+            diff: None,
+            files: None,
+        },
+        selection: &selection,
+        architecture: crate::programmatic::ArchitectureSelection::All,
+        finding_ids: None,
+        strict: false,
+        retain_for_health: true,
+    }
+    .run(super::SessionDeadCode::findings(&session), &mut host)
+    .expect("dead-code pipeline succeeds");
+
+    let health_results = evidence.health_results.expect("retained health results");
+    assert_eq!(health_results.unused_exports.len(), 1);
+    assert_eq!(
+        health_results.unused_exports[0].export.export_name,
+        "stillUnused"
+    );
+    artifacts.results = health_results;
+
+    let health = serialize_health_programmatic_json(
+        resolved
+            .install(|| {
+                run_health_with_session_artifacts(
+                    &options,
+                    &resolved,
+                    &session,
+                    None,
+                    Some(artifacts),
+                    None,
+                )
+            })
+            .expect("health succeeds"),
+    )
+    .expect("health json");
+    assert_eq!(health["vital_signs"]["counts"]["dead_exports"], 1);
+}
+
 #[test]
 fn run_dead_code_honors_graph_preserving_finding_exclusions() {
     let project = finding_exclusion_project(&["src/hidden.ts"]);

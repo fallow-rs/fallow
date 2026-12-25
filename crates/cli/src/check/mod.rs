@@ -576,7 +576,7 @@ fn save_check_regression_baseline(
 }
 
 fn build_shared_parse_data(
-    results: &AnalysisResults,
+    results: fallow_engine::health::SharedDeadCodeResults<'_>,
     trace_graph: Option<fallow_engine::module_graph::RetainedModuleGraph>,
     retained_modules: Option<Arc<[ModuleInfo]>>,
     retained_files: Option<Vec<DiscoveredFile>>,
@@ -651,7 +651,7 @@ struct CheckCompletionInput<'a> {
     public_api_signatures: PublicApiSignatures,
     syntactic_dead_code_keys: Option<rustc_hash::FxHashSet<String>>,
     finding_id_query: Option<fallow_output::FindingIdQuery>,
-    /// The results before the architecture selection, when it narrowed them.
+    /// Pre-filter findings for the health section of a combined run.
     health_results: Option<AnalysisResults>,
 }
 
@@ -710,7 +710,10 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         };
 
     let shared_parse = build_shared_parse_data(
-        health_results.as_ref().unwrap_or(&results),
+        fallow_engine::health::SharedDeadCodeResults {
+            health: health_results.as_ref().unwrap_or(&results),
+            report: &results,
+        },
         trace_graph,
         retained_modules,
         retained_files,

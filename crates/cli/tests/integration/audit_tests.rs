@@ -1496,6 +1496,97 @@ fn assert_dead_style_finding(findings: &[serde_json::Value], sub_kind: &str, val
     );
 }
 
+fn setup_styled_dead_surface_repo(root: &Path, config_json: &str) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-styled-scope","dependencies":{"styled-components":"^6.1.0"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join(".fallowrc.json"), config_json).unwrap();
+    fs::write(
+        root.join("src/index.ts"),
+        "import { usedValue } from './card';\nimport { otherValue } from './other';\nconsole.log(usedValue, otherValue);\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/card.tsx"),
+        "import styled from 'styled-components';\nexport const usedValue = 1;\nexport const Card = styled.div`\n  color: red;\n`;\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/other.ts"), "export const otherValue = 1;\n").unwrap();
+    git(root, &["init", "-b", "main"]);
+    commit_all(root, "initial");
+}
+
+#[test]
+fn audit_css_dead_surface_skips_unchanged_styled_export() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    setup_styled_dead_surface_repo(
+        root,
+        r#"{"entry":["src/index.ts"],"rules":{"css-dead-surface":"error"}}"#,
+    );
+
+    fs::write(root.join("src/other.ts"), "export const otherValue = 2;\n").unwrap();
+
+    let json = audit_css_json(root, &["--gate", "all"], 0);
+    let styling_findings = json["health"]["styling"]["findings"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    assert!(
+        !styling_findings
+            .iter()
+            .any(|finding| finding["path"] == "src/card.tsx"),
+        "unchanged card.tsx must not produce a css-dead-surface finding: {styling_findings:#?}"
+    );
+}
+
+#[test]
+fn audit_css_dead_surface_respects_dead_code_baseline_for_changed_styled_export() {
+    let dir = TempDir::new().expect("create temp dir");
+    let root = dir.path();
+    setup_styled_dead_surface_repo(
+        root,
+        r#"{"entry":["src/index.ts"],"rules":{"css-dead-surface":"error"}}"#,
+    );
+
+    let baseline_path = root.join(".fallow-baseline.json");
+    let save = run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root.to_str().unwrap(),
+        "--save-baseline",
+        baseline_path.to_str().unwrap(),
+        "--report-only",
+        "--quiet",
+    ]);
+    assert_eq!(save.code, 0, "save baseline failed: {}", save.stderr);
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"entry":["src/index.ts"],"rules":{"css-dead-surface":"error"},"baselines":{"deadCode":".fallow-baseline.json"}}"#,
+    )
+    .unwrap();
+    commit_all(root, "add dead-code baseline");
+
+    fs::write(
+        root.join("src/card.tsx"),
+        "import styled from 'styled-components';\nexport const usedValue = 2;\nexport const Card = styled.div`\n  color: red;\n`;\n",
+    )
+    .unwrap();
+
+    let json = audit_css_json(root, &["--gate", "all"], 0);
+    let styling_findings = json["health"]["styling"]["findings"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    assert!(
+        !styling_findings
+            .iter()
+            .any(|finding| finding["path"] == "src/card.tsx"),
+        "baselined styled export in card.tsx must not produce a css-dead-surface finding: {styling_findings:#?}"
+    );
+}
+
 #[test]
 fn audit_css_surfaces_cva_duplicate_variant_blocks() {
     let dir = TempDir::new().expect("create temp dir");
