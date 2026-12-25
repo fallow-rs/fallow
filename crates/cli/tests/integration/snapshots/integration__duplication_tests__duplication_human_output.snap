@@ -4,9 +4,9 @@ expression: redacted
 ---
 ● Duplication (2 clone groups)
 
-     27 lines  2 instances  dup:7433669c4e50b434
-    src/copy1.ts:1-27
-    src/original.ts:1-27
+     28 lines  2 instances  dup:7433669c4e50b434
+    src/copy1.ts:1-28
+    src/original.ts:1-28
 
      12 lines  3 instances  dup:2d7bea8431da35a4
     src/copy1.ts:1-12

@@ -124,6 +124,7 @@ fn clone_instance(file: PathBuf, start_line: usize, end_line: usize) -> CloneIns
         end_col: 0,
         fragment: "const shared = 1;\nconst repeated = 2;\nconst block = 3;".to_owned(),
         added: None,
+        token_end: None,
     }
 }
 

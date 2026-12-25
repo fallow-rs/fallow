@@ -188,6 +188,7 @@ mod tests {
                         .to_string(),
                     is_symlink: false,
                     added: None,
+                    token_end: None,
                 },
                 CloneInstance {
                     file: root.join("src/b.ts"),
@@ -199,6 +200,7 @@ mod tests {
                         .to_string(),
                     is_symlink: false,
                     added: None,
+                    token_end: None,
                 },
             ],
             token_count: 52,

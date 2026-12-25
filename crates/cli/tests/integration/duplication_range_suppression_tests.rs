@@ -74,8 +74,8 @@ fn group_lines(json: &serde_json::Value) -> Vec<Vec<String>> {
 
 fn expected_repro_groups() -> Vec<Vec<String>> {
     vec![
-        vec!["src/a.ts:1-12".to_string(), "src/b.ts:1-12".to_string()],
-        vec!["src/a.ts:29-40".to_string(), "src/b.ts:29-40".to_string()],
+        vec!["src/a.ts:1-13".to_string(), "src/b.ts:1-13".to_string()],
+        vec!["src/a.ts:29-41".to_string(), "src/b.ts:29-41".to_string()],
         vec![
             "src/b.ts:18-28".to_string(),
             "src/b.ts:32-43".to_string(),

@@ -67,6 +67,7 @@ pub(super) struct CachedTokenFile {
     token_kinds: Vec<ExactKind>,
     /// The span of each token, from [`pack_spans`].
     token_spans: Vec<u8>,
+    function_spans: Vec<CachedSpan>,
     atomic_invocation_spans: Vec<CachedSpan>,
     literal_argument_spans: Vec<CachedSpan>,
     line_count: u64,
@@ -427,6 +428,7 @@ impl CachedTokenFile {
                 .collect(),
             token_kinds: kinds,
             token_spans: pack_spans(&spans),
+            function_spans: cached_spans(&file_tokens.function_spans),
             atomic_invocation_spans: cached_spans(&file_tokens.atomic_invocation_spans),
             literal_argument_spans: cached_spans(&file_tokens.literal_argument_spans),
             line_count: file_tokens.line_count as u64,
@@ -501,7 +503,7 @@ impl CachedTokenFile {
             hashed_tokens: hashed_tokens(self.token_hashes),
             file_tokens: FileTokens {
                 tokens: TokenStream::default(),
-                function_spans: Vec::new(),
+                function_spans: spans(&self.function_spans, digest.len).ok_or(MalformedEntry)?,
                 atomic_invocation_spans: spans(&self.atomic_invocation_spans, digest.len)
                     .ok_or(MalformedEntry)?,
                 literal_argument_spans: spans(&self.literal_argument_spans, digest.len)

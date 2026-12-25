@@ -129,6 +129,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
                 fragment: "const x = 1;".to_owned(),
                 is_symlink: false,
                 added: None,
+                token_end: None,
             },
             CloneInstance {
                 file: root.join("src/b.ts"),
@@ -139,6 +140,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
                 fragment: "const x = 1;".to_owned(),
                 is_symlink: false,
                 added: None,
+                token_end: None,
             },
         ],
         token_count: 50,

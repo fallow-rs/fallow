@@ -29,12 +29,13 @@ pub(super) enum SharedParseEntry {
     /// Complete token data, hashes, source text, and suppressions.
     Full(Box<TokenCacheEntry>),
     /// Uncached exact-clone file without suppression markers: keeps hashes,
-    /// compact exact token data, invocation spans, line count, and a content
-    /// digest of the first read, omitting full source text, token strings, and
-    /// function spans.
+    /// compact exact token data, function and invocation spans, line count,
+    /// and a content digest of the first read, omitting full source text and
+    /// token strings.
     Compact {
         hashed_tokens: Vec<HashedToken>,
         exact: super::token_stream::ExactTokens,
+        function_spans: Vec<oxc_span::Span>,
         atomic_invocation_spans: Vec<oxc_span::Span>,
         literal_argument_spans: Vec<oxc_span::Span>,
         line_count: usize,
@@ -396,6 +397,7 @@ impl SharedParseTokens {
                 SharedParseEntry::Compact {
                     hashed_tokens,
                     exact,
+                    function_spans: file_tokens.function_spans,
                     atomic_invocation_spans: file_tokens.atomic_invocation_spans,
                     literal_argument_spans: file_tokens.literal_argument_spans,
                     line_count: file_tokens.line_count,
@@ -467,6 +469,7 @@ pub(super) fn tokenized_file_from_shared(
         SharedParseEntry::Compact {
             hashed_tokens,
             exact,
+            function_spans,
             atomic_invocation_spans,
             literal_argument_spans,
             line_count,
@@ -480,7 +483,7 @@ pub(super) fn tokenized_file_from_shared(
                 hashed_tokens,
                 file_tokens: FileTokens {
                     tokens: TokenStream::default(),
-                    function_spans: Vec::new(),
+                    function_spans,
                     atomic_invocation_spans,
                     literal_argument_spans,
                     source: String::new(),

@@ -10,6 +10,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::serde_path;
 
+/// Pre-extension end location recorded when a clone's displayed range includes
+/// the closing `}` line of an enclosed function.
+///
+/// Clone fingerprints and legacy v3 range keys use the pre-extension token
+/// range so saved baselines, `ignoredClones`, and `migrate v4` recovery stay
+/// stable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CloneTokenEnd {
+    /// 1-based end line of the matched token span before closing-brace extension.
+    pub end_line: usize,
+    /// Byte length of the pre-extension prefix inside [`CloneInstance::fragment`].
+    pub fragment_len: usize,
+}
+
 /// A single instance of duplicated code at a specific location.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -50,6 +64,26 @@ pub struct CloneInstance {
     /// the instance does not map into the diff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<bool>,
+    /// Pre-extension end of the matched token span when the displayed range
+    /// was extended to include a function's closing `}` line.
+    #[serde(skip)]
+    pub token_end: Option<CloneTokenEnd>,
+}
+
+impl CloneInstance {
+    /// Source slice of the matched token range before closing-brace extension.
+    #[must_use]
+    pub fn identity_fragment(&self) -> &str {
+        self.token_end
+            .and_then(|end| self.fragment.get(..end.fragment_len))
+            .unwrap_or(&self.fragment)
+    }
+
+    /// 1-based end line of the matched token range before closing-brace extension.
+    #[must_use]
+    pub fn identity_end_line(&self) -> usize {
+        self.token_end.map_or(self.end_line, |end| end.end_line)
+    }
 }
 
 /// A group of code clones -- the same (or normalized-equivalent) code appearing
@@ -80,8 +114,11 @@ pub struct CloneGroup {
     /// The report handle (`dup:...`) that detection gave to this group. Groups
     /// that share a content hash get a suffix. The suffix must not depend on
     /// `ignoredClones` or on a later scope, so the handle is set before them.
-    /// `None` for a group that detection did not build.
-    #[serde(skip)]
+    /// Also populated from a saved JSON report's `fingerprint` field during
+    /// replay so saved and direct rendering emit identical handles. `None` for
+    /// a group that detection did not build.
+    #[serde(default, rename = "fingerprint", skip_serializing)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub handle: Option<String>,
 }
 
@@ -862,6 +899,7 @@ mod tests {
             end_col: 0,
             fragment: String::new(),
             added: None,
+            token_end: None,
         }
     }
 

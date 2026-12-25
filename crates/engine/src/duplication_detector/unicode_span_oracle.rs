@@ -57,7 +57,7 @@ fn text() -> BoxedStrategy<String> {
 
 fn source(first: &str, last: &str) -> String {
     format!(
-        "/* {first} */ {START}\n  const doubled = value * 2;\n  const shifted = doubled + 3;\n  const tripled = shifted * 3;\n  /* {last} */ {END};\n}}\n"
+        "/* {first} */ {START}\n  const doubled = value * 2;\n  const shifted = doubled + 3;\n  const tripled = shifted * 3;\n  {END};\n/* {last} */ }}\n"
     )
 }
 
@@ -109,7 +109,7 @@ proptest! {
                 start_line,
             );
             prop_assert!(
-                end_line.get(..instance.end_col).is_some_and(|head| head.ends_with(END)),
+                end_line.get(..instance.end_col).is_some_and(|head| head.ends_with('}')),
                 "end_col {} is not the byte column of the clone end in {:?}",
                 instance.end_col,
                 end_line,

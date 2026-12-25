@@ -1746,6 +1746,7 @@ mod tests {
                             end_col: 10,
                             fragment: "code".to_owned(),
                             added: None,
+                            token_end: None,
                         },
                         CloneInstance {
                             is_symlink: false,
@@ -1756,6 +1757,7 @@ mod tests {
                             end_col: 10,
                             fragment: "code".to_owned(),
                             added: None,
+                            token_end: None,
                         },
                     ],
                     token_count: 20,
@@ -1774,6 +1776,7 @@ mod tests {
                             end_col: 10,
                             fragment: "other".to_owned(),
                             added: None,
+                            token_end: None,
                         },
                         CloneInstance {
                             is_symlink: false,
@@ -1784,6 +1787,7 @@ mod tests {
                             end_col: 10,
                             fragment: "other".to_owned(),
                             added: None,
+                            token_end: None,
                         },
                     ],
                     token_count: 20,
@@ -1842,6 +1846,7 @@ mod tests {
                     end_col: 10,
                     fragment: String::new(),
                     added: None,
+                    token_end: None,
                 })
                 .collect(),
             token_count: line_count * 10,

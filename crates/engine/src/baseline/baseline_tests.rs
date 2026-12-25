@@ -500,6 +500,7 @@ fn make_clone_group_with_fragment(
                 end_col: 0,
                 fragment: fragment.to_string(),
                 added: None,
+                token_end: None,
             })
             .collect(),
         token_count: 50,

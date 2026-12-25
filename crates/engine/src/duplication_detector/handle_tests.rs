@@ -67,6 +67,7 @@ fn clone_group(file: &str, copies: usize, fragment: &str) -> CloneGroup {
                 fragment: fragment.to_owned(),
                 is_symlink: false,
                 added: None,
+                token_end: None,
             })
             .collect(),
         ..CloneGroup::default()

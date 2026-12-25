@@ -112,8 +112,8 @@ fn finding_repro_range_cuts_neighbor_clone_at_the_border() {
     assert_eq!(
         group_lines(dir.path(), &report),
         vec![
-            vec!["src/a.ts:1-12".to_string(), "src/b.ts:1-12".to_string()],
-            vec!["src/a.ts:29-40".to_string(), "src/b.ts:29-40".to_string()],
+            vec!["src/a.ts:1-13".to_string(), "src/b.ts:1-13".to_string()],
+            vec!["src/a.ts:29-41".to_string(), "src/b.ts:29-41".to_string()],
             vec![
                 "src/b.ts:18-28".to_string(),
                 "src/b.ts:32-43".to_string(),
@@ -172,7 +172,7 @@ fn range_in_one_of_three_instances_keeps_the_other_two() {
 
     assert_eq!(
         group_lines(dir.path(), &report),
-        vec![vec!["a.ts:1-12".to_string(), "b.ts:1-12".to_string()]]
+        vec![vec!["a.ts:1-13".to_string(), "b.ts:1-13".to_string()]]
     );
 }
 
@@ -466,7 +466,7 @@ fn warm_token_cache_keeps_ranges_and_problems() {
     for report in [&cold, &warm] {
         assert_eq!(
             group_lines(dir.path(), report),
-            vec![vec!["a.ts:1-12".to_string(), "b.ts:1-12".to_string()]]
+            vec![vec!["a.ts:1-13".to_string(), "b.ts:1-13".to_string()]]
         );
         assert_eq!(
             problems(report),

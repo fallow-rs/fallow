@@ -22,6 +22,7 @@ fn instance_with(path: &str, start_line: usize, end_line: usize, text: &str) -> 
         end_col: 0,
         fragment: text.to_owned(),
         added: None,
+        token_end: None,
     }
 }
 

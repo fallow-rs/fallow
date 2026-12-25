@@ -928,6 +928,7 @@ mod tests {
                         end_col: 1,
                         fragment: "duplicated();".to_string(),
                         added: None,
+                        token_end: None,
                     },
                     fallow_types::duplication::CloneInstance {
                         is_symlink: false,
@@ -938,6 +939,7 @@ mod tests {
                         end_col: 1,
                         fragment: "duplicated();".to_string(),
                         added: None,
+                        token_end: None,
                     },
                 ],
                 token_count: 40,

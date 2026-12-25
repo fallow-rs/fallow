@@ -581,6 +581,7 @@ fn hover_on_duplication() {
                     end_col: 20,
                     fragment: "duplicated code".to_string(),
                     added: None,
+                    token_end: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -591,6 +592,7 @@ fn hover_on_duplication() {
                     end_col: 24,
                     fragment: "duplicated code".to_string(),
                     added: None,
+                    token_end: None,
                 },
             ],
             token_count: 50,
@@ -654,6 +656,7 @@ fn hover_outside_duplication_range_returns_none() {
                 end_col: 20,
                 fragment: "code".to_string(),
                 added: None,
+                token_end: None,
             }],
             token_count: 30,
             line_count: 6,
@@ -810,6 +813,7 @@ fn hover_duplication_multiple_instances() {
                     end_col: 10,
                     fragment: "code".to_string(),
                     added: None,
+                    token_end: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -820,6 +824,7 @@ fn hover_duplication_multiple_instances() {
                     end_col: 10,
                     fragment: "code".to_string(),
                     added: None,
+                    token_end: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -830,6 +835,7 @@ fn hover_duplication_multiple_instances() {
                     end_col: 10,
                     fragment: "code".to_string(),
                     added: None,
+                    token_end: None,
                 },
             ],
             token_count: 30,
@@ -1105,6 +1111,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
         end_col: 10,
         fragment: "code".to_string(),
         added: None,
+        token_end: None,
     }];
     for i in 1..=12 {
         instances.push(CloneInstance {
@@ -1116,6 +1123,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
             end_col: 10,
             fragment: "code".to_string(),
             added: None,
+            token_end: None,
         });
     }
 

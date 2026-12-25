@@ -3267,6 +3267,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
                         "function validate(input) {\n  if (!input) return false;\n  return true;\n}"
                             .to_string(),
                     added: None,
+                    token_end: None,
                 },
                 CloneInstance {
                     is_symlink: false,
@@ -3279,6 +3280,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
                         "function validate(input) {\n  if (!input) return false;\n  return true;\n}"
                             .to_string(),
                     added: None,
+                    token_end: None,
                 },
             ],
             token_count: 25,
@@ -3362,6 +3364,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                         end_col: 1,
                         fragment: "function a() { return 1; }".to_string(),
                         added: None,
+                        token_end: None,
                     },
                     CloneInstance {
                         is_symlink: false,
@@ -3372,6 +3375,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                         end_col: 1,
                         fragment: "function a() { return 1; }".to_string(),
                         added: None,
+                        token_end: None,
                     },
                     CloneInstance {
                         is_symlink: false,
@@ -3382,6 +3386,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                         end_col: 1,
                         fragment: "function a() { return 1; }".to_string(),
                         added: None,
+                        token_end: None,
                     },
                 ],
                 token_count: 25,
@@ -3400,6 +3405,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                         end_col: 1,
                         fragment: "const x = 1;".to_string(),
                         added: None,
+                        token_end: None,
                     },
                     CloneInstance {
                         is_symlink: false,
@@ -3410,6 +3416,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
                         end_col: 1,
                         fragment: "const x = 1;".to_string(),
                         added: None,
+                        token_end: None,
                     },
                 ],
                 token_count: 18,

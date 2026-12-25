@@ -29,6 +29,7 @@ fn instance(path: &str) -> CloneInstance {
         end_col: 0,
         fragment: String::new(),
         added: None,
+        token_end: None,
     }
 }
 
@@ -393,6 +394,7 @@ fn clone_group_finding_surfaces_dominant_identifier() {
                 end_col: 0,
                 fragment: fragment.to_string(),
                 added: None,
+                token_end: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -403,6 +405,7 @@ fn clone_group_finding_surfaces_dominant_identifier() {
                 end_col: 0,
                 fragment: fragment.to_string(),
                 added: None,
+                token_end: None,
             },
         ],
         token_count: 100,
@@ -522,6 +525,7 @@ fn family_reuse_distinguishes_raw_path_spellings() {
                 end_col: 1,
                 fragment: "const sharedValue = 1;".to_string(),
                 added: None,
+                token_end: None,
             },
             CloneInstance {
                 is_symlink: false,
@@ -532,6 +536,7 @@ fn family_reuse_distinguishes_raw_path_spellings() {
                 end_col: 1,
                 fragment: "const sharedValue = 1;".to_string(),
                 added: None,
+                token_end: None,
             },
         ],
         token_count: 50,
@@ -591,6 +596,7 @@ fn duplication_codeclimate_uses_relative_normalized_paths() {
                 end_col: 0,
                 fragment: "const duplicate = 1;".to_string(),
                 added: None,
+                token_end: None,
             }],
             token_count: 42,
             line_count: 5,

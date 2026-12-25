@@ -154,6 +154,7 @@ proptest! {
             fragment: String::new(),
             is_symlink: false,
             added: None,
+            token_end: None,
         };
         let report = DuplicationReport {
             clone_groups: vec![CloneGroup {

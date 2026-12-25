@@ -138,6 +138,7 @@ fn clone_report(
             fragment: clone_fragment(lines, crlf),
             is_symlink: false,
             added: None,
+            token_end: None,
         })
         .collect();
     DuplicationReport {

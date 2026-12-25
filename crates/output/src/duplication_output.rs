@@ -730,6 +730,7 @@ fn clone_group_for_payload(group: &CloneGroup, include_fragments: bool) -> Clone
                 fragment: String::new(),
                 is_symlink: inst.is_symlink,
                 added: inst.added,
+                token_end: None,
             })
             .collect(),
         token_count: group.token_count,
