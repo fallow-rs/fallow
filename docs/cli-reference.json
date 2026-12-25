@@ -1644,7 +1644,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
+          "message": "`fallow <command>` does not load a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health` or `fallow watch`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
         },
         "commands": [
           {
@@ -1695,6 +1695,10 @@
           {
             "status": "supported",
             "command": "migrate v4"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
           }
         ],
         "mode_restrictions": {
@@ -1888,6 +1892,11 @@
           },
           {
             "status": "rejected",
+            "message": "`fallow watch` loads a baseline but does not save or gate one, so `<option>` has no effect. Use `<option>` with `fallow dead-code`.",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
             "message": "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)",
             "command": "audit"
           },
@@ -1943,7 +1952,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
+          "message": "`fallow <command>` does not load a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health` or `fallow watch`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`."
         },
         "commands": [
           {
@@ -1974,6 +1983,10 @@
           {
             "status": "supported",
             "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
           },
           {
             "status": "rejected",
@@ -4340,6 +4353,11 @@
             "command": "config baselines"
           },
           {
+            "status": "rejected",
+            "message": "`fallow watch` loads a baseline but does not save or gate one, so `<option>` has no effect. Use `<option>` with `fallow dead-code`.",
+            "command": "watch"
+          },
+          {
             "status": "supported",
             "command": "audit"
           },
@@ -4424,6 +4442,11 @@
             "status": "rejected",
             "message": "`fallow config baselines prune` does not accept `<option>`. Name the files with --dead-code-baseline, --health-baseline and --duplication-baseline, or with the `baselines` section of the config.",
             "command": "config baselines"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow watch` loads a baseline but does not save or gate one, so `<option>` has no effect. Use `<option>` with `fallow dead-code`.",
+            "command": "watch"
           },
           {
             "status": "supported",

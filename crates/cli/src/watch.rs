@@ -91,8 +91,8 @@ impl WatchConfig {
     }
 }
 
-/// Directory watchers report the physical parent and the name of the entry,
-/// even if the entry is a symlink or an editor has temporarily removed it.
+/// Add each path that a file event can report for the selected file: its own
+/// spelling, the entry in its physical parent, and the symlink target.
 fn insert_selected_path(selected: &mut FxHashSet<PathBuf>, path: &Path) {
     // The resolver joins a relative path with the invocation cwd or root.
     // Keep this spelling even while an editor replaces the file.
@@ -107,6 +107,8 @@ fn insert_selected_path(selected: &mut FxHashSet<PathBuf>, path: &Path) {
     }
 }
 
+/// Directory watchers report the physical parent and the name of the entry,
+/// even if the entry is a symlink or an editor has temporarily removed it.
 fn path_in_canonical_parent(path: &Path) -> Option<PathBuf> {
     Some(
         dunce::canonicalize(path.parent()?)

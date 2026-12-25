@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use fallow_config::{BaselinesConfig, OutputFormat, ResolvedConfig};
 use fallow_engine::baseline::{
     BaselineConfigKeys, BaselineFile, BaselineKind, BaselineRequest, DeadCodeBaselineError,
-    EffectiveBaseline, apply_dead_code_baseline, effective_baseline,
+    EffectiveBaseline, apply_dead_code_baseline, compare_with_saved_baseline, effective_baseline,
 };
 use fallow_types::envelope::TypeAwareMeta;
 use fallow_types::results::AnalysisResults;
@@ -56,7 +56,10 @@ pub(super) fn apply_optional_watch_baseline(
 }
 
 /// Load and apply the configured dead-code baseline to `results`.
-pub(super) fn apply_watch_baseline(
+///
+/// A scope reason stops the comparison only when the mode of the run differs
+/// from the mode that the file records, as in `fallow dead-code`.
+fn apply_watch_baseline(
     results: &mut AnalysisResults,
     baseline: &EffectiveBaseline,
     ctx: &WatchBaselineContext<'_>,
@@ -75,14 +78,15 @@ pub(super) fn apply_watch_baseline(
             config.include_entry_exports(),
             fallow_output::ScopeReason::IncludeEntryExports,
         );
-    let saved_mode = fallow_output::BaselineMode::from_reasons(scope_reasons);
+    // Watch has no rule filter, so it reports every category of the file.
+    let comparison = compare_with_saved_baseline(&content, scope_reasons, |_| true);
     let staleness = apply_dead_code_baseline(
         results,
         &content,
         &config.root,
         &analysis_identity,
-        saved_mode,
-        false,
+        fallow_output::BaselineMode::from_reasons(scope_reasons),
+        !comparison.reasons.is_empty(),
     )
     .map_err(|err| match err {
         DeadCodeBaselineError::Parse(message) => emit_input_error(
@@ -115,9 +119,9 @@ pub(super) fn apply_watch_baseline(
     Ok(LoadedBaselineStaleness {
         staleness,
         path: baseline.path.clone(),
-        scope_reasons,
-        saved_mode,
-        uncovered_categories: Vec::new(),
+        scope_reasons: comparison.reasons,
+        saved_mode: comparison.saved_mode,
+        uncovered_categories: comparison.uncovered_categories,
         install_state: None,
         source: Some(baseline.source),
     })

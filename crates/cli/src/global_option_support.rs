@@ -190,6 +190,8 @@ const SUPPORTED: Support = Support::Supported;
 // Messages. The text of each message is part of the CLI contract.
 
 const NO_BASELINE_MESSAGE: &str = "`fallow <command>` does not load or save a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication` or `fallow health`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
+const NO_BASELINE_LOAD_MESSAGE: &str = "`fallow <command>` does not load a baseline, so `<option>` has no effect. Use `<option>` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health` or `fallow watch`, or use `fallow audit --dead-code-baseline`, `--health-baseline` or `--duplication-baseline`.";
+const WATCH_BASELINE_MESSAGE: &str = "`fallow watch` loads a baseline but does not save or gate one, so `<option>` has no effect. Use `<option>` with `fallow dead-code`.";
 const AUDIT_BASELINE_MESSAGE: &str = "audit uses per-analysis baselines. Use --dead-code-baseline, --health-baseline, or --duplication-baseline (or save them with `fallow dead-code|health|duplication --save-baseline <file>`)";
 const OUTPUT_GATE_MESSAGE: &str =
     "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file";
@@ -533,6 +535,21 @@ const fn baseline_row(
     }
 }
 
+/// A row for an option that `fallow watch` reads too, because the option
+/// selects the baseline that a command loads.
+const fn baseline_load_row(
+    option: &'static str,
+    commands: &'static [&'static [CommandSupport]],
+) -> GlobalOptionSupport {
+    GlobalOptionSupport {
+        option,
+        default: Support::Rejected {
+            message: NO_BASELINE_LOAD_MESSAGE,
+        },
+        commands,
+    }
+}
+
 const fn regression_row(
     option: &'static str,
     commands: &'static [&'static [CommandSupport]],
@@ -686,7 +703,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     not_read_row("--diff-file", DIFF_INPUT_COMMANDS),
     not_read_row("--diff-stdin", DIFF_INPUT_COMMANDS),
     row("--max-file-size", &[DOCTOR]),
-    baseline_row(
+    baseline_load_row(
         "--baseline",
         &[
             BASELINE_COMMANDS,
@@ -694,14 +711,14 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY,
             DOCTOR,
             SIMILAR_CODE,
-            &[supported("migrate v4")],
+            &[supported("migrate v4"), supported("watch")],
         ],
     ),
-    baseline_row(
+    baseline_load_row(
         "--no-baseline",
         &[
             BASELINE_COMMANDS,
-            &[supported("audit")],
+            &[supported("audit"), supported("watch")],
             SECURITY,
             DOCTOR,
             SIMILAR_CODE,
@@ -716,6 +733,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--save-baseline",
         &[
             BASELINE_COMMANDS,
+            &[rejected("watch", WATCH_BASELINE_MESSAGE)],
             &[rejected("audit", AUDIT_BASELINE_MESSAGE)],
             SECURITY,
             DOCTOR,
@@ -957,6 +975,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--fail-on-baseline-growth",
         &[
             BASELINE_COMMANDS,
+            &[rejected("watch", WATCH_BASELINE_MESSAGE)],
             &[supported("audit")],
             SECURITY,
             DOCTOR,
@@ -967,6 +986,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--baseline-base",
         &[
             BASELINE_COMMANDS,
+            &[rejected("watch", WATCH_BASELINE_MESSAGE)],
             &[supported("audit")],
             SECURITY,
             DOCTOR,
