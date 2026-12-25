@@ -372,8 +372,9 @@ The slowest `CI` jobs have parts that run in parallel:
   the `napi-release` profile and takes about 7 minutes, so it runs beside the
   lint steps and not after them.
 - `Windows path and subprocess handling` runs the Windows nextest selection
-  and the platform Clippy pass. `Windows drift harness` runs the drift harness
-  on Windows. The two Windows jobs have the same trigger.
+  and the PowerShell 5.1 fix-plan check. `Windows clippy` runs the platform
+  Clippy pass in parallel, and `Windows drift harness` runs the drift harness
+  on Windows. The three Windows jobs have the same trigger.
 - `Miri` runs `cargo miri test` for `fallow-types`, `fallow-io`, `fallow-graph` and
   `fallow-extract` as parallel processes in one step. The Miri interpreter
   uses one core, so the job takes as long as the slowest process.
