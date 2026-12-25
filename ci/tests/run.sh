@@ -3,6 +3,10 @@
 # Run: bash ci/tests/run.sh
 
 set -o pipefail
+# A Git hook sets these variables. The Git commands of the fixtures would then
+# change the repository of the caller.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"
@@ -598,6 +602,119 @@ AUDIT_REPORT=$(audit_report "${SKIPPED_VERDICT%?},\"stale-baseline\":{\"status\"
 out=$(run_audit_event); status=$?
 assert_contains "exit $status, $out" "exit 2, " "a second skipped gate keeps exit code 2"
 
+# --- A config change with a dead-code baseline (issue #7328) ---
+
+DRIFT_WORK="$INSTALL_TMP/baseline-drift"
+mkdir -p "$DRIFT_WORK/bin" "$DRIFT_WORK/scripts" "$DRIFT_WORK/checkout/pkg/app/src"
+cat > "$DRIFT_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  config) printf '%s\n' "${DRIFT_CONFIG:-{\}}"; exit ;;
+  report) echo '[]'; exit ;;
+esac
+{ printf 'analysis args: %s\n' "$*"; printf 'analysis diff: %s\n' "$FALLOW_DIFF_FILE"; } >> "$DRIFT_SEEN"
+echo '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0}}'
+SH
+chmod +x "$DRIFT_WORK/bin/fallow"
+for name in comment review mutation; do
+  printf '#!/usr/bin/env bash\nprintf "%s diff: %%s\\n" "$FALLOW_DIFF_FILE" >> "$DRIFT_SEEN"\n' "$name" \
+    > "$DRIFT_WORK/scripts/$name.sh"
+  chmod +x "$DRIFT_WORK/scripts/$name.sh"
+done
+printf '%s\n' "echo '{\"outcome\":\"ok\"}' > fallow-mutation-status.json" >> "$DRIFT_WORK/scripts/mutation.sh"
+cp "$DIR/../scripts/mutation_common.sh" "$DRIFT_WORK/scripts/"
+drift_git() {
+  git -C "$DRIFT_WORK/checkout" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"
+}
+git init -q "$DRIFT_WORK/checkout"
+drift_git commit -q --allow-empty -m base
+DRIFT_BASE=$(drift_git rev-parse HEAD)
+# Arguments: <changed file> <environment of the job...>
+run_drift_case() {
+  local changed=$1
+  shift
+  drift_git checkout -q --detach "$DRIFT_BASE"
+  mkdir -p "$DRIFT_WORK/checkout/pkg/app/src" "$DRIFT_WORK/checkout/ci"
+  echo changed > "$DRIFT_WORK/checkout/$changed"
+  drift_git add -- "$changed"
+  drift_git commit -qm change
+  : > "$DRIFT_WORK/seen"
+  rm -rf "$INSTALL_TMP/fallow-scripts"
+  cp -R "$DRIFT_WORK/scripts" "$INSTALL_TMP/fallow-scripts"
+  run_generated_gitlab_fixture "$DRIFT_WORK/checkout" PATH="$DRIFT_WORK/bin:$PATH" TMPDIR="$DRIFT_WORK" \
+    DRIFT_SEEN="$DRIFT_WORK/seen" FALLOW_ROOT=. FALLOW_MUTATION=true FALLOW_COMMENT=true FALLOW_REVIEW=true \
+    CI_MERGE_REQUEST_IID=1 CI_MERGE_REQUEST_DIFF_BASE_SHA="$DRIFT_BASE" "$@"
+}
+DRIFT_DIFF="$DRIFT_WORK/fallow-scope/mr.diff"
+
+# Each line: <whole|scoped> <changed file> <environment of the job...>
+while read -r expected changed settings; do
+  read -ra drift_env <<< "${settings//+/ }"
+  for i in "${!drift_env[@]}"; do drift_env[i]=${drift_env[i]//%/ }; done
+  out=$(run_drift_case "$changed" ${drift_env[@]+"${drift_env[@]}"}); status=$?
+  label="baseline drift: $changed with ${settings:-no baseline} runs $expected"
+  seen=$(cat "$DRIFT_WORK/seen")
+  scoped=true
+  [[ "$seen" = *"--changed-since $DRIFT_BASE"* && "$seen" = *"analysis diff: $DRIFT_DIFF"* ]] || scoped=false
+  warned=false
+  [[ "$out" = *"is not limited to the changed files, because '$changed' changed"* ]] && warned=true
+  if [ "$status" = 0 ] && [ "$expected" = scoped ] && [ "$scoped$warned" = truefalse ]; then
+    pass "$label"
+  elif [ "$status" = 0 ] && [ "$expected" = whole ] && [ "$scoped$warned" = falsetrue ] \
+    && [[ "$seen" != *--changed-since* && "$seen" = *$'analysis diff: \n'* ]]; then
+    pass "$label"
+  else
+    fail "$label" "exit $status, $seen"$'\n'"$out"
+  fi
+done <<'DRIFT_CASES'
+whole .fallowrc.json FALLOW_BASELINE=b.json
+whole .fallowrc.jsonc FALLOW_BASELINE=b.json FALLOW_COMMAND=
+whole fallow.toml FALLOW_BASELINE=b.json FALLOW_COMMAND=architecture
+whole .fallow.toml FALLOW_ARGS=--baseline%b.json
+whole .fallowrc.json FALLOW_ARGS=--baseline=b.json
+whole .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}}
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_CONFIG=ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=--config%ci/own.json
+whole ci/own.json FALLOW_BASELINE=b.json FALLOW_ARGS=-cci/own.json
+whole pkg/app/.fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=pkg/app
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ROOT=./pkg/app/
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health,dead-code
+whole .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code
+scoped .fallowrc.json
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"health":"b.json"}}
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_ARGS=--no-baseline
+scoped .fallowrc.json DRIFT_CONFIG={"baselines":{"deadCode":"b.json"}} FALLOW_SAVE_BASELINE=new.json
+scoped pkg/app/src/a.ts FALLOW_BASELINE=b.json
+scoped pkg/app/.fallowrc.json FALLOW_BASELINE=b.json
+scoped ci/own.json FALLOW_BASELINE=b.json
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND=health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ONLY_ANALYSES=health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_ARGS=--only-analyses%health
+scoped .fallowrc.json FALLOW_BASELINE=b.json FALLOW_COMMAND= FALLOW_SKIP_ANALYSES=dead-code FALLOW_ARGS=--skip-analyses=architecture
+DRIFT_CASES
+
+run_drift_case .fallowrc.json FALLOW_BASELINE=b.json > /dev/null
+seen=$(cat "$DRIFT_WORK/seen")
+assert_contains "$seen" "mutation diff: $DRIFT_DIFF" "baseline drift: the mutation run keeps the changed lines"
+assert_contains "$seen"$'\n' $'comment diff: \n' "baseline drift: the comment lists the findings outside the diff"
+assert_contains "$seen" "review diff: $DRIFT_DIFF" "baseline drift: the review stays on the changed lines"
+
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_CHANGED_SINCE="$DRIFT_BASE")
+assert_contains "$(cat "$DRIFT_WORK/seen")" "--changed-since $DRIFT_BASE" "baseline drift: an explicit FALLOW_CHANGED_SINCE stays"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
+printf 'diff --git a/a b/a\n' > "$DRIFT_WORK/own.diff"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_DIFF_FILE="$DRIFT_WORK/own.diff")
+seen=$(cat "$DRIFT_WORK/seen")
+assert_not_contains "$seen" "--changed-since" "baseline drift: an explicit FALLOW_DIFF_FILE removes the automatic changed-since"
+assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: an explicit FALLOW_DIFF_FILE stays"
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
+out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--changed-since $DRIFT_BASE")
+assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
+rm -rf "$INSTALL_TMP/fallow-scripts"
+
 while read -r old replacement; do
   rm -f "$RUNNER_TMP/argv"
   out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND="$old")
@@ -649,15 +766,21 @@ out=$(run_health_gate "$RUNNER_TMP/0.json" health FALLOW_FAIL_ON_REGRESSION=true
 assert_contains "$out" "ERROR: FALLOW_COMMAND=health does not accept FALLOW_FAIL_ON_REGRESSION. Set FALLOW_FAIL_ON_REGRESSION to an empty string for this job, or use it with FALLOW_COMMAND=dead-code or architecture, or an empty FALLOW_COMMAND." \
   "the error names the variable, the commands and the correction"
 
-input_rules_block() {
-  sed -n '/^# --- input rules: begin ---$/,/^# --- input rules: end ---$/p' "$1"
+# Arguments: <block name> <file>
+shared_block() {
+  sed -n "/^# --- $1: begin ---\$/,/^# --- $1: end ---\$/p" "$2"
 }
-if [ -n "$(input_rules_block "$INSTALL_TMP/fallow-run.sh")" ] && diff \
-  <(input_rules_block "$DIR/../../action/scripts/input-rules.sh") <(input_rules_block "$INSTALL_TMP/fallow-run.sh"); then
-  pass "the template has the input rules of the Action"
-else
-  fail "the template has the input rules of the Action" "copy the block of action/scripts/input-rules.sh to ci/gitlab-ci.yml"
-fi
+while read -r file block; do
+  if [ -n "$(shared_block "$block" "$INSTALL_TMP/fallow-run.sh")" ] && diff \
+    <(shared_block "$block" "$DIR/../../action/scripts/$file") <(shared_block "$block" "$INSTALL_TMP/fallow-run.sh"); then
+    pass "the template has the block '$block' of the Action"
+  else
+    fail "the template has the block '$block' of the Action" "copy the block of action/scripts/$file to ci/gitlab-ci.yml"
+  fi
+done <<'SHARED_BLOCKS'
+input-rules.sh input rules
+scope.sh config change
+SHARED_BLOCKS
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
@@ -1295,7 +1418,7 @@ else
 fi
 assert_contains "$(cat "$CI_API_FAIL_WORK/mock.log")" "fallow ci post-review --provider gitlab" \
   "review.sh: delegates provider review posting to Rust"
-if /usr/bin/grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q -- "--request POST" "$CI_API_FAIL_WORK/mock.log"; then
   fail "review.sh: does not call curl POST for review posting" "$(cat "$CI_API_FAIL_WORK/mock.log")"
 else
   pass "review.sh: does not call curl POST for review posting"
@@ -1421,7 +1544,7 @@ rm -f "$CI_API_FAIL_WORK/fallow-skip-reason.txt" "$CI_API_FAIL_WORK/fallow-dedup
   FALLOW_API_RETRIES=1 \
   FALLOW_API_RETRY_DELAY=0 \
   bash "$SCRIPTS_DIR/comment.sh" >/dev/null)
-if /usr/bin/grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
+if grep -q "fallow ci post-pr-comment --provider gitlab" "$CI_API_FAIL_WORK/mock.log"; then
   pass "comment.sh: delegates MR summary posting to Rust"
 else
   fail "comment.sh: delegates MR summary posting to Rust" "$(cat "$CI_API_FAIL_WORK/mock.log")"

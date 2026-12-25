@@ -15,6 +15,8 @@
 #   FALLOW_CHANGED_FILES_FILE   scope changed-files list (when made)
 #   FALLOW_ARTIFACTS_DIR        validated artifacts-dir
 #   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE  true when the GitHub API failed
+#   FALLOW_SCOPE_WHOLE_PROJECT  true when a config change removed the automatic
+#                               scope, so the PR comment does not use the diff
 #
 # analyze.sh sources this file for the shared helpers. When the scope step did
 # not run (FALLOW_SCOPE_CHANGED_SINCE is unset), analyze.sh calls
@@ -69,118 +71,152 @@ fallow_scope_validate_artifacts_dir() {
   fi
 }
 
-# The `baselines` section of the config, as `fallow config show` prints it. The CLI
-# reads these paths without a flag, so a job whose config names a baseline
-# loads it although no baseline input is set. Read once per process.
-#
-# Returns 1 when `fallow config show` fails, for example with an invalid config. CONFIG_BASELINES_ERROR then holds its message.
-# The token is removed because the command needs no network.
-CONFIG_BASELINES_STATE=""
-CONFIG_BASELINES_JSON=""
-CONFIG_BASELINES_ERROR=""
-load_config_baselines() {
-  case "$CONFIG_BASELINES_STATE" in
-    ok) return 0 ;;
-    failed) return 1 ;;
-  esac
-  local -a cmd=(fallow config show --root "${INPUT_ROOT:-.}")
-  [ -n "${INPUT_CONFIG:-}" ] && cmd+=(--config "$INPUT_CONFIG")
-  local out status
-  out=$(env -u GH_TOKEN -u GITHUB_TOKEN "${cmd[@]}" 2>/dev/null)
-  status=$?
-  if [ "$status" -eq 0 ] && printf '%s' "$out" | jq -e 'type == "object" and (.error != true)' >/dev/null 2>&1; then
-    CONFIG_BASELINES_JSON=$(printf '%s' "$out" | jq -c '.baselines // {} | if type == "object" then . else {} end')
-    CONFIG_BASELINES_STATE=ok
-    return 0
-  fi
-  # The message reaches a workflow command, so control characters go.
-  CONFIG_BASELINES_ERROR=$(printf '%s' "$out" | jq -r 'select(type == "object") | .message // empty | strings' 2>/dev/null | head -1 | tr -d '\000-\037\177')
-  [ -n "$CONFIG_BASELINES_ERROR" ] || CONFIG_BASELINES_ERROR="fallow config show exited ${status}"
-  CONFIG_BASELINES_STATE=failed
-  return 1
-}
+# --- config change: begin ---
+# The Action and the GitLab template hold the same copy of this block.
 
-# True when the `args` input passes the flag `--<name>`, alone or with `=`.
-# The analysis splits `args` on spaces and tabs, so both separate a flag.
-args_have_flag() {
-  grep -qE -- "[[:space:]]--${1}([[:space:]=]|\$)" <<< " ${INPUT_ARGS:-}"
-}
-
-# Print each value that the `args` input gives the flag `--<name>`, one per
-# line, from `--<name> value` and `--<name>=value`. It reads the arguments
-# as the CLI gets them: analyze.sh removes the path prefix options first, and
-# each word after `--` is a path.
-args_flag_values() {
-  local name=$1 prev="" word skip=false
-  local -a words=()
-  read -ra words <<< "${INPUT_ARGS:-}"
-  for word in ${words[@]+"${words[@]}"}; do
+# Reads the arguments of the analysis into RUN_* variables. Each word after
+# `--` is a path. The path prefix options do not reach the analysis.
+read_run_args() {
+  local arg previous="" skip=false
+  RUN_BASELINE="" RUN_CONFIG="" RUN_SCOPE_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+  for arg in "$@"; do
     if [ "$skip" = true ]; then skip=false; continue; fi
-    case "$word" in
+    case "$arg" in
       --report-path-prefix|--annotations-path-prefix) skip=true; continue ;;
       --report-path-prefix=*|--annotations-path-prefix=*) continue ;;
+    esac
+    case "$previous" in
+      --baseline) RUN_BASELINE=$arg ;;
+      --config|-c) RUN_CONFIG=$arg ;;
+      --only-analyses) RUN_ONLY="$RUN_ONLY$arg," ;;
+      --skip-analyses) RUN_SKIP="$RUN_SKIP$arg," ;;
+    esac
+    previous=$arg
+    case "$arg" in
       --) return 0 ;;
+      --baseline=*) RUN_BASELINE=${arg#*=} ;;
+      --config=*|-c=*) RUN_CONFIG=${arg#*=} ;;
+      -c?*) RUN_CONFIG=${arg#-c} ;;
+      --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
+      --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
+      --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
+      --changed-since|--changed-since=*|--diff-file|--diff-file=*|--diff-stdin) RUN_SCOPE_FLAG=${arg%%=*} ;;
     esac
-    [ "$prev" = "--${name}" ] && printf '%s\n' "$word"
-    case "$word" in
-      "--${name}="*) printf '%s\n' "${word#"--${name}="}" ;;
-    esac
-    prev=$word
   done
 }
 
-# Print the path that the config names for one baseline key (`deadCode`,
-# `health` or `duplication`), when the run reads it. The CLI reads no config
-# baseline under `--no-baseline`, or for a baseline that the run saves. A
-# second argument "saves" marks that the run saves this baseline. Prints
-# nothing when the config cannot be read: the run itself reports that error.
-# Call load_config_baselines in the calling shell first: a command
-# substitution runs this function in a subshell, which keeps no state.
-config_baseline_for_run() {
-  local key=$1 saves=${2:-}
-  [ "$saves" = "saves" ] && return 0
-  args_have_flag no-baseline && return 0
-  load_config_baselines || return 0
-  printf '%s' "$CONFIG_BASELINES_JSON" | jq -r --arg key "$key" '.[$key] // empty | strings'
-}
-
-# True when the run saves the baseline that `--baseline` reads.
-run_saves_baseline() {
-  [ -n "${INPUT_SAVE_BASELINE:-}" ] || args_have_flag save-baseline
-}
-
-# Print the analyses that the run names in an input ($2) and in the `args`
-# flag `--<name>` ($1), with a comma before and after each one.
-named_analyses() {
-  printf ',%s,' "$({ printf '%s\n' "$2"; args_flag_values "$1"; } | tr '\n' ',')"
-}
-
-# True when a combined run runs `dead-code` or `architecture`. The two share
-# the dead-code baseline, and the CLI reads it only for them.
-combined_run_reads_dead_code_baseline() {
-  local only skip
-  only=$(named_analyses only-analyses "${INPUT_ONLY_ANALYSES:-}")
-  skip=$(named_analyses skip-analyses "${INPUT_SKIP_ANALYSES:-}")
-  if [[ "$only" = *[!,]* ]]; then
-    [[ "$only" = *,dead-code,* || "$only" = *,architecture,* ]]
-  else
-    [[ "$skip" != *,dead-code,* || "$skip" != *,architecture,* ]]
-  fi
-}
-
-is_dead_code_baseline_command() {
-  case "${INPUT_COMMAND:-}" in
-    "") combined_run_reads_dead_code_baseline || return 1 ;;
-    dead-code|architecture) ;;
+# Prints the path $1 relative to the repository of the working directory.
+# Returns 1 for a path outside that repository.
+repository_path() {
+  local top directory
+  top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
+  # `cd -P` reads `..` after a link as the operating system does.
+  directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
+  case "$directory" in
+    "$top") directory="" ;;
+    "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
     *) return 1 ;;
   esac
-  [ -n "${INPUT_BASELINE:-}" ] && return 0
-  args_have_flag baseline && return 0
-  local saves=""
-  run_saves_baseline && saves=saves
-  load_config_baselines || true
-  [ -n "$(config_baseline_for_run deadCode "$saves")" ]
+  printf '%s%s\n' "$directory" "${1##*/}"
 }
+
+# Prints the paths where the CLI looks for the config of root $1, in the order
+# of the CLI: the root first, then each parent directory in the repository.
+config_search_paths() {
+  local dir name
+  dir=$(repository_path "$1/.") || return 0
+  dir=${dir%.}
+  while :; do
+    for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
+      printf '%s\n' "$dir$name"
+    done
+    [ -n "$dir" ] || return 0
+    dir=${dir%/}
+    case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
+  done
+}
+
+# Prints the object of the file $2 at revision $1. Follows a link in the
+# repository.
+config_object() {
+  local object
+  object=$(printf '%s\n' "$1:$2" \
+    | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
+  case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
+}
+
+# Prints the Fallow config of the run that changed since $1. $2 is the root and
+# $3 is the explicit config. When Git cannot read $1, the function uses $4, a
+# JSON list of the old and the new names of the changed files.
+#
+# The CLI loads the first config on the search path. A changed config before the
+# first unchanged one is thus the config of the run, at the base or at HEAD. A
+# config with `extends` can load the other ones, so the search then continues.
+# The function does not read the `extends` value. It does not find a changed
+# parent config outside the search path, for example `./config/base.json`.
+changed_fallow_config() {
+  local base path object content explicit="" extended=false changed
+  local extends_key=$'extends["\']?[[:space:]]*[:=]'
+  local -a search=()
+  base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
+  if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+    [ -n "$4" ] || return 0
+    base=""
+  fi
+  if [ -n "$3" ]; then
+    # The change cannot contain a config outside the repository.
+    explicit=$(repository_path "$3") || return 0
+    search+=("$explicit")
+  fi
+  while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
+  for path in ${search[@]+"${search[@]}"}; do
+    object=$(config_object HEAD "$path")
+    changed=false
+    if [ -n "$base" ]; then
+      [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
+    elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
+      changed=true
+    fi
+    if [ "$changed" = true ]; then
+      printf '%s\n' "$path"
+      return 0
+    fi
+    [ "$extended" = false ] || continue
+    if [ -n "$object" ]; then
+      content=$(git cat-file blob "$object" 2> /dev/null) || return 0
+      [[ "$content" =~ $extends_key ]] || return 0
+      extended=true
+    elif [ -n "$explicit" ]; then
+      return 0
+    fi
+  done
+}
+
+# True when command $1 compares a dead-code baseline. $2 is the baseline of the
+# job, $3 is the root and $4 is the explicit config. Call read_run_args first.
+# A combined run reads this baseline only for dead-code and architecture.
+compares_dead_code_baseline() {
+  case "$1" in
+    dead-code|architecture) ;;
+    "")
+      if [[ "$RUN_ONLY" = *[!,]* ]]; then
+        [[ "$RUN_ONLY" = *,dead-code,* || "$RUN_ONLY" = *,architecture,* ]] || return 1
+      elif [[ "$RUN_SKIP" = *,dead-code,* && "$RUN_SKIP" = *,architecture,* ]]; then
+        return 1
+      fi
+      ;;
+    *) return 1 ;;
+  esac
+  [ -z "$2$RUN_BASELINE" ] || return 0
+  [ "$RUN_READS_CONFIG_BASELINE" = true ] || return 1
+  local -a show=(config show --root "$3")
+  [ -z "$4" ] || show+=(--config "$4")
+  # The command needs no token. The analysis reports an invalid config, so the
+  # message is discarded here.
+  env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
+    | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+}
+# --- config change: end ---
 
 repo_relative_root() {
   local root="${INPUT_ROOT:-.}"
@@ -215,63 +251,6 @@ repo_relative_root() {
   else
     return 1
   fi
-}
-
-normalize_config_path() {
-  local path=$1
-  local root="${INPUT_ROOT:-.}"
-
-  path="${path#./}"
-  root="${root#./}"
-
-  if [[ "$path" = /* ]]; then
-    local abs_root
-    # The stderr of `cd` is discarded because a missing root is reported by the
-    # command that needs it, not by this path normalizer.
-    abs_root=$(cd "${INPUT_ROOT:-.}" 2>/dev/null && pwd -P)
-    if [ -n "$abs_root" ] && [[ "$path" == "$abs_root/"* ]]; then
-      path="${path#"$abs_root/"}"
-    fi
-  elif [ "$root" != "." ] && [[ "$path" == "$root/"* ]]; then
-    path="${path#"$root/"}"
-  fi
-
-  printf '%s\n' "$path"
-}
-
-find_changed_fallow_config() {
-  local changed_files_json=$1
-  local explicit_config=""
-  local matched=""
-  local root_prefix=""
-
-  if [ -n "${INPUT_CONFIG:-}" ]; then
-    explicit_config=$(normalize_config_path "$INPUT_CONFIG")
-  fi
-  if [ -n "${INPUT_ROOT:-}" ] && [ "$INPUT_ROOT" != "." ]; then
-    root_prefix="${INPUT_ROOT#./}/"
-  fi
-
-  matched=$(printf '%s' "$changed_files_json" | jq -r \
-    --arg explicit "$explicit_config" --arg root "$root_prefix" '
-    .[]
-    | sub("^\\./"; "")
-    | if ($root != "" and startswith($root)) then ltrimstr($root) else . end
-    | select(
-        . == ".fallowrc.json"
-        or . == ".fallowrc.jsonc"
-        or . == "fallow.toml"
-        or . == ".fallow.toml"
-        or ($explicit != "" and . == $explicit)
-      )
-  ' | head -1)
-
-  if [ -n "$matched" ]; then
-    printf '%s\n' "$matched"
-    return 0
-  fi
-
-  return 1
 }
 
 # Rewrite a repository-relative unified diff (the `gh pr diff` output) to paths
@@ -459,6 +438,44 @@ ensure_changed_since_merge_base() {
   echo "::warning::fallow: found no merge base between ${base_sha:0:7} and HEAD in this shallow clone. Use fetch-depth: 0 in actions/checkout."
 }
 
+# Removes the automatic scope of the analysis when the change contains the
+# Fallow config of the run and the run compares a dead-code baseline. A scope
+# that the user set stays, with a warning. Reads and writes the variables of
+# fallow_scope_main.
+fallow_scope_check_config_change() {
+  local root="${INPUT_ROOT:-.}" config changed_config limit
+  local -a words=()
+  read -ra words <<< "${INPUT_ARGS:-}"
+  read_run_args --only-analyses "${INPUT_ONLY_ANALYSES:-}" --skip-analyses "${INPUT_SKIP_ANALYSES:-}" \
+    ${INPUT_SAVE_BASELINE:+--save-baseline} ${words[@]+"${words[@]}"}
+  config="${INPUT_CONFIG:-$RUN_CONFIG}"
+  changed_config=$(changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config" "$_API_CHANGED_JSON")
+  [ -n "$changed_config" ] || return 0
+  compares_dead_code_baseline "${INPUT_COMMAND:-}" "${INPUT_BASELINE:-}" "$root" "$config" || return 0
+
+  limit=$RUN_SCOPE_FLAG
+  [ "$USER_DIFF_FILE" = "true" ] && limit=diff-file
+  if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
+    INPUT_CHANGED_SINCE=""
+    rm -f "$CHANGED_FILES_FILE"
+  else
+    limit="changed-since"
+  fi
+  changed_config=$(escape_command_data "$changed_config")
+  if [ -n "$limit" ]; then
+    echo "::warning::fallow: '${changed_config}' changed, but ${limit} limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them." >&2
+    return 0
+  fi
+  FALLOW_SCOPE_WHOLE_PROJECT=true
+  # An empty diff keeps the review filter when the pull request changes no file
+  # under the root.
+  if [ -z "${FALLOW_DIFF_FILE:-}" ] && [ "${_DIFF_OK:-}" = "true" ]; then
+    : > "$AUTO_DIFF_FILE"
+    FALLOW_DIFF_FILE="$AUTO_DIFF_FILE"
+  fi
+  echo "::warning::fallow: The analysis is not limited to the changed files, because '${changed_config}' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
+}
+
 # Resolve the scope, export it to this process and write it to $GITHUB_ENV.
 # Exits 2 on invalid input, before any Git command or file-command write.
 fallow_scope_main() {
@@ -522,6 +539,7 @@ fallow_scope_main() {
   # list is computed here once, with git first and then the GitHub API.
 
   _CHANGED_JSON=""
+  _API_CHANGED_JSON=""
 
   if [ -n "${INPUT_CHANGED_SINCE:-}" ]; then
     _ROOT="${INPUT_ROOT:-.}"
@@ -558,9 +576,11 @@ fallow_scope_main() {
       _API_TMP=$(mktemp)
       _API_ERR=$(mktemp)
       trap 'rm -f "$_API_TMP" "$_API_ERR"' EXIT
-      if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename | @json' \
+      if gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | [.filename, .previous_filename // empty] | @json' \
            > "$_API_TMP" 2> "$_API_ERR"; then
-        _CHANGED_JSON=$(jq -s '.' "$_API_TMP")
+        # Each line has the name and, for a renamed file, the old name.
+        _CHANGED_JSON=$(jq -s 'map(.[0])' "$_API_TMP")
+        _API_CHANGED_JSON=$(jq -s 'add // []' "$_API_TMP")
         if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
           _API_ROOT=$(repo_relative_root || true)
           if [ -z "$_API_ROOT" ]; then
@@ -584,26 +604,6 @@ fallow_scope_main() {
       printf '%s\n' "$_CHANGED_JSON" > "$CHANGED_FILES_FILE"
     else
       echo "::warning::Could not determine changed files for --changed-since scoping. Use fetch-depth: 0 in actions/checkout for best results."
-    fi
-  fi
-
-  # The config change is checked first, so `fallow config show` runs only when a
-  # config file changed.
-  CONFIG_SCOPE_TRIGGER=""
-  if printf '%s' "$_CHANGED_JSON" | jq -e 'length > 0' >/dev/null 2>&1; then
-    CONFIG_SCOPE_TRIGGER=$(find_changed_fallow_config "$_CHANGED_JSON" || true)
-  fi
-  if [ -n "$CONFIG_SCOPE_TRIGGER" ] && is_dead_code_baseline_command; then
-    if [ "$AUTO_CHANGED_SINCE" = "true" ]; then
-      if [ "$USER_DIFF_FILE" = "true" ]; then
-        echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed, so auto changed-since scoping is disabled for dead-code baseline comparison. The explicit diff file remains active and may still hide baseline drift until an unscoped run." >&2
-      else
-        echo "::warning::fallow: dead-code baseline comparison is running unscoped because '${CONFIG_SCOPE_TRIGGER}' changed. Fallow config can change baseline membership; downstream PR filtering is disabled for this run." >&2
-      fi
-      INPUT_CHANGED_SINCE=""
-      rm -f "$CHANGED_FILES_FILE" "$AUTO_DIFF_FILE"
-    else
-      echo "::warning::fallow: '${CONFIG_SCOPE_TRIGGER}' changed while dead-code baseline comparison is explicitly scoped. Fallow config can change baseline membership, so baseline drift may stay hidden until an unscoped run." >&2
     fi
   fi
 
@@ -679,11 +679,20 @@ fallow_scope_main() {
     fi
   fi
 
+  # --- Config change with a dead-code baseline ---
+  # A Fallow config can add findings in files that the pull request does not
+  # change. The automatic scope hides them, so the analysis then covers the
+  # whole project. The mutation run and the review still use the diff.
+  FALLOW_SCOPE_WHOLE_PROJECT=false
+  if [ -n "${INPUT_CHANGED_SINCE:-}" ]; then
+    fallow_scope_check_config_change
+  fi
+
   FALLOW_SCOPE_CHANGED_SINCE="${INPUT_CHANGED_SINCE:-}"
   FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE="$CHANGED_FILES_UNAVAILABLE"
   FALLOW_ARTIFACTS_DIR="$ARTIFACTS_DIR"
   export FALLOW_SCOPE_CHANGED_SINCE FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE \
-    FALLOW_ARTIFACTS_DIR
+    FALLOW_SCOPE_WHOLE_PROJECT FALLOW_ARTIFACTS_DIR
   if [ -n "$FALLOW_DIFF_FILE" ]; then
     export FALLOW_DIFF_FILE
   else
@@ -703,6 +712,7 @@ fallow_scope_main() {
       printf '%s\n' \
         "FALLOW_SCOPE_CHANGED_SINCE=${FALLOW_SCOPE_CHANGED_SINCE}" \
         "FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE=${FALLOW_SCOPE_CHANGED_FILES_UNAVAILABLE}" \
+        "FALLOW_SCOPE_WHOLE_PROJECT=${FALLOW_SCOPE_WHOLE_PROJECT}" \
         "FALLOW_ARTIFACTS_DIR=${FALLOW_ARTIFACTS_DIR}"
       if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
         printf '%s\n' "FALLOW_DIFF_FILE=${FALLOW_DIFF_FILE}"
