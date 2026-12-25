@@ -249,12 +249,11 @@ export const fitLensNavigation = (
 
 const LENS_BY_ID = new Map<Lens, LensDefinition>(LENSES.map((lens) => [lens.id, lens]));
 
-const LEGACY_LENS_ALIASES: Readonly<Record<string, Lens>> = {
-  deadcode: "unused",
-  duplication: "duplication",
-  boundaries: "architecture",
-  hotspots: "health",
-};
+const LEGACY_LENS_ALIASES: ReadonlyMap<string, Lens> = new Map([
+  ["deadcode", "unused"],
+  ["boundaries", "architecture"],
+  ["hotspots", "health"],
+]);
 
 export const lensById = (lens: Lens): LensDefinition => {
   const definition = LENS_BY_ID.get(lens);
@@ -264,8 +263,8 @@ export const lensById = (lens: Lens): LensDefinition => {
 
 export const parseLens = (value: string | null): Lens | null => {
   if (value === null) return null;
-  const alias = LEGACY_LENS_ALIASES[value];
-  if (alias) return alias;
+  const alias = LEGACY_LENS_ALIASES.get(value);
+  if (alias !== undefined) return alias;
   return LENSES.find((lens) => lens.id === value)?.id ?? null;
 };
 
