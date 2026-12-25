@@ -746,21 +746,8 @@ fn non_flow_syntax_error_keeps_dead_code_errors_and_audit_fails() {
     .expect("package.json");
     std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").expect("index.ts");
 
-    let run_git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.com")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.com")
-            .status()
-            .expect("run git");
-        assert!(status.success(), "git {args:?} failed");
-    };
-    run_git(&["init", "-q"]);
-    run_git(&["add", "."]);
-    run_git(&["commit", "-q", "-m", "base"]);
+    git(root, &["init", "-q"]);
+    commit_all(root, "base");
 
     std::fs::write(
         root.join("src/index.ts"),
@@ -768,8 +755,7 @@ fn non_flow_syntax_error_keeps_dead_code_errors_and_audit_fails() {
     )
     .expect("broken index.ts");
     std::fs::write(root.join("src/dead.ts"), "export const dead = 2;\n").expect("dead.ts");
-    run_git(&["add", "."]);
-    run_git(&["commit", "-q", "-m", "add broken ts and dead file"]);
+    commit_all(root, "add broken ts and dead file");
 
     let (output, json) = run_json(&dir, "dead-code", &[]);
     assert_eq!(
