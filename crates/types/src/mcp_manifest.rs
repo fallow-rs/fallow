@@ -916,6 +916,15 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         ),
     },
     CapabilityParityRow {
+        capability: "batched graph and fact queries",
+        api_runner: Some("run_graph_query"),
+        napi_export: None,
+        mcp_tool: None,
+        omission_note: Some(
+            "Programmatic Rust API query runner; JavaScript projects query the same index through fallow.config.ts customRules.",
+        ),
+    },
+    CapabilityParityRow {
         capability: "shortest import path",
         api_runner: Some("run_trace_import_path"),
         napi_export: None,
