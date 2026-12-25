@@ -1038,7 +1038,7 @@ The release workflow does these steps:
    musl: the mimalloc allocator, plus QuickJS in MCP and multicall.
 7. On the PGO legs, `.github/scripts/pgo-profile-match.mjs` counts the
    warnings for functions without a profile record in the log of the first
-   build. The leg fails when that count is more than 20% of the profile
+   build. The leg fails when that count is more than 1% of the profile
    functions. Do not count the log of the second build: Cargo prints the
    stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
@@ -1229,7 +1229,7 @@ other PGO targets need runners that run only in a release. It builds
 and compares the held-out fixtures query, vite, and astro with interleaved
 runs. The gate fails when these conditions occur:
 
-- More than 20% of the profile functions have no profile record in the PGO
+- More than 1% of the profile functions have no profile record in the PGO
   build.
 - The PGO geomean wall time on Linux x64 is not at least 5% lower than base.
 - A PGO binary is larger than its base binary.
