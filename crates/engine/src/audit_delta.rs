@@ -165,7 +165,8 @@ impl AuditDeadCodeDeltaState {
             &base_modules,
             false,
             &self.entry_points,
-        );
+        )
+        .ok()?;
         let script_used_packages = prelude.script_used_packages();
         prelude.finish();
         base_config.rules = saved_rules;
@@ -742,10 +743,13 @@ fn run_dead_code_pipeline_capturing_delta(
     } = input;
     let config = &session.config;
     let discovery = &session.discovery;
-    let cancellation = session.cancellation.as_deref();
     let _manifest_reads = fallow_config::begin_manifest_read_pass();
     let stopped = |stage: &str| -> EngineResult<()> {
-        if cancellation.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
+        if session
+            .cancellation
+            .as_deref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst))
+        {
             return Err(EngineError::cancelled(stage));
         }
         Ok(())
@@ -776,7 +780,7 @@ fn run_dead_code_pipeline_capturing_delta(
         &modules,
         true,
         &entry_points,
-    );
+    )?;
     finalize_head_detector_results(
         config,
         discovery,
@@ -809,17 +813,14 @@ fn run_dead_code_pipeline_capturing_delta(
     retention.finalize_trace(&config.root, &mut trace_provenance, &mut detector.results);
     prelude.finish();
     let file_hashes = retention.collect_file_hashes(&modules, discovery.files());
-    let delta_state = AuditDeadCodeDeltaState {
-        config: config.clone(),
-        prelude_parts: prelude.into_owned_parts(),
+    store_delta_state(
+        delta_slot,
+        session,
+        prelude.into_owned_parts(),
         entry_points,
-        workspaces: session.workspaces().to_vec(),
-        modules: Arc::clone(&modules),
+        &modules,
         delta_resolve,
-    };
-    if let Ok(mut slot) = delta_slot.lock() {
-        *slot = Some(Box::new(delta_state));
-    }
+    );
 
     Ok(SharedDeadCodeAnalysisArtifacts {
         results: detector.results,
@@ -831,6 +832,26 @@ fn run_dead_code_pipeline_capturing_delta(
         trace_provenance,
         file_hashes,
     })
+}
+
+fn store_delta_state(
+    delta_slot: &std::sync::Mutex<Option<Box<AuditDeadCodeDeltaState>>>,
+    session: &AnalysisSession,
+    prelude_parts: core_backend::OwnedDeadCodePreludeParts,
+    entry_points: core_backend::DeadCodeEntryPoints,
+    modules: &Arc<[ModuleInfo]>,
+    delta_resolve: Option<core_backend::DeltaResolveState>,
+) {
+    if let Ok(mut slot) = delta_slot.lock() {
+        *slot = Some(Box::new(AuditDeadCodeDeltaState {
+            config: session.config.clone(),
+            prelude_parts,
+            entry_points,
+            workspaces: session.workspaces().to_vec(),
+            modules: Arc::clone(modules),
+            delta_resolve,
+        }));
+    }
 }
 
 fn finalize_head_detector_results(

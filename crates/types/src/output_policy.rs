@@ -158,6 +158,7 @@ const fn policy_kind_noun(kind: PolicyRuleKind) -> &'static str {
         PolicyRuleKind::BannedExport => "export",
         PolicyRuleKind::GdpProofProducer | PolicyRuleKind::ProofProducer => "proof producer",
         PolicyRuleKind::BannedDependency => "dependency",
+        PolicyRuleKind::Custom => "custom rule",
     }
 }
 
@@ -171,6 +172,18 @@ fn policy_fix_description(violation: &PolicyViolation, is_manifest: bool, what: 
             None => format!(
                 "Remove banned dependency `{}` from `package.json`",
                 violation.matched
+            ),
+        };
+    }
+    if violation.kind == PolicyRuleKind::Custom {
+        return match &violation.message {
+            Some(message) => format!(
+                "Resolve custom rule `{}/{}`: {message}",
+                violation.pack, violation.rule_id
+            ),
+            None => format!(
+                "Resolve custom rule `{}/{}`",
+                violation.pack, violation.rule_id
             ),
         };
     }
@@ -200,6 +213,11 @@ fn policy_fix_note(
         "This check resolves the gdp-ts factory through static imports and unambiguous re-exports. Move proof creation to an allowed module. It does not verify authorization logic or follow arbitrary wrappers.".to_owned()
     } else if violation.kind == PolicyRuleKind::ProofProducer {
         "This check resolves the configured proof factories through static imports and unambiguous re-exports. Create each proof kind once, in an allowed module. It does not verify authorization logic or follow arbitrary wrappers.".to_owned()
+    } else if violation.kind == PolicyRuleKind::Custom {
+        format!(
+            "Custom rule `{}/{}` from the code config reported this finding.",
+            violation.pack, violation.rule_id,
+        )
     } else {
         format!(
             "Rule `{}/{}` from the configured rule packs bans this {what}. The check is syntactic: it does not follow aliased or re-bound callees, and import matching uses the raw specifier",
@@ -218,6 +236,11 @@ fn push_suppression_actions(
         (
             "Suppress this banned-dependency rule with an inline comment above the line",
             "Suppress this banned-dependency rule with a file-level comment at the top of the file",
+        )
+    } else if violation.kind == PolicyRuleKind::Custom {
+        (
+            "Suppress this custom rule with an inline comment above the line",
+            "Suppress this custom rule with a file-level comment at the top of the file",
         )
     } else {
         (
@@ -327,5 +350,26 @@ mod tests {
         ));
         assert_eq!(finding.actions.len(), 3);
         assert!(fix_description(&finding).starts_with("Replace the `@gdp-ts/core"));
+    }
+
+    #[test]
+    fn custom_rule_finding_uses_custom_fix_text_and_scoped_suppression() {
+        let finding = PolicyViolationFinding::with_actions(PolicyViolation {
+            path: PathBuf::from("src/app.ts"),
+            line: 4,
+            col: 0,
+            pack: "team".to_owned(),
+            rule_id: "no-deep-import".to_owned(),
+            kind: PolicyRuleKind::Custom,
+            matched: "@acme/internal/secret".to_owned(),
+            severity: PolicyViolationSeverity::Error,
+            message: Some("Import from @acme/public instead.".to_owned()),
+        });
+        assert_eq!(finding.actions.len(), 3);
+        assert_eq!(
+            fix_description(&finding),
+            "Resolve custom rule `team/no-deep-import`: Import from @acme/public instead."
+        );
+        assert!(fix_note(&finding).contains("Custom rule `team/no-deep-import`"));
     }
 }

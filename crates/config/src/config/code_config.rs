@@ -70,8 +70,8 @@ pub struct CodeRuleMeta {
     pub namespace: String,
     /// Rule identifier (maps to `PolicyViolation.rule_id`).
     pub id: String,
-    /// Configured default severity.
-    pub severity: Severity,
+    /// Configured default severity (`None` inherits `rules."policy-violation"`).
+    pub severity: Option<Severity>,
     /// Root-relative inclusion globs (empty means all files).
     pub files: Vec<String>,
     /// Root-relative exclusion globs.
@@ -104,7 +104,17 @@ pub struct CodeGlobInput {
     pub sha256: String,
 }
 
-/// All filesystem and module inputs observed while evaluating a code config.
+/// One environment variable read through `ctx.env.get` during code-config
+/// evaluation, recording only a hash of its value (never raw secret text).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeEnvInput {
+    /// Environment variable name.
+    pub name: String,
+    /// SHA-256 hex digest of the value, or `None` when unset.
+    pub sha256: Option<String>,
+}
+
+/// All filesystem, module, and environment inputs observed while evaluating a code config.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeInputs {
     /// Local module files loaded by the config, sorted by path.
@@ -113,6 +123,8 @@ pub struct CodeInputs {
     pub files: Vec<CodeFileInput>,
     /// Glob queries executed through `ctx.fs.glob`, sorted by pattern.
     pub globs: Vec<CodeGlobInput>,
+    /// Environment variables read through `ctx.env.get`, sorted by name.
+    pub env: Vec<CodeEnvInput>,
     /// Whether the config imported at least one bare package specifier.
     pub bare_imports: bool,
 }
@@ -140,6 +152,135 @@ pub struct CodeConfigState {
     pub config_path: PathBuf,
     /// Whether the worker had `module.registerHooks` active during evaluation.
     pub load_hook: bool,
+}
+
+impl CodeConfigState {
+    /// Stable digest covering custom rules and every tracked module, file,
+    /// glob, and `ctx.env.get` input. Returns `None` when `manifest.rules` is
+    /// empty so JSON configs and code configs without `customRules` keep their
+    /// existing `af1:` identity unchanged.
+    #[must_use]
+    pub fn code_digest(&self) -> Option<String> {
+        if self.manifest.rules.is_empty() {
+            return None;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        parts.push("code-rules-v1".to_owned());
+        for rule in &self.manifest.rules {
+            parts.push(format!(
+                "rule:{}/{}:{}:{}:{}",
+                rule.namespace,
+                rule.id,
+                rule.severity.map_or("inherit", |s| match s {
+                    Severity::Error => "error",
+                    Severity::Warn => "warn",
+                    Severity::Off => "off",
+                }),
+                rule.files.join(","),
+                rule.exclude.join(","),
+            ));
+        }
+        let base_dir = self.config_path.parent();
+        let norm_path = |p: &Path| -> String {
+            let rel = base_dir
+                .and_then(|base| p.strip_prefix(base).ok())
+                .unwrap_or(p);
+            rel.to_string_lossy().replace('\\', "/")
+        };
+        for module in &self.inputs.modules {
+            parts.push(format!(
+                "mod:{}:{}",
+                norm_path(&module.path),
+                module.sha256.as_deref().unwrap_or("<missing>"),
+            ));
+        }
+        for file in &self.inputs.files {
+            parts.push(format!(
+                "file:{}:{}",
+                norm_path(&file.path),
+                file.sha256.as_deref().unwrap_or("<missing>"),
+            ));
+        }
+        for glob in &self.inputs.globs {
+            parts.push(format!("glob:{}:{}", glob.pattern, glob.sha256));
+        }
+        for env in &self.inputs.env {
+            parts.push(format!(
+                "env:{}:{}",
+                env.name,
+                env.sha256.as_deref().unwrap_or("<unset>"),
+            ));
+        }
+        let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        Some(fallow_types::identity::fnv1a64_parts(&refs))
+    }
+}
+
+/// Validates custom-rule namespaces, ids, globs, and collisions with reserved
+/// or configured rule-pack names.
+///
+/// # Errors
+///
+/// Returns a [`CodeConfigError`] with [`CodeConfigErrorKind::InvalidExport`] on
+/// invalid identifiers, duplicate `(namespace, id)` pairs, bad globs, or
+/// collisions with `banned-dependencies` or any pack name in `pack_names`.
+pub fn validate_code_custom_rules(
+    config_path: &Path,
+    rules: &[CodeRuleMeta],
+    pack_names: &[&str],
+) -> Result<(), Box<CodeConfigError>> {
+    let invalid = |message: String| {
+        Box::new(CodeConfigError {
+            kind: CodeConfigErrorKind::InvalidExport,
+            path: config_path.to_path_buf(),
+            message,
+            hint: None,
+            location: None,
+            stderr_tail: None,
+        })
+    };
+    let mut seen: rustc_hash::FxHashSet<(&str, &str)> = rustc_hash::FxHashSet::default();
+    for rule in rules {
+        if !fallow_types::suppress::is_valid_policy_identifier(&rule.namespace) {
+            return Err(invalid(format!(
+                "custom rule namespace '{}' is invalid; use lowercase ASCII letters, digits, hyphens, or underscores",
+                rule.namespace
+            )));
+        }
+        if !fallow_types::suppress::is_valid_policy_identifier(&rule.id) {
+            return Err(invalid(format!(
+                "custom rule id '{}' in namespace '{}' is invalid; use lowercase ASCII letters, digits, hyphens, or underscores",
+                rule.id, rule.namespace
+            )));
+        }
+        if rule.namespace == fallow_types::suppress::BANNED_DEPENDENCIES_PACK {
+            return Err(invalid(format!(
+                "custom rule namespace '{}' is reserved for top-level `bannedDependencies`",
+                rule.namespace
+            )));
+        }
+        if pack_names.contains(&rule.namespace.as_str()) {
+            return Err(invalid(format!(
+                "custom rule namespace '{}' collides with configured rule pack '{}'",
+                rule.namespace, rule.namespace
+            )));
+        }
+        if !seen.insert((rule.namespace.as_str(), rule.id.as_str())) {
+            return Err(invalid(format!(
+                "duplicate custom rule '{}/{}'; each custom rule must have a unique namespace/id pair",
+                rule.namespace, rule.id
+            )));
+        }
+        for glob in rule.files.iter().chain(rule.exclude.iter()) {
+            if let Err(err) = crate::compile_path_glob(glob) {
+                return Err(invalid(format!(
+                    "custom rule '{}/{}' has invalid glob '{}': {err}",
+                    rule.namespace, rule.id, glob
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Output of one successful [`CodeConfigEvaluator::evaluate`] call.
@@ -181,6 +322,8 @@ pub enum CodeConfigErrorKind {
     Protocol,
     /// An `extends` entry targeted a code config file.
     Extends,
+    /// A custom rule `check(ctx)` function threw an unhandled error.
+    RuleFailed,
 }
 
 impl CodeConfigErrorKind {
@@ -196,6 +339,7 @@ impl CodeConfigErrorKind {
             Self::Timeout => "FALLOW_CODE_CONFIG_TIMEOUT",
             Self::Protocol => "FALLOW_CODE_CONFIG_PROTOCOL",
             Self::Extends => "FALLOW_CODE_CONFIG_EXTENDS",
+            Self::RuleFailed => "FALLOW_CODE_RULE_FAILED",
         }
     }
 

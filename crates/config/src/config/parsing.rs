@@ -958,6 +958,7 @@ impl FallowConfig {
             let mut config =
                 Self::from_merged(path, &merged, &resolver.local_values, production_sources)?;
             config.code = code_state;
+            config.validate_code_custom_rules()?;
             return Ok(config);
         }
         // Validate the authored document first. Projection must not hide a
@@ -981,7 +982,31 @@ impl FallowConfig {
         config.code = code_state;
         config.set_paths(paths);
         config.check_merged_values()?;
+        config.validate_code_custom_rules()?;
         Ok(config)
+    }
+
+    fn validate_code_custom_rules(&self) -> miette::Result<()> {
+        let Some(code) = &self.code else {
+            return Ok(());
+        };
+        if code.manifest.rules.is_empty() {
+            return Ok(());
+        }
+        let inline_pack_names: Vec<&str> = self
+            .rule_packs
+            .iter()
+            .filter_map(|entry| match entry {
+                crate::rule_pack::RulePackRef::Inline(def) => Some(def.name.as_str()),
+                crate::rule_pack::RulePackRef::Path(_) => None,
+            })
+            .collect();
+        super::validate_code_custom_rules(
+            &code.config_path,
+            &code.manifest.rules,
+            &inline_pack_names,
+        )
+        .map_err(|err| miette::Report::new(*err))
     }
 
     /// The local files that a load of the config file at `path` reads.

@@ -12,11 +12,12 @@ mod worker_host;
 mod worker_install;
 
 pub use protocol::{
-    PROTOCOL_VERSION, WorkerFileInput, WorkerGlobInput, WorkerInputs, WorkerManifest,
-    WorkerRuleMeta, WorkerRuntimeInfo, WorkspaceHint,
+    HostQueryItem, MAX_HOST_QUERY_FRAMES, MAX_QUERIES_PER_FRAME, PROTOCOL_VERSION, RULES_TIMEOUT,
+    RuleTarget, WorkerCustomFinding, WorkerEnvInput, WorkerFileInput, WorkerGlobInput,
+    WorkerInputs, WorkerManifest, WorkerRuleMeta, WorkerRuleStat, WorkerRuntimeInfo, WorkspaceHint,
 };
 pub use worker_host::{
-    EvalConfigRequest, EvalConfigResult, WorkerError, WorkerErrorKind, WorkerErrorLocation,
-    evaluate_config_once,
+    EvalConfigRequest, EvalConfigResult, RunRulesRequest, RunRulesResult, WorkerError,
+    WorkerErrorKind, WorkerErrorLocation, evaluate_config_once, run_custom_rules_once,
 };
 pub use worker_install::WorkerInstallDir;

@@ -1057,6 +1057,121 @@ pub(super) fn policy_finding(
     finding
 }
 
+/// Raw finding emitted by a code-config custom rule before `fallow-core`
+/// applies file globs, severity overrides, inline suppressions, and
+/// stale-suppression accounting.
+#[derive(Debug, Clone)]
+pub struct RawCustomPolicyFinding {
+    /// Rule namespace (maps to `PolicyViolation.pack`).
+    pub namespace: String,
+    /// Rule identifier (maps to `PolicyViolation.rule_id`).
+    pub rule_id: String,
+    /// Project-root-relative path using forward slashes.
+    pub path: std::path::PathBuf,
+    /// 1-based line number.
+    pub line: u32,
+    /// 0-based column offset.
+    pub col: u32,
+    /// Optional matched text (defaults to `<namespace>/<rule_id>`).
+    pub matched: Option<String>,
+    /// Optional author remediation message.
+    pub message: Option<String>,
+}
+
+/// Resolve raw findings emitted by code-config `customRules`, applying file
+/// scope globs, path overrides, per-rule severity, and inline policy
+/// suppressions so stale-suppression accounting sees every consumed marker.
+pub(super) fn resolve_custom_policy_findings(
+    graph: &ModuleGraph,
+    config: &ResolvedConfig,
+    suppressions: &SuppressionContext<'_>,
+    raw_findings: &[RawCustomPolicyFinding],
+) -> Vec<PolicyViolationFinding> {
+    if raw_findings.is_empty() {
+        return Vec::new();
+    }
+    let Some(code) = &config.code else {
+        return Vec::new();
+    };
+    if code.manifest.rules.is_empty() {
+        return Vec::new();
+    }
+
+    let below_base = config.path_below_config_base();
+    let rule_scopes: FxHashMap<
+        (&str, &str),
+        (&fallow_config::CodeRuleMeta, ConfigGlobs, ConfigGlobs),
+    > = code
+        .manifest
+        .rules
+        .iter()
+        .map(|meta| {
+            (
+                (meta.namespace.as_str(), meta.id.as_str()),
+                (
+                    meta,
+                    ConfigGlobs::compile(&below_base, &meta.files),
+                    ConfigGlobs::compile(&below_base, &meta.exclude),
+                ),
+            )
+        })
+        .collect();
+    let files_by_rel = relative_paths(graph, config);
+
+    let mut findings = Vec::new();
+    for raw in raw_findings {
+        let Some((meta, files_glob, exclude_glob)) =
+            rule_scopes.get(&(raw.namespace.as_str(), raw.rule_id.as_str()))
+        else {
+            continue;
+        };
+        let rel_str = raw
+            .path
+            .strip_prefix(&config.root)
+            .unwrap_or(&raw.path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let rel_str = rel_str.strip_prefix("./").unwrap_or(&rel_str);
+        if (!files_glob.is_empty() && !files_glob.is_match(rel_str))
+            || exclude_glob.is_match(rel_str)
+        {
+            continue;
+        }
+        let abs_path = config.root.join(rel_str);
+        let master = config.resolve_rules_for_path(&abs_path).policy_violation;
+        if master == Severity::Off {
+            continue;
+        }
+        let severity = match meta.severity.unwrap_or(master) {
+            Severity::Off => continue,
+            Severity::Error => PolicyViolationSeverity::Error,
+            Severity::Warn => PolicyViolationSeverity::Warn,
+        };
+        let line = raw.line.max(1);
+        if let Some(&file_id) = files_by_rel.get(rel_str)
+            && suppressions.is_policy_suppressed(file_id, line, &raw.namespace, &raw.rule_id)
+        {
+            continue;
+        }
+        let matched = raw
+            .matched
+            .clone()
+            .unwrap_or_else(|| format!("{}/{}", raw.namespace, raw.rule_id));
+        findings.push(PolicyViolationFinding::with_actions(PolicyViolation {
+            path: abs_path,
+            line,
+            col: raw.col,
+            pack: raw.namespace.clone(),
+            rule_id: raw.rule_id.clone(),
+            kind: PolicyRuleKind::Custom,
+            matched,
+            severity,
+            message: raw.message.clone(),
+        }));
+    }
+    findings
+}
+
 /// Per-module emission context shared across every `banned-import` site check.
 struct BannedImportCtx<'a> {
     node: &'a crate::graph::ModuleNode,

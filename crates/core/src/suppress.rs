@@ -905,6 +905,14 @@ fn policy_rule_exists(config: &ResolvedConfig, target: &PolicyRuleSuppression) -
     {
         return true;
     }
+    if config.code.as_ref().is_some_and(|code| {
+        code.manifest
+            .rules
+            .iter()
+            .any(|rule| rule.namespace == target.pack && rule.id == target.rule_id)
+    }) {
+        return true;
+    }
     config.rule_packs.iter().any(|pack| {
         pack.name == target.pack && pack.rules.iter().any(|rule| rule.id == target.rule_id)
     })
@@ -914,6 +922,15 @@ fn policy_rule_is_disabled(config: &ResolvedConfig, target: &PolicyRuleSuppressi
     if target.pack == fallow_types::suppress::BANNED_DEPENDENCIES_PACK
         && config.banned_dependencies.is_disabled(&target.rule_id)
     {
+        return true;
+    }
+    if config.code.as_ref().is_some_and(|code| {
+        code.manifest.rules.iter().any(|rule| {
+            rule.namespace == target.pack
+                && rule.id == target.rule_id
+                && rule.severity == Some(Severity::Off)
+        })
+    }) {
         return true;
     }
     config.rule_packs.iter().any(|pack| {

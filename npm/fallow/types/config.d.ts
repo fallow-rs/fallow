@@ -6882,6 +6882,96 @@ export interface CodePlugin extends ExternalPluginDef {
   ): PluginContribution | undefined | Promise<PluginContribution | undefined>;
 }
 
+export interface ModulesFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly reachable?: boolean;
+  readonly entry?: boolean;
+}
+
+export interface TargetPathFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+}
+
+export interface CyclesFilter {
+  readonly files?: readonly string[];
+}
+
+export type ImportFactKind = "static" | "re-export" | "require" | "dynamic";
+
+export interface ImportsFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly source?: readonly string[];
+  readonly kind?: readonly ImportFactKind[];
+}
+
+export interface ExportsFilter {
+  readonly files?: readonly string[];
+  readonly exclude?: readonly string[];
+  readonly name?: readonly string[];
+  readonly isTypeOnly?: boolean;
+}
+
+export interface ModuleFact {
+  readonly path: string;
+  readonly workspace: string | null;
+  readonly isEntry: boolean;
+  readonly isReachable: boolean;
+  readonly importCount: number;
+  readonly exportCount: number;
+}
+
+export interface ImportFact {
+  readonly path: string;
+  readonly line: number;
+  readonly col: number;
+  readonly source: string;
+  readonly packageName: string | null;
+  readonly resolvedPath: string | null;
+  readonly kind: ImportFactKind;
+  readonly names: readonly string[];
+  readonly isTypeOnly: boolean;
+}
+
+export interface ExportFact {
+  readonly path: string;
+  readonly line: number;
+  readonly col: number;
+  readonly name: string;
+  readonly isTypeOnly: boolean;
+  readonly isDefault: boolean;
+}
+
+export interface GraphApi {
+  modules(filter?: ModulesFilter): Promise<ModuleFact[]>;
+  importers(path: string, filter?: TargetPathFilter): Promise<string[]>;
+  imports(path: string, filter?: TargetPathFilter): Promise<string[]>;
+  cycles(filter?: CyclesFilter): Promise<string[][]>;
+}
+
+export interface FactsApi {
+  imports(filter?: ImportsFilter): Promise<ImportFact[]>;
+  exports(filter?: ExportsFilter): Promise<ExportFact[]>;
+}
+
+export interface RuleFindingInput {
+  readonly path: string;
+  readonly line?: number;
+  readonly col?: number;
+  readonly matched?: string;
+  readonly message?: string;
+}
+
+export interface RuleContext {
+  readonly root: string;
+  readonly workspaces: readonly WorkspaceInfo[];
+  readonly graph: GraphApi;
+  readonly facts: FactsApi;
+  report(finding: RuleFindingInput): void;
+}
+
 export interface CustomRule {
   readonly namespace: string;
   readonly id: string;
@@ -6889,7 +6979,9 @@ export interface CustomRule {
   readonly files?: readonly string[];
   readonly exclude?: readonly string[];
   readonly message?: string;
-  readonly check?: (...args: readonly unknown[]) => unknown;
+  check(
+    ctx: RuleContext,
+  ): void | readonly RuleFindingInput[] | Promise<void | readonly RuleFindingInput[]>;
 }
 
 export interface CodeConfigInput extends Omit<FallowConfig, "framework"> {

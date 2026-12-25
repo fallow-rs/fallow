@@ -754,6 +754,50 @@ function classifyHint(err) {
   return null;
 }
 
+const MAX_HOST_QUERY_FRAMES = 256;
+const MAX_QUERIES_PER_FRAME = 64;
+
+let loadedCustomRules = [];
+let loadedCanonicalRoot = "";
+let loadedWorkspaces = Object.freeze([]);
+let nextHostQueryId = 1;
+const pendingHostQueries = new Map();
+
+function normalizeRuleFinding(rule, raw, canonicalRoot) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`custom rule '${rule.namespace}/${rule.id}' reported a non-object finding`);
+  }
+  if (typeof raw.path !== "string" || raw.path.trim().length === 0) {
+    throw new Error(`custom rule '${rule.namespace}/${rule.id}' reported a finding without a path`);
+  }
+  let relPath = normalizePosix(raw.path);
+  if (path.isAbsolute(raw.path)) {
+    relPath = normalizePosix(path.relative(canonicalRoot, raw.path));
+  } else {
+    relPath = relPath.replace(/^\.\//, "");
+  }
+  const line =
+    typeof raw.line === "number" && Number.isFinite(raw.line) && raw.line >= 1
+      ? Math.floor(raw.line)
+      : 1;
+  const col =
+    typeof raw.col === "number" && Number.isFinite(raw.col) && raw.col >= 0
+      ? Math.floor(raw.col)
+      : 0;
+  return {
+    namespace: rule.namespace,
+    id: rule.id,
+    path: relPath,
+    line,
+    col,
+    matched: raw.matched === undefined || raw.matched === null ? null : String(raw.matched),
+    message:
+      raw.message === undefined || raw.message === null
+        ? (rule.message ?? null)
+        : String(raw.message),
+  };
+}
+
 async function handleEvalConfig(req, runtimeInfo) {
   const canonicalRoot = fs.realpathSync(req.root);
   const canonicalConfig = fs.realpathSync(req.config_path);
@@ -763,21 +807,26 @@ async function handleEvalConfig(req, runtimeInfo) {
   trackedModules.add(canonicalConfig);
   bareImportSeen = false;
   activeFallbackRoots = Array.isArray(req.fallback_roots) ? req.fallback_roots : [];
+  loadedCustomRules = [];
+  loadedCanonicalRoot = canonicalRoot;
 
   const recordedFiles = new Map();
   const recordedGlobs = new Map();
   const recordedEnv = new Map();
+
+  const workspaces = Object.freeze(
+    Array.isArray(req.workspaces)
+      ? req.workspaces.map((w) => Object.freeze({ name: w.name, root: w.root }))
+      : [],
+  );
+  loadedWorkspaces = workspaces;
 
   const ctx = Object.freeze({
     root: canonicalRoot,
     configPath: canonicalConfig,
     fallowVersion: req.fallow_version ?? hostFallowVersion,
     runtime: Object.freeze({ ...runtimeInfo }),
-    workspaces: Object.freeze(
-      Array.isArray(req.workspaces)
-        ? req.workspaces.map((w) => Object.freeze({ name: w.name, root: w.root }))
-        : [],
-    ),
+    workspaces,
     env: Object.freeze(createEnvApi(recordedEnv)),
     fs: Object.freeze(createFsApi(canonicalRoot, recordedFiles, recordedGlobs)),
   });
@@ -822,14 +871,50 @@ async function handleEvalConfig(req, runtimeInfo) {
           });
           return;
         }
-        for (const rule of working.customRules) {
-          if (!rule || typeof rule !== "object") continue;
-          manifestRules.push({
+        for (let i = 0; i < working.customRules.length; i += 1) {
+          const rule = working.customRules[i];
+          if (!rule || typeof rule !== "object" || Array.isArray(rule)) {
+            sendFrame({
+              kind: "error",
+              id: req.id,
+              code: "invalid_export",
+              message: `\`customRules[${i}]\` must be a rule object.`,
+            });
+            return;
+          }
+          if (typeof rule.check !== "function") {
+            sendFrame({
+              kind: "error",
+              id: req.id,
+              code: "invalid_export",
+              message: `\`customRules[${i}]\` (${String(rule.namespace ?? "")}/${String(rule.id ?? "")}) must define a \`check(ctx)\` function.`,
+            });
+            return;
+          }
+          const severity =
+            rule.severity === undefined || rule.severity === null ? null : String(rule.severity);
+          if (severity !== null && !["error", "warn", "off"].includes(severity)) {
+            sendFrame({
+              kind: "error",
+              id: req.id,
+              code: "invalid_export",
+              message: `\`customRules[${i}].severity\` must be "error", "warn", or "off".`,
+            });
+            return;
+          }
+          const meta = {
             namespace: String(rule.namespace ?? ""),
             id: String(rule.id ?? ""),
-            severity: rule.severity ?? "error",
+            severity,
             files: Array.isArray(rule.files) ? rule.files.map(String) : [],
             exclude: Array.isArray(rule.exclude) ? rule.exclude.map(String) : [],
+          };
+          manifestRules.push(meta);
+          loadedCustomRules.push({
+            ...meta,
+            message:
+              rule.message === undefined || rule.message === null ? null : String(rule.message),
+            check: rule.check,
           });
         }
       }
@@ -857,6 +942,10 @@ async function handleEvalConfig(req, runtimeInfo) {
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([pattern, hash]) => ({ pattern, sha256: hash }));
 
+    const envEntries = [...recordedEnv.entries()]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, hash]) => ({ name, sha256: hash }));
+
     sendFrame({
       kind: "eval_result",
       id: req.id,
@@ -868,6 +957,7 @@ async function handleEvalConfig(req, runtimeInfo) {
         modules: moduleEntries,
         files: fileEntries,
         globs: globEntries,
+        env: envEntries,
         bare_imports: bareImportSeen,
       },
     });
@@ -886,6 +976,149 @@ async function handleEvalConfig(req, runtimeInfo) {
   } finally {
     activeFallbackRoots = [];
   }
+}
+
+async function handleRunRules(req) {
+  let framesSent = 0;
+  let totalQueries = 0;
+  let pendingBatch = [];
+  let flushScheduled = false;
+
+  function flushBatch() {
+    flushScheduled = false;
+    if (pendingBatch.length === 0) return;
+    const batch = pendingBatch;
+    pendingBatch = [];
+
+    for (let offset = 0; offset < batch.length; offset += MAX_QUERIES_PER_FRAME) {
+      const chunk = batch.slice(offset, offset + MAX_QUERIES_PER_FRAME);
+      if (framesSent >= MAX_HOST_QUERY_FRAMES) {
+        const limitErr = new Error(
+          `custom rules exceeded the ${MAX_HOST_QUERY_FRAMES}-frame host query limit`,
+        );
+        for (const item of chunk) {
+          item.reject(limitErr);
+        }
+        continue;
+      }
+      framesSent += 1;
+      const qid = nextHostQueryId;
+      nextHostQueryId += 1;
+      const promise = new Promise((resolve, reject) => {
+        pendingHostQueries.set(qid, { resolve, reject });
+      });
+      sendFrame({
+        kind: "host_query",
+        id: qid,
+        request: req.id,
+        queries: chunk.map((item) => ({ op: item.op, params: item.params })),
+      });
+      void (async () => {
+        try {
+          const results = await promise;
+          for (let i = 0; i < chunk.length; i += 1) {
+            const entry = results[i];
+            if (
+              entry &&
+              typeof entry === "object" &&
+              typeof entry.__fallow_query_error === "string"
+            ) {
+              chunk[i].reject(new Error(entry.__fallow_query_error));
+            } else {
+              chunk[i].resolve(entry);
+            }
+          }
+        } catch (err) {
+          for (const item of chunk) {
+            item.reject(err);
+          }
+        }
+      })();
+    }
+  }
+
+  function batchQuery(op, params) {
+    totalQueries += 1;
+    return new Promise((resolve, reject) => {
+      pendingBatch.push({ op, params: params ?? {}, resolve, reject });
+      if (!flushScheduled) {
+        flushScheduled = true;
+        queueMicrotask(flushBatch);
+      }
+    });
+  }
+
+  const graphApi = Object.freeze({
+    modules: (filter) => batchQuery("graph.modules", filter ?? {}),
+    importers: (targetPath, filter) =>
+      batchQuery("graph.importers", { ...filter, path: targetPath }),
+    imports: (targetPath, filter) => batchQuery("graph.imports", { ...filter, path: targetPath }),
+    cycles: (filter) => batchQuery("graph.cycles", filter ?? {}),
+  });
+
+  const factsApi = Object.freeze({
+    imports: (filter) => batchQuery("facts.imports", filter ?? {}),
+    exports: (filter) => batchQuery("facts.exports", filter ?? {}),
+  });
+
+  const requestedKeys =
+    Array.isArray(req.rules) && req.rules.length > 0
+      ? new Set(req.rules.map((r) => `${r.namespace}/${r.id}`))
+      : null;
+
+  const allFindings = [];
+  const allStats = [];
+
+  for (const rule of loadedCustomRules) {
+    if (requestedKeys && !requestedKeys.has(`${rule.namespace}/${rule.id}`)) {
+      continue;
+    }
+    const startMs = Date.now();
+    const queriesBefore = totalQueries;
+    const ruleFindings = [];
+    const report = (finding) => {
+      ruleFindings.push(normalizeRuleFinding(rule, finding, loadedCanonicalRoot));
+    };
+    const ruleCtx = Object.freeze({
+      root: loadedCanonicalRoot,
+      workspaces: loadedWorkspaces,
+      graph: graphApi,
+      facts: factsApi,
+      report,
+    });
+    try {
+      const returned = await rule.check(ruleCtx);
+      if (Array.isArray(returned)) {
+        for (const item of returned) {
+          report(item);
+        }
+      }
+    } catch (err) {
+      const location = extractLocation(err, loadedCanonicalRoot);
+      sendFrame({
+        kind: "error",
+        id: req.id,
+        code: "rule_failed",
+        message: `custom rule '${rule.namespace}/${rule.id}' failed: ${err instanceof Error ? err.message : String(err)}`,
+        location,
+      });
+      return;
+    }
+    allFindings.push(...ruleFindings);
+    allStats.push({
+      namespace: rule.namespace,
+      id: rule.id,
+      ms: Date.now() - startMs,
+      queries: totalQueries - queriesBefore,
+    });
+  }
+
+  sendFrame({
+    kind: "rules_result",
+    id: req.id,
+    findings: allFindings,
+    stats: allStats,
+  });
 }
 
 async function main() {
@@ -948,6 +1181,11 @@ async function main() {
       return;
     }
 
+    if (msg.kind === "run_rules") {
+      await handleRunRules(msg);
+      return;
+    }
+
     if (msg.kind === "shutdown") {
       process.exit(0);
     }
@@ -968,10 +1206,33 @@ async function main() {
     while ((idx = buffer.indexOf("\n")) !== -1) {
       const line = buffer.slice(0, idx);
       buffer = buffer.slice(idx + 1);
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        // Defer malformed JSON handling to processLine so error framing stays uniform.
+      }
+      if (parsed && parsed.kind === "host_result") {
+        const pending = pendingHostQueries.get(parsed.id);
+        if (pending) {
+          pendingHostQueries.delete(parsed.id);
+          pending.resolve(Array.isArray(parsed.results) ? parsed.results : []);
+        }
+        continue;
+      }
+      if (parsed && parsed.kind === "shutdown") {
+        process.exit(0);
+      }
       chain = chain.then(() => processLine(line));
     }
   });
   process.stdin.on("end", () => {
+    for (const pending of pendingHostQueries.values()) {
+      pending.reject(new Error("host closed stdin while waiting for host_result"));
+    }
+    pendingHostQueries.clear();
     chain.then(() => process.exit(125));
   });
 }

@@ -141,6 +141,7 @@ mod orchestration {
             false,
             &FxHashSet::default(),
             &[],
+            &[],
         )
     }
 
@@ -402,6 +403,7 @@ mod orchestration {
             false, // collect_usages = false
             &FxHashSet::default(),
             &[],
+            &[],
         );
         assert!(
             results_no_collect.export_usages.is_empty(),
@@ -417,6 +419,7 @@ mod orchestration {
             &[],
             true, // collect_usages = true
             &FxHashSet::default(),
+            &[],
             &[],
         );
         assert!(
@@ -503,6 +506,7 @@ mod orchestration {
             &modules,
             false,
             &FxHashSet::default(),
+            &[],
             &[],
         );
 
@@ -621,6 +625,7 @@ mod orchestration {
             &modules,
             false,
             &FxHashSet::default(),
+            &[],
             &[],
         );
 

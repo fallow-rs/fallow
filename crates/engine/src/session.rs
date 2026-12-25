@@ -1239,7 +1239,7 @@ fn run_engine_owned_dead_code_pipeline(
         &modules,
         collect_usages,
         &entry_points,
-    );
+    )?;
     detector.results.shared_state = crate::shared_state::inventory(
         config,
         &modules,

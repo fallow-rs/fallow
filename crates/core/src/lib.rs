@@ -209,6 +209,18 @@ pub struct DeadCodeBackendPrelude<'a> {
 }
 
 impl DeadCodeBackendPrelude<'_> {
+    /// Resolved configuration bound to this pipeline prelude.
+    #[must_use]
+    pub const fn config(&self) -> &ResolvedConfig {
+        self.config
+    }
+
+    /// Discovered workspaces bound to this pipeline prelude.
+    #[must_use]
+    pub fn workspaces(&self) -> &[fallow_config::WorkspaceInfo] {
+        &self.discovery.workspaces
+    }
+
     #[must_use]
     pub fn timings(&self) -> DeadCodePreludeTimings {
         DeadCodePreludeTimings {
@@ -373,6 +385,17 @@ pub fn build_dead_code_graph(
     }
 }
 
+pub use analyze::RawCustomPolicyFinding;
+
+/// Optional detector pass inputs bundled beside the core graph and modules.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DeadCodeDetectorOptions<'a> {
+    /// Whether to collect export usage sites for editor/LSP consumers.
+    pub collect_usages: bool,
+    /// Raw policy findings emitted by code-config `customRules`.
+    pub custom_findings: &'a [RawCustomPolicyFinding],
+}
+
 /// Run the dead-code detectors for an engine-owned pipeline.
 #[must_use]
 pub fn run_dead_code_detectors(
@@ -383,14 +406,39 @@ pub fn run_dead_code_detectors(
     collect_usages: bool,
     entry_points: &DeadCodeEntryPoints,
 ) -> DeadCodeDetectorRun {
+    run_dead_code_detectors_with_options(
+        prelude,
+        graph,
+        resolved,
+        modules,
+        entry_points,
+        DeadCodeDetectorOptions {
+            collect_usages,
+            custom_findings: &[],
+        },
+    )
+}
+
+/// Run the dead-code detectors with explicit [`DeadCodeDetectorOptions`],
+/// folding raw findings from code-config `customRules` through core's severity,
+/// override, and suppression pipeline.
+#[must_use]
+pub fn run_dead_code_detectors_with_options(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    graph: &graph::ModuleGraph,
+    resolved: &[resolve::ResolvedModule],
+    modules: &[extract::ModuleInfo],
+    entry_points: &DeadCodeEntryPoints,
+    options: DeadCodeDetectorOptions<'_>,
+) -> DeadCodeDetectorRun {
     let shared = prelude.shared_input();
     let analysis = analyze_dead_code_timed(
         &shared,
         graph,
         resolved,
         modules,
-        collect_usages,
         &entry_points.inner,
+        options,
     );
     DeadCodeDetectorRun {
         results: analysis.result,
@@ -544,8 +592,8 @@ fn analyze_dead_code_timed(
     graph: &graph::ModuleGraph,
     resolved: &[resolve::ResolvedModule],
     modules: &[extract::ModuleInfo],
-    collect_usages: bool,
     entry_points: &TimedEntryPoints,
+    options: DeadCodeDetectorOptions<'_>,
 ) -> TimedAnalysis {
     let t = Instant::now();
     input.progress.set_stage("analyzing...");
@@ -558,9 +606,10 @@ fn analyze_dead_code_timed(
         Some(input.plugin_result),
         input.workspaces,
         modules,
-        collect_usages,
+        options.collect_usages,
         &excluded,
         input.source_diagnostics,
+        options.custom_findings,
     );
     production_scope::hide_findings(&mut result, input.files, &excluded);
     result.entry_point_summary = Some(entry_points.summary.clone());

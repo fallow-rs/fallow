@@ -958,14 +958,30 @@ struct ResolvedPluginSettings {
 }
 
 /// The digest of the detection config plus the external plugins (sorted by
-/// name) and the rule packs.
-fn detection_config_digest(config_json: &str, plugins: &ResolvedPluginSettings) -> String {
-    fallow_types::identity::fnv1a64_parts(&[
-        "config",
-        config_json,
-        &canonical_json_string(&sorted_by_name(&plugins.external_plugins)),
-        &canonical_json_string(&plugins.rule_packs),
-    ])
+/// name), the rule packs, and (only when present) the code custom-rule digest.
+fn detection_config_digest(
+    config_json: &str,
+    plugins: &ResolvedPluginSettings,
+    code: Option<&super::CodeConfigState>,
+) -> String {
+    let plugins_json = canonical_json_string(&sorted_by_name(&plugins.external_plugins));
+    let packs_json = canonical_json_string(&plugins.rule_packs);
+    match code.and_then(super::CodeConfigState::code_digest) {
+        Some(digest) => fallow_types::identity::fnv1a64_parts(&[
+            "config",
+            config_json,
+            &plugins_json,
+            &packs_json,
+            "code-rules",
+            &digest,
+        ]),
+        None => fallow_types::identity::fnv1a64_parts(&[
+            "config",
+            config_json,
+            &plugins_json,
+            &packs_json,
+        ]),
+    }
 }
 
 fn resolve_plugin_settings(
@@ -1176,7 +1192,7 @@ impl FallowConfig {
         reason = "shared implementation of FallowConfig::resolve and resolve_with_rule_pack_root"
     )]
     fn resolve_inner(
-        self,
+        mut self,
         root: PathBuf,
         rule_pack_root: Option<&Path>,
         output: OutputFormat,
@@ -1187,23 +1203,12 @@ impl FallowConfig {
     ) -> ResolvedConfig {
         let compiled_ignores = compile_ignore_settings(&self);
         let config_json = detection_config_json(&self);
-
-        let base = self.config_base(&root).to_owned();
-        let pack_root = rule_pack_root.unwrap_or(&root);
-        let pack_base = self.rule_pack_base(&root, pack_root).to_owned();
+        let plugins = self.resolve_plugins(&root, rule_pack_root);
         let production_rules = resolve_production_rules(&self.production, self.rules);
-
-        let plugins = resolve_plugin_settings(
-            &base,
-            &pack_base,
-            &self.plugins,
-            self.framework,
-            &self.rule_packs,
-        );
         let cache = resolve_cache_settings(&root, self.cache, cache_max_size_mb, no_cache, || {
             cache_config_hash(&plugins.external_plugins, &self.flags)
         });
-        let detection_config_digest = detection_config_digest(&config_json, &plugins);
+        let digest = detection_config_digest(&config_json, &plugins, self.code.as_ref());
         let path_policy = resolve_path_policy_settings(self.boundaries, self.overrides, &root);
         let (workspace_patterns, workspace_changed_since, workspace_settings) =
             resolve_workspace_settings(self.workspaces);
@@ -1286,8 +1291,27 @@ impl FallowConfig {
             max_file_size_bytes: Some(DEFAULT_MAX_FILE_SIZE_BYTES),
             analysis_snapshot: AnalysisSnapshot::Current,
             code: self.code,
-            detection_config_digest,
+            detection_config_digest: digest,
         }
+    }
+
+    fn resolve_plugins(
+        &mut self,
+        root: &Path,
+        rule_pack_root: Option<&Path>,
+    ) -> ResolvedPluginSettings {
+        let base = self.config_base(root).to_owned();
+        let pack_base = self
+            .rule_pack_base(root, rule_pack_root.unwrap_or(root))
+            .to_owned();
+        let framework = std::mem::take(&mut self.framework);
+        resolve_plugin_settings(
+            &base,
+            &pack_base,
+            &self.plugins,
+            framework,
+            &self.rule_packs,
+        )
     }
 }
 
@@ -1307,6 +1331,14 @@ impl ResolvedConfig {
     #[must_use]
     pub const fn production(&self) -> bool {
         self.runtime.contains(ResolvedConfigFlags::PRODUCTION)
+    }
+
+    /// Whether the loaded code config defines at least one custom rule.
+    #[must_use]
+    pub fn has_custom_rules(&self) -> bool {
+        self.code
+            .as_ref()
+            .is_some_and(|code| !code.manifest.rules.is_empty())
     }
 
     /// Whether this run bypasses the persistent caches.

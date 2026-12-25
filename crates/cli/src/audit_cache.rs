@@ -130,7 +130,9 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4007 adds the exact copies to the clone keys of `structural` mode
 /// (#7390).
 /// Version 4008 adds the syntax without a token to the clone keys (#7389).
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4008;
+/// Version 4009 folds code-config custom-rule digests into the config identity
+/// so editing a custom rule or its tracked env inputs invalidates base snapshots.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4009;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -1009,12 +1011,20 @@ fn config_identity(
             section,
         ));
     };
-    let bytes = config_bytes(&config).map_err(|e| {
+    let mut bytes = config_bytes(&config).map_err(|e| {
         emit_input_error(
             &format!("failed to serialize resolved config for audit cache key: {e}"),
             opts.output,
         )
     })?;
+    if let Some(code_digest) = config
+        .code
+        .as_ref()
+        .and_then(fallow_config::CodeConfigState::code_digest)
+    {
+        bytes.extend_from_slice(b"\0code-rules:");
+        bytes.extend_from_slice(code_digest.as_bytes());
+    }
     let rule_packs = rule_pack_fingerprints(config.config_base(opts.root), &config.rule_packs);
     Ok((
         AuditConfigFingerprint {

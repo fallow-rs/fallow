@@ -12,9 +12,10 @@ use std::time::{Duration, Instant, SystemTime};
 use fallow_process::ScopedChild;
 
 use crate::protocol::{
-    EVAL_TIMEOUT, HostEnvelope, HostPayload, MAX_FRAME_BYTES, PROTOCOL_VERSION, READY_TIMEOUT,
-    SHUTDOWN_GRACE, StdoutLine, WorkerEnvelope, WorkerInputs, WorkerManifest, WorkerPayload,
-    WorkerRuntimeInfo, WorkspaceHint, read_bounded_line,
+    EVAL_TIMEOUT, HostEnvelope, HostPayload, HostQueryItem, MAX_FRAME_BYTES, MAX_HOST_QUERY_FRAMES,
+    MAX_QUERIES_PER_FRAME, PROTOCOL_VERSION, READY_TIMEOUT, RULES_TIMEOUT, RuleTarget,
+    SHUTDOWN_GRACE, StdoutLine, WorkerCustomFinding, WorkerEnvelope, WorkerInputs, WorkerManifest,
+    WorkerPayload, WorkerRuleStat, WorkerRuntimeInfo, WorkspaceHint, read_bounded_line,
 };
 use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime};
 use crate::worker_install::{WorkerInstallDir, install_worker};
@@ -72,7 +73,35 @@ pub struct WorkerErrorLocation {
     pub col: u32,
 }
 
-/// Structured error categories returned by [`evaluate_config_once`].
+/// Inputs to one custom-rule execution pass (`eval_config` followed by `run_rules`).
+#[derive(Debug, Clone)]
+pub struct RunRulesRequest {
+    pub eval: EvalConfigRequest,
+    pub rules: Vec<RuleTarget>,
+    pub rules_timeout: Duration,
+}
+
+impl RunRulesRequest {
+    /// Creates a custom-rule execution request with the default 30-second timeout.
+    #[must_use]
+    pub fn new(eval: EvalConfigRequest, rules: Vec<RuleTarget>) -> Self {
+        Self {
+            eval,
+            rules,
+            rules_timeout: RULES_TIMEOUT,
+        }
+    }
+}
+
+/// Output of one successful custom-rule execution pass.
+#[derive(Debug, Clone)]
+pub struct RunRulesResult {
+    pub findings: Vec<WorkerCustomFinding>,
+    pub stats: Vec<WorkerRuleStat>,
+}
+
+/// Structured error categories returned by [`evaluate_config_once`] and
+/// [`run_custom_rules_once`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerErrorKind {
     RuntimeNotFound,
@@ -81,6 +110,7 @@ pub enum WorkerErrorKind {
     InvalidExport,
     Timeout,
     Protocol,
+    RuleFailed,
 }
 
 /// Structured error returned by [`evaluate_config_once`].
@@ -337,11 +367,16 @@ fn resolve_supported_runtime()
 /// Evaluates a single code config file in a fresh child process and shuts the
 /// worker down cleanly when finished.
 ///
-/// # Errors
-///
-/// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
-/// to start, the config throws or returns an invalid export, or evaluation times out.
-pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
+/// Spawns a fresh code-config worker, runs `exchange`, and tears down the
+/// worker process tree cleanly on both success and failure.
+fn with_worker_process<T, F>(request: &EvalConfigRequest, exchange: F) -> Result<T, WorkerError>
+where
+    F: FnOnce(
+        &mut std::process::ChildStdin,
+        &mpsc::Receiver<ReaderEvent>,
+        &str,
+    ) -> Result<T, WorkerError>,
+{
     let (runtime, parsed_version) = resolve_supported_runtime()?;
 
     let installed = install_worker(&request.install_dir).map_err(|message| WorkerError {
@@ -389,9 +424,9 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
         let _ = stderr_tx.send(tail);
     });
 
-    let eval_result = run_eval_exchange(&mut stdin, &stdout_rx, &nonce, request);
+    let exchange_result = exchange(&mut stdin, &stdout_rx, &nonce);
 
-    let result = match eval_result {
+    let result = match exchange_result {
         Ok(res) => {
             let _ = send_host_frame(
                 &mut stdin,
@@ -428,6 +463,141 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
     };
     drop(installed);
     result
+}
+
+/// Spawns a fresh code-config worker, evaluates `request.config_path`, and
+/// shuts the worker down cleanly.
+///
+/// # Errors
+///
+/// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
+/// to start, the config throws or returns an invalid export, or evaluation times out.
+pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
+    with_worker_process(request, |stdin, stdout_rx, nonce| {
+        run_eval_exchange(stdin, stdout_rx, nonce, request)
+    })
+}
+
+/// Spawns an isolated worker, evaluates `request.eval.config_path`, then runs
+/// its configured custom rules while answering batched `host_query` frames via
+/// `on_query`.
+///
+/// # Errors
+///
+/// Returns a [`WorkerError`] when runtime discovery, config evaluation, query
+/// limits, custom-rule execution, or timeouts fail.
+pub fn run_custom_rules_once<F>(
+    request: &RunRulesRequest,
+    mut on_query: F,
+) -> Result<RunRulesResult, WorkerError>
+where
+    F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
+{
+    with_worker_process(&request.eval, |stdin, stdout_rx, nonce| {
+        let _eval = run_eval_exchange(stdin, stdout_rx, nonce, &request.eval)?;
+        run_rules_exchange(stdin, stdout_rx, nonce, request, &mut on_query)
+    })
+}
+
+fn run_rules_exchange<F>(
+    stdin: &mut std::process::ChildStdin,
+    stdout_rx: &mpsc::Receiver<ReaderEvent>,
+    nonce: &str,
+    request: &RunRulesRequest,
+    on_query: &mut F,
+) -> Result<RunRulesResult, WorkerError>
+where
+    F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
+{
+    send_host_frame(
+        stdin,
+        &HostEnvelope {
+            n: nonce,
+            payload: HostPayload::RunRules {
+                id: 2,
+                rules: &request.rules,
+            },
+        },
+    )
+    .map_err(|err| protocol_error(&format!("failed to send run_rules frame: {err}")))?;
+
+    let deadline = Instant::now() + request.rules_timeout;
+    let mut frames_seen = 0usize;
+
+    loop {
+        match recv_frame_with_deadline(
+            stdout_rx,
+            deadline,
+            "custom rule execution",
+            request.rules_timeout,
+        )? {
+            WorkerPayload::HostQuery {
+                id,
+                request: 2,
+                queries,
+            } => {
+                frames_seen += 1;
+                if frames_seen > MAX_HOST_QUERY_FRAMES {
+                    return Err(WorkerError {
+                        kind: WorkerErrorKind::RuleFailed,
+                        message: format!(
+                            "custom rules exceeded the {MAX_HOST_QUERY_FRAMES}-frame host query limit"
+                        ),
+                        hint: None,
+                        location: None,
+                        stderr_tail: None,
+                    });
+                }
+                if queries.len() > MAX_QUERIES_PER_FRAME {
+                    return Err(WorkerError {
+                        kind: WorkerErrorKind::RuleFailed,
+                        message: format!(
+                            "custom rule batch exceeded the {MAX_QUERIES_PER_FRAME}-query per-frame limit"
+                        ),
+                        hint: None,
+                        location: None,
+                        stderr_tail: None,
+                    });
+                }
+                let results: Vec<serde_json::Value> = queries
+                    .iter()
+                    .map(|q| match on_query(q) {
+                        Ok(value) => value,
+                        Err(msg) => serde_json::json!({ "__fallow_query_error": msg }),
+                    })
+                    .collect();
+                send_host_frame(
+                    stdin,
+                    &HostEnvelope {
+                        n: nonce,
+                        payload: HostPayload::HostResult {
+                            id,
+                            results: &results,
+                        },
+                    },
+                )
+                .map_err(|err| {
+                    protocol_error(&format!("failed to send host_result frame: {err}"))
+                })?;
+            }
+            WorkerPayload::RulesResult {
+                id: 2,
+                findings,
+                stats,
+            } => return Ok(RunRulesResult { findings, stats }),
+            WorkerPayload::Error {
+                code,
+                message,
+                hint,
+                location,
+            } => return Err(map_worker_error(&code, message, hint, location)),
+            other => {
+                return Err(protocol_error(&format!(
+                    "expected host_query or rules_result frame from code-config worker, got {other:?}"
+                )));
+            }
+        }
+    }
 }
 
 fn run_eval_exchange(
@@ -537,6 +707,7 @@ fn map_worker_error(
     let kind = match code {
         "invalid_export" => WorkerErrorKind::InvalidExport,
         "protocol" => WorkerErrorKind::Protocol,
+        "rule_failed" => WorkerErrorKind::RuleFailed,
         _ => WorkerErrorKind::EvalFailed,
     };
     WorkerError {
