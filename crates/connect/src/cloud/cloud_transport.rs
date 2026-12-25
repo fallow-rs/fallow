@@ -365,19 +365,36 @@ fn header_value(response: &ureq::http::Response<ureq::Body>, name: &str) -> Opti
         .map(str::to_owned)
 }
 
+/// Decode a gzip response body with an upper size limit. The function reads
+/// one byte past `max_decoded_bytes`, so it can refuse an oversized body
+/// instead of returning a cut one.
+fn decode_gzip_body(
+    bytes: &[u8],
+    operation: &str,
+    max_decoded_bytes: u64,
+) -> Result<String, CloudError> {
+    let mut raw = Vec::new();
+    GzDecoder::new(bytes)
+        .take(max_decoded_bytes.saturating_add(1))
+        .read_to_end(&mut raw)
+        .map_err(|err| {
+            CloudError::Server(format!("{operation} response has a bad gzip body: {err}"))
+        })?;
+    if raw.len() as u64 > max_decoded_bytes {
+        return Err(CloudError::Server(format!(
+            "{operation} response body exceeds {max_decoded_bytes} bytes after gzip decoding"
+        )));
+    }
+    String::from_utf8(raw)
+        .map_err(|err| CloudError::Server(format!("{operation} response is not UTF-8: {err}")))
+}
+
 /// Decode a response body. A gzip body is decoded with an upper size limit,
 /// and a body with more than [`MAX_JSON_VALUES`] JSON values is refused, so a
 /// malformed or hostile answer cannot fill the memory.
 fn decode_body(bytes: &[u8], gzip: bool, operation: &str) -> Result<String, CloudError> {
     let decoded = if gzip {
-        let mut decoded = String::new();
-        GzDecoder::new(bytes)
-            .take(MAX_DECODED_BODY_BYTES)
-            .read_to_string(&mut decoded)
-            .map_err(|err| {
-                CloudError::Server(format!("{operation} response has a bad gzip body: {err}"))
-            })?;
-        decoded
+        decode_gzip_body(bytes, operation, MAX_DECODED_BODY_BYTES)?
     } else {
         String::from_utf8(bytes.to_vec()).map_err(|err| {
             CloudError::Server(format!("{operation} response is not UTF-8: {err}"))
@@ -759,6 +776,47 @@ mod tests {
             decode_body(b"not gzip", true, "test"),
             Err(CloudError::Server(_))
         ));
+    }
+
+    #[test]
+    fn decode_gzip_body_accepts_the_limit_and_refuses_one_byte_more() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        use std::io::Write;
+
+        let compress = |payload: &[u8]| {
+            let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+            encoder.write_all(payload).expect("write gzip");
+            encoder.finish().expect("finish gzip")
+        };
+
+        let exact = compress(b"0123456789abcdef");
+        assert_eq!(
+            decode_gzip_body(&exact, "test", 16).expect("exact limit succeeds"),
+            "0123456789abcdef"
+        );
+
+        let oversized = compress(b"0123456789abcdef!");
+        let Err(CloudError::Server(message)) = decode_gzip_body(&oversized, "test", 16) else {
+            panic!("oversized gzip body must be refused");
+        };
+        assert!(message.contains("exceeds 16 bytes"), "{message}");
+
+        // Multi-byte UTF-8 character straddling the byte limit reports the size
+        // limit error rather than a UTF-8 decoding error.
+        let mut multibyte = "a".repeat(15);
+        multibyte.push('\u{00e9}');
+        let oversized_utf8 = compress(multibyte.as_bytes());
+        let Err(CloudError::Server(message)) = decode_gzip_body(&oversized_utf8, "test", 16) else {
+            panic!("oversized multibyte gzip body must be refused");
+        };
+        assert!(message.contains("exceeds 16 bytes"), "{message}");
+
+        let invalid_utf8 = compress(&[0xff, 0xfe]);
+        let Err(CloudError::Server(message)) = decode_gzip_body(&invalid_utf8, "test", 16) else {
+            panic!("invalid UTF-8 gzip body must fail");
+        };
+        assert!(message.contains("not UTF-8"), "{message}");
     }
 
     #[test]
