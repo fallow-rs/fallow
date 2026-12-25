@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::WorkspaceInfo;
 use fallow_types::discover::{DiscoveredFile, host_path_text};
+use rayon::prelude::*;
 use rustc_hash::{FxHashSet, FxHasher};
 
 /// Manifests that the resolver loads from the project root and from each
@@ -101,7 +102,7 @@ pub fn resolution_inputs(
 
     let input_files = collect_input_files(root, workspaces, files);
     let mut inputs: Vec<(String, Vec<u8>)> = input_files
-        .iter()
+        .par_iter()
         .filter_map(|path| {
             let content = input_fingerprint(root, path)?;
             Some((portable_key(root, path), content))
@@ -180,8 +181,10 @@ pub fn first_uncovered<'a>(
 /// make each restored cache miss. The lockfiles and install markers in
 /// [`INSTALL_STATE_FILES`] key an install into an existing `node_modules`.
 fn node_modules_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, bool)> {
-    std::iter::once(root)
+    let dirs: Vec<&Path> = std::iter::once(root)
         .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+        .collect();
+    dirs.par_iter()
         .map(|dir| {
             let path = dir.join("node_modules");
             (portable_key(root, &path), path.is_dir())
@@ -205,7 +208,7 @@ fn bun_install_listings(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(Strin
         .chain(workspaces.iter().map(|ws| ws.root.as_path()))
         .chain(fallow_io::audit_snapshot::lookup_ancestors(root).skip(1))
         .collect();
-    dirs.into_iter()
+    dirs.into_par_iter()
         .filter(|dir| BUN_LOCKFILES.iter().any(|name| dir.join(name).is_file()))
         .filter_map(|dir| {
             let node_modules = dir.join("node_modules");
@@ -228,7 +231,7 @@ fn deno_store_listings(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String
         .chain(workspaces.iter().map(|ws| ws.root.as_path()))
         .chain(fallow_io::audit_snapshot::lookup_ancestors(root).skip(1))
         .collect();
-    dirs.into_iter()
+    dirs.into_par_iter()
         .filter_map(|dir| {
             let store = dir.join("node_modules").join(DENO_STORE_DIR);
             let mut names: Vec<String> = dir_entry_names(&store)?
@@ -280,37 +283,44 @@ const PACKAGE_ENTRY_FIELDS: &[&str] = &["main", "module", "types", "typings"];
 /// edit to a source file or a manifest, so the existence of each entry keys
 /// the mode too.
 fn package_entry_target_states(root: &Path, workspaces: &[WorkspaceInfo]) -> Vec<(String, bool)> {
-    let mut states = Vec::new();
-    let package_dirs = std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path()));
-    for dir in package_dirs {
-        let Some(content) =
-            crate::discover::project_read::read_project_bytes(root, &dir.join("package.json"))
-        else {
+    let package_dirs: Vec<&Path> = std::iter::once(root)
+        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+        .collect();
+    package_dirs
+        .par_iter()
+        .flat_map_iter(|dir| package_entry_targets_for_dir(root, dir))
+        .collect()
+}
+
+fn package_entry_targets_for_dir(root: &Path, dir: &Path) -> Vec<(String, bool)> {
+    let Some(content) =
+        crate::discover::project_read::read_project_bytes(root, &dir.join("package.json"))
+    else {
+        return Vec::new();
+    };
+    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&content) else {
+        return Vec::new();
+    };
+    let mut targets = Vec::new();
+    for field in PACKAGE_ENTRY_FIELDS {
+        if let Some(serde_json::Value::String(target)) = manifest.get(*field) {
+            targets.push(target.as_str());
+        }
+    }
+    if let Some(exports) = manifest.get("exports") {
+        collect_export_targets(exports, &mut targets);
+    }
+    let mut states = Vec::with_capacity(targets.len());
+    for target in targets {
+        if target.contains('*') {
             continue;
-        };
-        let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&content) else {
+        }
+        let relative = target.strip_prefix("./").unwrap_or(target);
+        if relative.is_empty() || relative.starts_with('/') {
             continue;
-        };
-        let mut targets = Vec::new();
-        for field in PACKAGE_ENTRY_FIELDS {
-            if let Some(serde_json::Value::String(target)) = manifest.get(*field) {
-                targets.push(target.as_str());
-            }
         }
-        if let Some(exports) = manifest.get("exports") {
-            collect_export_targets(exports, &mut targets);
-        }
-        for target in targets {
-            if target.contains('*') {
-                continue;
-            }
-            let relative = target.strip_prefix("./").unwrap_or(target);
-            if relative.is_empty() || relative.starts_with('/') {
-                continue;
-            }
-            let path = dir.join(relative);
-            states.push((portable_key(root, &path), path.exists()));
-        }
+        let path = dir.join(relative);
+        states.push((portable_key(root, &path), path.exists()));
     }
     states
 }
@@ -361,54 +371,80 @@ fn collect_input_files(
     workspaces: &[WorkspaceInfo],
     files: &[DiscoveredFile],
 ) -> FxHashSet<PathBuf> {
-    let mut inputs = FxHashSet::default();
-    let manifest_dirs = std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path()));
-    for dir in manifest_dirs {
-        for name in PACKAGE_MANIFESTS.iter().chain(INSTALL_STATE_FILES) {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-        let pnpm_workspace = dir.join("pnpm-workspace.yaml");
-        if pnpm_workspace.is_file() {
-            inputs.insert(pnpm_workspace);
-            for include_rel in fallow_config::pnpm_workspace_include_paths(dir) {
-                insert_if_file(&mut inputs, dir.join(include_rel));
-            }
-        }
-        // The output-path fallback reads every root-level `tsconfig*.json`.
-        for config in root_level_tsconfigs(dir) {
-            inputs.insert(config);
-        }
-    }
+    let manifest_dirs: Vec<&Path> = std::iter::once(root)
+        .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+        .collect();
+    let manifest_inputs: Vec<PathBuf> = manifest_dirs
+        .par_iter()
+        .flat_map_iter(|dir| collect_manifest_dir_inputs(dir))
+        .collect();
 
     // The resolver also reads `node_modules` above the root, for example in a
     // monorepo where the project root is one package of the repository.
-    for dir in fallow_io::audit_snapshot::lookup_ancestors(root).skip(1) {
-        for name in INSTALL_STATE_FILES {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-    }
+    let ancestor_dirs: Vec<&Path> = fallow_io::audit_snapshot::lookup_ancestors(root)
+        .skip(1)
+        .collect();
+    let ancestor_inputs: Vec<PathBuf> = ancestor_dirs
+        .par_iter()
+        .flat_map_iter(|dir| {
+            INSTALL_STATE_FILES
+                .iter()
+                .map(|name| dir.join(name))
+                .filter(|path| path.is_file())
+        })
+        .collect();
 
-    for dir in source_dirs_and_ancestors(root, files) {
-        for name in NEAREST_CONFIGS {
-            insert_if_file(&mut inputs, dir.join(name));
-        }
-    }
+    let source_dirs: Vec<PathBuf> = source_dirs_and_ancestors(root, files).into_iter().collect();
+    let nearest_inputs: Vec<PathBuf> = source_dirs
+        .par_iter()
+        .flat_map_iter(|dir| {
+            NEAREST_CONFIGS
+                .iter()
+                .map(|name| dir.join(name))
+                .filter(|path| path.is_file())
+        })
+        .collect();
+
+    let mut inputs: FxHashSet<PathBuf> = manifest_inputs
+        .into_iter()
+        .chain(ancestor_inputs)
+        .chain(nearest_inputs)
+        .collect();
 
     let tsconfigs: Vec<PathBuf> = inputs
         .iter()
         .filter(|path| is_tsconfig_name(path))
         .cloned()
         .collect();
-    for config in tsconfigs {
-        inputs.extend(fallow_config::tsconfig_linked_files(&config));
-    }
+    let linked: Vec<PathBuf> = tsconfigs
+        .par_iter()
+        .flat_map_iter(|config| fallow_config::tsconfig_linked_files(config))
+        .collect();
+    inputs.extend(linked);
     inputs
 }
 
-fn insert_if_file(inputs: &mut FxHashSet<PathBuf>, path: PathBuf) {
-    if path.is_file() {
-        inputs.insert(path);
+fn collect_manifest_dir_inputs(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for name in PACKAGE_MANIFESTS.iter().chain(INSTALL_STATE_FILES) {
+        let path = dir.join(name);
+        if path.is_file() {
+            found.push(path);
+        }
     }
+    let pnpm_workspace = dir.join("pnpm-workspace.yaml");
+    if pnpm_workspace.is_file() {
+        found.push(pnpm_workspace);
+        for include_rel in fallow_config::pnpm_workspace_include_paths(dir) {
+            let path = dir.join(include_rel);
+            if path.is_file() {
+                found.push(path);
+            }
+        }
+    }
+    // The output-path fallback reads every root-level `tsconfig*.json`.
+    found.extend(root_level_tsconfigs(dir));
+    found
 }
 
 /// Every directory that holds a source file, each ancestor of it up to the
@@ -739,5 +775,184 @@ mod tests {
             before, after,
             "editing an included pnpm catalog file must invalidate resolution_inputs_hash"
         );
+    }
+
+    fn sequential_collect_input_files(
+        root: &Path,
+        workspaces: &[WorkspaceInfo],
+        files: &[DiscoveredFile],
+    ) -> FxHashSet<PathBuf> {
+        let mut input_files = FxHashSet::default();
+        for dir in std::iter::once(root).chain(workspaces.iter().map(|ws| ws.root.as_path())) {
+            input_files.extend(collect_manifest_dir_inputs(dir));
+        }
+        for dir in fallow_io::audit_snapshot::lookup_ancestors(root).skip(1) {
+            for name in INSTALL_STATE_FILES {
+                let path = dir.join(name);
+                if path.is_file() {
+                    input_files.insert(path);
+                }
+            }
+        }
+        for dir in source_dirs_and_ancestors(root, files) {
+            for name in NEAREST_CONFIGS {
+                let path = dir.join(name);
+                if path.is_file() {
+                    input_files.insert(path);
+                }
+            }
+        }
+        let tsconfigs: Vec<PathBuf> = input_files
+            .iter()
+            .filter(|path| is_tsconfig_name(path))
+            .cloned()
+            .collect();
+        for config in tsconfigs {
+            input_files.extend(fallow_config::tsconfig_linked_files(&config));
+        }
+        input_files
+    }
+
+    fn hash_sorted<T: Ord + Hash>(hasher: &mut FxHasher, mut items: Vec<T>) {
+        items.sort_unstable();
+        items.len().hash(hasher);
+        for item in &items {
+            item.hash(hasher);
+        }
+    }
+
+    fn sequential_resolution_inputs(
+        root: &Path,
+        workspaces: &[WorkspaceInfo],
+        files: &[DiscoveredFile],
+    ) -> (u64, FxHashSet<PathBuf>) {
+        let mut hasher = FxHasher::default();
+        hash_sorted(
+            &mut hasher,
+            workspaces
+                .iter()
+                .map(|ws| (ws.name.as_str(), portable_key(root, &ws.root)))
+                .collect(),
+        );
+
+        let input_files = sequential_collect_input_files(root, workspaces, files);
+        hash_sorted(
+            &mut hasher,
+            input_files
+                .iter()
+                .filter_map(|path| Some((portable_key(root, path), input_fingerprint(root, path)?)))
+                .collect(),
+        );
+        hash_sorted(
+            &mut hasher,
+            std::iter::once(root)
+                .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+                .flat_map(|dir| package_entry_targets_for_dir(root, dir))
+                .collect(),
+        );
+        hash_sorted(
+            &mut hasher,
+            std::iter::once(root)
+                .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+                .map(|dir| {
+                    let path = dir.join("node_modules");
+                    (portable_key(root, &path), path.is_dir())
+                })
+                .collect(),
+        );
+
+        let dirs: FxHashSet<&Path> = std::iter::once(root)
+            .chain(workspaces.iter().map(|ws| ws.root.as_path()))
+            .chain(fallow_io::audit_snapshot::lookup_ancestors(root).skip(1))
+            .collect();
+        hash_sorted(
+            &mut hasher,
+            dirs.iter()
+                .copied()
+                .filter(|dir| BUN_LOCKFILES.iter().any(|name| dir.join(name).is_file()))
+                .filter_map(|dir| {
+                    let node_modules = dir.join("node_modules");
+                    Some((
+                        portable_key(root, &node_modules),
+                        node_modules_package_names(&node_modules)?,
+                    ))
+                })
+                .collect(),
+        );
+        hash_sorted(
+            &mut hasher,
+            dirs.into_iter()
+                .filter_map(|dir| {
+                    let store = dir.join("node_modules").join(DENO_STORE_DIR);
+                    let mut names: Vec<String> = dir_entry_names(&store)?
+                        .into_iter()
+                        .filter(|name| !name.starts_with('.'))
+                        .collect();
+                    names.sort_unstable();
+                    Some((portable_key(root, &store), names))
+                })
+                .collect(),
+        );
+
+        (hasher.finish(), input_files)
+    }
+
+    #[test]
+    fn parallel_resolution_inputs_matches_sequential_key_and_file_set() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("monorepo");
+        write(
+            &root.join("package.json"),
+            r#"{"name":"root","main":"./dist/index.js","exports":{"./a":"./dist/a.js"}}"#,
+        );
+        write(&root.join("dist/index.js"), "export {};\n");
+        write(
+            &root.join("tsconfig.base.json"),
+            r#"{"compilerOptions":{}}"#,
+        );
+        write(
+            &root.join("tsconfig.json"),
+            r#"{"extends":"./tsconfig.base.json"}"#,
+        );
+        write(&root.join("bun.lock"), "{}\n");
+        write(&root.join("node_modules/pkg/package.json"), "{}");
+        write(
+            &root.join("node_modules/.deno/ms@2.1.3/node_modules/ms/package.json"),
+            "{}",
+        );
+
+        let mut workspaces = Vec::new();
+        let mut files = Vec::new();
+        for i in 0..8 {
+            let ws_root = root.join(format!("packages/pkg-{i}"));
+            write(
+                &ws_root.join("package.json"),
+                &format!(r#"{{"name":"@repo/pkg-{i}","main":"./dist/index.js"}}"#),
+            );
+            write(
+                &ws_root.join("tsconfig.json"),
+                r#"{"extends":"../../tsconfig.base.json"}"#,
+            );
+            let nested = ws_root.join(format!("src/feature-{i}/deep/index.ts"));
+            write(&nested, "export const x = 1;\n");
+            if i % 2 == 0 {
+                write(&ws_root.join(format!("src/feature-{i}/package.json")), "{}");
+            }
+            workspaces.push(WorkspaceInfo {
+                root: ws_root,
+                name: format!("@repo/pkg-{i}"),
+                is_internal_dependency: true,
+            });
+            files.push(DiscoveredFile {
+                id: fallow_types::discover::FileId(i),
+                path: nested,
+                size_bytes: 20,
+            });
+        }
+
+        let (seq_hash, seq_files) = sequential_resolution_inputs(&root, &workspaces, &files);
+        let (par_hash, par_files) = resolution_inputs(&root, &workspaces, &files);
+        assert_eq!(par_hash, seq_hash);
+        assert_eq!(par_files, seq_files);
     }
 }
