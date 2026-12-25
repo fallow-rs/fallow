@@ -3151,10 +3151,7 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
     assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
   }
   const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
-  assert.deepEqual(
-    packagesOf(aarch64MuslSteps[0]).toSorted(),
-    PGO_RUST_BINARY_PACKAGES,
-  );
+  assert.deepEqual(packagesOf(aarch64MuslSteps[0]).toSorted(), PGO_RUST_BINARY_PACKAGES);
   const [multicallRun, linkRun] = binaryRuns.filter((run) => /^cargo build\b/u.test(run));
 
   // Two builds per leg, plus one unified build on aarch64-musl. The first
