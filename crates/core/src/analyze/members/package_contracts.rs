@@ -36,17 +36,18 @@ use fallow_types::extract::{ClassHeritageInfo, ImportedName};
 /// The most project types that the walk for one class visits.
 const MAX_WALK_NODES: usize = 256;
 
-/// The members that package types and abstract base classes require from one
-/// class.
+/// The members that package types, abstract base classes, and implemented
+/// project types require from one class.
 #[derive(Debug, Default)]
 pub(super) struct PackageContract {
     required: TypeMembers,
 }
 
 impl PackageContract {
-    /// Whether a package or an abstract base class requires `member`, so that
-    /// a finding on it is not certain. A type constrains instance members
-    /// only, and an interface has no protected members.
+    /// Whether a package type, an abstract base class, or an implemented
+    /// project type requires `member`, so that a finding on it is not
+    /// certain. A type constrains instance members only, and an interface has
+    /// no protected members.
     pub(super) fn keeps(&self, member: &MemberInfo) -> bool {
         !member.is_static
             && (self.required.names.contains(&member.name)
@@ -306,7 +307,9 @@ impl<'a> ContractWalk<'_, 'a> {
 
     /// Follow the dotted type `name` as the module at `file` sees it.
     fn add_local(&mut self, file: FileId, name: &str, reach: &Reach) {
-        let described = self.described_interfaces.contains(name).then(|| Reach {
+        let described = (reach.heritage == Heritage::Interface
+            && self.described_interfaces.contains(name))
+        .then(|| Reach {
             heritage: Heritage::Named,
             ..reach.clone()
         });

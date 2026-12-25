@@ -815,8 +815,13 @@ impl TypeShape {
                     Some(accessibility) => accessibility != TSAccessibility::Private,
                     None => parameter.readonly || parameter.r#override,
                 })
-                .filter_map(|parameter| parameter.pattern.get_identifier_name())
-                .map(|name| ShapeMember::required(name.to_string())),
+                .filter_map(|parameter| {
+                    let name = parameter.pattern.get_identifier_name()?;
+                    Some(ShapeMember {
+                        name: name.to_string(),
+                        need: ShapeMember::need_of(parameter.optional),
+                    })
+                }),
         );
     }
 

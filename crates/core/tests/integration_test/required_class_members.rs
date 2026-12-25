@@ -1,6 +1,6 @@
 use std::fs;
 
-use fallow_config::Severity;
+use fallow_config::{ScopedUsedClassMemberRule, Severity, UsedClassMemberRule};
 
 use crate::common::create_config;
 
@@ -10,6 +10,13 @@ const APP: (&str, &str) = (
 );
 
 fn unused_members(files: &[(&str, &str)]) -> Vec<String> {
+    unused_members_with_rules(files, Vec::new())
+}
+
+fn unused_members_with_rules(
+    files: &[(&str, &str)],
+    used_class_members: Vec<UsedClassMemberRule>,
+) -> Vec<String> {
     let dir = tempfile::tempdir().expect("create tempdir");
     for (relative, contents) in files {
         let path = dir.path().join(relative);
@@ -21,6 +28,7 @@ fn unused_members(files: &[(&str, &str)]) -> Vec<String> {
 
     let mut config = create_config(dir.path().to_path_buf());
     config.rules.unused_protected_class_members = Severity::Error;
+    config.used_class_members = used_class_members;
     let results = crate::run(&config).expect("run analysis");
 
     let mut names: Vec<String> = results
@@ -451,4 +459,41 @@ console.log(new Internal());
             "Root.atRoot",
         ]
     );
+}
+
+#[test]
+fn implements_rule_does_not_credit_concrete_overrides_on_extends() {
+    let unused = unused_members_with_rules(
+        &[
+            APP,
+            (
+                "src/plugin.ts",
+                r"
+export class Plugin {
+  apply(): void {}
+  helper(): void {}
+}
+
+export class Sub extends Plugin {
+  helper(): void {}
+}
+",
+            ),
+            (
+                "src/index.ts",
+                r"
+import { Sub } from './plugin';
+
+console.log(new Sub());
+",
+            ),
+        ],
+        vec![UsedClassMemberRule::Scoped(ScopedUsedClassMemberRule {
+            extends: None,
+            implements: Some("Plugin".to_string()),
+            members: vec!["apply".to_string()],
+        })],
+    );
+
+    assert_eq!(unused, vec!["Sub.helper"]);
 }
