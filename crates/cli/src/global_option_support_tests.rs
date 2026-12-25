@@ -142,6 +142,8 @@ fn accepted_command_lines_have_no_rejection() {
         &["doctor", "--format", "json", "--quiet"],
         &["init", "--root", "."],
         &["dead-code", "--tolerance", "0"],
+        &["watch", "--baseline", "b.json"],
+        &["watch", "--no-baseline"],
     ] {
         assert_eq!(rejection(args), None, "{args:?}");
     }
@@ -156,7 +158,8 @@ fn a_command_without_a_baseline_rejects_the_baseline_options() {
         )
     );
     for (args, option) in [
-        (&["watch", "--baseline", "b.json"][..], "--baseline"),
+        (&["fix", "--baseline", "b.json"][..], "--baseline"),
+        (&["watch", "--save-baseline", "b.json"], "--save-baseline"),
         (
             &["init", "--fail-on-baseline-growth"],
             "--fail-on-baseline-growth",

@@ -1,3 +1,5 @@
+#[path = "watch_baseline.rs"]
+mod baseline;
 #[path = "watch_core.rs"]
 mod core;
 
@@ -54,6 +56,8 @@ pub struct WatchOptions<'a> {
     pub type_aware: Option<bool>,
     pub type_aware_projects: &'a [PathBuf],
     pub type_aware_require: Option<fallow_config::TypeAwareRequire>,
+    pub baseline: Option<&'a Path>,
+    pub no_baseline: bool,
 }
 
 /// The resolved run of a watch cycle, and the dead-code config of the run
@@ -62,6 +66,7 @@ struct WatchConfig {
     run: ResolvedRun,
     session: Option<Box<AnalysisSession>>,
     config: fallow_config::ResolvedConfig,
+    baseline: Option<fallow_engine::baseline::EffectiveBaseline>,
 }
 
 impl WatchConfig {
@@ -71,18 +76,10 @@ impl WatchConfig {
             .into_iter()
             .collect();
         if let Some(path) = self.run.config_file().value() {
-            // The resolver joins a relative --config with the invocation cwd.
-            // Keep this spelling even while an editor replaces the file.
-            let selected = &mut filter.selected_configs;
-            selected.insert(path.clone());
-            selected.extend(path_in_canonical_parent(path));
-            if let Ok(target) = dunce::canonicalize(path) {
-                selected.insert(target);
-            } else if let Some(parent) = path.parent()
-                && let Ok(link) = std::fs::read_link(path)
-            {
-                selected.extend(path_in_canonical_parent(&parent.join(link)));
-            }
+            insert_selected_path(&mut filter.selected_configs, path);
+        }
+        if let Some(baseline) = &self.baseline {
+            insert_selected_path(&mut filter.selected_configs, &baseline.path);
         }
         filter
     }
@@ -91,6 +88,22 @@ impl WatchConfig {
     /// analysis, so the run always executes it.
     fn runnable(&self) -> Result<Runnable<'_>, ExitCode> {
         crate::cli_production::dead_code_runnable(&self.run, self.run.settings().output)
+    }
+}
+
+/// Add each path that a file event can report for the selected file: its own
+/// spelling, the entry in its physical parent, and the symlink target.
+fn insert_selected_path(selected: &mut FxHashSet<PathBuf>, path: &Path) {
+    // The resolver joins a relative path with the invocation cwd or root.
+    // Keep this spelling even while an editor replaces the file.
+    selected.insert(path.to_path_buf());
+    selected.extend(path_in_canonical_parent(path));
+    if let Ok(target) = dunce::canonicalize(path) {
+        selected.insert(target);
+    } else if let Some(parent) = path.parent()
+        && let Ok(link) = std::fs::read_link(path)
+    {
+        selected.extend(path_in_canonical_parent(&parent.join(link)));
     }
 }
 
@@ -484,51 +497,33 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
         }
     };
     session.flush_parse_cache();
-    let type_aware = if config.type_aware.enabled {
-        let projects = config
-            .type_aware
-            .projects
-            .iter()
-            .map(PathBuf::from)
-            .collect::<Vec<_>>();
-        let entry_points = analysis.graph.as_ref().map_or_else(Vec::new, |graph| {
-            fallow_engine::programmatic::public_api_entry_paths_for_graph(
-                graph,
-                config,
-                session.workspaces(),
-            )
-        });
-        match fallow_type_aware::refine_type_aware_results_with_config(
-            config,
-            &mut analysis.results,
-            &projects,
-            &entry_points,
-            fallow_config::any_symbol_use_rule_active(&config.rules),
-            config.rules.private_type_leaks != fallow_config::Severity::Off,
-            false,
-        ) {
-            Ok(outcome) => outcome.map(|outcome| outcome.type_aware.meta),
-            Err(error) => {
-                if config.type_aware.require == fallow_config::TypeAwareRequire::Complete {
-                    errln!("Type-aware analysis failed: {error}");
-                    return exit_invalid_input();
-                }
-                let message = crate::type_aware_degrade::degraded_message(
-                    &config.root,
-                    &error.to_string(),
-                    false,
-                );
-                errln!("Warning: {message}");
-                Some(crate::type_aware_degrade::degraded_meta(
-                    message,
-                    config.type_aware.require,
-                ))
-            }
-        }
-    } else {
-        None
+    let type_aware = match refine_watch_type_aware(
+        config,
+        session,
+        &mut analysis.results,
+        analysis.graph.as_ref(),
+    ) {
+        Ok(meta) => meta,
+        Err(code) => return code,
     };
-    let results = analysis.results;
+    let mut results = analysis.results;
+    let baseline_ctx = baseline::WatchBaselineContext {
+        config,
+        config_path: opts.config_path.as_deref(),
+        type_aware: type_aware.as_ref(),
+        quiet: opts.flags.contains(WatchFlags::QUIET),
+    };
+    let loaded_baseline = match baseline::apply_optional_watch_baseline(
+        &mut results,
+        watch.baseline.as_ref(),
+        &baseline_ctx,
+    ) {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
+    };
+    let baseline_matched = loaded_baseline
+        .as_ref()
+        .map(|loaded| (loaded.staleness.entries, loaded.staleness.matched));
     // Note find-state for telemetry (issue #1650 follow-up): watch emits a
     // `code_quality_review` workflow event at process exit, so each analysis
     // cycle records its find-state (the accumulator is sticky across cycles).
@@ -553,8 +548,8 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
         type_aware_scope: None,
         group_by: None,
         top: None,
-        baseline_matched: None,
-        baseline_staleness: None,
+        baseline_matched,
+        baseline_staleness: loaded_baseline.as_ref().map(|loaded| loaded.to_envelope(0)),
         finding_id_query: None,
         // `watch` is the interactive loop; it arms no CI gate.
         gate_outcomes: None,
@@ -567,6 +562,57 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
         errln!("Warning: report output failed");
     }
     watch_type_aware_exit_code(config, type_aware.as_ref())
+}
+
+fn refine_watch_type_aware(
+    config: &fallow_config::ResolvedConfig,
+    session: &AnalysisSession,
+    results: &mut fallow_types::results::AnalysisResults,
+    graph: Option<&fallow_engine::module_graph::RetainedModuleGraph>,
+) -> Result<Option<fallow_types::envelope::TypeAwareMeta>, ExitCode> {
+    if !config.type_aware.enabled {
+        return Ok(None);
+    }
+    let projects: Vec<PathBuf> = config
+        .type_aware
+        .projects
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let entry_points = graph.map_or_else(Vec::new, |graph| {
+        fallow_engine::programmatic::public_api_entry_paths_for_graph(
+            graph,
+            config,
+            session.workspaces(),
+        )
+    });
+    match fallow_type_aware::refine_type_aware_results_with_config(
+        config,
+        results,
+        &projects,
+        &entry_points,
+        fallow_config::any_symbol_use_rule_active(&config.rules),
+        config.rules.private_type_leaks != fallow_config::Severity::Off,
+        false,
+    ) {
+        Ok(outcome) => Ok(outcome.map(|outcome| outcome.type_aware.meta)),
+        Err(error) => {
+            if config.type_aware.require == fallow_config::TypeAwareRequire::Complete {
+                errln!("Type-aware analysis failed: {error}");
+                return Err(exit_invalid_input());
+            }
+            let message = crate::type_aware_degrade::degraded_message(
+                &config.root,
+                &error.to_string(),
+                false,
+            );
+            errln!("Warning: {message}");
+            Ok(Some(crate::type_aware_degrade::degraded_meta(
+                message,
+                config.type_aware.require,
+            )))
+        }
+    }
 }
 
 /// The `workspace_diagnostics[]` of a watch frame: the same list as a
@@ -847,10 +893,18 @@ fn load_watch_config(opts: &WatchOptions<'_>) -> Result<WatchConfig, ExitCode> {
         },
         &mut config,
     )?;
+    let baseline = baseline::resolve_watch_baseline(
+        opts.root,
+        &run.config().baselines,
+        opts.baseline,
+        opts.no_baseline,
+        opts.output,
+    )?;
     Ok(WatchConfig {
         run,
         config,
         session: None,
+        baseline,
     })
 }
 
@@ -1495,6 +1549,8 @@ mod tests {
             type_aware: None,
             type_aware_projects: &[],
             type_aware_require: None,
+            baseline: None,
+            no_baseline: false,
         }
     }
 

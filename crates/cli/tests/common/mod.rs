@@ -744,3 +744,45 @@ pub fn write_line_diff(root: &Path, file: &str, line: u32) -> PathBuf {
     std::fs::write(&diff, text).expect("write the diff");
     diff
 }
+
+/// How long the test waits for the first watch frame.
+const FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Run `fallow watch` with `extra` arguments and return its first JSON frame.
+pub fn first_watch_frame(root: &Path, extra: &[&str]) -> serde_json::Value {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::mpsc;
+
+    let mut child = fallow_command()
+        .args(["--root", root.to_str().expect("utf8 path")])
+        .args(["watch", "--format", "json", "--quiet", "--no-cache"])
+        .args(extra)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("start fallow watch");
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let mut chunk = [0_u8; 8192];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+            }
+            let mut values =
+                serde_json::Deserializer::from_slice(&buffer).into_iter::<serde_json::Value>();
+            if let Some(Ok(value)) = values.next() {
+                let _ = tx.send(value);
+                return;
+            }
+        }
+    });
+    let frame = rx.recv_timeout(FRAME_TIMEOUT);
+    let _ = child.kill();
+    let _ = child.wait();
+    frame.expect("fallow watch prints a JSON frame")
+}

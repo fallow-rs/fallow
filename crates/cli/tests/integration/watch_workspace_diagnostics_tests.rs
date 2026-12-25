@@ -4,49 +4,7 @@
 //! Issue #6254: without them, a consumer of the watch stream cannot see why
 //! the results of a frame are degraded, for example `node-modules-missing`.
 
-use std::io::Read;
-use std::process::Stdio;
-use std::sync::mpsc;
-use std::time::Duration;
-
-use crate::common::{copy_fixture, fallow_command, parse_json, run_fallow_raw};
-
-/// How long the test waits for the first watch frame.
-const FRAME_TIMEOUT: Duration = Duration::from_secs(120);
-
-/// Read stdout of `fallow watch` until it holds one complete JSON value.
-fn first_watch_frame(root: &std::path::Path) -> serde_json::Value {
-    let mut child = fallow_command()
-        .args(["--root", root.to_str().expect("utf8 path")])
-        .args(["watch", "--format", "json", "--quiet", "--no-cache"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start fallow watch");
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let mut chunk = [0_u8; 8192];
-        loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => buffer.extend_from_slice(&chunk[..read]),
-            }
-            let mut values =
-                serde_json::Deserializer::from_slice(&buffer).into_iter::<serde_json::Value>();
-            if let Some(Ok(value)) = values.next() {
-                let _ = tx.send(value);
-                return;
-            }
-        }
-    });
-    let frame = rx.recv_timeout(FRAME_TIMEOUT);
-    let _ = child.kill();
-    let _ = child.wait();
-    frame.expect("fallow watch prints a JSON frame")
-}
+use crate::common::{copy_fixture, first_watch_frame, parse_json, run_fallow_raw};
 
 fn diagnostics(json: &serde_json::Value) -> &[serde_json::Value] {
     json["workspace_diagnostics"]
@@ -88,7 +46,7 @@ fn watch_json_frame_carries_the_workspace_diagnostics_of_dead_code() {
         "dead-code reports the missing node_modules and the redundant pattern: {expected:?}"
     );
 
-    let frame = first_watch_frame(project.path());
+    let frame = first_watch_frame(project.path(), &[]);
     assert_eq!(
         diagnostics(&frame),
         expected,

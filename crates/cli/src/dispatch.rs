@@ -1036,6 +1036,8 @@ fn dispatch_watch(dispatch: &DispatchContext<'_>, no_clear: bool) -> ExitCode {
         type_aware: cli.type_aware_override(),
         type_aware_projects: &cli.type_aware_project,
         type_aware_require: cli.type_aware_require.map(Into::into),
+        baseline: cli.baseline.as_deref(),
+        no_baseline: cli.no_baseline,
     })
 }
 
