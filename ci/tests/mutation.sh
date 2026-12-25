@@ -474,6 +474,29 @@ printf '{"name":"app","version":"3.0.0","scripts":{"build":"tsc"}}\n' > "$W/pack
 [ -f "$W/.fallow/mutation/results.json" ] && pass "gitlab mutation: an edit of package.json keeps the cache" \
   || fail "gitlab mutation: an edit of package.json keeps the cache" "results.json was removed"
 
+# A symlink at .fallow/mutation/ci-cache-key must be replaced by a regular file,
+# leaving the target outside the checkout unchanged.
+W="$MUT_TMP/gl-stamp-symlink"
+OUTSIDE_STAMP="$MUT_TMP/outside-stamp.txt"
+rm -rf "$W" "$OUTSIDE_STAMP"
+mkdir -p "$W/.fallow/mutation"
+printf 'outside-stamp-keep\n' > "$OUTSIDE_STAMP"
+ln -s "$OUTSIDE_STAMP" "$W/.fallow/mutation/ci-cache-key"
+(
+  cd "$W" || exit 99
+  export PATH="$MUT_BIN:$PATH" MOCK_LOG="$W/mock.log" TMPDIR="$MUT_TMP"
+  export FALLOW_MUTATION_SCOPE=all MOCK_MUTATION_REPORT="$FIXTURES/mutation-clean.json"
+  : > "$MOCK_LOG"
+  bash "$MUT_SCRIPTS/mutation.sh" > /dev/null 2>&1
+)
+if [ ! -L "$W/.fallow/mutation/ci-cache-key" ] && [ -f "$W/.fallow/mutation/ci-cache-key" ]; then
+  pass "gitlab mutation: write_cache_stamp replaces a symlink with a regular file"
+else
+  fail "gitlab mutation: write_cache_stamp replaces a symlink with a regular file" "ci-cache-key is still a symlink or missing"
+fi
+mut_assert_eq "$(cat "$OUTSIDE_STAMP")" "outside-stamp-keep" \
+  "gitlab mutation: write_cache_stamp leaves the symlink target outside the checkout unchanged"
+
 # --- GitLab template wiring ---
 
 GL_FILE="$DIR/../gitlab-ci.yml"
