@@ -308,6 +308,8 @@ mod ssr_load_module;
 mod strapi_plugin;
 #[path = "integration_test/stylelint_config_strings.rs"]
 mod stylelint_config_strings;
+#[path = "integration_test/svelte_config.rs"]
+mod svelte_config;
 #[path = "integration_test/svelte_dead_event.rs"]
 mod svelte_dead_event;
 #[path = "integration_test/symlink_root_containment.rs"]

@@ -12321,7 +12321,7 @@
     ]
   },
   "plugins": {
-    "count": 176,
+    "count": 177,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12352,6 +12352,7 @@
       "eleventy",
       "docusaurus",
       "gatsby",
+      "svelte",
       "sveltekit",
       "nitro",
       "nitro-mcp-toolkit",

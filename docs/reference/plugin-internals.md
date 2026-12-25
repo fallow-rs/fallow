@@ -225,6 +225,7 @@ A plugin with more detail also has its own section in this file.
   - A call in a file that the config imports stays unread, because the plugin reads only the config file.
 - **Lunaria** (`@lunariajs/core`): keeps `lunaria.config.{mjs,js,ts,mts,cjs,cts}` used, also when a script passes another file with `lunaria build --config <path>`.
   - The files of `dashboard.customCss` are used files. Lunaria resolves them from its working directory. That is the package directory, also for a config in another directory that a script passes with `--config`.
+- **Svelte**: activates on `svelte`, also without SvelteKit. Keeps `svelte.config.{js,mjs,cjs,ts,mts}` and credits the packages that it imports.
 - **SvelteKit**: the imported packages, and `alias` and `files` below `kit` in `svelte.config.*` or in the `sveltekit(...)` call of `vite.config.*`.
   - SvelteKit ignores the Svelte config when the call has options. The plugin then also ignores its `alias` and `files`.
   - `files` moves the static patterns, `$lib` and the static asset directory. A default below `src` follows `files.src`. See "Source locations that a config moves".
