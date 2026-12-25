@@ -2281,8 +2281,9 @@ package stylesheet gives no finding.
 Web-root-relative asset resolution must preserve the importer/workspace context
 before considering the analysis root. `RootImporter` in
 `crates/graph/src/resolve/root_relative.rs` gives each importer its root
-directories. A stylesheet or a component file resolves `/src/theme.css` as Vite
-does: a plain CSS import reads the `public` directory first, a bundler alias
+directories. An HTML page also accepts an existing file that is not in the file
+index, such as `/src/main.tsrx`. A stylesheet or a component file resolves
+`/src/theme.css` as Vite does: a plain CSS import reads the `public` directory first, a bundler alias
 goes next, and the application root goes last. An import of a `.css` file in
 Sass or Less is a plain CSS import too. `application_roots` in
 `crates/graph/src/resolve/application_root.rs` infers the root, because

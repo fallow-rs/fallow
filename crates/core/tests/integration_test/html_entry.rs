@@ -910,3 +910,49 @@ fn deep_nested_package_with_main_keeps_stale_index_html_unseeded() {
         "nested static tool with a tool-only package.json must credit its script, got: {unused:?}"
     );
 }
+
+/// Fallow does not index a `.tsrx` file, but the dev server serves it. A
+/// directory, a missing file and a path above the page do not resolve.
+#[test]
+fn html_root_relative_script_resolves_to_an_existing_file_outside_the_index() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    let page = "<script type=\"module\" src=\"/src/main.tsrx\"></script>\n\
+                <script type=\"module\" src=\"/src/main.tsrx?v=1\"></script>\n\
+                <script type=\"module\" src=\"/src/gone.tsrx\"></script>\n\
+                <script type=\"module\" src=\"/src\"></script>\n";
+    for (path, contents) in [
+        (
+            "package.json",
+            r#"{ "name": "root", "private": true, "scripts": { "dev": "vite" },
+                "workspaces": ["apps/*"], "devDependencies": { "vite": "8.0.0" } }"#,
+        ),
+        ("index.html", page),
+        ("src/main.tsrx", ""),
+        (
+            "apps/web/package.json",
+            r#"{ "name": "web", "private": true, "scripts": { "dev": "vite" } }"#,
+        ),
+        (
+            "apps/web/index.html",
+            "<script type=\"module\" src=\"/app.tsrx\"></script>\n\
+             <script type=\"module\" src=\"/../other.tsrx\"></script>\n",
+        ),
+        ("apps/web/app.tsrx", ""),
+        ("apps/other.tsrx", ""),
+    ] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, contents).expect("write file");
+    }
+
+    let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
+
+    let mut unresolved: Vec<&str> = results
+        .unresolved_imports
+        .iter()
+        .map(|finding| finding.import.specifier.as_str())
+        .collect();
+    unresolved.sort_unstable();
+    assert_eq!(unresolved, ["/../other.tsrx", "/src", "/src/gone.tsrx"]);
+}
