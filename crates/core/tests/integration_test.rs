@@ -134,6 +134,8 @@ mod dynamic_import_specifier_shapes;
 mod dynamic_import_then;
 #[path = "integration_test/dynamic_imports.rs"]
 mod dynamic_imports;
+#[path = "integration_test/editorconfig_checker_plugin.rs"]
+mod editorconfig_checker_plugin;
 #[path = "integration_test/effect_dead_code.rs"]
 mod effect_dead_code;
 #[path = "integration_test/effect_schema_exports_as_types.rs"]
