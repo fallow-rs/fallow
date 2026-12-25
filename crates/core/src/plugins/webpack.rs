@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use fallow_extract::JsText;
 use oxc_ast::ast::{BindingPattern, Expression, ImportDeclarationSpecifier, Program, Statement};
 
 use super::config_parser;
@@ -148,116 +147,18 @@ pub(super) fn add_webpack_loaders(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     result: &mut PluginResult,
 ) {
+    let mut loaders = Vec::new();
     ast.read(|program| {
-        for obj in config_parser::find_config_objects(program) {
-            if let Some(rules) = module_rules(obj) {
-                walk_rules(rules, result);
+        for config in config_parser::find_config_objects(program) {
+            if let Some(rules) = config_parser::get_nested_expression(config, &["module", "rules"])
+            {
+                super::webpack_rules::collect_rules(rules, &mut loaders);
             }
         }
         Some(())
     });
-}
-
-/// The `module.rules` array of one config object.
-fn module_rules<'a>(
-    obj: &'a oxc_ast::ast::ObjectExpression<'a>,
-) -> Option<&'a oxc_ast::ast::ArrayExpression<'a>> {
-    let module_prop = find_obj_prop(obj, "module")?;
-    let Expression::ObjectExpression(module_obj) = &module_prop.value else {
-        return None;
-    };
-    let rules_prop = find_obj_prop(module_obj, "rules")?;
-    let Expression::ArrayExpression(rules_arr) = &rules_prop.value else {
-        return None;
-    };
-    Some(rules_arr)
-}
-
-fn find_obj_prop<'a>(
-    obj: &'a oxc_ast::ast::ObjectExpression<'a>,
-    key: &str,
-) -> Option<&'a oxc_ast::ast::ObjectProperty<'a>> {
-    use oxc_ast::ast::{ObjectPropertyKind, PropertyKey};
-    for prop in &obj.properties {
-        if let ObjectPropertyKind::ObjectProperty(p) = prop {
-            let is_match = match &p.key {
-                PropertyKey::StaticIdentifier(id) => id.name == key,
-                PropertyKey::StringLiteral(s) => s.value == key,
-                _ => false,
-            };
-            if is_match {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-fn walk_rules(rules: &oxc_ast::ast::ArrayExpression, result: &mut PluginResult) {
-    use oxc_ast::ast::Expression;
-    for el in &rules.elements {
-        if let Some(Expression::ObjectExpression(rule_obj)) = el.as_expression() {
-            walk_rule(rule_obj, result);
-        }
-    }
-}
-
-fn walk_rule(rule: &oxc_ast::ast::ObjectExpression, result: &mut PluginResult) {
-    use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey};
-
-    for prop in &rule.properties {
-        let ObjectPropertyKind::ObjectProperty(p) = prop else {
-            continue;
-        };
-        let key_name: std::borrow::Cow<'_, str> = match &p.key {
-            PropertyKey::StaticIdentifier(id) => id.name.as_str().into(),
-            PropertyKey::StringLiteral(s) => s.value.text(),
-            _ => continue,
-        };
-
-        match &*key_name {
-            "loader" => {
-                if let Expression::StringLiteral(s) = &p.value {
-                    let dep = crate::resolve::extract_package_name(&s.value.text());
-                    result.referenced_dependencies.push(dep);
-                }
-            }
-            "use" => match &p.value {
-                Expression::StringLiteral(s) => {
-                    let dep = crate::resolve::extract_package_name(&s.value.text());
-                    result.referenced_dependencies.push(dep);
-                }
-                Expression::ArrayExpression(arr) => {
-                    for use_el in &arr.elements {
-                        if let Some(expr) = use_el.as_expression() {
-                            match expr {
-                                Expression::StringLiteral(s) => {
-                                    let dep = crate::resolve::extract_package_name(&s.value.text());
-                                    result.referenced_dependencies.push(dep);
-                                }
-                                Expression::ObjectExpression(use_obj) => {
-                                    if let Some(loader_prop) = find_obj_prop(use_obj, "loader")
-                                        && let Expression::StringLiteral(s) = &loader_prop.value
-                                    {
-                                        let dep =
-                                            crate::resolve::extract_package_name(&s.value.text());
-                                        result.referenced_dependencies.push(dep);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            },
-            "oneOf" => {
-                if let Expression::ArrayExpression(one_of) = &p.value {
-                    walk_rules(one_of, result);
-                }
-            }
-            _ => {}
-        }
+    for loader in &loaders {
+        super::webpack_rules::credit_loader_package(result, loader);
     }
 }
 
