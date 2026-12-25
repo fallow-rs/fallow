@@ -248,6 +248,9 @@ pub(super) fn reject_config_type_aware_at(
         location.root,
         location.config_path,
         location.allow_remote_extends,
+        analysis
+            .code_config
+            .unwrap_or(fallow_config::CodeConfigTrust::Deny),
     )?
     .map(Cow::<FallowConfig>::Owned);
     match config {

@@ -44,7 +44,7 @@
       "name": "--config",
       "type": "string",
       "required": false,
-      "description": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`)",
+      "description": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`, or `fallow.config.{ts,mts,js,mjs}`)",
       "short": "-c",
       "command_support": {
         "default": {
@@ -169,6 +169,17 @@
           }
         ]
       }
+    },
+    {
+      "name": "--code-config",
+      "type": "string",
+      "required": false,
+      "description": "Execution policy for JavaScript and TypeScript code config files (`allow` or `deny`)",
+      "possible_values": [
+        "allow",
+        "deny"
+      ],
+      "command_support": null
     },
     {
       "name": "--format",
@@ -11320,6 +11331,7 @@
     "FALLOW_CACHE_MAX_SIZE": "Analysis cache size limit in megabytes (default 256). Overrides cache.maxSizeMb. If the cache file grows past 80% of this limit, fallow drops the least recently used entries until the file is below 60%.",
     "FALLOW_PACKAGE_BASELINES": "Set to false, 0, no, or off to ignore workspaces.changedSince for every run in this process, equivalent to --no-package-baselines.",
     "FALLOW_EXTENDS_TIMEOUT_SECS": "Timeout in seconds for fetching https:// config files referenced in extends (default 5).",
+    "FALLOW_CODE_CONFIG": "Execution policy for JavaScript and TypeScript code configs (fallow.config.{ts,mts,js,mjs}): allow or deny. Overridden by --code-config on the CLI; required on the MCP server to allow code configs inside allowed roots.",
     "FALLOW_COVERAGE": "Path to Istanbul coverage data (coverage-final.json) or raw V8 coverage (a NODE_V8_COVERAGE directory or a V8 JSON file) for per-function CRAP scores. Overridden by --coverage; takes precedence over the health.coverage config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage parameter overrides it). viz has no coverage flags of its own.",
     "FALLOW_COVERAGE_ROOT": "Absolute path prefix for rebasing Istanbul or V8 coverage paths in CI or containers. Overridden by --coverage-root; takes precedence over the health.coverageRoot config field. Used by the health, bare fallow, audit, and viz CLI commands and by MCP audit and analyze with kind health (where the explicit coverage_root parameter overrides it). viz has no coverage flags of its own.",
     "FALLOW_MAX_FILE_SIZE": "Maximum file size in megabytes for source discovery (default 5; 0 disables the limit). Overridden by --max-file-size.",

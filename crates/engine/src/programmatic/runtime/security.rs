@@ -189,17 +189,22 @@ pub trait SecurityHost {
         head: &ResolvedRun,
         base_side: crate::resolved_run::BaseSide,
     ) -> ProgrammaticResult<ResolvedRun> {
-        crate::resolved_run::resolve_base_run(head, base_side.clone())
-            .or_else(|_| {
-                crate::resolved_run::resolve_base_run(
-                    head,
-                    crate::resolved_run::BaseSide {
-                        config: crate::resolved_run::BaseConfig::Head,
-                        ..base_side
-                    },
-                )
-            })
-            .map_err(|err| run::programmatic_error(&err))
+        match crate::resolved_run::resolve_base_run(head, base_side.clone()) {
+            Ok(run) => Ok(run),
+            Err(
+                err @ crate::resolved_run::ResolveError::ConfigLoad(
+                    crate::project_config::ConfigLoadError::Code { .. },
+                ),
+            ) => Err(run::programmatic_error(&err)),
+            Err(_) => crate::resolved_run::resolve_base_run(
+                head,
+                crate::resolved_run::BaseSide {
+                    config: crate::resolved_run::BaseConfig::Head,
+                    ..base_side
+                },
+            )
+            .map_err(|err| run::programmatic_error(&err)),
+        }
     }
 
     /// Open the revision that identifies the base cache entry.

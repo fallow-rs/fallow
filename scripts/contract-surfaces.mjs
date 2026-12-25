@@ -72,6 +72,16 @@ export const MUTATION_COMPANION_FILES = Object.freeze([
   "test-run/vitest.mjs",
 ]);
 
+/**
+ * The code-config worker files that `fallow-code-mode` embeds, as paths
+ * relative to `tools/code-worker/src`. The generator copies each file to
+ * `crates/code-mode/src/worker/`, because a published crate cannot read a file
+ * outside its own directory.
+ */
+export const CODE_WORKER_SOURCE_ROOT = "tools/code-worker/src";
+export const CODE_WORKER_TARGET_ROOT = "crates/code-mode/src/worker";
+export const CODE_WORKER_FILES = Object.freeze(["fallow-code-worker.mjs"]);
+
 export const contractSurfaces = Object.freeze([
   {
     id: "config-schema",
@@ -209,6 +219,15 @@ export const contractSurfaces = Object.freeze([
     generatedPaths: MUTATION_COMPANION_FILES.map(
       (file) => `${MUTATION_COMPANION_TARGET_ROOT}/${file}`,
     ),
+    checkCommand: "npm run generate:contracts:check",
+    docs: [],
+    publicStability: "internal",
+    newFindingKind: false,
+  },
+  {
+    id: "code-worker-companion",
+    owner: CODE_WORKER_SOURCE_ROOT,
+    generatedPaths: CODE_WORKER_FILES.map((file) => `${CODE_WORKER_TARGET_ROOT}/${file}`),
     checkCommand: "npm run generate:contracts:check",
     docs: [],
     publicStability: "internal",

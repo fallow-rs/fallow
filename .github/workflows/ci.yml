@@ -144,6 +144,7 @@ jobs:
               - 'editors/vscode/package.json'
               - 'tools/type-aware-sidecar/src/generated-protocol.mjs'
               - 'tools/mutation-runner/src/**'
+              - 'tools/code-worker/src/**'
               - 'tools/mutation-runner/package.json'
               - 'tools/mutation-runner/package-lock.json'
               - 'tools/mutation-runner/test/fixtures/**'
@@ -168,6 +169,8 @@ jobs:
               - 'crates/core/src/discover/walk.rs'
               - 'crates/engine/src/type_aware_setup.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
+              - 'crates/code-mode/src/worker_host.rs'
+              - 'crates/code-mode/src/worker_install.rs'
               - 'crates/connect/src/type_aware_setup/archive.rs'
               - 'crates/core/src/plugins/manifest_entries.rs'
               - 'crates/core/src/plugins/mod.rs'
@@ -1079,7 +1082,7 @@ jobs:
           shared-key: windows-debug
           save-if: 'false'
       - name: Clippy platform-specific paths
-        run: cargo clippy -p fallow-cli -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
+        run: cargo clippy -p fallow-cli -p fallow-code-mode -p fallow-connect -p fallow-coverage-runner -p fallow-core -p fallow-engine -p fallow-extract -p fallow-lsp -p fallow-mcp -p fallow-graph -p fallow-type-aware -p fallow-similar -p fallow-multicall -p fallow-mutation-runner -p fallow-config -p fallow-process -p fallow-output -p fallow-types -p fallow-io --all-targets -- -D warnings
 
   # The drift harness runs in its own Windows job, in parallel with the job
   # above. It has the same trigger, so a change that the job above tests also

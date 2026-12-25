@@ -74,6 +74,12 @@
   "extensionKind": [
     "workspace"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Fallow analyzes static configuration in untrusted workspaces and disables JavaScript and TypeScript code config execution."
+    }
+  },
   "contributes": {
     "jsonValidation": [
       {
@@ -262,6 +268,20 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "Allow the language server to load trusted `https://` config inheritance. Disabled by default."
+        },
+        "fallow.codeConfig": {
+          "type": "string",
+          "enum": [
+            "deny",
+            "allow"
+          ],
+          "enumDescriptions": [
+            "Never execute JavaScript or TypeScript code config files (`fallow.config.{ts,mts,js,mjs}`).",
+            "Execute `fallow.config.{ts,mts,js,mjs}` in trusted workspaces only."
+          ],
+          "default": "deny",
+          "scope": "machine",
+          "markdownDescription": "Execution policy for JavaScript and TypeScript code configs (`fallow.config.{ts,mts,js,mjs}`). Requires a trusted workspace and defaults to `deny`."
         },
         "fallow.typeAware.enabled": {
           "type": "boolean",

@@ -1344,9 +1344,51 @@ fn shadowed_config_names_reports_all_lower_when_four_coexist() {
     for name in CONFIG_NAMES {
         std::fs::write(dir.path().join(name), "").unwrap();
     }
+    assert_eq!(shadowed_config_names(dir.path(), 0), &CONFIG_NAMES[1..]);
+}
+
+#[test]
+fn unset_trust_skips_nested_code_config_and_loads_parent_static_config() {
+    let dir = test_dir("unset-skips-code");
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
+    std::fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{ "entry": ["packages/app/src/index.ts"] }"#,
+    )
+    .unwrap();
+    let app = dir.path().join("packages/app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("fallow.config.ts"), "export default {};\n").unwrap();
+
+    let (config, path) = FallowConfig::find_and_load_with_options(
+        &app,
+        ConfigLoadOptions::new(false).with_code_config(crate::CodeConfigAccess::Unset),
+    )
+    .unwrap()
+    .expect("root static config loads");
+    assert_eq!(config.entry, vec!["src/index.ts"]);
+    assert!(path.ends_with(".fallowrc.json"));
+}
+
+#[test]
+fn discovery_without_repo_marker_accepts_code_config_only_in_start_dir() {
+    let dir = test_dir("no-repo-marker-code");
+    std::fs::write(dir.path().join("fallow.config.js"), "export default {};\n").unwrap();
+    let child = dir.path().join("sub");
+    std::fs::create_dir_all(&child).unwrap();
+
+    // Without `.git`/`.hg`/`.svn`, climbing from `child` must NOT pick up
+    // `dir/fallow.config.js`.
     assert_eq!(
-        shadowed_config_names(dir.path(), 0),
-        vec![".fallowrc.jsonc", "fallow.toml", ".fallow.toml"],
+        FallowConfig::try_find_config_path_with_trust(&child, crate::CodeConfigTrust::Allow)
+            .unwrap(),
+        None
+    );
+    // In `dir` itself, the code config IS found.
+    assert!(
+        FallowConfig::try_find_config_path_with_trust(dir.path(), crate::CodeConfigTrust::Allow)
+            .unwrap()
+            .is_some_and(|p| p.ends_with("fallow.config.js"))
     );
 }
 

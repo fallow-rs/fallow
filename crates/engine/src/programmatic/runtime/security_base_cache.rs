@@ -73,6 +73,7 @@ fn security_base_snapshot_cache_key(
         "base_sha": base_sha,
         "materialized_context": materialized_context,
         "config_hash": format!("{:016x}", config.cache_config_hash),
+        "detection_config_digest": config.detection_config_digest,
         "security_rules": config.rules.security,
         "selected_rules": format!("{:?}", opts.options.selection.selected()),
         "workspace": opts.options.analysis.workspace,

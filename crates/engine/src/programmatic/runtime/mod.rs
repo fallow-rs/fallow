@@ -119,6 +119,9 @@ pub fn load_health_config(
         &root,
         options.config_path.as_deref(),
         options.allow_remote_extends,
+        options
+            .code_config
+            .unwrap_or(fallow_config::CodeConfigTrust::Deny),
     )?;
     Ok(loaded.map(|config| config.health))
 }
@@ -129,17 +132,42 @@ fn load_config_file(
     root: &Path,
     config_path: Option<&Path>,
     allow_remote_extends: bool,
+    code_config: fallow_config::CodeConfigTrust,
 ) -> ProgrammaticResult<Option<FallowConfig>> {
     let file = project_config::load_config_file(
         root,
         config_path,
-        ConfigFileOptions::new(allow_remote_extends, &fallow_config::EnvSnapshot::capture()),
+        ConfigFileOptions::new(
+            allow_remote_extends,
+            code_config,
+            &fallow_config::EnvSnapshot::capture(),
+        ),
     )
     .map_err(|err| config_load_error(&err))?;
     Ok(file.path.map(|_| file.config))
 }
 
 fn config_load_error(err: &ConfigLoadError) -> ProgrammaticError {
+    if let ConfigLoadError::Code { error, .. } = err {
+        let mut message = error.message.clone();
+        if let Some(loc) = &error.location {
+            use std::fmt::Write as _;
+            let _ = write!(
+                message,
+                " ({}:{}:{})",
+                loc.path.display(),
+                loc.line,
+                loc.col
+            );
+        }
+        let mut out = ProgrammaticError::new(message, 2)
+            .with_code(error.kind.error_code())
+            .with_context("analysis.configPath");
+        if let Some(hint) = &error.hint {
+            out = out.with_help(hint.clone());
+        }
+        return out;
+    }
     ProgrammaticError::new(format!("failed to load config: {}", err.chain()), 2)
         .with_code("FALLOW_CONFIG_LOAD_FAILED")
         .with_context("analysis.configPath")

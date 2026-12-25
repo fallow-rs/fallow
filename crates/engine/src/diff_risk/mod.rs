@@ -44,7 +44,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit::audit_run::{BaseFileReader, BaseRead};
 use clones::{BaseCloneGroup, CloneSpan, CloneTexts};
-use config_chain::{ConfigChain, ConfigRead};
+use config_chain::ConfigRead;
 use config_change::ConfigSides;
 pub use config_change::rel_path;
 pub use proof_config::PROOF_PRODUCER_KIND;
@@ -486,39 +486,40 @@ fn detect_config_changes(
     // Changed-file paths start at the canonical git root, so the chain paths
     // must start at the canonical analysis root to match them.
     let root = dunce::canonicalize(input.root).unwrap_or_else(|_| input.root.to_path_buf());
-    let stop = source.git_root.clone();
     // The CLI reads a relative `--config` path from the working directory.
     let config_file = input.config_file.map(|file| {
         let abs = std::env::current_dir().map_or_else(|_| root.join(file), |cwd| cwd.join(file));
-        config_chain::literal_path(&abs, &source.git_root)
+        config_chain::literal_path(&abs, &git_root)
     });
-    let resolve = |read: &mut dyn FnMut(&Path) -> ConfigRead| match &config_file {
-        Some(file) => ConfigChain::resolve_file(file, read),
-        None => ConfigChain::resolve(&root, &stop, read),
-    };
-    let head = match resolve(&mut read_head) {
-        Ok(head) => head,
-        Err(file) => {
-            return ConfigChanges {
-                policy_changes: policy_witness::unresolved(None, "head", &file, &root),
-                ..ConfigChanges::default()
-            };
-        }
+    let head_code = match input.rules {
+        DiffRiskRules::Config(cfg) => cfg.code.as_ref(),
+        DiffRiskRules::Rules(_) => None,
     };
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
         BaseRead::Missing => ConfigRead::Missing,
         BaseRead::Error => ConfigRead::Unreadable,
     };
-    let base = match resolve(&mut read_base) {
-        Ok(base) => base,
-        Err(file) => {
-            let mut policy_changes = policy_change::unresolved_base(&head, &root);
+    let chain_input = config_chain::ChainResolveInput {
+        root: &root,
+        stop: &git_root,
+        config_file: config_file.as_deref(),
+        head_code,
+        changed_files: input.changed_files,
+    };
+    let (head, base) = match config_chain::resolve_head_and_base_chains(
+        &chain_input,
+        &mut read_head,
+        &mut read_base,
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            let head_ref = err.head.as_ref();
+            let mut policy_changes = head_ref
+                .map(|head| policy_change::unresolved_base(head, &root))
+                .unwrap_or_default();
             policy_changes.extend(policy_witness::unresolved(
-                Some(&head),
-                "base",
-                &file,
-                &root,
+                head_ref, err.side, &err.file, &root,
             ));
             return ConfigChanges {
                 policy_changes,
@@ -558,7 +559,9 @@ fn detect_config_changes(
         lost_proof_rule,
     };
     let sides = ConfigSides { base, head };
-    if !sides.touched_by(input.changed_files) {
+    if !sides.touched_by(input.changed_files)
+        && !config_chain::head_code_touched_by(head_code, input.changed_files)
+    {
         return changes;
     }
     // An opaque base source can set `weakened-test`. `Off` keeps the head

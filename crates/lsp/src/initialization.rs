@@ -22,6 +22,7 @@ pub struct LspTypeAwareOptions {
 pub struct LspInitializationOptions {
     pub config_path: Option<String>,
     pub allow_remote_extends: bool,
+    pub code_config: Option<fallow_config::CodeConfigTrust>,
     pub rules: Option<BTreeMap<String, bool>>,
     pub muted_categories: Option<Vec<String>>,
     pub changed_since: Option<String>,
@@ -55,6 +56,10 @@ pub fn parse_initialization_options(opts: Option<&serde_json::Value>) -> LspInit
             .get("allowRemoteExtends")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        code_config: obj
+            .get("codeConfig")
+            .and_then(serde_json::Value::as_str)
+            .and_then(fallow_config::parse_code_config_trust_value),
         rules: obj.get("rules").and_then(|value| {
             let rules = value
                 .as_object()?

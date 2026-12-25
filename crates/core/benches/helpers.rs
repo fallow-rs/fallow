@@ -82,6 +82,7 @@ pub fn make_config(root: PathBuf, no_cache: bool) -> fallow_config::ResolvedConf
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(
         root,

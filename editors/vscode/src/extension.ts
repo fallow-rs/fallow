@@ -16,6 +16,7 @@ import { openSettingsSearch } from "./openSettings.js";
 import { createSingleFlight } from "./analysis-single-flight.js";
 import { createLazyView, type LazyRunOutcome } from "./lazyView.js";
 import {
+  getCodeConfigSetting,
   getHealthEnabled,
   getSecurityEnabled,
   getLicenseRefreshOnStartup,
@@ -1192,6 +1193,16 @@ export const activate = async (
       if (e.affectsConfiguration("fallow.coverage.capturePath") && lastCoverageReport) {
         void coverageLoader.reload();
       }
+    }),
+    vscode.workspace.onDidGrantWorkspaceTrust(async () => {
+      if (getCodeConfigSetting() !== "allow") {
+        return;
+      }
+      outputChannel.appendLine("Workspace trusted, restarting server to enable code config...");
+      await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
+      void triggerCliAnalysis({ force: true });
+      void healthLoader.invalidate();
+      void securityLoader.invalidate();
     }),
   );
 

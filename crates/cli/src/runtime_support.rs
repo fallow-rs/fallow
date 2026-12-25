@@ -204,43 +204,59 @@ pub fn on_run_resolved(
     crate::report::notices::print_run_notices(run.notices(), output, quiet);
 }
 
-/// Load the config file through the engine loader: the file at `config_path`,
-/// else the discovered file. A load error prints on the error channel of
-/// `output` and gives exit code 2.
-pub fn load_config_file(
+/// Load the config file through the engine loader with an explicit
+/// [`fallow_config::CodeConfigTrust`]: the file at `config_path`, else the
+/// discovered file. A load error prints on the error channel of `output` and
+/// gives exit code 2.
+pub fn load_config_file_with_trust(
     root: &Path,
     config_path: Option<&Path>,
     allow_remote_extends: bool,
+    code_config: fallow_config::CodeConfigTrust,
     output: OutputFormat,
 ) -> Result<ConfigFile, ExitCode> {
+    let env = fallow_config::EnvSnapshot::capture();
     fallow_engine::project_config::load_config_file(
         root,
         config_path,
-        ConfigFileOptions::new(allow_remote_extends, &fallow_config::EnvSnapshot::capture()),
+        ConfigFileOptions::new(allow_remote_extends, code_config, &env),
     )
-    .map_err(|err| crate::error::emit_input_error(&err.command_line_message(root, None), output))
+    .map_err(|err| {
+        if err.is_code_error() {
+            let programmatic = fallow_engine::programmatic::run::programmatic_error(
+                &fallow_engine::resolved_run::ResolveError::ConfigLoad(err),
+            );
+            return crate::error::emit_programmatic_error(
+                &programmatic,
+                output,
+                crate::error::requested_json_style(),
+            );
+        }
+        crate::error::emit_input_error(&err.command_line_message(root, None), output)
+    })
 }
 
 /// The config inputs of a command line: the `--config` path and the trust
-/// policy of `--allow-remote-extends`. A command that reads optional settings
-/// passes both to each config load, so every load reads the same file with
-/// the same policy.
+/// policy of `--allow-remote-extends` and `--code-config`. A command that
+/// reads optional settings passes all of them to each config load, so every
+/// load reads the same file with the same policy.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ConfigFlags<'a> {
     /// The `--config` path. `None` lets discovery find the config.
     pub path: Option<&'a Path>,
     /// Permit `https://` entries in the `extends` chain.
     pub allow_remote_extends: bool,
+    /// Explicit `--code-config` policy, if given.
+    pub code_config: Option<fallow_config::CodeConfigTrust>,
 }
 
 impl ConfigFlags<'_> {
     /// The load options of these flags.
     #[must_use]
     pub fn file_options(self) -> ConfigFileOptions {
-        ConfigFileOptions::new(
-            self.allow_remote_extends,
-            &fallow_config::EnvSnapshot::capture(),
-        )
+        let env = fallow_config::EnvSnapshot::capture();
+        let trust = crate::run_inputs::resolved_cli_code_config_trust(self.code_config, &env);
+        ConfigFileOptions::new(self.allow_remote_extends, trust, &env)
     }
 
     /// The `--config` file, when it loads.
@@ -264,6 +280,7 @@ impl<'a> ConfigFlags<'a> {
         Self {
             path: cli.config.as_deref(),
             allow_remote_extends: cli.allow_remote_extends,
+            code_config: cli.code_config.map(Into::into),
         }
     }
 }
@@ -346,6 +363,7 @@ mod tests {
         let flags = ConfigFlags {
             path: Some(&explicit),
             allow_remote_extends: true,
+            code_config: None,
         };
 
         assert!(flags.file_options().allow_remote_extends);

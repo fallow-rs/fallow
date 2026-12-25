@@ -9,12 +9,13 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    CACHE_DIR_ENV, CACHE_MAX_SIZE_ENV, PACKAGE_BASELINES_ENV, PRODUCTION_DEAD_CODE_ENV,
-    PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV, bool_env_value,
+    CACHE_DIR_ENV, CACHE_MAX_SIZE_ENV, CODE_CONFIG_ENV, PACKAGE_BASELINES_ENV,
+    PRODUCTION_DEAD_CODE_ENV, PRODUCTION_DUPLICATION_ENV, PRODUCTION_ENV, PRODUCTION_HEALTH_ENV,
+    bool_env_value,
 };
 
 /// The number of variables in [`EnvVar::ALL`].
-const ENV_VAR_COUNT: usize = 18;
+const ENV_VAR_COUNT: usize = 19;
 
 /// An environment variable that changes a run decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +56,8 @@ pub enum EnvVar {
     TypeAwareProjects,
     /// `FALLOW_TYPE_AWARE_REQUIRE`.
     TypeAwareRequire,
+    /// `FALLOW_CODE_CONFIG`.
+    CodeConfig,
 }
 
 impl EnvVar {
@@ -78,6 +81,7 @@ impl EnvVar {
         Self::TypeAware,
         Self::TypeAwareProjects,
         Self::TypeAwareRequire,
+        Self::CodeConfig,
     ];
 
     /// The name of the variable in the environment.
@@ -102,6 +106,7 @@ impl EnvVar {
             Self::TypeAware => "FALLOW_TYPE_AWARE",
             Self::TypeAwareProjects => "FALLOW_TYPE_AWARE_PROJECTS",
             Self::TypeAwareRequire => "FALLOW_TYPE_AWARE_REQUIRE",
+            Self::CodeConfig => CODE_CONFIG_ENV,
         }
     }
 

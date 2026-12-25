@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::editor::{
     EditorAnalysisOutput, EditorAnalysisResults as AnalysisResults,
@@ -67,6 +67,130 @@ pub struct LoadedSession {
 
 /// Resolve the run of a project root and open its session. An explicit
 /// editor `fallow.production` (on/off) acts as the CLI
+/// A failure loading an executable code config, surfaced as a single error
+/// diagnostic on the config file itself with zero analysis diagnostics.
+#[derive(Debug, Clone)]
+struct CodeConfigFailure {
+    diagnostic: UnmatchedConfigPattern,
+    log_message: String,
+    config_bytes: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CodeFailureCacheKey {
+    project_root: PathBuf,
+    config_path: Option<PathBuf>,
+    code_config: Option<fallow_config::CodeConfigTrust>,
+}
+
+fn code_failure_cache() -> &'static Mutex<FxHashMap<CodeFailureCacheKey, CodeConfigFailure>> {
+    static CACHE: OnceLock<Mutex<FxHashMap<CodeFailureCacheKey, CodeConfigFailure>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(FxHashMap::default()))
+}
+
+enum SessionLoadOutcome {
+    Loaded(Box<LoadedSession>),
+    CodeConfigFailed(CodeConfigFailure),
+}
+
+fn read_config_bytes_bounded(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut buf).ok()?;
+    (buf.len() as u64 <= MAX_BYTES).then_some(buf)
+}
+
+fn load_project_session_outcome(
+    project_root: &Path,
+    inputs: &RunInputs,
+) -> Result<SessionLoadOutcome, String> {
+    let cache_key = CodeFailureCacheKey {
+        project_root: project_root.to_path_buf(),
+        config_path: inputs.config_path.as_ref().map(|g| g.value.clone()),
+        code_config: inputs.code_config.as_ref().map(|g| g.value),
+    };
+    if let Some(cached) = {
+        let guard = code_failure_cache()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.get(&cache_key).cloned()
+    } && let Some(loc) = &cached.diagnostic.location
+        && read_config_bytes_bounded(&loc.path) == cached.config_bytes
+    {
+        return Ok(SessionLoadOutcome::CodeConfigFailed(cached));
+    }
+
+    let run = match fallow_engine::programmatic::run::resolve_run(inputs) {
+        Ok(run) => run,
+        Err(fallow_engine::resolved_run::ResolveError::ConfigLoad(
+            fallow_engine::project_config::ConfigLoadError::Code { path, error, .. },
+        )) => {
+            let mut message = error.message.clone();
+            if let Some(hint) = &error.hint {
+                message.push(' ');
+                message.push_str(hint);
+            }
+            let (diag_path, range) = match &error.location {
+                Some(loc) => {
+                    let line = loc.line.saturating_sub(1);
+                    let col = loc.col.saturating_sub(1);
+                    let pos = ls_types::Position::new(line, col);
+                    (loc.path.clone(), ls_types::Range::new(pos, pos))
+                }
+                None => {
+                    let pos = ls_types::Position::new(0, 0);
+                    (path.clone(), ls_types::Range::new(pos, pos))
+                }
+            };
+            let failure = CodeConfigFailure {
+                diagnostic: UnmatchedConfigPattern {
+                    code: error.kind.error_code(),
+                    message: message.clone(),
+                    project_root: project_root.to_path_buf(),
+                    location: Some(crate::config_patterns::PatternLocation {
+                        path: diag_path,
+                        range,
+                    }),
+                },
+                log_message: format!("{}: {message}", project_root.display()),
+                config_bytes: read_config_bytes_bounded(&path),
+            };
+            code_failure_cache()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(cache_key, failure.clone());
+            return Ok(SessionLoadOutcome::CodeConfigFailed(failure));
+        }
+        Err(err) => {
+            let explicit = inputs.config_path.as_ref().map(|given| {
+                err.config_file()
+                    .map_or_else(|| project_root.join(&given.value), Path::to_path_buf)
+            });
+            return Err(config_load_error_detail(
+                project_root,
+                explicit.as_deref(),
+                err.message(),
+            ));
+        }
+    };
+    code_failure_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&cache_key);
+    let session = AnalysisSession::open(&run).map_err(|err| err.message)?;
+    let fallback_warning = run
+        .fallback_error()
+        .map(|err| config_load_error_detail(project_root, None, err.message()));
+    Ok(SessionLoadOutcome::Loaded(Box::new(LoadedSession {
+        session,
+        sources: ConfigSources::of(run),
+        fallback_warning,
+    })))
+}
+
 /// `--production`/`--no-production` of the sidebar, so the two surfaces
 /// agree; `None` leaves the project config in force (issue #1055).
 ///
@@ -78,22 +202,10 @@ pub fn load_project_session(
     project_root: &Path,
     inputs: &RunInputs,
 ) -> Result<LoadedSession, String> {
-    let run = fallow_engine::programmatic::run::resolve_run(inputs).map_err(|err| {
-        let explicit = inputs.config_path.as_ref().map(|given| {
-            err.config_file()
-                .map_or_else(|| project_root.join(&given.value), Path::to_path_buf)
-        });
-        config_load_error_detail(project_root, explicit.as_deref(), err.message())
-    })?;
-    let session = AnalysisSession::open(&run).map_err(|err| err.message)?;
-    let fallback_warning = run
-        .fallback_error()
-        .map(|err| config_load_error_detail(project_root, None, err.message()));
-    Ok(LoadedSession {
-        session,
-        sources: ConfigSources::of(run),
-        fallback_warning,
-    })
+    match load_project_session_outcome(project_root, inputs)? {
+        SessionLoadOutcome::Loaded(session) => Ok(*session),
+        SessionLoadOutcome::CodeConfigFailed(failure) => Err(failure.log_message),
+    }
 }
 
 /// The log lines of the run notices other than the config fallback, such as
@@ -374,8 +486,18 @@ pub fn analyze_project_root(
             {
                 session.flush_parse_cache();
             }
-            let loaded = load_project_session(input.project_root, &inputs)
-                .map_err(|detail| ProjectAnalysisError::failed(input.project_root, detail))?;
+            let loaded = match load_project_session_outcome(input.project_root, &inputs)
+                .map_err(|detail| ProjectAnalysisError::failed(input.project_root, detail))?
+            {
+                SessionLoadOutcome::Loaded(loaded) => *loaded,
+                SessionLoadOutcome::CodeConfigFailed(failure) => {
+                    input
+                        .config_messages
+                        .push((MessageType::WARNING, failure.log_message));
+                    input.unmatched_config_patterns.push(failure.diagnostic);
+                    return Ok(());
+                }
+            };
             input.parse_work.sessions_loaded += 1;
             (loaded.session, loaded.sources, loaded.fallback_warning)
         }
@@ -788,5 +910,79 @@ fn resolve_changed_since_scope(
                 )),
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "tests unwrap fixtures"
+)]
+mod code_config_tests {
+    use super::*;
+    use crate::initialization::LspInitializationOptions;
+
+    #[test]
+    fn denied_code_config_publishes_single_diagnostic_zero_analysis_and_caches_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-deny","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(root.join("src/unused.ts"), "export const orphan = 1;\n").unwrap();
+        let config_path = root.join("fallow.config.ts");
+        std::fs::write(&config_path, "export default { ignorePatterns: [] };\n").unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let run_once = || {
+            let input = BlockingAnalysisInput {
+                project_roots: vec![root.to_path_buf()],
+                run_options: LspInitializationOptions {
+                    code_config: Some(fallow_config::CodeConfigTrust::Deny),
+                    ..LspInitializationOptions::default()
+                },
+                duplication_options: None,
+                inline_complexity_enabled: false,
+                type_aware_sessions: Arc::new(Mutex::new(FxHashMap::default())),
+                type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
+                root: root.to_path_buf(),
+                toplevel: Some(root.to_path_buf()),
+                changed_since: None,
+                cancellation: Arc::new(AtomicBool::new(false)),
+                run_cancellation: Arc::new(AtomicBool::new(false)),
+                sessions: Arc::clone(&sessions),
+            };
+            run_blocking_analysis(&input).expect("analysis should return diagnostic without error")
+        };
+
+        let first = run_once();
+        assert_eq!(first.unmatched_config_patterns.len(), 1);
+        assert_eq!(
+            first.unmatched_config_patterns[0].code,
+            "FALLOW_CODE_CONFIG_UNTRUSTED"
+        );
+        assert!(
+            first.analysis.results.unused_files.is_empty(),
+            "denied code config must emit zero analysis diagnostics, never fall back to defaults"
+        );
+        assert!(first.analysis.results.unused_exports.is_empty());
+
+        let mut diag_map = FxHashMap::default();
+        crate::config_patterns::push_diagnostics(&mut diag_map, &first.unmatched_config_patterns);
+        assert_eq!(diag_map.len(), 1);
+        let diags = diag_map.values().next().unwrap();
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].severity, Some(ls_types::DiagnosticSeverity::ERROR));
+
+        // Second call with unchanged file bytes hits the failure cache.
+        let second = run_once();
+        assert_eq!(second.unmatched_config_patterns.len(), 1);
+        assert_eq!(second.parse_work.sessions_loaded, 0);
     }
 }

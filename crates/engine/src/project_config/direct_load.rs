@@ -225,7 +225,11 @@ pub fn config_for_project_analysis_with_env(
     let file = load_config_file(
         root,
         config_path,
-        ConfigFileOptions::new(options.allow_remote_extends, env),
+        ConfigFileOptions::new(
+            options.allow_remote_extends,
+            fallow_config::CodeConfigTrust::Unset,
+            env,
+        ),
     )?
     .for_analysis(
         options.analysis,

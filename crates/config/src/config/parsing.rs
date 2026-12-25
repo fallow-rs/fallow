@@ -16,7 +16,9 @@ use extends_entry::MAX_EXTENDS_ENTRIES;
 use extends_entry::extract_extends;
 
 pub use fallow_types::config_file_names::{
-    CONFIG_FILE_NAMES, UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name,
+    CODE_CONFIG_FILE_NAMES, CONFIG_FILE_NAMES, STATIC_CONFIG_FILE_NAMES,
+    UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name, is_code_config_file_name,
+    is_code_config_path,
 };
 
 /// Supported config file names in priority order.
@@ -61,6 +63,8 @@ pub struct ConfigLoadOptions {
     pub extends_timeout: Duration,
     /// The host transport. The resolver also requires [`Self::allow_remote_extends`].
     pub remote_fetcher: Option<Arc<dyn RemoteExtendsFetcher>>,
+    /// Execution policy and evaluator for `fallow.config.{ts,mts,js,mjs}`.
+    pub code_config: super::CodeConfigAccess,
     head_root: Option<PathBuf>,
 }
 
@@ -72,9 +76,17 @@ impl ConfigLoadOptions {
         Self {
             allow_remote_extends,
             remote_fetcher: None,
+            code_config: super::CodeConfigAccess::Unset,
             head_root: None,
             extends_timeout: Duration::from_secs(DEFAULT_URL_TIMEOUT_SECS),
         }
+    }
+
+    /// Set the execution policy and evaluator for code config files.
+    #[must_use]
+    pub fn with_code_config(mut self, access: super::CodeConfigAccess) -> Self {
+        self.code_config = access;
+        self
     }
 
     /// Reuse a head config for the matching package in a comparison checkout.
@@ -109,12 +121,14 @@ impl Default for ConfigLoadOptions {
 pub(super) enum ConfigFormat {
     Toml,
     Json,
+    Code,
 }
 
 impl ConfigFormat {
     pub(super) fn from_path(path: &Path) -> Self {
         match path.extension().and_then(|e| e.to_str()) {
             Some("json" | "jsonc") => Self::Json,
+            Some("ts" | "mts" | "js" | "mjs") => Self::Code,
             _ => Self::Toml,
         }
     }
@@ -195,6 +209,7 @@ fn parse_config_to_value_in(
             }
             Ok(value)
         }
+        ConfigFormat::Code => Err(miette::Report::new(super::CodeConfigError::untrusted(path))),
     }
 }
 
@@ -857,7 +872,7 @@ fn warn_on_coexisting_configs(chosen_path: &Path, shadowed: &[&str]) {
     tracing::warn!(
         "multiple fallow config files in {dir}: loaded '{chosen}', ignoring '{shadowed}'. \
          fallow uses the first match in precedence order \
-         (.fallowrc.json > .fallowrc.jsonc > fallow.toml > .fallow.toml); \
+         (.fallowrc.json > .fallowrc.jsonc > fallow.toml > .fallow.toml > fallow.config.ts > fallow.config.mts > fallow.config.js > fallow.config.mjs); \
          remove the unused file(s) to silence this warning.",
         dir = dir.display(),
         chosen = chosen_name,
@@ -871,6 +886,10 @@ const OLD_DUPLICATION_KEYS: [(&str, &str); 4] = [
     ("/production", "dupes"),
     ("/baselines", "dupes"),
 ];
+
+/// Result of discovering and loading a config file with its full error report.
+pub type DiscoverLoadResult =
+    Result<Option<(FallowConfig, PathBuf)>, (Option<PathBuf>, miette::Report)>;
 
 impl FallowConfig {
     /// Load config from a fallow config file (TOML or JSON/JSONC).
@@ -933,9 +952,13 @@ impl FallowConfig {
         resolver.project_root = Some(source_root);
         let mut merged = resolver.resolve_local(path, 0)?;
         let production_sources = std::mem::take(&mut resolver.production_sources);
+        let code_state = resolver.code_state.take();
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
-            return Self::from_merged(path, &merged, &resolver.local_values, production_sources);
+            let mut config =
+                Self::from_merged(path, &merged, &resolver.local_values, production_sources)?;
+            config.code = code_state;
+            return Ok(config);
         }
         // Validate the authored document first. Projection must not hide a
         // malformed glob or an unknown key in a rule outside this package.
@@ -955,6 +978,7 @@ impl FallowConfig {
         config.outside_keys = original.outside_keys;
         config.type_aware.require_explicit = original.type_aware.require_explicit;
         config.production_sources = original.production_sources;
+        config.code = code_state;
         config.set_paths(paths);
         config.check_merged_values()?;
         Ok(config)
@@ -972,6 +996,11 @@ impl FallowConfig {
     /// know when to load the config again.
     #[must_use]
     pub fn local_source_files(path: &Path) -> Vec<PathBuf> {
+        if matches!(ConfigFormat::from_path(path), ConfigFormat::Code) {
+            return dunce::canonicalize(path)
+                .map(|p| vec![p])
+                .unwrap_or_default();
+        }
         let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
         let mut resolver = ExtendsResolver::new(options);
         let _ = resolver.resolve_local(path, 0);
@@ -982,6 +1011,9 @@ impl FallowConfig {
     /// when the extends chain does not resolve. A later entry overrides an
     /// earlier one. A remote `https://` source is `None` and is not fetched.
     pub(super) fn merge_order(path: &Path) -> Option<Vec<Option<PathBuf>>> {
+        if matches!(ConfigFormat::from_path(path), ConfigFormat::Code) {
+            return None;
+        }
         let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
         let mut resolver = ExtendsResolver::new(options).recording_merge_order();
         resolver.resolve_local(path, 0).ok()?;
@@ -1268,13 +1300,42 @@ impl FallowConfig {
     /// Find the config file path without loading it, surfacing refused config
     /// symlinks as errors instead of treating them as absent.
     ///
+    /// Without a repository marker (`.git`, `.hg`, `.svn`), a discovered code
+    /// config is accepted only in `start` itself, never from an ancestor
+    /// directory.
+    ///
     /// # Errors
     ///
     /// Returns an error if a discovered config entry is a refused symlink.
     pub fn try_find_config_path(start: &Path) -> Result<Option<PathBuf>, String> {
+        Self::try_find_config_path_with_trust(start, super::CodeConfigTrust::Allow)
+    }
+
+    /// Find the config file path using the given [`super::CodeConfigTrust`]
+    /// discovery rules.
+    ///
+    /// When `trust` is [`super::CodeConfigTrust::Unset`], discovered code
+    /// configs are skipped so parent discovery can still find a static config
+    /// in 4.x. Without a repository marker, code configs are accepted only in
+    /// `start` itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a discovered config entry is a refused symlink.
+    pub fn try_find_config_path_with_trust(
+        start: &Path,
+        trust: super::CodeConfigTrust,
+    ) -> Result<Option<PathBuf>, String> {
+        let has_repo_marker = start.ancestors().any(is_repo_root);
         let mut dir = start;
         loop {
             for name in CONFIG_NAMES {
+                if is_code_config_file_name(name)
+                    && (trust == super::CodeConfigTrust::Unset
+                        || (dir != start && !has_repo_marker))
+                {
+                    continue;
+                }
                 let candidate = dir.join(name);
                 if entry_present(&candidate) {
                     check_discovered_config(dir, &candidate)?;
@@ -1321,27 +1382,45 @@ impl FallowConfig {
         start: &Path,
         options: ConfigLoadOptions,
     ) -> Result<Option<(Self, PathBuf)>, String> {
+        Self::find_and_load_report(start, options).map_err(|(candidate, err)| {
+            let msg = err.to_string();
+            match candidate {
+                Some(path) if !msg.contains(&path.display().to_string()) => {
+                    format!("Failed to parse {}: {msg}", path.display())
+                }
+                _ => msg,
+            }
+        })
+    }
+
+    /// Find and load config, preserving the full [`miette::Report`] (including
+    /// typed [`super::CodeConfigError`] diagnostics) and the discovered path on failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns `(Some(path), report)` when a discovered config file failed to
+    /// load, or `(None, report)` when a discovered symlink was refused.
+    pub fn find_and_load_report(start: &Path, options: ConfigLoadOptions) -> DiscoverLoadResult {
+        let trust = options.code_config.trust();
+        let has_repo_marker = start.ancestors().any(is_repo_root);
         let mut dir = start;
         loop {
             for (idx, name) in CONFIG_NAMES.iter().enumerate() {
+                if is_code_config_file_name(name)
+                    && (trust == super::CodeConfigTrust::Unset
+                        || (dir != start && !has_repo_marker))
+                {
+                    continue;
+                }
                 let candidate = dir.join(name);
                 if entry_present(&candidate) {
-                    check_discovered_config(dir, &candidate)?;
+                    check_discovered_config(dir, &candidate)
+                        .map_err(|msg| (Some(candidate.clone()), miette::miette!("{msg}")))?;
                     warn_on_coexisting_configs(&candidate, &shadowed_config_names(dir, idx));
-                    match Self::load_for_root(&candidate, start, options) {
-                        Ok(config) => return Ok(Some((config, candidate))),
-                        Err(e) => {
-                            // Most load errors already name the config file;
-                            // add the path only when the reason lacks it, so
-                            // it is mentioned exactly once.
-                            let msg = e.to_string();
-                            return Err(if msg.contains(&candidate.display().to_string()) {
-                                msg
-                            } else {
-                                format!("Failed to parse {}: {msg}", candidate.display())
-                            });
-                        }
-                    }
+                    return match Self::load_for_root(&candidate, start, options) {
+                        Ok(config) => Ok(Some((config, candidate))),
+                        Err(err) => Err((Some(candidate), err)),
+                    };
                 }
             }
             if is_repo_root(dir) {

@@ -162,9 +162,12 @@ fn load_audit_config(
     config_path: Option<&PathBuf>,
     allow_remote_extends: bool,
 ) -> Option<fallow_config::AuditConfig> {
+    let env = fallow_config::EnvSnapshot::capture();
+    let code_trust = crate::run_inputs::resolved_cli_code_config_trust(None, &env);
     let options = fallow_engine::project_config::ConfigFileOptions::new(
         allow_remote_extends,
-        &fallow_config::EnvSnapshot::capture(),
+        code_trust,
+        &env,
     );
     crate::runtime_support::loaded_config(root, config_path.map(PathBuf::as_path), options)
         .map(|config| config.audit)

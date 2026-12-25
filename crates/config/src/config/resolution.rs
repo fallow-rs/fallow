@@ -502,6 +502,8 @@ pub struct ResolvedConfig {
     /// sets [`AnalysisSnapshot::Base`] post-resolve for the isolated
     /// `audit --base` pass so diagnostics can name the base revision.
     pub analysis_snapshot: AnalysisSnapshot,
+    /// Code-config evaluation state when loaded from `fallow.config.{ts,mts,js,mjs}`.
+    pub code: Option<super::CodeConfigState>,
     /// A stable hash of the config that decides which dead-code findings a
     /// run reports: the merged user config after `extends`, without the keys
     /// that only shape other commands or output, plus the loaded external
@@ -1280,6 +1282,7 @@ impl FallowConfig {
             resolve: self.resolve,
             max_file_size_bytes: Some(DEFAULT_MAX_FILE_SIZE_BYTES),
             analysis_snapshot: AnalysisSnapshot::Current,
+            code: self.code,
             detection_config_digest,
         }
     }

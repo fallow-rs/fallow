@@ -9,6 +9,7 @@ use fallow_types::output_format::OutputFormat;
 use crate::resolved_run::steps::GivenSettings;
 pub(crate) use crate::resolved_run::steps::{collect_workspace_metadata, resolve_with_env_from};
 
+mod code_evaluator;
 #[cfg(any(test, feature = "testing"))]
 mod direct_load;
 mod loader;
@@ -45,6 +46,9 @@ pub use direct_load::{
     config_for_project, config_for_project_with_load_options, config_for_project_with_production,
 };
 
+pub(crate) use code_evaluator::WorkerEvaluator;
+#[cfg(any(test, feature = "testing"))]
+pub use code_evaluator::eval_count;
 #[cfg(any(test, feature = "testing"))]
 pub use loader::load_count;
 pub(crate) use loader::load_snapshot_config;

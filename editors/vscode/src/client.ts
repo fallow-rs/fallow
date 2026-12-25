@@ -18,6 +18,7 @@ import {
   getPackageBaselines,
   getResolvedConfigPath,
   getAllowRemoteExtends,
+  getCodeConfigTrust,
   getProductionOverride,
   getTypeAwareSettings,
   getTypeAwareTimeoutSeconds,
@@ -81,6 +82,7 @@ export const createInitializationOptions = (): LspInitializationOptions => {
     packageBaselines: getPackageBaselines(),
     configPath: getResolvedConfigPath(),
     allowRemoteExtends: getAllowRemoteExtends(),
+    codeConfig: getCodeConfigTrust(),
     production: getProductionOverride(),
     typeAware: getTypeAwareSettings(),
     // `fallow.health.inlineComplexity` is rendered by the extension's own

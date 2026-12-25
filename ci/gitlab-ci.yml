@@ -1112,6 +1112,38 @@ variables:
         fi
       fi
       [ -z "$FALLOW_CHANGED_SINCE" ] || RUN_ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
+      # A merge request from a fork running in the target project has the
+      # target project's CI/CD variables. Force code config execution off.
+      if [ -n "${CI_MERGE_REQUEST_IID:-}" ] \
+        && [ -n "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-}" ] \
+        && [ "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID}" != "${CI_PROJECT_ID:-}" ]; then
+        export FALLOW_CODE_CONFIG=deny
+        EXTRA_HAS_CODE_CONFIG_DENY=false
+        for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
+          arg="${EXTRA_ARGS[$i]}"
+          case "$arg" in
+            --code-config)
+              next_val="${EXTRA_ARGS[$((i + 1))]:-}"
+              if [ "$next_val" != "deny" ]; then
+                echo "ERROR: Code config execution is not allowed on fork merge requests running in the target project."
+                exit 2
+              fi
+              EXTRA_HAS_CODE_CONFIG_DENY=true
+              i=$((i + 1))
+              ;;
+            --code-config=*)
+              if [ "${arg#*=}" != "deny" ]; then
+                echo "ERROR: Code config execution is not allowed on fork merge requests running in the target project."
+                exit 2
+              fi
+              EXTRA_HAS_CODE_CONFIG_DENY=true
+              ;;
+          esac
+        done
+        if [ "$EXTRA_HAS_CODE_CONFIG_DENY" = false ]; then
+          RUN_ARGS+=(--code-config deny)
+        fi
+      fi
       RUN_ARGS+=(${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
       # Either the score or the severity gate can fail. A section selector
       # hides complexity findings. Keep all default sections when none is set.

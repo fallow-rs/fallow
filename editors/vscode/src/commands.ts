@@ -7,6 +7,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import {
   getAllowRemoteExtends,
+  getCodeConfigTrust,
   getProductionOverride,
   getAuditGate,
   getAuditWorsened,
@@ -124,11 +125,15 @@ export const execFallow = (
   options: ExecFallowOptions = {},
 ): Promise<string> =>
   new Promise((resolve, reject) => {
+    const baseEnv = options.environment ?? {
+      ...fallowChildEnvironment(binary, getWorkspaceRoot()),
+      ...options.env,
+    };
     const child = child_process.spawn(binary, [...args], {
       cwd,
-      env: options.environment ?? {
-        ...fallowChildEnvironment(binary, getWorkspaceRoot()),
-        ...options.env,
+      env: {
+        ...baseEnv,
+        FALLOW_CODE_CONFIG: getCodeConfigTrust(),
       },
       stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     });
@@ -601,7 +606,10 @@ export const runAnalysis = async (
       duplicationIgnoreSymlinks: getDuplicationIgnoreSymlinksOverride(),
       typeAware: getTypeAwareSettings(),
     });
-    backoffKey = buildAnalysisBackoffKey(root, analysisArgs);
+    backoffKey = buildAnalysisBackoffKey(root, [
+      ...analysisArgs,
+      `codeConfig=${getCodeConfigTrust()}`,
+    ]);
     const blocked = backoff.blockedNotice(backoffKey, options.force === true);
     if (blocked) {
       if (blocked.shouldNotify && options.silent !== true) {
@@ -1035,7 +1043,7 @@ const readHealthInputs = (context: vscode.ExtensionContext): HealthArgsOptions =
  * new argument cannot be absent from the key.
  */
 export const healthInputKey = (context: vscode.ExtensionContext): string =>
-  JSON.stringify([getWorkspaceRoot(), readHealthInputs(context)]);
+  JSON.stringify([getWorkspaceRoot(), getCodeConfigTrust(), readHealthInputs(context)]);
 
 /**
  * Run a standalone `fallow health` analysis for the Health view. This is a
@@ -1114,7 +1122,7 @@ const readSecurityInputs = (context: vscode.ExtensionContext): SecurityArgsOptio
 
 /** One string for all inputs of a `fallow security` run. See {@link healthInputKey}. */
 export const securityInputKey = (context: vscode.ExtensionContext): string =>
-  JSON.stringify([getWorkspaceRoot(), readSecurityInputs(context)]);
+  JSON.stringify([getWorkspaceRoot(), getCodeConfigTrust(), readSecurityInputs(context)]);
 
 /**
  * Run `fallow security --format json` and parse its `SecurityOutput` envelope.

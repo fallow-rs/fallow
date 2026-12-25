@@ -122,6 +122,8 @@ fallow_types::flag_set! {
         NO_CACHE,
         QUIET,
         ALLOW_REMOTE_EXTENDS,
+        CODE_CONFIG_ALLOW,
+        CODE_CONFIG_DENY,
         PRODUCTION,
         EXPLAIN,
         EXPLAIN_SKIPPED,
@@ -245,6 +247,18 @@ pub struct AuditOptions<'a> {
     /// Normalized `--critical-entry` selectors. The review brief compares the
     /// eager closure of each selected module on base and head.
     pub critical_entries: &'a [String],
+}
+
+impl AuditOptions<'_> {
+    pub(crate) const fn code_config_trust(&self) -> Option<fallow_config::CodeConfigTrust> {
+        if self.flags.contains(AuditFlags::CODE_CONFIG_ALLOW) {
+            Some(fallow_config::CodeConfigTrust::Allow)
+        } else if self.flags.contains(AuditFlags::CODE_CONFIG_DENY) {
+            Some(fallow_config::CodeConfigTrust::Deny)
+        } else {
+            None
+        }
+    }
 }
 
 #[path = "audit_fail_on_findings.rs"]

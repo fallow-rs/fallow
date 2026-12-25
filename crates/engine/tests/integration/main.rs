@@ -23,6 +23,7 @@ mod audit_own_config;
 mod audit_production;
 mod audit_source_diagnostics;
 mod capability_parity;
+mod code_config;
 mod combined_duplication_enabled;
 mod combined_production_overrides;
 mod combined_source_diagnostics;

@@ -72,6 +72,7 @@ pub fn is_pnpm_include_file(root: Option<&Path>, path: &Path) -> bool {
 pub struct SessionKey {
     pub config_path: Option<PathBuf>,
     pub allow_remote_extends: Option<bool>,
+    pub code_config: Option<fallow_config::CodeConfigTrust>,
     pub production: Option<bool>,
     pub package_baselines: Option<bool>,
     pub type_aware: fallow_config::TypeAwareInputs,
@@ -88,6 +89,7 @@ impl SessionKey {
                 .allow_remote_extends
                 .as_ref()
                 .map(|given| given.value),
+            code_config: inputs.code_config.as_ref().map(|given| given.value),
             production: inputs.production.as_ref().map(|given| given.value),
             package_baselines: inputs.package_baselines.as_ref().map(|given| given.value),
             type_aware: inputs.type_aware.clone(),

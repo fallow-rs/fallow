@@ -1171,6 +1171,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fallow-code-mode"
+version = "4.0.1"
+dependencies = [
+ "fallow-io",
+ "fallow-process",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "fallow-config"
 version = "4.0.1"
 dependencies = [
@@ -1321,6 +1334,7 @@ dependencies = [
  "codspeed-criterion-compat",
  "dunce",
  "ed25519-dalek",
+ "fallow-code-mode",
  "fallow-config",
  "fallow-core",
  "fallow-engine",

@@ -40,7 +40,7 @@ fn run_config(
     output: OutputFormat,
     quiet: bool,
 ) -> ExitCode {
-    run_config_with_options(RunConfigInput {
+    run_config_with_options(&RunConfigInput {
         root,
         explicit_config,
         path_only,
@@ -53,7 +53,7 @@ fn run_config(
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct RunConfigInput<'a> {
     pub(crate) root: &'a Path,
     pub(crate) explicit_config: Option<&'a Path>,
@@ -71,7 +71,7 @@ pub struct RunConfigInput<'a> {
 const CONFIRMED_CLASS_MEMBER_NOTE: &str = "note: when type-aware analysis confirms an `unused-class-member` finding, its severity can be `error`, not `warn`. To keep `warn`, set `rules.unused-class-member` to `warn`. A matching `overrides` entry has priority.";
 
 /// Whether type-aware analysis is on for an analysis run or for an audit.
-fn type_aware_active(input: RunConfigInput<'_>, config: &FallowConfig) -> bool {
+fn type_aware_active(input: &RunConfigInput<'_>, config: &FallowConfig) -> bool {
     let section = TypeAwareConfigInput {
         section: &config.type_aware,
         audit: config.audit.type_aware,
@@ -176,7 +176,7 @@ const fn has_error_complexity_rule(config: &FallowConfig) -> bool {
 
 /// Collect stderr notes for rules whose runtime severity can differ from the
 /// JSON printed by `fallow config show`.
-fn config_severity_notes(input: RunConfigInput<'_>, config: &FallowConfig) -> Vec<&'static str> {
+fn config_severity_notes(input: &RunConfigInput<'_>, config: &FallowConfig) -> Vec<&'static str> {
     let ctx = SeverityNoteContext {
         config,
         type_aware: type_aware_active(input, config),
@@ -194,12 +194,12 @@ fn config_severity_notes(input: RunConfigInput<'_>, config: &FallowConfig) -> Ve
     notes
 }
 
-pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
+pub fn run_config_with_options(input: &RunConfigInput<'_>) -> ExitCode {
     let output = input.output;
     let result = fallow_engine::project_config::load_config_file(
         input.root,
         input.explicit_config,
-        input.options,
+        input.options.clone(),
     )
     .map(|file| file.path.map(|path| (file.config, path)))
     .map_err(|err| err.command_line_message(input.root, None));
@@ -257,7 +257,7 @@ pub fn run_config_with_options(input: RunConfigInput<'_>) -> ExitCode {
 /// Print the config JSON on stdout. The provenance line and the note go to
 /// stderr, so `fallow config show | jq` gets clean, parseable JSON with each
 /// format.
-fn print_config(input: RunConfigInput<'_>, config: &FallowConfig, provenance: &str) -> ExitCode {
+fn print_config(input: &RunConfigInput<'_>, config: &FallowConfig, provenance: &str) -> ExitCode {
     if !input.quiet {
         errln!("{provenance}");
         for note in config_severity_notes(input, config) {
@@ -283,7 +283,11 @@ pub fn run_config_command(
         return run_resolved_view(dispatch, args);
     }
     let env = EnvSnapshot::capture();
-    run_config_with_options(RunConfigInput {
+    let code_trust = crate::run_inputs::resolved_cli_code_config_trust(
+        dispatch.cli.code_config.map(Into::into),
+        &env,
+    );
+    run_config_with_options(&RunConfigInput {
         root: dispatch.root,
         explain: dispatch.cli.explain,
         explicit_config: dispatch.cli.config.as_deref(),
@@ -293,6 +297,7 @@ pub fn run_config_command(
         json_style: dispatch.json_style,
         options: fallow_engine::project_config::ConfigFileOptions::new(
             dispatch.cli.allow_remote_extends,
+            code_trust,
             &env,
         ),
         env: &env,

@@ -1,0 +1,32 @@
+[package]
+name = "fallow-code-mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation = "https://fallow.tools/docs/cli/"
+keywords.workspace = true
+categories.workspace = true
+description = "Embedded JavaScript/TypeScript code-config worker host and NDJSON protocol for fallow"
+readme = "../../README.md"
+
+[lib]
+doctest = false
+
+[dependencies]
+fallow-io = { workspace = true }
+fallow-process = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

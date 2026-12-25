@@ -1384,6 +1384,14 @@ fn run_resolved_audit(
                 NO_CACHE: cli.no_cache,
                 QUIET: dispatch.quiet,
                 ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
+                CODE_CONFIG_ALLOW: matches!(
+                    cli.code_config,
+                    Some(crate::cli_args::CodeConfigArg::Allow)
+                ),
+                CODE_CONFIG_DENY: matches!(
+                    cli.code_config,
+                    Some(crate::cli_args::CodeConfigArg::Deny)
+                ),
                 PRODUCTION: cli.production,
                 EXPLAIN: cli.explain,
                 EXPLAIN_SKIPPED: cli.explain_skipped,

@@ -468,6 +468,10 @@ pub(crate) fn is_coverage_config_path(rel_path: &str) -> bool {
         ".fallowrc.jsonc",
         "fallow.toml",
         ".fallow.toml",
+        "fallow.config.ts",
+        "fallow.config.mts",
+        "fallow.config.js",
+        "fallow.config.mjs",
     ];
     const PREFIXES: &[&str] = &[
         "vitest.config.",

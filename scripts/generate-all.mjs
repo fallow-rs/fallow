@@ -16,6 +16,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertLocalResolution } from "./assert-local-resolution.mjs";
 import { checkGithubActionsFile } from "./check-contract-surfaces.mjs";
 import {
+  CODE_WORKER_FILES,
+  CODE_WORKER_SOURCE_ROOT,
+  CODE_WORKER_TARGET_ROOT,
   MUTATION_COMPANION_FILES,
   MUTATION_COMPANION_SOURCE_ROOT,
   MUTATION_COMPANION_TARGET_ROOT,
@@ -437,6 +440,18 @@ export const generateMutationCompanion = (stagingRoot) => {
   }
 };
 
+export const generateCodeWorkerCompanion = (stagingRoot) => {
+  for (const file of CODE_WORKER_FILES) {
+    const sourcePath = `${CODE_WORKER_SOURCE_ROOT}/${file}`;
+    const text = readFileSync(join(REPO_ROOT, sourcePath), "utf8");
+    writeStaged(
+      stagingRoot,
+      `${CODE_WORKER_TARGET_ROOT}/${file}`,
+      `// Generated from ${sourcePath}. Do not edit.\n${text}`,
+    );
+  }
+};
+
 const generateAllPhases = (stagingRoot) => {
   generateSchemaFiles(stagingRoot);
   generateExtensionContracts(stagingRoot);
@@ -445,6 +460,7 @@ const generateAllPhases = (stagingRoot) => {
   generateTypeAwareProtocol(stagingRoot);
   generateMutationRunnerProtocol(stagingRoot);
   generateMutationCompanion(stagingRoot);
+  generateCodeWorkerCompanion(stagingRoot);
 };
 
 const checkContractSurfaceCoverage = () => {

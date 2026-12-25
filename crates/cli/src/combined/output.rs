@@ -343,6 +343,7 @@ fn print_combined_pr_comment(
         crate::runtime_support::ConfigFlags {
             path: opts.config_path.as_deref(),
             allow_remote_extends: opts.flags.contains(CombinedFlags::ALLOW_REMOTE_EXTENDS),
+            code_config: None,
         },
         opts.output,
     ))

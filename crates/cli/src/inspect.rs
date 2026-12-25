@@ -26,6 +26,8 @@ fallow_types::flag_set! {
         NO_CACHE,
         /// `--allow-remote-extends`, applies to each analysis.
         ALLOW_REMOTE_EXTENDS,
+        CODE_CONFIG_ALLOW,
+        CODE_CONFIG_DENY,
         QUIET,
         /// OPT-IN: also run the best-effort symbol-level call chain
         /// (`fallow trace`) and attach it as the `symbol_chain` evidence section.
@@ -140,6 +142,13 @@ impl InspectOptions<'_> {
             root: Some(self.root.to_owned()),
             config_path: self.config_path.cloned(),
             allow_remote_extends: self.flags.contains(InspectFlags::ALLOW_REMOTE_EXTENDS),
+            code_config: if self.flags.contains(InspectFlags::CODE_CONFIG_ALLOW) {
+                Some(fallow_config::CodeConfigTrust::Allow)
+            } else if self.flags.contains(InspectFlags::CODE_CONFIG_DENY) {
+                Some(fallow_config::CodeConfigTrust::Deny)
+            } else {
+                None
+            },
             no_cache: self.flags.contains(InspectFlags::NO_CACHE),
             threads: Some(self.threads),
             production_override: match self.production {

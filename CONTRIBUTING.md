@@ -165,6 +165,7 @@ The workspace follows the ownership boundaries in
 | `crates/config/` | Configuration loading, typed configuration, presets, and workspace discovery. |
 | `crates/io/` | File guards, audit snapshot paths, and atomic writes. |
 | `crates/process/` | Shared child-process lifecycle and cross-platform process-tree termination. |
+| `crates/code-mode/` | Opt-in worker host for evaluating JavaScript and TypeScript code configs. |
 | `crates/extract/` | Parser-facing facts for JavaScript, TypeScript, framework files, MDX, and CSS. |
 | `crates/graph/` | Module graph construction, import resolution, dependency traversal, cycles, and impact facts. |
 | `crates/security/` | Shared security matcher catalogue and candidate helpers. |

@@ -80,6 +80,7 @@ fn create_boundary_config_with_entry(
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }
@@ -440,6 +441,7 @@ fn no_violations_when_rule_is_off() {
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
 
@@ -523,6 +525,7 @@ fn preset_detects_boundary_violation() {
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
     let results = crate::run(&config).expect("analysis should succeed");
@@ -633,6 +636,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root.clone(), OutputFormat::Human, 4, true, true, None);
     let flat_results = crate::run(&flat_config).expect("analysis should succeed");
@@ -730,6 +734,7 @@ fn root_field_genuinely_disambiguates_flat_patterns() {
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None);
     let scoped_results = crate::run(&scoped_config).expect("analysis should succeed");

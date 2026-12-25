@@ -457,6 +457,10 @@ fn health_runs_alone(
         resolved.root(),
         resolved.config_path().as_deref(),
         resolved.allow_remote_extends(),
+        options
+            .analysis
+            .code_config
+            .unwrap_or(fallow_config::CodeConfigTrust::Deny),
     ) else {
         return false;
     };

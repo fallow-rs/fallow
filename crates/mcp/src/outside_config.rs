@@ -29,6 +29,25 @@ const ARGUMENT_CODES: [&str; 8] = [
     "FALLOW_INVALID_INSPECT_TARGET",
 ];
 
+/// Code-config errors that quote no user config text, so their help text
+/// passes through outside-root redaction intact.
+const SAFE_CODE_CONFIG_CODES: [&str; 4] = [
+    "FALLOW_CODE_CONFIG_UNTRUSTED",
+    "FALLOW_CODE_RUNTIME_NOT_FOUND",
+    "FALLOW_CODE_RUNTIME_TOO_OLD",
+    "FALLOW_CODE_CONFIG_TIMEOUT",
+];
+
+/// Code-config errors that can quote user config text and must be redacted
+/// when the config lies outside allowed roots.
+const REDACTED_CODE_CONFIG_CODES: [&str; 5] = [
+    "FALLOW_CODE_CONFIG_EVAL_FAILED",
+    "FALLOW_CODE_CONFIG_INVALID_EXPORT",
+    "FALLOW_CODE_CONFIG_PROTOCOL",
+    "FALLOW_CODE_CONFIG_EXTENDS",
+    "FALLOW_CODE_RULE_FAILED",
+];
+
 /// The `config` argument of one tool call, with the arguments that decide
 /// what an error can quote.
 pub struct ConfigArgument {
@@ -61,7 +80,13 @@ impl ConfigArgument {
             return error;
         }
         let code = body.as_ref().and_then(|body| body.get("code"));
-        let problem = if code.is_none_or(|code| code == "FALLOW_CONFIG_LOAD_FAILED") {
+        let is_load_code = code.is_none_or(|code| {
+            code == "FALLOW_CONFIG_LOAD_FAILED"
+                || code
+                    .as_str()
+                    .is_some_and(|s| REDACTED_CODE_CONFIG_CODES.contains(&s))
+        });
+        let problem = if is_load_code {
             let position = position_in(&error)
                 .map(|(line, column)| format!(" at line {line} column {column}"))
                 .unwrap_or_default();
@@ -91,9 +116,11 @@ impl ConfigArgument {
     /// of a config, names the file, or is about a setting of the file.
     fn can_quote_the_file(&self, error: &str, body: Option<&Map<String, Value>>) -> bool {
         let field = |name| body.and_then(|body| body.get(name)).and_then(Value::as_str);
-        if field("code")
-            .is_some_and(|code| code.starts_with("FALLOW_MCP_") || ARGUMENT_CODES.contains(&code))
-        {
+        if field("code").is_some_and(|code| {
+            code.starts_with("FALLOW_MCP_")
+                || ARGUMENT_CODES.contains(&code)
+                || SAFE_CODE_CONFIG_CODES.contains(&code)
+        }) {
             return false;
         }
         let is_setting = match field("context") {
@@ -269,5 +296,31 @@ mod tests {
             .expect("a config")
             .redact(load_error().to_string(), &RootScope::Any, Path::new("/"));
         assert_eq!(shown, load_error().to_string());
+    }
+
+    #[test]
+    fn code_config_redaction_keeps_safe_help_and_redacts_eval_failures() {
+        let untrusted = json!({
+            "error": true,
+            "code": "FALLOW_CODE_CONFIG_UNTRUSTED",
+            "message": "refusing to execute code config",
+            "help": "Pass --code-config allow or set FALLOW_CODE_CONFIG=allow.",
+            "exit_code": 2
+        });
+        let shown = Fixture::new().redact("../fallow.config.ts", &untrusted);
+        assert_eq!(shown, untrusted.to_string());
+
+        let eval_failed = json!({
+            "error": true,
+            "code": "FALLOW_CODE_CONFIG_EVAL_FAILED",
+            "message": "SECRET_TOKEN_VALUE exploded at line 3 column 5",
+            "help": "Fix the thrown error.",
+            "exit_code": 2
+        });
+        let redacted = Fixture::new().redact("../fallow.config.ts", &eval_failed);
+        assert!(!redacted.contains("SECRET_TOKEN_VALUE"), "{redacted}");
+        let body: Value = serde_json::from_str(&redacted).expect("json");
+        assert_eq!(body["code"], "FALLOW_CODE_CONFIG_EVAL_FAILED");
+        assert!(body.get("help").is_none(), "{redacted}");
     }
 }

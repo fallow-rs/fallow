@@ -17,7 +17,7 @@ use serde::Serialize;
 pub use duplication::DuplicationInputs;
 pub use env::{EnvProblem, EnvSnapshot, EnvValue, EnvVar};
 
-use crate::{PlannedAnalysis, TypeAwareRequire};
+use crate::{CodeConfigTrust, PlannedAnalysis, TypeAwareRequire};
 
 /// The type-aware settings that a surface gives, such as the
 /// `--type-aware`, `--type-aware-project` and `--type-aware-require` flags.
@@ -184,6 +184,8 @@ pub struct RunInputs {
     pub config_path: Option<Given<PathBuf>>,
     /// Permit `https://` entries in the `extends` chain of the config.
     pub allow_remote_extends: Option<Given<bool>>,
+    /// Execution trust for `fallow.config.{ts,mts,js,mjs}` files.
+    pub code_config: Option<Given<CodeConfigTrust>>,
     /// Bypass the parse cache.
     pub no_cache: Option<Given<bool>>,
     /// The number of worker threads.
@@ -237,6 +239,7 @@ impl RunInputs {
             root: None,
             config_path: None,
             allow_remote_extends: None,
+            code_config: None,
             no_cache: None,
             threads: None,
             max_file_size_mb: None,

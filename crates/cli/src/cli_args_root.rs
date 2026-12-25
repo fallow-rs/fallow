@@ -105,6 +105,24 @@ impl std::ops::Deref for Cli {
     }
 }
 
+/// Execution policy for JavaScript and TypeScript code configs (`--code-config`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CodeConfigArg {
+    /// Evaluate `fallow.config.{ts,mts,js,mjs}` in a worker child process.
+    Allow,
+    /// Refuse `fallow.config.{ts,mts,js,mjs}` with exit code 2 (`FALLOW_CODE_CONFIG_UNTRUSTED`).
+    Deny,
+}
+
+impl From<CodeConfigArg> for fallow_config::CodeConfigTrust {
+    fn from(arg: CodeConfigArg) -> Self {
+        match arg {
+            CodeConfigArg::Allow => Self::Allow,
+            CodeConfigArg::Deny => Self::Deny,
+        }
+    }
+}
+
 // Build the global options in a separate frame from the subcommands.
 #[derive(clap::Args)]
 #[group(skip)]
@@ -131,13 +149,23 @@ pub struct GlobalArgs {
     #[arg(short, long, global = true, help_heading = "Project")]
     pub root: Option<PathBuf>,
 
-    /// Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`).
+    /// Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`, or `fallow.config.{ts,mts,js,mjs}`).
     #[arg(short, long, global = true, help_heading = "Project")]
     pub config: Option<PathBuf>,
 
     /// Allow trusted config files to extend HTTPS URLs.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Project")]
     pub allow_remote_extends: bool,
+
+    /// Execution policy for JavaScript and TypeScript code config files (`allow` or `deny`).
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        value_enum,
+        help_heading = "Project"
+    )]
+    pub code_config: Option<CodeConfigArg>,
 
     /// Output format.
     #[arg(

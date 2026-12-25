@@ -115,9 +115,12 @@ fn project_cache_dir(opts: &AuditCachePruneOptions<'_>) -> PathBuf {
     if let Some(dir) = fallow_config::EnvSnapshot::capture().cache_dir() {
         return opts.root.join(dir);
     }
+    let env = fallow_config::EnvSnapshot::capture();
+    let code_trust = crate::run_inputs::resolved_cli_code_config_trust(None, &env);
     let options = fallow_engine::project_config::ConfigFileOptions::new(
         opts.allow_remote_extends,
-        &fallow_config::EnvSnapshot::capture(),
+        code_trust,
+        &env,
     );
     let configured = crate::runtime_support::loaded_config(
         opts.root,

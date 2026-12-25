@@ -69,6 +69,7 @@ fn make_config(
         paths: fallow_config::ConfigPaths::default(),
         outside_keys: fallow_config::OutsideKeys::default(),
         production_sources: fallow_config::ProductionSources::default(),
+        code: None,
     }
     .resolve(root, OutputFormat::Human, 4, true, true, None)
 }

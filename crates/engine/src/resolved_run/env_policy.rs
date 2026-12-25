@@ -138,6 +138,7 @@ pub fn applies(var: EnvVar, surface: Surface, command: CommandKind) -> bool {
         EnvVar::TypeAware | EnvVar::TypeAwareProjects | EnvVar::TypeAwareRequire => {
             surface != Surface::Lsp
         }
+        EnvVar::CodeConfig => matches!(surface, Surface::Cli | Surface::Mcp),
     }
 }
 

@@ -43,6 +43,7 @@ vi.mock("../src/config.js", () => ({
   getChangedSince: () => "",
   getResolvedConfigPath: () => "",
   getWorkspaceScope: () => "",
+  getCodeConfigTrust: () => "deny",
 }));
 
 vi.mock("../src/binarySession.js", () => ({ getActiveCli: vi.fn() }));

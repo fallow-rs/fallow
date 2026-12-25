@@ -116,13 +116,18 @@ pub fn push_diagnostics(
         let Some(uri) = Uri::from_file_path(&location.path) else {
             continue;
         };
+        let is_code_error = pattern.code.starts_with("FALLOW_CODE_");
         let diagnostic = Diagnostic {
             range: location.range,
-            severity: Some(DiagnosticSeverity::INFORMATION),
+            severity: Some(if is_code_error {
+                DiagnosticSeverity::ERROR
+            } else {
+                DiagnosticSeverity::INFORMATION
+            }),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(pattern.code.to_string())),
             message: pattern.message.clone(),
-            tags: Some(vec![DiagnosticTag::UNNECESSARY]),
+            tags: (!is_code_error).then(|| vec![DiagnosticTag::UNNECESSARY]),
             ..Default::default()
         };
         let diagnostics = map.entry(uri).or_default();

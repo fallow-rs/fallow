@@ -13,6 +13,7 @@ type InspectValue<T> = {
 let inspected: Record<string, InspectValue<unknown> | undefined> = {};
 let configured: Record<string, unknown> = {};
 let scopedConfigured: Record<string, Record<string, unknown>> = {};
+let mockWorkspaceTrusted = false;
 const showWarningMessage = vi.fn();
 
 vi.mock("vscode", () => ({
@@ -21,6 +22,9 @@ vi.mock("vscode", () => ({
   },
   workspace: {
     workspaceFolders: undefined,
+    get isTrusted() {
+      return mockWorkspaceTrusted;
+    },
     getConfiguration: (_section: string, resource?: { readonly fsPath: string }) => ({
       get: <T>(key: string, fallback: T): T =>
         ((resource ? scopedConfigured[resource.fsPath]?.[key] : undefined) as T | undefined) ??
@@ -36,6 +40,7 @@ vi.mock("vscode", () => ({
 }));
 
 import {
+  getCodeConfigTrust,
   getDuplicationCrossLanguageOverride,
   getDuplicationIgnoreImportsOverride,
   getDuplicationIgnoreSymlinksOverride,
@@ -296,5 +301,29 @@ describe("diagnostic muted category setting", () => {
     };
 
     expect(getMutedDiagnosticCategories().size).toBe(0);
+  });
+});
+
+describe("code config trust setting", () => {
+  beforeEach(() => {
+    configured = {};
+    mockWorkspaceTrusted = false;
+  });
+
+  it("defaults to deny even in trusted workspaces", () => {
+    mockWorkspaceTrusted = true;
+    expect(getCodeConfigTrust()).toBe("deny");
+  });
+
+  it("denies code configs in untrusted workspaces even when configured to allow", () => {
+    configured = { codeConfig: "allow" };
+    mockWorkspaceTrusted = false;
+    expect(getCodeConfigTrust()).toBe("deny");
+  });
+
+  it("allows code configs only when workspace is trusted and setting is allow", () => {
+    configured = { codeConfig: "allow" };
+    mockWorkspaceTrusted = true;
+    expect(getCodeConfigTrust()).toBe("allow");
   });
 });

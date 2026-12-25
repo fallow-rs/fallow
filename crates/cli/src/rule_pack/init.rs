@@ -242,6 +242,13 @@ fn update_config(
         guard_root,
     } = target;
     let config_display = root_relative(ctx.root, &config_path);
+    if fallow_config::is_code_config_path(&config_path) {
+        return ConfigUpdateResult::ManualSnippet {
+            config_path: config_display,
+            reason: "fallow never rewrites JavaScript or TypeScript code configs automatically"
+                .to_owned(),
+        };
+    }
     if let Some(guard_root) = guard_root
         && let Some(link) = fallow_io::path_guard::outside_link(&guard_root, &config_path)
     {

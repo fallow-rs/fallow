@@ -28,7 +28,7 @@ use crate::base_worktree::{
     git_rev_parse, git_toplevel,
 };
 use crate::error::emit_input_error;
-use crate::runtime_support::{load_config_file, loaded_config};
+use crate::runtime_support::loaded_config;
 use fallow_engine::critical_entries::{CriticalEntryMatch, CriticalEntrySide, FoundEntry};
 use fallow_engine::project_config::{ConfigFile, ConfigFileOptions};
 use fallow_engine::resolved_run::ResolvedRun;
@@ -933,9 +933,13 @@ fn normalized_changed_files(root: &Path, changed_files: &FxHashSet<PathBuf>) -> 
 /// A config that does not load gives no patterns. The head analysis loads the
 /// same config and reports the error, so this function stays silent.
 pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
+    let env = fallow_config::EnvSnapshot::capture();
+    let code_trust =
+        crate::run_inputs::resolved_cli_code_config_trust(opts.code_config_trust(), &env);
     let options = ConfigFileOptions::new(
         opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
-        &fallow_config::EnvSnapshot::capture(),
+        code_trust,
+        &env,
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
         .and_then(|config| config.workspaces)
@@ -950,9 +954,13 @@ pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
 pub(super) fn audit_ignore_workspaces(
     opts: &AuditOptions<'_>,
 ) -> fallow_config::IgnoreWorkspacesMatcher {
+    let env = fallow_config::EnvSnapshot::capture();
+    let code_trust =
+        crate::run_inputs::resolved_cli_code_config_trust(opts.code_config_trust(), &env);
     let options = ConfigFileOptions::new(
         opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
-        &fallow_config::EnvSnapshot::capture(),
+        code_trust,
+        &env,
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
         .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
@@ -975,10 +983,14 @@ fn config_bytes(config: &fallow_config::FallowConfig) -> serde_json::Result<Vec<
 fn config_identity(
     opts: &AuditOptions<'_>,
 ) -> Result<(AuditConfigFingerprint, fallow_config::TypeAwareConfig), ExitCode> {
-    let file = load_config_file(
+    let env = fallow_config::EnvSnapshot::capture();
+    let code_trust =
+        crate::run_inputs::resolved_cli_code_config_trust(opts.code_config_trust(), &env);
+    let file = crate::runtime_support::load_config_file_with_trust(
         opts.root,
         opts.config_path.as_deref(),
         opts.flags.contains(AuditFlags::ALLOW_REMOTE_EXTENDS),
+        code_trust,
         opts.output,
     )?;
     let section = file.config.type_aware.clone();

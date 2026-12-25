@@ -117,6 +117,17 @@ impl crate::DispatchContext<'_> {
     }
 
     fn emit_resolve_error(&self, err: &ResolveError) -> ExitCode {
+        if matches!(
+            err,
+            ResolveError::ConfigLoad(fallow_engine::project_config::ConfigLoadError::Code { .. })
+        ) {
+            let programmatic = fallow_engine::programmatic::run::programmatic_error(err);
+            return crate::error::emit_programmatic_error(
+                &programmatic,
+                self.output,
+                self.json_style,
+            );
+        }
         let message = match err {
             ResolveError::NothingSelected { command, cause } => {
                 nothing_selected_message(*command, *cause)
@@ -158,21 +169,28 @@ pub fn base_copy_run(
         config: BaseConfig::Head,
         ..side.clone()
     };
-    resolve_base_run(
+    match resolve_base_run(
         head,
         BaseSide {
             config: BaseConfig::BaseCopy,
             ..side
         },
-    )
-    .or_else(|err| {
-        tracing::debug!(
-            "the base copy of the config does not resolve: {}",
-            err.message()
-        );
-        resolve_base_run(head, head_side)
-    })
-    .map_err(|err| resolve_error_message(&err, head.root().value(), None))
+    ) {
+        Ok(run) => Ok(run),
+        Err(
+            err @ ResolveError::ConfigLoad(fallow_engine::project_config::ConfigLoadError::Code {
+                ..
+            }),
+        ) => Err(resolve_error_message(&err, head.root().value(), None)),
+        Err(err) => {
+            tracing::debug!(
+                "the base copy of the config does not resolve: {}",
+                err.message()
+            );
+            resolve_base_run(head, head_side)
+                .map_err(|err| resolve_error_message(&err, head.root().value(), None))
+        }
+    }
 }
 
 /// A resolved run whose config load side effects did not apply yet. See

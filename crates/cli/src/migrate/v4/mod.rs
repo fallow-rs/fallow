@@ -624,6 +624,22 @@ impl Restore {
     }
 }
 
+fn select_static_config(
+    plan: &mut Plan,
+    explicit: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    let Some(path) = plan.select_config(explicit)? else {
+        return Ok(None);
+    };
+    if fallow_config::is_code_config_path(&path) {
+        return Err(format!(
+            "cannot migrate code config '{}': edit JavaScript or TypeScript configs manually",
+            path.display()
+        ));
+    }
+    Ok(Some(path))
+}
+
 fn plan(
     root: &Path,
     explicit: Option<&Path>,
@@ -632,7 +648,7 @@ fn plan(
 ) -> Result<Plan, String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let mut plan = Plan::new(&root);
-    let Some(path) = plan.select_config(explicit)? else {
+    let Some(path) = select_static_config(&mut plan, explicit)? else {
         return plan_without_config(plan, named, preserve);
     };
     if let Some(dir) = ancestor_config_dir(&root, &path) {

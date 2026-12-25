@@ -2105,6 +2105,60 @@ rm -rf "$SCOPE_FOOTNOTE_WORK"
 
 rm -rf "$BROKER_WORK"
 
+# --- Untrusted event code-config enforcement ---
+echo ""
+echo "=== Untrusted event code-config enforcement ==="
+CC_WORK=$(mktemp -d)
+mkdir -p "$CC_WORK/bin" "$CC_WORK/repo"
+cat > "$CC_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$CC_ARGS_LOG"
+printf '%s\n' "${FALLOW_CODE_CONFIG:-}" > "$CC_ENV_LOG"
+printf '{"protocol_version":1,"exit_code":0,"summary":{"total_findings":0},"findings":[]}\n'
+SH
+chmod +x "$CC_WORK/bin/fallow"
+
+# pull_request_target forces --code-config deny and FALLOW_CODE_CONFIG=deny
+(
+  cd "$CC_WORK/repo" || exit 1
+  PATH="$CC_WORK/bin:$PATH" \
+    CC_ARGS_LOG="$CC_WORK/args.log" \
+    CC_ENV_LOG="$CC_WORK/env.log" \
+    GITHUB_OUTPUT="$CC_WORK/github_output" \
+    EVENT_NAME="pull_request_target" \
+    FALLOW_CODE_CONFIG="allow" \
+    INPUT_ROOT="." \
+    INPUT_COMMAND="dead-code" \
+    FALLOW_SCOPE_CHANGED_SINCE="" \
+    bash "$SCRIPTS_DIR/analyze.sh" >/dev/null 2>&1
+)
+CC_RC=$?
+[ "$CC_RC" -eq 0 ] && pass "analyze.sh: pull_request_target completes when static config succeeds" \
+  || fail "analyze.sh: pull_request_target completes when static config succeeds" "got $CC_RC"
+assert_contains "$(cat "$CC_WORK/args.log")" "--code-config deny" \
+  "analyze.sh: pull_request_target appends --code-config deny"
+assert_eq "$(cat "$CC_WORK/env.log")" "deny" \
+  "analyze.sh: pull_request_target overrides FALLOW_CODE_CONFIG=allow to deny"
+
+# pull_request_target refuses explicit --code-config allow in args
+(
+  cd "$CC_WORK/repo" || exit 1
+  PATH="$CC_WORK/bin:$PATH" \
+    CC_ARGS_LOG="$CC_WORK/args2.log" \
+    CC_ENV_LOG="$CC_WORK/env2.log" \
+    GITHUB_OUTPUT="$CC_WORK/github_output2" \
+    EVENT_NAME="pull_request_target" \
+    INPUT_ROOT="." \
+    INPUT_COMMAND="dead-code" \
+    INPUT_ARGS="--code-config allow" \
+    FALLOW_SCOPE_CHANGED_SINCE="" \
+    bash "$SCRIPTS_DIR/analyze.sh" >/dev/null 2>&1
+)
+CC_ALLOW_RC=$?
+[ "$CC_ALLOW_RC" -eq 2 ] && pass "analyze.sh: pull_request_target refuses --code-config allow with exit 2" \
+  || fail "analyze.sh: pull_request_target refuses --code-config allow with exit 2" "got $CC_ALLOW_RC"
+rm -rf "$CC_WORK"
+
 # --- Change scope step ---
 
 # shellcheck source=scope.sh

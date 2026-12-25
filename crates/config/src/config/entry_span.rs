@@ -112,6 +112,7 @@ fn override_rule_range(
     let (start, end) = match ConfigFormat::from_path(path) {
         ConfigFormat::Json => json_override_rule_range(text, rule, files),
         ConfigFormat::Toml => toml_override_rule_range(text, rule, files),
+        ConfigFormat::Code => None,
     }?;
     Some((start + offset, end + offset))
 }
@@ -129,6 +130,7 @@ fn override_glob_range(
     let (start, end) = match ConfigFormat::from_path(path) {
         ConfigFormat::Json => json_override_glob_range(text, files, pattern),
         ConfigFormat::Toml => toml_override_glob_range(text, files, pattern),
+        ConfigFormat::Code => None,
     }?;
     Some((start + offset, end + offset))
 }
@@ -301,6 +303,7 @@ fn entry_range(path: &Path, content: &str, setting: &str, entry: &str) -> Option
     let (start, end) = match ConfigFormat::from_path(path) {
         ConfigFormat::Json => json_entry_range(text, setting, entry),
         ConfigFormat::Toml => toml_entry_range(text, setting, entry),
+        ConfigFormat::Code => None,
     }?;
     Some((start + offset, end + offset))
 }

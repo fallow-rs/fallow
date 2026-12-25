@@ -93,6 +93,8 @@ pub struct ResolvedRun {
     notices: Vec<fallow_config::WorkspaceDiagnostic>,
     /// The raw inputs of the run, for the base side of a comparison.
     inputs: Box<fallow_config::RunInputs>,
+    /// Resolved code-config trust state for this run.
+    code_config_trust: fallow_config::CodeConfigTrust,
 }
 
 /// The decisions of one analysis.
@@ -321,6 +323,12 @@ impl ResolvedRun {
     /// workspace diagnostics.
     pub fn notices(&self) -> &[fallow_config::WorkspaceDiagnostic] {
         &self.notices
+    }
+
+    /// Resolved code-config execution trust for this run.
+    #[must_use]
+    pub const fn code_config_trust(&self) -> fallow_config::CodeConfigTrust {
+        self.code_config_trust
     }
 
     /// Whether a config input changed since the load or during the load: the
