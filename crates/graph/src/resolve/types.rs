@@ -605,7 +605,7 @@ pub(super) struct TsconfigCache {
         DashMap<PathBuf, Option<Arc<super::tsconfig_scope::CompiledTsconfigScope>>, FxBuildHasher>,
     references: DashMap<PathBuf, Arc<[PathBuf]>, FxBuildHasher>,
     nearest: DashMap<PathBuf, Option<PathBuf>, FxBuildHasher>,
-    owners: DashMap<PathBuf, super::tsconfig_scope::ConfigOwner, FxBuildHasher>,
+    lookups: DashMap<PathBuf, super::file_attempt::ConfigLookup, FxBuildHasher>,
 }
 
 impl TsconfigCache {
@@ -694,18 +694,19 @@ impl TsconfigCache {
         self.nearest.insert(dir.to_path_buf(), found);
     }
 
-    /// Return the config that owns a source file, finding it on first miss.
-    pub fn owner(
+    /// Return how to look up the config of a source file, deciding it on first
+    /// miss.
+    pub fn lookup(
         &self,
         from_file: &Path,
-        find: impl FnOnce() -> super::tsconfig_scope::ConfigOwner,
-    ) -> super::tsconfig_scope::ConfigOwner {
-        if let Some(owner) = self.owners.get(from_file) {
-            return owner.clone();
+        find: impl FnOnce() -> super::file_attempt::ConfigLookup,
+    ) -> super::file_attempt::ConfigLookup {
+        if let Some(lookup) = self.lookups.get(from_file) {
+            return lookup.clone();
         }
-        let owner = find();
-        self.owners.insert(from_file.to_path_buf(), owner.clone());
-        owner
+        let lookup = find();
+        self.lookups.insert(from_file.to_path_buf(), lookup.clone());
+        lookup
     }
 
     /// Return the cached tsconfig chain for a source file, if one exists.
