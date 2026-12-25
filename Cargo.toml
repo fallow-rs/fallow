@@ -776,6 +776,8 @@ allow = [
     { path = "crates/core/src/plugins/vitest/mod.rs", max = 2 },
     { path = "crates/core/src/plugins/vitest/reexport.rs", max = 1 },
     { path = "crates/core/src/plugins/wuchale.rs", max = 1 },
+    # A config is built from the files that it merges.
+    { path = "crates/core/src/plugins/webpack.rs", max = 1 },
 ]
 
 # `is_typescript_syntax` returns true for TS namespaces and enums, which run code

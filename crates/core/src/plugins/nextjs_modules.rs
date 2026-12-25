@@ -29,11 +29,15 @@ use super::webpack_rules::{
     array_expressions, collect_loader, collect_rule, collect_rules, collect_use,
     credit_loader_package, module_value,
 };
+use crate::discover::project_read::is_project_file;
 
 /// The config paths of the Turbopack loader rules. Next.js 13 to 15 read them
 /// from `experimental.turbo`.
 const TURBOPACK_RULES_PATHS: &[&[&str]] =
     &[&["turbopack", "rules"], &["experimental", "turbo", "rules"]];
+
+/// The module whose default export is `createNextIntlPlugin`.
+const NEXT_INTL_PLUGIN: &str = "next-intl/plugin";
 
 const MDX_PACKAGE: &str = "@next/mdx";
 
@@ -76,6 +80,15 @@ pub(super) fn apply(result: &mut PluginResult, ast: &ParsedConfigAst<'_, '_>, ro
     result
         .referenced_dependencies
         .extend(mdx_packages(ast, project_dir));
+    for path in next_intl_request_configs(ast) {
+        // next-intl accepts only a path that exists, and it adds no extension.
+        let module = format!("./{}", path.trim_start_matches("./"));
+        if project_dir.join(&module).exists()
+            && is_project_file(root, &resolve_local_module(project_dir, &module))
+        {
+            credit_module(result, project_dir, root, &module, &["default"]);
+        }
+    }
     for (module, exports) in instrumentation_modules(ast) {
         credit_module(result, project_dir, root, &module, exports);
     }
@@ -468,6 +481,26 @@ fn collect_mdx_plugins(options: &ObjectExpression<'_>, packages: &mut Vec<String
     }
 }
 
+/// The request config paths in the `createNextIntlPlugin` calls. The argument is
+/// the path, or an object with the path at `requestConfig`.
+fn next_intl_request_configs(ast: &ParsedConfigAst<'_, '_>) -> Vec<String> {
+    let mut paths = Vec::new();
+    visit_factory_calls(ast, NEXT_INTL_PLUGIN, |argument| {
+        let path = match argument.map(Expression::get_inner_expression) {
+            Some(Expression::ObjectExpression(options)) => {
+                config_parser::property_expr(options, "requestConfig")
+            }
+            other => other,
+        };
+        paths.extend(
+            path.map(Expression::get_inner_expression)
+                .and_then(config_parser::expression_to_string)
+                .filter(|path| !Path::new(path).is_absolute()),
+        );
+    });
+    paths
+}
+
 /// Call `on_call` with the first argument of each call of the factory that the
 /// module `source` exports as its default.
 fn visit_factory_calls(
@@ -839,5 +872,37 @@ mod tests {
             adapter("{ adapterPath: path.join(__dirname, 'adapter.js') }"),
             (Vec::new(), vec!["/project/adapter.js".into()])
         );
+    }
+
+    #[test]
+    fn next_intl_credits_the_custom_request_config() {
+        let project = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir(project.path().join("lib")).expect("create dir");
+        std::fs::write(project.path().join("lib/request.ts"), "").expect("write file");
+        let files = |source: &str| {
+            NextJsPlugin
+                .resolve_fixture(
+                    &project.path().join("next.config.js"),
+                    source,
+                    project.path(),
+                )
+                .setup_files
+        };
+        let request = project.path().join("lib/request.ts");
+        for source in [
+            r#"import create from "next-intl/plugin"; export default create("./lib/request.ts")({});"#,
+            r#"import create from "next-intl/plugin"; const wrap = create({ requestConfig: "lib/request.ts" }); export default wrap({});"#,
+            r#"module.exports = require("next-intl/plugin")("./lib/request.ts")({});"#,
+            r#"import create from "next-intl/plugin"; export default create({ requestConfig: "./lib/request.ts" as string } satisfies Options)({});"#,
+        ] {
+            assert_eq!(files(source), std::slice::from_ref(&request), "{source}");
+        }
+        for source in [
+            r#"import create from "other/plugin"; export default create("./lib/request.ts")({});"#,
+            r#"import create from "next-intl/plugin"; export default create("./lib/missing.ts")({});"#,
+            r#"import create from "next-intl/plugin"; export default create(process.env.CONFIG)({});"#,
+        ] {
+            assert!(files(source).is_empty(), "{source}");
+        }
     }
 }

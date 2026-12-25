@@ -6,17 +6,19 @@
 //! array export, because other tools read an array export in their own way.
 //! The readers here are for the tools that build each element.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::*;
 use rustc_hash::FxHashSet;
 
+use super::alias_entry::names_config_directory;
 use super::merge_config::{MAX_MULTI_CONFIGS, find_merged_config_objects};
+use super::path_helper::is_working_directory;
 use super::{
     AliasResolveState, ParsedConfigAst, PathScope, collect_require_sources,
-    collect_shallow_string_values, expression_to_path, find_property, get_nested_expression,
+    collect_shallow_string_values, find_property, get_nested_expression,
     get_nested_string_or_array, is_module_exports_target, object_expression,
-    path_from_config_string, resolve_alias_pairs_kinded,
+    path_from_config_string, path_string_in, resolve_alias_pairs_kinded,
 };
 
 /// The config objects of a program: the objects that `find_merged_config_objects`
@@ -46,6 +48,17 @@ pub fn find_config_objects<'a>(program: &'a Program<'a>) -> Vec<&'a ObjectExpres
     objects
 }
 
+/// The base directory option of one config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclaredBase {
+    /// The config does not set the option.
+    Missing,
+    /// The value is not static.
+    Unread,
+    /// The path as written, or the absolute path below a directory anchor.
+    Path(PathBuf),
+}
+
 impl ParsedConfigAst<'_, '_> {
     /// Run `read` on each config object of the source and collect the results in
     /// source order.
@@ -64,18 +77,29 @@ impl ParsedConfigAst<'_, '_> {
         .unwrap_or_default()
     }
 
-    /// The entries of each config, with the base directory path that the same
-    /// config declares under `base_key`.
+    /// The entries of each config, with the base directory that the same config
+    /// declares under `base_key`. A path below a directory anchor such as
+    /// `__dirname` is absolute.
     pub(crate) fn each_config_entries(
         &self,
         entry_key: &[&str],
         base_key: &str,
-    ) -> Vec<(Vec<String>, Option<PathBuf>)> {
+    ) -> Vec<(Vec<String>, DeclaredBase)> {
+        let dir = self.path.parent().unwrap_or_else(|| Path::new(""));
         self.each_config(|program, object| {
-            let entries =
-                get_nested_string_or_array(object, entry_key, PathScope::Program(program))
-                    .unwrap_or_default();
-            let base = get_nested_expression(object, &[base_key]).and_then(expression_to_path);
+            let scope = PathScope::ProgramIn { program, dir };
+            let entries = get_nested_string_or_array(object, entry_key, scope).unwrap_or_default();
+            let base = match get_nested_expression(object, &[base_key]) {
+                None => DeclaredBase::Missing,
+                // The working directory is the default of the option.
+                Some(value) if is_working_directory(value) => DeclaredBase::Missing,
+                Some(value) if names_config_directory(value, scope) => {
+                    DeclaredBase::Path(dir.to_path_buf())
+                }
+                Some(value) => path_string_in(value, scope).map_or(DeclaredBase::Unread, |path| {
+                    DeclaredBase::Path(path_from_config_string(&path))
+                }),
+            };
             vec![(entries, base)]
         })
     }

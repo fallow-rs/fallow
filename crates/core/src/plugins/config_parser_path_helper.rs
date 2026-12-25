@@ -12,6 +12,23 @@ pub(super) fn is_process_cwd_call(call: &CallExpression<'_>) -> bool {
             && matches!(&member.object, Expression::Identifier(id) if id.name == "process"))
 }
 
+/// Whether a value is the working directory: `process.cwd()`, alone or as the
+/// only argument of `resolve`.
+pub fn is_working_directory(expr: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = expr else {
+        return false;
+    };
+    let callee = match &call.callee {
+        Expression::Identifier(id) => id.name.as_str(),
+        Expression::StaticMemberExpression(member) => member.property.name.as_str(),
+        _ => return false,
+    };
+    is_process_cwd_call(call)
+        || callee == "resolve"
+            && matches!(call.arguments.as_slice(), [only]
+                if matches!(only.as_expression(), Some(Expression::CallExpression(cwd)) if is_process_cwd_call(cwd)))
+}
+
 #[cfg(test)]
 thread_local! {
     /// The number of helper lookups on this thread.
@@ -31,21 +48,28 @@ pub fn take_helper_lookups() -> usize {
 /// `const p = (rel) => fileURLToPath(new URL(rel, import.meta.url))` and call
 /// it as `p("./src/main.ts")`. The helper body is evaluated with its parameter
 /// bound to the literal argument. The body can not call another helper.
+///
+/// `scope` holds the program of the helper. Without a program, no helper
+/// resolves.
 pub(super) fn local_helper_call_path(
-    program: &Program,
-    name: &str,
     call: &CallExpression,
+    scope: PathScope<'_>,
 ) -> Option<String> {
+    let program = scope.program()?;
+    let Expression::Identifier(callee) = &call.callee else {
+        return None;
+    };
     let [argument] = call.arguments.as_slice() else {
         return None;
     };
     let value = expression_to_string(argument.as_expression()?)?;
-    let (param, body) = find_local_path_helper(program, name)?;
+    let (param, body) = find_local_path_helper(program, &callee.name)?;
     path_string_in(
         body,
         PathScope::Param {
             name: param,
             value: &value,
+            dir: scope.dir(),
         },
     )
 }

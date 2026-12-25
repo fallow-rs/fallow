@@ -9,29 +9,37 @@ use std::path::{Path, PathBuf};
 use oxc_ast::ast::{BindingPattern, Expression, ImportDeclarationSpecifier, Program, Statement};
 
 use super::config_parser;
+use super::module_request::{is_local_module_specifier, resolve_local_module};
+use super::webpack_config_imports::{Link, config_imports};
 use super::{Plugin, PluginResult};
-
-/// Webpack config file names. A root name matches at any depth.
-const ROOT_CONFIG_PATTERNS: &[&str] = &[
-    "webpack.config.{ts,js,mjs,cjs}",
-    "webpack.*.config.{ts,js,mjs,cjs}",
-];
+use crate::discover::project_read::read_project_file;
 
 /// Webpack config files. A project that keeps one config per target commonly
 /// puts them in a config directory with the target in the name, such as
 /// `config/webpack.client.js`. The same directory often holds helper modules,
 /// such as `config/webpack.paths.js`, so a file there counts as a config only
-/// when [`exports_webpack_config`] accepts it.
+/// when [`exports_webpack_config`] accepts it. `webpack-cli` also searches the
+/// `.webpack` directory.
 const CONFIG_PATTERNS: &[&str] = &[
-    "webpack.config.{ts,js,mjs,cjs}",
-    "webpack.*.config.{ts,js,mjs,cjs}",
-    "config/webpack.*.{ts,js,mjs,cjs}",
-    "build/webpack.*.{ts,js,mjs,cjs}",
-    "webpack/webpack.*.{ts,js,mjs,cjs}",
+    "webpack.config.{ts,js,mjs,cjs,mts,cts}",
+    "webpack.*.config.{ts,js,mjs,cjs,mts,cts}",
+    "config/webpack.*.{ts,js,mjs,cjs,mts,cts}",
+    "build/webpack.*.{ts,js,mjs,cjs,mts,cts}",
+    "webpack/webpack.*.{ts,js,mjs,cjs,mts,cts}",
+    ".webpack/webpack.config.{ts,js,mjs,cjs,mts,cts}",
+    ".webpack/webpackfile.{ts,js,mjs,cjs,mts,cts}",
+];
+
+/// The configs that need no check of their exports.
+const ALWAYS_USED: &[&str] = &[
+    "webpack.config.{ts,js,mjs,cjs,mts,cts}",
+    "webpack.*.config.{ts,js,mjs,cjs,mts,cts}",
+    ".webpack/webpack.config.{ts,js,mjs,cjs,mts,cts}",
+    ".webpack/webpackfile.{ts,js,mjs,cjs,mts,cts}",
 ];
 
 /// Directories that hold webpack configs one level below the package root.
-const CONFIG_DIRECTORIES: &[&str] = &["config", "build", "webpack"];
+const CONFIG_DIRECTORIES: &[&str] = &["config", "build", "webpack", ".webpack"];
 
 /// Top-level keys of a webpack configuration object. A helper module exports
 /// none of them.
@@ -74,66 +82,308 @@ define_plugin!(
     enablers: &["webpack"],
     entry_patterns: &["src/index.{ts,tsx,js,jsx}"],
     config_patterns: CONFIG_PATTERNS,
-    always_used: ROOT_CONFIG_PATTERNS,
+    always_used: ALWAYS_USED,
     tooling_dependencies: &[
         "webpack",
         "webpack-cli",
         "webpack-dev-server",
         "html-webpack-plugin",
     ],
+    script_config_binaries: &["webpack", "webpack-cli", "webpack-dev-server"],
     resolve_config(ast, root) {
-        let config_path = ast.path;
-        let package_dir = config_directory_package(config_path, root);
-        let check_export = package_dir.is_some() && is_directory_config_name(config_path);
-        if !check_export && package_dir.is_some() && is_in_output_directory(config_path) {
-            return PluginResult::default();
-        }
-        ast.query(|ast| {
-            let mut result = PluginResult::default();
-
-            if check_export && !accept_directory_config(&mut result, ast, root) {
-                return result;
-            }
-
-            let imports = ast.imports();
-            for imp in &imports {
-                let dep = crate::resolve::extract_package_name(imp);
-                result.referenced_dependencies.push(dep);
-            }
-
-            let context = apply_config_entries(
-                &mut result,
-                ConfigFile { path: config_path, root },
-                ast.each_config_entries(&["entry"], "context"),
-            );
-
-            super::module_federation::apply_bundler_options(
-                &mut result,
-                ast,
-                root,
-                super::module_federation::FederationBase {
-                    context: context.as_deref(),
-                    package_dir: package_dir.as_deref(),
-                },
-                "webpack",
-            );
-
-            push_path_aliases(&mut result, ast, root, &["resolve", "alias"]);
-
-            let requires = ast.each_config_require_strings("plugins");
-            let externals = ast.each_config_shallow_strings("externals");
-            for dep in requires.into_iter().chain(externals) {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&dep));
-            }
-
-            add_webpack_loaders(ast, &mut result);
-
-            result
-        }).unwrap_or_default()
+        read_discovered_config(ast, root, root)
+    },
+    resolve_config_in_project(ast, root, project_root) {
+        read_discovered_config(ast, root, project_root)
+    },
+    resolve_script_config(ast, root, project_root) {
+        // The script proves that webpack loads the file, so neither the name
+        // nor the directory matters. The script runs in the package root.
+        read_config_tree(ast, root, project_root, Some(PathBuf::new()))
     },
 );
+
+/// Read a config that the name and the directory of the file identify.
+fn read_discovered_config(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    project_root: &Path,
+) -> PluginResult {
+    let config_path = ast.path;
+    let package_dir = config_directory_package(config_path, root);
+    let check_export = package_dir.is_some() && is_directory_config_name(config_path);
+    if !check_export && package_dir.is_some() && is_in_output_directory(config_path) {
+        return PluginResult::default();
+    }
+    if check_export && !ast.query(exports_webpack_config).unwrap_or(false) {
+        return PluginResult::default();
+    }
+    let package_dir = package_dir.or_else(|| {
+        let directory = config_path.strip_prefix(root).ok()?.parent()?;
+        Some(directory.to_path_buf())
+    });
+    let mut result = read_config_tree(ast, root, project_root, package_dir);
+    if check_export {
+        credit_directory_config(&mut result, config_path, root);
+    }
+    result
+}
+
+fn read_config_tree(
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    project_root: &Path,
+    package_dir: Option<PathBuf>,
+) -> PluginResult {
+    ast.query(|ast| {
+        let mut result = PluginResult::default();
+        ConfigTree {
+            root,
+            project_root,
+            package_dir,
+            seen: Vec::new(),
+        }
+        .read(&mut result, ast, &Context::WorkingDirectory);
+        result
+    })
+    .unwrap_or_default()
+}
+
+/// The limit for the files that one config is built from.
+const MAX_TREE_FILES: usize = 32;
+
+/// One file of a configuration that several files build.
+struct TreeFile {
+    path: PathBuf,
+    source: String,
+    /// The `context` that each config object of the file sets.
+    contexts: Vec<Context>,
+}
+
+impl TreeFile {
+    fn query<T: Send>(
+        &self,
+        mut read: impl FnMut(&config_parser::ParsedConfigAst<'_, '_>) -> T + Send,
+    ) -> Option<T> {
+        config_parser::ParsedConfigAst::with(&self.source, &self.path, |ast| ast.query(&mut read))
+    }
+}
+
+/// The base directory of the relative entries of a config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Context {
+    /// No file sets `context`, so webpack uses its working directory.
+    WorkingDirectory,
+    /// The value is not static, or two files set different values.
+    Unknown,
+    /// A directory relative to the project root.
+    Directory(PathBuf),
+}
+
+impl Context {
+    fn declared(base: config_parser::DeclaredBase, config: ConfigFile<'_>) -> Self {
+        match base {
+            config_parser::DeclaredBase::Missing => Self::WorkingDirectory,
+            config_parser::DeclaredBase::Unread => Self::Unknown,
+            config_parser::DeclaredBase::Path(path) => {
+                config_parser::normalize_filesystem_alias_target(path, config.path, config.root)
+                    .map_or(Self::Unknown, |path| Self::Directory(PathBuf::from(path)))
+            }
+        }
+    }
+
+    /// The one value that `contexts` agree on.
+    fn shared<'a>(contexts: impl Iterator<Item = &'a Self>) -> Self {
+        let mut declared = contexts.filter(|context| **context != Self::WorkingDirectory);
+        let Some(first) = declared.next() else {
+            return Self::WorkingDirectory;
+        };
+        if declared.all(|context| context == first) {
+            first.clone()
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+/// Reads a config that webpack loads, and the local files that it is built
+/// from. The webpack production guide merges `webpack.common.js` into
+/// `webpack.prod.js`: the name of such a file does not show that webpack loads
+/// it, but the merge does.
+struct ConfigTree<'a> {
+    /// The package root, which is the working directory of webpack.
+    root: &'a Path,
+    /// The root of the whole project, which can hold a shared config.
+    project_root: &'a Path,
+    /// The directory that Module Federation targets resolve against without a
+    /// `context`, relative to `root`.
+    package_dir: Option<PathBuf>,
+    seen: Vec<PathBuf>,
+}
+
+impl ConfigTree<'_> {
+    /// Read `ast` and the files that become part of its configuration. `outer`
+    /// is the context of the array element that holds this configuration.
+    fn read(
+        &mut self,
+        result: &mut PluginResult,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        outer: &Context,
+    ) {
+        self.seen.push(ast.path.to_path_buf());
+        let own_contexts = self.contexts(ast);
+        let mut parts = Vec::new();
+        let mut elements = Vec::new();
+        self.collect(ast, &mut parts, &mut elements);
+
+        let inherited =
+            Context::shared(parts.iter().flat_map(|file| &file.contexts).chain([outer]));
+        self.read_file(result, ast, &inherited, ContextWinner::OwnFile);
+        for (index, file) in parts.iter().enumerate() {
+            let others = parts
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .flat_map(|(_, other)| &other.contexts);
+            let inherited = Context::shared(own_contexts.iter().chain(others).chain([outer]));
+            result.setup_files.push(file.path.clone());
+            file.query(|ast| self.read_file(result, ast, &inherited, ContextWinner::LastMerged));
+        }
+        for (file, outer) in elements {
+            result.setup_files.push(file.path.clone());
+            file.query(|ast| self.read(result, ast, &outer));
+        }
+    }
+
+    /// Collect the files that are part of the configuration of `ast`, and the
+    /// files that belong to the elements of an exported array.
+    fn collect(
+        &mut self,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        parts: &mut Vec<TreeFile>,
+        elements: &mut Vec<(TreeFile, Context)>,
+    ) {
+        let Some(dir) = ast.path.parent() else {
+            return;
+        };
+        for (specifier, link) in config_imports(ast) {
+            if !is_local_module_specifier(&specifier) || self.seen.len() >= MAX_TREE_FILES {
+                continue;
+            }
+            let path = resolve_local_module(dir, &specifier);
+            if self.seen.contains(&path) {
+                continue;
+            }
+            let Some(source) = read_project_file(self.project_root, &path) else {
+                continue;
+            };
+            self.seen.push(path.clone());
+            let mut file = TreeFile {
+                path,
+                source,
+                contexts: Vec::new(),
+            };
+            match link {
+                Link::Merged => {
+                    // The place of the file in the list does not matter,
+                    // because the contexts of all files count.
+                    let contexts = file.query(|ast| {
+                        self.collect(ast, parts, elements);
+                        self.contexts(ast)
+                    });
+                    file.contexts = contexts.unwrap_or_default();
+                    parts.push(file);
+                }
+                Link::Element => elements.push((file, Context::WorkingDirectory)),
+                // The element can set a `context` next to this file.
+                Link::PartOfElement => {
+                    let outer = if self
+                        .contexts(ast)
+                        .iter()
+                        .all(|context| *context == Context::WorkingDirectory)
+                    {
+                        Context::WorkingDirectory
+                    } else {
+                        Context::Unknown
+                    };
+                    elements.push((file, outer));
+                }
+            }
+        }
+    }
+
+    fn contexts(&self, ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<Context> {
+        let config = ConfigFile {
+            path: ast.path,
+            root: self.root,
+        };
+        ast.each_config_entries(&["entry"], "context")
+            .into_iter()
+            .map(|(_, base)| Context::declared(base, config))
+            .collect()
+    }
+
+    /// Credit the entries, plugins, loaders and aliases of one file.
+    fn read_file(
+        &self,
+        result: &mut PluginResult,
+        ast: &config_parser::ParsedConfigAst<'_, '_>,
+        inherited: &Context,
+        winner: ContextWinner,
+    ) {
+        let root = self.root;
+        for import in ast.imports() {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(&import));
+        }
+
+        let context = apply_config_entries(
+            result,
+            ConfigFile {
+                path: ast.path,
+                root,
+            },
+            ast.each_config_entries(&["entry"], "context"),
+            inherited,
+            winner,
+        );
+
+        super::module_federation::apply_bundler_options(
+            result,
+            ast,
+            root,
+            super::module_federation::FederationBase {
+                context: context.as_deref(),
+                package_dir: self.package_dir.as_deref(),
+            },
+            "webpack",
+        );
+
+        push_path_aliases(result, ast, root, &["resolve", "alias"]);
+
+        let requires = ast.each_config_require_strings("plugins");
+        let externals = ast.each_config_shallow_strings("externals");
+        for dep in requires.into_iter().chain(externals) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(&dep));
+        }
+
+        add_webpack_loaders(ast, result);
+    }
+}
+
+/// Which `context` applies when a file and another file of the same
+/// configuration set different values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ContextWinner {
+    /// The value of the file itself.
+    OwnFile,
+    /// The value of the file that the merge reads last. The order is not read,
+    /// so the relative entries get no credit.
+    LastMerged,
+}
 
 /// Extract loader package names from webpack `module.rules` config, in each
 /// config of a multi-config export.
@@ -191,23 +441,48 @@ pub(super) fn apply_entries(
     base_key: &str,
 ) -> Option<PathBuf> {
     let entries = ast.each_config_entries(entry_key, base_key);
-    apply_config_entries(result, config, entries)
+    apply_config_entries(
+        result,
+        config,
+        entries,
+        &Context::WorkingDirectory,
+        ContextWinner::OwnFile,
+    )
 }
 
+/// Register the entries of each config object of one file. `inherited` is the
+/// base directory that the other files of the same configuration set.
 fn apply_config_entries(
     result: &mut PluginResult,
     config: ConfigFile<'_>,
-    configs: Vec<(Vec<String>, Option<PathBuf>)>,
+    configs: Vec<(Vec<String>, config_parser::DeclaredBase)>,
+    inherited: &Context,
+    winner: ContextWinner,
 ) -> Option<PathBuf> {
     let ConfigFile { path, root } = config;
     let mut bases = Vec::new();
-    for (entries, raw_base) in configs {
-        let base = raw_base
-            .and_then(|raw| config_parser::normalize_filesystem_config_path_buf(&raw, path, root));
+    for (mut entries, declared) in configs {
+        let own = Context::declared(declared, config);
+        let base = match (&own, inherited) {
+            (Context::WorkingDirectory, inherited) => inherited,
+            (own, Context::WorkingDirectory) => own,
+            (own, inherited) if own == inherited || winner == ContextWinner::OwnFile => own,
+            _ => &Context::Unknown,
+        };
+        let base = match base {
+            Context::Directory(base) => Some(base.clone()),
+            Context::WorkingDirectory => None,
+            Context::Unknown => {
+                // An unread `context` of the file itself most often names the
+                // package root. Another file gives no such hint.
+                if own != Context::Unknown {
+                    entries.retain(|entry| !is_relative_request(entry));
+                }
+                None
+            }
+        };
         result.extend_entry_patterns_or_dependencies(entries, |entry| {
-            base.as_ref()
-                .map(|base| normalize_context_entry(&entry, base, path, root))
-                .unwrap_or(entry)
+            normalize_context_entry(&entry, base.as_deref(), path, root)
         });
         bases.push(base);
     }
@@ -282,22 +557,14 @@ pub(super) fn push_path_aliases(
     }
 }
 
-/// Decide whether a file in a config directory is a config, and credit it.
+/// Credit a config that its export identifies.
 ///
 /// A root config name is a config, except in `build/`: that directory holds
 /// build output, so a `webpack.config.js` there can be compiled or stale. A
 /// `webpack.<target>` name is a config only when [`exports_webpack_config`]
 /// accepts it. `always_used` covers root names only, so the accepted file is
 /// credited here, at any depth.
-fn accept_directory_config(
-    result: &mut PluginResult,
-    ast: &config_parser::ParsedConfigAst<'_, '_>,
-    root: &Path,
-) -> bool {
-    let config_path = ast.path;
-    if !exports_webpack_config(ast) {
-        return false;
-    }
+fn credit_directory_config(result: &mut PluginResult, config_path: &Path, root: &Path) {
     if let Ok(relative) = config_path.strip_prefix(root) {
         result
             .always_used_files
@@ -305,7 +572,6 @@ fn accept_directory_config(
                 relative,
             )));
     }
-    true
 }
 
 /// The config directory that also holds build output.
@@ -368,7 +634,7 @@ const WEBPACK_MERGE: &str = "webpack-merge";
 /// Whether a callee is a `webpack-merge` function: `merge(...)`, a curried
 /// `mergeWithCustomize({ ... })(...)`, a member of the imported package such
 /// as `webpackMerge.merge(...)`, or the default import called directly.
-fn is_merge_callee(callee: &Expression<'_>, package_bindings: &[String]) -> bool {
+pub(super) fn is_merge_callee(callee: &Expression<'_>, package_bindings: &[String]) -> bool {
     match callee {
         Expression::Identifier(identifier) => {
             let name = identifier.name.as_str();
@@ -387,7 +653,7 @@ fn is_merge_callee(callee: &Expression<'_>, package_bindings: &[String]) -> bool
 
 /// Local names bound to the whole `webpack-merge` module: a default or
 /// namespace import, or `const name = require("webpack-merge")`.
-fn webpack_merge_bindings(program: &Program<'_>) -> Vec<String> {
+pub(super) fn webpack_merge_bindings(program: &Program<'_>) -> Vec<String> {
     let mut bindings = Vec::new();
     for statement in &program.body {
         match statement {
@@ -421,22 +687,29 @@ fn webpack_merge_bindings(program: &Program<'_>) -> Vec<String> {
     bindings
 }
 
-fn normalize_context_entry(entry: &str, context: &Path, config_path: &Path, root: &Path) -> String {
+fn normalize_context_entry(
+    entry: &str,
+    context: Option<&Path>,
+    config_path: &Path,
+    root: &Path,
+) -> String {
     let entry_path = config_parser::path_from_config_string(entry);
     if entry.starts_with('/') || entry_path.is_absolute() {
         return config_parser::normalize_filesystem_config_path(entry, config_path, root)
             .unwrap_or_else(|| entry.to_string());
     }
-
-    if entry.starts_with("./")
-        || entry.starts_with("../")
-        || entry.starts_with(".\\")
-        || entry.starts_with("..\\")
-    {
-        return normalize_project_relative_join(context, &entry_path);
+    match context {
+        Some(context) if is_relative_request(entry) => {
+            normalize_project_relative_join(context, &entry_path)
+        }
+        _ => entry.to_string(),
     }
+}
 
-    entry.to_string()
+fn is_relative_request(entry: &str) -> bool {
+    ["./", "../", ".\\", "..\\"]
+        .iter()
+        .any(|prefix| entry.starts_with(prefix))
 }
 
 fn normalize_project_relative_join(base: &Path, child: &Path) -> String {

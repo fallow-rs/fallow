@@ -84,9 +84,7 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
 /// The values of a top-level array binding and of its `push`-style calls, or
 /// `None` when `name` is not a stable array binding of the program.
 fn array_binding_values(name: &str, scope: PathScope<'_>) -> Option<Vec<String>> {
-    let PathScope::Program(program) = scope else {
-        return None;
-    };
+    let program = scope.program()?;
     let Expression::ArrayExpression(array) =
         find_stable_binding_init(program, name, true)?.get_inner_expression()
     else {

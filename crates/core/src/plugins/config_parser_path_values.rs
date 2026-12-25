@@ -6,7 +6,7 @@
 mod path_list;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use oxc_ast::ast::{
     BindingPattern, Expression, ImportDeclarationSpecifier, Program, Statement,
@@ -16,7 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::const_inline::{NameCount, ProgramKey, binding_counts, program_key};
 use super::{
-    is_import_meta_url_expression, path_from_config_string, path_string_in,
+    is_import_meta_url_expression, path_from_config_string, path_string_in, path_to_config_string,
     top_level_variable_declarations,
 };
 
@@ -28,10 +28,49 @@ pub(super) enum PathScope<'p> {
     /// A call to a module-level path helper of this program resolves, and a
     /// stable directory constant is an anchor.
     Program(&'p Program<'p>),
+    /// Like [`PathScope::Program`], and a path below a directory anchor gives
+    /// the absolute path below `dir`, the directory of the config file.
+    ProgramIn {
+        program: &'p Program<'p>,
+        dir: &'p Path,
+    },
     /// Only a stable directory constant of this program is an anchor.
     DirnameConstants(&'p Program<'p>),
     /// Inside a helper body, the parameter `name` holds the literal `value`.
-    Param { name: &'p str, value: &'p str },
+    /// `dir` is the directory of the caller's [`PathScope::ProgramIn`].
+    Param {
+        name: &'p str,
+        value: &'p str,
+        dir: Option<&'p Path>,
+    },
+}
+
+impl<'p> PathScope<'p> {
+    /// The program whose helpers and constants resolve.
+    pub(super) fn program(self) -> Option<&'p Program<'p>> {
+        match self {
+            Self::Program(program) | Self::ProgramIn { program, .. } => Some(program),
+            Self::Bare | Self::DirnameConstants(_) | Self::Param { .. } => None,
+        }
+    }
+
+    /// The directory of the config file, when the scope knows it.
+    pub(super) fn dir(self) -> Option<&'p Path> {
+        match self {
+            Self::ProgramIn { dir, .. } => Some(dir),
+            Self::Param { dir, .. } => dir,
+            Self::Bare | Self::Program(_) | Self::DirnameConstants(_) => None,
+        }
+    }
+
+    /// The path that `path` stands for. With `below_dir`, a directory anchor
+    /// such as `__dirname` comes before it.
+    pub(super) fn anchored(self, below_dir: bool, path: String) -> String {
+        match self.dir() {
+            Some(dir) if below_dir && dir.is_absolute() => path_to_config_string(&dir.join(path)),
+            _ => path,
+        }
+    }
 }
 
 /// Convert a path-like expression to zero or more statically recoverable paths.
@@ -73,8 +112,12 @@ pub(super) fn is_dirname_constant(expr: &Expression, scope: PathScope<'_>) -> bo
     let Expression::Identifier(id) = expr else {
         return false;
     };
-    let (PathScope::Program(program) | PathScope::DirnameConstants(program)) = scope else {
-        return false;
+    let program = match scope {
+        PathScope::DirnameConstants(program) => program,
+        _ => match scope.program() {
+            Some(program) => program,
+            None => return false,
+        },
     };
     let key = program_key(program);
     let cached = DIRNAME_CONSTANTS.with_borrow(|cached| {
