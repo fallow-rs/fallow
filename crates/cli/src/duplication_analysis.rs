@@ -214,6 +214,7 @@ pub(super) fn session_diagnostics(
         fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
             session.config(),
             opts.overrides.rules.explicit(),
+            fallow_types::rules::RuleSet::empty(),
             false,
         ),
     );

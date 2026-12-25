@@ -419,6 +419,7 @@ fn duplication_diagnostics(
         diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
             session.config(),
             requested.intersection(fallow_types::rules::RuleSurface::Duplication.rules()),
+            fallow_types::rules::RuleSet::empty(),
             false,
         ));
     }

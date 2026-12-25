@@ -980,6 +980,7 @@ fn requested_rule_off_is_an_advisory_root_note() {
     let kind = WorkspaceDiagnosticKind::RequestedRuleOff {
         rule: "unused-dependency".to_owned(),
         flag: "--unused-deps".to_owned(),
+        rules: Vec::new(),
     };
     let diag = WorkspaceDiagnostic::new(root, root.to_path_buf(), kind.clone());
     assert!(!diag.degrades_analysis);
@@ -989,7 +990,7 @@ fn requested_rule_off_is_an_advisory_root_note() {
     assert_eq!(kind.ineffective_override(), None);
     assert_eq!(
         kind.requested_rule_off(),
-        Some(("unused-dependency", "--unused-deps"))
+        Some(("unused-dependency", "--unused-deps", [].as_slice()))
     );
     assert_eq!(
         diag.message,
@@ -1000,6 +1001,7 @@ fn requested_rule_off_is_an_advisory_root_note() {
     assert_eq!(json["kind"], "requested-rule-off");
     assert_eq!(json["rule"], "unused-dependency");
     assert_eq!(json["flag"], "--unused-deps");
+    assert!(json.get("rules").is_none());
     assert!(json.get("degrades_analysis").is_none());
 }
 

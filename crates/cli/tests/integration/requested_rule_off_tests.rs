@@ -460,6 +460,140 @@ fn health_and_security_report_explicitly_disabled_requests() {
     }
 }
 
+/// A detector flag or a command is one request for its whole family.
+#[test]
+fn a_family_request_reports_one_entry_only_when_every_rule_is_off() {
+    let dir = issue_project();
+    let root = dir.path();
+    let off = |names: &[&str]| {
+        let rules: serde_json::Map<String, Value> = names
+            .iter()
+            .map(|name| ((*name).to_owned(), json!("off")))
+            .collect();
+        json!({ "rules": rules })
+    };
+    for (args, flag, all, part) in [
+        (
+            ["health", "--coverage-gaps"].as_slice(),
+            "--coverage-gaps",
+            ["coverage-gaps"].as_slice(),
+            "untested-export",
+        ),
+        (
+            &["health", "--complexity"],
+            "--complexity",
+            &["complexity"],
+            "long-file",
+        ),
+        (&["health"], "fallow health", &["complexity"], "long-file"),
+        (
+            &["security"],
+            "fallow security",
+            &["security-sinks", "server-leaks"],
+            "security-sinks",
+        ),
+    ] {
+        set_config(root, &off(&[part]));
+        assert!(entries(&json_run(root, args)).is_empty(), "{args:?}");
+        set_config(root, &json!({}));
+        assert!(entries(&json_run(root, args)).is_empty(), "{args:?}");
+
+        set_config(root, &off(all));
+        let envelope = json_run(root, args);
+        let found = entries(&envelope);
+        assert_eq!(found.len(), 1, "{args:?} {found:?}");
+        assert_eq!(found[0].1, flag);
+        let diagnostic = envelope["workspace_diagnostics"]
+            .as_array()
+            .expect("workspace_diagnostics")
+            .iter()
+            .find(|diagnostic| diagnostic["kind"] == "requested-rule-off")
+            .expect("one entry");
+        let codes: Vec<&str> = all
+            .iter()
+            .flat_map(|group| {
+                fallow_types::rules::rule_group(group)
+                    .expect("rule group")
+                    .iter()
+            })
+            .map(|rule| rule.descriptor().code)
+            .collect();
+        let mut listed: Vec<&str> = diagnostic["rules"]
+            .as_array()
+            .expect("rules")
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        listed.sort_unstable();
+        let mut expected = codes;
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "{args:?}");
+        let human = run(root, args);
+        assert_eq!(human.code, 0, "{}", human.stderr);
+        assert_eq!(
+            human.stderr.matches("did not check").count(),
+            1,
+            "{args:?} {}",
+            human.stderr
+        );
+    }
+    set_config(root, &off(&["complexity"]));
+    assert!(!entries(&json_run(root, &["health"])).is_empty());
+    let combined = json_run(root, &["--only-analyses", "health"]);
+    assert!(
+        entries(&combined).is_empty(),
+        "a combined run makes no family request: {combined}"
+    );
+}
+
+/// A path override turns a security or complexity rule on for its files, so
+/// the check runs and a note is false.
+#[test]
+fn a_path_override_that_runs_the_rule_removes_the_note() {
+    let dir = issue_project();
+    let root = dir.path();
+    for (command, group, rest) in [
+        ("security", "security-sinks", "server-leaks"),
+        ("health", "complexity", "coverage-gaps"),
+    ] {
+        let mut config = json!({ "rules": { group: "off", rest: "off" } });
+        set_config(root, &config);
+        assert!(!entries(&json_run(root, &[command])).is_empty());
+        let selected = [command, "--only-rules", group];
+        assert!(!entries(&json_run(root, &selected)).is_empty());
+
+        let raise = |files: &str| json!({ "files": [files], "rules": { group: "warn" } });
+        config["overrides"] = json!([raise("src/**")]);
+        set_config(root, &config);
+        assert!(entries(&json_run(root, &[command])).is_empty());
+        assert!(entries(&json_run(root, &selected)).is_empty());
+
+        let lowered = json!({ "files": ["src/**"], "rules": { group: "off" } });
+        for overrides in [json!([raise("none/**")]), json!([raise("src/**"), lowered])] {
+            config["overrides"] = overrides;
+            set_config(root, &config);
+            assert!(!entries(&json_run(root, &[command])).is_empty(), "{config}");
+            assert!(!entries(&json_run(root, &selected)).is_empty(), "{config}");
+        }
+    }
+}
+
+/// Fallow checks each inline threshold comment, also with every complexity
+/// rule off.
+#[test]
+fn an_inline_threshold_comment_removes_the_complexity_note() {
+    let dir = issue_project();
+    let root = dir.path();
+    set_config(root, &json!({ "rules": { "complexity": "off" } }));
+    assert!(!entries(&json_run(root, &["health", "--complexity"])).is_empty());
+    std::fs::write(
+        root.join("src/threshold.js"),
+        "// fallow-override-threshold-next-line bogus=0\nexport const f = (a) => (a ? 1 : 0);\n",
+    )
+    .expect("write source");
+    assert!(entries(&json_run(root, &["health", "--complexity"])).is_empty());
+}
+
 #[test]
 fn only_unset_opt_ins_can_be_activated_by_name() {
     let dir = issue_project();

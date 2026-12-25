@@ -23,6 +23,7 @@ use crate::serde_path;
 
 #[path = "workspace_config_entry.rs"]
 mod config_entry;
+pub use config_entry::short_rule_names;
 #[path = "workspace_health_text.rs"]
 mod health_text;
 #[path = "workspace_kind_class.rs"]
@@ -837,17 +838,26 @@ pub enum WorkspaceDiagnosticKind {
     },
     /// The project sets a threshold but disables clone groups.
     DuplicationThresholdSkipped,
-    /// An explicit rule selection asked for a rule that the config sets
-    /// to `off`, so that check did not run (issue #4067). One entry per rule.
-    /// The opt-in flags that turn their rule on and a run with no selection
-    /// never report it. `path` is the root. Not degraded: the run measured
-    /// what the config asked for, and no finding or exit code changes.
+    /// A request asked for checks that the config sets to `off`, so these
+    /// checks did not run. An explicit rule selection has one entry per rule
+    /// (issue #4067). A detector flag of `fallow health`, `fallow health`
+    /// itself and `fallow security` have one entry for the whole request, and
+    /// only when the config turns off each rule that the request can report
+    /// (issue #6716). `path` is the root. Not degraded: the run measured what
+    /// the config asked for, and no finding or exit code changes.
     RequestedRuleOff {
-        /// The canonical rule name in `rules`.
+        /// The canonical rule name in `rules`. For a detector flag or a
+        /// command, the name of the family: `complexity`, `coverage-gaps`,
+        /// `css`, `health` or `security`. `rules` then has the rule codes.
         rule: String,
-        /// The canonical CLI selector of the request, such as `--only-rules unused-deps`.
+        /// The canonical CLI selector of the request, such as `--only-rules unused-deps`,
+        /// `--coverage-gaps` or `fallow security`.
         /// A typed API or MCP request reports the same selector.
         flag: String,
+        /// The codes of the rules of the family that the config turns off.
+        /// Absent for an explicit rule selection.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rules: Vec<String>,
     },
     /// The dead-code baseline was saved in a different install state than
     /// this run: one of the two runs had `node_modules` and the other did not.

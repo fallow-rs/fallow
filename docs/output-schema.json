@@ -15883,11 +15883,18 @@
             },
             "rule": {
               "type": "string",
-              "description": "The canonical rule name in `rules`."
+              "description": "The canonical rule name in `rules`. For a detector flag or a\ncommand, the name of the family: `complexity`, `coverage-gaps`,\n`css`, `health` or `security`. `rules` then has the rule codes."
             },
             "flag": {
               "type": "string",
-              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`.\nA typed API or MCP request reports the same selector."
+              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`,\n`--coverage-gaps` or `fallow security`.\nA typed API or MCP request reports the same selector."
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The codes of the rules of the family that the config turns off.\nAbsent for an explicit rule selection."
             }
           },
           "required": [
@@ -15895,7 +15902,7 @@
             "rule",
             "flag"
           ],
-          "description": "An explicit rule selection asked for a rule that the config sets\nto `off`, so that check did not run (issue #4067). One entry per rule.\nThe opt-in flags that turn their rule on and a run with no selection\nnever report it. `path` is the root. Not degraded: the run measured\nwhat the config asked for, and no finding or exit code changes."
+          "description": "A request asked for checks that the config sets to `off`, so these\nchecks did not run. An explicit rule selection has one entry per rule\n(issue #4067). A detector flag of `fallow health`, `fallow health`\nitself and `fallow security` have one entry for the whole request, and\nonly when the config turns off each rule that the request can report\n(issue #6716). `path` is the root. Not degraded: the run measured what\nthe config asked for, and no finding or exit code changes."
         },
         {
           "type": "object",
@@ -49411,11 +49418,18 @@
             },
             "rule": {
               "type": "string",
-              "description": "The canonical rule name in `rules`."
+              "description": "The canonical rule name in `rules`. For a detector flag or a\ncommand, the name of the family: `complexity`, `coverage-gaps`,\n`css`, `health` or `security`. `rules` then has the rule codes."
             },
             "flag": {
               "type": "string",
-              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`.\nA typed API or MCP request reports the same selector."
+              "description": "The canonical CLI selector of the request, such as `--only-rules unused-deps`,\n`--coverage-gaps` or `fallow security`.\nA typed API or MCP request reports the same selector."
+            },
+            "rules": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The codes of the rules of the family that the config turns off.\nAbsent for an explicit rule selection."
             }
           },
           "required": [
@@ -49423,7 +49437,7 @@
             "rule",
             "flag"
           ],
-          "description": "An explicit rule selection asked for a rule that the config sets\nto `off`, so that check did not run (issue #4067). One entry per rule.\nThe opt-in flags that turn their rule on and a run with no selection\nnever report it. `path` is the root. Not degraded: the run measured\nwhat the config asked for, and no finding or exit code changes."
+          "description": "A request asked for checks that the config sets to `off`, so these\nchecks did not run. An explicit rule selection has one entry per rule\n(issue #4067). A detector flag of `fallow health`, `fallow health`\nitself and `fallow security` have one entry for the whole request, and\nonly when the config turns off each rule that the request can report\n(issue #6716). `path` is the root. Not degraded: the run measured what\nthe config asked for, and no finding or exit code changes."
         },
         {
           "type": "object",

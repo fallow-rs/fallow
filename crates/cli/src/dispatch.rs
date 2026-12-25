@@ -1727,6 +1727,8 @@ fn run_health_dispatch(
                 ALLOW_REMOTE_EXTENDS: cli.allow_remote_extends,
                 USE_SHARED_DIFF_INDEX: true,
                 BASELINE_MODE_EXPLICIT: cli.baseline_mode.is_some(),
+                STANDALONE: true,
+                SECTION_SELECTED: sections.contains(Sections::ANY_SECTION),
                 COMPLEXITY: sections.contains(Sections::COMPLEXITY),
                 FILE_SCORES: sections.contains(Sections::FILE_SCORES),
                 COVERAGE_GAPS: sections.contains(Sections::COVERAGE_GAPS),

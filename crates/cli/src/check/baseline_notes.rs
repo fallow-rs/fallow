@@ -137,6 +137,7 @@ pub(super) fn run_notes(
         fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
             config,
             opts.surface.requested(opts.filters).explicit(),
+            fallow_types::rules::RuleSet::empty(),
             reports_dependencies,
         ),
     );

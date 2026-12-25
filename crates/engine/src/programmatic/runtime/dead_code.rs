@@ -585,6 +585,7 @@ pub fn run_architecture(
                     .selection
                     .explicit()
                     .intersection(dead_code.selection.explicit()),
+                fallow_types::rules::RuleSet::empty(),
                 true,
             ),
         );
@@ -1221,6 +1222,7 @@ fn build_dead_code_programmatic_output(
             .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
                 session.config(),
                 requested_rules,
+                fallow_types::rules::RuleSet::empty(),
                 reports_dependencies,
             ))
             .collect(),

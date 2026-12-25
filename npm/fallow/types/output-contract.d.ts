@@ -641,14 +641,22 @@ kind: "duplication-threshold-skipped"
 } | {
 kind: "requested-rule-off"
 /**
- * The canonical rule name in `rules`.
+ * The canonical rule name in `rules`. For a detector flag or a
+ * command, the name of the family: `complexity`, `coverage-gaps`,
+ * `css`, `health` or `security`. `rules` then has the rule codes.
  */
 rule: string
 /**
- * The canonical CLI selector of the request, such as `--only-rules unused-deps`.
+ * The canonical CLI selector of the request, such as `--only-rules unused-deps`,
+ * `--coverage-gaps` or `fallow security`.
  * A typed API or MCP request reports the same selector.
  */
 flag: string
+/**
+ * The codes of the rules of the family that the config turns off.
+ * Absent for an explicit rule selection.
+ */
+rules?: string[]
 } | {
 kind: "baseline-install-state-mismatch"
 baseline_node_modules: NodeModulesState
@@ -1364,14 +1372,22 @@ kind: "duplication-threshold-skipped"
 } | {
 kind: "requested-rule-off"
 /**
- * The canonical rule name in `rules`.
+ * The canonical rule name in `rules`. For a detector flag or a
+ * command, the name of the family: `complexity`, `coverage-gaps`,
+ * `css`, `health` or `security`. `rules` then has the rule codes.
  */
 rule: string
 /**
- * The canonical CLI selector of the request, such as `--only-rules unused-deps`.
+ * The canonical CLI selector of the request, such as `--only-rules unused-deps`,
+ * `--coverage-gaps` or `fallow security`.
  * A typed API or MCP request reports the same selector.
  */
 flag: string
+/**
+ * The codes of the rules of the family that the config turns off.
+ * Absent for an explicit rule selection.
+ */
+rules?: string[]
 } | {
 kind: "baseline-install-state-mismatch"
 baseline_node_modules: NodeModulesState

@@ -209,7 +209,10 @@ fn execution_options<'a>(
     let mut execution = programmatic::derive_complexity_run_options(options);
     execution.sections = derived;
     let mut opts = super::super::health_execution_options(resolved, options, &execution);
-    opts.flags = opts.flags.with_value(HealthExecutionFlags::TREND, trend);
+    opts.flags = opts
+        .flags
+        .with(HealthExecutionFlags::STANDALONE)
+        .with_value(HealthExecutionFlags::TREND, trend);
     opts.gates.min_score = min_score;
     opts.gates.min_severity = request.min_severity;
     opts.output = fallow_config::OutputFormat::Json;

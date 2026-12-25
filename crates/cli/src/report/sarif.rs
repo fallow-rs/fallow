@@ -221,8 +221,13 @@ pub fn annotate_config_pattern_sarif(
                 diagnostic.kind.unmatched_config_pattern()
             {
                 serde_json::json!({ "setting": setting, "pattern": pattern })
-            } else if let Some((rule, flag)) = diagnostic.kind.requested_rule_off() {
-                serde_json::json!({ "setting": "rules", "rule": rule, "flag": flag })
+            } else if let Some((rule, flag, rules)) = diagnostic.kind.requested_rule_off() {
+                let mut properties =
+                    serde_json::json!({ "setting": "rules", "rule": rule, "flag": flag });
+                if !rules.is_empty() {
+                    properties["rules"] = serde_json::json!(rules);
+                }
+                properties
             } else if let Some((package, findings)) = diagnostic.kind.public_package_candidate() {
                 serde_json::json!({
                     "setting": "publicPackages",

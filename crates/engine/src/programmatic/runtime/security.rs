@@ -394,7 +394,13 @@ fn analyze(opts: &PreparedSecurity<'_>, started: Instant) -> ProgrammaticResult<
         .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
             &config,
             opts.options.selection.explicit(),
+            analysis.run_by_overrides,
             true,
+        ))
+        .chain(crate::requested_rule_off::security_family_off_diagnostic(
+            &config,
+            opts.options.selection,
+            analysis.run_by_overrides,
         ))
         .collect();
 
@@ -886,6 +892,8 @@ struct SecurityAnalysisState {
     /// The analyzed set, kept only for a `--changed-since` run: the ref
     /// resolves after the analysis, and this set sizes the scope it leaves.
     changed_since_files: Vec<DiscoveredFile>,
+    /// The rules that `overrides` turns on for an analyzed file.
+    run_by_overrides: fallow_types::rules::RuleSet,
 }
 
 fn analyze_security_candidates(
@@ -904,6 +912,8 @@ fn analyze_security_candidates(
     } else {
         Vec::new()
     };
+    let run_by_overrides =
+        crate::requested_rule_off::rules_run_by_overrides(config, session.files());
 
     if options.runtime.is_none()
         || config.analysis_snapshot == fallow_config::AnalysisSnapshot::Base
@@ -916,6 +926,7 @@ fn analyze_security_candidates(
                 files: None,
                 analysis_output: None,
                 changed_since_files,
+                run_by_overrides,
             })
             .map_err(|err| {
                 super::dead_code::map_engine_error(
@@ -940,6 +951,7 @@ fn analyze_security_candidates(
                 files,
                 analysis_output: Some(output),
                 changed_since_files,
+                run_by_overrides,
             }
         })
         .map_err(|err| {
