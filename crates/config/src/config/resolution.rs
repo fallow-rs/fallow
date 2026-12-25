@@ -246,6 +246,10 @@ fallow_types::flag_set! {
     pub struct ResolvedConfigFlags {
         /// When true, skip reading and writing the persistent caches for this run.
         NO_CACHE,
+        /// Skip executing code-config `customRules` during dead-code pipeline
+        /// passes for commands that do not report `policy-violation` findings
+        /// (such as `security`, `health`, `fix`, `trace`, and `flags`).
+        SKIP_CUSTOM_RULES,
         /// The run reads the call facts for a section, not for a rule: the
         /// shallow directories section of `fallow health` reads the module-scope
         /// functions from them. Set before the session parses.

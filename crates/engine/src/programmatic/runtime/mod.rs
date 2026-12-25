@@ -44,6 +44,7 @@ pub mod fix;
 pub mod gates;
 pub mod guard;
 pub mod inspect;
+pub mod query;
 pub mod security;
 pub mod suppressions;
 mod trace;

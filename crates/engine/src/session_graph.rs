@@ -131,9 +131,23 @@ impl AnalysisSession {
     ///
     /// Returns an error when the prelude fails or the caller cancels.
     pub(crate) fn build_module_graph(&self) -> EngineResult<RetainedModuleGraph> {
+        Ok(self.build_query_artifacts(false)?.graph)
+    }
+
+    /// Build the module graph, resolved modules, and extracted module facts
+    /// without running dead-code detectors or custom rules. Reuses the warm
+    /// parse store and persisted graph cache.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the prelude fails or the caller cancels.
+    pub(crate) fn build_query_artifacts(
+        &self,
+        need_complexity: bool,
+    ) -> EngineResult<QueryArtifacts> {
         self.ensure_not_cancelled("parsing")?;
         let SharedParsedModules { modules, .. } =
-            self.parse_modules(false, self.cancellation.as_deref());
+            self.parse_modules(need_complexity, self.cancellation.as_deref());
         self.ensure_not_cancelled("the module graph")?;
         let read_scopes = core_backend::begin_analysis_read_scopes();
         let prelude = core_backend::prepare_dead_code_backend_prelude(
@@ -142,11 +156,23 @@ impl AnalysisSession {
             &self.discovery,
         )?;
         let entry_points = core_backend::discover_dead_code_entry_points(&prelude, &modules);
-        let (_resolved, graph, _rejection, _delta) =
+        let (resolved, graph, _rejection, _delta) =
             resolve_or_build_dead_code_graph(&prelude, &entry_points, &modules, false);
         prelude.finish();
-        Ok(graph.graph)
+        Ok(QueryArtifacts {
+            graph: graph.graph,
+            resolved: resolved.project.modules,
+            modules,
+        })
     }
+}
+
+/// Graph, resolution, and extraction artifacts retained for one read-only
+/// [`crate::graph_queries::QueryIndex`] batch.
+pub struct QueryArtifacts {
+    pub graph: RetainedModuleGraph,
+    pub resolved: Vec<fallow_graph::resolve::ResolvedModule>,
+    pub modules: std::sync::Arc<[ModuleInfo]>,
 }
 
 /// Reuse the persisted module graph, or rebuild it and carry the reason the

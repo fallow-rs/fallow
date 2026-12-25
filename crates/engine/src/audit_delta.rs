@@ -38,6 +38,7 @@ pub struct AuditDeadCodeDeltaState {
     workspaces: Vec<WorkspaceInfo>,
     modules: Arc<[ModuleInfo]>,
     delta_resolve: Option<core_backend::DeltaResolveState>,
+    cancellation: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Output of an in-memory base dead-code delta pass, matching the artifacts
@@ -163,8 +164,8 @@ impl AuditDeadCodeDeltaState {
             &graph.graph,
             &resolved.project.modules,
             &base_modules,
-            false,
             &self.entry_points,
+            core_backend::DetectorRunOptions::new(false, self.cancellation),
         )
         .ok()?;
         let script_used_packages = prelude.script_used_packages();
@@ -780,8 +781,8 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &resolved.project.modules,
         &modules,
-        true,
         &entry_points,
+        core_backend::DetectorRunOptions::new(true, session.cancellation.clone()),
     )?;
     finalize_head_detector_results(
         config,
@@ -852,6 +853,7 @@ fn store_delta_state(
             workspaces: session.workspaces().to_vec(),
             modules: Arc::clone(modules),
             delta_resolve,
+            cancellation: session.cancellation.clone(),
         }));
     }
 }

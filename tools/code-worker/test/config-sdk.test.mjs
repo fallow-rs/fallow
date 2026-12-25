@@ -79,12 +79,30 @@ const typedRule: MyCustomRule = {
   severity: "warn",
   files: ["src/**"] as const,
   async check(ctx) {
-    const [mods, imps] = await Promise.all([
-      ctx.graph.modules({ reachable: true }),
-      ctx.facts.imports({ source: ["@acme/internal/*"], kind: ["static", "dynamic"] }),
-    ]);
+    const [mods, imps, shortest, impact, affectedWs, exps, callees, deps, complexity] =
+      await Promise.all([
+        ctx.graph.modules({ reachable: true, minFanIn: 1 }),
+        ctx.facts.imports({ source: ["@acme/internal/*"], kind: ["static", "dynamic"] }),
+        ctx.graph.shortestPath("src/a.ts", "src/b.ts", { eagerOnly: true }),
+        ctx.graph.impactClosure(["src/a.ts"]),
+        ctx.graph.affectedWorkspaces(["src/a.ts"]),
+        ctx.facts.exports({ includeReExports: true }),
+        ctx.facts.callees({ name: ["runSync"] }),
+        ctx.facts.dependencies({ package: ["effect"] }),
+        ctx.facts.complexity({ minCyclomatic: 10 }),
+      ]);
+    void shortest.hops;
+    void shortest.unresolved;
+    void impact.affectedWorkspaces;
+    void impact.unresolved;
+    void affectedWs.workspaces.length;
+    void affectedWs.unresolved;
+    void exps.some((e) => e.isReExport);
+    void callees.some((c) => c.rootLocal);
+    void deps.some((d) => d.importCount > 0);
+    void complexity.some((f) => f.cyclomatic >= 10);
     for (const imp of imps) {
-      if (mods.some((m) => m.path === imp.path)) {
+      if (mods.some((m) => m.path === imp.path && m.fanIn >= 1)) {
         ctx.report({
           path: imp.path,
           line: imp.line,
