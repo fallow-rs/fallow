@@ -11,14 +11,13 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{PackageJson, ResolvedConfig};
-use fallow_extract::css::{CssDirective, extract_css_import_sources};
+use fallow_extract::css::extract_css_config_sources;
 use fallow_io::path_guard::lexically_normalized;
-use fallow_types::extract::StyleImport;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-use crate::discover::DiscoveredFile;
 use super::package_major::{package_major_is_at_least, range_starts_at};
+use crate::discover::DiscoveredFile;
 use crate::discover::project_read::read_project_file;
 
 /// The name of the file without its extension.
@@ -73,7 +72,7 @@ pub fn unloaded_configs(
     let (styles, others): (Vec<&Path>, Vec<&Path>) = files
         .iter()
         .map(|file| file.path.as_path())
-        .partition(|path| style_syntax(path).is_some());
+        .partition(|path| style_has_line_comments(path).is_some());
     drop_named(&mut open, &styles, root);
     if !open.is_empty() {
         let package_dirs = workspace_pkgs.iter().map(|(ws, _)| ws.root.as_path());
@@ -328,21 +327,20 @@ enum Reader {
 
 /// The places where `text`, the content of the file `reader`, names a config.
 fn mentions(reader: &Path, text: &str) -> Vec<Mention> {
-    if let Some(syntax) = style_syntax(reader) {
+    if let Some(has_line_comments) = style_has_line_comments(reader) {
         if !text.contains("@config") {
             return Vec::new();
         }
-        return extract_css_import_sources(text, syntax)
-            .iter()
-            .filter(|source| source.directive == CssDirective::Config)
-            .flat_map(|source| {
-                if source.raw.contains("#{") || source.raw.contains("@{") {
+        return extract_css_config_sources(text, has_line_comments)
+            .into_iter()
+            .flat_map(|raw| {
+                if raw.contains("#{") || raw.contains("@{") {
                     vec![Mention {
                         folder: Folder::Unknown(PathBuf::new()),
                         extension: PathExtension::Any,
                     }]
                 } else {
-                    path_mentions(&format!("'{}'", source.raw), Reader::Stylesheet)
+                    path_mentions(&format!("'{raw}'"), Reader::Stylesheet)
                 }
             })
             .collect();
@@ -411,13 +409,13 @@ fn config_extension(rest: &str) -> Option<PathExtension> {
         .then(|| PathExtension::Named(word.to_owned()))
 }
 
-fn style_syntax(path: &Path) -> Option<StyleImport> {
+/// Whether `path` is a stylesheet and whether its syntax has `//` comments.
+fn style_has_line_comments(path: &Path) -> Option<bool> {
     match path.extension()?.to_str()? {
-        "css" => Some(StyleImport::Css),
-        "scss" | "sass" => Some(StyleImport::Sass),
-        "less" => Some(StyleImport::Less),
+        "css" => Some(false),
+        "scss" | "sass" | "less" => Some(true),
         // These languages have the quotes of CSS and `//` comments.
-        ext if OTHER_STYLES.contains(&ext) => Some(StyleImport::Sass),
+        ext if OTHER_STYLES.contains(&ext) => Some(true),
         _ => None,
     }
 }

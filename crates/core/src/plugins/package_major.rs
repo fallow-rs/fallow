@@ -18,7 +18,12 @@ pub fn package_major(package: &str, dir: &Path, root: &Path) -> Option<u64> {
 
 /// Whether each version of `package` that the files in `dir` can use has at
 /// least the major `major`. `false` when the version is unknown.
-pub(crate) fn package_major_is_at_least(package: &str, dir: &Path, root: &Path, major: u64) -> bool {
+pub(super) fn package_major_is_at_least(
+    package: &str,
+    dir: &Path,
+    root: &Path,
+    major: u64,
+) -> bool {
     let dirs: Vec<&Path> = dir
         .ancestors()
         .take_while(|dir| dir.starts_with(root))
@@ -33,7 +38,7 @@ pub(crate) fn package_major_is_at_least(package: &str, dir: &Path, root: &Path, 
 
 /// Whether each alternative of a version range has a lower bound with at least
 /// the major `major`. A range without a lower bound, such as `<4`, has not.
-pub(crate) fn range_starts_at(range: &str, major: u64) -> bool {
+pub(super) fn range_starts_at(range: &str, major: u64) -> bool {
     range.split("||").all(|part| {
         let part = part.trim();
         // `npm:other-name@^4.0.0` and `workspace:^4.0.0`.

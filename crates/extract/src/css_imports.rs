@@ -223,6 +223,21 @@ fn push_directive_sources(
     }
 }
 
+/// Extract the raw paths of Tailwind CSS `@config` directives from `source`.
+#[must_use]
+pub fn extract_css_config_sources(source: &str, is_scss: bool) -> Vec<String> {
+    let stripped = mask_css_comments(source, is_scss);
+    let mut out = Vec::new();
+    push_directive_sources(
+        &mut out,
+        &stripped,
+        &CSS_CONFIG_RE,
+        StyleImport::Plugin,
+        normalize_css_config_path,
+    );
+    out.into_iter().map(|source| source.raw).collect()
+}
+
 /// Extract `@import`, `@use`, `@forward`, `@plugin`, `@config`, and `@reference`
 /// source paths from a CSS/SCSS string.
 ///

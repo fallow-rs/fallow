@@ -18,7 +18,9 @@ use std::sync::LazyLock;
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
-pub use crate::css_imports::{CssImportSource, extract_css_import_sources, extract_css_imports};
+pub use crate::css_imports::{
+    CssImportSource, extract_css_config_sources, extract_css_import_sources, extract_css_imports,
+};
 use crate::css_imports::{StyleSyntax, build_css_imports};
 use crate::css_mask::{
     is_indented_stylesheet, mask_sass_module_members, mask_view_transition_arguments,

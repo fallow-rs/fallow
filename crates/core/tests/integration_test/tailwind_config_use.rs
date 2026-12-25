@@ -122,6 +122,10 @@ fn a_tailwind_config_that_a_tool_can_load_is_used() {
         ),
         (".prettierrc.yaml", "tailwindConfig: ./tailwind.config.js\n"),
         (
+            "postcss.config.mjs",
+            "export default { plugins: { tailwindcss: { config: './tailwind.config.js' } } };\n",
+        ),
+        (
             ".vscode/settings.json",
             r#"{ "tailwindCSS.experimental.configFile": "tailwind.config.js" }"#,
         ),
