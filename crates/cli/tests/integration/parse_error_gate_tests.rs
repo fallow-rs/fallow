@@ -411,6 +411,7 @@ fn commands_without_the_gate_reject_the_flag() {
     for args in [
         vec!["duplication", "--root", root, "--fail-on-parse-error"],
         vec!["fix", "--dry-run", "--root", root, "--fail-on-parse-error"],
+        vec!["flags", "--root", root, "--fail-on-parse-error"],
         vec![
             "--root",
             root,

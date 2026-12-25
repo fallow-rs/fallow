@@ -786,18 +786,30 @@ fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
 
 /// An explicit format takes precedence over the SARIF default of `--ci`.
 fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
-    let format = tokens.iter().any(|token| {
-        matches!(token.text.split('=').next(), Some("--format" | "--output"))
-            || token.text.starts_with("-f")
+    ci_output_flags_for_format(
+        super::unread::CiFormat::Sarif,
+        tokens.iter().map(|token| token.text),
+    )
+}
+
+fn ci_output_flags_for_format<'a>(
+    ci_format: super::unread::CiFormat,
+    words: impl Iterator<Item = &'a str> + Clone,
+) -> &'static str {
+    use super::unread::CiFormat;
+    let format = words.clone().any(|word| {
+        matches!(word.split('=').next(), Some("--format" | "--output")) || word.starts_with("-f")
     });
-    let quiet = tokens
-        .iter()
-        .any(|token| matches!(token.text, "-q" | "--quiet"));
-    match (format, quiet) {
-        (false, false) => "--format sarif --quiet",
-        (false, true) => "--format sarif",
-        (true, false) => "--quiet",
-        (true, true) => "",
+    let quiet = words
+        .into_iter()
+        .any(|word| matches!(word, "-q" | "--quiet"));
+    match (ci_format, format, quiet) {
+        (CiFormat::Sarif, false, false) => "--format sarif --quiet",
+        (CiFormat::Sarif, false, true) => "--format sarif",
+        (CiFormat::Json, false, false) => "--format json --quiet",
+        (CiFormat::Json, false, true) => "--format json",
+        (_, true, false) | (CiFormat::QuietOnly, false, false) => "--quiet",
+        (_, true, true) | (CiFormat::QuietOnly, false, true) => "",
     }
 }
 

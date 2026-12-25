@@ -23,7 +23,8 @@
 //! The default of a row applies to each command that the row does not name.
 //! Most rows default to [`Support::Supported`], so a row names a command as
 //! ignored or rejected only where the code is known to ignore or reject the
-//! option.
+//! option. A gate option is refused by default, because an ignored gate lets
+//! a job pass.
 
 use clap::parser::ValueSource;
 use clap::{ArgMatches, ValueEnum};
@@ -219,6 +220,8 @@ const STDOUT_REPORT_MESSAGE: &str = "`fallow <command>` prints its output to std
 const DOCTOR_MESSAGE: &str = "<option> is not valid with `fallow doctor`.";
 const DOCTOR_OUTPUT_FILE_MESSAGE: &str = "--output-file is not valid with `fallow doctor`; doctor is read-only and writes its report to stdout";
 const SIMILAR_CODE_MESSAGE: &str = "<option> is not valid with this `fallow similar-code` command.";
+const FINDINGS_GATE_MESSAGE: &str = "`fallow <command>` has no findings gate, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, security, audit or the bare run.";
+const STALE_BASELINE_MESSAGE: &str = "`fallow <command>` does not compare a baseline, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, audit or the bare run.";
 const PARSE_ERROR_MESSAGE: &str = "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.";
 const fn summary(command: &'static str) -> CommandSupport {
     supported_with_formats(
@@ -511,6 +514,16 @@ const REGRESSION_COMMANDS: &[CommandSupport] = &[
     rejected("audit", AUDIT_REGRESSION_MESSAGE),
 ];
 
+const PARSE_ERROR_GATE: &[CommandSupport] = &[
+    supported(BARE_RUN),
+    supported("dead-code"),
+    supported("architecture"),
+    supported("health"),
+    supported("audit"),
+];
+const DUPLICATION_GATE: &[CommandSupport] = &[supported("duplication")];
+const SECURITY_GATE: &[CommandSupport] = &[supported("security")];
+
 const fn row(
     option: &'static str,
     commands: &'static [&'static [CommandSupport]],
@@ -559,6 +572,18 @@ const fn regression_row(
         default: Support::Rejected {
             message: NO_REGRESSION_MESSAGE,
         },
+        commands,
+    }
+}
+
+const fn gate_row(
+    option: &'static str,
+    message: &'static str,
+    commands: &'static [&'static [CommandSupport]],
+) -> GlobalOptionSupport {
+    GlobalOptionSupport {
+        option,
+        default: Support::Rejected { message },
         commands,
     }
 }
@@ -842,9 +867,14 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             ],
         ],
     },
-    row(
+    gate_row(
         "--ci",
+        FINDINGS_GATE_MESSAGE,
         &[
+            PARSE_ERROR_GATE,
+            DUPLICATION_GATE,
+            SECURITY_GATE,
+            &[supported("report")],
             OUTPUT_GATE_REJECTED,
             FLAGS_GATE_REJECTED,
             DOCTOR,
@@ -896,9 +926,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SECURITY_SUBCOMMANDS,
         ],
     },
-    row(
+    gate_row(
         "--fail-on-findings",
+        FINDINGS_GATE_MESSAGE,
         &[
+            PARSE_ERROR_GATE,
+            DUPLICATION_GATE,
+            SECURITY_GATE,
             OUTPUT_GATE_REJECTED,
             FLAGS_GATE_REJECTED,
             DOCTOR,
@@ -968,9 +1002,18 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--fail-on-regression",
         &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
     ),
-    row(
+    gate_row(
         "--fail-on-stale-baseline",
-        &[LIST_AND_INSPECT, SECURITY, DOCTOR],
+        STALE_BASELINE_MESSAGE,
+        &[
+            PARSE_ERROR_GATE,
+            DUPLICATION_GATE,
+            &[rejected("watch", WATCH_BASELINE_MESSAGE)],
+            LIST_AND_INSPECT,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
     ),
     baseline_row(
         "--fail-on-baseline-growth",
@@ -994,16 +1037,15 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
             SIMILAR_CODE,
         ],
     ),
-    row(
+    gate_row(
         "--fail-on-parse-error",
+        PARSE_ERROR_MESSAGE,
         &[
-            &[
-                rejected("duplication", PARSE_ERROR_MESSAGE),
-                rejected("fix", PARSE_ERROR_MESSAGE),
-            ],
+            PARSE_ERROR_GATE,
             LIST_AND_INSPECT,
             SECURITY,
             DOCTOR,
+            SIMILAR_CODE,
         ],
     ),
     regression_row(
@@ -1086,7 +1128,13 @@ pub fn rejected_option(
         // the audit baseline or file sinks.
         let (support, decided_by) = if decisions {
             let support = match row.option {
-                "--report-only" | "--type-aware-project" | "--diff-stdin" => Support::Supported,
+                "--report-only"
+                | "--type-aware-project"
+                | "--diff-stdin"
+                | "--ci"
+                | "--fail-on-findings"
+                | "--fail-on-stale-baseline"
+                | "--fail-on-parse-error" => Support::Supported,
                 "--summary" => Support::Rejected {
                     message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
                 },

@@ -18,6 +18,17 @@ pub enum Target {
     ImpactClosure,
 }
 
+/// How `--ci` maps to output flags on a command without a findings gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CiFormat {
+    /// The command accepts `--format sarif`.
+    Sarif,
+    /// The command emitted JSON under `--ci` in version 3.
+    Json,
+    /// The command does not accept `--format sarif`; preserve `--quiet` only.
+    QuietOnly,
+}
+
 /// How to migrate an option whose behavior changes on this report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Migration {
@@ -31,6 +42,8 @@ pub enum Migration {
     Manual(&'static str),
     /// Preserve the quiet output of a version 3 trace.
     QuietTrace,
+    /// Replace `--ci` with its output flags on a command that has no findings gate.
+    CiOutput(CiFormat),
     /// A version 3 growth gate needs its own invocation.
     SplitGate,
 }

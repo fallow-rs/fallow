@@ -129,13 +129,20 @@ pub(super) fn check_from(
         changes.retain(|(from, to, _)| *to <= start || *from >= end);
         changes.push((start, end, removal.keep.to_owned()));
         let note = match (removal.option, removal.keep) {
-            ("--ci", "") => {
+            ("--ci", "") if matches!(target, Target::ImpactClosure) => {
                 "Removed --ci. The trace already requests quiet output and version 4 rejects --ci."
                     .to_owned()
             }
-            ("--ci", _) => {
+            ("--ci", _) if matches!(target, Target::ImpactClosure) => {
                 "Replaced --ci with --quiet to preserve quiet trace output. Version 4 rejects --ci."
                     .to_owned()
+            }
+            ("--ci", "") => {
+                "Removed --ci. The command already requests its output format and quiet mode, and version 4 rejects --ci."
+                    .to_owned()
+            }
+            ("--ci", keep) => {
+                format!("Replaced --ci with {keep}. Version 4 rejects --ci on this command.")
             }
             (option, _) => {
                 format!("Removed {option}: it had no effect in version 3 and version 4 rejects it.")
@@ -197,6 +204,9 @@ pub fn removals<'a>(target: Target, words: &[&'a str]) -> Result<Vec<Removal<'a>
                 "Split the command into the trace and a separate `fallow dead-code` gate run. Version 4 rejects --fail-on-baseline-growth with --impact-closure.".into(),
             ),
             Some(Migration::QuietTrace) => quiet_trace(words)?,
+            Some(Migration::CiOutput(ci_format)) => {
+                super::ci_output_flags_for_format(ci_format, words.iter().copied())
+            }
             Some(Migration::Remove) if workspace && flag.starts_with("-q") => {
                 flag.split('w').next().unwrap_or_default()
             }
@@ -710,5 +720,75 @@ mod tests {
             rewrite.skipped[0].contains("names fallow but does not start it"),
             "{rewrite:?}"
         );
+    }
+
+    #[test]
+    fn ignored_gate_options_are_removed_or_replaced_while_supported_gates_stay() {
+        for (old, new) in [
+            ("fix --dry-run --fail-on-issues", "fix --dry-run"),
+            ("fix --dry-run --fail-on-findings", "fix --dry-run"),
+            ("fix --dry-run --fail-on-stale-baseline", "fix --dry-run"),
+            ("flags --fail-on-parse-error", "flags"),
+            ("flags --fail-on-stale-baseline", "flags"),
+            ("fix --dry-run --ci", "fix --dry-run --quiet"),
+            ("fix --dry-run --ci --quiet", "fix --dry-run --quiet"),
+            (
+                "fix --dry-run --ci --format json",
+                "fix --dry-run --quiet --format json",
+            ),
+            (
+                "fix --dry-run --ci --format json --quiet",
+                "fix --dry-run --format json --quiet",
+            ),
+            ("watch --ci", "watch --format sarif --quiet"),
+            ("watch --ci --quiet", "watch --format sarif --quiet"),
+            ("watch --ci --format json", "watch --quiet --format json"),
+            ("recommend --ci", "setup recommend --format json --quiet"),
+            (
+                "setup recommend --ci --quiet",
+                "setup recommend --format json --quiet",
+            ),
+            (
+                "setup recommend --ci --format human",
+                "setup recommend --quiet --format human",
+            ),
+            ("workspaces --ci", "project workspaces --quiet"),
+            ("viz --ci", "viz --quiet"),
+            ("telemetry status --ci", "telemetry status --quiet"),
+            (
+                "report --from r.json --format markdown --fail-on-issues",
+                "report --from r.json --format markdown",
+            ),
+        ] {
+            let result = rewrite_command(&format!("fallow {old}"));
+            assert_eq!(result.text, Some(format!("fallow {new}")), "{old}");
+            assert!(result.skipped.is_empty(), "{old}: {:?}", result.skipped);
+            assert_eq!(result.notices.len(), 1, "{old}: {:?}", result.notices);
+            let second = rewrite_command(&format!("fallow {new}"));
+            assert!(
+                second.text.is_none() && second.notices.is_empty() && second.skipped.is_empty(),
+                "idempotent {new}: {second:?}"
+            );
+        }
+
+        // `audit --decisions` preserves all four gate options and `report --ci` stays valid.
+        let decisions_ci = rewrite_command("fallow audit --decisions --ci");
+        assert_eq!(
+            decisions_ci.text.as_deref(),
+            Some("fallow audit --decisions --ci --fail-on-findings")
+        );
+        assert!(decisions_ci.skipped.is_empty());
+
+        for kept in [
+            "fallow audit --decisions --ci --fail-on-findings",
+            "fallow audit --decisions --fail-on-stale-baseline --fail-on-parse-error",
+            "fallow report --from r.json --ci",
+        ] {
+            let result = rewrite_command(kept);
+            assert!(
+                result.text.is_none() && result.notices.is_empty() && result.skipped.is_empty(),
+                "{kept}: {result:?}"
+            );
+        }
     }
 }

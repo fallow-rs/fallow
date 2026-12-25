@@ -1866,7 +1866,9 @@ before a command runs, and the run records a `Validation` failure in the
 telemetry. The check reads the clap matches, so an option counts only when
 the command line sets it, also before the subcommand. It reads the rows in
 table order and reports the first rejected option. `--tolerance` follows the
-other regression options in that order.
+other regression options in that order. The gate options (`--ci`,
+`--fail-on-findings`, `--fail-on-stale-baseline` and `--fail-on-parse-error`)
+default to `rejected`. A command accepts one only when it opts in.
 
 An option that names a file is never ignored: the command writes or reads
 the file, or the command line fails. A command that does not read
