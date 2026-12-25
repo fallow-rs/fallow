@@ -26,10 +26,23 @@ fn unused_members(files: &[(&str, &str)]) -> Vec<String> {
     let mut names: Vec<String> = results
         .unused_class_members
         .iter()
-        .map(|finding| format!("{}.{}", finding.member.parent_name, finding.member.member_name))
-        .chain(results.unused_protected_class_members.iter().map(|finding| {
-            format!("{}.{}", finding.member.parent_name, finding.member.member_name)
-        }))
+        .map(|finding| {
+            format!(
+                "{}.{}",
+                finding.member.parent_name, finding.member.member_name
+            )
+        })
+        .chain(
+            results
+                .unused_protected_class_members
+                .iter()
+                .map(|finding| {
+                    format!(
+                        "{}.{}",
+                        finding.member.parent_name, finding.member.member_name
+                    )
+                }),
+        )
         .collect();
     names.sort();
     names
@@ -120,13 +133,7 @@ console.log(new Deep(), new Email(), new OverHidden(), new Plain());
     );
 }
 
-#[test]
-fn members_that_a_type_alias_requires_are_credited() {
-    let unused = unused_members(&[
-        APP,
-        (
-            "src/contracts.ts",
-            r"
+const TYPE_ALIAS_CONTRACTS_TS: &str = r"
 export interface Plain {
   a(): void;
   b?(): void;
@@ -154,11 +161,9 @@ export abstract class Shape {
   hint?: string;
   abstract run(): void;
 }
-",
-        ),
-        (
-            "src/impls.ts",
-            r"
+";
+
+const TYPE_ALIAS_IMPLS_TS: &str = r"
 import type {
   All,
   Chain,
@@ -230,11 +235,9 @@ export class OfInline implements Pick<Plain, 'a'> {
   a(): void {}
   c(): void {}
 }
-",
-        ),
-        (
-            "src/index.ts",
-            r"
+";
+
+const TYPE_ALIAS_INDEX_TS: &str = r"
 import {
   OfAll,
   OfChain,
@@ -260,8 +263,15 @@ console.log(
   new OfSome(),
   new OfSpace(),
 );
-",
-        ),
+";
+
+#[test]
+fn members_that_a_type_alias_requires_are_credited() {
+    let unused = unused_members(&[
+        APP,
+        ("src/contracts.ts", TYPE_ALIAS_CONTRACTS_TS),
+        ("src/impls.ts", TYPE_ALIAS_IMPLS_TS),
+        ("src/index.ts", TYPE_ALIAS_INDEX_TS),
     ]);
 
     assert_eq!(

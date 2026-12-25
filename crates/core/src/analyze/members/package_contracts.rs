@@ -455,7 +455,7 @@ impl<'a> ContractWalk<'_, 'a> {
                 .local_name()
                 .map(str::to_string)
                 .or_else(|| self.declared_export(file, name))
-                .unwrap_or_else(|| name.to_string());
+                .unwrap_or_else(|| name.clone());
             let dotted = std::iter::once(local.as_str())
                 .chain(rest.iter().map(String::as_str))
                 .collect::<Vec<_>>()

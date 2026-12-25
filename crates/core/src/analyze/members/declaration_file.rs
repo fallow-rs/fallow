@@ -788,7 +788,11 @@ impl TypeShape {
         for signature in signatures {
             match signature {
                 TSSignature::TSPropertySignature(property) => {
-                    self.add_key(&property.key, names, ShapeMember::need_of(property.optional));
+                    self.add_key(
+                        &property.key,
+                        names,
+                        ShapeMember::need_of(property.optional),
+                    );
                 }
                 TSSignature::TSMethodSignature(method) => {
                     self.add_key(&method.key, names, ShapeMember::need_of(method.optional));
@@ -843,9 +847,12 @@ impl TypeShape {
                     property.optional,
                     property.accessibility,
                 ),
-                ClassElement::AccessorProperty(accessor) => {
-                    (&accessor.key, accessor.r#static, false, accessor.accessibility)
-                }
+                ClassElement::AccessorProperty(accessor) => (
+                    &accessor.key,
+                    accessor.r#static,
+                    false,
+                    accessor.accessibility,
+                ),
                 ClassElement::TSIndexSignature(_) => {
                     self.is_open = true;
                     continue;
