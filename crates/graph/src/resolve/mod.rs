@@ -485,6 +485,7 @@ fn synthesize_project_edges(
     ctx: &ResolveContext<'_>,
 ) {
     style_load_paths::apply_config_load_paths(resolved, ctx);
+    static_imports::drop_unresolved_less_optional_imports(resolved);
     synthesize_platform_family_edges(resolved, input.files, input.active_plugins);
     synthesize_package_import_condition_edges(resolved, ctx);
     apply_package_aliases(resolved, input.modules, ctx);

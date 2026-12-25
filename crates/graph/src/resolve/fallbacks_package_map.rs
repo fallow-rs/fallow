@@ -175,7 +175,7 @@ fn stylesheet_field_targets(manifest: &PackageManifestInfo, lookup: StyleLookup)
     let package_json = &manifest.package_json;
     let fields: &[&Option<String>] = match lookup {
         StyleLookup::Script => &[],
-        StyleLookup::Css => &[&package_json.style],
+        StyleLookup::Css | StyleLookup::Less => &[&package_json.style],
         StyleLookup::Sass => &[&package_json.sass, &package_json.style],
     };
     fields

@@ -42,16 +42,23 @@ pub enum StyleImport {
     /// A Sass `@import` with `url()` or with a condition. Sass leaves it in the
     /// output, and the CSS step of the build loads the file.
     CssFromSass,
+    /// A Less `@import (optional)` loaded by Less itself. A missing target
+    /// does not report `unresolved-import`, while an existing target is
+    /// credited as used.
+    LessOptional,
 }
 
 impl StyleImport {
     /// The number of kinds. The last kind of the enum gives it.
-    pub const COUNT: usize = Self::CssFromSass as usize + 1;
+    pub const COUNT: usize = Self::LessOptional as usize + 1;
 
     /// Whether the import of an SFC `<style>` block loads a stylesheet.
     #[must_use]
     pub const fn loads_stylesheet(self) -> bool {
-        matches!(self, Self::Css | Self::Sass | Self::CssFromSass)
+        matches!(
+            self,
+            Self::Css | Self::Sass | Self::CssFromSass | Self::LessOptional
+        )
     }
 
     /// The syntax of one import in a `<style>` block with the syntax `block`. An

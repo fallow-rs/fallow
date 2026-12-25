@@ -10,11 +10,12 @@ use oxc_span::Span;
 use crate::css::{CSS_APPLY_RE, CSS_TAILWIND_RE, mask_css_comments};
 use crate::{ImportInfo, ImportedName};
 
-/// Regex to extract CSS @import sources.
-/// Matches: @import "path"; @import 'path'; @import url("path"); @import url('path'); @import url(path);
+/// Regex to extract CSS/SCSS/Less `@import` sources.
+/// Matches: `@import "path"`, `@import 'path'`, `@import url("path")`,
+/// `@import url('path')`, `@import url(path)`, and Less `@import (options) ...`.
 static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     crate::static_regex(
-        r#"@import\s+(?:url\(\s*(?:["']([^"']+)["']|([^)]+))\s*\)|["']([^"']+)["'])"#,
+        r#"@import\s+(?:\(([^)]*)\)\s*)?(?:url\(\s*(?:["']([^"']+)["']|([^)]+))\s*\)|["']([^"']+)["'])"#,
     )
 });
 
@@ -249,23 +250,12 @@ pub fn import_sources_from_masked(stripped: &str, syntax: StyleSyntax) -> Vec<Cs
     let mut out = Vec::new();
 
     for cap in CSS_IMPORT_RE.captures_iter(stripped) {
-        let is_url = cap.get(3).is_none();
-        let Some(m) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
-            continue;
-        };
-        let (src, span) = trimmed_match_with_span(m);
-        if src.is_empty() || is_css_url_import(&src) {
-            continue;
+        if let Some(source) = css_import_from_capture(&cap, stripped, syntax, is_scss) {
+            out.push(source);
         }
-        out.push(CssImportSource {
-            normalized: normalize_css_import_path(src.clone(), is_scss),
-            raw: src,
-            style: import_style(syntax, is_url, &stripped[cap.get_match().end()..]),
-            span,
-        });
     }
 
-    if is_scss {
+    if matches!(syntax, StyleSyntax::Scss | StyleSyntax::Sass) {
         push_directive_sources(&mut out, stripped, &SCSS_USE_RE, StyleImport::None, |raw| {
             normalize_css_import_path(raw, true)
         });
@@ -295,9 +285,51 @@ pub fn import_sources_from_masked(stripped: &str, syntax: StyleSyntax) -> Vec<Cs
     out
 }
 
-/// The kind of an `@import` before the text `rest`. Fallow has no lookup for
-/// Less, so only the two Sass syntaxes have a kind of their own.
-fn import_style(syntax: StyleSyntax, is_url: bool, rest: &str) -> StyleImport {
+fn css_import_from_capture(
+    cap: &regex::Captures<'_>,
+    stripped: &str,
+    syntax: StyleSyntax,
+    is_scss: bool,
+) -> Option<CssImportSource> {
+    let options = cap.get(1).map(|m| m.as_str());
+    if options.is_some() && syntax != StyleSyntax::Less {
+        return None;
+    }
+    let is_url = cap.get(4).is_none();
+    let m = cap.get(2).or_else(|| cap.get(3)).or_else(|| cap.get(4))?;
+    let (src, span) = trimmed_match_with_span(m);
+    if src.is_empty() || is_css_url_import(&src) {
+        return None;
+    }
+    if syntax == StyleSyntax::Less && src.contains("@{") {
+        return None;
+    }
+    let style = import_style(
+        syntax,
+        is_url,
+        &src,
+        options,
+        &stripped[cap.get_match().end()..],
+    );
+    Some(CssImportSource {
+        normalized: normalize_css_import_path(src.clone(), is_scss),
+        raw: src,
+        style,
+        span,
+    })
+}
+
+/// The kind of an `@import` before the text `rest`.
+fn import_style(
+    syntax: StyleSyntax,
+    is_url: bool,
+    src: &str,
+    options: Option<&str>,
+    rest: &str,
+) -> StyleImport {
+    if syntax == StyleSyntax::Less {
+        return less_import_style(src, options);
+    }
     let rest = match syntax {
         StyleSyntax::Css | StyleSyntax::Less => return StyleImport::None,
         StyleSyntax::Scss => rest,
@@ -309,6 +341,44 @@ fn import_style(syntax: StyleSyntax, is_url: bool, rest: &str) -> StyleImport {
         .starts_with(|c| !matches!(c, ',' | ';' | '{' | '}'));
     if is_url || has_condition {
         StyleImport::CssFromSass
+    } else {
+        StyleImport::None
+    }
+}
+
+/// Classify a Less `@import` from its path and optional option keywords.
+///
+/// Less leaves an import with the `css` option, or a `.css` path without
+/// `less` or `inline`, for the bundler as a plain CSS `@import`. The bundler
+/// does not honor `optional`, so those stay `StyleImport::Css`.
+fn less_import_style(src: &str, options: Option<&str>) -> StyleImport {
+    let mut has_optional = false;
+    let mut has_css = false;
+    let mut has_less = false;
+    let mut has_inline = false;
+    if let Some(opts) = options {
+        for opt in opts.split(',').map(str::trim) {
+            if opt.eq_ignore_ascii_case("optional") {
+                has_optional = true;
+            } else if opt.eq_ignore_ascii_case("css") {
+                has_css = true;
+            } else if opt.eq_ignore_ascii_case("less") {
+                has_less = true;
+            } else if opt.eq_ignore_ascii_case("inline") {
+                has_inline = true;
+            }
+        }
+    }
+    let bare = src.split(['?', '#']).next().unwrap_or(src);
+    let is_css_ext = std::path::Path::new(bare)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("css"));
+    let left_for_bundler = has_css || (is_css_ext && !has_less && !has_inline);
+    if left_for_bundler {
+        StyleImport::Css
+    } else if has_optional {
+        StyleImport::LessOptional
     } else {
         StyleImport::None
     }
@@ -386,4 +456,18 @@ pub fn build_css_imports(
     }
 
     (imports, semantic_facts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn less_import_options_without_space_are_extracted() {
+        let sources = import_sources_from_masked(r#"@import (less)"mixins";"#, StyleSyntax::Less);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].raw, "mixins");
+        assert_eq!(sources[0].normalized, "./mixins");
+        assert_eq!(sources[0].style, StyleImport::None);
+    }
 }
