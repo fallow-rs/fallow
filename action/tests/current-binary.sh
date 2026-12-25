@@ -534,10 +534,14 @@ check_real_config_drift "removed-explicit-class-member" changed . "" \
   'mkdir -p config; echo "{\"extends\":\"./config/base.json\"}" > .fallowrc.json; echo "{\"typeAware\":{\"enabled\":true},\"rules\":{\"unused-class-member\":\"warn\"}}" > config/base.json' \
   'echo "{\"typeAware\":{\"enabled\":true}}" > config/base.json'
 
-# 6. Changed rule pack file.
+# 6. Changed rule pack file, and unchanged rule pack file stays scoped.
 check_real_config_drift "changed-rule-pack" changed . "" \
-  'mkdir -p packs; echo "{\"rulePacks\":[\"packs/p.json\"]}" > .fallowrc.json; echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"match\":{\"import\":\"legacy\"}}]}" > packs/p.json' \
-  'echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"severity\":\"error\",\"match\":{\"import\":\"legacy\"}}]}" > packs/p.json'
+  'mkdir -p packs; echo "{\"rulePacks\":[\"packs/p.json\"]}" > .fallowrc.json; echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"kind\":\"banned-import\",\"specifiers\":[\"legacy\"]}]}" > packs/p.json' \
+  'echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"severity\":\"error\",\"kind\":\"banned-import\",\"specifiers\":[\"legacy\"]}]}" > packs/p.json'
+
+check_real_config_drift "unchanged-rule-pack" unchanged . "" \
+  'mkdir -p packs src; echo "{\"rulePacks\":[\"packs/p.json\"]}" > .fallowrc.json; echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"kind\":\"banned-import\",\"specifiers\":[\"legacy\"]}]}" > packs/p.json; echo "export const a = 1;" > src/a.ts' \
+  'echo "export const a = 2;" > src/a.ts'
 
 # 7. Base config that does not load.
 check_real_config_drift "broken-base-config" changed . "" \

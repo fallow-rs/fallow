@@ -107,62 +107,148 @@ read_run_args() {
 
 # Maps a path from the current working tree to its equivalent path relative to
 # a temporary worktree root, without dereferencing symlinks in the path.
+# Returns non-zero when an absolute path points inside the repository through a
+# symlink that cannot be mapped cleanly into the temporary worktree.
 worktree_path() {
-  local top=$1 prefix=$2 target=$3
-  case "$target" in
-    "$top") printf '.\n' ;;
-    "$top/"*) printf '%s\n' "${target#"$top/"}" ;;
-    /*) printf '%s\n' "$target" ;;
+  local top=$1 logical_top=$2 prefix=$3 target=$4 norm phys phys_dir
+  norm="${target%/}"
+  [ -n "$norm" ] || norm="/"
+  case "$norm" in
+    "$top") printf '.\n'; return 0 ;;
+    "$top/"*) printf '%s\n' "${norm#"$top/"}"; return 0 ;;
+  esac
+  if [ -n "$logical_top" ]; then
+    case "$norm" in
+      "$logical_top") printf '.\n'; return 0 ;;
+      "$logical_top/"*) printf '%s\n' "${norm#"$logical_top/"}"; return 0 ;;
+    esac
+  fi
+  case "$norm" in
+    /*)
+      if [ -d "$norm" ]; then
+        phys=$(cd -P -- "$norm" 2> /dev/null && pwd -P) || phys=""
+      elif [ -e "$norm" ]; then
+        phys_dir=$(cd -P -- "$(dirname -- "$norm")" 2> /dev/null && pwd -P) || phys_dir=""
+        phys="${phys_dir:+$phys_dir/$(basename -- "$norm")}"
+      else
+        phys=""
+      fi
+      case "$phys" in
+        "$top"|"$top/"*) return 1 ;;
+      esac
+      printf '%s\n' "$target"
+      ;;
     *) printf '%s%s\n' "$prefix" "$target" ;;
   esac
 }
 
 # Prints the resolved config fingerprint for root $1 and optional explicit
-# config $2. Returns non-zero when the config cannot be resolved.
+# config $2. Returns 0 with the fingerprint on stdout, 3 when the installed CLI
+# returns valid JSON without `config_fingerprint` (pinned older release), or
+# non-zero (1) when the config cannot be resolved.
 fallow_config_fingerprint() {
   local -a show=(config show --resolved --for dead-code --root "$1")
+  local raw fp
   [ -z "${2:-}" ] || show+=(--config "$2")
   # The command needs no token. The analysis reports an invalid config, so the
   # message is discarded here.
-  env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
-    | jq -er '.config_fingerprint | strings | select(length > 0)' 2> /dev/null
+  raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null) || return 1
+  if fp=$(printf '%s\n' "$raw" | jq -er '.config_fingerprint | strings | select(length > 0)' 2> /dev/null); then
+    printf '%s\n' "$fp"
+    return 0
+  fi
+  if printf '%s\n' "$raw" | jq -e 'type == "object" and (has("config_fingerprint") | not)' > /dev/null 2>&1; then
+    return 3
+  fi
+  return 1
+}
+
+# Compatibility fallback for pinned older Fallow releases that do not emit
+# `config_fingerprint` in `config show --resolved`.
+legacy_changed_fallow_config() {
+  local base=$1 top=$2 logical_top=$3 prefix=$4 explicit=${5:-} api_json=${6:-} rel_cfg="" files="" f
+  if [ -n "$explicit" ]; then
+    rel_cfg=$(worktree_path "$top" "$logical_top" "$prefix" "$explicit") || {
+      printf '%s\n' "the resolved Fallow config changed"
+      return 0
+    }
+    rel_cfg="${rel_cfg#./}"
+  fi
+  if [ -n "$api_json" ] && [ -f "$api_json" ]; then
+    files=$(jq -r '.[] | strings' "$api_json" 2> /dev/null) || files=""
+  else
+    files=$(git diff --name-only "$base" HEAD 2> /dev/null) || {
+      printf '%s\n' "the resolved Fallow config changed"
+      return 0
+    }
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if [ -n "$rel_cfg" ] && [ "$f" = "$rel_cfg" ]; then
+      printf '%s\n' "'$f' changed"
+      return 0
+    fi
+    case "$(basename -- "$f")" in
+      .fallowrc|.fallowrc.json|.fallowrc.jsonc|fallow.toml|.fallow.toml)
+        printf '%s\n' "'$f' changed"
+        return 0
+        ;;
+    esac
+  done <<< "$files"
 }
 
 # Compares the complete resolved Fallow config of HEAD and base $1 for root $2
-# and optional explicit config $3. Prints a reason when the configs differ or
-# cannot be compared so the caller analyzes the whole project; prints nothing
-# when both resolve to the same config fingerprint.
+# and optional explicit config $3. Prints a reason phrase when the configs
+# differ or cannot be compared so the caller analyzes the whole project; prints
+# nothing when both resolve to the same config fingerprint.
 changed_fallow_config() {
-  local base top prefix head_fp base_fp wt base_root base_config=""
+  local base top logical_top="" prefix prefix_trimmed head_fp head_rc=0 base_fp wt base_root base_config=""
   base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
   if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
-    printf '%s\n' "base commit unavailable"
+    printf '%s\n' "the base commit is unavailable to compare the Fallow config"
     return 0
   fi
-  head_fp=$(fallow_config_fingerprint "$2" "$3") || {
-    printf '%s\n' "the resolved Fallow config"
-    return 0
-  }
   top=$(git rev-parse --show-toplevel 2> /dev/null) || {
-    printf '%s\n' "the resolved Fallow config"
+    printf '%s\n' "the resolved Fallow config changed"
     return 0
   }
   prefix=$(git rev-parse --show-prefix 2> /dev/null)
-  base_root=$(worktree_path "$top" "$prefix" "$2")
-  [ -z "$3" ] || base_config=$(worktree_path "$top" "$prefix" "$3")
-  wt=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-base-wt.XXXXXXXX" 2> /dev/null) || {
-    printf '%s\n' "the resolved Fallow config"
-    return 0
-  }
-  if ! git worktree add --detach --quiet "$wt" "$base" 2> /dev/null; then
-    rm -rf "$wt"
-    printf '%s\n' "the resolved Fallow config"
+  prefix_trimmed="${prefix%/}"
+  if [ -z "$prefix_trimmed" ]; then
+    logical_top="${PWD%/}"
+  elif [ "${PWD%"/$prefix_trimmed"}" != "$PWD" ]; then
+    logical_top="${PWD%"/$prefix_trimmed"}"
+  fi
+  head_fp=$(fallow_config_fingerprint "$2" "$3") || head_rc=$?
+  if [ "$head_rc" -eq 3 ]; then
+    legacy_changed_fallow_config "$base" "$top" "$logical_top" "$prefix" "$3" "${4:-}"
     return 0
   fi
-  base_fp=$(cd "$wt" && fallow_config_fingerprint "$base_root" "$base_config") || base_fp=""
-  git worktree remove --force "$wt" 2> /dev/null || rm -rf "$wt"
+  if [ "$head_rc" -ne 0 ]; then
+    printf '%s\n' "the resolved Fallow config changed"
+    return 0
+  fi
+  base_root=$(worktree_path "$top" "$logical_top" "$prefix" "$2") || {
+    printf '%s\n' "the resolved Fallow config changed"
+    return 0
+  }
+  if [ -n "$3" ]; then
+    base_config=$(worktree_path "$top" "$logical_top" "$prefix" "$3") || {
+      printf '%s\n' "the resolved Fallow config changed"
+      return 0
+    }
+  fi
+  wt=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-base-wt.XXXXXXXX" 2> /dev/null) || {
+    printf '%s\n' "the resolved Fallow config changed"
+    return 0
+  }
+  base_fp=$(
+    trap 'git -c core.hooksPath=/dev/null worktree remove --force "$wt" 2> /dev/null || rm -rf "$wt"; git worktree prune 2> /dev/null || true' EXIT
+    GIT_LFS_SKIP_SMUDGE=1 git -c core.hooksPath=/dev/null worktree add --detach --quiet "$wt" "$base" 2> /dev/null || exit 1
+    cd "$wt" && fallow_config_fingerprint "$base_root" "$base_config"
+  ) || base_fp=""
   if [ -z "$base_fp" ] || [ "$head_fp" != "$base_fp" ]; then
-    printf '%s\n' "the resolved Fallow config"
+    printf '%s\n' "the resolved Fallow config changed"
   fi
 }
 
@@ -423,9 +509,9 @@ fallow_scope_check_config_change() {
   read_run_args --only-analyses "${INPUT_ONLY_ANALYSES:-}" --skip-analyses "${INPUT_SKIP_ANALYSES:-}" \
     ${INPUT_SAVE_BASELINE:+--save-baseline} ${words[@]+"${words[@]}"}
   config="${INPUT_CONFIG:-$RUN_CONFIG}"
+  compares_dead_code_baseline "${INPUT_COMMAND:-}" "${INPUT_BASELINE:-}" "$root" "$config" || return 0
   changed_config=$(changed_fallow_config "$INPUT_CHANGED_SINCE" "$root" "$config" "$_API_CHANGED_JSON")
   [ -n "$changed_config" ] || return 0
-  compares_dead_code_baseline "${INPUT_COMMAND:-}" "${INPUT_BASELINE:-}" "$root" "$config" || return 0
 
   limit=$RUN_SCOPE_FLAG
   [ "$USER_DIFF_FILE" = "true" ] && limit=diff-file
@@ -437,7 +523,7 @@ fallow_scope_check_config_change() {
   fi
   changed_config=$(escape_command_data "$changed_config")
   if [ -n "$limit" ]; then
-    echo "::warning::fallow: '${changed_config}' changed, but ${limit} limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them." >&2
+    echo "::warning::fallow: ${changed_config}, but ${limit} limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them." >&2
     return 0
   fi
   FALLOW_SCOPE_WHOLE_PROJECT=true
@@ -447,7 +533,7 @@ fallow_scope_check_config_change() {
     : > "$AUTO_DIFF_FILE"
     FALLOW_DIFF_FILE="$AUTO_DIFF_FILE"
   fi
-  echo "::warning::fallow: The analysis is not limited to the changed files, because '${changed_config}' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
+  echo "::warning::fallow: The analysis is not limited to the changed files, because ${changed_config} and the run compares a dead-code baseline. A Fallow config can add findings in files that this pull request does not change. The PR comment lists these findings. The inline review shows only findings on the changed lines." >&2
 }
 
 # Resolve the scope, export it to this process and write it to $GITHUB_ENV.
