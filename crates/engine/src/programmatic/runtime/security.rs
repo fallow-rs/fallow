@@ -752,7 +752,8 @@ fn apply_security_gate(
 /// from an earlier version can miss those candidates and report them as new.
 /// Version 4006 adds `@orpc/server` procedure input sources and validation
 /// controls (#6751). A snapshot without them misses oRPC tainted sinks.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4006;
+/// Version 4007 tracks optional-chained parameter-object input reads (#7334).
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4007;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

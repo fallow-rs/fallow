@@ -10,7 +10,7 @@ use oxc_ast::ast::{ArrayExpressionElement, Expression, ObjectPropertyKind};
 
 use fallow_types::extract::LOG_SINK_METHODS;
 
-use super::flatten_member_path;
+use super::flatten_member_path_with;
 
 /// Whether the last segment of a callee path is a log method name.
 pub(super) fn is_log_method_call(callee_path: &str) -> bool {
@@ -23,14 +23,21 @@ pub(super) fn is_log_method_call(callee_path: &str) -> bool {
 /// Whether every value that `expr` reads is a record identifier field. A
 /// literal reads no value. An argument with no read at all is not
 /// identifier-only.
-pub(super) fn reads_only_identifier_values(expr: &Expression<'_>) -> bool {
+pub(super) fn reads_only_identifier_values(
+    expr: &Expression<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+) -> bool {
     let mut reads = 0_usize;
-    only_identifier_reads(expr, &mut reads) && reads > 0
+    only_identifier_reads(expr, allow_optional, &mut reads) && reads > 0
 }
 
-fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
+fn only_identifier_reads(
+    expr: &Expression<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+    reads: &mut usize,
+) -> bool {
     if let Some(inner) = transparent_inner(expr) {
-        return only_identifier_reads(inner, reads);
+        return only_identifier_reads(inner, allow_optional, reads);
     }
     match expr {
         Expression::StringLiteral(_)
@@ -44,9 +51,10 @@ fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
         }
         Expression::StaticMemberExpression(_) | Expression::ChainExpression(_) => {
             *reads += 1;
-            flatten_member_path(expr).is_some_and(|path| is_identifier_path(&path))
+            flatten_member_path_with(expr, allow_optional)
+                .is_some_and(|path| is_identifier_path(&path))
         }
-        _ => compound_reads_only_identifiers(expr, reads),
+        _ => compound_reads_only_identifiers(expr, allow_optional, reads),
     }
 }
 
@@ -65,50 +73,63 @@ fn transparent_inner<'b, 'a>(expr: &'b Expression<'a>) -> Option<&'b Expression<
     }
 }
 
-fn compound_reads_only_identifiers(expr: &Expression<'_>, reads: &mut usize) -> bool {
+fn compound_reads_only_identifiers(
+    expr: &Expression<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+    reads: &mut usize,
+) -> bool {
     match expr {
         Expression::BinaryExpression(bin) => {
-            only_identifier_reads(&bin.left, reads) && only_identifier_reads(&bin.right, reads)
+            only_identifier_reads(&bin.left, allow_optional, reads)
+                && only_identifier_reads(&bin.right, allow_optional, reads)
         }
         Expression::LogicalExpression(logical) => {
-            only_identifier_reads(&logical.left, reads)
-                && only_identifier_reads(&logical.right, reads)
+            only_identifier_reads(&logical.left, allow_optional, reads)
+                && only_identifier_reads(&logical.right, allow_optional, reads)
         }
         Expression::ConditionalExpression(cond) => [&cond.test, &cond.consequent, &cond.alternate]
             .into_iter()
-            .all(|expr| only_identifier_reads(expr, reads)),
+            .all(|expr| only_identifier_reads(expr, allow_optional, reads)),
         Expression::TemplateLiteral(tpl) => tpl
             .expressions
             .iter()
-            .all(|expr| only_identifier_reads(expr, reads)),
+            .all(|expr| only_identifier_reads(expr, allow_optional, reads)),
         Expression::ObjectExpression(obj) => obj
             .properties
             .iter()
-            .all(|prop| property_reads_only_identifiers(prop, reads)),
+            .all(|prop| property_reads_only_identifiers(prop, allow_optional, reads)),
         Expression::ArrayExpression(array) => array
             .elements
             .iter()
-            .all(|element| element_reads_only_identifiers(element, reads)),
+            .all(|element| element_reads_only_identifiers(element, allow_optional, reads)),
         _ => false,
     }
 }
 
-fn property_reads_only_identifiers(prop: &ObjectPropertyKind<'_>, reads: &mut usize) -> bool {
+fn property_reads_only_identifiers(
+    prop: &ObjectPropertyKind<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+    reads: &mut usize,
+) -> bool {
     match prop {
         ObjectPropertyKind::ObjectProperty(prop) => {
-            !prop.computed && only_identifier_reads(&prop.value, reads)
+            !prop.computed && only_identifier_reads(&prop.value, allow_optional, reads)
         }
         ObjectPropertyKind::SpreadProperty(_) => false,
     }
 }
 
-fn element_reads_only_identifiers(element: &ArrayExpressionElement<'_>, reads: &mut usize) -> bool {
+fn element_reads_only_identifiers(
+    element: &ArrayExpressionElement<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+    reads: &mut usize,
+) -> bool {
     match element {
         ArrayExpressionElement::Elision(_) => true,
         ArrayExpressionElement::SpreadElement(_) => false,
         _ => element
             .as_expression()
-            .is_some_and(|expr| only_identifier_reads(expr, reads)),
+            .is_some_and(|expr| only_identifier_reads(expr, allow_optional, reads)),
     }
 }
 

@@ -195,7 +195,8 @@ use visit_expression_shapes::*;
 pub use visit_source_paths::MAX_RECORDED_CHAIN_LINKS;
 pub(super) use visit_source_paths::join_member_path;
 use visit_source_paths::{
-    binding_source_path_candidates, flatten_member_path, push_unique_string, source_path_candidates,
+    binding_source_path_candidates_with, flatten_member_path, flatten_member_path_with,
+    push_unique_string, source_path_candidates,
 };
 pub(super) use visit_spy_calls::SpyApi;
 

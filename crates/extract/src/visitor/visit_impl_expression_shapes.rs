@@ -430,8 +430,11 @@ pub(super) fn push_ident(name: &str, out: &mut Vec<String>) {
 /// The source path for a DESTRUCTURE binding (`const { id } = req.query`): the
 /// FULL flattened init path (`req.query`), since the destructured keys are the
 /// leaves. A bare-identifier init (`const { id } = req`) yields `req`.
-pub(super) fn destructure_source_path(expr: &Expression<'_>) -> Option<String> {
-    flatten_member_path(expr)
+pub(super) fn destructure_source_path(
+    expr: &Expression<'_>,
+    allow_optional: &dyn Fn(&str, &[&str]) -> bool,
+) -> Option<String> {
+    super::flatten_member_path_with(expr, allow_optional)
 }
 
 pub(super) fn subclass_receiver_reference<'a, 'b>(

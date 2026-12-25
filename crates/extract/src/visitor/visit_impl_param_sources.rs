@@ -5,7 +5,7 @@ use super::super::{ModuleInfoExtractor, ParamObjectFrame, VisitorFlags};
 use super::visit_expression_shapes::unwrap_parens;
 use super::visit_helpers::{TRPC_INPUT_SOURCE, callee_method_name};
 use super::visit_security_routes::{is_trpc_procedure_callee, is_trpc_procedure_method};
-use super::visit_security_sinks::collect_arg_source_paths;
+use super::visit_source_paths::{collect_source_paths_into_with, is_request_read};
 
 /// The callback identifier that `call` passes to a tRPC procedure method, such
 /// as `run` in `t.procedure.mutation(run)`. The argument test comes first,
@@ -245,11 +245,40 @@ impl ModuleInfoExtractor {
         paths.extend(added.into_iter().map(str::to_owned));
     }
 
+    /// True when an optional chain reads either a request property or an active
+    /// parameter-object source property (such as `opts.input?.cmd`).
+    pub(super) fn is_allowed_optional_source_read(
+        &self,
+        root: &str,
+        properties_outermost_first: &[&str],
+    ) -> bool {
+        is_request_read(root, properties_outermost_first)
+            || (!self.param_object_sources.is_empty()
+                && self
+                    .active_param_object_source(root)
+                    .is_some_and(|(prop_name, _)| {
+                        properties_outermost_first.last().copied() == Some(prop_name)
+                    }))
+    }
+
+    pub(super) fn collect_source_paths_with_params_into(
+        &self,
+        expr: &Expression<'_>,
+        out: &mut Vec<String>,
+    ) {
+        collect_source_paths_into_with(
+            expr,
+            &|root, props| self.is_allowed_optional_source_read(root, props),
+            out,
+        );
+    }
+
     pub(super) fn collect_arg_source_paths_with_params(
         &self,
         expr: &Expression<'_>,
     ) -> Vec<String> {
-        let mut paths = collect_arg_source_paths(expr);
+        let mut paths = Vec::new();
+        self.collect_source_paths_with_params_into(expr, &mut paths);
         self.apply_param_object_sources(&mut paths);
         paths
     }

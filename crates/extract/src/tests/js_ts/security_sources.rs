@@ -1004,3 +1004,93 @@ fn local_and_destructured_locals_behind_optional_chaining_capture_idents_and_sou
         defaulted_info.tainted_bindings()
     );
 }
+
+#[test]
+fn param_object_optional_chaining_matches_plain_facts_for_trpc_and_orpc() {
+    type Harness = (&'static str, &'static str, fn(&str) -> String);
+    let harnesses: [Harness; 2] = [
+        ("trpc", "trpc.input", |body: &str| {
+            format!(
+                r"
+                    import {{ initTRPC }} from '@trpc/server';
+                    const t = initTRPC.create();
+                    export const router = t.router({{
+                        run: t.procedure.mutation((opts) => {{ {body} }}),
+                    }});
+                    "
+            )
+        }),
+        ("orpc", "orpc.input", |body: &str| {
+            format!(
+                r"
+                    import {{ os }} from '@orpc/server';
+                    export const proc = os.handler((opts) => {{ {body} }});
+                    "
+            )
+        }),
+    ];
+
+    for (label, expected_source, wrap) in harnesses {
+        let facts = |body: &str| {
+            let info = parse_ts(&wrap(body));
+            let sourced = info
+                .tainted_bindings()
+                .iter()
+                .any(|b| b.source_path == expected_source)
+                || info
+                    .security_sinks()
+                    .iter()
+                    .any(|s| s.arg_source_paths.iter().any(|p| p == expected_source));
+            let snapshot = format!("{:?} {:?}", info.security_sinks(), info.tainted_bindings());
+            (sourced, snapshot)
+        };
+
+        for body in [
+            "eval(opts.input?.cmd);",
+            "eval(opts?.input?.cmd);",
+            "eval((opts?.input)?.cmd.trim());",
+            "eval((opts?.input as Input)?.cmd);",
+            "eval(opts.input?.[key]);",
+            "eval(`run ${opts.input?.cmd}`);",
+            "sql`SELECT ${opts.input?.id}`;",
+            "console.log(opts.input?.userId);",
+            "console.log({ userId: opts.input?.userId });",
+            "Object.assign(x, opts.input?.pick('a'));",
+            "const c = opts.input?.cmd; eval(c);",
+            "const w = opts?.input; eval(w.cmd);",
+            "const { d } = opts?.input; eval(d);",
+            "const s = `run ${opts.input?.cmd}`; eval(s);",
+        ] {
+            // The plain form keeps the length, so the spans are equal too.
+            let plain = facts(&body.replace("?.[", "  [").replace("?.", " ."));
+            assert!(plain.0, "{label}: plain form should carry source: {body}");
+            assert_eq!(facts(body), plain, "{label}: {body}");
+        }
+
+        for safe_body in [
+            "exec(opts.ctx?.user);",
+            "exec(opts?.ctx?.user);",
+            "exec(opts[key]?.input);",
+            "exec(other.input?.cmd);",
+            "if (cond) { const opts = safe; exec(opts.input?.cmd); }",
+            "const c = opts.ctx?.user; exec(c);",
+            "const { d } = opts?.ctx; exec(d);",
+        ] {
+            let info = parse_ts(&wrap(safe_body));
+            let has_source = info
+                .tainted_bindings()
+                .iter()
+                .any(|b| b.source_path == expected_source)
+                || info
+                    .security_sinks()
+                    .iter()
+                    .any(|s| s.arg_source_paths.iter().any(|p| p == expected_source));
+            assert!(
+                !has_source,
+                "{label}: unexpected {expected_source} for safe `{safe_body}`, sinks: {:?}, bindings: {:?}",
+                info.security_sinks(),
+                info.tainted_bindings()
+            );
+        }
+    }
+}
