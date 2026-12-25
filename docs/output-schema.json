@@ -42481,6 +42481,10 @@
           },
           "description": "The effective severity of each rule for this run, keyed by canonical\nrule code."
         },
+        "config_fingerprint": {
+          "type": "string",
+          "description": "SHA-256 hex digest of the complete resolved configuration, including\nnon-serialized rule defaults state and loaded rule packs and external\nplugins, normalized to be independent of the checkout directory path."
+        },
         "protocol_version": {
           "type": "integer",
           "const": 1
@@ -42521,6 +42525,7 @@
         "env",
         "fell_back",
         "rules",
+        "config_fingerprint",
         "protocol_version",
         "type_aware",
         "exit_code"

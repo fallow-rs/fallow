@@ -609,7 +609,43 @@ mkdir -p "$DRIFT_WORK/bin" "$DRIFT_WORK/scripts" "$DRIFT_WORK/checkout/pkg/app/s
 cat > "$DRIFT_WORK/bin/fallow" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
-  config) printf '%s\n' "${DRIFT_CONFIG:-{\}}"; exit ;;
+  config)
+    if [[ " $* " == *" --resolved "* ]]; then
+      root="." cfg=""
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --root) root=$2; shift 2 ;;
+          --config) cfg=$2; shift 2 ;;
+          *) shift ;;
+        esac
+      done
+      target=""
+      if [ -n "$cfg" ]; then
+        target="$cfg"
+      else
+        dir=$(cd -P -- "$root" 2>/dev/null && pwd -P)
+        while [ -n "$dir" ]; do
+          for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
+            if [ -f "$dir/$name" ]; then target="$dir/$name"; break 2; fi
+          done
+          [ -e "$dir/.git" ] && break
+          parent=$(dirname -- "$dir")
+          [ "$parent" = "$dir" ] && break
+          dir=$parent
+        done
+      fi
+      if [ -n "$target" ] && [ -f "$target" ]; then
+        fp=$(cksum < "$target" | awk '{print $1 ":" $2}')
+      elif [ -n "$cfg" ]; then
+        exit 2
+      else
+        fp="default"
+      fi
+      printf '{"config_fingerprint":"%s"}\n' "$fp"
+      exit 0
+    fi
+    printf '%s\n' "${DRIFT_CONFIG:-{\}}"; exit ;;
   report) echo '[]'; exit ;;
 esac
 { printf 'analysis args: %s\n' "$*"; printf 'analysis diff: %s\n' "$FALLOW_DIFF_FILE"; } >> "$DRIFT_SEEN"
@@ -658,7 +694,7 @@ while read -r expected changed settings; do
   scoped=true
   [[ "$seen" = *"--changed-since $DRIFT_BASE"* && "$seen" = *"analysis diff: $DRIFT_DIFF"* ]] || scoped=false
   warned=false
-  [[ "$out" = *"is not limited to the changed files, because '$changed' changed"* ]] && warned=true
+  [[ "$out" = *"is not limited to the changed files, because the resolved Fallow config changed"* ]] && warned=true
   if [ "$status" = 0 ] && [ "$expected" = scoped ] && [ "$scoped$warned" = truefalse ]; then
     pass "$label"
   elif [ "$status" = 0 ] && [ "$expected" = whole ] && [ "$scoped$warned" = falsetrue ] \
@@ -702,17 +738,17 @@ assert_contains "$seen" "review diff: $DRIFT_DIFF" "baseline drift: the review s
 
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_CHANGED_SINCE="$DRIFT_BASE")
 assert_contains "$(cat "$DRIFT_WORK/seen")" "--changed-since $DRIFT_BASE" "baseline drift: an explicit FALLOW_CHANGED_SINCE stays"
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
+assert_contains "$out" "WARNING: the resolved Fallow config changed, but FALLOW_CHANGED_SINCE limits" "baseline drift: an explicit FALLOW_CHANGED_SINCE warns"
 printf 'diff --git a/a b/a\n' > "$DRIFT_WORK/own.diff"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_DIFF_FILE="$DRIFT_WORK/own.diff")
 seen=$(cat "$DRIFT_WORK/seen")
 assert_not_contains "$seen" "--changed-since" "baseline drift: an explicit FALLOW_DIFF_FILE removes the automatic changed-since"
 assert_contains "$seen" "analysis diff: $DRIFT_WORK/own.diff" "baseline drift: an explicit FALLOW_DIFF_FILE stays"
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
+assert_contains "$out" "WARNING: the resolved Fallow config changed, but FALLOW_DIFF_FILE limits" "baseline drift: an explicit FALLOW_DIFF_FILE warns"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--diff-file $DRIFT_WORK/own.diff")
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
+assert_contains "$out" "WARNING: the resolved Fallow config changed, but --diff-file limits" "baseline drift: --diff-file in FALLOW_ARGS warns"
 out=$(run_drift_case .fallowrc.json FALLOW_BASELINE=b.json FALLOW_ARGS="--changed-since $DRIFT_BASE")
-assert_contains "$out" "WARNING: '.fallowrc.json' changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
+assert_contains "$out" "WARNING: the resolved Fallow config changed, but --changed-since limits" "baseline drift: --changed-since in FALLOW_ARGS warns"
 rm -rf "$INSTALL_TMP/fallow-scripts"
 
 while read -r old replacement; do

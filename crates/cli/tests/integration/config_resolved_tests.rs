@@ -952,3 +952,71 @@ fn resolved_view_and_plain_config_report_override_and_gate_exceptions() {
         plain.stderr
     );
 }
+
+#[test]
+fn resolved_view_config_fingerprint_is_path_independent_and_tracks_hidden_rule_state() {
+    let fp = |tmp: &TempDir| -> String {
+        let out = config(tmp, &["--resolved", "--for", "dead-code"], &[]);
+        assert_eq!(
+            out.code, 0,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        parse_json(&out)["config_fingerprint"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    let make_tree = |cfg_name: &str, cfg_body: &str, base_body: &str| -> TempDir {
+        let tmp = TempDir::new().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::write(tmp.path().join("package.json"), r#"{"name":"fp-test"}"#).unwrap();
+        fs::write(tmp.path().join(cfg_name), cfg_body).unwrap();
+        fs::write(tmp.path().join("config/base.json"), base_body).unwrap();
+        tmp
+    };
+
+    let t1 = make_tree(
+        ".fallowrc.json",
+        r#"{"extends":"./config/base.json"}"#,
+        r#"{"rules":{"unused-file":"off"}}"#,
+    );
+    let t2 = make_tree(
+        ".fallowrc.jsonc",
+        "// comment only\n{\"extends\":\"./config/base.json\"}",
+        r#"{"rules":{"unused-file":"off"}}"#,
+    );
+    let t3 = make_tree(
+        ".fallowrc.json",
+        r#"{"extends":"./config/base.json"}"#,
+        r#"{"rules":{"unused-file":"error"}}"#,
+    );
+    assert_eq!(
+        fp(&t1),
+        fp(&t2),
+        "comments and checkout paths must not change fingerprint"
+    );
+    assert_ne!(
+        fp(&t1),
+        fp(&t3),
+        "changed extends target must change fingerprint"
+    );
+
+    // Removing explicit "unused-class-member": "warn" changes runtime severity under typeAware.
+    let explicit = make_tree(
+        ".fallowrc.json",
+        r#"{"extends":"./config/base.json"}"#,
+        r#"{"typeAware":{"enabled":true},"rules":{"unused-class-member":"warn"}}"#,
+    );
+    let implicit = make_tree(
+        ".fallowrc.json",
+        r#"{"extends":"./config/base.json"}"#,
+        r#"{"typeAware":{"enabled":true}}"#,
+    );
+    assert_ne!(
+        fp(&explicit),
+        fp(&implicit),
+        "removing explicit unused-class-member warn must change fingerprint"
+    );
+}

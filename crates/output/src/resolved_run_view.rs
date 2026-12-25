@@ -51,6 +51,10 @@ pub struct ResolvedRunView {
     /// The effective severity of each rule for this run, keyed by canonical
     /// rule code.
     pub rules: BTreeMap<String, ResolvedRuleView>,
+    /// SHA-256 hex digest of the complete resolved configuration, including
+    /// non-serialized rule defaults state and loaded rule packs and external
+    /// plugins, normalized to be independent of the checkout directory path.
+    pub config_fingerprint: String,
 }
 
 /// The effective severity of one rule for this run.

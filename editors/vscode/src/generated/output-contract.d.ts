@@ -31364,6 +31364,12 @@ fell_back: boolean
 rules: {
 [k: string]: ResolvedRuleView
 }
+/**
+ * SHA-256 hex digest of the complete resolved configuration, including
+ * non-serialized rule defaults state and loaded rule packs and external
+ * plugins, normalized to be independent of the checkout directory path.
+ */
+config_fingerprint: string
 protocol_version: 1
 type_aware: {
 enabled: boolean
