@@ -63,10 +63,20 @@ pub(super) fn credit_namespace_member_uses(
 ) {
     for &(resolved, namespace_use) in &indexes.facts.namespace_member_uses {
         let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let namespace_files: Vec<FileId> =
+        let mut namespace_files: Vec<FileId> =
             namespace_import_targets(resolved, &namespace_use.object)
                 .chain(import_type_targets(resolved, &namespace_use.object))
                 .collect();
+        if namespace_files.is_empty() && !namespace_use.path.is_empty() {
+            // `import { ns }` of a barrel with `export * as ns from './e'`.
+            namespace_files.extend(
+                local_to_export_keys
+                    .get(namespace_use.object.as_str())
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|key| namespace_re_export_targets(graph, key)),
+            );
+        }
         let targets: Vec<(ExportKey, &str)> = if namespace_files.is_empty() {
             local_to_export_keys
                 .get(namespace_use.object.as_str())
@@ -245,7 +255,9 @@ const PROTOTYPE_SEGMENT: &str = "prototype";
 
 /// Whether the enum member `name` counts as used.
 pub(super) fn enum_member_credited(accessed: &FxHashSet<String>, name: &str) -> bool {
-    accessed.contains(name) || accessed.contains(VALUE_ESCAPE_USE)
+    accessed.contains(name)
+        || accessed.contains(VALUE_ESCAPE_USE)
+        || accessed.contains(NamespaceMemberUseFact::ENUM_VALUES)
 }
 
 /// Whether a use of the class value credits `member`. Code that receives

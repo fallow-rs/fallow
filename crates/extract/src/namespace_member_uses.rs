@@ -31,6 +31,8 @@
 //!
 //! - each use for namespace members;
 //! - the escape of a whole enum (`use(E)`) for enum members;
+//! - a type that needs every member of an enum, such as `${E}`, for enum
+//!   members (see [`crate::enum_type_uses`]);
 //! - the escape of a class value (`use(C)`) and `C.prototype.member` for
 //!   class members.
 
@@ -46,6 +48,7 @@ use oxc_ast::ast::{
 use oxc_semantic::{AstNodes, NodeId, ScopeId, Scoping, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
 
+use crate::enum_type_uses::EnumTypeUses;
 use crate::js_text::JsText;
 use rustc_hash::FxHashSet;
 
@@ -96,6 +99,7 @@ pub fn collect(semantic: &Semantic<'_>, roots: UseRoots<'_>) -> Vec<SemanticFact
         template_reads_root,
         uses: Uses::default(),
         seen: FxHashSet::default(),
+        enum_types: EnumTypeUses::new(scoping, nodes),
     };
 
     for import in imports {
@@ -300,6 +304,7 @@ struct ReferenceWalk<'s, 'a> {
     template_reads_root: bool,
     uses: Uses,
     seen: FxHashSet<SymbolId>,
+    enum_types: EnumTypeUses<'s, 'a>,
 }
 
 impl ReferenceWalk<'_, '_> {
@@ -358,6 +363,10 @@ impl ReferenceWalk<'_, '_> {
                 continue;
             }
             record_any_key_prototype_read(nodes, &chain, object, &path, &mut self.uses);
+            if self.enum_types.needs_every_member(chain.node, chain.span) {
+                let values = join_path(&path, NamespaceMemberUseFact::ENUM_VALUES);
+                self.uses.chains.insert((object.to_string(), values, false));
+            }
             let chain_use = if root.re_export_escapes && is_export_specifier(nodes, &chain) {
                 ChainUse::Escape
             } else {

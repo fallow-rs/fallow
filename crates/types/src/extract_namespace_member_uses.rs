@@ -29,6 +29,12 @@ impl NamespaceMemberUseFact {
     /// through it selects each value too.
     pub const ANY_KEY: &'static str = "[]";
 
+    /// The path segment after an enum whose members a type needs, such as
+    /// `` `${E}` `` or `const x: E = 1`. It credits enum members only: the
+    /// extractor does not know if an import is an enum. An identifier cannot
+    /// contain `(`, so no member has this name.
+    pub const ENUM_VALUES: &'static str = "(values)";
+
     /// The `object` of a use through the inline import type
     /// `import("./x").N.a`. An identifier cannot contain `(`, so the key
     /// never matches a local binding.
