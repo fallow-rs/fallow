@@ -1434,7 +1434,8 @@ versions describe those releases.
   as one `type: "skipped"` entry per file, naming no export and no line. The
   counters follow that split: `skipped_low_confidence_dependencies` and
   `skipped_low_confidence_members` count withheld entries (the first also counts
-  a dependency that `fix` keeps because a package script names its binary), while
+  a dependency that `fix` keeps because a package script names its binary or
+  because pnpm has a patch for it), while
   `skipped_low_confidence_exports` counts files, so three withheld exports across
   two files report `2`. All three counters are always present and `0` on a clean
   run.

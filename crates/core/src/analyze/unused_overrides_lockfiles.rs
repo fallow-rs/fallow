@@ -12,7 +12,7 @@ use super::*;
 /// override.
 pub(super) fn collect_lockfile_packages(
     config: &ResolvedConfig,
-    declared_manager: Option<PackageManagerKind>,
+    declared_manager: Option<PackageManager>,
 ) -> LockfileResolution {
     let mut packages = FxHashSet::default();
 
@@ -102,13 +102,13 @@ fallow_types::flag_set! {
 /// The hint of an override that may target a transitive dependency. The
 /// declared package manager decides first, then the lockfiles that exist.
 fn transitive_hint(
-    declared_manager: Option<PackageManagerKind>,
+    declared_manager: Option<PackageManager>,
     presence: LockPresence,
 ) -> &'static str {
     match declared_manager {
-        Some(PackageManagerKind::Bun) => HINT_MAY_BE_TRANSITIVE_BUN,
-        Some(PackageManagerKind::Npm) => HINT_MAY_BE_TRANSITIVE_NPM,
-        Some(PackageManagerKind::Yarn) => HINT_OVERRIDES_IGNORED_BY_YARN,
+        Some(PackageManager::Bun) => HINT_MAY_BE_TRANSITIVE_BUN,
+        Some(PackageManager::Npm) => HINT_MAY_BE_TRANSITIVE_NPM,
+        Some(PackageManager::Yarn) => HINT_OVERRIDES_IGNORED_BY_YARN,
         None if presence.contains(LockPresence::PNPM) => HINT_MAY_BE_TRANSITIVE_PNPM,
         None if presence.contains(LockPresence::BUN)
             || presence.contains(LockPresence::BUN_BINARY) =>
@@ -117,7 +117,7 @@ fn transitive_hint(
         }
         None if presence.contains(LockPresence::NPM) => HINT_MAY_BE_TRANSITIVE_NPM,
         None if presence.contains(LockPresence::YARN) => HINT_OVERRIDES_IGNORED_BY_YARN,
-        Some(PackageManagerKind::Pnpm) | None => HINT_MAY_BE_TRANSITIVE_PNPM,
+        Some(PackageManager::Pnpm) | None => HINT_MAY_BE_TRANSITIVE_PNPM,
     }
 }
 
@@ -150,12 +150,9 @@ fn unreadable_lockfiles(
 /// `bun.lock` or `bun.lockb` at the root counts. A manifest naming npm, pnpm,
 /// or yarn is never a bun repository, even next to a leftover bun lockfile,
 /// mirroring the packageManager-first rule the transitive hint uses.
-pub(super) fn uses_bun(
-    declared_manager: Option<PackageManagerKind>,
-    root: &std::path::Path,
-) -> bool {
+pub(super) fn uses_bun(declared_manager: Option<PackageManager>, root: &std::path::Path) -> bool {
     match declared_manager {
-        Some(PackageManagerKind::Bun) => true,
+        Some(PackageManager::Bun) => true,
         Some(_) => false,
         None => {
             project_file(root, BUN_LOCK_FILE).is_some()

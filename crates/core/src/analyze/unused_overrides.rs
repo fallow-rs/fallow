@@ -80,8 +80,8 @@ use fallow_types::results::{
 };
 use rustc_hash::FxHashSet;
 
-use super::package_manager::{
-    DeclaredPackageManager, PackageJsonOverrideReads, PackageManagerKind, PnpmOverrideSyntax,
+use fallow_config::{
+    DeclaredPackageManager, PackageJsonOverrideReads, PackageManager, PnpmOverrideSyntax,
     pnpm_workspace_overrides_ignored,
 };
 

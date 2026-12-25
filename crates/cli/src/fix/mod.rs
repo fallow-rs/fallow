@@ -2,7 +2,7 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fallow_config::OutputFormat;
+use fallow_config::{OutputFormat, PackageManager};
 pub use fallow_engine::fix_plan::confidence::FixScope;
 use fallow_engine::fix_plan::{SkipReason, confidence::is_incomplete_analysis_skip};
 use fallow_engine::programmatic::{
@@ -262,7 +262,7 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
     } else {
         let quiet = opts.flags.contains(FixFlags::QUIET);
         if result.has_findings || result.plan.is_some() || opts.plan.is_some() {
-            emit_human_summary(&report, &result.catalog, quiet);
+            emit_human_summary(&report, opts.root, &result.catalog, quiet);
         } else if !quiet {
             errln!("No findings to fix.");
         }
@@ -273,26 +273,76 @@ fn emit_fix_output(opts: &FixOptions<'_>, result: &FixOutput) -> Result<(), Exit
 /// Emit the human fix summary, split by what `--quiet` may drop.
 ///
 /// `--quiet` drops progress: the created-config notices, the `Fixed N finding(s)`
-/// / `Dry run complete` line, and the post-fix `pnpm install` reminder. It does
+/// / `Dry run complete` line, and the post-fix lockfile reminder. It does
 /// NOT drop what fallow refused to change. `Would remove` lines are gated on
 /// format alone, so suppressing only the withheld half turned a quiet plan that
 /// is partial into one that reads as complete.
 fn emit_human_summary(
     input: &FixJsonOutput<'_>,
+    root: &Path,
     catalog: &fallow_engine::fix_plan::catalog::CatalogFixSummary,
     quiet: bool,
 ) {
     if !quiet {
         emit_created_config_messages(input.fixes);
         emit_fix_count_line(input.dry_run, input.fixes, catalog.comment_lines_removed);
-        if !input.dry_run && catalog.applied > 0 {
-            errln!(
-                "Catalog entries were removed from pnpm-workspace.yaml. Run `pnpm install` to refresh pnpm-lock.yaml.",
-            );
+        if !input.dry_run {
+            for reminder in lockfile_reminders(root, input.fixes, catalog.applied > 0) {
+                errln!("{reminder}");
+            }
         }
     }
     emit_residual_skip_warnings(input, catalog.skipped);
     print_blocking_diagnostics(input.fixes, input.incomplete_analysis_diagnostics);
+}
+
+/// The lines that tell the user to update the lockfiles after a fix, one for
+/// each package manager of a changed manifest.
+///
+/// A frozen install, the default in CI, stops when the lockfile has a
+/// dependency that no manifest declares. `npm ci` accepts such a lockfile, so
+/// npm gets no reminder.
+fn lockfile_reminders(
+    root: &Path,
+    fixes: &[serde_json::Value],
+    catalog_changed: bool,
+) -> Vec<String> {
+    let mut managers: Vec<PackageManager> = Vec::new();
+    for fix in fixes {
+        if fix["type"] != "remove_dependency" || fix["applied"] != true {
+            continue;
+        }
+        let Some(manifest) = fix["file"].as_str() else {
+            continue;
+        };
+        let manifest = root.join(manifest);
+        let dir = manifest.parent().unwrap_or(root);
+        // Outside a Git repository, the nearest search reads only `dir`.
+        let manager = PackageManager::detect_nearest(dir).or_else(|| {
+            dir.ancestors()
+                .take_while(|parent| parent.starts_with(root))
+                .find_map(PackageManager::detect)
+        });
+        if let Some(manager) = manager
+            && manager != PackageManager::Npm
+            && !(catalog_changed && manager == PackageManager::Pnpm)
+            && !managers.contains(&manager)
+        {
+            managers.push(manager);
+        }
+    }
+    let catalog = catalog_changed.then(|| {
+        "Catalog entries were removed from pnpm-workspace.yaml. Run `pnpm install` to refresh pnpm-lock.yaml.".to_owned()
+    });
+    catalog
+        .into_iter()
+        .chain(managers.into_iter().map(|manager| {
+            format!(
+                "Dependencies were removed from package.json. Run `{}` to update the lockfile.",
+                manager.install_command()
+            )
+        }))
+        .collect()
 }
 
 fn emit_created_config_messages(fixes: &[serde_json::Value]) {
@@ -420,7 +470,7 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             prefix: "Kept ",
             singular: "declared package",
             plural: "declared packages",
-            suffix: " that a partly read file or a package script may still need. Run with `--format json` for the reason of each entry.",
+            suffix: " that a partly read file, a package script or a pnpm patch may still need. Run with `--format json` for the reason of each entry.",
         },
         SkipWarning {
             count: input.skipped_low_confidence_members,
@@ -518,3 +568,68 @@ fn display(path: &Path) -> String {
 
 #[cfg(test)]
 mod proptests;
+
+#[cfg(test)]
+mod lockfile_reminder_tests {
+    use std::path::Path;
+
+    use super::lockfile_reminders;
+
+    fn removal(file: &str, applied: bool) -> serde_json::Value {
+        serde_json::json!({ "type": "remove_dependency", "file": file, "applied": applied })
+    }
+
+    fn reminders(root: &Path, fixes: &[serde_json::Value], catalog_changed: bool) -> String {
+        lockfile_reminders(root, fixes, catalog_changed).join("\n")
+    }
+
+    #[test]
+    fn a_removed_dependency_gives_a_reminder_unless_npm_installs() {
+        for (lockfile, command) in [
+            ("pnpm-lock.yaml", "`pnpm install`"),
+            ("yarn.lock", "`yarn install`"),
+            ("bun.lock", "`bun install`"),
+            ("package-lock.json", ""),
+        ] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join(lockfile), "").expect("write lockfile");
+            let applied = reminders(dir.path(), &[removal("package.json", true)], false);
+            assert_eq!(applied.is_empty(), command.is_empty(), "{applied}");
+            assert!(applied.contains(command), "{applied}");
+            assert_eq!(
+                reminders(dir.path(), &[removal("package.json", false)], false),
+                ""
+            );
+        }
+    }
+
+    #[test]
+    fn each_package_manager_of_a_changed_manifest_gives_one_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir(root.join(".git")).expect("create .git");
+        std::fs::write(root.join("pnpm-lock.yaml"), "").expect("write lockfile");
+        for name in ["app", "tool"] {
+            std::fs::create_dir(root.join(name)).expect("create package");
+        }
+        std::fs::write(root.join("tool/yarn.lock"), "").expect("write nested lockfile");
+        let fixes = [
+            removal("package.json", true),
+            removal("app/package.json", true),
+            removal("tool/package.json", true),
+        ];
+        let text = reminders(root, &fixes, false);
+        assert_eq!(text.matches("`pnpm install`").count(), 1, "{text}");
+        assert_eq!(text.matches("`yarn install`").count(), 1, "{text}");
+
+        // The workspace package has no lockfile, and the root has no `.git`.
+        std::fs::remove_dir(root.join(".git")).expect("remove .git");
+        let text = reminders(root, &fixes[1..2], false);
+        assert_eq!(text.matches("`pnpm install`").count(), 1, "{text}");
+
+        let text = reminders(root, &fixes, true);
+        assert!(text.contains("Catalog entries"), "{text}");
+        assert_eq!(text.matches("`pnpm install`").count(), 1, "{text}");
+        assert_eq!(text.matches("`yarn install`").count(), 1, "{text}");
+    }
+}

@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use super::pnpm_catalog::{
     LoadedPnpmCatalogs, PnpmCatalog, PnpmCatalogData, PnpmCatalogEntry, PnpmCatalogGroup,
 };
+pub use super::pnpm_overrides::split_pkg_and_selector;
 use super::pnpm_overrides::{PnpmOverrideData, PnpmOverrideEntry, parse_override_key};
 use crate::yaml::{self, YamlError, YamlMapping, YamlNode};
 
@@ -24,6 +25,32 @@ pub struct PnpmWorkspaceInclude {
     pub path: String,
     /// Setting selectors allowed from that file.
     pub selectors: Vec<String>,
+}
+
+impl PnpmWorkspaceInclude {
+    /// Whether a selector allows the entry `key` of the mapping `section`.
+    /// The selector is `*`, the name of the section, or the name of the
+    /// section and the key. In the grouped form of `overrides`, the entries
+    /// are below `rules`.
+    #[must_use]
+    pub fn selects(&self, section: &str, key: &str) -> bool {
+        self.selectors.iter().any(|selector| {
+            if selector == "*" || selector == section {
+                return true;
+            }
+            let Some(entry) = selector
+                .strip_prefix(section)
+                .and_then(|rest| rest.strip_prefix('.'))
+            else {
+                return false;
+            };
+            entry == key
+                || (section == "overrides"
+                    && entry
+                        .strip_prefix(GROUPED_OVERRIDES_KEY)
+                        .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('.') == Some(key)))
+        })
+    }
 }
 
 /// Where the key of a `pnpm-workspace.yaml` entry is in the source.
@@ -56,6 +83,7 @@ pub struct PnpmWorkspaceDoc {
     catalogs: PnpmCatalogData,
     overrides: PnpmOverrideData,
     includes: Vec<PnpmWorkspaceInclude>,
+    patched_dependencies: Vec<String>,
 }
 
 impl PnpmWorkspaceDoc {
@@ -74,6 +102,7 @@ impl PnpmWorkspaceDoc {
             catalogs: catalogs_of(source, &lines, root),
             overrides: overrides_of(source, &lines, root),
             includes: includes_of(root),
+            patched_dependencies: patched_dependencies_of(root),
         })
     }
 
@@ -87,6 +116,12 @@ impl PnpmWorkspaceDoc {
     #[must_use]
     pub fn includes(&self) -> &[PnpmWorkspaceInclude] {
         &self.includes
+    }
+
+    /// The keys of the top-level `patchedDependencies` mapping, as written.
+    #[must_use]
+    pub fn patched_dependencies(&self) -> &[String] {
+        &self.patched_dependencies
     }
 
     /// The default catalog and the named catalogs.
@@ -403,6 +438,18 @@ fn packages_of(root: YamlNode<'_>) -> Vec<String> {
         .collect()
 }
 
+fn patched_dependencies_of(root: YamlNode<'_>) -> Vec<String> {
+    root.get("patchedDependencies")
+        .and_then(YamlNode::as_mapping)
+        .map(|mapping| {
+            mapping
+                .iter()
+                .filter_map(|(key, _)| key.scalar_text().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn includes_of(root: YamlNode<'_>) -> Vec<PnpmWorkspaceInclude> {
     let Some(mapping) = root.get("include").and_then(YamlNode::as_mapping) else {
         return Vec::new();
@@ -487,7 +534,11 @@ fn selector_admits_any_catalog(selector: &str) -> bool {
 }
 
 /// Read an included pnpm YAML file with canonical containment inside `workspace_dir`.
-fn read_pnpm_include_file(workspace_dir: &Path, raw: &str) -> Option<(PathBuf, String)> {
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "workspace glob re-exports this module, so `pub` would leak the item into the public API; install_references shares it"
+)]
+pub(crate) fn read_pnpm_include_file(workspace_dir: &Path, raw: &str) -> Option<(PathBuf, String)> {
     let relative = normalize_pnpm_include_relative_path(raw)?;
     match fallow_io::read_guard::read_to_string_inside(
         workspace_dir,

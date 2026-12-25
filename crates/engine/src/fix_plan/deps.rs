@@ -5,6 +5,7 @@ use fallow_config::OutputFormat;
 use fallow_types::output_dead_code::ReachabilityCaveat;
 use fallow_types::results::UnusedDependency;
 
+use super::patches::{NeededPatch, Patches, Removal};
 use super::plan::{CapturedHashes, FixPlan, SkipReason};
 use super::script_binaries::{NamedBinary, PackageScripts};
 
@@ -24,6 +25,16 @@ struct QueuedRemoval<'a> {
     package_name: &'a str,
     location: &'static str,
     caveats: &'a [ReachabilityCaveat],
+}
+
+impl<'a> QueuedRemoval<'a> {
+    fn in_package(&self, root: &'a Path, pkg_path: &'a Path) -> Removal<'a> {
+        Removal {
+            package_dir: pkg_path.parent().unwrap_or(root),
+            section: self.location,
+            name: self.package_name,
+        }
+    }
 }
 
 /// Apply dependency fixes to package.json files and return JSON fix entries.
@@ -76,8 +87,18 @@ pub(super) fn apply_dependency_fixes(input: &mut DependencyFixInput<'_, '_>) {
         );
     }
 
+    let planned: Vec<Removal<'_>> = deps_by_pkg
+        .iter()
+        .flat_map(|(pkg_path, removals)| {
+            removals
+                .iter()
+                .filter(|removal| removal.caveats.is_empty())
+                .map(|removal| removal.in_package(input.root, pkg_path))
+        })
+        .collect();
+    let patches = Patches::read(input.root, &planned);
     for (&pkg_path, removals) in super::in_path_order(&deps_by_pkg) {
-        process_package_dependency_removals(input, pkg_path, removals.as_slice());
+        process_package_dependency_removals(input, pkg_path, removals.as_slice(), &patches);
     }
 }
 
@@ -98,6 +119,7 @@ fn process_package_dependency_removals(
     input: &mut DependencyFixInput<'_, '_>,
     pkg_path: &Path,
     removals: &[QueuedRemoval<'_>],
+    patches: &Patches,
 ) {
     let Ok(Some(content)) = input.plan.read_document(pkg_path) else {
         return;
@@ -132,9 +154,15 @@ fn process_package_dependency_removals(
             .and_then(|section| section.get(package_name))
             .and_then(serde_json::Value::as_str);
         if !properties.is_empty()
-            && let Some(named) = scripts.naming_binary_of(package_name, specifier)
+            && let Some(kept) = Kept::reason(
+                input.root,
+                &removal.in_package(input.root, pkg_path),
+                specifier,
+                patches,
+                &scripts,
+            )
         {
-            push_script_binary_entry(input, pkg_path, removal, &named);
+            push_kept_entry(input, pkg_path, removal, &kept);
             continue;
         }
         if !properties.is_empty() {
@@ -349,25 +377,77 @@ fn push_withheld_dependency_entry(
     }));
 }
 
-/// Emit the skip entry for a dependency whose binary a package script names.
-fn push_script_binary_entry(
+/// Why the fixer keeps a dependency that the analysis reports as unused.
+struct Kept {
+    /// The end of the sentence "Kept `x` in ...".
+    message: String,
+    help: String,
+}
+
+impl Kept {
+    /// Why `removal` must stay, or `None` when nothing needs it.
+    fn reason(
+        root: &Path,
+        removal: &Removal<'_>,
+        specifier: Option<&str>,
+        patches: &Patches,
+        scripts: &PackageScripts,
+    ) -> Option<Self> {
+        if let Some(patch) = patches.needing(removal, specifier) {
+            return Some(Self::for_patch(root, &patch));
+        }
+        scripts
+            .naming_binary_of(removal.name, specifier)
+            .map(|named| Self::for_script_binary(root, &named))
+    }
+
+    /// A package script names a binary of the dependency.
+    fn for_script_binary(root: &Path, named: &NamedBinary) -> Self {
+        let NamedBinary {
+            manifest,
+            script,
+            binary,
+        } = named;
+        let script_file = relative_package_path(root, manifest);
+        Self {
+            message: format!(
+                "the `{script}` script in {script_file} names its binary `{binary}`, so the script may still run it"
+            ),
+            help: format!(
+                "Preserved because the `{script}` script in {script_file} names `{binary}`, a binary of this package, and fallow does not know if the script runs it. If the script does not need the package, remove the package by hand. If it does, add the package to `ignoreDependencies` in the fallow config."
+            ),
+        }
+    }
+
+    /// `patchedDependencies` names a package that only this dependency installs.
+    fn for_patch(root: &Path, patch: &NeededPatch) -> Self {
+        let key = &patch.key;
+        let file = relative_package_path(root, &patch.file);
+        Self {
+            message: format!(
+                "`patchedDependencies` in {file} has a patch for `{key}`, and `pnpm install` stops when a patch has no package"
+            ),
+            help: format!(
+                "Preserved because `patchedDependencies` in {file} has a patch for `{key}`, and `pnpm install` stops when a patch has no package. If the project does not need the package, remove the patch entry and its patch file first. Then remove the package. If it does, add the package to `ignoreDependencies` in the fallow config."
+            ),
+        }
+    }
+}
+
+/// Emit the skip entry for a dependency that the fixer keeps.
+fn push_kept_entry(
     input: &mut DependencyFixInput<'_, '_>,
     pkg_path: &Path,
     removal: &QueuedRemoval<'_>,
-    named: &NamedBinary,
+    kept: &Kept,
 ) {
     let package_name = removal.package_name;
     let location = removal.location;
     let relative = relative_package_path(input.root, pkg_path);
-    let NamedBinary {
-        manifest,
-        script,
-        binary,
-    } = named;
-    let script_file = relative_package_path(input.root, manifest);
+    let Kept { message, help } = kept;
     if !matches!(input.output, OutputFormat::Json) {
         input.plan.messages.push(format!(
-            "Kept `{package_name}` in {location} in {relative}: the `{script}` script in {script_file} names its binary `{binary}`, so the script may still run it."
+            "Kept `{package_name}` in {location} in {relative}: {message}."
         ));
     }
     input.fixes.push(serde_json::json!({
@@ -378,9 +458,7 @@ fn push_script_binary_entry(
         "applied": false,
         "skipped": true,
         "skip_reason": SkipReason::LowConfidenceOffGraph.as_wire_str(),
-        "help": format!(
-            "Preserved because the `{script}` script in {script_file} names `{binary}`, a binary of this package, and fallow does not know if the script runs it. If the script does not need the package, remove the package by hand. If it does, add the package to `ignoreDependencies` in the fallow config."
-        ),
+        "help": help,
     }));
 }
 
@@ -826,6 +904,56 @@ mod tests {
             assert_eq!(count, 1, "{script}: {fix}");
             let help = fix["help"].as_str().unwrap();
             assert!(help.contains("`build`"), "{help}");
+        }
+    }
+
+    #[test]
+    fn a_dependency_with_a_pnpm_patch_is_withheld() {
+        let workspace_yaml = "patchedDependencies:\n  is-odd@3.0.1: patches/is-odd.patch\n";
+        for (package, specifier, pnpm, yaml, file) in [
+            (
+                "is-odd",
+                "3.0.1",
+                None,
+                Some(workspace_yaml),
+                "pnpm-workspace.yaml",
+            ),
+            (
+                "odd",
+                "npm:is-odd@3.0.1",
+                None,
+                Some(workspace_yaml),
+                "pnpm-workspace.yaml",
+            ),
+            ("is-odd", "3.0.1", Some("is-odd"), None, "package.json"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let pkg_path = dir.path().join("package.json");
+            let mut manifest =
+                serde_json::json!({ "dependencies": { package: specifier, "react": "1.0.0" } });
+            if let Some(key) = pnpm {
+                manifest["pnpm"] = serde_json::json!({ "patchedDependencies": { key: "p.patch" } });
+            }
+            let original = manifest.to_string();
+            std::fs::write(&pkg_path, &original).unwrap();
+            if let Some(yaml) = yaml {
+                std::fs::write(dir.path().join("pnpm-workspace.yaml"), yaml).unwrap();
+            }
+            let mut results = fallow_types::results::AnalysisResults::default();
+            results.unused_dependencies.push(
+                fallow_types::output_dead_code::UnusedDependencyFinding::with_actions(unused_dep(
+                    &pkg_path, package,
+                )),
+            );
+
+            let mut fixes = Vec::new();
+            run_fix_deps(dir.path(), &results, OutputFormat::Json, false, &mut fixes);
+
+            assert_eq!(std::fs::read_to_string(&pkg_path).unwrap(), original);
+            assert_eq!(fixes[0]["applied"], false, "{fixes:?}");
+            assert_eq!(fixes[0]["skip_reason"], "low_confidence_off_graph");
+            let help = fixes[0]["help"].as_str().unwrap();
+            assert!(help.contains(file), "{help}");
         }
     }
 

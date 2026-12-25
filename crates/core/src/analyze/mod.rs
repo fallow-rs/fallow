@@ -34,7 +34,6 @@ mod mixed_barrel;
 mod namespace_escape_detector;
 mod package_cycles;
 mod package_json_utils;
-mod package_manager;
 mod parallel_detector_results;
 mod plugin_slices;
 mod policy;

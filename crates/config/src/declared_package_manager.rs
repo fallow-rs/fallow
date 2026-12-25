@@ -6,19 +6,13 @@
 
 use fallow_types::workspace::PnpmWorkspaceOverridesIgnoredCause;
 
-/// Package managers the corepack `packageManager` field can name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PackageManagerKind {
-    Npm,
-    Pnpm,
-    Yarn,
-    Bun,
-}
+use crate::PackageManager;
 
 /// The version that `packageManager` declares, for example
 /// `10.5.1-rc.0+sha512.abc`. The build part after `+` is not kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclaredVersion {
+    /// The first number of the version.
     pub major: u64,
     /// `None` when the version stops after the major (for example `pnpm@10`).
     pub minor: Option<u64>,
@@ -80,7 +74,8 @@ impl DeclaredVersion {
 /// The package manager and version that `packageManager` declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeclaredPackageManager {
-    pub kind: PackageManagerKind,
+    /// The package manager that the field names.
+    pub kind: PackageManager,
     /// The version, or `None` when the version has no numeric major (for
     /// example `pnpm@latest`).
     pub version: Option<DeclaredVersion>,
@@ -90,14 +85,15 @@ impl DeclaredPackageManager {
     /// Read the `packageManager` field (for example
     /// `"pnpm@10.34.5+sha512.abc"`) from the parsed root `package.json`.
     /// Returns `None` for a missing field or an unknown package manager.
+    #[must_use]
     pub fn from_manifest(manifest: &serde_json::Value) -> Option<Self> {
         let field = manifest.get("packageManager")?.as_str()?.trim();
         let (name, version) = field.split_once('@').unwrap_or((field, ""));
         let kind = match name {
-            "npm" => PackageManagerKind::Npm,
-            "pnpm" => PackageManagerKind::Pnpm,
-            "yarn" => PackageManagerKind::Yarn,
-            "bun" => PackageManagerKind::Bun,
+            "npm" => PackageManager::Npm,
+            "pnpm" => PackageManager::Pnpm,
+            "yarn" => PackageManager::Yarn,
+            "bun" => PackageManager::Bun,
             _ => return None,
         };
         Some(Self {
@@ -107,14 +103,16 @@ impl DeclaredPackageManager {
     }
 
     /// The version when the package manager is pnpm.
+    #[must_use]
     pub fn pnpm_version(self) -> Option<DeclaredVersion> {
         match self.kind {
-            PackageManagerKind::Pnpm => self.version,
+            PackageManager::Pnpm => self.version,
             _ => None,
         }
     }
 
     /// The major version when the package manager is pnpm.
+    #[must_use]
     pub fn pnpm_major(self) -> Option<u64> {
         self.pnpm_version().map(|version| version.major)
     }
@@ -134,6 +132,7 @@ pub enum PnpmOverrideSyntax {
 impl PnpmOverrideSyntax {
     /// The syntax of the declared pnpm version. A missing or partial
     /// version reads as the newest syntax.
+    #[must_use]
     pub fn for_declared(declared: Option<DeclaredPackageManager>) -> Self {
         let before_selectors = declared
             .and_then(DeclaredPackageManager::pnpm_version)
@@ -146,6 +145,7 @@ impl PnpmOverrideSyntax {
     }
 
     /// Whether the package `name` matches the name `pattern` of a key.
+    #[must_use]
     pub fn name_matches(self, pattern: &str, name: &str) -> bool {
         match self {
             Self::Selectors => wildcard_name_matches(pattern, name),
@@ -179,6 +179,7 @@ fn wildcard_name_matches(pattern: &str, name: &str) -> bool {
 /// missing field, invalid JSON, or a version without a numeric major. The
 /// lockfile is no fallback: pnpm 10 and pnpm 11 write the same
 /// `lockfileVersion: '9.0'` document.
+#[must_use]
 pub fn declared_pnpm_major(package_json_source: &str) -> Option<u64> {
     let manifest: serde_json::Value = serde_json::from_str(package_json_source).ok()?;
     DeclaredPackageManager::from_manifest(&manifest)?.pnpm_major()
@@ -202,6 +203,7 @@ impl PackageJsonOverrideReads {
     /// unknown, keep the `pnpm.overrides` behavior that predates the version
     /// check and do not add `resolutions`: findings have one severity per
     /// rule, so an unknown version cannot get a softer severity.
+    #[must_use]
     pub const fn for_pnpm_major(major: Option<u64>) -> Self {
         match major {
             Some(major) if major <= LAST_PNPM_MAJOR_WITH_PACKAGE_JSON_OVERRIDES => Self {
@@ -240,6 +242,7 @@ const FIRST_PNPM_WITH_WORKSPACE_OVERRIDES: (u64, u64, u64) = (10, 5, 1);
 /// into `pnpm-workspace.yaml` does not help, so the version message gives the
 /// correct remedy. When the version is unknown, or
 /// has no minor or patch for a pnpm 10 version, pnpm reads the section.
+#[must_use]
 pub fn pnpm_workspace_overrides_ignored(
     manifest: &serde_json::Value,
 ) -> Option<PnpmWorkspaceOverridesIgnoredCause> {
@@ -281,19 +284,19 @@ mod tests {
     fn reads_kind_and_major() {
         assert_eq!(
             declared("bun@1.3.2").map(|pm| pm.kind),
-            Some(PackageManagerKind::Bun)
+            Some(PackageManager::Bun)
         );
         assert_eq!(
             declared("npm@10.9.0").map(|pm| pm.kind),
-            Some(PackageManagerKind::Npm)
+            Some(PackageManager::Npm)
         );
         assert_eq!(
             declared("yarn@4.5.0").map(|pm| pm.kind),
-            Some(PackageManagerKind::Yarn)
+            Some(PackageManager::Yarn)
         );
         assert_eq!(
             declared("pnpm@latest").map(|pm| pm.kind),
-            Some(PackageManagerKind::Pnpm)
+            Some(PackageManager::Pnpm)
         );
         assert_eq!(major("bun@1.3.2"), Some(1));
         assert_eq!(major("npm@10.9.0"), Some(10));

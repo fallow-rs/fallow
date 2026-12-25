@@ -1993,10 +1993,24 @@ consistent:
   catalog state for each project. The catalog findings of a nested project name its own
   `pnpm-workspace.yaml` and member manifests, and `fallow fix` edits that
   file.
+- `InstallReferences` (`crates/config/src/install_references.rs`)
+  reads the package names that the install settings in one directory refer to:
+  `package.json`, `pnpm-workspace.yaml` and the files that its `include` names.
+  When `packageManager` names a package manager, only the settings that it
+  reads count (`declared_package_manager.rs`). An override value `$name`
+  credits `name` in the manifest beside the setting as a used dependency. The
+  overrides of a workspace package count only when it is a project of its own.
+  A pnpm `patchedDependencies` entry gives no credit, because the code still
+  does not use the package. `fallow fix` keeps a dependency when a patch has no
+  installed package without it. `crates/engine/src/fix_plan/patches.rs` reads
+  `pnpm-lock.yaml` to decide, so it also finds a patched transitive package,
+  an alias and a catalog version. The patch hash in the lockfile tells which
+  versions a range key applies to. Without a lockfile that has the package, the
+  name and an exact version in `package.json` decide.
 - `PnpmWorkspaceDoc` (`crates/config/src/workspace/pnpm_workspace.rs`)
   parses `pnpm-workspace.yaml` once and gives the `packages` patterns, the
-  catalogs and the overrides. Each entry has a `KeyLocation`. A catalog entry
-  or an empty group gives an `unused-catalog-entries` or
+  catalogs, the overrides and the patched packages. Each catalog or override
+  entry has a `KeyLocation`. A catalog entry or an empty group gives an `unused-catalog-entries` or
   `empty-catalog-groups` finding only when its key is `Block`, because the
   fix deletes the reported lines. A flow-style entry still resolves a
   `catalog:` reference. When the YAML parser rejects the file, a line scan
