@@ -455,6 +455,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
         resumed: false,
         carried: false,
         type_error_codes: Vec::new(),
+        rejected_before_tests: false,
         equivalence_hint: None,
         witness: None,
         timeout_cause: None,
@@ -466,7 +467,7 @@ fn mutant(id: &str, file: &str, rank: u32, status: MutantStatus) -> MutantResult
 fn report(mutants: Vec<MutantResult>, reasons: Vec<MutationIncompleteReason>) -> MutationReport {
     let mut counts = MutationStatusCounts::default();
     for mutant in &mutants {
-        counts.add(mutant.status);
+        counts.add_result(mutant);
     }
     MutationReport {
         id_epoch: fallow_output::MUTATION_ID_EPOCH,
@@ -1340,6 +1341,21 @@ fn the_header_distinguishes_executed_cached_and_neutral_runs() {
         worker_modes: None,
     };
 
+    // The type check rejected the only mutant before its tests, so no test ran.
+    let mut rejected = report(
+        vec![MutantResult {
+            rejected_before_tests: true,
+            ..mutant("m1", "src/a.ts", 1, MutantStatus::CompileError)
+        }],
+        Vec::new(),
+    );
+    rejected.runner = Some(fake_runner.clone());
+    assert!(
+        run_text(&rejected, &OPTIONS).starts_with("Mutation testing\n"),
+        "{}",
+        run_text(&rejected, &OPTIONS)
+    );
+
     // Executed tests: mutant ran in this invocation.
     let mut executed = report(
         vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
@@ -1823,6 +1839,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
             reason: fallow_output::MutationTypecheckSkipReason::NoProject,
             count: 1,
         }],
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
@@ -1837,7 +1854,7 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
         checked: 3,
         compile_errors: 0,
         hinted: 2,
-        skipped: Vec::new(),
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
@@ -1852,12 +1869,81 @@ fn a_survivor_type_check_shows_its_counts_and_a_failed_check_says_so() {
         checked: 0,
         compile_errors: 0,
         hinted: 0,
-        skipped: Vec::new(),
+        ..Default::default()
     });
     let text = run_text(&checked, &OPTIONS);
     assert!(
         text.contains("Survivor type check: failed, so the 2 survivors keep the status survived\n"),
         "{text}"
+    );
+    assert!(!text.contains("before the tests"), "{text}");
+    checked.typecheck = Some(fallow_output::MutationTypecheckOutput {
+        completed: true,
+        mode: Some(fallow_types::mutation_typecheck::TypecheckMode::All),
+        prechecked: Some(83),
+        compile_errors_before_tests: Some(42),
+        unchecked_before_tests: Some(3),
+        precheck_ms: Some(900),
+        ..Default::default()
+    });
+    let text = run_text(&checked, &OPTIONS);
+    assert!(
+        text.contains(
+            "Type check before the tests: 83 checked, 42 do not type-check and ran no test, 3 not checked\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Survivor type check"), "{text}");
+    assert!(!text.contains("equivalence hint"), "{text}");
+    if let Some(typecheck) = &mut checked.typecheck {
+        typecheck.hinted = 2;
+    }
+    let text = run_text(&checked, &OPTIONS);
+    assert!(
+        text.contains("Type check hints: 2 survivors have an equivalence hint\n"),
+        "{text}"
+    );
+    assert!(!text.contains("Survivor type check"), "{text}");
+    if let Some(typecheck) = &mut checked.typecheck {
+        typecheck.survivors = 4;
+        typecheck.checked = 4;
+        typecheck.compile_errors = 1;
+        typecheck.hinted = 1;
+    }
+    let text = run_text(&checked, &OPTIONS);
+    assert!(
+        text.contains(
+            "Survivor type check: 4 checked, 1 does not type-check\nType check hints: 1 survivor has an equivalence hint\n"
+        ),
+        "{text}"
+    );
+}
+
+/// The flag wins over the config key, also when the flag has no value.
+#[test]
+fn the_typecheck_flag_wins_over_the_config_mode() {
+    use fallow_types::mutation_typecheck::TypecheckMode;
+    let root = Path::new("/project");
+    let mode = |typecheck, configured| {
+        let args = MutationArgs {
+            typecheck,
+            ..MutationArgs::default()
+        };
+        let config = MutationConfig {
+            typecheck: configured,
+            ..MutationConfig::default()
+        };
+        run_options(&input(root, args, config)).unwrap().typecheck
+    };
+    assert_eq!(mode(None, None), TypecheckMode::Off);
+    assert_eq!(mode(None, Some(TypecheckMode::All)), TypecheckMode::All);
+    assert_eq!(
+        mode(Some(TypecheckFlag::Survivors), Some(TypecheckMode::All)),
+        TypecheckMode::Survivors
+    );
+    assert_eq!(
+        mode(Some(TypecheckFlag::All), Some(TypecheckMode::Off)),
+        TypecheckMode::All
     );
 }
 

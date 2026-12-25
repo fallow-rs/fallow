@@ -388,6 +388,7 @@ mod tests {
             resumed: false,
             carried: false,
             type_error_codes: Vec::new(),
+            rejected_before_tests: false,
             equivalence_hint: None,
             witness: None,
             timeout_cause: None,
@@ -498,7 +499,7 @@ mod tests {
             checked: 2,
             compile_errors: 0,
             hinted: 2,
-            skipped: Vec::new(),
+            ..MutationTypecheckOutput::default()
         });
 
         apply_mutation_verdicts(&mut report, &document(&["m2"])).unwrap();
@@ -532,7 +533,7 @@ mod tests {
             checked: 2,
             compile_errors: 0,
             hinted: 1,
-            skipped: Vec::new(),
+            ..MutationTypecheckOutput::default()
         });
 
         apply_mutation_verdicts(&mut report, &document(&["unmatched"])).unwrap();

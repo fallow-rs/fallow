@@ -11,6 +11,8 @@ use super::super::protocol::{
 use super::classification::kill_kind;
 use super::clock::{Clock, SystemClock};
 use super::control::split_control_run_failure;
+use super::first_pass::retry_of;
+use super::reserve::Retry;
 use super::retry_set::retry_extra_ms;
 use super::*;
 
@@ -377,6 +379,7 @@ fn config(concurrency: usize) -> ScheduleConfig {
         journal: None,
         retry_scope: RetryScope::File,
         mutant_time_cap: None,
+        precheck: None,
         dry_run_scope: DryRunScope::StaticReach,
     }
 }
@@ -3885,6 +3888,8 @@ mod overlay_bail_tests;
 mod overlay_tests;
 #[path = "partial_kill_tests.rs"]
 mod partial_kill_tests;
+#[path = "precheck_tests.rs"]
+mod precheck_tests;
 #[path = "reach_select_tests.rs"]
 mod reach_select_tests;
 #[path = "repeat_dry_tests.rs"]

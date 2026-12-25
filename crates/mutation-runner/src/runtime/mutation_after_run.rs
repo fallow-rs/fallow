@@ -8,13 +8,14 @@ use super::mutation_observe::apply_causes;
 use super::mutation_record::settle_recording;
 use super::mutation_witness::search_witnesses;
 use crate::mutation::MutationRunOptions;
-use crate::mutation::typecheck::{
-    OverlayTypecheckStep, TypecheckStep, typecheck_overlays, typecheck_survivors,
-};
+use crate::mutation::typecheck::{OverlayTypecheckStep, TypecheckStep, typecheck_overlays};
+use crate::mutation::typecheck_precheck::typecheck_after_tests;
 
 /// The steps after the mutant runs that add facts to the results.
 pub(super) struct AfterRun {
     pub(super) typecheck: TypecheckStep,
+    /// The finding of a failed type check before the tests.
+    pub(super) precheck_finding: Option<fallow_output::MutationRunFinding>,
     pub(super) overlay_typecheck: OverlayTypecheckStep,
     pub(super) recording: Option<fallow_output::MutationRecordingOutput>,
     pub(super) survivor_causes: Option<fallow_output::MutationSurvivorCausesOutput>,
@@ -35,14 +36,14 @@ fn after_run_passes(
     checker: &dyn crate::type_aware::Typechecker,
     results: &mut [fallow_output::MutantResult],
 ) -> AfterRun {
-    let typecheck = typecheck_survivors(
-        options.typecheck.then_some(checker),
-        planned.resolved.root(),
-        &planned.plan,
+    let (typecheck, precheck_finding) = typecheck_after_tests(
+        options.typecheck,
+        execution.precheck.as_deref(),
+        (checker, planned.resolved.root(), &planned.plan),
         results,
     );
     let overlay_typecheck = typecheck_overlays(
-        options.typecheck.then_some(checker),
+        options.typecheck.is_on().then_some(checker),
         planned.resolved.root(),
         &planned.plan,
         &options.mutant_ids,
@@ -76,6 +77,7 @@ fn after_run_passes(
     };
     AfterRun {
         typecheck,
+        precheck_finding,
         overlay_typecheck,
         recording,
         survivor_causes,

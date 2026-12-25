@@ -32,6 +32,7 @@ pub(crate) mod scheduler;
 pub(crate) mod setup_timeout;
 pub(crate) mod transport;
 pub(crate) mod typecheck;
+pub(crate) mod typecheck_precheck;
 pub(crate) mod verdicts;
 pub(crate) mod verify_tests;
 pub(crate) mod worktree;
@@ -199,6 +200,12 @@ pub enum MutationProgress {
     Baseline {
         /// The test files of the baseline run.
         test_files: usize,
+    },
+    /// The type check of the mutants before their tests starts
+    /// (`--typecheck=all`).
+    Precheck {
+        /// The mutants that the check reads.
+        mutants: usize,
     },
     /// The mutant runs. The first event has `done` 0, and each finished
     /// mutant sends one event.

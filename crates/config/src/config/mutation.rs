@@ -1,4 +1,5 @@
-use serde::{Deserialize, Deserializer, Serialize};
+use fallow_types::mutation_typecheck::{self, TypecheckMode};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Controls whether `fallow mutation` filters dry-run test files using recorded function reach.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -198,6 +199,50 @@ where
     Ok(value)
 }
 
+fn deserialize_typecheck<'de, D>(deserializer: D) -> Result<Option<TypecheckMode>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    mutation_typecheck::setting::deserialize(&value)
+        .map(Some)
+        .map_err(|_| {
+            serde::de::Error::custom(crate::parse_error::own_message(format!(
+                "mutation.typecheck must be {} (got {value})",
+                mutation_typecheck::SETTING_VALUES
+            )))
+        })
+}
+
+#[expect(
+    clippy::ref_option,
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes each field by reference to the serializer"
+)]
+fn serialize_typecheck<S>(mode: &Option<TypecheckMode>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match mode {
+        Some(mode) => mutation_typecheck::setting::serialize(mode, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
+#[cfg(feature = "schema")]
+fn typecheck_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "anyOf": [
+            { "type": "boolean" },
+            { "type": "string", "enum": ["survivors", "all"] },
+            { "type": "null" }
+        ]
+    })
+}
+
 /// Project settings for `fallow mutation`.
 ///
 /// Settings in the config file cannot widen what a run executes. Keeping
@@ -307,19 +352,30 @@ pub struct MutationConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub function_scope: Option<bool>,
 
-    /// Type-check each surviving mutant with type-aware analysis (the same
-    /// checker used by `--type-aware`).
+    /// Type-check mutants with type-aware analysis (the same checker used by
+    /// `--type-aware`).
     ///
-    /// Survivors that fail type-checking are marked `compile_error` and
+    /// `true` or `"survivors"` checks each surviving mutant after its tests.
+    /// `"all"` checks each covered mutant before its tests, so a mutant that
+    /// fails type-checking runs no test. This saves time when the tests cost
+    /// more than the type check.
+    ///
+    /// Mutants that fail type-checking are marked `compile_error` and
     /// excluded from the mutation score. A survivor that removes an optional
     /// chaining link or nullish fallback from a receiver whose type excludes
     /// `null` and `undefined` gets an `equivalence_hint` note without changing
     /// its status or score.
     ///
-    /// When omitted or `false`, survivors are not type-checked. Pass
-    /// `--typecheck` on the CLI to enable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub typecheck: Option<bool>,
+    /// When omitted or `false`, mutants are not type-checked. The
+    /// `--typecheck` and `--typecheck=all` CLI flags take precedence.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_typecheck",
+        serialize_with = "serialize_typecheck"
+    )]
+    #[cfg_attr(feature = "schema", schemars(schema_with = "typecheck_schema"))]
+    pub typecheck: Option<TypecheckMode>,
 
     /// Skip covered static mutants (module-level code that executes during
     /// module load) without running tests and exclude them from the mutation
@@ -446,7 +502,7 @@ mod tests {
         assert_eq!(config.concurrency, Some(4));
         assert_eq!(config.mutants_per_line, Some(2));
         assert_eq!(config.function_scope, Some(true));
-        assert_eq!(config.typecheck, Some(true));
+        assert_eq!(config.typecheck, Some(TypecheckMode::Survivors));
         assert_eq!(config.ignore_static, Some(true));
         assert_eq!(config.reach_selection, Some(MutationReachSelection::Check));
         assert_eq!(
@@ -455,6 +511,37 @@ mod tests {
         );
         assert_eq!(config.runner_projects, Some(vec!["unit".to_owned()]));
         assert_eq!(config.setup_timeout.as_deref(), Some("5m"));
+    }
+
+    #[test]
+    fn typecheck_takes_a_boolean_or_a_mode_name() {
+        for (value, mode, written) in [
+            ("false", TypecheckMode::Off, "false"),
+            ("true", TypecheckMode::Survivors, "true"),
+            (r#""survivors""#, TypecheckMode::Survivors, "true"),
+            (r#""all""#, TypecheckMode::All, r#""all""#),
+        ] {
+            let config = parse(&format!(r#"{{"typecheck":{value}}}"#)).expect(value);
+            assert_eq!(config.typecheck, Some(mode), "{value}");
+            let text = serde_json::to_string(&config).expect("serializes");
+            assert!(
+                text.contains(&format!(r#""typecheck":{written}"#)),
+                "{value}: {text}"
+            );
+        }
+        assert_eq!(
+            parse(r#"{"typecheck":null}"#).expect("null").typecheck,
+            None
+        );
+        for value in [r#""everything""#, r#""off""#, "1"] {
+            let error = parse(&format!(r#"{{"typecheck":{value}}}"#)).expect_err(value);
+            assert!(
+                error.contains(&format!(
+                    r#"mutation.typecheck must be true, false, "survivors" or "all" (got {value})"#
+                )),
+                "{value}: {error}"
+            );
+        }
     }
 
     #[test]

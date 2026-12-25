@@ -1387,10 +1387,21 @@
           ]
         },
         "typecheck": {
-          "description": "Type-check each surviving mutant with type-aware analysis (the same\nchecker used by `--type-aware`).\n\nSurvivors that fail type-checking are marked `compile_error` and\nexcluded from the mutation score. A survivor that removes an optional\nchaining link or nullish fallback from a receiver whose type excludes\n`null` and `undefined` gets an `equivalence_hint` note without changing\nits status or score.\n\nWhen omitted or `false`, survivors are not type-checked. Pass\n`--typecheck` on the CLI to enable.",
-          "type": [
-            "boolean",
-            "null"
+          "description": "Type-check mutants with type-aware analysis (the same checker used by\n`--type-aware`).\n\n`true` or `\"survivors\"` checks each surviving mutant after its tests.\n`\"all\"` checks each covered mutant before its tests, so a mutant that\nfails type-checking runs no test. This saves time when the tests cost\nmore than the type check.\n\nMutants that fail type-checking are marked `compile_error` and\nexcluded from the mutation score. A survivor that removes an optional\nchaining link or nullish fallback from a receiver whose type excludes\n`null` and `undefined` gets an `equivalence_hint` note without changing\nits status or score.\n\nWhen omitted or `false`, mutants are not type-checked. The\n`--typecheck` and `--typecheck=all` CLI flags take precedence.",
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "survivors",
+                "all"
+              ]
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "ignoreStatic": {

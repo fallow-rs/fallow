@@ -1,6 +1,7 @@
 //! Mutation run inputs shared across the process boundary.
 use super::AnalysisOptions;
 use fallow_output::{GateName, GateOutcome, GateOutcomes, GateStatus, MutationReport};
+pub use fallow_types::mutation_typecheck::TypecheckMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -253,11 +254,14 @@ pub struct RunOptions<Operators, Authored> {
     /// report does not make the worktree dirty. A relative path is relative
     /// to the process directory, as the caller writes it.
     pub output_paths: Vec<PathBuf>,
-    /// Type-check each survived mutant through the TypeScript-Go companion
-    /// of `--type-aware`. A survivor whose mutated file does not type-check
-    /// becomes `compile_error` and leaves the score. The run fails before
-    /// the tests start when no trusted companion exists.
-    pub typecheck: bool,
+    /// Which mutants to type-check through the TypeScript-Go companion of
+    /// `--type-aware`: none, the survivors after their tests, or each
+    /// covered mutant before its tests. A mutant whose mutated file does not
+    /// type-check becomes `compile_error` and leaves the score. The run fails
+    /// before the tests start when no trusted companion exists. The wire form
+    /// is a boolean, or `"all"`.
+    #[serde(with = "fallow_types::mutation_typecheck::setting")]
+    pub typecheck: TypecheckMode,
     /// Reuse the final results in the outcome journal of an interrupted
     /// earlier run, and run only the other mutants. A journal of other
     /// inputs stops the run with `FALLOW_MUTATION_RESUME_MISMATCH`. With no
@@ -473,4 +477,42 @@ pub enum MutationTestRunPreparation {
         /// Why the plan gives no facts.
         reason: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Options = RunOptions<Option<Vec<String>>, Vec<serde_json::Value>>;
+
+    /// The options cross a process boundary, and the other process can know
+    /// only the boolean form of `typecheck`.
+    #[test]
+    fn typecheck_keeps_its_boolean_wire_form() {
+        for (mode, wire) in [
+            (TypecheckMode::Off, serde_json::json!(false)),
+            (TypecheckMode::Survivors, serde_json::json!(true)),
+            (TypecheckMode::All, serde_json::json!("all")),
+        ] {
+            let options = Options {
+                typecheck: mode,
+                ..Options::default()
+            };
+            let value = serde_json::to_value(&options).expect("serializes");
+            assert_eq!(value["typecheck"], wire);
+            let read: Options = serde_json::from_value(value).expect("reads");
+            assert_eq!(read.typecheck, mode);
+        }
+        let read: Options =
+            serde_json::from_value(serde_json::json!({ "typecheck": "survivors" })).expect("name");
+        assert_eq!(read.typecheck, TypecheckMode::Survivors);
+        let error = serde_json::from_value::<Options>(serde_json::json!({ "typecheck": "off" }))
+            .expect_err("not a wire value");
+        assert!(
+            error
+                .to_string()
+                .contains(r#"expected true, false, "survivors" or "all""#),
+            "{error}"
+        );
+    }
 }

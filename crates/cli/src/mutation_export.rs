@@ -278,12 +278,16 @@ fn schema_status(mutant: &SavedMutant, status: MutantStatus) -> (&'static str, O
                     .collect();
                 format!(" ({})", codes.join(", "))
             };
-            (
-                "CompileError",
-                Some(format!(
+            let reason = if mutant.rejected_before_tests {
+                format!(
+                    "No test ran: the type check before the tests rejected the mutated file{codes}."
+                )
+            } else {
+                format!(
                     "Each covering test passed, but the mutated file does not type-check{codes}."
-                )),
-            )
+                )
+            };
+            ("CompileError", Some(reason))
         }
         MutantStatus::NotKilledByTarget => (
             "Ignored",

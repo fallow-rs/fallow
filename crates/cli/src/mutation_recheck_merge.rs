@@ -131,7 +131,7 @@ pub fn merge(
             continue;
         };
         if !fallow_output::is_reverted_change(mutant) {
-            move_in_function(&mut report.functions, mutant, earlier.status);
+            move_in_function(&mut report.functions, mutant, &earlier);
         }
         report.mutants[index] = earlier;
         carried += 1;
@@ -395,7 +395,7 @@ pub(super) fn recount_functions(
     {
         let location = &mutant.location;
         if let Some(group) = group_of(functions, mutant, |_| true) {
-            group.counts.add(mutant.status);
+            group.counts.add_result(mutant);
             if mutant.status == MutantStatus::Survived {
                 group.survived.push(location.mutant_id.clone());
             }
@@ -437,19 +437,19 @@ fn group_of<'a>(
     functions.get_mut(index)
 }
 
-/// Moves one `not-selected` mutant of its function group to `status`. The
-/// group must still count a pruned mutant.
+/// Moves one `not-selected` mutant of its function group to the status of its
+/// `earlier` result. The group must still count a pruned mutant.
 pub(super) fn move_in_function(
     functions: &mut [MutationFunctionResult],
     mutant: &MutantResult,
-    status: MutantStatus,
+    earlier: &MutantResult,
 ) {
     let Some(group) = group_of(functions, mutant, |group| group.counts.pruned > 0) else {
         return;
     };
     group.counts.remove(MutantStatus::Pruned);
-    group.counts.add(status);
-    if status == MutantStatus::Survived {
+    group.counts.add_result(earlier);
+    if earlier.status == MutantStatus::Survived {
         group.survived.push(mutant.location.mutant_id.clone());
     }
     group.score = group.counts.score();

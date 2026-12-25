@@ -7,7 +7,7 @@ use crate::json_style::JsonStyle;
 use clap::{Args, Subcommand};
 use fallow_config::{MutationConfig, OutputFormat};
 use fallow_engine::programmatic::AnalysisOptions;
-use fallow_engine::programmatic::mutation::{DryRunScope, MutationRunScope};
+use fallow_engine::programmatic::mutation::{DryRunScope, MutationRunScope, TypecheckMode};
 use fallow_output::ProgrammaticError;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,6 +48,15 @@ pub enum RetryScopeFlag {
     File,
     /// Only the tests of the first run.
     Covering,
+}
+
+/// The values of `--typecheck`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum TypecheckFlag {
+    /// Check the survivors after their tests.
+    Survivors,
+    /// Check each covered mutant before its tests.
+    All,
 }
 
 #[derive(clap::Args)]
@@ -379,12 +388,23 @@ pub struct MutationArgs {
     pub runner_projects: Vec<String>,
     /// Type-check each survived mutant through the type-aware
     /// companion. A survivor that does not type-check becomes
-    /// `compile_error` and leaves the score. An optional-chaining or
+    /// `compile_error` and leaves the score. `--typecheck=all` checks each
+    /// covered mutant before its tests, so a mutant that does not type-check
+    /// runs no test. Write the value with `=`. An optional-chaining or
     /// nullish-fallback survivor on a receiver whose type excludes `null` and
     /// `undefined` gets an advisory `equivalence_hint`. Its status and the
-    /// score do not change.
-    #[arg(long, help_heading = "Detection")]
-    pub typecheck: bool,
+    /// score do not change (default: the `mutation.typecheck` key, else no
+    /// check).
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "survivors",
+        help_heading = "Detection"
+    )]
+    pub typecheck: Option<TypecheckFlag>,
     /// Continue an interrupted or partial run: reuse the killed and confirmed
     /// survived mutants in its journal and run only the others. A journal of
     /// other inputs exits 2.
@@ -706,7 +726,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             .chain(recheck_report_file(input))
             .map(absolute_output_path)
             .collect(),
-        typecheck: input.args.typecheck || input.config.typecheck == Some(true),
+        typecheck: typecheck_mode(input),
         resume: input.args.resume,
         kill_matrix: input.args.kill_matrix,
         kill_matrix_targets: input.args.kill_matrix_for.clone(),
@@ -768,9 +788,9 @@ pub(super) fn refuse_run_flags_in_plan(args: &MutationArgs) -> Result<(), Progra
             "--verdicts joins the results of a run; a plan has no results",
             "mutation.verdicts",
         ))
-    } else if args.typecheck {
+    } else if args.typecheck.is_some() {
         Some((
-            "--typecheck checks the survivors of a run; a plan has no survivors",
+            "--typecheck checks the mutants of a run; a plan has no survivors and runs no mutant",
             "mutation.typecheck",
         ))
     } else if args.kill_matrix {
@@ -903,6 +923,15 @@ fn setup_timeout(input: &MutationCliInput<'_>) -> Result<Option<Duration>, Progr
             "mutation.setupTimeout",
         )
     })
+}
+
+/// The type check mode of the run: the flag, else the config key, else off.
+fn typecheck_mode(input: &MutationCliInput<'_>) -> TypecheckMode {
+    match input.args.typecheck {
+        Some(TypecheckFlag::Survivors) => TypecheckMode::Survivors,
+        Some(TypecheckFlag::All) => TypecheckMode::All,
+        None => input.config.typecheck.unwrap_or_default(),
+    }
 }
 
 /// The retry scope of the run: the flag, else the config key, else `file`.

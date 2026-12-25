@@ -25,15 +25,17 @@ use fallow_output::{
 };
 use fallow_types::envelope::ElapsedMs;
 
-use super::mutation_after_run::{reverted_section, scored_results};
+use super::mutation_after_run::{AfterRun, reverted_section, scored_results};
 pub(super) use super::mutation_authored::schedule_plan;
 use super::mutation_authored::{has_unretried, validated_authored, write_run};
 use super::mutation_cache::{dry_run_cache, key_files, open_result_cache, store_results};
 use super::mutation_observe::{ObservePass, observe_pass};
+use super::mutation_precheck::precheck_of;
 use super::mutation_record::record_and_search;
 use super::mutation_runner_options::{runner_config, runner_projects};
 use super::mutation_test_run_facts::TestRunFacts;
 use super::mutation_witness::WitnessSearch;
+use super::mutation_workers::default_concurrency;
 use super::mutation_worktree::{
     WorktreeEnd, path_noun, prepare_planned, settle_run, with_worktree_facts, worktree_check,
 };
@@ -65,6 +67,7 @@ use crate::mutation::scheduler::{
 };
 use crate::mutation::setup_timeout::longer_setup_timeout;
 use crate::mutation::transport::ProcessSpawner;
+use crate::mutation::typecheck_precheck::TypecheckPrecheck;
 use crate::mutation::worktree::canonical_path;
 use crate::mutation::{
     MutationProgress, MutationProgressSink, MutationRunOptions, MutationRunScope,
@@ -559,6 +562,9 @@ pub(super) struct Execution {
     pub(super) witness: Option<WitnessSearch>,
     /// The observe pass of `--survivor-causes`. `None` without the flag.
     pub(super) observe: Option<ObservePass>,
+    /// The type check of the mutants before their tests. `None` without
+    /// `--typecheck=all`.
+    pub(super) precheck: Option<Arc<TypecheckPrecheck>>,
     /// The authored run directory of the run. The witness search after the
     /// execution still reads it.
     _authored_run_dir: Option<AuthoredRunDir>,
@@ -577,6 +583,7 @@ impl Execution {
             record: None,
             witness: None,
             observe: None,
+            precheck: None,
             _authored_run_dir: None,
         }
     }
@@ -898,6 +905,7 @@ fn execute(
     options: &MutationRunOptions,
     planned: &Planned,
     deadline: Option<Instant>,
+    checker: &Arc<dyn crate::type_aware::Typechecker>,
     progress: MutationProgressSink<'_>,
 ) -> ProgrammaticResult<Execution> {
     let plan = &planned.plan;
@@ -945,6 +953,7 @@ fn execute(
             dry_run_cache(keys, &mutation_cache, (planned, &root), operators, &init)
         });
     let test_run = TestRunFacts::open_for(&mutation_cache, dry_cache.as_ref(), &root);
+    let precheck = precheck_of(options, planned, checker);
     let config = ScheduleConfig {
         init,
         runner: range.clone(),
@@ -955,9 +964,7 @@ fn execute(
             IGNORE_STATIC: planned.ignore_static,
         }),
         targets: options.kill_matrix_targets.clone(),
-        concurrency: options
-            .concurrency
-            .unwrap_or_else(super::mutation_workers::default_concurrency),
+        concurrency: options.concurrency.unwrap_or_else(default_concurrency),
         runner_timeout: options.runner_timeout.unwrap_or(DEFAULT_RUNNER_TIMEOUT),
         deadline,
         clock: Arc::new(SystemClock),
@@ -967,6 +974,7 @@ fn execute(
         reach: super::mutation_reach::schedule_config(options, plan, dry_cache.as_ref()),
         retry_scope: options.retry_scope,
         mutant_time_cap: options.mutant_time_cap.resolve(options.kill_matrix),
+        precheck: precheck.clone().map(|precheck| precheck as _),
         dry_run_scope: options.dry_run_scope,
     };
     let spawner = ProcessSpawner {
@@ -993,6 +1001,7 @@ fn execute(
         record,
         witness,
         observe,
+        precheck,
         _authored_run_dir: authored_run_dir,
         outcome: Some(outcome),
         runner,
@@ -1038,14 +1047,18 @@ fn run_findings(
 }
 
 /// The wall time of each phase. A run that started no companion has only
-/// the plan and the type check times.
+/// the plan and the type check times. The scheduler runs the type check
+/// before the tests inside its mutant phase, so that part moves to the type
+/// check time.
 fn run_timings(
     outcome: Option<&ScheduleOutcome>,
     setup_ms: u64,
     plan_ms: u64,
-    typecheck: Duration,
+    after: &AfterRun,
 ) -> MutationTimings {
-    let typecheck_ms = millis(typecheck);
+    let typecheck_ms = millis(after.typecheck.elapsed + after.overlay_typecheck.elapsed);
+    let output = after.typecheck.output.as_ref();
+    let before_tests_ms = output.and_then(|output| output.precheck_ms).unwrap_or(0);
     outcome.map_or_else(
         || MutationTimings {
             plan_ms,
@@ -1056,7 +1069,7 @@ fn run_timings(
             plan_ms,
             setup_ms: setup_ms + millis(outcome.timings.setup),
             dry_run_ms: millis(outcome.timings.dry_run),
-            mutants_ms: millis(outcome.timings.mutants),
+            mutants_ms: millis(outcome.timings.mutants).saturating_sub(before_tests_ms),
             retry_ms: millis(outcome.timings.retry),
             retry_wide_worker_ms: millis(outcome.timings.retry_wide_worker),
             overlay_ms: millis(outcome.timings.overlay),
@@ -1065,21 +1078,23 @@ fn run_timings(
     )
 }
 
-/// Refuses a run with the survivor type check before the tests start when no
-/// trusted type-aware companion exists.
+/// Refuses a run with the type check before the tests start when no trusted
+/// type-aware companion exists.
 fn guard_typecheck_companion(
-    enabled: bool,
-    root: &Path,
+    options: &MutationRunOptions,
+    planned: &Planned,
     checker: &dyn crate::type_aware::Typechecker,
 ) -> ProgrammaticResult<()> {
-    if !enabled {
+    if !options.typecheck.is_on() {
         return Ok(());
     }
-    checker.discover(root).map_err(|message| {
-        mutation_error("FALLOW_MUTATION_TYPECHECK_UNAVAILABLE", message)
-            .with_help("install the fallow-type-aware companion, or run without --typecheck")
-            .with_context("mutation.typecheck")
-    })
+    checker
+        .discover(planned.resolved.root())
+        .map_err(|message| {
+            mutation_error("FALLOW_MUTATION_TYPECHECK_UNAVAILABLE", message)
+                .with_help("install the fallow-type-aware companion, or run without --typecheck")
+                .with_context("mutation.typecheck")
+        })
 }
 
 /// Plans the mutants, runs the project tests against each planned mutant,
@@ -1120,10 +1135,12 @@ pub fn run_mutation_with_progress(
     options: &MutationRunOptions,
     progress: MutationProgressSink<'_>,
 ) -> ProgrammaticResult<MutationReport> {
-    run_with_typechecker(options, progress, &crate::type_aware::Unavailable)
+    let checker: Arc<dyn crate::type_aware::Typechecker> = Arc::new(crate::type_aware::Unavailable);
+    run_with_typechecker(options, progress, &checker)
 }
 
-/// Run with a host-provided semantic companion for survivor diagnostics.
+/// Run with a host-provided semantic companion for the type check of the
+/// mutants.
 ///
 /// # Errors
 ///
@@ -1131,7 +1148,7 @@ pub fn run_mutation_with_progress(
 pub fn run_with_typechecker(
     options: &MutationRunOptions,
     progress: MutationProgressSink<'_>,
-    checker: &dyn crate::type_aware::Typechecker,
+    checker: &Arc<dyn crate::type_aware::Typechecker>,
 ) -> ProgrammaticResult<MutationReport> {
     let validated = validated_authored(options)?;
     let options = validated.as_ref().unwrap_or(options);
@@ -1140,16 +1157,16 @@ pub fn run_with_typechecker(
         .time_budget
         .and_then(|budget| started.checked_add(budget));
     let (planned, start_snapshot) = prepare_planned(options)?;
-    guard_typecheck_companion(options.typecheck, planned.resolved.root(), checker)?;
+    guard_typecheck_companion(options, &planned, checker.as_ref())?;
     let normalized = with_normalized_targets(options, planned.resolved.root())?;
     let options = normalized.as_ref().unwrap_or(options);
     let plan_ms = millis(started.elapsed());
-    let execution = execute(options, &planned, deadline, progress);
+    let execution = execute(options, &planned, deadline, checker, progress);
     progress(MutationProgress::Finalize);
     let settle = || settle_run(start_snapshot.as_ref(), &planned, &options.output_paths);
     let mut execution = execution.map_err(|error| with_worktree_facts(error, &settle()))?;
     let (scored_plan, mut results, after, authored) =
-        scored_results(options, &planned, &execution, checker);
+        scored_results(options, &planned, &execution, checker.as_ref());
     let reach_audit = super::mutation_reach::take_audit(options, &mut execution, &mut results);
     let outcome = execution.outcome.as_ref();
     let plan = scored_plan.as_ref();
@@ -1174,15 +1191,11 @@ pub fn run_with_typechecker(
             .map_or(&[], |outcome| outcome.undiscovered_test_files.as_slice()),
         promoted: outcome.map_or(&[], |outcome| outcome.promoted.as_slice()),
     });
+    let timings = run_timings(outcome, execution.setup_ms, plan_ms, &after);
     let mut errors = run_findings(plan, outcome, &changed_paths, check_error);
+    errors.extend(after.precheck_finding);
     errors.extend(after.typecheck.finding);
     errors.extend(after.overlay_typecheck.finding);
-    let timings = run_timings(
-        outcome,
-        execution.setup_ms,
-        plan_ms,
-        after.typecheck.elapsed + after.overlay_typecheck.elapsed,
-    );
     let mut report = MutationReport {
         id_epoch: plan.id_epoch,
         schema_version: MutationSchemaVersion::V1,

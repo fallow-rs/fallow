@@ -36644,7 +36644,7 @@
               "type": "null"
             }
           ],
-          "description": "The type check of the survivors. Absent when the run did not check\nthem (`--typecheck` not set)."
+          "description": "The type check of the mutants. Absent when the run did not check\nthem (`--typecheck` not set)."
         },
         "recheck": {
           "anyOf": [
@@ -37298,7 +37298,7 @@
         {
           "type": "string",
           "const": "compile_error",
-          "description": "Each covering test passed, but the mutated file does not type-check.\nOnly a run with the type check of survivors gives this status. The\nmutant does not count in the score."
+          "description": "The mutated file does not type-check. Only a run with `--typecheck`\ngives this status: to a survivor after its tests, or with\n`--typecheck=all` to a mutant that ran no test. The mutant does not\ncount in the score."
         },
         {
           "type": "string",
@@ -37353,7 +37353,11 @@
         },
         "compile_error": {
           "type": "integer",
-          "description": "Survived mutants that do not type-check. A report from a version\nbefore `--typecheck` has no such field, so it reads as 0."
+          "description": "Mutants that do not type-check. A report from a version before\n`--typecheck` has no such field, so it reads as 0."
+        },
+        "compile_error_before_tests": {
+          "type": "integer",
+          "description": "The `compile_error` mutants that ran no test, because the type check\nbefore the tests rejected them (`--typecheck=all`). They are part of\n`compile_error`. Absent when zero."
         },
         "not_killed_by_target": {
           "type": "integer",
@@ -37806,6 +37810,10 @@
           },
           "description": "The TypeScript diagnostic codes of the new errors of a\n`compile_error` mutant, sorted, at most 8."
         },
+        "rejected_before_tests": {
+          "type": "boolean",
+          "description": "True for a `compile_error` mutant that ran no test, because the type\ncheck before the tests rejected it (`--typecheck=all`). Absent for a\n`compile_error` mutant that survived its tests first."
+        },
         "equivalence_hint": {
           "anyOf": [
             {
@@ -38096,7 +38104,7 @@
       "properties": {
         "code": {
           "type": "string",
-          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,\n`unreliable-baseline`, `worktree-changed` or `worktree-check-failed`."
+          "description": "A stable kebab-case code: `cache-write-failed`,\n`duplicate-test-ids`, `journal-write-failed`,\n`reach-selection-violation`, `runtime-error`, `skipped-tests`,\n`static-map-miss`, `test-files-not-discovered`,\n`typecheck-before-tests-failed`, `typecheck-failed`,\n`unreliable-baseline`, `worktree-changed` or `worktree-check-failed`."
         },
         "message": {
           "type": "string",
@@ -38140,7 +38148,7 @@
         },
         "mutants_ms": {
           "type": "integer",
-          "description": "The mutant runs."
+          "description": "The mutant runs. The type check before the tests\n(`--typecheck=all`) counts in `typecheck_ms` only."
         },
         "retry_ms": {
           "type": "integer",
@@ -38156,7 +38164,7 @@
         },
         "typecheck_ms": {
           "type": "integer",
-          "description": "The type check of the survivors. Zero when the run did not check\nthem."
+          "description": "The type check of the mutants, before and after their tests. Zero\nwhen the run did not check them."
         }
       },
       "required": [
@@ -38697,7 +38705,7 @@
         },
         "survivors": {
           "type": "integer",
-          "description": "The survivors that the type check received."
+          "description": "The survivors that the type check received after their tests. A\nsurvivor with a result from before its tests is not in it."
         },
         "checked": {
           "type": "integer",
@@ -38717,6 +38725,45 @@
             "$ref": "#/definitions/MutationTypecheckSkip"
           },
           "description": "The survivors that the checker did not check, by reason."
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TypecheckMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Which mutants the run type-checks: `survivors` or `all`. Never `off`,\nbecause a run without the type check has no `typecheck` object."
+        },
+        "prechecked": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The mutants that the checker checked before their tests. Present only\nin the `all` mode, as are the next three fields."
+        },
+        "compile_errors_before_tests": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The `prechecked` mutants that do not type-check. They have the status\n`compile_error` and ran no test."
+        },
+        "unchecked_before_tests": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The mutants without a result from before their tests: the checker\ncannot check the file, the check failed, or the time budget ended.\nThey ran their tests, and the survivors among them got the check after\nthe tests."
+        },
+        "precheck_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The wall time of the check before the tests, in milliseconds. It is\npart of `timings.typecheck_ms`."
         }
       },
       "required": [
@@ -38725,7 +38772,7 @@
         "checked",
         "compile_errors"
       ],
-      "description": "The type check of the survivors (`--typecheck`)."
+      "description": "The type check of the mutants (`--typecheck`).\n\nThe counts of the check after the tests and of the check before the tests\n(`--typecheck=all`) are separate: no mutant is in both."
     },
     "MutationTypecheckSkip": {
       "type": "object",
@@ -54828,6 +54875,26 @@
         "span"
       ],
       "description": "The source position of a skipped mutant. No source text."
+    },
+    "TypecheckMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "off",
+          "description": "No type check."
+        },
+        {
+          "type": "string",
+          "const": "survivors",
+          "description": "The survivors, after their tests."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "Each covered mutant, before its tests. A mutant that does not\ntype-check runs no test."
+        }
+      ],
+      "description": "Which mutants `fallow mutation` type-checks."
     },
     "FindingLocation": {
       "type": "object",

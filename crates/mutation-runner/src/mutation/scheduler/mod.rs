@@ -21,7 +21,7 @@ use super::protocol::{
 use super::setup_timeout::{self_check_help, setup_timeout_hint};
 use super::transport::{CompanionLink, CompanionSpawner, SpawnFailure};
 use super::{DryRunScope, MutationProgress, MutationProgressSink, RetryScope};
-use reserve::{CompanionStart, PhaseDeadline, Retry};
+use reserve::PhaseDeadline;
 
 mod adopt;
 mod attempt;
@@ -35,14 +35,17 @@ mod dry_store;
 mod error_kill;
 mod evidence;
 mod findings;
+mod first_pass;
 mod isolated_kill;
 mod jobs;
 mod kill_order;
 mod loop_rest;
 mod overlay;
 mod partial_kill;
+mod precheck;
 mod primary;
 pub use overlay::{OverlayOutcome, ScheduledOverlay};
+pub use precheck::{MutantPrecheck, PrecheckCandidate};
 mod time_cap;
 mod timeout_check;
 mod timeout_confirm;
@@ -70,15 +73,15 @@ pub use dry_store::StoredTest;
 use dry_store::joined_dry_phase;
 pub use dry_store::{DryRunEntry, DryRunLookup, StoredDryRun};
 use findings::{no_covering_test_message, undiscovered_finding};
+use first_pass::{record_first_runs, run_first_pass};
 use jobs::build_jobs;
 pub use primary::with_listed_test_files;
 use primary::{Primary, start_primary};
-use targets::{TargetFiles, check_targets, config_targets, retries_unique_kill};
+use targets::{TargetFiles, check_targets, config_targets};
 pub use unreliable::LostCoverage;
 use window::{loop_budget_ms, round_ms, scaled_ms, timeout_ms};
 mod stored;
 
-use stored::journal_first_run;
 pub use stored::overlay_entry_id;
 pub use stored::{CachedResult, OutcomeJournal, ResultLookup};
 
@@ -229,6 +232,8 @@ pub struct ScheduleConfig {
     pub retry_scope: RetryScope,
     /// The cap of the estimated test time of one mutant (issue #5501).
     pub mutant_time_cap: Option<Duration>,
+    /// The check that settles mutants before their tests (issue #7164).
+    pub precheck: Option<Arc<dyn MutantPrecheck>>,
 }
 
 fallow_types::flag_set! {
@@ -1602,141 +1607,6 @@ fn mark_unreached_pending(
     }
 }
 
-/// Records the first run of each mutant. Gives the survivors and the
-/// timeouts to run again, and the evidence of their first run. A survivor of
-/// a shared process stays `pending` until its retry decides.
-fn record_first_runs(
-    config: &ScheduleConfig,
-    outcome: &mut ScheduleOutcome,
-    facts: &DryRunFacts,
-    memo: &ControlMemo,
-    attempts: Vec<(Job, Attempt)>,
-) -> (Vec<Job>, FxHashMap<String, Vec<MutantAttempt>>) {
-    let mut suspects = Vec::new();
-    let mut first_runs = FxHashMap::default();
-    for (job, mut attempt) in attempts {
-        outcome.lost_coverage.note_run(&job, &attempt);
-        let mut suspect = match retry_of(
-            config.flags.contains(ScheduleConfigFlags::TARGET_FULL),
-            &job,
-            &attempt,
-        ) {
-            Retry::Confirmation if attempt.is_unproven_survivor() => {
-                Some(job.clone().for_confirmation().confirming_shared_pass())
-            }
-            Retry::Confirmation => Some(job.clone().for_confirmation()),
-            Retry::DoubledTimeout => Some({
-                let base = job.clone().with_doubled_timeout();
-                Job {
-                    flags: base.flags.with_value(
-                        JobFlags::WATCHDOG_RETRY,
-                        attempt.flags.contains(AttemptFlags::NO_RESULT),
-                    ),
-                    ..base
-                }
-            }),
-            Retry::Same => Some(Job {
-                flags: job.flags.with_value(
-                    JobFlags::ERROR_KILL_RETRY,
-                    attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED),
-                ),
-                ..job.clone()
-            }),
-            Retry::None => None,
-        };
-        if let Some(suspect) = &mut suspect {
-            suspect.flags = suspect.flags.without(JobFlags::SHARE_PROCESS);
-        }
-        if let Some(suspect) = &mut suspect
-            && matches!(
-                attempt.status,
-                MutantStatus::Timeout | MutantStatus::Survived
-            )
-            && (!attempt.dropped_tests.is_empty()
-                || attempt.flags.contains(AttemptFlags::UNCHECKED_TESTS))
-        {
-            // The first pass ran without every covering test, so a timed-out
-            // retry does not confirm the full test set for the cache or the
-            // journal.
-            suspect.cache_key = None;
-        }
-        if let Some(suspect) = suspect {
-            first_runs.insert(job.id.clone(), attempt.records().collect());
-            suspects.push(suspect);
-        }
-        if attempt.is_unproven_survivor() {
-            attempt.status = MutantStatus::Pending;
-        }
-        record(outcome.workers, outcome, facts, memo, job, attempt);
-    }
-    (suspects, first_runs)
-}
-
-/// How the retry phase runs `job` again after its first `attempt`. The time
-/// reserve of the first pass and the journal use the same rule.
-///
-/// A static survivor that ran each covering test gets no retry (issue
-/// #5607). Its retry runs the same tests again in a new companion, because
-/// a static job has no confirmation set, so the retry can only give `flaky`
-/// and never a new killer. Of 135 such retries in saved reports, none
-/// changed the status, and on a large project each one cost as much as the
-/// first run. A dropped test keeps the retry: a new companion can run it.
-fn retry_of(target_full: bool, job: &Job, attempt: &Attempt) -> Retry {
-    // Isolation resolves the worker failure. A timeout in that worker
-    // still needs its own confirmation (#6597).
-    match attempt.status {
-        MutantStatus::Survived if attempt.is_unproven_survivor() => Retry::Confirmation,
-        MutantStatus::Survived
-            if attempt.host_retry.is_some()
-                || (job.flags.contains(JobFlags::STATIC_MUTANT)
-                    && attempt.dropped_tests.is_empty()) =>
-        {
-            Retry::None
-        }
-        MutantStatus::Survived => Retry::Confirmation,
-        MutantStatus::Timeout if !attempt.flags.contains(AttemptFlags::SETTLED) => {
-            Retry::DoubledTimeout
-        }
-        MutantStatus::Killed
-            if retries_unique_kill(target_full, job, attempt)
-                || attempt.flags.contains(AttemptFlags::ERROR_KILL_UNCONFIRMED) =>
-        {
-            Retry::Same
-        }
-        _ => Retry::None,
-    }
-}
-
-/// Runs the first pass of `jobs` on the companions of the dry run, inside
-/// the time budget less the time reserve of the retries.
-fn run_first_pass(
-    runner: PhaseRunner<'_>,
-    facts: &DryRunFacts,
-    (jobs, phase_files, links, job_start): (Vec<Job>, &[String], Vec<WarmLink>, &JobStart),
-    outcome: &mut ScheduleOutcome,
-) -> Result<Vec<(Job, Attempt)>, ScheduleError> {
-    let config = runner.config;
-    let finished = |job: &Job, attempt: &Attempt| {
-        journal_first_run(config, job, attempt);
-    };
-    let start = CompanionStart::new(
-        outcome.timings.setup,
-        runner.first_dry_run,
-        facts,
-        runner.index.is_some(),
-    );
-    let (attempts, workers) = run_phase(
-        runner,
-        phase_files,
-        jobs.into_iter().map(Job::for_first_pass).collect(),
-        PhaseDeadline::first_pass(config, start),
-        (links, &finished, facts, Some(job_start)),
-        |done, total| MutationProgress::Mutants { done, total },
-    )?;
-    outcome.workers = workers;
-    Ok(attempts)
-}
-
 /// The dry-run test ids that the `--kill-matrix-for` targets select. `None`
 /// outside target mode.
 type TargetIds = Option<FxHashSet<String>>;
@@ -1881,6 +1751,8 @@ pub fn run_schedule_with_progress(
     outcome.reach_audit = (config.dry_run_scope == DryRunScope::AllListed)
         .then(|| dry_facts::reach_audit(plan, &facts, &dry_files, &phase.shares));
     let start = JobStart::for_run(plan, config, &outcome);
+    let (jobs, phase_files) =
+        precheck::settle_uncompilable(runner, (jobs, phase_files), &mut outcome);
     let first = (jobs, phase_files.as_slice(), links, &start);
     let attempts = run_first_pass(runner, &facts, first, &mut outcome)?;
     outcome.timings.mutants = config

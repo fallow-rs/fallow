@@ -805,8 +805,21 @@ fn decision_row_maps_each_state() {
         (
             Neutral,
             "partial: 40 of 120 mutants ran".to_owned(),
-            changed
+            changed.clone()
         )
+    );
+    let mut rejected = partial_time_budget();
+    rejected.counts.compile_error = 25;
+    rejected.counts.compile_error_before_tests = 20;
+    rejected.counts.pending -= 25;
+    assert_eq!(
+        row(&rejected),
+        (
+            Neutral,
+            "partial: 45 of 120 mutants ran".to_owned(),
+            changed
+        ),
+        "the 20 mutants without a test run did not run"
     );
     assert_eq!(
         row(&MutationCiView {

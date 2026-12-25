@@ -121,7 +121,17 @@ fn ignored_statuses_say_why() {
         ),
         "Ignored: static mutant skipped by `--ignore-static` / `mutation.ignoreStatic`."
     );
-    assert!(reason("compile_error", &json!({ "type_error_codes": [2322] })).contains("TS2322"));
+    assert_eq!(
+        reason("compile_error", &json!({ "type_error_codes": [2322] })),
+        "Each covering test passed, but the mutated file does not type-check (TS2322)."
+    );
+    assert_eq!(
+        reason(
+            "compile_error",
+            &json!({ "type_error_codes": [2322], "rejected_before_tests": true })
+        ),
+        "No test ran: the type check before the tests rejected the mutated file (TS2322)."
+    );
 }
 
 #[test]

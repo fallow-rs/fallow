@@ -254,6 +254,7 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
         resumed: false,
         carried: false,
         type_error_codes: Vec::new(),
+        rejected_before_tests: false,
         equivalence_hint: None,
         witness: None,
         timeout_cause: None,
@@ -304,6 +305,9 @@ fn mutant_result(mutant: &PlannedMutant, outcome: Option<&ScheduleOutcome>) -> M
             cached: result.flags.contains(MutantOutcomeFlags::CACHED),
             resumed: result.flags.contains(MutantOutcomeFlags::RESUMED),
             timeout_cause: result.timeout_cause,
+            // The scheduler gives this status only without a test run. The
+            // check of the survivors sets it later, on the report results.
+            rejected_before_tests: result.status == MutantStatus::CompileError,
             // Target mode (`no-target-coverage`) and `--ignore-static`
             // (`ignored-static`) prune mutants after the dry run.
             prune_reason: (result.status == MutantStatus::Pruned)
@@ -354,7 +358,7 @@ pub fn function_results(
             score: None,
             survived: Vec::new(),
         });
-        group.counts.add(result.status);
+        group.counts.add_result(result);
         if result.status == MutantStatus::Survived {
             group.survived.push(result.location.mutant_id.clone());
         }
@@ -579,7 +583,7 @@ pub fn baseline_blocked_run_error(report: &MutationReport) -> Option<Programmati
     let mut counts = MutationStatusCounts::default();
     let mut has_ignored_static = false;
     for mutant in &report.mutants {
-        counts.add(mutant.status);
+        counts.add_result(mutant);
         if mutant.status == MutantStatus::Pruned
             && mutant.prune_reason.as_deref() == Some(fallow_output::IGNORED_STATIC_REASON)
         {

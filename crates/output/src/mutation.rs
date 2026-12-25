@@ -7,6 +7,7 @@
 //! The `inspect` command shows the code of one mutant.
 
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
+use fallow_types::mutation_typecheck::TypecheckMode;
 use serde::{Deserialize, Serialize};
 
 use crate::audit_test_reach::TestReachClass;
@@ -81,9 +82,10 @@ pub enum MutantStatus {
     /// A verdict marks the mutant as equivalent to the original code: no
     /// test can detect it.
     Equivalent,
-    /// Each covering test passed, but the mutated file does not type-check.
-    /// Only a run with the type check of survivors gives this status. The
-    /// mutant does not count in the score.
+    /// The mutated file does not type-check. Only a run with `--typecheck`
+    /// gives this status: to a survivor after its tests, or with
+    /// `--typecheck=all` to a mutant that ran no test. The mutant does not
+    /// count in the score.
     CompileError,
     /// Each covering `--kill-matrix-for` target test passed, and the
     /// target-first mode ran no other test. It is a final status of that
@@ -129,10 +131,15 @@ pub struct MutationStatusCounts {
     pub pending: usize,
     /// Mutants that a verdict marks as equivalent.
     pub equivalent: usize,
-    /// Survived mutants that do not type-check. A report from a version
-    /// before `--typecheck` has no such field, so it reads as 0.
+    /// Mutants that do not type-check. A report from a version before
+    /// `--typecheck` has no such field, so it reads as 0.
     #[serde(default)]
     pub compile_error: usize,
+    /// The `compile_error` mutants that ran no test, because the type check
+    /// before the tests rejected them (`--typecheck=all`). They are part of
+    /// `compile_error`. Absent when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub compile_error_before_tests: usize,
     /// Mutants that no target test kills in the target-first mode of
     /// `--kill-matrix-for`. A report from a version before this mode has no
     /// such field, so it reads as 0.
@@ -143,7 +150,8 @@ pub struct MutationStatusCounts {
 impl MutationStatusCounts {
     /// The mutants that ran against the tests: `killed`, `timeout`,
     /// `survived`, `runtime_error`, `flaky`, `compile_error` and
-    /// `not_killed_by_target`.
+    /// `not_killed_by_target`. A `compile_error` mutant that the type check
+    /// before the tests rejected did not run.
     #[must_use]
     pub const fn executed(&self) -> usize {
         self.killed
@@ -151,11 +159,23 @@ impl MutationStatusCounts {
             .saturating_add(self.survived)
             .saturating_add(self.runtime_error)
             .saturating_add(self.flaky)
-            .saturating_add(self.compile_error)
+            .saturating_add(
+                self.compile_error
+                    .saturating_sub(self.compile_error_before_tests),
+            )
             .saturating_add(self.not_killed_by_target)
     }
 
-    /// Adds one mutant with `status`.
+    /// Adds the mutant of `result`.
+    pub const fn add_result(&mut self, result: &MutantResult) {
+        self.add(result.status);
+        if result.rejected_before_tests {
+            self.compile_error_before_tests += 1;
+        }
+    }
+
+    /// Adds one mutant with `status`. [`Self::add_result`] also counts a
+    /// mutant that ran no test.
     pub const fn add(&mut self, status: MutantStatus) {
         self.total += 1;
         match status {
@@ -537,6 +557,11 @@ pub struct MutantResult {
     /// `compile_error` mutant, sorted, at most 8.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub type_error_codes: Vec<u32>,
+    /// True for a `compile_error` mutant that ran no test, because the type
+    /// check before the tests rejected it (`--typecheck=all`). Absent for a
+    /// `compile_error` mutant that survived its tests first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rejected_before_tests: bool,
     /// An advisory hint that the mutant may be equivalent to the original
     /// code. The hint never changes the status: the mutant stays `survived`
     /// and counts in the score. A person decides, and records the decision in
@@ -831,7 +856,7 @@ impl MutationSummary {
             .iter()
             .filter(|result| !crate::mutation_revert::is_reverted_change(result))
         {
-            counts.add(result.status);
+            counts.add_result(result);
             if result.status == MutantStatus::Timeout
                 && result.timeout_cause == Some(MutantTimeoutCause::Clock)
             {
@@ -974,7 +999,8 @@ pub struct MutationRunFinding {
     /// A stable kebab-case code: `cache-write-failed`,
     /// `duplicate-test-ids`, `journal-write-failed`,
     /// `reach-selection-violation`, `runtime-error`, `skipped-tests`,
-    /// `static-map-miss`, `test-files-not-discovered`, `typecheck-failed`,
+    /// `static-map-miss`, `test-files-not-discovered`,
+    /// `typecheck-before-tests-failed`, `typecheck-failed`,
     /// `unreliable-baseline`, `worktree-changed` or `worktree-check-failed`.
     pub code: String,
     /// A description.
@@ -999,7 +1025,8 @@ pub struct MutationTimings {
     /// The first dry run: the test files without dry-run facts in the
     /// cache. Near zero when each file had stored facts.
     pub dry_run_ms: u64,
-    /// The mutant runs.
+    /// The mutant runs. The type check before the tests
+    /// (`--typecheck=all`) counts in `typecheck_ms` only.
     pub mutants_ms: u64,
     /// The second runs of survived and timed-out mutants.
     pub retry_ms: u64,
@@ -1013,8 +1040,8 @@ pub struct MutationTimings {
     /// no overlay run happened.
     #[serde(default)]
     pub overlay_ms: u64,
-    /// The type check of the survivors. Zero when the run did not check
-    /// them.
+    /// The type check of the mutants, before and after their tests. Zero
+    /// when the run did not check them.
     pub typecheck_ms: u64,
 }
 
@@ -1047,15 +1074,19 @@ pub struct MutationTypecheckSkip {
     pub count: usize,
 }
 
-/// The type check of the survivors (`--typecheck`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The type check of the mutants (`--typecheck`).
+///
+/// The counts of the check after the tests and of the check before the tests
+/// (`--typecheck=all`) are separate: no mutant is in both.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationTypecheckOutput {
     /// True when the type check gave a result for each survivor that it
     /// received. False when the companion failed; the survivors then keep
     /// the status `survived`.
     pub completed: bool,
-    /// The survivors that the type check received.
+    /// The survivors that the type check received after their tests. A
+    /// survivor with a result from before its tests is not in it.
     pub survivors: usize,
     /// The survivors that the checker checked.
     pub checked: usize,
@@ -1070,6 +1101,28 @@ pub struct MutationTypecheckOutput {
     /// The survivors that the checker did not check, by reason.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<MutationTypecheckSkip>,
+    /// Which mutants the run type-checks: `survivors` or `all`. Never `off`,
+    /// because a run without the type check has no `typecheck` object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<TypecheckMode>,
+    /// The mutants that the checker checked before their tests. Present only
+    /// in the `all` mode, as are the next three fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prechecked: Option<usize>,
+    /// The `prechecked` mutants that do not type-check. They have the status
+    /// `compile_error` and ran no test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_errors_before_tests: Option<usize>,
+    /// The mutants without a result from before their tests: the checker
+    /// cannot check the file, the check failed, or the time budget ended.
+    /// They ran their tests, and the survivors among them got the check after
+    /// the tests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchecked_before_tests: Option<usize>,
+    /// The wall time of the check before the tests, in milliseconds. It is
+    /// part of `timings.typecheck_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precheck_ms: Option<u64>,
 }
 
 #[expect(
@@ -1358,7 +1411,7 @@ pub struct MutationReport {
     /// document (`--verdicts` not set).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdicts: Option<MutationVerdictJoin>,
-    /// The type check of the survivors. Absent when the run did not check
+    /// The type check of the mutants. Absent when the run did not check
     /// them (`--typecheck` not set).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typecheck: Option<MutationTypecheckOutput>,

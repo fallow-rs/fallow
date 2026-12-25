@@ -18,7 +18,7 @@ fn kill_matrix_runs_all_tests_without_bail() {
     );
 }
 
-fn all_failed(run: &RunRequest) -> Response {
+pub(super) fn all_failed(run: &RunRequest) -> Response {
     Response::Run(RunResult {
         switch_visit: None,
         mutant_id: run.mutant_id.clone(),

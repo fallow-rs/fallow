@@ -371,6 +371,8 @@ allow = [
     { path = "crates/coverage-runner/src/coverage/setup_cli.rs", max = 1 },
     { path = "crates/engine/src/programmatic/mod.rs", max = 1 },
     { path = "crates/engine/src/programmatic/mutation.rs", max = 1 },
+    # SavedMutant reads one boolean per mutant fact of the public mutation report.
+    { path = "crates/engine/src/programmatic/mutation_report.rs", max = 1 },
     { path = "crates/engine/src/programmatic/run_parity_tests.rs", max = 1 },
     # GateOptions exposes one boolean per switch in the public request format.
     { path = "crates/engine/src/programmatic/runtime/gates/options.rs", max = 1 },
