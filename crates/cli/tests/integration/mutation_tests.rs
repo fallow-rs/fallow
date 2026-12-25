@@ -861,7 +861,7 @@ fn run_printed_command(root: &Path, command: &str) -> (Option<i32>, serde_json::
 #[test]
 fn the_recheck_command_of_a_task_reaches_its_mutant() {
     let project = untested_project();
-    let root = project.path();
+    let root = &dunce::canonicalize(project.path()).expect("root");
     let inputs = root.join(".fallow/it's saved");
     fs::create_dir_all(&inputs).expect("inputs");
     let document = inputs.join("authored mutants.json");
@@ -957,7 +957,7 @@ fn the_recheck_command_of_a_task_reaches_its_mutant() {
 #[test]
 fn the_recheck_command_accepts_file_names_that_start_with_a_dash() {
     let project = untested_project();
-    let root = project.path();
+    let root = &dunce::canonicalize(project.path()).expect("root");
     fs::write(root.join(".git/info/exclude"), "/--*.json\n").expect("exclude");
     fs::write(root.join("--config.json"), "{}").expect("config");
     fs::write(
