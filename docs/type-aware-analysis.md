@@ -761,29 +761,8 @@ the member from do not give the blocker.
 The query also records these cases in `input_gaps`, in the query result and
 in `_meta.type_aware.queries[]`. Each item has a `kind` and a `count`. The
 field is absent when the query has no gap. By default, a gap does not change
-the status, the assertion or the exit code. `typeAware.unresolvedTypes` sets
-the effect of a gap:
-
-- `warn` (default): Fallow only records the gap.
-- `incomplete`: each query with a gap gets the status `partial` and the reason
-  `unresolved-types`. A `symbol-use` result becomes `no-confirmed-use`, and
-  Fallow keeps each private type leak that the checker did not confirm. A
-  query that was already `partial` keeps its first reason.
-
-With `incomplete` and `require: "complete"`, a gap fails the
-`type-aware-require` gate:
-
-```json
-{ "typeAware": { "enabled": true, "require": "complete", "unresolvedTypes": "incomplete" } }
-```
-
-With `warn` and `require: "complete"`, the gate passes a `complete` query that
-has a gap. The run then adds the note `type-aware-unresolved-types` to
-`gate_outcomes`, with `status: warn` and `enforced: false`. `observed` is the
-number of these queries. A run without `--quiet` also prints the note to
-stderr. The exit code does not change. `fallow setup type-aware status` reports
-the effective `require` and `unresolved_types`, and its human output warns
-about this combination. It runs no analysis, so it reports no count.
+the status, the assertion or the exit code. See
+[What `complete` means](#what-complete-means) for the strict setting.
 
 | `kind` | Query | `count` |
 | --- | --- | --- |
@@ -865,7 +844,92 @@ If an external framework declaration cannot be attributed to an exact package,
 Fallow records `framework-contract-provenance` and keeps the candidate.
 Warnings and stable reason codes explain each abstention class.
 
-### Svelte virtual-module exports
+### What `complete` means
+
+The word `complete` occurs at two levels in `_meta.type_aware`. It answers a
+different question at each level. At neither level does it say that the checker
+had all types.
+
+### For a program
+
+`projects[].status` is about one TypeScript program. `complete` means that the
+program has no structural error: no blocking configuration, program, syntax or
+bind diagnostic. A structural error gives the status `unavailable`, and so does a
+[Svelte virtual-module export](#svelte-virtual-module-exports).
+
+A module request that does not resolve is not a structural error. The program
+stays `complete`, and `projects[].unresolved_requests` records the request. The
+object has the total `count`, the count for each cause in `causes`, and at most
+five `samples`. It is absent when each request resolves.
+
+A declaration file above the 64 MiB limit of the checker is an exception. When
+an unresolved request needs this file, the program gets a blocking diagnostic
+that names the file.
+
+### For a query
+
+`queries[].status` is about one question, for example "does a static use of
+this export exist?". `complete` means that Fallow could do the full check in
+each program that the question needs. It does not mean that no gap exists:
+`queries[].input_gaps` records each unresolved type that can change the answer.
+
+- `complete` without `input_gaps`: Fallow found no unresolved type that can
+  change the answer.
+- `complete` with `input_gaps`: the answer is negative, and an unresolved type
+  can hide a use or a part of a public signature.
+- `partial` or `unavailable`: Fallow could not do the full check, or the strict
+  setting below does not accept a gap. `reason_code` gives the cause.
+
+A program with unresolved requests can thus have queries without a gap. These
+cases do not give a gap:
+
+- an unresolved side-effect import, for example `import "./styles.css"`
+- an unresolved request that cannot name the package of the declaration, for
+  example a dependency from the registry that is not installed. An untyped
+  read of a class member with the same name is still a gap
+- an unresolved type in the declaration files of a dependency, when no public
+  signature of the query reaches it
+- a `symbol-use` query that found a use or a contract
+
+### Set the strict gate
+
+`typeAware.unresolvedTypes` sets the effect of a gap:
+
+- `warn` (default): Fallow only records the gap.
+- `incomplete`: each query with a gap gets the status `partial` and the reason
+  `unresolved-types`. A `symbol-use` result becomes `no-confirmed-use`, and
+  Fallow keeps each private type leak that the checker did not confirm. A
+  query that was already `partial` keeps its first reason.
+
+The `type-aware-require` gate reads the status of the queries, not the status
+of the programs. To fail a run when an unresolved type can change an answer,
+set both keys:
+
+```json
+{ "typeAware": { "enabled": true, "require": "complete", "unresolvedTypes": "incomplete" } }
+```
+
+| `require` | `unresolvedTypes` | Effect of a query with a gap |
+| --- | --- | --- |
+| `best-effort` | `warn` | Fallow records the gap |
+| `best-effort` | `incomplete` | The query is `partial`, and no gate fails |
+| `complete` | `warn` | The gate passes, and the run adds a note |
+| `complete` | `incomplete` | The `type-aware-require` gate fails, and the exit code is 1 |
+
+`--type-aware-require complete` sets `require` for one run. `unresolvedTypes`
+has no flag.
+
+The note is `type-aware-unresolved-types` in `gate_outcomes`, with
+`status: warn` and `enforced: false`. `observed` is the number of queries with
+a gap. A run without `--quiet` also prints the note to stderr. The exit code
+does not change. `fallow setup type-aware status` reports the effective
+`require` and `unresolved_types`, and its human output warns about this
+combination. It runs no analysis, so it reports no count.
+
+Install the dependencies and build the workspace packages before a strict run.
+`projects[].unresolved_requests` shows the requests that do not resolve.
+
+## Svelte virtual-module exports
 
 TypeScript-Go's raw project host does not currently expose the virtual
 TypeScript modules that Svelte language tooling creates for `.svelte` files.
