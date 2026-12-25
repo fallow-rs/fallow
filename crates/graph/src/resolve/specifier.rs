@@ -11,7 +11,7 @@ use fallow_types::extract::StyleImport;
 
 use super::css_style_subpath::{
     is_bare_style_package_reference, is_bare_style_subpath, is_plain_css_file,
-    resolve_failed_css_style_subpath, try_css_relative_subpath_fallback,
+    resolve_failed_css_style_subpath, try_css_bare_name_fallback,
 };
 use super::extension_alias::{build_extension_aliases, extension_alias_matches};
 #[cfg(test)]
@@ -1230,7 +1230,7 @@ fn resolve_failed_regular_specifier(
     is_bare: bool,
     matches_tsconfig_path_alias: bool,
 ) -> ResolveResult {
-    if let Some(result) = try_css_relative_subpath_fallback(ctx, from_file, specifier, style) {
+    if let Some(result) = try_css_bare_name_fallback(ctx, from_file, specifier, style) {
         return result;
     }
     // A scheme module needs no valid package name, and a stylesheet can import

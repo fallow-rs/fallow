@@ -6,6 +6,7 @@ use fallow_types::extract::StyleImport;
 
 use super::path_info::{extract_package_name, is_bare_specifier, is_valid_package_name};
 use super::specifier::resolve_specifier;
+use super::style_context::{StyleLookup, style_lookup};
 use super::types::{ResolveContext, ResolveResult};
 use super::url_suffix::installed_package_dir;
 use super::workspace_alias::{aliased_specifier, resolve_failed_bare_package_specifier};
@@ -38,7 +39,19 @@ pub(super) fn is_bare_style_package_reference(specifier: &str) -> bool {
     is_bare_style_subpath(specifier) || extract_package_name(specifier) == specifier
 }
 
-pub(super) fn try_css_relative_subpath_fallback(
+/// Try the other meaning of a stylesheet name after its first lookup missed: the
+/// package for `./animate.css`, and the local file for `components/button.css`.
+pub(super) fn try_css_bare_name_fallback(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    try_css_named_package_fallback(ctx, from_file, specifier, style)
+        .or_else(|| try_css_relative_subpath_fallback(ctx, from_file, specifier, style))
+}
+
+fn try_css_relative_subpath_fallback(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
@@ -50,6 +63,35 @@ pub(super) fn try_css_relative_subpath_fallback(
 
     let relative = format!("./{specifier}");
     match resolve_specifier(ctx, from_file, &relative, style) {
+        ResolveResult::Unresolvable(_) => None,
+        result => Some(result),
+    }
+}
+
+/// Resolve a plain CSS import of a package whose name ends in a stylesheet
+/// extension, such as `animate.css`.
+///
+/// `normalize_css_import_path` writes the bare name as `./animate.css`. Vite
+/// reads the file next to the stylesheet first and the package next, so this
+/// runs after the file lookup missed. Only a name that an enclosing
+/// `package.json` declares counts, so a missing file stays unresolved.
+fn try_css_named_package_fallback(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    style: StyleImport,
+) -> Option<ResolveResult> {
+    if style_lookup(style, from_file) != StyleLookup::Css {
+        return None;
+    }
+    let name = specifier.strip_prefix("./")?;
+    if name.contains('/')
+        || !is_valid_package_name(name)
+        || !ctx.package_manifests.declares_dependency(from_file, name)
+    {
+        return None;
+    }
+    match resolve_specifier(ctx, from_file, name, style) {
         ResolveResult::Unresolvable(_) => None,
         result => Some(result),
     }

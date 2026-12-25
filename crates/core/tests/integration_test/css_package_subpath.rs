@@ -371,3 +371,82 @@ fn stylesheet_of_an_installed_package_that_a_manifest_lists_has_no_finding() {
         );
     }
 }
+
+/// A package name can end in `.css`. A file next to the stylesheet wins, then a
+/// declared package. A name that no manifest declares stays unresolved, also
+/// when the package is installed.
+#[test]
+fn css_import_of_a_package_name_that_ends_in_css_credits_the_package() {
+    for installed in [true, false] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        let write = |path: &str, contents: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(path, contents).expect("write file");
+        };
+        write(
+            "package.json",
+            r#"{ "name": "app", "private": true, "main": "src/index.ts",
+                "workspaces": ["packages/*"],
+                "dependencies": { "animate.css": "4.0.0", "normalize.css": "8.0.0",
+                    "local.css": "1.0.0", "theme.css": "workspace:*" } }"#,
+        );
+        write(
+            "packages/theme/package.json",
+            r#"{ "name": "theme.css", "style": "./index.css", "exports": "./index.css" }"#,
+        );
+        write("packages/theme/index.css", ".theme {}\n");
+        write(
+            "src/index.ts",
+            "import './a.css';\nimport App from './App.vue';\nconsole.log(App);\n",
+        );
+        write(
+            "src/a.css",
+            "@import \"normalize.css\";\n@import \"theme.css\";\n@import \"local.css\";\n\
+             @import \"gone.css\";\n@import \"transitive.css\";\n",
+        );
+        write(
+            "src/App.vue",
+            "<template><p>x</p></template>\n<style>@import \"animate.css\";</style>\n",
+        );
+        write("src/local.css", ".local {}\n");
+        if installed {
+            for name in [
+                "animate.css",
+                "normalize.css",
+                "local.css",
+                "transitive.css",
+            ] {
+                write(
+                    &format!("node_modules/{name}/package.json"),
+                    &format!(r#"{{ "name": "{name}", "main": "main.css" }}"#),
+                );
+                write(&format!("node_modules/{name}/main.css"), "a {}\n");
+            }
+        }
+
+        let results =
+            crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
+
+        let mut unresolved: Vec<&str> = results
+            .unresolved_imports
+            .iter()
+            .map(|finding| finding.import.specifier.as_str())
+            .collect();
+        unresolved.sort_unstable();
+        assert_eq!(
+            unresolved,
+            ["./gone.css", "./transitive.css"],
+            "installed: {installed}"
+        );
+        let unused: Vec<&str> = results
+            .unused_dependencies
+            .iter()
+            .map(|finding| finding.dep.package_name.as_str())
+            .collect();
+        assert_eq!(unused, ["local.css"], "installed: {installed}");
+        assert!(results.unused_files.is_empty(), "installed: {installed}");
+        assert!(results.unlisted_dependencies.is_empty());
+    }
+}
