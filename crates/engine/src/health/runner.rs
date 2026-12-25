@@ -57,6 +57,12 @@ impl UngroupedHealthSession {
         self.session.workspaces()
     }
 
+    /// The source files that the session discovered.
+    #[must_use]
+    pub(crate) fn files(&self) -> &[fallow_types::discover::DiscoveredFile] {
+        self.session.files()
+    }
+
     /// Run the health analysis on the loaded session.
     ///
     /// # Errors
@@ -79,13 +85,18 @@ impl UngroupedHealthSession {
 
     /// Run the health analysis on the loaded session with a host-selected provider.
     pub(crate) fn run_with_scope_and_provider(
-        self,
+        &self,
         options: &HealthExecutionOptions<'_>,
         ws_roots: Option<crate::workspace_scope::WorkspaceScope>,
         provider: &dyn super::RuntimeCoverageProvider,
     ) -> Result<HealthAnalysisResult<NoGroupResolver>, HealthError> {
-        let Self { session, config_ms } = self;
-        run_ungrouped_health_on_session(options, ws_roots, &session, config_ms, Some(provider))
+        run_ungrouped_health_on_session(
+            options,
+            ws_roots,
+            &self.session,
+            self.config_ms,
+            Some(provider),
+        )
     }
 
     /// Run health with the provider selected by the command host.
