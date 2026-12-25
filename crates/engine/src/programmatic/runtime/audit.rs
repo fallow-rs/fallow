@@ -16,8 +16,8 @@ use fallow_types::{envelope::AuditIntroduced, output::NextStep, results::Analysi
 use rustc_hash::FxHashSet;
 
 use crate::audit::audit_run::{
-    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditRun, AuditRunInput, DeadCodeView,
-    DuplicationView, HealthView,
+    AuditAnalyses, AuditAnalysesView, AuditBackend, AuditManifestDeltas, AuditRun, AuditRunInput,
+    DeadCodeView, DuplicationView, HealthView,
 };
 use crate::programmatic::AnalysisOptions;
 use crate::programmatic::analysis_context::{
@@ -91,20 +91,23 @@ pub struct AuditComparisonRun<A> {
     pub base_sha: Option<String>,
 }
 
+/// A typed audit with the facts that the brief needs again.
+pub(super) struct TypedAudit {
+    pub(super) output: AuditProgrammaticOutput<EngineCloneMetadata>,
+    /// The resolved base, with its inherited commits. The output holds only
+    /// the ref.
+    pub(super) base: ResolvedAuditBase,
+    /// The dependency and workspace changes of the changed manifests.
+    pub(super) manifests: AuditManifestDeltas,
+}
+
 fn run_typed_audit(
     options: &AuditOptions,
 ) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
-    run_typed_audit_with_base(options).map(|(output, _)| output)
+    run_typed_audit_for_brief(options).map(|audit| audit.output)
 }
 
-/// Run the typed audit and also return the base that it resolved, with its
-/// inherited commits. The output holds only the ref.
-pub(super) fn run_typed_audit_with_base(
-    options: &AuditOptions,
-) -> ProgrammaticResult<(
-    AuditProgrammaticOutput<EngineCloneMetadata>,
-    crate::repo_refs::ResolvedAuditBase,
-)> {
+pub(super) fn run_typed_audit_for_brief(options: &AuditOptions) -> ProgrammaticResult<TypedAudit> {
     validate_audit_api_options(options)?;
     let start = Instant::now();
     let resolved_base = resolve_audit_base_ref(options)?;
@@ -114,9 +117,13 @@ pub(super) fn run_typed_audit_with_base(
     // A global worker can start another audit while it waits for a join.
     // Two nested head passes and a base pass exhausted 1 MiB in a debug
     // build (#6519). Keep all joins on this call's 16 MiB workers.
-    let output = resolved
+    let (output, manifests) = resolved
         .install(|| audit_in_context(options, &mut analysis, &resolved, resolved_base, start))?;
-    Ok((output, base))
+    Ok(TypedAudit {
+        output,
+        base,
+        manifests,
+    })
 }
 
 fn audit_in_context(
@@ -125,7 +132,10 @@ fn audit_in_context(
     resolved: &ProgrammaticAnalysisContext,
     resolved_base: ResolvedAuditBase,
     start: Instant,
-) -> ProgrammaticResult<AuditProgrammaticOutput<EngineCloneMetadata>> {
+) -> ProgrammaticResult<(
+    AuditProgrammaticOutput<EngineCloneMetadata>,
+    AuditManifestDeltas,
+)> {
     let run = resolve_audit_run(options, analysis)?;
     if type_aware_config::reads_refinement(analysis, &run)? {
         type_aware_config::resolved_options(&run)?;
@@ -147,11 +157,13 @@ fn audit_in_context(
         stale_gate: StaleBaselineGate::of_audit(options, resolved, &run),
         skipped: super::skipped_analyses(&run, analysis.gates.architecture),
     };
-    let empty_output =
-        |base, facts| empty_audit_output(options, base, resolved.root(), start, facts);
+    let empty_output = |base, facts| {
+        let output = empty_audit_output(options, base, resolved.root(), start, facts);
+        Ok((output, AuditManifestDeltas::default()))
+    };
 
     if changed_files.is_empty() {
-        return Ok(empty_output(resolved_base, facts));
+        return empty_output(resolved_base, facts);
     }
 
     if !type_aware_config::resolves_refinement(analysis) {
@@ -186,7 +198,7 @@ fn audit_in_context(
         analyses, outcome, ..
     }) = audit.comparison
     else {
-        return Ok(empty_output(resolved_base, facts));
+        return empty_output(resolved_base, facts);
     };
 
     let mut head = analyses.subanalyses;
@@ -225,12 +237,8 @@ fn audit_in_context(
         skipped: facts.skipped,
         telemetry_analysis_run_id: None,
     };
-    Ok(finish_audit(
-        options,
-        output,
-        facts.stale_gate,
-        AuditBase::Compared,
-    ))
+    let output = finish_audit(options, output, facts.stale_gate, AuditBase::Compared);
+    Ok((output, outcome.manifests))
 }
 
 /// The base needs its line counts for the file-size check and for a health
