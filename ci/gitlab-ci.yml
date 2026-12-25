@@ -144,7 +144,7 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes the Fallow config of the run and the run compares a dead-code baseline. A change of another file that the config names in `extends`, for example `./config/base.json`, does not remove the limit
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes the resolved Fallow config of the run (including files loaded through `extends`, rule packs, and plugins) and the run compares a dead-code baseline
   FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
   FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
@@ -921,91 +921,65 @@ variables:
         done
       }
 
-      # Prints the path $1 relative to the repository of the working directory.
-      # Returns 1 for a path outside that repository.
-      repository_path() {
-        local top directory
-        top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
-        # `cd -P` reads `..` after a link as the operating system does.
-        directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
-        case "$directory" in
-          "$top") directory="" ;;
-          "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
-          *) return 1 ;;
+      # Maps a path from the current working tree to its equivalent path relative to
+      # a temporary worktree root, without dereferencing symlinks in the path.
+      worktree_path() {
+        local top=$1 prefix=$2 target=$3
+        case "$target" in
+          "$top") printf '.\n' ;;
+          "$top/"*) printf '%s\n' "${target#"$top/"}" ;;
+          /*) printf '%s\n' "$target" ;;
+          *) printf '%s%s\n' "$prefix" "$target" ;;
         esac
-        printf '%s%s\n' "$directory" "${1##*/}"
       }
 
-      # Prints the paths where the CLI looks for the config of root $1, in the order
-      # of the CLI: the root first, then each parent directory in the repository.
-      config_search_paths() {
-        local dir name
-        dir=$(repository_path "$1/.") || return 0
-        dir=${dir%.}
-        while :; do
-          for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
-            printf '%s\n' "$dir$name"
-          done
-          [ -n "$dir" ] || return 0
-          dir=${dir%/}
-          case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
-        done
+      # Prints the resolved config fingerprint for root $1 and optional explicit
+      # config $2. Returns non-zero when the config cannot be resolved.
+      fallow_config_fingerprint() {
+        local -a show=(config show --resolved --for dead-code --root "$1")
+        [ -z "${2:-}" ] || show+=(--config "$2")
+        # The command needs no token. The analysis reports an invalid config, so the
+        # message is discarded here.
+        env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
+          | jq -er '.config_fingerprint | strings | select(length > 0)' 2> /dev/null
       }
 
-      # Prints the object of the file $2 at revision $1. Follows a link in the
-      # repository.
-      config_object() {
-        local object
-        object=$(printf '%s\n' "$1:$2" \
-          | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
-        case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
-      }
-
-      # Prints the Fallow config of the run that changed since $1. $2 is the root and
-      # $3 is the explicit config. When Git cannot read $1, the function uses $4, a
-      # JSON list of the old and the new names of the changed files.
-      #
-      # The CLI loads the first config on the search path. A changed config before the
-      # first unchanged one is thus the config of the run, at the base or at HEAD. A
-      # config with `extends` can load the other ones, so the search then continues.
-      # The function does not read the `extends` value. It does not find a changed
-      # parent config outside the search path, for example `./config/base.json`.
+      # Compares the complete resolved Fallow config of HEAD and base $1 for root $2
+      # and optional explicit config $3. Prints a reason when the configs differ or
+      # cannot be compared so the caller analyzes the whole project; prints nothing
+      # when both resolve to the same config fingerprint.
       changed_fallow_config() {
-        local base path object content explicit="" extended=false changed
-        local extends_key=$'extends["\']?[[:space:]]*[:=]'
-        local -a search=()
+        local base top prefix head_fp base_fp wt base_root base_config=""
         base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
         if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
-          [ -n "$4" ] || return 0
-          base=""
+          printf '%s\n' "base commit unavailable"
+          return 0
         fi
-        if [ -n "$3" ]; then
-          # The change cannot contain a config outside the repository.
-          explicit=$(repository_path "$3") || return 0
-          search+=("$explicit")
+        head_fp=$(fallow_config_fingerprint "$2" "$3") || {
+          printf '%s\n' "the resolved Fallow config"
+          return 0
+        }
+        top=$(git rev-parse --show-toplevel 2> /dev/null) || {
+          printf '%s\n' "the resolved Fallow config"
+          return 0
+        }
+        prefix=$(git rev-parse --show-prefix 2> /dev/null)
+        base_root=$(worktree_path "$top" "$prefix" "$2")
+        [ -z "$3" ] || base_config=$(worktree_path "$top" "$prefix" "$3")
+        wt=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-base-wt.XXXXXXXX" 2> /dev/null) || {
+          printf '%s\n' "the resolved Fallow config"
+          return 0
+        }
+        if ! git worktree add --detach --quiet "$wt" "$base" 2> /dev/null; then
+          rm -rf "$wt"
+          printf '%s\n' "the resolved Fallow config"
+          return 0
         fi
-        while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
-        for path in ${search[@]+"${search[@]}"}; do
-          object=$(config_object HEAD "$path")
-          changed=false
-          if [ -n "$base" ]; then
-            [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
-          elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
-            changed=true
-          fi
-          if [ "$changed" = true ]; then
-            printf '%s\n' "$path"
-            return 0
-          fi
-          [ "$extended" = false ] || continue
-          if [ -n "$object" ]; then
-            content=$(git cat-file blob "$object" 2> /dev/null) || return 0
-            [[ "$content" =~ $extends_key ]] || return 0
-            extended=true
-          elif [ -n "$explicit" ]; then
-            return 0
-          fi
-        done
+        base_fp=$(cd "$wt" && fallow_config_fingerprint "$base_root" "$base_config") || base_fp=""
+        git worktree remove --force "$wt" 2> /dev/null || rm -rf "$wt"
+        if [ -z "$base_fp" ] || [ "$head_fp" != "$base_fp" ]; then
+          printf '%s\n' "the resolved Fallow config"
+        fi
       }
 
       # True when command $1 compares a dead-code baseline. $2 is the baseline of the

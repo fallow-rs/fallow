@@ -480,3 +480,81 @@ for expected in deadCode:1 health:0; do
   jq -e --argjson count "${expected#*:}" '.summary.total_findings == $count' "$drift/.artifacts/fallow-results.json" > /dev/null
   rm -rf "$drift/.artifacts"
 done
+
+# Issue #7350: real-binary end-to-end verification of resolved config comparison
+# across extends, symlinks, repository markers, hidden rule state, rule packs,
+# and unchanged-config cases.
+scope_script="$PWD/action/scripts/scope.sh"
+check_real_config_drift() {
+  local name=$1 expected=$2 root=$3 cfg=$4
+  local repo="$work/drift-7350-$name"
+  rm -rf "$repo"
+  mkdir -p "$repo"
+  git init -q -b main "$repo"
+  (
+    cd "$repo"
+    eval "$5"
+    git add -A
+    git -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm base
+    eval "$6"
+    git add -A
+    git -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm change
+    . "$scope_script"
+    res=$(changed_fallow_config HEAD~1 "$root" "$cfg" "")
+    if [ "$expected" = "changed" ]; then
+      test -n "$res" || { echo "FAIL ($name): expected changed config, got empty" >&2; exit 1; }
+    else
+      test -z "$res" || { echo "FAIL ($name): expected unchanged config, got '$res'" >&2; exit 1; }
+    fi
+  )
+}
+
+# 1. Reproduction: changed file loaded through extends.
+check_real_config_drift "extends-target" changed . "" \
+  'mkdir -p config src; echo "{\"name\":\"a\"}" > package.json; echo "{\"extends\":\"./config/base.json\"}" > .fallowrc.json; echo "{\"rules\":{\"unused-file\":\"off\"}}" > config/base.json' \
+  'echo "{\"rules\":{\"unused-file\":\"error\"}}" > config/base.json'
+
+# 2. Link in root retargeted to a directory with another config.
+check_real_config_drift "root-symlink" changed app "" \
+  'mkdir -p dir-a dir-b; echo "{\"rules\":{\"unused-file\":\"off\"}}" > dir-a/.fallowrc.json; echo "{\"rules\":{\"unused-file\":\"error\"}}" > dir-b/.fallowrc.json; ln -s dir-a app' \
+  'rm app; ln -s dir-b app'
+
+# 3. Repository marker (.hg) added between root and parent config.
+check_real_config_drift "vcs-marker" changed pkg/app "" \
+  'mkdir -p pkg/app; echo "{\"rules\":{\"unused-file\":\"off\"}}" > .fallowrc.json' \
+  'mkdir -p pkg/.hg; touch pkg/.hg/placeholder'
+
+# 4. Two links in a path where only the second link changes.
+check_real_config_drift "two-links-second-changes" changed . "" \
+  'mkdir -p real-a real-b; echo "{\"rules\":{\"unused-file\":\"off\"}}" > real-a/base.json; echo "{\"rules\":{\"unused-file\":\"error\"}}" > real-b/base.json; ln -s real-a l2; ln -s l2 l1; echo "{\"extends\":\"./l1/base.json\"}" > .fallowrc.json' \
+  'rm l2; ln -s real-b l2'
+
+# 5. Removing explicit "unused-class-member": "warn" under typeAware.
+check_real_config_drift "removed-explicit-class-member" changed . "" \
+  'mkdir -p config; echo "{\"extends\":\"./config/base.json\"}" > .fallowrc.json; echo "{\"typeAware\":{\"enabled\":true},\"rules\":{\"unused-class-member\":\"warn\"}}" > config/base.json' \
+  'echo "{\"typeAware\":{\"enabled\":true}}" > config/base.json'
+
+# 6. Changed rule pack file.
+check_real_config_drift "changed-rule-pack" changed . "" \
+  'mkdir -p packs; echo "{\"rulePacks\":[\"packs/p.json\"]}" > .fallowrc.json; echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"match\":{\"import\":\"legacy\"}}]}" > packs/p.json' \
+  'echo "{\"version\":1,\"name\":\"p\",\"rules\":[{\"id\":\"r1\",\"message\":\"m1\",\"severity\":\"error\",\"match\":{\"import\":\"legacy\"}}]}" > packs/p.json'
+
+# 7. Base config that does not load.
+check_real_config_drift "broken-base-config" changed . "" \
+  'echo "{not-valid-json" > .fallowrc.json' \
+  'echo "{}" > .fallowrc.json'
+
+# 8. Source change keeps automatic scope.
+check_real_config_drift "source-change" unchanged . "" \
+  'mkdir -p src; echo "{}" > .fallowrc.json; echo "export const a = 1;" > src/a.ts' \
+  'echo "export const a = 2;" > src/a.ts'
+
+# 9. Comment in a config keeps automatic scope.
+check_real_config_drift "comment-only" unchanged . "" \
+  'echo "{\"rules\":{\"unused-file\":\"error\"}}" > .fallowrc.jsonc' \
+  'printf "// comment\n{\"rules\":{\"unused-file\":\"error\"}}\n" > .fallowrc.jsonc'
+
+# 10. Changed config of another package keeps automatic scope.
+check_real_config_drift "other-package-config" unchanged pkg/a "" \
+  'mkdir -p pkg/a pkg/b; echo "{}" > pkg/a/.fallowrc.json; echo "{}" > pkg/b/.fallowrc.json' \
+  'echo "{\"rules\":{\"unused-file\":\"off\"}}" > pkg/b/.fallowrc.json'
