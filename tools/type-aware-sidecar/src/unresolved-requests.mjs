@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
+import { classifyInstalledPackage } from "./package-targets.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
 const { isExportDeclaration, isImportDeclaration } = ast;
@@ -64,21 +65,6 @@ const readJsonQuiet = (filePath) => {
   } catch {
     return null;
   }
-};
-
-const declaredTypeTargets = (pkgJson) => {
-  const targets = [];
-  if (typeof pkgJson.types === "string") targets.push(pkgJson.types);
-  if (typeof pkgJson.typings === "string") targets.push(pkgJson.typings);
-  const visitExports = (value) => {
-    if (!value || typeof value !== "object") return;
-    if (typeof value.types === "string") targets.push(value.types);
-    for (const child of Object.values(value)) {
-      if (child && typeof child === "object") visitExports(child);
-    }
-  };
-  visitExports(pkgJson.exports);
-  return targets;
 };
 
 const findInstalledPackageDir = (fromDir, root, pkgName) => {
@@ -235,17 +221,13 @@ const classifyUnresolvedSpecifier = (
   if (!installedDir) {
     return { cause: "not-installed", oversizedMatches: [] };
   }
-  const pkgJson = readJsonQuiet(path.join(installedDir, "package.json"));
-  if (pkgJson) {
-    const typeTargets = declaredTypeTargets(pkgJson);
-    if (typeTargets.length > 0) {
-      const hasMissingTarget = typeTargets.some(
-        (target) => !existsSync(path.resolve(installedDir, target)),
-      );
-      if (hasMissingTarget) return { cause: "not-built", oversizedMatches: [] };
-    }
-  }
-  return { cause: "no-declarations", oversizedMatches: [] };
+  const cause = classifyInstalledPackage(
+    installedDir,
+    readJsonQuiet(path.join(installedDir, "package.json")),
+    `.${specifier.slice(pkgName.length)}`,
+    compilerOptions?.customConditions,
+  );
+  return { cause, oversizedMatches: [] };
 };
 
 const hasImportOrExportBinding = (node) => {

@@ -132,6 +132,92 @@ test("classifies paths aliases, #imports, URL schemes, assets, non-modules, and 
   }
 });
 
+test("classifies a package subpath by the targets of that subpath", () => {
+  const json = (name, fields) => JSON.stringify({ name, ...fields });
+  const typed = (target) => ({ types: target, default: target.replace(".d.ts", ".js") });
+  const config = (file) =>
+    JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+      },
+      files: [file],
+    });
+  const root = makeProject({
+    "package.json": json("subpaths", {}),
+    "tsconfig.built.json": config("src/built.ts"),
+    "tsconfig.other.json": config("src/other.ts"),
+    // Installed and built. The untyped subpath has JavaScript only.
+    "node_modules/built/package.json": json("built", {
+      exports: {
+        ".": typed("./dist/index.d.ts"),
+        "./untyped": "./dist/untyped.js",
+        "./half": typed("./lib/half.d.ts"),
+        "./dev": { development: "./src/dev.ts", default: "./dist/dev.js" },
+        "./internal/*": null,
+        "./*": typed("./dist/*.d.ts"),
+      },
+    }),
+    "node_modules/built/dist/index.d.ts": "export declare const a: number;\n",
+    "node_modules/built/dist/index.js": "export const a = 1;\n",
+    "node_modules/built/dist/untyped.js": "export const a = 1;\n",
+    "node_modules/built/dist/dev.js": "export const a = 1;\n",
+    // Not built: no target exists.
+    "node_modules/unbuilt/package.json": json("unbuilt", {
+      exports: { ".": "./dist/index.js", "./*": typed("./dist/*.d.ts") },
+    }),
+    "node_modules/legacy/package.json": json("legacy", { main: "index.js", types: "index.d.ts" }),
+    "node_modules/legacy/index.js": "module.exports = {};\n",
+    "node_modules/legacy/index.d.ts": "export declare const a: number;\n",
+    "node_modules/legacy/lib/deep.js": "module.exports = {};\n",
+    "src/built.ts": [
+      'export { a as a0 } from "built";',
+      'export { a as a1 } from "built/untyped";',
+      'export { a as a2 } from "built/half";',
+      'export { a as a3 } from "built/dev";',
+      'export { a as a4 } from "built/internal/x";',
+      'export { a as a5 } from "built/gone";',
+    ].join("\n"),
+    "src/other.ts": [
+      'export { a as a0 } from "unbuilt";',
+      'export { a as a1 } from "unbuilt/feature";',
+      'export { a as a2 } from "legacy/lib/deep";',
+    ].join("\n"),
+  });
+  const api = createApi({ cwd: root });
+  let snapshot;
+  try {
+    const configs = ["built", "other"].map((name) => path.join(root, `tsconfig.${name}.json`));
+    snapshot = api.updateSnapshot({ openProjects: configs });
+    const [built, other] = configs.map((file) =>
+      Object.fromEntries(
+        projectState(root, snapshot.getProject(file), "auto", {
+          refusedFiles: [],
+          oversizedFiles: [],
+        }).unresolved_requests.samples.map(({ specifier, cause }) => [specifier, cause]),
+      ),
+    );
+    assert.deepEqual(built, {
+      "built/dev": "no-declarations",
+      "built/gone": "not-found",
+      "built/half": "not-built",
+      "built/internal/x": "not-found",
+      "built/untyped": "no-declarations",
+    });
+    assert.deepEqual(other, {
+      "legacy/lib/deep": "no-declarations",
+      unbuilt: "not-built",
+      "unbuilt/feature": "not-built",
+    });
+  } finally {
+    snapshot?.dispose();
+    api.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("oversized declaration file only blocks the project that requests it", () => {
   assert.equal(MAX_CHECKER_READ_BYTES, 64 * 1024 * 1024);
   const root = makeProject({
