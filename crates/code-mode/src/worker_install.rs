@@ -1,0 +1,368 @@
+//! Embedded code-worker script installation and SHA-256 verification.
+//!
+//! The canonical source is `tools/code-worker/src/fallow-code-worker.mjs`. A
+//! contract generator copies it to `crates/code-mode/src/worker/` because
+//! `include_str!` cannot read outside a published crate.
+//!
+//! Install path policy:
+//! - When a cache root is provided (resolved only from `FALLOW_CACHE_DIR` or
+//!   `<root>/.fallow`, never from `cache.dir`), the worker installs to
+//!   `<cache_root>/code-worker/<sha256>/` via atomic staging + rename and is
+//!   verified by SHA-256 before every spawn.
+//! - When caching is disabled (`--no-cache`) or the cache directory is
+//!   read-only, the worker installs into a private `0700` locked temporary
+//!   directory registered with `fallow-process` signal cleanup.
+
+use std::collections::hash_map::RandomState;
+use std::fs::{self, File, OpenOptions};
+use std::hash::BuildHasher;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use sha2::{Digest, Sha256};
+
+/// One embedded worker file.
+#[derive(Debug, Clone, Copy)]
+pub struct EmbeddedFile {
+    pub path: &'static str,
+    pub text: &'static str,
+}
+
+/// Entry file executed by the JS runtime.
+pub const WORKER_ENTRY: &str = "fallow-code-worker.mjs";
+
+/// All embedded files of the code-config worker.
+pub const WORKER_FILES: &[EmbeddedFile] = &[EmbeddedFile {
+    path: WORKER_ENTRY,
+    text: include_str!("worker/fallow-code-worker.mjs"),
+}];
+
+const TEMP_PREFIX: &str = "fallow-cw-";
+const LOCK_SUFFIX: &str = ".lock";
+const CREATE_ATTEMPTS: u32 = 16;
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// Computes the deterministic SHA-256 digest of the embedded worker bundle.
+pub fn bundle_digest(files: &[EmbeddedFile]) -> String {
+    let mut hasher = Sha256::new();
+    for file in files {
+        hasher.update((file.path.len() as u64).to_le_bytes());
+        hasher.update(file.path.as_bytes());
+        hasher.update((file.text.len() as u64).to_le_bytes());
+        hasher.update(file.text.as_bytes());
+    }
+    let mut hex = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+/// Where to install the embedded worker script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkerInstallDir {
+    /// Persistent cache directory (resolved from `FALLOW_CACHE_DIR` or `<root>/.fallow`).
+    Cache(PathBuf),
+    /// Ephemeral private temp directory (`--no-cache`).
+    Ephemeral,
+}
+
+/// A private `0700` temp directory owned for one worker invocation.
+#[derive(Debug)]
+struct EphemeralInstall {
+    dir: PathBuf,
+    lock_path: PathBuf,
+    lock: Option<File>,
+    cleanup_id: u64,
+}
+
+impl Drop for EphemeralInstall {
+    fn drop(&mut self) {
+        let removed = match fs::remove_dir_all(&self.dir) {
+            Ok(()) => true,
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+        };
+        drop(self.lock.take());
+        if removed {
+            let _ = fs::remove_file(&self.lock_path);
+        }
+        fallow_process::deregister_cleanup_paths(self.cleanup_id);
+    }
+}
+
+/// An installed and verified worker directory.
+#[derive(Debug)]
+pub struct InstalledWorker {
+    dir: PathBuf,
+    files: Vec<(PathBuf, String)>,
+    _ephemeral: Option<EphemeralInstall>,
+}
+
+impl InstalledWorker {
+    pub fn entry(&self) -> PathBuf {
+        self.dir.join(WORKER_ENTRY)
+    }
+
+    pub fn verify(&self) -> Result<(), String> {
+        for (path, expected) in &self.files {
+            let bytes = fs::read(path).map_err(|error| {
+                format!(
+                    "the code-config worker file {} cannot be read: {error}",
+                    path.display()
+                )
+            })?;
+            let actual = sha256_hex(&bytes);
+            if &actual != expected {
+                return Err(format!(
+                    "the code-config worker file {} changed after install (sha256 {actual}, expected {expected}). Delete {} to restore it from the binary.",
+                    path.display(),
+                    self.dir.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Installs and verifies the embedded worker according to `install_dir`.
+pub fn install_worker(install_dir: &WorkerInstallDir) -> Result<InstalledWorker, String> {
+    install_files(install_dir, WORKER_FILES)
+}
+
+fn install_files(
+    install_dir: &WorkerInstallDir,
+    files: &[EmbeddedFile],
+) -> Result<InstalledWorker, String> {
+    if let WorkerInstallDir::Cache(cache_root) = install_dir {
+        match install_into_cache(cache_root, files) {
+            Ok(installed) => return Ok(installed),
+            Err(CacheInstallError::Tampered(message)) => return Err(message),
+            Err(CacheInstallError::Io) => {
+                // Fall back to a private temp directory when the cache path is read-only.
+            }
+        }
+    }
+    install_ephemeral(&std::env::temp_dir(), files)
+}
+
+enum CacheInstallError {
+    Io,
+    Tampered(String),
+}
+
+fn install_into_cache(
+    cache_root: &Path,
+    files: &[EmbeddedFile],
+) -> Result<InstalledWorker, CacheInstallError> {
+    let parent = cache_root.join("code-worker");
+    let dir = parent.join(bundle_digest(files));
+    let installed = InstalledWorker {
+        files: files
+            .iter()
+            .map(|file| (dir.join(file.path), sha256_hex(file.text.as_bytes())))
+            .collect(),
+        dir: dir.clone(),
+        _ephemeral: None,
+    };
+    if !dir.is_dir() {
+        write_atomically(&parent, &dir, files).map_err(|_| CacheInstallError::Io)?;
+    }
+    installed.verify().map_err(CacheInstallError::Tampered)?;
+    Ok(installed)
+}
+
+fn write_atomically(parent: &Path, dir: &Path, files: &[EmbeddedFile]) -> Result<(), String> {
+    let io_err = |error: io::Error| {
+        format!(
+            "cannot write the code-config worker to {}: {error}",
+            dir.display()
+        )
+    };
+    fs::create_dir_all(parent).map_err(io_err)?;
+    let staging = parent.join(format!(".staging-{}", unique_suffix()));
+    let result = (|| {
+        create_private_dir(&staging)?;
+        for file in files {
+            let path = staging.join(file.path);
+            if let Some(directory) = path.parent() {
+                fs::create_dir_all(directory)?;
+            }
+            fs::write(&path, file.text)?;
+        }
+        fs::rename(&staging, dir)
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&staging);
+        if dir.is_dir() {
+            return Ok(());
+        }
+        return Err(io_err(error));
+    }
+    Ok(())
+}
+
+fn install_ephemeral(parent: &Path, files: &[EmbeddedFile]) -> Result<InstalledWorker, String> {
+    for _ in 0..CREATE_ATTEMPTS {
+        let name = format!("{TEMP_PREFIX}{}", unique_suffix());
+        let dir = parent.join(&name);
+        let lock_path = parent.join(format!("{name}{LOCK_SUFFIX}"));
+        let created =
+            fallow_process::create_cleanup_paths(vec![dir.clone(), lock_path.clone()], || {
+                create_locked_dir(&dir, &lock_path)
+            });
+        let (lock, cleanup_id) = match created {
+            Ok(pair) => pair,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "cannot create private temp dir for code-config worker: {error}"
+                ));
+            }
+        };
+        let ephemeral = EphemeralInstall {
+            dir: dir.clone(),
+            lock_path,
+            lock: Some(lock),
+            cleanup_id,
+        };
+        for file in files {
+            let path = dir.join(file.path);
+            if let Some(directory) = path.parent() {
+                fs::create_dir_all(directory).map_err(|error| {
+                    format!(
+                        "cannot create worker subdirectory {}: {error}",
+                        directory.display()
+                    )
+                })?;
+            }
+            fs::write(&path, file.text)
+                .map_err(|error| format!("cannot write worker file {}: {error}", path.display()))?;
+        }
+        let installed = InstalledWorker {
+            files: files
+                .iter()
+                .map(|file| (dir.join(file.path), sha256_hex(file.text.as_bytes())))
+                .collect(),
+            dir,
+            _ephemeral: Some(ephemeral),
+        };
+        installed.verify()?;
+        return Ok(installed);
+    }
+    Err("no free name for a code-config worker temp directory".to_owned())
+}
+
+fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
+    let lock = private_options().create_new(true).open(lock_path)?;
+    if let Err(error) = lock.lock().and_then(|()| create_private_dir(dir)) {
+        drop(lock);
+        let _ = fs::remove_file(lock_path);
+        return Err(error);
+    }
+    Ok(lock)
+}
+
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options
+}
+
+fn create_private_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir(dir)
+    }
+}
+
+fn unique_suffix() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let hash = RandomState::new().hash_one((nanos, std::process::id()));
+    format!("{:x}-{:08x}", std::process::id(), hash as u32)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "tests use expect to keep assertions short"
+)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_worker_list_matches_worker_directory() {
+        let dir = Path::new(
+            &std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+        )
+        .join("src/worker");
+        let mut on_disk: Vec<String> = fs::read_dir(&dir)
+            .expect("worker dir")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        on_disk.sort();
+        let embedded: Vec<String> = WORKER_FILES.iter().map(|f| f.path.to_owned()).collect();
+        assert_eq!(embedded, on_disk);
+    }
+
+    #[test]
+    fn cache_install_verifies_and_detects_tampering() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = WorkerInstallDir::Cache(temp.path().to_path_buf());
+        let installed = install_worker(&dir).expect("install");
+        assert!(installed.entry().is_file());
+        assert!(installed.verify().is_ok());
+
+        fs::write(installed.entry(), "// tampered\n").expect("tamper");
+        let err = install_worker(&dir).expect_err("tampered worker must fail");
+        assert!(err.contains("changed after install"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ephemeral_install_is_private_and_cleaned_on_drop() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().expect("parent");
+        let installed = install_ephemeral(parent.path(), WORKER_FILES).expect("ephemeral");
+        let dir = installed.dir.clone();
+        let mode = fs::metadata(&dir)
+            .expect("dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+        drop(installed);
+        assert!(!dir.exists());
+        assert_eq!(fs::read_dir(parent.path()).expect("parent dir").count(), 0);
+    }
+}

@@ -7,8 +7,9 @@ Available on all commands:
 |---|---|---|---|
 | `path` | `string` | - | Limit reported findings to this file or directory (default: whole project). Fallow still builds the full project graph and narrows only the reported findings |
 | `-r, --root` | `string` | - | Project root directory |
-| `-c, --config` | `string` | - | Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`) |
+| `-c, --config` | `string` | - | Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`, or `fallow.config.{ts,mts,js,mjs}`) |
 | `--allow-remote-extends` | `bool` | `false` | Allow trusted config files to extend HTTPS URLs |
+| `--code-config` | `allow\|deny` | - | Execution policy for JavaScript and TypeScript code config files (`allow` or `deny`) |
 | `-f, --format` | `human\|json\|sarif\|compact\|markdown\|codeclimate\|pr-comment-github\|pr-comment-gitlab\|review-github\|review-gitlab\|badge\|github-annotations\|github-summary` | `human` | Output format |
 | `--pretty` | `bool` | `false` | Indent JSON output for readability. Requires JSON output |
 | `--lean` | `bool` | `false` | Compact JSON output for dead-code, health, and combined reports by omitting empty arrays and zero summary counts, grouping workspace diagnostics, capping health tables, and moving repeated action text to `_meta.actions`. Exits with code 2 on unsupported commands or non-JSON output. Run without `--lean` for the full diagnostic list and uncapped tables. |

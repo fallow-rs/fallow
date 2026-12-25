@@ -113,6 +113,7 @@ vi.mock("../src/config.js", () => ({
   getChangedSince: () => mockChangedSince,
   getPackageBaselines: () => true,
   getAllowRemoteExtends: () => false,
+  getCodeConfigTrust: () => "deny",
   getResolvedConfigPath: (workspaceRoot?: string) => {
     mockResolvedConfigRoots.push(workspaceRoot ?? "");
     return mockConfigPathSetting && workspaceRoot

@@ -35,8 +35,13 @@ struct NameOwner {
 const NAME_OWNERS: &[NameOwner] = &[
     NameOwner {
         path: "crates/config/src/run_inputs/env.rs",
-        names: 18,
+        names: 19,
         why: "the snapshot reads the run variables and the removed duplication variable",
+    },
+    NameOwner {
+        path: "crates/config/src/config/code_config.rs",
+        names: 1,
+        why: "the constant of the code-config trust variable",
     },
     NameOwner {
         path: "crates/config/src/production_env.rs",
@@ -56,8 +61,9 @@ const NAME_OWNERS: &[NameOwner] = &[
     },
     NameOwner {
         path: "crates/engine/src/resolved_run/resolve.rs",
-        names: 2,
-        why: "the cache directory source and the replacement for the removed duplication variable",
+        names: 4,
+        why: "the cache directory source, the replacement for the removed duplication variable, \
+              and the code-config trust variable",
     },
     NameOwner {
         path: "crates/engine/src/programmatic/extensions.rs",
@@ -86,7 +92,7 @@ const NAME_OWNERS: &[NameOwner] = &[
     },
     NameOwner {
         path: "crates/cli/src/schema/environment.rs",
-        names: 17,
+        names: 18,
         why: "the schema of the environment variables names each one",
     },
     NameOwner {
@@ -144,6 +150,7 @@ const NAME_OWNERS: &[NameOwner] = &[
 /// The public constants of `fallow-config` whose value is the name of a run
 /// variable.
 const NAME_CONSTANTS: &[&str] = &[
+    "CODE_CONFIG_ENV",
     "PRODUCTION_ENV",
     "PRODUCTION_DEAD_CODE_ENV",
     "PRODUCTION_HEALTH_ENV",

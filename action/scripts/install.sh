@@ -148,6 +148,20 @@ sidecar_env_lines() {
 
 requested_version="$(trim "${FALLOW_VERSION:-}")"
 root="${INPUT_ROOT:-.}"
+
+# Force code config execution off before the first `fallow` invocation on
+# untrusted workflow events (for example `pull_request_target`) so even
+# `fallow config show` cannot execute fork code when the workflow sets
+# `FALLOW_CODE_CONFIG=allow`.
+case "${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}" in
+  ""|push|pull_request|workflow_dispatch|schedule|merge_group|dynamic) ;;
+  *)
+    export FALLOW_CODE_CONFIG=deny
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      printf 'FALLOW_CODE_CONFIG=deny\n' >> "$GITHUB_ENV"
+    fi
+    ;;
+esac
 install_spec="${requested_version:-^4}"
 version_source="the Action default (^4)"
 if [ -n "$requested_version" ]; then

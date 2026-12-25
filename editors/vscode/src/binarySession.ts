@@ -87,8 +87,10 @@ const resolveBinaries = async (
     return false;
   };
 
+  const workspaceTrusted = vscode.workspace?.isTrusted === true;
   let cli =
-    (configured && resolveConfiguredBinaryPath(configured, "fallow")) || findLocalBinary("fallow");
+    (configured && resolveConfiguredBinaryPath(configured, "fallow")) ||
+    (workspaceTrusted ? findLocalBinary("fallow") : null);
   if (cli) {
     if (!(await compatible(cli, "pinned"))) return null;
   } else {
@@ -111,7 +113,7 @@ const resolveBinaries = async (
     }
     lsp = standalone(command);
   } else {
-    lsp = findLocalLspBinary();
+    lsp = workspaceTrusted ? findLocalLspBinary() : null;
   }
   if (lsp) {
     if (lsp.command !== cli && !(await compatible(lsp.command, "pinned"))) return null;

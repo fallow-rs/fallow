@@ -822,6 +822,7 @@ fn build_security_command_output(opts: &SecurityOptions<'_>) -> Result<SecurityR
             threads: Some(opts.threads),
             no_cache: opts.flags.contains(SecurityFlags::NO_CACHE),
             allow_remote_extends: opts.flags.contains(SecurityFlags::ALLOW_REMOTE_EXTENDS),
+            code_config: Some(opts.run.code_config_trust()),
             explain: opts.flags.contains(SecurityFlags::EXPLAIN),
             workspace: opts.workspace.map(<[_]>::to_vec),
             changed_workspaces: opts.changed_workspaces.map(str::to_owned),

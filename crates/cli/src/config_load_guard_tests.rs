@@ -52,7 +52,11 @@ const OPEN_SITES: &[OpenSite] = &[
 fn is_load_call(name: &str) -> bool {
     matches!(
         name,
-        "load_config" | "load_config_for_analysis" | "load_config_file" | "from_resolved_config"
+        "load_config"
+            | "load_config_for_analysis"
+            | "load_config_file"
+            | "load_config_file_with_trust"
+            | "from_resolved_config"
     ) || name.starts_with("config_for_project")
 }
 

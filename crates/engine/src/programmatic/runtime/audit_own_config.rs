@@ -42,9 +42,21 @@ pub(super) fn base_own_config_unused_code(
     input: &BaseOwnConfigInput<'_>,
 ) -> Option<FxHashSet<String>> {
     let focus = input.focus?;
-    let relative =
-        crate::audit::audit_run::config_path_under_root(input.head_config_path?, input.head_root)?;
-    if !focus.contains(&input.base_root.join(relative)) {
+    let config_touched = input
+        .head_config_path
+        .and_then(|path| crate::audit::audit_run::config_path_under_root(path, input.head_root))
+        .is_some_and(|relative| focus.contains(&input.base_root.join(relative)));
+    let helper_touched = input.head_run.config().code.as_ref().is_some_and(|code| {
+        code.inputs
+            .modules
+            .iter()
+            .chain(code.inputs.files.iter())
+            .any(|module| {
+                crate::audit::audit_run::config_path_under_root(&module.path, input.head_root)
+                    .is_some_and(|relative| focus.contains(&input.base_root.join(relative)))
+            })
+    });
+    if !config_touched && !helper_touched {
         return None;
     }
     let base_config_path = base_copy_run(input)?.config_file().value().clone();

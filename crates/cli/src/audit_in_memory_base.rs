@@ -393,6 +393,23 @@ fn config_file_in_changed(config_path: Option<&Path>, changed_files: &FxHashSet<
     dunce::canonicalize(path).is_ok_and(|canonical| changed_files.contains(&canonical))
 }
 
+fn code_config_helpers_in_changed(
+    config: &fallow_config::ResolvedConfig,
+    changed_files: &FxHashSet<PathBuf>,
+) -> bool {
+    config.code.as_ref().is_some_and(|code| {
+        code.inputs
+            .modules
+            .iter()
+            .chain(code.inputs.files.iter())
+            .any(|module| {
+                changed_files.contains(&module.path)
+                    || dunce::canonicalize(&module.path)
+                        .is_ok_and(|canonical| changed_files.contains(&canonical))
+            })
+    })
+}
+
 fn head_config_allows_in_memory(
     backend: &AuditArtifacts<'_>,
     analyses: &super::AuditReports,
@@ -407,6 +424,7 @@ fn head_config_allows_in_memory(
         && check.config.ignore_exports_used_in_file == IgnoreExportsUsedInFileConfig::default()
         && !check.config.reads_security_facts()
         && !config_file_in_changed(backend.base_run().config_path.as_deref(), changed_files)
+        && !code_config_helpers_in_changed(&check.config, changed_files)
 }
 
 /// Attempt to run HEAD and compute the base snapshot in memory without

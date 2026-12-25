@@ -37,6 +37,14 @@ export const getLspPath = (): string => getConfig().get<string>("lspPath", "");
 export const getAllowRemoteExtends = (): boolean =>
   getConfig().get<boolean>("allowRemoteExtends", false);
 
+export type CodeConfigTrust = "allow" | "deny";
+
+export const getCodeConfigSetting = (): CodeConfigTrust =>
+  getConfig().get<string>("codeConfig", "deny") === "allow" ? "allow" : "deny";
+
+export const getCodeConfigTrust = (): CodeConfigTrust =>
+  vscode.workspace.isTrusted === true && getCodeConfigSetting() === "allow" ? "allow" : "deny";
+
 type TypeAwareRequireSetting = "best-effort" | "complete";
 
 export interface TypeAwareSettings {

@@ -2,6 +2,7 @@ export const RESTART_CONFIG_KEYS = [
   "fallow.lspPath",
   "fallow.configPath",
   "fallow.allowRemoteExtends",
+  "fallow.codeConfig",
   "fallow.trace.server",
   "fallow.rules",
   // `getRules` reads this v3 setting when `fallow.rules` is not set.
@@ -20,6 +21,7 @@ export const RESTART_CONFIG_KEYS = [
 export const REANALYSIS_CONFIG_KEYS = [
   "fallow.configPath",
   "fallow.allowRemoteExtends",
+  "fallow.codeConfig",
   "fallow.production",
   "fallow.duplication",
   "fallow.rules",

@@ -257,6 +257,11 @@ const ALLOW_REMOTE_EXTENDS: OptionName = OptionName {
     node: "allowRemoteExtends",
     mcp: "allow_remote_extends",
 };
+const CODE_CONFIG: OptionName = OptionName {
+    api: "analysis.code_config",
+    node: "codeConfig",
+    mcp: "code_config",
+};
 const NO_CACHE: OptionName = OptionName {
     api: "analysis.no_cache",
     node: "noCache",
@@ -374,6 +379,10 @@ pub fn run_inputs(
         origin: origin(CONFIG_PATH),
     });
     inputs.allow_remote_extends = when_true(options.allow_remote_extends, ALLOW_REMOTE_EXTENDS);
+    inputs.code_config = options.code_config.map(|trust| Given {
+        value: trust,
+        origin: origin(CODE_CONFIG),
+    });
     inputs.no_cache = when_true(options.no_cache, NO_CACHE);
     inputs.threads = options.threads.map(|threads| Given {
         value: threads,
@@ -518,6 +527,28 @@ pub fn programmatic_error(err: &ResolveError) -> ProgrammaticError {
             ProgrammaticError::new(message.clone(), 2)
                 .with_code(code)
                 .with_context(context)
+        }
+        ResolveError::ConfigLoad(crate::project_config::ConfigLoadError::Code {
+            error, ..
+        }) => {
+            let mut message = error.message.clone();
+            if let Some(loc) = &error.location {
+                use std::fmt::Write as _;
+                let _ = write!(
+                    message,
+                    " ({}:{}:{})",
+                    loc.path.display(),
+                    loc.line,
+                    loc.col
+                );
+            }
+            let mut err = ProgrammaticError::new(message, 2)
+                .with_code(error.kind.error_code())
+                .with_context(CONFIG_PATH_CONTEXT);
+            if let Some(hint) = &error.hint {
+                err = err.with_help(hint.clone());
+            }
+            err
         }
         ResolveError::ConfigLoad(load) => config_error(load.chain().to_owned()),
         ResolveError::NothingSelected { command, .. } => match command {

@@ -210,6 +210,7 @@ fn native_options(input: &str, native: &mut BTreeSet<String>) {
             "Option<String>" if name == "groupBy" => {
                 r#""directory" | "owner" | "package" | "section""#
             }
+            "Option<String>" if name == "codeConfig" => r#""allow" | "deny""#,
             "Option<String>" | "Option<std::path::PathBuf>" => "string",
             "Option<Vec<String>>" => "string[]",
             "Option<u32>" => "number",

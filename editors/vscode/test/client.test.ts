@@ -6,6 +6,7 @@ let mockChangedSince = "";
 let mockPackageBaselines = true;
 let mockConfigPath = "";
 let mockAllowRemoteExtends = false;
+let mockCodeConfigTrust: "allow" | "deny" = "deny";
 let mockProductionOverride: boolean | undefined;
 let mockDuplicationMode = "exact";
 let mockDuplicationThreshold = 0;
@@ -67,6 +68,7 @@ vi.mock("vscode", () => ({
     showWarningMessage: vi.fn(),
   },
   workspace: {
+    isTrusted: true,
     get textDocuments() {
       return mockWorkspace.textDocuments;
     },
@@ -148,6 +150,7 @@ vi.mock("../src/config.js", () => ({
   getPackageBaselines: () => mockPackageBaselines,
   getResolvedConfigPath: () => mockConfigPath,
   getAllowRemoteExtends: () => mockAllowRemoteExtends,
+  getCodeConfigTrust: () => mockCodeConfigTrust,
   getProductionOverride: () => mockProductionOverride,
   getTypeAwareSettings: () => mockTypeAwareSettings,
   getTypeAwareTimeoutSeconds: () => mockTypeAwareTimeoutSeconds,
@@ -195,6 +198,7 @@ beforeEach(() => {
   mockPackageBaselines = true;
   mockConfigPath = "/workspace/.fallowrc.jsonc";
   mockAllowRemoteExtends = false;
+  mockCodeConfigTrust = "deny";
   mockProductionOverride = undefined;
   mockDuplicationMode = "loose";
   mockDuplicationThreshold = 8;
@@ -234,6 +238,7 @@ describe("createInitializationOptions", () => {
       packageBaselines: true,
       configPath: "/workspace/.fallowrc.jsonc",
       allowRemoteExtends: false,
+      codeConfig: "deny",
       production: undefined,
       typeAware: { enabled: false, projects: [], require: "best-effort" },
       duplication: {
@@ -263,6 +268,11 @@ describe("createInitializationOptions", () => {
   it("forwards the remote config trust opt-in to fallow-lsp", () => {
     mockAllowRemoteExtends = true;
     expect(createInitializationOptions().allowRemoteExtends).toBe(true);
+  });
+
+  it("forwards the code config trust policy to fallow-lsp", () => {
+    mockCodeConfigTrust = "allow";
+    expect(createInitializationOptions().codeConfig).toBe("allow");
   });
 
   it("forwards the production override so the LSP matches the sidebar (#1055)", () => {

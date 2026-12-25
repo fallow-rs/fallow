@@ -63,6 +63,7 @@ fn options_inputs(opts: &AuditOptions<'_>) -> RunInputs {
         .flags
         .contains(AuditFlags::ALLOW_REMOTE_EXTENDS)
         .then(|| flag("--allow-remote-extends")(true));
+    inputs.code_config = opts.code_config_trust().map(flag("--code-config"));
     inputs.include_entry_exports = opts
         .flags
         .contains(AuditFlags::INCLUDE_ENTRY_EXPORTS)

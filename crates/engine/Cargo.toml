@@ -16,6 +16,7 @@ readme = "../../README.md"
 doctest = false
 
 [dependencies]
+fallow-code-mode = { workspace = true }
 fallow-config = { workspace = true }
 # fallow-ignore-next-line only-engine-depends-on-core -- fallow-engine is the one backend adapter of fallow-core
 fallow-core = { workspace = true, optional = true }

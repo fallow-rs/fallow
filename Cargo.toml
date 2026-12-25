@@ -17,6 +17,7 @@ categories = ["command-line-utilities", "development-tools"]
 fallow-similar = { version = "4.0.1", path = "crates/similar" }
 fallow-type-aware = { version = "4.0.1", path = "crates/type-aware" }
 fallow-core = { version = "4.0.1", path = "crates/core" }
+fallow-code-mode = { version = "4.0.1", path = "crates/code-mode" }
 fallow-config = { version = "4.0.1", path = "crates/config" }
 fallow-extract = { version = "4.0.1", path = "crates/extract" }
 fallow-coverage-runner = { version = "4.0.1", path = "crates/coverage-runner" }
@@ -268,6 +269,7 @@ foundation = [
     "fallow-report-protocol",
     "fallow-types",
     "fallow-io",
+    "fallow-code-mode",
     "fallow-config",
     "fallow-extract",
     "fallow-graph",
@@ -337,7 +339,13 @@ deny = ["fallow-config", "fallow-output", "fallow-similar", "fallow-type-aware",
 [[workspace.metadata.fallow.boundaries.crates]]
 rule = "config-and-security-do-not-depend-upward"
 from = ["fallow-config", "fallow-security"]
-deny = ["fallow-output", "fallow-similar", "fallow-type-aware", "fallow-engine", "fallow-cli", "fallow-core"]
+deny = ["fallow-output", "fallow-similar", "fallow-type-aware", "fallow-engine", "fallow-cli", "fallow-core", "fallow-code-mode"]
+
+[[workspace.metadata.fallow.boundaries.crates]]
+rule = "static-analysis-crates-do-not-depend-on-code-mode"
+from = ["fallow-core", "fallow-extract", "fallow-graph"]
+deny = ["fallow-code-mode"]
+message = "Core, extract, and graph must stay free of project code execution; only fallow-engine may depend on fallow-code-mode."
 
 [[workspace.metadata.fallow.boundaries.crates]]
 rule = "engine-does-not-depend-on-companions"
@@ -457,6 +465,7 @@ allow = [
     { path = "crates/engine/src/import_bindings.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/search_visibility.rs", max = 2, require = ["parse_bounded("] },
     { path = "crates/engine/src/post_edit.rs", max = 1, require = ["parse_bounded("] },
+    { path = "crates/engine/src/project_config/code_evaluator.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/source_edits.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/astro/mod.rs", max = 3 },
     { path = "crates/extract/src/css_in_js/object.rs", max = 1, require = ["parse_bounded("] },
@@ -540,6 +549,7 @@ deny = [
     "FallowConfig::load_for_root",
     "FallowConfig::find_and_load",
     "FallowConfig::find_and_load_with_options",
+    "FallowConfig::find_and_load_report",
     "FallowConfig::find_config_path",
     "FallowConfig as",
 ]
@@ -658,7 +668,7 @@ message = "{path} defines a host helper that fallow_output::host owns"
 
 [[workspace.metadata.fallow.boundaries.sources]]
 rule = "process-tree-owned-by-process-crate"
-paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src"]
+paths = ["crates/cli/src", "crates/lsp/src", "crates/mcp/src", "crates/napi/src", "crates/code-mode/src"]
 deny = [
     "process_group(0)",
     "TerminateJobObject",

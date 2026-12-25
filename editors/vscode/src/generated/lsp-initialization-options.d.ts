@@ -41,6 +41,7 @@ export interface LspInitializationOptions {
   readonly packageBaselines?: boolean;
   readonly configPath: string;
   readonly allowRemoteExtends: boolean;
+  readonly codeConfig?: "allow" | "deny";
   readonly production: boolean | undefined;
   readonly duplication: LspDuplicationOptions;
   readonly health?: LspHealthInitializationOptions;

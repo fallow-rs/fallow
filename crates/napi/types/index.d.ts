@@ -5,6 +5,8 @@ export interface AnalysisOptions {
   root?: string;
   configPath?: string;
   allowRemoteExtends?: boolean;
+  /** Execution policy for JavaScript and TypeScript code configs. Defaults to `"deny"`. */
+  codeConfig?: "allow" | "deny";
   noCache?: boolean;
   threads?: number;
   diffFile?: string;
@@ -263,7 +265,7 @@ export function guard(options: GuardOptions): Promise<GuardReport>;
 export function inspect(options: InspectOptions): Promise<Report<"inspect-target">>;
 export function similarCode(options?: SimilarCodeOptions): Promise<SimilarCodeReport>;
 
-type ReportInput = Pick<AnalysisOptions, "root" | "configPath" | "allowRemoteExtends" | "noCache" | "threads">;
+type ReportInput = Pick<AnalysisOptions, "root" | "configPath" | "allowRemoteExtends" | "codeConfig" | "noCache" | "threads">;
 
 export interface SecurityOptions extends ReportInput, Pick<AnalysisOptions, "diffFile" | "changedSince" | "workspace" | "changedWorkspaces" | "explain">, Pick<ReportOptions, "findingsGate" | "failOnFindings" | "reportOnly"> {
   files?: string[];

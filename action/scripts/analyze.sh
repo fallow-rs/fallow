@@ -246,6 +246,14 @@ EXTRA_ARGS=()
 if [ -n "${INPUT_ARGS:-}" ]; then
   read -ra EXTRA_ARGS <<< "$INPUT_ARGS"
 fi
+# Events outside the trusted allowlist (for example pull_request_target,
+# issue_comment, or workflow_run) run with base-repository secrets and can
+# check out fork code. Force code config execution off on those events.
+UNTRUSTED_CODE_CONFIG_EVENT=false
+case "${EVENT_NAME:-}" in
+  ""|pull_request|push|schedule|workflow_dispatch|merge_group) ;;
+  *) UNTRUSTED_CODE_CONFIG_EVENT=true ;;
+esac
 FALLOW_RENDER_PATH_PREFIX_SET=0
 FALLOW_RENDER_PATH_PREFIX=""
 FILTERED_EXTRA_ARGS=()
@@ -254,6 +262,27 @@ for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
   case "$arg" in
     --plan|--plan=*|--yes|--force|--dry-run=false)
       if [ -z "$INPUT_COMMAND" ] || [ "$INPUT_COMMAND" = fix ]; then refuse_fix_apply; fi
+      FILTERED_EXTRA_ARGS+=("$arg")
+      ;;
+    --code-config)
+      if [ $((i + 1)) -ge "${#EXTRA_ARGS[@]}" ]; then
+        echo "::error::--code-config requires a value (allow or deny)"
+        exit 2
+      fi
+      next_val="${EXTRA_ARGS[$((i + 1))]}"
+      if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ] && [ "$next_val" != "deny" ]; then
+        echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
+        exit 2
+      fi
+      FILTERED_EXTRA_ARGS+=("$arg" "$next_val")
+      i=$((i + 1))
+      ;;
+    --code-config=*)
+      val="${arg#*=}"
+      if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ] && [ "$val" != "deny" ]; then
+        echo "::error::Code config execution is not allowed on ${EVENT_NAME} events."
+        exit 2
+      fi
       FILTERED_EXTRA_ARGS+=("$arg")
       ;;
     --report-path-prefix|--annotations-path-prefix)
@@ -275,6 +304,9 @@ done
 EXTRA_ARGS=()
 if [ "${#FILTERED_EXTRA_ARGS[@]}" -gt 0 ]; then
   EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
+fi
+if [ "$UNTRUSTED_CODE_CONFIG_EVENT" = true ]; then
+  export FALLOW_CODE_CONFIG=deny
 fi
 # Either the score or the severity gate can fail. A section selector
 # hides complexity findings. Keep all default sections when none is set.

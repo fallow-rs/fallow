@@ -967,8 +967,18 @@ variables:
         local raw fp
         [ -z "${2:-}" ] || show+=(--config "$2")
         # The command needs no token. The analysis reports an invalid config, so the
-        # message is discarded here.
-        raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null) || return 1
+        # message is discarded here. Force code config execution off on untrusted
+        # events before running `fallow config show`.
+        local code_cfg="${FALLOW_CODE_CONFIG:-}"
+        case "${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}" in
+          ""|push|pull_request|workflow_dispatch|schedule|merge_group|dynamic) ;;
+          *) code_cfg=deny ;;
+        esac
+        if [ -n "$code_cfg" ]; then
+          raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN FALLOW_CODE_CONFIG="$code_cfg" fallow "${show[@]}" 2> /dev/null) || return 1
+        else
+          raw=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null) || return 1
+        fi
         if fp=$(printf '%s\n' "$raw" | jq -er '.config_fingerprint | strings | select(length > 0)' 2> /dev/null); then
           printf '%s\n' "$fp"
           return 0
@@ -1088,12 +1098,51 @@ variables:
         local -a show=(config show --root "$3")
         [ -z "$4" ] || show+=(--config "$4")
         # The command needs no token. The analysis reports an invalid config, so the
-        # message is discarded here.
-        env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
-          | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+        # message is discarded here. Force code config execution off on untrusted
+        # events before running `fallow config show`.
+        local code_cfg="${FALLOW_CODE_CONFIG:-}"
+        case "${EVENT_NAME:-${GITHUB_EVENT_NAME:-}}" in
+          ""|push|pull_request|workflow_dispatch|schedule|merge_group|dynamic) ;;
+          *) code_cfg=deny ;;
+        esac
+        if [ -n "$code_cfg" ]; then
+          env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN FALLOW_CODE_CONFIG="$code_cfg" fallow "${show[@]}" 2> /dev/null \
+            | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+        else
+          env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
+            | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+        fi
       }
       # --- config change: end ---
 
+      # A merge request from a fork running in the target project has the
+      # target project's CI/CD variables. Force code config execution off
+      # before the first `fallow` invocation (including `fallow config show`),
+      # using `FALLOW_CODE_CONFIG=deny` so pinned 4.0.x CLIs stay compatible.
+      if [ -n "${CI_MERGE_REQUEST_IID:-}" ] \
+        && [ -n "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-}" ] \
+        && [ "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID}" != "${CI_PROJECT_ID:-}" ]; then
+        export FALLOW_CODE_CONFIG=deny
+        for ((i = 0; i < ${#EXTRA_ARGS[@]}; i++)); do
+          arg="${EXTRA_ARGS[$i]}"
+          case "$arg" in
+            --code-config)
+              next_val="${EXTRA_ARGS[$((i + 1))]:-}"
+              if [ "$next_val" != "deny" ]; then
+                echo "ERROR: Code config execution is not allowed on fork merge requests running in the target project."
+                exit 2
+              fi
+              i=$((i + 1))
+              ;;
+            --code-config=*)
+              if [ "${arg#*=}" != "deny" ]; then
+                echo "ERROR: Code config execution is not allowed on fork merge requests running in the target project."
+                exit 2
+              fi
+              ;;
+          esac
+        done
+      fi
       if [ -n "$FALLOW_CHANGED_SINCE" ]; then
         read_run_args "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
         if compares_dead_code_baseline "$FALLOW_COMMAND" "$CI_BASELINE" "$FALLOW_ROOT" "$RUN_CONFIG"; then

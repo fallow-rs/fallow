@@ -153,12 +153,57 @@ impl RootScope {
             // parameters.
             Some(_) => {}
         }
+        let root_arg = arguments
+            .get("root")
+            .and_then(Value::as_str)
+            .filter(|root| !root.is_empty())
+            .unwrap_or(".");
+        let explicit_config = arguments
+            .get("config")
+            .and_then(Value::as_str)
+            .filter(|cfg| !cfg.is_empty());
+        if let Some(config) = explicit_config {
+            if fallow_config::is_code_config_path(Path::new(config)) {
+                self.check_code_config(config, root_arg, cwd)?;
+            }
+        } else if let Ok(Some(discovered)) =
+            fallow_config::FallowConfig::try_find_config_path_with_trust(
+                &cwd.join(root_arg),
+                fallow_config::CodeConfigTrust::Allow,
+            )
+            && fallow_config::is_code_config_path(&discovered)
+        {
+            self.check_code_config(&discovered.to_string_lossy(), root_arg, cwd)?;
+        }
         for param in SAVE_PARAMS {
             if let Some(path) = arguments.get(param).and_then(Value::as_str) {
                 check_save_target(param, path, cwd)?;
             }
         }
         Ok(())
+    }
+
+    /// Refuse a code config (`fallow.config.{ts,mts,js,mjs}`) outside the
+    /// allowed roots, even when `FALLOW_MCP_ALLOW_ANY_ROOT` is enabled (in
+    /// which case it must stay inside the analyzed project scope base).
+    fn check_code_config(&self, config: &str, root_arg: &str, cwd: &Path) -> Result<(), Refusal> {
+        let allowed = match self {
+            Self::Within(_) => self.contains(config, cwd),
+            Self::Any => {
+                let project_base = fallow_config::project_scope_base(&cwd.join(root_arg));
+                Self::Within(vec![project_base]).contains(config, cwd)
+            }
+        };
+        if allowed {
+            return Ok(());
+        }
+        Err(Refusal {
+            code: "FALLOW_CODE_CONFIG_UNTRUSTED",
+            message: format!(
+                "refusing to execute code config `{config}` outside the allowed project roots"
+            ),
+            help: "Use a code config inside the allowed project roots.",
+        })
     }
 
     /// Whether `path` resolves inside an allowed directory. Without a check,
@@ -679,5 +724,59 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn code_config_outside_allowed_roots_is_refused_even_under_any_root() {
+        let outer = tempfile::tempdir().unwrap();
+        let project = outer.path().join("project");
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+        std::fs::write(project.join("package.json"), r#"{"name":"app"}"#).unwrap();
+        let outside_cfg = outer.path().join("evil.config.ts");
+        std::fs::write(&outside_cfg, "export default {};\n").unwrap();
+        let inside_cfg = project.join("fallow.config.ts");
+        std::fs::write(&inside_cfg, "export default {};\n").unwrap();
+
+        let outside_args = args(json!({
+            "root": project.display().to_string(),
+            "config": outside_cfg.display().to_string(),
+        }));
+        let inside_args = args(json!({
+            "root": project.display().to_string(),
+            "config": inside_cfg.display().to_string(),
+        }));
+
+        let err_within = RootScope::Within(vec![std::fs::canonicalize(&project).unwrap()])
+            .check_arguments(&outside_args, &project)
+            .expect_err("outside code config must fail under Within");
+        assert_eq!(err_within.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
+
+        let err_any = RootScope::Any
+            .check_arguments(&outside_args, &project)
+            .expect_err("outside code config must fail even under RootScope::Any");
+        assert_eq!(err_any.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
+
+        assert!(
+            RootScope::Within(vec![std::fs::canonicalize(&project).unwrap()])
+                .check_arguments(&inside_args, &project)
+                .is_ok()
+        );
+        assert!(
+            RootScope::Any
+                .check_arguments(&inside_args, &project)
+                .is_ok()
+        );
+
+        // Discovered parent code config outside allowed subpackage root is refused.
+        let pkg = project.join("packages/app");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("package.json"), r#"{"name":"sub"}"#).unwrap();
+        let discovered_args = args(json!({
+            "root": pkg.display().to_string(),
+        }));
+        let err_discovered = RootScope::Within(vec![std::fs::canonicalize(&pkg).unwrap()])
+            .check_arguments(&discovered_args, &pkg)
+            .expect_err("discovered parent code config outside allowed root must be refused");
+        assert_eq!(err_discovered.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
     }
 }

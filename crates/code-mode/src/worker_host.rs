@@ -1,0 +1,709 @@
+//! Worker process host for evaluating `fallow.config.{ts,mts,js,mjs}`.
+
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
+use std::io::{BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use fallow_process::ScopedChild;
+
+use crate::protocol::{
+    EVAL_TIMEOUT, HostEnvelope, HostPayload, MAX_FRAME_BYTES, PROTOCOL_VERSION, READY_TIMEOUT,
+    SHUTDOWN_GRACE, StdoutLine, WorkerEnvelope, WorkerInputs, WorkerManifest, WorkerPayload,
+    WorkerRuntimeInfo, WorkspaceHint, read_bounded_line,
+};
+use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime};
+use crate::worker_install::{WorkerInstallDir, install_worker};
+
+const MAX_STDERR_BYTES: usize = 16 * 1024;
+
+/// Inputs to one config evaluation request.
+#[derive(Debug, Clone)]
+pub struct EvalConfigRequest {
+    pub config_path: PathBuf,
+    pub root: PathBuf,
+    pub fallow_version: String,
+    pub workspaces: Vec<WorkspaceHint>,
+    pub fallback_roots: Vec<PathBuf>,
+    pub install_dir: WorkerInstallDir,
+    pub eval_timeout: Duration,
+}
+
+impl EvalConfigRequest {
+    /// Creates an evaluation request with the default 10-second timeout.
+    #[must_use]
+    pub fn new(
+        config_path: PathBuf,
+        root: PathBuf,
+        fallow_version: String,
+        install_dir: WorkerInstallDir,
+    ) -> Self {
+        Self {
+            config_path,
+            root,
+            fallow_version,
+            workspaces: Vec::new(),
+            fallback_roots: Vec::new(),
+            install_dir,
+            eval_timeout: EVAL_TIMEOUT,
+        }
+    }
+}
+
+/// Output of one successful config evaluation.
+#[derive(Debug, Clone)]
+pub struct EvalConfigResult {
+    pub config: serde_json::Value,
+    pub manifest: WorkerManifest,
+    pub inputs: WorkerInputs,
+    pub runtime: WorkerRuntimeInfo,
+    pub load_hook: bool,
+}
+
+/// Source location of a failure inside the evaluated config or helper module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerErrorLocation {
+    pub path: PathBuf,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// Structured error categories returned by [`evaluate_config_once`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerErrorKind {
+    RuntimeNotFound,
+    RuntimeTooOld,
+    EvalFailed,
+    InvalidExport,
+    Timeout,
+    Protocol,
+}
+
+/// Structured error returned by [`evaluate_config_once`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerError {
+    pub kind: WorkerErrorKind,
+    pub message: String,
+    pub hint: Option<String>,
+    pub location: Option<WorkerErrorLocation>,
+    pub stderr_tail: Option<String>,
+}
+
+impl std::fmt::Display for WorkerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for WorkerError {}
+
+enum ReaderEvent {
+    Frame(WorkerPayload),
+    OversizedFrame,
+    InvalidFrame(String),
+    Eof,
+    IoError(String),
+}
+
+fn generate_nonce() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let h1 = RandomState::new().hash_one((nanos, std::process::id(), 1u64));
+    let h2 = RandomState::new().hash_one((nanos, std::process::id(), 2u64));
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn read_bounded_stderr<R: Read>(mut reader: R) -> String {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                out.extend_from_slice(&chunk[..n]);
+                if out.len() > MAX_STDERR_BYTES {
+                    let drop_count = out.len() - MAX_STDERR_BYTES;
+                    out.drain(..drop_count);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).trim().to_owned()
+}
+
+fn spawn_stdout_reader(
+    stdout: std::process::ChildStdout,
+    nonce: String,
+) -> (mpsc::Receiver<ReaderEvent>, thread::JoinHandle<()>) {
+    let (tx, rx) = mpsc::channel();
+    let nonce_prefix = format!(r#"{{"n":"{nonce}","#);
+    let handle = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            match read_bounded_line(&mut reader, &nonce_prefix, MAX_FRAME_BYTES) {
+                Ok(StdoutLine::Eof) => {
+                    let _ = tx.send(ReaderEvent::Eof);
+                    break;
+                }
+                Ok(StdoutLine::OversizedNoise) => {}
+                Ok(StdoutLine::OversizedFrame) => {
+                    let _ = tx.send(ReaderEvent::OversizedFrame);
+                    break;
+                }
+                Ok(StdoutLine::Line(line)) => {
+                    if line.is_empty() {
+                        continue;
+                    }
+                    if line.starts_with(&nonce_prefix) {
+                        match serde_json::from_str::<WorkerEnvelope>(&line) {
+                            Ok(env) if env.n == nonce => {
+                                if tx.send(ReaderEvent::Frame(env.payload)).is_err() {
+                                    break;
+                                }
+                            }
+                            Ok(_) => {
+                                fallow_io::errln!("[config] {line}");
+                            }
+                            Err(err) => {
+                                let _ = tx.send(ReaderEvent::InvalidFrame(err.to_string()));
+                                break;
+                            }
+                        }
+                    } else {
+                        fallow_io::errln!("[config] {line}");
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.send(ReaderEvent::IoError(err.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+    (rx, handle)
+}
+
+fn send_host_frame(
+    stdin: &mut std::process::ChildStdin,
+    frame: &HostEnvelope<'_>,
+) -> Result<(), String> {
+    let mut bytes = serde_json::to_vec(frame).map_err(|err| err.to_string())?;
+    bytes.push(b'\n');
+    stdin.write_all(&bytes).map_err(|err| err.to_string())?;
+    stdin.flush().map_err(|err| err.to_string())
+}
+
+fn recv_frame_with_deadline(
+    rx: &mpsc::Receiver<ReaderEvent>,
+    deadline: Instant,
+    timeout_label: &str,
+    timeout_duration: Duration,
+) -> Result<WorkerPayload, WorkerError> {
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(WorkerError {
+                kind: WorkerErrorKind::Timeout,
+                message: format!(
+                    "code config {timeout_label} timed out after {} s",
+                    timeout_duration.as_secs()
+                ),
+                hint: Some(format!(
+                    "Config evaluation has a {} s limit. Remove slow network or unbounded loops from the config.",
+                    timeout_duration.as_secs()
+                )),
+                location: None,
+                stderr_tail: None,
+            });
+        }
+        match rx.recv_timeout(deadline - now) {
+            Ok(ReaderEvent::Frame(WorkerPayload::Log { level, message })) => {
+                fallow_io::errln!("[config:{level}] {message}");
+            }
+            Ok(ReaderEvent::Frame(payload)) => return Ok(payload),
+            Ok(ReaderEvent::OversizedFrame) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Protocol,
+                    message: format!(
+                        "code config worker exceeded the {MAX_FRAME_BYTES}-byte frame limit"
+                    ),
+                    hint: None,
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+            Ok(ReaderEvent::InvalidFrame(err)) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Protocol,
+                    message: format!("invalid frame from code-config worker: {err}"),
+                    hint: None,
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+            Ok(ReaderEvent::Eof) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Protocol,
+                    message: "code-config worker exited before sending a response".to_owned(),
+                    hint: None,
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+            Ok(ReaderEvent::IoError(err)) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Protocol,
+                    message: format!("failed to read from code-config worker: {err}"),
+                    hint: None,
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Timeout,
+                    message: format!(
+                        "code config {timeout_label} timed out after {} s",
+                        timeout_duration.as_secs()
+                    ),
+                    hint: Some(format!(
+                        "Config evaluation has a {} s limit. Remove slow network or unbounded loops from the config.",
+                        timeout_duration.as_secs()
+                    )),
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(WorkerError {
+                    kind: WorkerErrorKind::Protocol,
+                    message: "code-config worker stdout closed unexpectedly".to_owned(),
+                    hint: None,
+                    location: None,
+                    stderr_tail: None,
+                });
+            }
+        }
+    }
+}
+
+fn resolve_supported_runtime()
+-> Result<(fallow_process::js_runtime::JsRuntime, (u32, u32)), WorkerError> {
+    match find_supported_runtime() {
+        RuntimeLookup::Found {
+            runtime,
+            parsed_version,
+        } => Ok((runtime, parsed_version)),
+        RuntimeLookup::TooOld {
+            kind,
+            found_version,
+            floor,
+        } => Err(WorkerError {
+            kind: WorkerErrorKind::RuntimeTooOld,
+            message: format!(
+                "found {} {found_version}, which is below the minimum {}.{} required to evaluate code configs",
+                kind.name(),
+                floor.0,
+                floor.1
+            ),
+            hint: Some(format!(
+                "Upgrade {} to {}.{} or later, or use .fallowrc.json.",
+                kind.name(),
+                floor.0,
+                floor.1
+            )),
+            location: None,
+            stderr_tail: None,
+        }),
+        RuntimeLookup::NotFound => Err(WorkerError {
+            kind: WorkerErrorKind::RuntimeNotFound,
+            message: "no supported JavaScript runtime (`node`, `bun`, or `deno`) found on PATH"
+                .to_owned(),
+            hint: Some(
+                "Install Node 22.6 or later, Bun 1.1 or later, or Deno 2.0 or later, or use .fallowrc.json."
+                    .to_owned(),
+            ),
+            location: None,
+            stderr_tail: None,
+        }),
+    }
+}
+
+/// Evaluates a single code config file in a fresh child process and shuts the
+/// worker down cleanly when finished.
+///
+/// # Errors
+///
+/// Returns a [`WorkerError`] when no supported runtime exists, the worker fails
+/// to start, the config throws or returns an invalid export, or evaluation times out.
+pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigResult, WorkerError> {
+    let (runtime, parsed_version) = resolve_supported_runtime()?;
+
+    let installed = install_worker(&request.install_dir).map_err(|message| WorkerError {
+        kind: WorkerErrorKind::Protocol,
+        message,
+        hint: None,
+        location: None,
+        stderr_tail: None,
+    })?;
+
+    let mut command = build_worker_command(&runtime, parsed_version, &installed.entry());
+    command
+        .current_dir(&request.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = ScopedChild::spawn_process_tree(&mut command).map_err(|err| WorkerError {
+        kind: WorkerErrorKind::Protocol,
+        message: format!(
+            "failed to spawn code-config worker with {}: {err}",
+            runtime.path.display()
+        ),
+        hint: None,
+        location: None,
+        stderr_tail: None,
+    })?;
+
+    let terminator = child.process_tree_terminator();
+    let Some(mut stdin) = child.take_stdin() else {
+        return Err(protocol_error("code-config worker stdin handle missing"));
+    };
+    let Some(stdout) = child.take_stdout() else {
+        return Err(protocol_error("code-config worker stdout handle missing"));
+    };
+    let Some(stderr) = child.take_stderr() else {
+        return Err(protocol_error("code-config worker stderr handle missing"));
+    };
+
+    let nonce = generate_nonce();
+    let (stdout_rx, _stdout_handle) = spawn_stdout_reader(stdout, nonce.clone());
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    let _stderr_handle = thread::spawn(move || {
+        let tail = read_bounded_stderr(stderr);
+        let _ = stderr_tx.send(tail);
+    });
+
+    let eval_result = run_eval_exchange(&mut stdin, &stdout_rx, &nonce, request);
+
+    let result = match eval_result {
+        Ok(res) => {
+            let _ = send_host_frame(
+                &mut stdin,
+                &HostEnvelope {
+                    n: &nonce,
+                    payload: HostPayload::Shutdown,
+                },
+            );
+            drop(stdin);
+            let _ = child.wait_timeout(SHUTDOWN_GRACE);
+            drop(child);
+            // Do not join reader threads without a bound: a detached grandchild
+            // can inherit stdout/stderr and hold the pipe open after the worker
+            // exits.
+            drop(stdout_rx);
+            drop(stderr_rx);
+            Ok(res)
+        }
+        Err(mut err) => {
+            drop(stdin);
+            if let Some(term) = terminator {
+                let _ = term.terminate();
+            }
+            let _ = child.wait_timeout(SHUTDOWN_GRACE);
+            drop(child);
+            drop(stdout_rx);
+            if let Ok(stderr_tail) = stderr_rx.recv_timeout(SHUTDOWN_GRACE)
+                && !stderr_tail.is_empty()
+            {
+                err.stderr_tail = Some(stderr_tail);
+            }
+            Err(err)
+        }
+    };
+    drop(installed);
+    result
+}
+
+fn run_eval_exchange(
+    stdin: &mut std::process::ChildStdin,
+    stdout_rx: &mpsc::Receiver<ReaderEvent>,
+    nonce: &str,
+    request: &EvalConfigRequest,
+) -> Result<EvalConfigResult, WorkerError> {
+    send_host_frame(
+        stdin,
+        &HostEnvelope {
+            n: nonce,
+            payload: HostPayload::Hello {
+                protocol: PROTOCOL_VERSION,
+                fallow_version: &request.fallow_version,
+            },
+        },
+    )
+    .map_err(|err| protocol_error(&format!("failed to send hello frame: {err}")))?;
+
+    let ready_deadline = Instant::now() + READY_TIMEOUT;
+    let (worker_runtime, load_hook) =
+        match recv_frame_with_deadline(stdout_rx, ready_deadline, "startup", READY_TIMEOUT)? {
+            WorkerPayload::Ready {
+                protocol,
+                runtime,
+                load_hook,
+            } => {
+                if protocol != PROTOCOL_VERSION {
+                    return Err(protocol_error(&format!(
+                        "worker protocol mismatch: expected {PROTOCOL_VERSION}, got {protocol}"
+                    )));
+                }
+                (runtime, load_hook)
+            }
+            WorkerPayload::Error {
+                code,
+                message,
+                hint,
+                location,
+            } => {
+                return Err(map_worker_error(&code, message, hint, location));
+            }
+            other => {
+                return Err(protocol_error(&format!(
+                    "expected ready frame from code-config worker, got {other:?}"
+                )));
+            }
+        };
+
+    let config_path_str = request.config_path.to_string_lossy();
+    let root_str = request.root.to_string_lossy();
+    let fallback_roots: Vec<String> = request
+        .fallback_roots
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+
+    send_host_frame(
+        stdin,
+        &HostEnvelope {
+            n: nonce,
+            payload: HostPayload::EvalConfig {
+                id: 1,
+                config_path: &config_path_str,
+                root: &root_str,
+                fallow_version: &request.fallow_version,
+                workspaces: &request.workspaces,
+                fallback_roots: &fallback_roots,
+            },
+        },
+    )
+    .map_err(|err| protocol_error(&format!("failed to send eval_config frame: {err}")))?;
+
+    let eval_deadline = Instant::now() + request.eval_timeout;
+    match recv_frame_with_deadline(stdout_rx, eval_deadline, "evaluation", request.eval_timeout)? {
+        WorkerPayload::EvalResult {
+            id: 1,
+            config,
+            manifest,
+            inputs,
+        } => Ok(EvalConfigResult {
+            config,
+            manifest,
+            inputs,
+            runtime: worker_runtime,
+            load_hook,
+        }),
+        WorkerPayload::Error {
+            code,
+            message,
+            hint,
+            location,
+        } => Err(map_worker_error(&code, message, hint, location)),
+        other => Err(protocol_error(&format!(
+            "expected eval_result frame from code-config worker, got {other:?}"
+        ))),
+    }
+}
+
+fn map_worker_error(
+    code: &str,
+    message: String,
+    hint: Option<String>,
+    location: Option<crate::protocol::WireErrorLocation>,
+) -> WorkerError {
+    let kind = match code {
+        "invalid_export" => WorkerErrorKind::InvalidExport,
+        "protocol" => WorkerErrorKind::Protocol,
+        _ => WorkerErrorKind::EvalFailed,
+    };
+    WorkerError {
+        kind,
+        message,
+        hint,
+        location: location.map(|loc| WorkerErrorLocation {
+            path: loc.path,
+            line: loc.line,
+            col: loc.col,
+        }),
+        stderr_tail: None,
+    }
+}
+
+fn protocol_error(message: &str) -> WorkerError {
+    WorkerError {
+        kind: WorkerErrorKind::Protocol,
+        message: message.to_owned(),
+        hint: None,
+        location: None,
+        stderr_tail: None,
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::expect_used, reason = "tests expect to keep assertions short")]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn has_supported_runtime() -> bool {
+        matches!(find_supported_runtime(), RuntimeLookup::Found { .. })
+    }
+
+    #[test]
+    fn evaluates_ts_config_with_console_log_and_helper_import() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        fs::write(
+            root.join("helper.ts"),
+            "export const entries: string[] = ['src/index.ts'];\n",
+        )
+        .expect("write helper");
+        let config_path = root.join("fallow.config.ts");
+        fs::write(
+            &config_path,
+            r#"import { entries } from "./helper.ts";
+console.log("stdout noise from user config");
+export default async (ctx) => ({
+  entry: entries,
+  ignorePatterns: ctx.workspaces.map((w) => `${w.root}/dist/**`),
+});
+"#,
+        )
+        .expect("write config");
+
+        let mut req = EvalConfigRequest::new(
+            config_path,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        req.workspaces = vec![WorkspaceHint {
+            name: "@acme/web".to_owned(),
+            root: "apps/web".to_owned(),
+        }];
+
+        let res = evaluate_config_once(&req).expect("eval");
+        assert_eq!(res.config["entry"], serde_json::json!(["src/index.ts"]));
+        assert_eq!(
+            res.config["ignorePatterns"],
+            serde_json::json!(["apps/web/dist/**"])
+        );
+    }
+
+    #[test]
+    fn maps_thrown_error_and_invalid_export() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+
+        let throw_path = root.join("throw.config.ts");
+        fs::write(&throw_path, "throw new Error('boom from config');\n").expect("write");
+        let req = EvalConfigRequest::new(
+            throw_path,
+            root.clone(),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let err = evaluate_config_once(&req).expect_err("must fail");
+        assert_eq!(err.kind, WorkerErrorKind::EvalFailed);
+        assert!(err.message.contains("boom from config"), "{err}");
+
+        let bad_export = root.join("bad.config.ts");
+        fs::write(&bad_export, "export default { fn: () => 1 };\n").expect("write");
+        let req2 = EvalConfigRequest::new(
+            bad_export,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let err2 = evaluate_config_once(&req2).expect_err("must fail");
+        assert_eq!(err2.kind, WorkerErrorKind::InvalidExport);
+        assert!(err2.message.contains("config.fn"), "{err2}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_terminates_worker_and_non_detached_child_process() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let pid_file = root.join("child.pid");
+        let config_path = root.join("hang.config.mjs");
+        fs::write(
+            &config_path,
+            format!(
+                r#"import {{ spawn }} from "node:child_process";
+import fs from "node:fs";
+const child = spawn(process.execPath, ["-e", "setInterval(() => {{}}, 10000)"], {{ stdio: "ignore" }});
+fs.writeFileSync({:?}, String(child.pid));
+export default await new Promise(() => {{}});
+"#,
+                pid_file.to_string_lossy()
+            ),
+        )
+        .expect("write");
+
+        let mut req = EvalConfigRequest::new(
+            config_path,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        req.eval_timeout = Duration::from_secs(1);
+
+        let err = evaluate_config_once(&req).expect_err("must time out");
+        assert_eq!(err.kind, WorkerErrorKind::Timeout);
+
+        if let Ok(pid_text) = fs::read_to_string(&pid_file)
+            && let Ok(pid) = pid_text.trim().parse::<u32>()
+        {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let alive = std::process::Command::new("kill")
+                    .args(["-0", &pid.to_string()])
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|status| status.success());
+                if !alive {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "non-detached child process {pid} survived worker timeout"
+                );
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+}

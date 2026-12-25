@@ -1,0 +1,279 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const WORKER = fileURLToPath(new URL("../src/fallow-code-worker.mjs", import.meta.url));
+
+function runWorker(configPath, root, options = {}) {
+  const nonce = "test-nonce-123";
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [WORKER], {
+      cwd: root,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, ...options.env },
+    });
+    const frames = [];
+    const noise = [];
+    let stdoutBuf = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdoutBuf += chunk;
+      let idx;
+      while ((idx = stdoutBuf.indexOf("\n")) !== -1) {
+        const line = stdoutBuf.slice(0, idx);
+        stdoutBuf = stdoutBuf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const parsed = JSON.parse(line);
+          if (parsed && parsed.n === nonce) {
+            frames.push(parsed);
+            if (parsed.kind === "ready") {
+              child.stdin.write(
+                `${JSON.stringify({
+                  n: nonce,
+                  kind: "eval_config",
+                  id: 1,
+                  config_path: configPath,
+                  root,
+                  fallow_version: "4.0.1",
+                  workspaces: options.workspaces ?? [],
+                  fallback_roots: options.fallbackRoots ?? [],
+                })}\n`,
+              );
+            } else if (parsed.kind === "eval_result" || parsed.kind === "error") {
+              child.stdin.write(`${JSON.stringify({ n: nonce, kind: "shutdown" })}\n`);
+            }
+            continue;
+          }
+        } catch {
+          // Non-frame stdout noise.
+        }
+        noise.push(line);
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, frames, noise, stderr }));
+    child.stdin.write(
+      `${JSON.stringify({
+        n: nonce,
+        kind: "hello",
+        protocol: 1,
+        fallow_version: "4.0.1",
+      })}\n`,
+    );
+  });
+}
+
+function makeTempProject() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "fallow-code-worker-test-"));
+}
+
+test("evaluates async TypeScript config with relative TS import, JSONC readJson, glob, workspaces, and env", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.mkdirSync(path.join(dir, "packages/a/src"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "node_modules/ignored-pkg"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "packages/a/src/index.ts"), "export const x = 1;\n");
+    fs.writeFileSync(path.join(dir, "node_modules/ignored-pkg/index.ts"), "export const y = 2;\n");
+    fs.writeFileSync(
+      path.join(dir, "tsconfig.json"),
+      `{\n  // comment\n  "compilerOptions": { "strict": true, },\n}\n`,
+    );
+    fs.writeFileSync(
+      path.join(dir, "helper.ts"),
+      `export const makeEntry = (dir: string): string => \`\${dir}/src/index.ts\`;\n`,
+    );
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `import { makeEntry } from "./helper.ts";
+console.log("noisy stdout line");
+export default async (ctx) => {
+  const tsconfig = await ctx.fs.readJson("tsconfig.json");
+  const missing = await ctx.fs.readJson("missing.json");
+  const files = await ctx.fs.glob("**/*.ts");
+  const flag = ctx.env.get("TEST_STRICT_FLAG");
+  return {
+    entry: ctx.workspaces.map((w) => makeEntry(w.root)),
+    ignorePatterns: missing === undefined && tsconfig.compilerOptions.strict && flag === "1"
+      ? ["dist/**"]
+      : [],
+    framework: [
+      {
+        name: "inline-computed",
+        async resolve() {
+          return { entryPoints: files.filter((f) => f.startsWith("packages/")) };
+        },
+      },
+    ],
+  };
+};
+`,
+    );
+
+    const { code, frames, stderr } = await runWorker(configPath, dir, {
+      workspaces: [{ name: "@acme/a", root: "packages/a" }],
+      env: { TEST_STRICT_FLAG: "1" },
+    });
+    assert.equal(code, 0);
+    const ready = frames.find((f) => f.kind === "ready");
+    assert.ok(ready);
+    assert.equal(ready.protocol, 1);
+
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result, got ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, ["packages/a/src/index.ts"]);
+    assert.deepEqual(result.config.ignorePatterns, ["dist/**"]);
+    assert.equal(result.config.framework.length, 1);
+    assert.deepEqual(result.config.framework[0].entryPoints, ["packages/a/src/index.ts"]);
+    // Inline plugin with resolve() gets default fileExists detection on the config file.
+    assert.deepEqual(result.config.framework[0].detection, {
+      type: "fileExists",
+      pattern: "fallow.config.ts",
+    });
+    assert.match(stderr, /noisy stdout line/);
+    // Helper module tracked via registerHooks on Node >= 22.15.
+    if (ready.load_hook) {
+      const modPaths = result.inputs.modules.map((m) => path.basename(m.path));
+      assert.ok(
+        modPaths.includes("helper.ts"),
+        `expected helper.ts in ${JSON.stringify(modPaths)}`,
+      );
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects ctx.fs path traversal outside the project root", async () => {
+  const dir = makeTempProject();
+  try {
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  await ctx.fs.readText("../etc/passwd");
+  return {};
+};
+`,
+    );
+    const { frames } = await runWorker(configPath, dir);
+    const err = frames.find((f) => f.kind === "error");
+    assert.ok(err);
+    assert.equal(err.code, "eval_failed");
+    assert.match(err.message, /outside the project root/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects non-JSON export values with invalid_export and path", async () => {
+  const dir = makeTempProject();
+  try {
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(configPath, `export default { entry: ["src/index.ts"], bad: 1n };\n`);
+    const { frames } = await runWorker(configPath, dir);
+    const err = frames.find((f) => f.kind === "error");
+    assert.ok(err);
+    assert.equal(err.code, "invalid_export");
+    assert.match(err.message, /config\.bad/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("emits actionable hint for extensionless relative TypeScript import", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.writeFileSync(path.join(dir, "helper.ts"), "export const a = 1;\n");
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `import { a } from "./helper";\nexport default { entry: [String(a)] };\n`,
+    );
+    const { frames } = await runWorker(configPath, dir);
+    const err = frames.find((f) => f.kind === "error");
+    assert.ok(err);
+    assert.equal(err.code, "eval_failed");
+    assert.match(err.hint ?? "", /\.ts/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("survives direct fd-1 partial writes without breaking nonce framing", async () => {
+  const dir = makeTempProject();
+  try {
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `import fs from "node:fs";
+fs.writeSync(1, "partial-fd1-without-newline");
+export default { entry: ["src/index.ts"] };
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result despite fd-1 noise, got ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, ["src/index.ts"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ctx.fs.glob compiles brace wildcards, character classes, and excludes", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "lib"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src/index.ts"), "export const a = 1;\n");
+    fs.writeFileSync(path.join(dir, "src/unused.ts"), "export const b = 2;\n");
+    fs.writeFileSync(path.join(dir, "src/keep.ts"), "export const c = 3;\n");
+    fs.writeFileSync(path.join(dir, "lib/util.ts"), "export const d = 4;\n");
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const braceStar = await ctx.fs.glob("{src/*,lib/*}");
+  const charClass = await ctx.fs.glob("src/[iu]*.ts");
+  const braceMixed = await ctx.fs.glob("src/{index,unu*}.ts");
+  const withExclude = await ctx.fs.glob("src/*.ts", { exclude: ["src/keep.ts"] });
+  return {
+    entry: [...braceStar, "|", ...charClass, "|", ...braceMixed, "|", ...withExclude],
+  };
+};
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result frame: ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, [
+      "lib/util.ts",
+      "src/index.ts",
+      "src/keep.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+      "|",
+      "src/index.ts",
+      "src/unused.ts",
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1495,6 +1495,7 @@ mod tests {
             paths: fallow_config::ConfigPaths::default(),
             outside_keys: fallow_config::OutsideKeys::default(),
             production_sources: fallow_config::ProductionSources::default(),
+            code: None,
         }
         .resolve(root.to_path_buf(), output, threads, false, quiet, None)
     }

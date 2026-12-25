@@ -6,35 +6,79 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
+use fallow_code_mode::WorkerInstallDir;
+use fallow_config::{
+    CodeConfigAccess, CodeConfigError, CodeConfigTrust, CodeInputs, ConfigLoadOptions, EnvSnapshot,
+    FallowConfig,
+};
 use fallow_types::MIGRATE_V4_HINT;
 
+use super::code_evaluator::{WorkerEvaluator, code_inputs_changed};
 use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
 use crate::shell_quote::shell_path_arg;
 
 /// The options of [`load_config_file`].
 ///
-/// The default refuses remote `extends` entries and gives each fetch the
-/// default time limit.
-#[derive(Debug, Clone, Copy)]
+/// The default refuses remote `extends` entries, keeps code-config trust unset,
+/// and gives each fetch the default time limit.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct ConfigFileOptions {
     /// Permit `https://` entries in the `extends` chain of the config.
     pub allow_remote_extends: bool,
+    /// Execution trust for `fallow.config.{ts,mts,js,mjs}`.
+    pub code_config: CodeConfigTrust,
     /// The time limit of the fetch of one remote `extends` entry.
     pub extends_timeout: Duration,
+    /// Bypass the on-disk cache (installs the code worker into a private temp dir).
+    pub no_cache: bool,
+    /// Explicit cache directory from `FALLOW_CACHE_DIR` or `--cache-dir` (never `cache.dir`).
+    pub cache_dir: Option<PathBuf>,
+    /// Extra roots searched when resolving bare package imports from a `BaseCopy` code config.
+    pub fallback_roots: Vec<PathBuf>,
 }
 
 impl ConfigFileOptions {
-    /// The options with the trust policy `allow_remote_extends` and the
-    /// time limit of `FALLOW_EXTENDS_TIMEOUT_SECS` in `env`.
+    /// The options with the trust policies `allow_remote_extends` and
+    /// `code_config`, and the time limit and cache directory of `env`.
     #[must_use]
-    pub fn new(allow_remote_extends: bool, env: &EnvSnapshot) -> Self {
+    pub fn new(
+        allow_remote_extends: bool,
+        code_config: CodeConfigTrust,
+        env: &EnvSnapshot,
+    ) -> Self {
         Self {
             allow_remote_extends,
+            code_config,
             extends_timeout: env.extends_timeout(),
+            no_cache: false,
+            cache_dir: env.cache_dir(),
+            fallback_roots: Vec::new(),
         }
+    }
+
+    /// Sets whether the worker installs ephemerally instead of under the cache dir.
+    #[must_use]
+    pub const fn with_no_cache(mut self, no_cache: bool) -> Self {
+        self.no_cache = no_cache;
+        self
+    }
+
+    /// Overrides the worker cache directory (must come from CLI/env, never `cache.dir`).
+    #[must_use]
+    pub fn with_cache_dir(mut self, cache_dir: Option<PathBuf>) -> Self {
+        if cache_dir.is_some() {
+            self.cache_dir = cache_dir;
+        }
+        self
+    }
+
+    /// Sets fallback roots for resolving bare imports on a `BaseCopy` worktree.
+    #[must_use]
+    pub fn with_fallback_roots(mut self, fallback_roots: Vec<PathBuf>) -> Self {
+        self.fallback_roots = fallback_roots;
+        self
     }
 }
 
@@ -43,7 +87,11 @@ impl Default for ConfigFileOptions {
         let load = ConfigLoadOptions::default();
         Self {
             allow_remote_extends: load.allow_remote_extends,
+            code_config: CodeConfigTrust::Unset,
             extends_timeout: load.extends_timeout,
+            no_cache: false,
+            cache_dir: None,
+            fallback_roots: Vec::new(),
         }
     }
 }
@@ -68,6 +116,9 @@ pub struct ConfigChainSnapshot {
     files: Vec<(PathBuf, Option<Vec<u8>>)>,
     /// A file of the chain changed while the loader parsed it.
     changed_during_load: bool,
+    /// Project root and read-time hashes for an evaluated code config.
+    code_root: Option<PathBuf>,
+    code_inputs: Option<CodeInputs>,
 }
 
 impl ConfigChainSnapshot {
@@ -85,6 +136,8 @@ impl ConfigChainSnapshot {
         Self {
             files,
             changed_during_load: false,
+            code_root: None,
+            code_inputs: None,
         }
     }
 
@@ -97,15 +150,30 @@ impl ConfigChainSnapshot {
         }
     }
 
+    /// Attaches read-time module, `ctx.fs`, and glob hashes from an evaluated code config.
+    fn with_code_inputs(mut self, root: &Path, inputs: CodeInputs) -> Self {
+        let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        self.code_root = Some(canonical_root);
+        self.code_inputs = Some(inputs);
+        self
+    }
+
     /// Whether a file of the chain changed while the loader parsed it, or
     /// has other bytes now.
     #[must_use]
     pub fn changed(&self) -> bool {
-        self.changed_during_load
+        if self.changed_during_load
             || self
                 .files
                 .iter()
                 .any(|(path, bytes)| read_chain_file(path) != *bytes)
+        {
+            return true;
+        }
+        if let (Some(root), Some(inputs)) = (&self.code_root, &self.code_inputs) {
+            return code_inputs_changed(root, inputs);
+        }
+        false
     }
 }
 
@@ -132,6 +200,16 @@ pub enum ConfigLoadError {
         /// same text as `message`.
         chain: String,
     },
+    /// An executable code config (`fallow.config.{ts,mts,js,mjs}`) was refused
+    /// by trust policy or failed during worker evaluation.
+    Code {
+        /// Path to the code config file.
+        path: PathBuf,
+        /// Structured code-config error details.
+        error: Box<CodeConfigError>,
+        /// Formatted error chain for diagnostics.
+        chain: String,
+    },
 }
 
 impl ConfigLoadError {
@@ -140,6 +218,7 @@ impl ConfigLoadError {
     pub fn message(&self) -> &str {
         match self {
             Self::Parse { message, .. } => message,
+            Self::Code { error, .. } => &error.message,
         }
     }
 
@@ -147,8 +226,32 @@ impl ConfigLoadError {
     #[must_use]
     pub fn chain(&self) -> &str {
         match self {
-            Self::Parse { chain, .. } => chain,
+            Self::Parse { chain, .. } | Self::Code { chain, .. } => chain,
         }
+    }
+
+    /// Stable public error code for JSON, CLI, LSP, and MCP surfaces.
+    #[must_use]
+    pub const fn error_code(&self) -> &'static str {
+        match self {
+            Self::Parse { .. } => "FALLOW_CONFIG_LOAD_FAILED",
+            Self::Code { error, .. } => error.kind.error_code(),
+        }
+    }
+
+    /// Structured code-config error details, if this error came from a code config.
+    #[must_use]
+    pub fn code_error(&self) -> Option<&CodeConfigError> {
+        match self {
+            Self::Code { error, .. } => Some(error),
+            Self::Parse { .. } => None,
+        }
+    }
+
+    /// Whether this error originated from a code config (untrusted or failed evaluation).
+    #[must_use]
+    pub const fn is_code_error(&self) -> bool {
+        matches!(self, Self::Code { .. })
     }
 
     /// The top error for a command line that runs in `root`. `given` is the
@@ -157,18 +260,35 @@ impl ConfigLoadError {
     /// the project and the config of the run.
     #[must_use]
     pub fn command_line_message(&self, root: &Path, given: Option<&Path>) -> String {
-        let Self::Parse { path, message, .. } = self;
-        let explicit = path.as_deref().map(|path| given.unwrap_or(path));
-        let message = if message.contains(MIGRATE_V4_HINT) {
-            let command = migrate_command(root, explicit);
-            let hint = format!("Run `{command}` to preview, then `{command} --write`.");
-            message.replace(MIGRATE_V4_HINT, &hint)
-        } else {
-            message.clone()
-        };
-        match explicit {
-            Some(shown) => format!("failed to load config '{}': {message}", shown.display()),
-            None => message,
+        match self {
+            Self::Code { error, .. } => {
+                let mut out = error.message.clone();
+                if let Some(loc) = &error.location {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, " ({}:{}:{})", loc.path.display(), loc.line, loc.col);
+                }
+                if let Some(hint) = &error.hint {
+                    out.push_str("\n  help: ");
+                    out.push_str(hint);
+                }
+                out
+            }
+            Self::Parse { path, message, .. } => {
+                let explicit = path.as_deref().map(|path| given.unwrap_or(path));
+                let message = if message.contains(MIGRATE_V4_HINT) {
+                    let command = migrate_command(root, explicit);
+                    let hint = format!("Run `{command}` to preview, then `{command} --write`.");
+                    message.replace(MIGRATE_V4_HINT, &hint)
+                } else {
+                    message.clone()
+                };
+                match explicit {
+                    Some(shown) => {
+                        format!("failed to load config '{}': {message}", shown.display())
+                    }
+                    None => message,
+                }
+            }
         }
     }
 }
@@ -274,8 +394,28 @@ pub fn load_snapshot_config(
     options: ConfigFileOptions,
     head_root: Option<&Path>,
 ) -> Result<ConfigFile, ConfigLoadError> {
+    let install_root = head_root.unwrap_or(root);
+    let install_dir = if options.no_cache {
+        WorkerInstallDir::Ephemeral
+    } else {
+        WorkerInstallDir::Cache(
+            options
+                .cache_dir
+                .clone()
+                .unwrap_or_else(|| install_root.join(".fallow")),
+        )
+    };
+    let code_access = match options.code_config {
+        CodeConfigTrust::Unset => CodeConfigAccess::Unset,
+        CodeConfigTrust::Deny => CodeConfigAccess::Denied,
+        CodeConfigTrust::Allow => CodeConfigAccess::Evaluate(Arc::new(WorkerEvaluator::new(
+            install_dir,
+            options.fallback_roots,
+        ))),
+    };
     let mut load_options = ConfigLoadOptions::new(options.allow_remote_extends)
-        .with_extends_timeout(options.extends_timeout);
+        .with_extends_timeout(options.extends_timeout)
+        .with_code_config(code_access);
     if let Some(head) = head_root {
         load_options = load_options.with_head_root(head);
     }
@@ -320,36 +460,77 @@ fn load_config_file_unchecked(
     if let Some(path) = config_path {
         let before = ConfigChainSnapshot::read(Some(path));
         return FallowConfig::load_for_root(path, root, load_options)
-            .map(|config| ConfigFile {
-                config,
-                path: Some(path.to_path_buf()),
-                chain: ConfigChainSnapshot::around_load(
+            .map(|config| {
+                let mut chain = ConfigChainSnapshot::around_load(
                     &before,
                     ConfigChainSnapshot::read(Some(path)),
-                ),
+                );
+                if let Some(code) = &config.code {
+                    chain = chain.with_code_inputs(root, code.inputs.clone());
+                }
+                ConfigFile {
+                    config,
+                    path: Some(path.to_path_buf()),
+                    chain,
+                }
             })
-            .map_err(|err| explicit_load_error(path, &err));
+            .map_err(|err| {
+                if let Some(code_err) = fallow_config::code_error_from_report(&err) {
+                    ConfigLoadError::Code {
+                        path: path.to_path_buf(),
+                        error: Box::new(code_err.clone()),
+                        chain: format!("{err:#}"),
+                    }
+                } else {
+                    explicit_load_error(path, &err)
+                }
+            });
     }
-    let before = ConfigChainSnapshot::read(find_config_file(root).as_deref());
-    match FallowConfig::find_and_load_with_options(root, load_options) {
-        Ok(Some((config, path))) => Ok(ConfigFile {
-            config,
-            chain: ConfigChainSnapshot::around_load(
-                &before,
-                ConfigChainSnapshot::read(Some(&path)),
-            ),
-            path: Some(path),
-        }),
+    let discovered_before =
+        FallowConfig::try_find_config_path_with_trust(root, load_options.code_config.trust())
+            .ok()
+            .flatten();
+    let before = ConfigChainSnapshot::read(discovered_before.as_deref());
+    match FallowConfig::find_and_load_report(root, load_options) {
+        Ok(Some((config, path))) => {
+            let mut chain =
+                ConfigChainSnapshot::around_load(&before, ConfigChainSnapshot::read(Some(&path)));
+            if let Some(code) = &config.code {
+                chain = chain.with_code_inputs(root, code.inputs.clone());
+            }
+            Ok(ConfigFile {
+                config,
+                chain,
+                path: Some(path),
+            })
+        }
         Ok(None) => Ok(ConfigFile {
             config: FallowConfig::default(),
             path: None,
             chain: ConfigChainSnapshot::around_load(&before, ConfigChainSnapshot::default()),
         }),
-        Err(message) => Err(ConfigLoadError::Parse {
-            path: None,
-            chain: message.clone(),
-            message,
-        }),
+        Err((discovered, report)) => {
+            if let Some(code_err) = fallow_config::code_error_from_report(&report) {
+                let path = discovered.unwrap_or_else(|| code_err.path.clone());
+                return Err(ConfigLoadError::Code {
+                    path,
+                    error: Box::new(code_err.clone()),
+                    chain: format!("{report:#}"),
+                });
+            }
+            let msg = report.to_string();
+            let message = match discovered {
+                Some(path) if !msg.contains(&path.display().to_string()) => {
+                    format!("Failed to parse {}: {msg}", path.display())
+                }
+                _ => msg,
+            };
+            Err(ConfigLoadError::Parse {
+                path: None,
+                chain: message.clone(),
+                message,
+            })
+        }
     }
 }
 
@@ -522,7 +703,7 @@ mod tests {
     fn file_options_take_the_extends_timeout_of_the_snapshot() {
         let env = EnvSnapshot::from_pairs(&[("FALLOW_EXTENDS_TIMEOUT_SECS", "9")], None);
         assert_eq!(
-            ConfigFileOptions::new(true, &env).extends_timeout,
+            ConfigFileOptions::new(true, CodeConfigTrust::Unset, &env).extends_timeout,
             Duration::from_secs(9)
         );
         assert_eq!(
@@ -535,10 +716,14 @@ mod tests {
     #[test]
     fn remote_extends_with_opt_in_requires_the_transport_feature() {
         let (_dir, root) = project(UNREACHABLE_REMOTE_EXTENDS);
-        let options = ConfigFileOptions::new(true, &EnvSnapshot::none());
+        let options = ConfigFileOptions::new(true, CodeConfigTrust::Unset, &EnvSnapshot::none());
         for config_path in [None, Some(root.join(".fallowrc.json"))] {
             let ConfigLoadError::Parse { path, chain, .. } =
-                load_config_file(&root, config_path.as_deref(), options).expect_err("no transport");
+                load_config_file(&root, config_path.as_deref(), options.clone())
+                    .expect_err("no transport")
+            else {
+                panic!("expected parse error");
+            };
             assert_eq!(path, config_path);
             assert!(
                 chain.contains("requires the `remote-extends` feature"),
@@ -551,10 +736,10 @@ mod tests {
     #[test]
     fn remote_extends_is_fetched_with_the_opt_in() {
         let (_dir, root) = project(UNREACHABLE_REMOTE_EXTENDS);
-        let options = ConfigFileOptions::new(true, &EnvSnapshot::none());
+        let options = ConfigFileOptions::new(true, CodeConfigTrust::Unset, &EnvSnapshot::none());
         for config_path in [None, Some(root.join(".fallowrc.json"))] {
-            let err =
-                load_config_file(&root, config_path.as_deref(), options).expect_err("fetch fails");
+            let err = load_config_file(&root, config_path.as_deref(), options.clone())
+                .expect_err("fetch fails");
             assert!(
                 err.chain().contains("Failed to fetch remote config"),
                 "{err:?}"

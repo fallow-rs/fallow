@@ -352,6 +352,9 @@ pub fn command_run_inputs(cli: &Cli, env: EnvSnapshot) -> Option<RunInputs> {
     inputs.root = cli.root.clone().map(|root| given(root, "--root"));
     inputs.config_path = cli.config.clone().map(|path| given(path, "--config"));
     inputs.allow_remote_extends = flag_on(cli.allow_remote_extends, "--allow-remote-extends");
+    inputs.code_config = cli
+        .code_config
+        .map(|arg| given(arg.into(), "--code-config"));
     inputs.no_cache = flag_on(cli.no_cache || writes_fix_edits(cli), "--no-cache");
     // `--threads 0` gives the default thread count of the worker pool, so the
     // resolver gets no thread input for it.
@@ -415,6 +418,25 @@ fn type_aware_inputs(cli: &Cli) -> TypeAwareInputs {
             .type_aware_require
             .map(|require| given(require.into(), "--type-aware-require")),
     }
+}
+
+/// Resolves CLI code-config trust from an explicit `--code-config` flag, else
+/// `FALLOW_CODE_CONFIG` in `env`, else `CodeConfigTrust::Unset`.
+#[must_use]
+pub fn resolved_cli_code_config_trust(
+    explicit: Option<fallow_config::CodeConfigTrust>,
+    env: &EnvSnapshot,
+) -> fallow_config::CodeConfigTrust {
+    if let Some(trust) = explicit {
+        return trust;
+    }
+    env.parse(
+        EnvVar::CodeConfig,
+        fallow_config::parse_code_config_trust_value,
+    )
+    .ok()
+    .flatten()
+    .unwrap_or(fallow_config::CodeConfigTrust::Unset)
 }
 
 /// The host of a companion command (`mutation` and

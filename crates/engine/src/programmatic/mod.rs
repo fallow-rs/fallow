@@ -167,6 +167,10 @@ pub struct AnalysisOptions {
     pub config_path: Option<PathBuf>,
     /// Permit `https://` config inheritance for this analysis call.
     pub allow_remote_extends: bool,
+    /// Execution trust for `fallow.config.{ts,mts,js,mjs}` (`"allow"` or `"deny"`).
+    /// `None` uses the surface default (`deny` on API, Node, MCP, and LSP).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_config: Option<fallow_config::CodeConfigTrust>,
     /// Bypass the on-disk analysis cache for this call.
     pub no_cache: bool,
     /// Worker thread count. `None` picks the default; `Some(0)` is rejected.

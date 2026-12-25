@@ -3,6 +3,7 @@ mod audit_weakening;
 mod banned_dependencies;
 mod baselines_config;
 mod boundaries;
+mod code_config;
 mod config_globs;
 mod config_regex;
 mod dependency_ignore;
@@ -65,6 +66,12 @@ pub use boundaries::{
     reason = "this module is glob re-exported from lib.rs, so `pub` would leak the helper into the public API; pub(crate) keeps it internal to the crate"
 )]
 pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
+pub use code_config::{
+    CODE_CONFIG_ENV, CodeConfigAccess, CodeConfigError, CodeConfigErrorKind,
+    CodeConfigErrorLocation, CodeConfigEvaluation, CodeConfigEvaluator, CodeConfigRequest,
+    CodeConfigState, CodeConfigTrust, CodeFileInput, CodeGlobInput, CodeInputs, CodeManifest,
+    CodeRuleMeta, CodeRuntimeInfo, code_error_from_report, parse_code_config_trust_value,
+};
 pub use config_globs::{ConfigGlobs, path_below};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
@@ -106,8 +113,10 @@ pub use mutation::{
 };
 pub use override_effect::{IneffectiveOverrideRule, project_level_override_rules};
 pub use parsing::{
-    CONFIG_FILE_NAMES, ConfigLoadOptions, RemoteExtendsFetcher, UNRECOGNIZED_CONFIG_FILE_NAMES,
-    config_file_name, extends_timeout_from_env_value, remote_config_display,
+    CODE_CONFIG_FILE_NAMES, CONFIG_FILE_NAMES, ConfigLoadOptions, RemoteExtendsFetcher,
+    STATIC_CONFIG_FILE_NAMES, UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name,
+    extends_timeout_from_env_value, is_code_config_file_name, is_code_config_path,
+    remote_config_display,
 };
 pub use plugin_entry_filter::{PluginEntryFilter, PluginEntryScope};
 pub use production_excluded_zones::{ProductionExcludedFiles, ProductionExcludedZones};
@@ -902,6 +911,12 @@ pub struct FallowConfig {
     #[cfg_attr(feature = "schema", schemars(skip))]
     #[doc(hidden)]
     pub production_sources: ProductionSources,
+
+    /// Non-JSON state attached when this config was evaluated from a code config file.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    #[doc(hidden)]
+    pub code: Option<CodeConfigState>,
 }
 
 /// Evidence and request sources for the security analysis.

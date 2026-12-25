@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
-    AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CommandKind, ConfigFallback, EnvSnapshot,
-    EnvVar, FallowConfig, PlannedAnalysis, RunCommand, RunInputs, RunPlan, RunRequest,
-    SelectionInput, Surface,
+    AnalysisRequest, AnalysisSelection, AnalysisSnapshot, CodeConfigTrust, CommandKind,
+    ConfigFallback, EnvProblem, EnvSnapshot, EnvVar, FallowConfig, PlannedAnalysis, RunCommand,
+    RunInputs, RunPlan, RunRequest, SelectionInput, Surface, parse_code_config_trust_value,
 };
 use fallow_types::sourced::{Given, Origin, Scope, Source, Sourced};
 
@@ -99,17 +99,23 @@ impl ResolveError {
         match self {
             Self::ConfigLoad(ConfigLoadError::Parse { path, .. })
             | Self::ConfigInvalid { file: path, .. } => path.as_deref(),
+            Self::ConfigLoad(ConfigLoadError::Code { path, .. }) => Some(path.as_path()),
             Self::Input { .. } | Self::Workspace { .. } | Self::NothingSelected { .. } => None,
         }
     }
 
     /// Whether the config failed to load, to validate or to give workspace
     /// metadata. Only such an error can fall back to the defaults.
+    ///
+    /// Code-config trust and evaluation errors never fall back to defaults:
+    /// a defaults run would report false unused-code diagnostics and allow
+    /// quick fixes to delete live code.
     const fn is_config_error(&self) -> bool {
-        matches!(
-            self,
-            Self::ConfigLoad(_) | Self::ConfigInvalid { .. } | Self::Workspace { .. }
-        )
+        match self {
+            Self::ConfigLoad(err) => !err.is_code_error(),
+            Self::ConfigInvalid { .. } | Self::Workspace { .. } => true,
+            Self::Input { .. } | Self::NothingSelected { .. } => false,
+        }
     }
 
     /// The message for the user. A config error has the text of the
@@ -262,6 +268,11 @@ fn resolve_base_side(
     // the change renames or adds a rule pack file.
     let head_root =
         (matches!(config, BaseConfig::Head) && file.is_some()).then(|| head.root.value().as_path());
+    let fallback_roots = if matches!(config, BaseConfig::BaseCopy) {
+        vec![head.root.value().clone()]
+    } else {
+        Vec::new()
+    };
     let rule_pack_root = head_root.map(|root| head.config().config_base(root));
     let mut inputs = (*head.inputs).clone();
     if head_decisions {
@@ -280,6 +291,8 @@ fn resolve_base_side(
                 .map(|(path, source)| (path.as_path(), source.clone())),
             snapshot,
             head_root,
+            Some(head.root.value().as_path()),
+            fallback_roots,
         )
     })
 }
@@ -472,11 +485,13 @@ fn resolve_with(
     validate_threads(inputs.threads.as_ref())?;
     let root = resolve_root(inputs)?;
     let config_path = resolve_config_path(inputs)?;
+    let code_config_trust = resolve_code_config_trust(inputs, &env)?;
     let ctx = Context {
         inputs,
         env: &env,
         root: root.value(),
         rule_pack_root: rule_pack_root.unwrap_or_else(|| root.value()),
+        code_config_trust,
     };
     let given = ctx.given_settings();
     let (loaded, fallback) = match load(&ctx, config_path.as_ref()) {
@@ -509,6 +524,7 @@ fn resolve_with(
         config_file: &config_file,
         fallback: fallback.as_ref(),
         audit_base_given: inputs.audit_base.is_some(),
+        code_config_trust,
     });
     notices.extend(file.plugin_notice(root.value()));
     share_diagnostics(off.as_mut(), on.as_mut(), &notices);
@@ -535,6 +551,7 @@ fn resolve_with(
         fallback,
         notices,
         inputs: Box::new(inputs.clone()),
+        code_config_trust,
     })
 }
 
@@ -623,6 +640,49 @@ fn resolve_config_path(inputs: &RunInputs) -> Result<Option<Given<PathBuf>>, Res
     }))
 }
 
+/// Resolves code-config trust for `surface` from an optional explicit override
+/// and the filtered environment snapshot `env`.
+pub fn resolve_code_config_trust_for_surface(
+    surface: Surface,
+    explicit: Option<CodeConfigTrust>,
+    env: &EnvSnapshot,
+) -> Result<CodeConfigTrust, ResolveError> {
+    if let Some(trust) = explicit {
+        return Ok(trust);
+    }
+    if !matches!(surface, Surface::Cli | Surface::Mcp) {
+        return Ok(CodeConfigTrust::Deny);
+    }
+    match env.parse(EnvVar::CodeConfig, parse_code_config_trust_value) {
+        Ok(Some(trust)) => Ok(trust),
+        Ok(None) => Ok(match surface {
+            Surface::Cli => CodeConfigTrust::Unset,
+            Surface::Lsp | Surface::Mcp | Surface::Node | Surface::Api => CodeConfigTrust::Deny,
+        }),
+        Err(EnvProblem::NotUnicode) => Err(ResolveError::input(
+            InputField::Env(EnvVar::CodeConfig),
+            InputProblem::NotUnicode,
+            format!("{} is not valid UTF-8", EnvVar::CodeConfig.name()),
+        )),
+        Err(EnvProblem::InvalidValue) => Err(ResolveError::input(
+            InputField::Env(EnvVar::CodeConfig),
+            InputProblem::InvalidValue,
+            format!("{} must be `allow` or `deny`", EnvVar::CodeConfig.name()),
+        )),
+    }
+}
+
+fn resolve_code_config_trust(
+    inputs: &RunInputs,
+    env: &EnvSnapshot,
+) -> Result<CodeConfigTrust, ResolveError> {
+    resolve_code_config_trust_for_surface(
+        inputs.surface(),
+        inputs.code_config.as_ref().map(|g| g.value),
+        env,
+    )
+}
+
 /// The inputs that every step of one resolve reads.
 struct Context<'a> {
     inputs: &'a RunInputs,
@@ -632,6 +692,8 @@ struct Context<'a> {
     /// The root from which `rulePacks` files are read. Equal to `root` except
     /// for a base pass that evaluates the head config file.
     rule_pack_root: &'a Path,
+    /// Resolved code-config trust state for this run.
+    code_config_trust: CodeConfigTrust,
 }
 
 /// The result of the steps after the root and the config path.
@@ -708,7 +770,7 @@ impl Context<'_> {
     /// `explicit` is a config file with its source; `None` discovers the
     /// config from the root.
     fn load(&self, explicit: Option<(&Path, Source)>) -> Result<Loaded, ResolveError> {
-        self.load_snapshot(explicit, AnalysisSnapshot::Current, None)
+        self.load_snapshot(explicit, AnalysisSnapshot::Current, None, None, Vec::new())
     }
 
     /// [`Self::load`] for the given revision. The base revision of
@@ -719,8 +781,24 @@ impl Context<'_> {
         explicit: Option<(&Path, Source)>,
         snapshot: AnalysisSnapshot,
         head_root: Option<&Path>,
+        install_root: Option<&Path>,
+        fallback_roots: Vec<PathBuf>,
     ) -> Result<Loaded, ResolveError> {
-        let options = ConfigFileOptions::new(*self.allow_remote_extends().value(), self.env);
+        let cache_dir = self
+            .inputs
+            .cache_dir
+            .as_ref()
+            .map(|g| g.value.clone())
+            .or_else(|| self.env.cache_dir())
+            .or_else(|| install_root.map(|r| r.join(".fallow")));
+        let options = ConfigFileOptions::new(
+            *self.allow_remote_extends().value(),
+            self.code_config_trust,
+            self.env,
+        )
+        .with_no_cache(self.inputs.no_cache.as_ref().is_some_and(|g| g.value))
+        .with_cache_dir(cache_dir)
+        .with_fallback_roots(fallback_roots);
         let ConfigFile {
             config,
             path,

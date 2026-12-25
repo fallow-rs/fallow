@@ -61,6 +61,9 @@ pub fn run_inputs(
     inputs.allow_remote_extends = options
         .allow_remote_extends
         .then(|| setting(true, "fallow.allowRemoteExtends"));
+    inputs.code_config = options
+        .code_config
+        .map(|trust| setting(trust, "fallow.codeConfig"));
     inputs.production = options
         .production
         .map(|on| setting(on, "fallow.production"));

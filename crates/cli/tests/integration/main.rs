@@ -110,6 +110,7 @@ mod cloud_login_key_type_tests;
 #[cfg(target_os = "linux")]
 #[cfg(feature = "connect")]
 mod cloud_login_linux_keychain_tests;
+mod code_config_tests;
 mod codeowners_tests;
 mod combined_coverage_tests;
 mod combined_health_duplication_tests;

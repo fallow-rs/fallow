@@ -270,10 +270,11 @@ fn is_rule_pack_candidate(scan: TrustedScan<'_>, policy_dir: &Path, path: &Path)
                 .parent()
                 .is_some_and(|dir| !has_nearer_config(scan, dir, policy_dir)));
     in_scope
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension))
+        && (is_config_file(path)
+            || path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| RULE_PACK_EXTENSIONS.contains(&extension)))
 }
 
 /// The config and rule pack extensions that can hold a proof producer rule.
@@ -361,6 +362,9 @@ fn is_config_file(path: &Path) -> bool {
 /// Whether the base text of the config at `config_rel` lists a rule pack
 /// whose merge-base text names a proof producer kind.
 fn base_loads_proof_pack(scan: TrustedScan<'_>, config_rel: &str, text: &str) -> bool {
+    if fallow_config::is_code_config_path(Path::new(config_rel)) {
+        return text.contains(PROOF_PRODUCER_KIND);
+    }
     let is_toml = Path::new(config_rel)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("toml"));

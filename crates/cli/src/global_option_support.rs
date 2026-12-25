@@ -579,6 +579,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         ],
     ),
     row("--allow-remote-extends", &[DOCTOR]),
+    row("--code-config", &[DOCTOR]),
     row(
         "--format",
         &[&[

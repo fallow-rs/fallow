@@ -12,6 +12,7 @@ struct ReportInput {
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
+    code_config: Option<String>,
     no_cache: Option<bool>,
     threads: Option<u32>,
 }
@@ -22,6 +23,7 @@ impl From<ReportInput> for CommonOptionsInput {
             root: input.root,
             config_path: input.config_path,
             allow_remote_extends: input.allow_remote_extends,
+            code_config: input.code_config,
             no_cache: input.no_cache,
             threads: input.threads,
             ..Self::default()

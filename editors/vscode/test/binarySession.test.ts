@@ -13,11 +13,17 @@ const mocks = vi.hoisted(() => ({
   managedLsp: vi.fn<() => Promise<string | null>>(),
   download: vi.fn(),
   auto: vi.fn(),
+  isTrusted: true,
 }));
 
 vi.mock("vscode", () => ({
   ExtensionMode: { Test: 3 },
   window: { showWarningMessage: mocks.warning, showErrorMessage: mocks.error },
+  workspace: {
+    get isTrusted() {
+      return mocks.isTrusted;
+    },
+  },
 }));
 vi.mock("../src/binary-utils.js", () => ({
   findLocalBinary: mocks.localCli,
@@ -57,6 +63,21 @@ describe("binary selection at activation and restart", () => {
     mocks.managedLsp.mockResolvedValue(null);
     mocks.version.mockResolvedValue("4.0.0");
     mocks.auto.mockReturnValue(true);
+    mocks.isTrusted = true;
+  });
+
+  it("skips workspace-local binaries in Restricted Mode and uses PATH instead", async () => {
+    mocks.isTrusted = false;
+    mocks.localCli.mockReturnValue("/untrusted-repo/node_modules/.bin/fallow");
+    mocks.localLsp.mockReturnValue({
+      command: "/untrusted-repo/node_modules/.bin/fallow-lsp",
+      args: [],
+    });
+    mocks.path.mockImplementation((name) => `/usr/local/bin/${name}`);
+    expect(await select()).toEqual({ command: "/usr/local/bin/fallow-lsp", args: [] });
+    expect(getActiveCli()).toBe("/usr/local/bin/fallow");
+    expect(mocks.localCli).not.toHaveBeenCalled();
+    expect(mocks.localLsp).not.toHaveBeenCalled();
   });
 
   it.each(["3.59.0", "4.0.0-alpha.1", null])(

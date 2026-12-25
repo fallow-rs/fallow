@@ -30,6 +30,15 @@ pub(super) fn run_notice_message(display: &str, kind: &WorkspaceDiagnosticKind) 
             "Two fallow config files exist in one directory: this run loads '{used}' and \
              ignores '{display}' ({ignored}). Remove the file that you do not use."
         ),
+        WorkspaceDiagnosticKind::ConfigFileNameUnrecognized { name }
+            if crate::config_file_names::is_code_config_file_name(name) =>
+        {
+            format!(
+                "fallow did not execute '{name}', because code config execution requires opt-in. \
+                 Pass --code-config allow or set FALLOW_CODE_CONFIG=allow, or use a static config \
+                 file."
+            )
+        }
         WorkspaceDiagnosticKind::ConfigFileNameUnrecognized { name } => format!(
             "fallow does not read '{name}', so this run does not use its settings. Rename it \
              to {}.",
@@ -161,8 +170,13 @@ mod tests {
                 name: "fallow.jsonc".to_owned(),
             }),
             "fallow does not read 'fallow.jsonc', so this run does not use its settings. Rename \
-             it to '.fallowrc.json', '.fallowrc.jsonc', 'fallow.toml' or '.fallow.toml'."
+             it to '.fallowrc.json', '.fallowrc.jsonc', 'fallow.toml', '.fallow.toml', \
+             'fallow.config.ts', 'fallow.config.mts', 'fallow.config.js' or 'fallow.config.mjs'."
         );
+        let code_msg = message(WorkspaceDiagnosticKind::ConfigFileNameUnrecognized {
+            name: "fallow.config.ts".to_owned(),
+        });
+        assert!(code_msg.contains("--code-config allow"), "{code_msg}");
     }
 
     #[test]

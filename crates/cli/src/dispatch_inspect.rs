@@ -87,6 +87,14 @@ fn dispatch_inspect_command(
         flags: fallow_types::flag_set!(InspectFlags {
             NO_CACHE: dispatch.cli.no_cache,
             ALLOW_REMOTE_EXTENDS: dispatch.cli.allow_remote_extends,
+            CODE_CONFIG_ALLOW: matches!(
+                dispatch.cli.code_config,
+                Some(crate::cli_args::CodeConfigArg::Allow)
+            ),
+            CODE_CONFIG_DENY: matches!(
+                dispatch.cli.code_config,
+                Some(crate::cli_args::CodeConfigArg::Deny)
+            ),
             QUIET: dispatch.quiet,
             SYMBOL_CHAIN: symbol_chain,
             CHURN: churn,

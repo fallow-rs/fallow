@@ -23,6 +23,12 @@ pub enum ConfigFixPlan {
         /// Path of the config file link.
         config_path: PathBuf,
     },
+    /// The config file is an executable JavaScript or TypeScript code config.
+    /// Fallow never rewrites code configs automatically.
+    BlockedCodeConfig {
+        /// Path of the code config file.
+        config_path: PathBuf,
+    },
     /// No fallow config exists and config creation was disabled.
     BlockedNoCreate {
         /// Path where the config would have been created.
@@ -53,6 +59,11 @@ pub fn classify_config_fix_plan(
             && !fallow_io::read_guard::is_inside_root(&crate::project_scope_base(root), &existing)
         {
             return ConfigFixPlan::BlockedConfigLink {
+                config_path: existing,
+            };
+        }
+        if fallow_types::config_file_names::is_code_config_path(&existing) {
+            return ConfigFixPlan::BlockedCodeConfig {
                 config_path: existing,
             };
         }
@@ -252,6 +263,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(".fallowrc.json"), "{}").unwrap();
         assert!(is_config_fixable(dir.path(), None));
+    }
+
+    #[test]
+    fn code_config_is_blocked_for_config_fixes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("fallow.config.ts"), "export default {};\n").unwrap();
+        assert!(matches!(
+            classify_config_fix_plan(dir.path(), None, false),
+            ConfigFixPlan::BlockedCodeConfig { .. }
+        ));
+        assert!(!is_config_fixable(dir.path(), None));
     }
 
     #[test]

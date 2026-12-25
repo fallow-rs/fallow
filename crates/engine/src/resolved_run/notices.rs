@@ -5,8 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{
-    CONFIG_FILE_NAMES, EnvSnapshot, EnvValue, EnvVar, UNRECOGNIZED_CONFIG_FILE_NAMES,
-    WorkspaceDiagnostic, WorkspaceDiagnosticKind,
+    CODE_CONFIG_FILE_NAMES, CONFIG_FILE_NAMES, CodeConfigTrust, EnvSnapshot, EnvValue, EnvVar,
+    STATIC_CONFIG_FILE_NAMES, UNRECOGNIZED_CONFIG_FILE_NAMES, WorkspaceDiagnostic,
+    WorkspaceDiagnosticKind,
 };
 use fallow_types::sourced::{Source, Sourced};
 
@@ -34,6 +35,8 @@ pub(super) struct NoticeInput<'a> {
     /// Whether the caller gave an audit base. It wins over
     /// `FALLOW_AUDIT_BASE`, so a null OID there is not ignored, only unused.
     pub(super) audit_base_given: bool,
+    /// Resolved code-config trust state for this run.
+    pub(super) code_config_trust: CodeConfigTrust,
 }
 
 /// The notices of one run, in a fixed order: the ignored variables, the
@@ -85,7 +88,7 @@ pub(super) fn run_notices(input: &NoticeInput<'_>) -> Vec<WorkspaceDiagnostic> {
             }),
     );
     notices.extend(
-        unrecognized_config_files(input.root, input.config_file)
+        unrecognized_config_files(input.root, input.config_file, input.code_config_trust)
             .into_iter()
             .map(|path| {
                 let kind = WorkspaceDiagnosticKind::ConfigFileNameUnrecognized {
@@ -133,7 +136,11 @@ fn shadowed_config_files(config_file: &Sourced<Option<PathBuf>>) -> Vec<(String,
 /// The files in `root` with a near-miss config name, when `root` has no
 /// config file name that discovery reads (issue #5166). A run with an
 /// explicit config file reports none, because the user chose the file.
-fn unrecognized_config_files(root: &Path, config_file: &Sourced<Option<PathBuf>>) -> Vec<PathBuf> {
+fn unrecognized_config_files(
+    root: &Path,
+    config_file: &Sourced<Option<PathBuf>>,
+    code_config_trust: CodeConfigTrust,
+) -> Vec<PathBuf> {
     if !matches!(
         config_file.source(),
         Source::Derived { from: "discovery" } | Source::Default { .. }
@@ -142,17 +149,28 @@ fn unrecognized_config_files(root: &Path, config_file: &Sourced<Option<PathBuf>>
     }
     // Discovery tests `exists`, so a directory with an accepted name also
     // makes the run load it (and fail), not skip it.
-    if CONFIG_FILE_NAMES
-        .iter()
-        .any(|name| root.join(name).exists())
-    {
+    let accepted_names: &[&str] = if code_config_trust == CodeConfigTrust::Unset {
+        STATIC_CONFIG_FILE_NAMES
+    } else {
+        CONFIG_FILE_NAMES
+    };
+    if accepted_names.iter().any(|name| root.join(name).exists()) {
         return Vec::new();
     }
-    UNRECOGNIZED_CONFIG_FILE_NAMES
+    let mut found: Vec<PathBuf> = UNRECOGNIZED_CONFIG_FILE_NAMES
         .iter()
         .map(|name| root.join(name))
         .filter(|candidate| candidate.is_file())
-        .collect()
+        .collect();
+    if code_config_trust == CodeConfigTrust::Unset {
+        found.extend(
+            CODE_CONFIG_FILE_NAMES
+                .iter()
+                .map(|name| root.join(name))
+                .filter(|candidate| candidate.is_file()),
+        );
+    }
+    found
 }
 
 #[cfg(test)]

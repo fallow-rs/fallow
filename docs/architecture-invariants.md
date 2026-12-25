@@ -20,6 +20,7 @@ The core crates are:
 | `fallow-config` | Config loading and typed configuration. |
 | `fallow-io` | File guards, audit snapshot paths, and atomic writes. |
 | `fallow-process` | Shared child-process lifecycle, process-tree termination, and `HostPaths`, the one reader of the home folder, the per-user folders and `PATH`. |
+| `fallow-code-mode` | Opt-in worker host for evaluating `fallow.config.{ts,mts,js,mjs}` files over a framed stdio protocol. |
 | `fallow-mutation` | Pure mutant site discovery, mutant ids, and mutation-switching instrumentation. It depends only on Oxc crates. |
 | `fallow-extract` | Parser-facing facts from source files. |
 | `fallow-graph` | Module graph, dependency traversal, cycles, and impact facts. |
@@ -47,6 +48,10 @@ callbacks when a request needs semantic data.
 - `fallow-core` is a backend implementation crate, not a supported embedder
   surface. `fallow-engine` owns the adapter boundary and is the only product
   crate that may depend on it directly.
+- `fallow-config`, `fallow-core`, `fallow-extract`, and `fallow-graph` must
+  not depend on `fallow-code-mode` (`static-analysis-crates-do-not-depend-on-code-mode`).
+  `fallow-engine` injects the `CodeConfigEvaluator` implementation into
+  `fallow-config` when a host explicitly trusts code configs.
 - LSP, MCP and Node may call `fallow-engine` and `fallow-output` directly.
   They must not depend on `fallow-cli` or `fallow-core`.
 - Import shared types from the crate that defines them. Use

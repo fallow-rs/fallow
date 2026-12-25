@@ -299,7 +299,7 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, or `.fallow.toml`)",
+      "help": "Path to a config file (`.fallowrc.json`, `.fallowrc.jsonc`, `fallow.toml`, `.fallow.toml`, or `fallow.config.{ts,mts,js,mjs}`)",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": false,
@@ -426,6 +426,58 @@
       "default": null,
       "env": null,
       "help": "Allow trusted config files to extend HTTPS URLs",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": true,
+      "global": true,
+      "help_heading": "Project",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
+    },
+    {
+      "id": "code_config",
+      "long": "--code-config",
+      "short": null,
+      "aliases": [],
+      "value_name": "CODE_CONFIG",
+      "value_names": [
+        "CODE_CONFIG"
+      ],
+      "value_optional": false,
+      "action": "set",
+      "takes_value": true,
+      "multiple": false,
+      "possible_values": [
+        {
+          "name": "allow",
+          "aliases": [],
+          "help": "Evaluate `fallow.config.{ts,mts,js,mjs}` in a worker child process",
+          "hidden": false
+        },
+        {
+          "name": "deny",
+          "aliases": [],
+          "help": "Refuse `fallow.config.{ts,mts,js,mjs}` with exit code 2 (`FALLOW_CODE_CONFIG_UNTRUSTED`)",
+          "hidden": false
+        }
+      ],
+      "default": null,
+      "env": null,
+      "help": "Execution policy for JavaScript and TypeScript code config files (`allow` or `deny`)",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
@@ -21525,6 +21577,12 @@
       "group": "analysis",
       "default": "5",
       "description": "Timeout in seconds for fetching https:// config files referenced in extends (default 5)."
+    },
+    {
+      "name": "FALLOW_CODE_CONFIG",
+      "group": "analysis",
+      "default": null,
+      "description": "Execution policy for JavaScript and TypeScript code configs (fallow.config.{ts,mts,js,mjs}): allow or deny. Overridden by --code-config on the CLI; required on the MCP server to allow code configs inside allowed roots."
     },
     {
       "name": "FALLOW_COVERAGE",

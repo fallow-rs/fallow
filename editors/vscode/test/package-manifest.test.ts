@@ -38,6 +38,11 @@ interface ConfigProperty {
 interface ExtensionPackage {
   readonly activationEvents: readonly string[];
   readonly extensionKind: readonly string[];
+  readonly capabilities?: {
+    readonly untrustedWorkspaces?: {
+      readonly supported?: string;
+    };
+  };
   readonly contributes: {
     readonly commands: readonly CommandContribution[];
     readonly configuration: {
@@ -148,6 +153,15 @@ describe("package.json remote config trust setting", () => {
     expect(setting?.default).toBe(false);
     expect(setting?.scope).toBe("machine");
     expect(setting?.markdownDescription).toContain("trusted");
+  });
+
+  it("keeps code config trust machine-controlled and gated on workspace trust", () => {
+    const setting = pkg.contributes.configuration.properties["fallow.codeConfig"];
+
+    expect(setting?.default).toBe("deny");
+    expect(setting?.scope).toBe("machine");
+    expect(setting?.enum).toEqual(["deny", "allow"]);
+    expect(pkg.capabilities?.untrustedWorkspaces?.supported).toBe("limited");
   });
 });
 

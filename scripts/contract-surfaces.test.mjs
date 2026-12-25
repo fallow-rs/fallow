@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  CODE_WORKER_FILES,
+  CODE_WORKER_SOURCE_ROOT,
   MUTATION_COMPANION_FILES,
   MUTATION_COMPANION_SOURCE_ROOT,
   contractSurfaces,
@@ -93,5 +95,26 @@ test("every mutation companion runtime source has an embedded copy", () => {
   assert.deepEqual(
     companion.generatedPaths,
     MUTATION_COMPANION_FILES.map((file) => `crates/mutation-runner/src/mutation/companion/${file}`),
+  );
+});
+
+test("every code worker runtime source has an embedded copy", () => {
+  const sources = readdirSync(CODE_WORKER_SOURCE_ROOT, {
+    recursive: true,
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".mjs"))
+    .map((entry) =>
+      `${entry.parentPath}/${entry.name}`
+        .replaceAll("\\", "/")
+        .slice(CODE_WORKER_SOURCE_ROOT.length + 1),
+    )
+    .toSorted();
+
+  assert.deepEqual([...CODE_WORKER_FILES].toSorted(), sources);
+  const companion = contractSurfaces.find((surface) => surface.id === "code-worker-companion");
+  assert.deepEqual(
+    companion.generatedPaths,
+    CODE_WORKER_FILES.map((file) => `crates/code-mode/src/worker/${file}`),
   );
 });

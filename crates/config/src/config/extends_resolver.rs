@@ -10,7 +10,7 @@ use super::extends_entry::{
     extract_extends, keep_last_entries, outside_extends_error,
 };
 use super::{
-    ConfigLoadOptions, HTTP_PREFIX, HTTPS_PREFIX, MAX_EXTENDS_DEPTH, NPM_PREFIX,
+    ConfigFormat, ConfigLoadOptions, HTTP_PREFIX, HTTPS_PREFIX, MAX_EXTENDS_DEPTH, NPM_PREFIX,
     RemoteExtendsFetcher, migration, normalize_url_for_dedup, parse_config_to_value_in,
     remote_config_display, resolve_npm_package, starts_with_url_prefix,
 };
@@ -64,6 +64,8 @@ pub(super) struct ExtendsResolver {
     pub(super) project_root: Option<PathBuf>,
     /// Per-analysis `production` provenance of the most recently resolved config.
     pub(super) production_sources: crate::config::ProductionSources,
+    /// Non-JSON state returned by the code-config evaluator, if the root file was code.
+    pub(super) code_state: Option<crate::config::CodeConfigState>,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -119,6 +121,7 @@ impl ExtendsResolver {
             confined_root: None,
             project_root: None,
             production_sources: super::super::ProductionSources::default(),
+            code_state: None,
         }
     }
 
@@ -284,6 +287,32 @@ impl ExtendsResolver {
     ) -> Result<serde_json::Value, miette::Report> {
         let mut value = if let Some(overridden) = self.overrides.get(path) {
             overridden.clone()
+        } else if matches!(ConfigFormat::from_path(path), ConfigFormat::Code) {
+            if depth > 0 {
+                return Err(miette::Report::new(
+                    crate::config::CodeConfigError::extends(path),
+                ));
+            }
+            match &self.options.code_config {
+                crate::config::CodeConfigAccess::Unset
+                | crate::config::CodeConfigAccess::Denied => {
+                    return Err(miette::Report::new(
+                        crate::config::CodeConfigError::untrusted(path),
+                    ));
+                }
+                crate::config::CodeConfigAccess::Evaluate(evaluator) => {
+                    let fallback_dir = path.parent().unwrap_or_else(|| Path::new("."));
+                    let eval_root = self.project_root.as_deref().unwrap_or(fallback_dir);
+                    let evaluation = evaluator
+                        .evaluate(&crate::config::CodeConfigRequest {
+                            path,
+                            root: eval_root,
+                        })
+                        .map_err(|err| miette::Report::new(*err))?;
+                    self.code_state = Some(evaluation.state);
+                    evaluation.config
+                }
+            }
         } else {
             parse_config_to_value_in(path, inside)?
         };

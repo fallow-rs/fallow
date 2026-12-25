@@ -244,10 +244,13 @@ pub(super) fn reject_config_type_aware_at(
     if !config_layer_decides(analysis)? {
         return Ok(());
     }
+    let (code_config, env) = super::resolve_programmatic_code_config(analysis)?;
     let config = load_config_file(
         location.root,
         location.config_path,
         location.allow_remote_extends,
+        code_config,
+        &env,
     )?
     .map(Cow::<FallowConfig>::Owned);
     match config {

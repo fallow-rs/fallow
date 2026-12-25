@@ -120,6 +120,10 @@ pub(super) fn apply_config_fixes(input: ConfigFixInput<'_, '_>) -> bool {
             emit_blocked_config_link(root, config_path, &mut write);
             false
         }
+        ResolvedConfigPlan::BlockedCodeConfig { config_path } => {
+            emit_blocked_code_config(root, config_path, &entries, &mut write);
+            false
+        }
     }
 }
 
@@ -388,6 +392,32 @@ fn emit_blocked_config_link(
         "skipped": true,
         "skip_reason": "config_link_outside_scope",
         "description": "Skipped: the config file is a symbolic link that resolves outside the project scope base.",
+    }));
+}
+
+fn emit_blocked_code_config(
+    root: &Path,
+    config_path: &Path,
+    entries: &[IgnoreExportRule],
+    write: &mut ConfigWriteContext<'_, '_>,
+) {
+    let file = display_relative(root, config_path);
+    let snippet = serde_json::to_string_pretty(&serde_json::json!({ "ignoreExports": entries }))
+        .unwrap_or_default();
+    if !matches!(write.output, OutputFormat::Json) {
+        write.plan.messages.push(format!(
+            "Skipped duplicate-export config fix: {file} is an executable code config, so fallow \
+             does not rewrite it automatically. Add these ignoreExports entries manually:\n{snippet}"
+        ));
+    }
+    write.fixes.push(serde_json::json!({
+        "type": "add_ignore_exports",
+        "config_key": "ignoreExports",
+        "file": file,
+        "entries": entries,
+        "skipped": true,
+        "skip_reason": "code_config",
+        "description": "Skipped: fallow never rewrites JavaScript or TypeScript code configs automatically. Add the ignoreExports entries to the config manually.",
     }));
 }
 

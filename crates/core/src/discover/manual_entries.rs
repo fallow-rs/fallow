@@ -54,6 +54,24 @@ pub(super) fn push_support_entry_matches(
     relative_paths: &[String],
     files: &[DiscoveredFile],
 ) {
+    if let Some(code) = &config.code {
+        for input in &code.inputs.modules {
+            if input.path == code.config_path {
+                continue;
+            }
+            let Some(file) = files.iter().find(|f| f.path == input.path) else {
+                continue;
+            };
+            if config.production() {
+                discovery.production_excluded.push(file.path.clone());
+            } else {
+                discovery.support_entries.push(EntryPoint {
+                    path: file.path.clone(),
+                    source: EntryPointSource::ManualEntry,
+                });
+            }
+        }
+    }
     if config.support_entry_patterns.is_empty() {
         return;
     }

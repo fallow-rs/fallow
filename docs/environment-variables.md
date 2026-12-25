@@ -31,6 +31,7 @@ documented here for completeness but stay out of the manifest.
 | `FALLOW_PACKAGE_BASELINES` | Set to `false`, `0`, `no` or `off` (in any case) to ignore `workspaces.changedSince` for every run of the process, like `--no-package-baselines`. Other values keep the map. The CLI, the language server, the MCP server and the Node bindings read it. | unset | `FALLOW_PACKAGE_BASELINES=false` |
 | `FALLOW_MAX_FILE_SIZE` | Per-file size ceiling in megabytes for source discovery; `0` means no limit. The `--max-file-size` flag overrides it. | `5` | `FALLOW_MAX_FILE_SIZE=10` |
 | `FALLOW_EXTENDS_TIMEOUT_SECS` | Timeout in seconds after a host explicitly permits `https://` config inheritance. This does not enable remote extends; use `--allow-remote-extends` or the typed library option. | `5` | `FALLOW_EXTENDS_TIMEOUT_SECS=15` |
+| `FALLOW_CODE_CONFIG` | Execution policy for JavaScript and TypeScript code configs (`fallow.config.{ts,mts,js,mjs}`): `allow` or `deny`. The `--code-config` flag overrides it on the CLI. When unset, the CLI skips discovered code configs with a notice and refuses an explicit `--config` code path; the MCP server defaults to `deny`. The language server, Node API, and Rust API do not read this variable. | unset (`deny` on MCP) | `FALLOW_CODE_CONFIG=allow` |
 
 ### One cache directory for several projects
 

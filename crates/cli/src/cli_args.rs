@@ -20,7 +20,7 @@ use min_occurrences::{parse_min_occurrences, parse_min_tokens};
 
 #[path = "cli_args_root.rs"]
 mod root_args;
-pub use root_args::{Cli, TOP_LEVEL_AFTER_LONG_HELP};
+pub use root_args::{Cli, CodeConfigArg, TOP_LEVEL_AFTER_LONG_HELP};
 
 #[path = "cli_args_overrides.rs"]
 mod overrides;

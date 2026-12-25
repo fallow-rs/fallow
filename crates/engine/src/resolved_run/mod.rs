@@ -26,11 +26,11 @@ mod view;
 pub use adjustments::{SessionAdjustments, SessionAdjustmentsFlags};
 pub use audit_base::{AuditBaseDecision, decide_audit_base};
 pub use option_values::{validate_max_crap, validate_tolerance};
-pub(crate) use resolve::resolve_policy_run;
 pub use resolve::{
     BaseConfig, BaseSide, EmptyCause, InputField, InputProblem, PolicySource, ResolveError,
     resolve_base_run, resolve_base_run_with_head_decisions, resolve_run,
 };
+pub(crate) use resolve::{resolve_code_config_trust_for_surface, resolve_policy_run};
 pub use type_aware::{
     TypeAwareConfigInput, TypeAwareSettings, decide_type_aware, validate_project_paths,
 };
@@ -93,6 +93,8 @@ pub struct ResolvedRun {
     notices: Vec<fallow_config::WorkspaceDiagnostic>,
     /// The raw inputs of the run, for the base side of a comparison.
     inputs: Box<fallow_config::RunInputs>,
+    /// Resolved code-config trust state for this run.
+    code_config_trust: fallow_config::CodeConfigTrust,
 }
 
 /// The decisions of one analysis.
@@ -321,6 +323,12 @@ impl ResolvedRun {
     /// workspace diagnostics.
     pub fn notices(&self) -> &[fallow_config::WorkspaceDiagnostic] {
         &self.notices
+    }
+
+    /// Resolved code-config execution trust for this run.
+    #[must_use]
+    pub const fn code_config_trust(&self) -> fallow_config::CodeConfigTrust {
+        self.code_config_trust
     }
 
     /// Whether a config input changed since the load or during the load: the

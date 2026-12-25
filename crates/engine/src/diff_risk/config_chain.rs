@@ -31,12 +31,32 @@ pub enum ConfigRead {
     Unreadable,
 }
 
+/// Callback that evaluates an executable code config into a JSON object map.
+pub type CodeConfigEvalFn<'a> = &'a mut dyn FnMut(&Path, &str) -> Option<Map<String, Value>>;
+
+/// Parameters for resolving head and base config chains in `detect_config_changes`.
+pub(super) struct ChainResolveInput<'a> {
+    pub root: &'a Path,
+    pub stop: &'a Path,
+    pub config_file: Option<&'a Path>,
+    pub head_code: Option<&'a fallow_config::CodeConfigState>,
+    pub changed_files: &'a FxHashSet<PathBuf>,
+}
+
+/// Failure details when resolving the head or base config chain.
+pub(super) struct ChainResolveError {
+    pub side: &'static str,
+    pub head: Option<ConfigChain>,
+    pub file: PathBuf,
+}
+
 /// The config sources of one side, in merge order.
 ///
 /// The merge order keeps only the last copy of a source. A later copy of the
 /// same file answers every lookup that an earlier copy can answer, and a later
 /// opaque source hides every key that an earlier opaque source hides. Thus a
 /// repeated or diamond `extends` graph stays small.
+#[derive(Clone)]
 pub struct ConfigChain {
     /// Sources in merge order, as indices into `values`. `None` is an opaque
     /// source.
@@ -95,17 +115,42 @@ impl ConfigChain {
     ///
     /// The path of that file when it does not parse or cannot be read, so
     /// that no comparison uses a wrong value.
+    #[cfg(test)]
     pub fn resolve(
         root: &Path,
         stop: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
     ) -> Result<Self, PathBuf> {
+        Self::resolve_with_code(root, stop, false, read, &mut |_, _| None)
+    }
+
+    /// Resolve the config chain, optionally evaluating executable code configs
+    /// (`fallow.config.{ts,mts,js,mjs}`) via `eval_code`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the offending config path when a config cannot be read, parsed,
+    /// or evaluated.
+    pub fn resolve_with_code(
+        root: &Path,
+        stop: &Path,
+        allow_code: bool,
+        read: &mut dyn FnMut(&Path) -> ConfigRead,
+        eval_code: CodeConfigEvalFn<'_>,
+    ) -> Result<Self, PathBuf> {
+        let names = if allow_code {
+            fallow_config::CONFIG_FILE_NAMES
+        } else {
+            fallow_config::STATIC_CONFIG_FILE_NAMES
+        };
         let mut dir = Some(root);
         while let Some(current) = dir {
-            for name in fallow_config::CONFIG_FILE_NAMES {
+            for name in names {
                 let abs = current.join(name);
                 match read(&abs) {
-                    ConfigRead::Content(text) => return Self::from_root(abs, text, read),
+                    ConfigRead::Content(text) => {
+                        return Self::from_root_with_code(abs, text, read, eval_code);
+                    }
                     ConfigRead::Missing => {}
                     ConfigRead::Unreadable => return Err(abs),
                 }
@@ -123,24 +168,46 @@ impl ConfigChain {
     /// # Errors
     ///
     /// The path of the file, as for [`Self::resolve`].
+    #[cfg(test)]
     pub fn resolve_file(
         abs: &Path,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
     ) -> Result<Self, PathBuf> {
+        Self::resolve_file_with_code(abs, read, &mut |_, _| None)
+    }
+
+    /// Resolve an explicit config file, evaluating code configs through `eval_code`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the path of the file when it cannot be read, parsed, or evaluated.
+    pub fn resolve_file_with_code(
+        abs: &Path,
+        read: &mut dyn FnMut(&Path) -> ConfigRead,
+        eval_code: CodeConfigEvalFn<'_>,
+    ) -> Result<Self, PathBuf> {
         match read(abs) {
-            ConfigRead::Content(text) => Self::from_root(abs.to_path_buf(), text, read),
+            ConfigRead::Content(text) => {
+                Self::from_root_with_code(abs.to_path_buf(), text, read, eval_code)
+            }
             ConfigRead::Missing => Ok(Self::empty()),
             ConfigRead::Unreadable => Err(abs.to_path_buf()),
         }
     }
 
-    fn from_root(
+    fn from_root_with_code(
         abs: PathBuf,
         text: String,
         read: &mut dyn FnMut(&Path) -> ConfigRead,
+        eval_code: CodeConfigEvalFn<'_>,
     ) -> Result<Self, PathBuf> {
         let mut chain = Self::empty();
-        let Some(value) = parse_object(&text) else {
+        let value = if fallow_config::is_code_config_path(&abs) {
+            eval_code(&abs, &text)
+        } else {
+            parse_object(&text)
+        };
+        let Some(value) = value else {
             return Err(abs);
         };
         chain.texts.insert(abs.clone(), text);
@@ -373,6 +440,402 @@ pub fn parse_object(text: &str) -> Option<Map<String, Value>> {
         Value::Object(map) => Some(map),
         _ => None,
     }
+}
+
+fn canonical_set(paths: &FxHashSet<PathBuf>) -> FxHashSet<PathBuf> {
+    paths
+        .iter()
+        .map(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect()
+}
+
+fn any_glob_touched(
+    globs: &[fallow_config::CodeGlobInput],
+    root: &Path,
+    changed: &FxHashSet<PathBuf>,
+) -> bool {
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for glob in globs {
+        let include_part = glob
+            .pattern
+            .split_once('\x01')
+            .map_or(glob.pattern.as_str(), |(inc, _)| inc);
+        let matchers: Vec<_> = include_part
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| {
+                fallow_config::compile_path_glob(p)
+                    .ok()
+                    .map(|g| g.compile_matcher())
+            })
+            .collect();
+        for changed_path in changed {
+            if let Ok(rel) = changed_path
+                .strip_prefix(&canonical_root)
+                .or_else(|_| changed_path.strip_prefix(root))
+            {
+                let rel_posix = rel.to_string_lossy().replace('\\', "/");
+                if matchers.iter().any(|m| m.is_match(&rel_posix)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn stage_base_file(
+    base_anchor: &Path,
+    temp_root: &Path,
+    abs_path: &Path,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) -> Option<(PathBuf, String)> {
+    let canonical_anchor =
+        dunce::canonicalize(base_anchor).unwrap_or_else(|_| base_anchor.to_path_buf());
+    let rel = abs_path
+        .strip_prefix(base_anchor)
+        .or_else(|_| abs_path.strip_prefix(&canonical_anchor))
+        .ok()?;
+    let dest = temp_root.join(rel);
+    if !staged.insert(dest.clone()) {
+        return None;
+    }
+    let text = read_base(abs_path)?;
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&dest, &text).ok()?;
+    Some((dest, text))
+}
+
+/// Recursively stages relative local imports discovered in base JS/TS modules
+/// (for example a helper that was renamed or deleted on head).
+fn stage_base_static_imports(
+    base_anchor: &Path,
+    temp_root: &Path,
+    entry_abs: &Path,
+    entry_text: &str,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) {
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back((entry_abs.to_path_buf(), entry_text.to_owned()));
+    let mut visited = FxHashSet::default();
+    visited.insert(entry_abs.to_path_buf());
+    while let Some((current_abs, source)) = queue.pop_front() {
+        let Some(parent_dir) = current_abs.parent() else {
+            continue;
+        };
+        for spec in crate::project_config::extract_relative_specifiers(&current_abs, &source) {
+            if !spec.starts_with("./") && !spec.starts_with("../") {
+                continue;
+            }
+            for candidate in resolve_base_relative_candidates(parent_dir, &spec) {
+                if !visited.insert(candidate.clone()) {
+                    continue;
+                }
+                if let Some((_dest, text)) =
+                    stage_base_file(base_anchor, temp_root, &candidate, read_base, staged)
+                {
+                    queue.push_back((candidate, text));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn resolve_base_relative_candidates(parent_dir: &Path, specifier: &str) -> Vec<PathBuf> {
+    let clean = specifier.split(['?', '#']).next().unwrap_or(specifier);
+    let joined = parent_dir.join(clean);
+    let normalized = normalize_lexical_path(&joined);
+    if normalized.extension().is_some() {
+        return vec![normalized];
+    }
+    let mut candidates = Vec::new();
+    for ext in ["ts", "mts", "js", "mjs", "json"] {
+        candidates.push(normalized.with_extension(ext));
+    }
+    for ext in ["ts", "mts", "js", "mjs"] {
+        candidates.push(normalized.join(format!("index.{ext}")));
+    }
+    candidates
+}
+
+fn normalize_lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn stage_base_workspace_manifests(
+    anchor: &Path,
+    temp_root: &Path,
+    root: &Path,
+    stop: &Path,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) {
+    for dir in [root, stop] {
+        for manifest in [
+            "package.json",
+            "pnpm-workspace.yaml",
+            "deno.json",
+            "deno.jsonc",
+        ] {
+            let _ = stage_base_file(anchor, temp_root, &dir.join(manifest), read_base, staged);
+        }
+    }
+    for ws in crate::discover::discover_workspace_packages(root) {
+        let _ = stage_base_file(
+            anchor,
+            temp_root,
+            &ws.root.join("package.json"),
+            read_base,
+            staged,
+        );
+    }
+}
+
+fn evaluate_base_code_config(
+    input: &ChainResolveInput<'_>,
+    head_code_text: Option<&(PathBuf, String)>,
+    head_code_value: Option<&Map<String, Value>>,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Option<(PathBuf, Map<String, Value>)> {
+    let head_code = input.head_code?;
+    let (head_path, head_text) = head_code_text?;
+    let base_text = read_base(head_path)?;
+    let changed = canonical_set(input.changed_files);
+    let any_input_changed = head_code
+        .inputs
+        .modules
+        .iter()
+        .chain(head_code.inputs.files.iter())
+        .any(|f| {
+            let abs = dunce::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
+            changed.contains(&abs) || input.changed_files.contains(&f.path)
+        })
+        || any_glob_touched(&head_code.inputs.globs, input.root, &changed);
+    if base_text == *head_text && !any_input_changed {
+        return head_code_value.map(|map| (head_path.clone(), map.clone()));
+    }
+    let temp = tempfile::tempdir().ok()?;
+    let anchor = if head_path.starts_with(input.stop) {
+        input.stop
+    } else {
+        input.root
+    };
+    let mut staged = FxHashSet::default();
+    let rel_config = head_path
+        .strip_prefix(anchor)
+        .or_else(|_| {
+            let ca = dunce::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+            head_path.strip_prefix(ca)
+        })
+        .ok()?;
+    let staged_config = temp.path().join(rel_config);
+    if let Some(parent) = staged_config.parent() {
+        std::fs::create_dir_all(parent).ok()?;
+    }
+    std::fs::write(&staged_config, &base_text).ok()?;
+    staged.insert(staged_config.clone());
+
+    stage_base_static_imports(
+        anchor,
+        temp.path(),
+        head_path,
+        &base_text,
+        read_base,
+        &mut staged,
+    );
+    for file in head_code
+        .inputs
+        .modules
+        .iter()
+        .chain(head_code.inputs.files.iter())
+    {
+        if file.path != *head_path {
+            let _ = stage_base_file(anchor, temp.path(), &file.path, read_base, &mut staged);
+        }
+    }
+    stage_base_workspace_manifests(
+        anchor,
+        temp.path(),
+        input.root,
+        input.stop,
+        read_base,
+        &mut staged,
+    );
+    let rel_root = input
+        .root
+        .strip_prefix(anchor)
+        .or_else(|_| {
+            let ca = dunce::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+            input.root.strip_prefix(ca)
+        })
+        .unwrap_or_else(|_| Path::new(""));
+    let staged_root = temp.path().join(rel_root);
+    let _ = std::fs::create_dir_all(&staged_root);
+
+    let eval = crate::project_config::WorkerEvaluator::new(
+        fallow_code_mode::WorkerInstallDir::Ephemeral,
+        vec![input.root.to_path_buf(), input.stop.to_path_buf()],
+    );
+    let evaluated = fallow_config::CodeConfigEvaluator::evaluate(
+        &eval,
+        &fallow_config::CodeConfigRequest {
+            path: &staged_config,
+            root: &staged_root,
+        },
+    )
+    .ok()?;
+    Some((head_path.clone(), evaluated.config.as_object()?.clone()))
+}
+
+/// Evaluates a standalone base code config text in a temp dir using `head_root`
+/// as a fallback root.
+fn evaluate_base_code_text(
+    abs: &Path,
+    base_text: &str,
+    head_root: &Path,
+) -> Option<Map<String, Value>> {
+    let temp = tempfile::tempdir().ok()?;
+    let file_name = abs.file_name()?;
+    let staged = temp.path().join(file_name);
+    std::fs::write(&staged, base_text).ok()?;
+    let eval = crate::project_config::WorkerEvaluator::new(
+        fallow_code_mode::WorkerInstallDir::Ephemeral,
+        vec![head_root.to_path_buf()],
+    );
+    let evaluated = fallow_config::CodeConfigEvaluator::evaluate(
+        &eval,
+        &fallow_config::CodeConfigRequest {
+            path: &staged,
+            root: temp.path(),
+        },
+    )
+    .ok()?;
+    Some(evaluated.config.as_object()?.clone())
+}
+
+/// Whether any module, file, or glob read during head code config evaluation
+/// is in `changed_files`.
+pub(super) fn head_code_touched_by(
+    head_code: Option<&fallow_config::CodeConfigState>,
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+) -> bool {
+    head_code.is_some_and(|code| {
+        let changed = canonical_set(changed_files);
+        code.inputs
+            .modules
+            .iter()
+            .chain(code.inputs.files.iter())
+            .any(|file| {
+                let abs = dunce::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
+                changed.contains(&abs) || changed_files.contains(&file.path)
+            })
+            || any_glob_touched(&code.inputs.globs, root, &changed)
+    })
+}
+
+/// Resolves head and base [`ConfigChain`]s, evaluating code configs when the
+/// head run already trusted and loaded a code config.
+pub(super) fn resolve_head_and_base_chains(
+    input: &ChainResolveInput<'_>,
+    read_head: &mut dyn FnMut(&Path) -> ConfigRead,
+    read_base_text: &mut dyn FnMut(&Path) -> ConfigRead,
+) -> Result<(ConfigChain, ConfigChain), Box<ChainResolveError>> {
+    let allow_code = input.head_code.is_some();
+    let head_evaluator = crate::project_config::WorkerEvaluator::new(
+        fallow_code_mode::WorkerInstallDir::Ephemeral,
+        Vec::new(),
+    );
+    let mut head_code_value: Option<Map<String, Value>> = None;
+    let mut head_code_text: Option<(PathBuf, String)> = None;
+    let mut eval_head = |abs: &Path, text: &str| {
+        if !allow_code {
+            return None;
+        }
+        let evaluated = fallow_config::CodeConfigEvaluator::evaluate(
+            &head_evaluator,
+            &fallow_config::CodeConfigRequest {
+                path: abs,
+                root: input.root,
+            },
+        )
+        .ok()?;
+        let map = evaluated.config.as_object()?.clone();
+        head_code_value = Some(map.clone());
+        head_code_text = Some((abs.to_path_buf(), text.to_owned()));
+        Some(map)
+    };
+    let head = match input.config_file {
+        Some(file) => ConfigChain::resolve_file_with_code(file, read_head, &mut eval_head),
+        None => ConfigChain::resolve_with_code(
+            input.root,
+            input.stop,
+            allow_code,
+            read_head,
+            &mut eval_head,
+        ),
+    }
+    .map_err(|file| {
+        Box::new(ChainResolveError {
+            side: "head",
+            head: None,
+            file,
+        })
+    })?;
+
+    let base_snapshot = evaluate_base_code_config(
+        input,
+        head_code_text.as_ref(),
+        head_code_value.as_ref(),
+        &mut |abs| match read_base_text(abs) {
+            ConfigRead::Content(text) => Some(text),
+            ConfigRead::Missing | ConfigRead::Unreadable => None,
+        },
+    );
+    let mut eval_base = |abs: &Path, text: &str| {
+        if !allow_code {
+            return None;
+        }
+        if let Some((path, map)) = &base_snapshot
+            && path == abs
+        {
+            return Some(map.clone());
+        }
+        evaluate_base_code_text(abs, text, input.root)
+    };
+    let base = match input.config_file {
+        Some(file) => ConfigChain::resolve_file_with_code(file, read_base_text, &mut eval_base),
+        None => ConfigChain::resolve_with_code(
+            input.root,
+            input.stop,
+            allow_code,
+            read_base_text,
+            &mut eval_base,
+        ),
+    }
+    .map_err(|file| {
+        Box::new(ChainResolveError {
+            side: "base",
+            head: Some(head.clone()),
+            file,
+        })
+    })?;
+    Ok((head, base))
 }
 
 #[cfg(test)]

@@ -171,6 +171,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Timeout in seconds for fetching https:// config files referenced in extends (default 5).",
     ),
     var(
+        "FALLOW_CODE_CONFIG",
+        ANALYSIS,
+        None,
+        "Execution policy for JavaScript and TypeScript code configs (fallow.config.{ts,mts,js,mjs}): allow or deny. Overridden by --code-config on the CLI; required on the MCP server to allow code configs inside allowed roots.",
+    ),
+    var(
         "FALLOW_COVERAGE",
         COVERAGE,
         None,
