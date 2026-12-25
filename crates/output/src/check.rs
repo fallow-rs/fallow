@@ -128,6 +128,12 @@ pub struct CheckOutput<R = AnalysisResults> {
     /// Entry-point totals per source, when the analysis recorded them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entry_points: Option<EntryPoints>,
+    /// `true` when the dead-code analysis ran in production mode. The rules for
+    /// dev and optional dependencies are then off, so an empty list does not
+    /// mean that the run checked them. Serialized only when `true`: an absent
+    /// field means that the analysis did not run in production mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub production: bool,
     /// Per-category finding counts.
     pub summary: CheckSummary,
     /// Full analysis results, flattened so each finding array sits at the
@@ -273,6 +279,12 @@ pub struct CheckGroupedOutput {
     pub grouped_by: GroupByMode,
     /// Total findings across all groups.
     pub total_findings: usize,
+    /// `true` when the dead-code analysis ran in production mode. The rules for
+    /// dev and optional dependencies are then off, so an empty list does not
+    /// mean that the run checked them. Serialized only when `true`: an absent
+    /// field means that the analysis did not run in production mode.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub production: bool,
     /// One bucket per resolver key.
     pub groups: Vec<CheckGroupedEntry>,
     /// `true` when the `unused-load-data-key` detector abstained for the whole
@@ -434,6 +446,7 @@ pub fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
                     .map(|(key, value)| (key.replace(' ', "_"), *value))
                     .collect(),
             }),
+        production: false,
         summary: build_check_summary(results),
         results: input.results,
         baseline_deltas: None,
@@ -1331,6 +1344,7 @@ mod tests {
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
             total_findings: 0,
+            production: false,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,
@@ -1374,6 +1388,7 @@ mod tests {
             elapsed_ms: ElapsedMs(1),
             grouped_by: GroupByMode::Directory,
             total_findings: 0,
+            production: false,
             groups: Vec::new(),
             unused_load_data_keys_global_abstain: false,
             cascade_hidden: 0,

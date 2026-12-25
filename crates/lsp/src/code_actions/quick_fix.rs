@@ -1,8 +1,10 @@
-use crate::diagnostics::FIRST_LINE_RANGE;
+use crate::diagnostics::{FIRST_LINE_RANGE, doc_link_for_code};
 use crate::editor::EditorAnalysisResults as AnalysisResults;
 use fallow_engine::fix_plan::catalog::CatalogTarget;
 use fallow_engine::fix_plan::exports::ExportKind;
-use fallow_engine::fix_plan::{AppliedFix, EditPlan, FixSelection, PlanRequest, plan_at};
+use fallow_engine::fix_plan::{
+    AppliedFix, EditPlan, FixSelection, GraphFacts, PlanRequest, plan_at,
+};
 use ls_types::*;
 use std::path::Path;
 
@@ -16,6 +18,8 @@ pub struct RemoveExportActionInput<'a> {
     pub cursor_range: &'a Range,
     /// The live text of the document.
     pub source: &'a str,
+    /// Module graph facts used to withhold exports that other files import.
+    pub graph: Option<&'a GraphFacts>,
 }
 
 impl<'a> RemoveExportActionInput<'a> {
@@ -34,13 +38,23 @@ impl<'a> RemoveExportActionInput<'a> {
             uri,
             cursor_range,
             source,
+            graph: None,
         }
+    }
+
+    #[must_use]
+    pub const fn with_graph(mut self, graph: &'a GraphFacts) -> Self {
+        self.graph = Some(graph);
+        self
     }
 }
 
 fn selected(input: RemoveExportActionInput<'_>, root: &Path, kind: FixSelection<'_>) -> EditPlan {
     let reader = |_: &Path| Ok(input.source.as_bytes().to_vec());
-    let request = PlanRequest::document(root, input.results, &reader, kind);
+    let mut request = PlanRequest::document(root, input.results, &reader, kind);
+    if let Some(graph) = input.graph {
+        request = request.with_graph(graph);
+    }
     let cursor = input.cursor_range;
     plan_at(
         &request,
@@ -65,9 +79,9 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
             let Some(edit) = workspace_edit(&plan, input.uri, Some(edits)) else {
                 continue;
             };
-            let prefix = match kind {
-                ExportKind::Value => "Export",
-                ExportKind::Type => "Type export",
+            let (noun, prefix, code) = match kind {
+                ExportKind::Value => ("export", "Export", "unused-export"),
+                ExportKind::Type => ("type export", "Type export", "unused-type"),
             };
             let line = export.line.saturating_sub(1);
             let col = input
@@ -81,10 +95,11 @@ pub fn build_remove_export_actions(input: RemoveExportActionInput<'_>) -> Vec<Co
                 Position::new(line, col.saturating_add(width(&export.export_name))),
             );
             actions.push(action(
-                format!("Remove unused export `{}`", export.export_name),
+                format!("Remove unused {noun} `{}`", export.export_name),
                 edit,
                 range,
-                None,
+                code,
+                DiagnosticSeverity::HINT,
                 format!("{prefix} '{}' is unused", export.export_name),
             ));
         }
@@ -100,21 +115,18 @@ fn action(
     title: String,
     edit: WorkspaceEdit,
     range: Range,
-    code: Option<&str>,
+    code: &str,
+    severity: DiagnosticSeverity,
     message: String,
 ) -> CodeActionOrCommand {
-    let severity = if code.is_some() {
-        DiagnosticSeverity::WARNING
-    } else {
-        DiagnosticSeverity::HINT
-    };
     CodeActionOrCommand::CodeAction(CodeAction {
         title,
         kind: Some(CodeActionKind::QUICKFIX),
         edit: Some(edit),
         diagnostics: Some(vec![Diagnostic {
             range,
-            code: code.map(|c| NumberOrString::String(c.to_owned())),
+            code: Some(NumberOrString::String(code.to_owned())),
+            code_description: doc_link_for_code(code),
             severity: Some(severity),
             source: Some("fallow".to_owned()),
             message,
@@ -179,7 +191,8 @@ pub(super) fn delete_actions(input: RemoveExportActionInput<'_>) -> Vec<CodeActi
                 "Delete this unused file".to_owned(),
                 edit,
                 FIRST_LINE_RANGE,
-                Some("unused-file"),
+                "unused-file",
+                DiagnosticSeverity::WARNING,
                 "File is not reachable from any entry point".to_owned(),
             )
         })
@@ -205,7 +218,7 @@ pub(super) fn catalog_actions(
         .chain(groups)
         .filter_map(|target| {
             let (path, line) = target.location();
-            if Uri::from_file_path(root.join(path))? != *input.uri {
+            if root.join(path) != input.file_path {
                 return None;
             }
             let plan = selected(input, root, FixSelection::Catalog(target));
@@ -226,7 +239,14 @@ pub(super) fn catalog_actions(
                     ),
                 ),
             };
-            Some(action(title, edit, range, Some(code), message))
+            Some(action(
+                title,
+                edit,
+                range,
+                code,
+                DiagnosticSeverity::WARNING,
+                message,
+            ))
         })
         .collect()
 }
@@ -544,6 +564,10 @@ mod tests {
         let diags = ca.diagnostics.as_ref().unwrap();
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].message, "Type export 'MyType' is unused");
+        assert_eq!(
+            diags[0].code,
+            Some(NumberOrString::String("unused-type".to_string()))
+        );
         assert_eq!(diags[0].severity, Some(DiagnosticSeverity::HINT));
         assert_eq!(diags[0].source, Some("fallow".to_string()));
         assert_eq!(diags[0].tags, Some(vec![DiagnosticTag::UNNECESSARY]));
@@ -583,12 +607,27 @@ mod tests {
         let ca1 = unwrap_code_action(&actions[1]);
 
         assert_eq!(ca0.title, "Remove unused export `foo`");
-        assert_eq!(ca1.title, "Remove unused export `Bar`");
+        assert_eq!(ca1.title, "Remove unused type export `Bar`");
 
         let diag0 = &ca0.diagnostics.as_ref().unwrap()[0];
         let diag1 = &ca1.diagnostics.as_ref().unwrap()[0];
         assert!(diag0.message.starts_with("Export "));
+        assert_eq!(
+            diag0.code,
+            Some(NumberOrString::String("unused-export".to_string()))
+        );
+        assert_eq!(diag0.severity, Some(DiagnosticSeverity::HINT));
+        for (diagnostic, page) in [(diag0, "unused-export"), (diag1, "unused-type")] {
+            let link = diagnostic.code_description.as_ref().expect("rule page");
+            assert_eq!(Some(link), doc_link_for_code(page).as_ref());
+        }
+        assert_ne!(diag0.code_description, diag1.code_description);
         assert!(diag1.message.starts_with("Type export "));
+        assert_eq!(
+            diag1.code,
+            Some(NumberOrString::String("unused-type".to_string()))
+        );
+        assert_eq!(diag1.severity, Some(DiagnosticSeverity::HINT));
     }
 
     #[test]
@@ -898,6 +937,45 @@ mod tests {
         assert!(delete_ca.title.contains("Delete"));
     }
 
+    #[test]
+    fn catalog_action_matches_physical_path_and_edits_logical_request_uri() {
+        let root = test_root();
+        let file = root.join("pnpm-workspace.yaml");
+        let logical_uri: Uri = if cfg!(windows) {
+            "file:///C%3A/symlink-root/pnpm-workspace.yaml"
+                .parse()
+                .unwrap()
+        } else {
+            "file:///symlink-root/pnpm-workspace.yaml".parse().unwrap()
+        };
+        let source = "packages:\n  - packages/*\ncatalog:\n  lodash: ^4.17.21\n";
+
+        let mut results = AnalysisResults::default();
+        results.unused_catalog_entries.push(
+            crate::editor::editor_results::UnusedCatalogEntryFinding::with_actions(
+                crate::editor::editor_results::UnusedCatalogEntry {
+                    catalog_name: "default".to_string(),
+                    entry_name: "lodash".to_string(),
+                    hardcoded_consumers: Vec::new(),
+                    path: PathBuf::from("pnpm-workspace.yaml"),
+                    line: 4,
+                    delegated: false,
+                },
+            ),
+        );
+
+        let cursor = make_range(3, 3);
+        let input = RemoveExportActionInput::new(&results, &file, &logical_uri, &cursor, source);
+        let actions = catalog_actions(input, &root);
+        assert_eq!(actions.len(), 1);
+        let ca = unwrap_code_action(&actions[0]);
+        let changes = ca.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        assert_eq!(
+            changes.keys().cloned().collect::<Vec<_>>(),
+            vec![logical_uri]
+        );
+    }
+
     use crate::editor::editor_results::{UnusedCatalogEntry, UnusedCatalogEntryFinding};
 
     fn make_catalog_entry(
@@ -928,6 +1006,7 @@ mod tests {
             path,
             line,
             hardcoded_consumers: consumers,
+            delegated: false,
         })
     }
 
@@ -1288,6 +1367,7 @@ mod tests {
             catalog_name: name.to_string(),
             path,
             line,
+            delegated: false,
         })
     }
 
@@ -1641,6 +1721,36 @@ mod tests {
         assert!(
             actions.is_empty(),
             "expected zero actions on re-export blocks (action's output would be a syntax error)",
+        );
+    }
+
+    #[test]
+    fn build_remove_export_actions_withholds_export_with_retained_unread_import() {
+        let root = test_root();
+        let file = root.join("src/lib.ts");
+        let importer = root.join("src/index.ts");
+        let uri = Uri::from_file_path(&file).unwrap();
+        let mut results = AnalysisResults::default();
+        results
+            .unused_exports
+            .push(make_unused_export(&file, "ghost", 1, 13));
+        let graph = GraphFacts {
+            re_exports: Vec::new(),
+            imports: vec![fallow_engine::module_graph::NamedImport {
+                path: importer,
+                source_path: file.clone(),
+                imported_name: "ghost".to_string(),
+                local_name: "ghost".to_string(),
+            }],
+        };
+        let source = "export const ghost = 1;\n";
+        let range = make_range(0, 0);
+        let input =
+            RemoveExportActionInput::new(&results, &file, &uri, &range, source).with_graph(&graph);
+        let actions = build_remove_export_actions(input);
+        assert!(
+            actions.is_empty(),
+            "quick fix must be withheld while another file imports `ghost`"
         );
     }
 }

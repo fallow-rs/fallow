@@ -75,10 +75,37 @@ const similarCodeProviderError = (cause) => {
 configureTypeAwareCompanion();
 const native = require("./index.js");
 
+// Copy the options and read each property one time, so the native binding gets
+// the values that this check saw. The native conversion rejects NaN and
+// Infinity without the option name. `for...in` reads the same keys as that
+// conversion. `copies` keeps a shared or cyclic object as one copy.
+function snapshotOptions(value, name = "", copies = new Map()) {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new Error(`Invalid ${name || "options"}: must be a finite number (got ${value})`);
+  }
+  if (value === null || typeof value !== "object") return value;
+  if (copies.has(value)) return copies.get(value);
+  if (Array.isArray(value)) {
+    const copy = [];
+    copies.set(value, copy);
+    const { length } = value;
+    for (let index = 0; index < length; index += 1) {
+      copy.push(snapshotOptions(value[index], `${name}[${index}]`, copies));
+    }
+    return copy;
+  }
+  const copy = Object.create(null);
+  copies.set(value, copy);
+  for (const key in value) {
+    copy[key] = snapshotOptions(value[key], name ? `${name}.${key}` : key, copies);
+  }
+  return copy;
+}
+
 function wrap(run) {
   return async (options = {}) => {
     try {
-      return await run(options);
+      return await run(snapshotOptions(options));
     } catch (error) {
       if (error.name === "FallowError") throw error;
       const failure = new Error(error.message, { cause: error });

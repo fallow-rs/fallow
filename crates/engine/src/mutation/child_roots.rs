@@ -6,12 +6,13 @@
 //! so the dry run runs the test file and the child coverage of the runner
 //! counts the hits of the child for the test (#6028).
 //!
-//! The scan reads the text of the test file without a parse. Each run of path
-//! characters that holds a `/` or `\` or ends with a source extension is a
-//! path. The scan skips a path that is the specifier of an import, a
-//! re-export, a `require()` or a mock of the test file, because the test
-//! process itself loads or replaces that module. A path resolves only to a
-//! module of the graph, so the scan reads no other file.
+//! The scan reads the text of the test file without its comments, because a
+//! child loads no path of a comment (#7197). Each run of path characters that
+//! holds a `/` or `\` or ends with a source extension is a path. The scan
+//! skips a path that is the specifier of an import, a re-export, a
+//! `require()` or a mock of the test file, because the test process itself
+//! loads or replaces that module. A path resolves only to a module of the
+//! graph, so the scan reads no other file.
 
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
@@ -20,6 +21,7 @@ use fallow_types::discover::FileId;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::layout::Layout;
 use crate::graph::ModuleGraph;
 use crate::source::ModuleInfo;
 
@@ -60,10 +62,17 @@ pub(super) fn child_roots(
             let path = dunce::simplified(&graph.module(test)?.path);
             let text = std::fs::read_to_string(path).ok()?;
             let mut specifiers = own_specifiers(modules.get(&test).copied());
+            let is_candidate = |token: &str, specifiers: &FxHashSet<&str>| {
+                !specifiers.contains(token) && names.contains(stem(token))
+            };
+            // Most tests name no candidate, so they need no parse.
+            if !path_tokens(&text).any(|token| is_candidate(&token, &specifiers)) {
+                return None;
+            }
+            let text = without_comments(path, &text);
             specifiers.extend(mock_specifiers(&text));
             let tokens: FxHashSet<Cow<'_, str>> = path_tokens(&text)
-                .filter(|token| !specifiers.contains(token.as_ref()))
-                .filter(|token| names.contains(stem(token)))
+                .filter(|token| is_candidate(token, &specifiers))
                 .collect();
             if tokens.is_empty() {
                 return None;
@@ -79,6 +88,41 @@ pub(super) fn child_roots(
             (!targets.is_empty()).then_some((test, targets))
         })
         .collect()
+}
+
+/// The code of `text` with a space in place of the hashbang line and of each
+/// comment. A component file keeps only its script blocks. After a fatal
+/// syntax error, only the comments before the error are known. The text stays
+/// as it is when the parser does not support the file type.
+fn without_comments<'a>(path: &Path, text: &'a str) -> Cow<'a, str> {
+    let Some(layout) = Layout::from_path(&path.to_string_lossy()) else {
+        return Cow::Borrowed(text);
+    };
+    let (code, kind) = layout.parse_view(text);
+    let mut removed: Vec<(usize, usize)> =
+        fallow_extract::parse_bounded_or_default(&code, kind.source_type(), |parsed| {
+            let hashbang = parsed.program.hashbang.iter().map(|hashbang| hashbang.span);
+            let comments = parsed.program.comments.iter().map(|comment| comment.span);
+            hashbang
+                .chain(comments)
+                .map(|span| (span.start as usize, span.end as usize))
+                .collect()
+        });
+    if removed.is_empty() {
+        return code;
+    }
+    removed.sort_unstable();
+    let mut kept = String::with_capacity(code.len());
+    let mut position = 0;
+    for (start, end) in removed {
+        if start >= position {
+            kept.push_str(&code[position..start]);
+            kept.push(' ');
+            position = end;
+        }
+    }
+    kept.push_str(&code[position..]);
+    Cow::Owned(kept)
 }
 
 /// The specifiers of the imports, re-exports, dynamic imports and `require()`

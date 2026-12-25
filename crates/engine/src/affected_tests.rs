@@ -30,6 +30,8 @@ use support::{ChangedFile, RunnerSupport};
 struct AffectedTestsInput<'a> {
     /// The project root.
     root: &'a Path,
+    /// The size limit of a source file. `None` is no limit.
+    max_file_size_bytes: Option<u64>,
     /// The module graph of the analysis.
     graph: &'a ModuleGraph,
     /// Every entry point of the analysis, with the source that declared it.
@@ -39,6 +41,9 @@ struct AffectedTestsInput<'a> {
     /// The setup and preload files of the test runners, absolute or relative
     /// to `root`, with or without an extension.
     setup_files: &'a [PathBuf],
+    /// The source files that a test runner alias names as its replacement, in
+    /// the same form as `setup_files`.
+    test_alias_files: &'a [PathBuf],
     /// The import specifiers of each module, when the analysis kept the
     /// parsed modules.
     imports: &'a FxHashMap<FileId, Vec<String>>,
@@ -129,10 +134,12 @@ pub fn affected_tests_for_session(
     let selected = request.workspace.map(canonical);
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
+        max_file_size_bytes: session.config().max_file_size_bytes,
         graph: graph.as_graph(),
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed: request.changed,
         setup_files: &setup_files,
+        test_alias_files: &inventory.plugins.backend().test_alias_files(),
         imports: &imports,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
@@ -152,7 +159,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
     let sources = entry_sources(input.entry_points);
-    let support = RunnerSupport::collect(graph, input.root, input.entry_points, input.setup_files);
+    let support = RunnerSupport::collect(input);
     let (runner_tests, e2e_spec_count) = runner_tests(input, &support);
 
     // A changed file outside the root, such as a sibling package of the git
@@ -173,7 +180,7 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
             module,
             unresolved_import: input.unresolved_import_files.contains(path.as_path()),
         };
-        if let Some(reason) = support::full_run_reason(&support, &changed_file) {
+        if let Some(reason) = support::full_run_reason(input, &support, &changed_file) {
             full_run_reasons.push(FullRunReasonOutput {
                 path: relative(path, input.root),
                 reason,

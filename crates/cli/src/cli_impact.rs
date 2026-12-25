@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use crate::exit_codes::INVALID_INPUT;
 use crate::impact;
+use crate::report::sink::outln;
 use crate::telemetry;
 
 #[derive(Clone, Copy, clap::Subcommand)]
@@ -90,10 +91,10 @@ pub fn dispatch_impact(
         return render_impact_all(quiet, output, json_style, sort, limit);
     }
     match subcommand {
-        Some(ImpactCli::Enable) => impact_enable(root, quiet, output),
-        Some(ImpactCli::Disable) => impact_disable(root, quiet, output),
-        Some(ImpactCli::Default { state }) => impact_set_default(state, quiet, output),
-        Some(ImpactCli::Reset { all }) => impact_reset(root, all, quiet, output),
+        Some(ImpactCli::Enable) => impact_enable(root, quiet, output, json_style),
+        Some(ImpactCli::Disable) => impact_disable(root, quiet, output, json_style),
+        Some(ImpactCli::Default { state }) => impact_set_default(state, quiet, output, json_style),
+        Some(ImpactCli::Reset { all }) => impact_reset(root, all, quiet, output, json_style),
         Some(ImpactCli::Statusline) => render_impact_statusline(root),
         Some(ImpactCli::Status) if matches!(output, fallow_config::OutputFormat::Human) => {
             render_impact_status_human(root, quiet)
@@ -113,31 +114,92 @@ pub fn render_impact_statusline(root: &Path) -> ExitCode {
         }
         Err(impact::StatuslineLoadError::NewerSchema) => impact::render_statusline_newer_schema(),
     };
-    println!("{rendered}");
+    outln!("{rendered}");
+    ExitCode::SUCCESS
+}
+
+/// Reject formats other than human and JSON before mutating the Impact store.
+fn validate_mutation_format(
+    subcommand: &str,
+    output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+) -> Result<(), ExitCode> {
+    if matches!(
+        output,
+        fallow_config::OutputFormat::Human | fallow_config::OutputFormat::Json
+    ) {
+        return Ok(());
+    }
+    Err(crate::emit_known_failure_with_style(
+        &format!(
+            "`fallow project impact {subcommand}` supports only `--format human` or `--format json`."
+        ),
+        INVALID_INPUT,
+        output,
+        json_style,
+        telemetry::FailureReason::UnsupportedFormat,
+    ))
+}
+
+fn emit_mutation_json(
+    output: fallow_output::ImpactMutationOutput,
+    json_style: crate::json_style::JsonStyle,
+) -> ExitCode {
+    let value = fallow_output::serialize_impact_mutation_json_output(
+        output,
+        crate::output_runtime::telemetry_analysis_run_id().as_deref(),
+    )
+    .unwrap_or_else(|_| serde_json::json!({"error":"failed to serialize impact mutation"}));
+    let rendered = json_style
+        .serialize_report(value)
+        .unwrap_or_else(|_| "{\"error\":\"failed to serialize impact mutation\"}".to_owned());
+    outln!("{rendered}");
     ExitCode::SUCCESS
 }
 
 /// Enable Fallow Impact for this project; print the first-enable guidance.
-fn impact_enable(root: &Path, quiet: bool, output: fallow_config::OutputFormat) -> ExitCode {
+fn impact_enable(
+    root: &Path,
+    quiet: bool,
+    output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+) -> ExitCode {
+    if let Err(code) = validate_mutation_format("enable", output, json_style) {
+        return code;
+    }
     let newly = match impact::enable(root) {
         Ok(newly) => newly,
-        Err(err) => return refuse_store_change(&err, output),
+        Err(err) => return refuse_store_change(&err, output, json_style),
     };
+    if matches!(output, fallow_config::OutputFormat::Json) {
+        return emit_mutation_json(
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Enable,
+                enabled: Some(true),
+                changed: Some(newly),
+                default: None,
+                scope: None,
+                removed: None,
+            },
+            json_style,
+        );
+    }
     if !quiet {
         if newly {
-            println!(
+            outln!(
                 "Fallow Impact enabled for this project. Each `fallow audit` / pre-commit \
                  gate run is recorded in your user config dir (never written into the \
                  repo, never uploaded)."
             );
-            println!(
+            outln!(
                 "Tip: run `{} init --hooks` (or add `--gate-marker pre-commit` to \
                  your existing hook's `fallow audit` line) so blocked-then-fixed \
                  commits are recorded as contained.",
                 crate::report::suggestions::fallow_command()
             );
         } else {
-            println!("Fallow Impact is already enabled.");
+            outln!("Fallow Impact is already enabled.");
         }
     }
     ExitCode::SUCCESS
@@ -147,6 +209,7 @@ fn impact_enable(root: &Path, quiet: bool, output: fallow_config::OutputFormat) 
 fn refuse_store_change(
     err: &impact::StoreWriteError,
     output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
     let reason = match err {
         impact::StoreWriteError::Read(_) => telemetry::FailureReason::Validation,
@@ -154,17 +217,39 @@ fn refuse_store_change(
             telemetry::FailureReason::Unknown
         }
     };
-    crate::emit_known_failure(&err.message(), INVALID_INPUT, output, reason)
+    crate::emit_known_failure_with_style(&err.message(), INVALID_INPUT, output, json_style, reason)
 }
 
 /// Disable Fallow Impact for this project; history is retained.
-fn impact_disable(root: &Path, quiet: bool, output: fallow_config::OutputFormat) -> ExitCode {
+fn impact_disable(
+    root: &Path,
+    quiet: bool,
+    output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+) -> ExitCode {
+    if let Err(code) = validate_mutation_format("disable", output, json_style) {
+        return code;
+    }
     let was_enabled = match impact::disable(root) {
         Ok(was_enabled) => was_enabled,
-        Err(err) => return refuse_store_change(&err, output),
+        Err(err) => return refuse_store_change(&err, output, json_style),
     };
+    if matches!(output, fallow_config::OutputFormat::Json) {
+        return emit_mutation_json(
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Disable,
+                enabled: Some(false),
+                changed: Some(was_enabled),
+                default: None,
+                scope: None,
+                removed: None,
+            },
+            json_style,
+        );
+    }
     if !quiet {
-        println!(
+        outln!(
             "{}",
             if was_enabled {
                 "Fallow Impact disabled. Existing history is retained."
@@ -181,14 +266,36 @@ fn impact_set_default(
     state: ToggleState,
     quiet: bool,
     output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
+    if let Err(code) = validate_mutation_format("default", output, json_style) {
+        return code;
+    }
     let on = matches!(state, ToggleState::On);
     let changed = match impact::set_global_default(on) {
         Ok(changed) => changed,
-        Err(err) => return refuse_store_change(&err, output),
+        Err(err) => return refuse_store_change(&err, output, json_style),
     };
+    let verb = if on { "on" } else { "off" };
+    if matches!(output, fallow_config::OutputFormat::Json) {
+        return emit_mutation_json(
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Default,
+                enabled: Some(on),
+                changed: Some(changed),
+                default: Some(if on {
+                    fallow_output::ImpactDefaultState::On
+                } else {
+                    fallow_output::ImpactDefaultState::Off
+                }),
+                scope: None,
+                removed: None,
+            },
+            json_style,
+        );
+    }
     if !quiet {
-        let verb = if on { "on" } else { "off" };
         let body = if on {
             "New projects now record Impact by default. A per-project `fallow project impact \
              disable` still opts that repo out."
@@ -197,9 +304,9 @@ fn impact_set_default(
              project to opt in."
         };
         if changed {
-            println!("Fallow Impact default set to {verb}. {body}");
+            outln!("Fallow Impact default set to {verb}. {body}");
         } else {
-            println!("Fallow Impact default was already {verb}.");
+            outln!("Fallow Impact default was already {verb}.");
         }
     }
     ExitCode::SUCCESS
@@ -211,37 +318,48 @@ fn impact_reset(
     all: bool,
     quiet: bool,
     output: fallow_config::OutputFormat,
+    json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    if all {
-        let removed = match impact::reset_all(root) {
+    if let Err(code) = validate_mutation_format("reset", output, json_style) {
+        return code;
+    }
+    let removed = if all {
+        match impact::reset_all(root) {
             Ok(removed) => removed,
-            Err(err) => return refuse_store_change(&err, output),
-        };
-        if !quiet {
-            println!(
-                "{}",
-                if removed {
-                    "Removed all Fallow Impact history."
-                } else {
-                    "No Fallow Impact history to remove."
-                }
-            );
+            Err(err) => return refuse_store_change(&err, output, json_style),
         }
     } else {
-        let removed = match impact::reset(root) {
+        match impact::reset(root) {
             Ok(removed) => removed,
-            Err(err) => return refuse_store_change(&err, output),
-        };
-        if !quiet {
-            println!(
-                "{}",
-                if removed {
-                    "Removed this project's Fallow Impact history."
-                } else {
-                    "No Fallow Impact history for this project."
-                }
-            );
+            Err(err) => return refuse_store_change(&err, output, json_style),
         }
+    };
+    if matches!(output, fallow_config::OutputFormat::Json) {
+        return emit_mutation_json(
+            fallow_output::ImpactMutationOutput {
+                schema_version: fallow_output::ImpactMutationSchemaVersion::V1,
+                action: fallow_output::ImpactMutationAction::Reset,
+                enabled: None,
+                changed: None,
+                default: None,
+                scope: Some(if all {
+                    fallow_output::ImpactResetScope::All
+                } else {
+                    fallow_output::ImpactResetScope::Project
+                }),
+                removed: Some(removed),
+            },
+            json_style,
+        );
+    }
+    if !quiet {
+        let message = match (all, removed) {
+            (true, true) => "Removed all Fallow Impact history.",
+            (true, false) => "No Fallow Impact history to remove.",
+            (false, true) => "Removed this project's Fallow Impact history.",
+            (false, false) => "No Fallow Impact history for this project.",
+        };
+        outln!("{message}");
     }
     ExitCode::SUCCESS
 }
@@ -256,7 +374,7 @@ fn render_impact_status_human(root: &Path, quiet: bool) -> ExitCode {
         |path| path.display().to_string(),
     );
     let key = impact::resolved_project_key(root);
-    println!("{}", status_human(&report, &store, &key, quiet));
+    outln!("{}", status_human(&report, &store, &key, quiet));
     ExitCode::SUCCESS
 }
 
@@ -319,12 +437,12 @@ fn render_impact_status(
             );
         }
     };
-    println!("{rendered}");
+    outln!("{rendered}");
     if is_human && !quiet {
-        println!("  Store key: {}", impact::resolved_project_key(root));
+        outln!("  Store key: {}", impact::resolved_project_key(root));
         match impact::store_path(root) {
-            Some(path) => println!("  Store file: {}", path.display()),
-            None => println!("  Store file: (no user config dir resolved; not persisted)"),
+            Some(path) => outln!("  Store file: {}", path.display()),
+            None => outln!("  Store file: (no user config dir resolved; not persisted)"),
         }
     }
     ExitCode::SUCCESS
@@ -366,12 +484,12 @@ fn render_impact_all(
             );
         }
     };
-    println!("{rendered}");
+    outln!("{rendered}");
     if is_human
         && !quiet
         && let Some(dir) = impact::store_dir()
     {
-        println!("  Stores: {}", dir.display());
+        outln!("  Stores: {}", dir.display());
     }
     ExitCode::SUCCESS
 }

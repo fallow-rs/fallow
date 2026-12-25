@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{Scope, ScopedJoinHandle, Thread};
 use std::time::Duration;
 
+use fallow_io::installed_reads::PoolId;
+
 use crate::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
 
 /// Run `side` on a scoped thread while this thread runs `main`, and return
@@ -56,8 +58,9 @@ pub struct Helper<'scope, T> {
 }
 
 /// Start `work` on a scoped helper thread named `name`, with the stack size
-/// of a pool worker. The calling thread must be the thread that joins the
-/// helper, because the helper wakes that thread when it finishes.
+/// and the [`PoolId`] of the calling pool worker. The calling thread must be
+/// the thread that joins the helper, because the helper wakes that thread when
+/// it finishes.
 ///
 /// # Errors
 ///
@@ -72,6 +75,7 @@ pub fn spawn_helper<'scope, 'env, T: Send + 'scope>(
         finished: Arc::clone(&finished),
         waiter: std::thread::current(),
     };
+    let pool = PoolId::current();
     let handle = std::thread::Builder::new()
         .name(name.to_owned())
         .stack_size(WORKER_STACK_SIZE)
@@ -79,6 +83,7 @@ pub fn spawn_helper<'scope, 'env, T: Send + 'scope>(
             // Dropped after `work` returns or panics.
             let _signal = signal;
             register_thread_stack(WORKER_STACK_SIZE);
+            PoolId::enter(pool);
             work()
         })?;
     Ok(Helper { handle, finished })

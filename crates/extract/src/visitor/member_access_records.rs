@@ -331,11 +331,8 @@ impl ModuleInfoExtractor {
     /// Whether a call of the same-file function `callee` gives the value that the
     /// function returns: a sync call, or an awaited call of an `async` function.
     pub(super) fn call_result_is_returned_value(&self, callee: &str, awaited: bool) -> bool {
-        if awaited {
-            !self.generator_factory_functions.contains(callee)
-        } else {
-            !self.promise_factory_functions.contains(callee)
-        }
+        !self.generator_factory_functions.contains(callee)
+            && (awaited || !self.promise_factory_functions.contains(callee))
     }
 
     pub(super) fn record_typed_property_member_fact(

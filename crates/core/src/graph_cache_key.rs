@@ -27,6 +27,7 @@ pub fn plugin_resolve_input<'a>(
         auto_imports: &plugin_result.auto_imports,
         jsx_import_sources: &plugin_result.jsx_import_sources,
         scss_include_paths: &plugin_result.scss_include_paths,
+        style_load_paths: &plugin_result.style_load_paths,
         static_dir_mappings: &plugin_result.static_dir_mappings,
         framework_static_dir_mappings: &plugin_result.framework_static_dir_mappings,
         root,
@@ -38,7 +39,9 @@ pub fn plugin_resolve_input<'a>(
 
 /// Hash the resolver-affecting options: the extraction config hash, the
 /// user-supplied resolve `conditions`, and the resolver input files and
-/// workspace names (see [`resolution_inputs::resolution_inputs_hash`]).
+/// workspace names (see [`resolution_inputs::resolution_inputs`]).
+///
+/// The second value holds the resolver input files that the hash covers.
 ///
 /// The source manifest fingerprints source files only. A `package.json`
 /// `imports` map, a workspace rename, a Deno import map or a discovered
@@ -65,15 +68,17 @@ pub fn resolver_options_hash(
     workspaces: &[fallow_config::WorkspaceInfo],
     files: &[discover::DiscoveredFile],
     discovered_symlinks: &fallow_types::discover::DiscoveredSymlinks,
-) -> u64 {
+) -> (u64, rustc_hash::FxHashSet<std::path::PathBuf>) {
     use std::hash::{Hash, Hasher};
     let mut hasher = rustc_hash::FxHasher::default();
     config.cache_config_hash.hash(&mut hasher);
     config.resolve.conditions.hash(&mut hasher);
     config.keep_export_tags.canonical().hash(&mut hasher);
-    resolution_inputs::resolution_inputs_hash(&config.root, workspaces, files).hash(&mut hasher);
+    let (inputs_hash, input_files) =
+        resolution_inputs::resolution_inputs(&config.root, workspaces, files);
+    inputs_hash.hash(&mut hasher);
     hash_discovered_symlinks(&config.root, files, discovered_symlinks, &mut hasher);
-    hasher.finish()
+    (hasher.finish(), input_files)
 }
 
 /// Hash discovered source symlink targets root-relative so retargeting a
@@ -136,10 +141,7 @@ fn hash_discovered_symlinks(
 /// the project root where possible, with forward slashes, so an identical
 /// project under a different absolute path hashes identically.
 fn root_relative_key(root: &std::path::Path, path: &std::path::Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
+    fallow_types::discover::host_path_text(path.strip_prefix(root).unwrap_or(path))
 }
 
 /// Hash the entry-point set (sorted root-relative paths per role) so any change
@@ -256,6 +258,7 @@ pub fn plugin_config_hash(
         auto_imports,
         jsx_import_sources,
         scss_include_paths,
+        style_load_paths,
         static_dir_mappings,
         framework_static_dir_mappings,
     } = plugin_resolve_input(plugin_result, root, &[]);
@@ -322,10 +325,43 @@ pub fn plugin_config_hash(
         path.hash(&mut hasher);
     }
 
+    hash_style_load_paths(style_load_paths, root, &mut hasher);
+
     hash_static_dir_mappings(static_dir_mappings, root, &mut hasher);
     hash_static_dir_mappings(framework_static_dir_mappings, root, &mut hasher);
 
     hasher.finish()
+}
+
+/// Hash the load paths of the bundler configs. The order of the directories is
+/// the lookup order, so it stays.
+fn hash_style_load_paths(
+    configs: &[resolve::StyleLoadPaths],
+    root: &std::path::Path,
+    hasher: &mut rustc_hash::FxHasher,
+) {
+    use std::hash::Hash;
+    let mut keys: Vec<_> = configs
+        .iter()
+        .map(|config| {
+            let dirs: Vec<String> = config
+                .dirs
+                .iter()
+                .map(|dir| root_relative_key(root, dir))
+                .collect();
+            (
+                root_relative_key(root, &config.config_dir),
+                config.syntax,
+                dirs,
+                config.has_unknown_dirs,
+            )
+        })
+        .collect();
+    keys.sort_unstable();
+    keys.len().hash(hasher);
+    for key in keys {
+        key.hash(hasher);
+    }
 }
 
 /// Hash `(directory, mount)` pairs sorted, with each directory root-relative.
@@ -528,8 +564,8 @@ mod tests {
         let symlinks = fallow_types::discover::DiscoveredSymlinks::empty_known();
 
         assert_ne!(
-            resolver_options_hash(&config_a, &[], &[], &symlinks),
-            resolver_options_hash(&config_b, &[], &[], &symlinks),
+            resolver_options_hash(&config_a, &[], &[], &symlinks).0,
+            resolver_options_hash(&config_b, &[], &[], &symlinks).0,
             "resolve condition changes must invalidate the graph cache"
         );
     }
@@ -575,9 +611,9 @@ mod tests {
         let (config_b, files_b, known_b) = setup(dir_b.path());
         let unknown = fallow_types::discover::DiscoveredSymlinks::Unknown;
 
-        let hash_known_a = resolver_options_hash(&config_a, &[], &files_a, &known_a);
-        let hash_unknown_a = resolver_options_hash(&config_a, &[], &files_a, &unknown);
-        let hash_known_b = resolver_options_hash(&config_b, &[], &files_b, &known_b);
+        let hash_known_a = resolver_options_hash(&config_a, &[], &files_a, &known_a).0;
+        let hash_unknown_a = resolver_options_hash(&config_a, &[], &files_a, &unknown).0;
+        let hash_known_b = resolver_options_hash(&config_b, &[], &files_b, &known_b).0;
 
         assert_eq!(
             hash_known_a, hash_unknown_a,

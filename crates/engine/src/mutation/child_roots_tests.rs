@@ -203,3 +203,264 @@ fn a_child_root_ignores_the_parent_imports_and_follows_runtime_edges() {
         "a type-only import of the child root gives no coverage"
     );
 }
+
+/// A Vitest project with one unit test of `src/sum.ts` and with Playwright
+/// and Cypress as the end-to-end runners.
+fn end_to_end_project(root: &Path) {
+    write(
+        root,
+        "package.json",
+        r#"{"name":"e2e","private":true,"type":"module","exports":"./src/sum.ts","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"5.1.2","@playwright/test":"1.57.0","cypress":"15.0.0"}}"#,
+    );
+    write(
+        root,
+        "vitest.config.ts",
+        "import { defineConfig } from \"vitest/config\";\nexport default defineConfig({ test: { include: [\"{src,e2e}/**/*.test.ts\"] } });\n",
+    );
+    write(
+        root,
+        "playwright.config.ts",
+        "import { defineConfig } from \"@playwright/test\";\nexport default defineConfig({ projects: [{ name: \"a\", testDir: \"./e2e\" }, { name: \"b\", testDir: \"./ui\" }] });\n",
+    );
+    write(
+        root,
+        "src/sum.ts",
+        "export const sum = (a: number, b: number): number => a + b;\n",
+    );
+    write(
+        root,
+        "src/sum.test.ts",
+        "import { expect, test } from \"vitest\";\nimport { sum } from \"./sum\";\ntest(\"adds\", () => { expect(sum(1, 2)).toBe(3); });\n",
+    );
+}
+
+/// The test files of the plan of [`end_to_end_project`] with `files` added.
+fn end_to_end_plan(files: &[(&str, &str)]) -> Vec<String> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dunce::canonicalize(dir.path()).expect("canonical root");
+    end_to_end_project(&root);
+    for (path, text) in files {
+        write(&root, path, text);
+    }
+    plan(&root).test_files
+}
+
+/// The body of a test that names the source file.
+const RUN: &str = "test(\"a\", () => { run(\"src/sum.ts\"); });\n";
+
+/// No unit test runner runs a spec of an end-to-end runner, so such a spec is
+/// no static test file, also when it names or imports the source file (#7197).
+#[test]
+fn an_end_to_end_spec_is_not_a_static_test_file() {
+    let direct = "import { test } from \"@playwright/test\";\n";
+    let cases = [
+        (
+            "e2e/comment.spec.ts",
+            format!("{direct}// src/sum.ts\ntest(\"a\", () => {{}});\n"),
+        ),
+        ("e2e/string.spec.ts", format!("{direct}{RUN}")),
+        (
+            "e2e/import.spec.ts",
+            format!(
+                "{direct}import {{ sum }} from \"../src/sum\";\ntest(\"a\", () => {{ sum(1, 2); }});\n"
+            ),
+        ),
+        ("e2e/shared.test.ts", format!("{direct}{RUN}")),
+        (
+            "e2e/type.spec.ts",
+            format!("import type {{ Mock }} from \"vitest\";\n{direct}{RUN}"),
+        ),
+        (
+            "e2e/inline-type.spec.ts",
+            format!("import {{ type Mock }} from \"vitest\";\n{direct}{RUN}"),
+        ),
+        (
+            "e2e/namespace.spec.ts",
+            format!("import * as pw from \"@playwright/test\";\npw.{RUN}"),
+        ),
+        (
+            "e2e/describe.spec.ts",
+            format!("{direct}const {{ describe }} = test;\ndescribe(\"b\", () => {{ {RUN} }});\n"),
+        ),
+        (
+            "ui/re-export.spec.ts",
+            format!("import {{ test }} from \"./re-export\";\n{RUN}"),
+        ),
+        (
+            "ui/star.spec.ts",
+            format!("import {{ test }} from \"./star\";\n{RUN}"),
+        ),
+        (
+            "ui/extended.spec.ts",
+            format!("import {{ test }} from \"./extended\";\n{RUN}"),
+        ),
+        (
+            "ui/default.spec.ts",
+            format!("import test from \"./default\";\n{RUN}"),
+        ),
+        (
+            "e2e/pages/home.ts",
+            "export const source = \"src/sum.ts\";\n".to_owned(),
+        ),
+        (
+            "src/sum.cy.ts",
+            "it(\"a\", () => { cy.exec(\"node src/sum.ts\"); });\n".to_owned(),
+        ),
+    ];
+    for (spec, text) in cases {
+        let files = end_to_end_plan(&[
+            (
+                "ui/re-export.ts",
+                "export { expect, test } from \"@playwright/test\";\n",
+            ),
+            ("ui/star.ts", "export * from \"./extended\";\n"),
+            (
+                "ui/extended.ts",
+                "import { test as base } from \"./re-export\";\nexport const test = base.extend({}).extend({});\n",
+            ),
+            (
+                "ui/default.ts",
+                "import { test } from \"./extended\";\nexport default test;\n",
+            ),
+            (spec, &text),
+        ]);
+        assert_eq!(files, ["src/sum.test.ts"], "{spec}");
+    }
+}
+
+/// The Playwright patterns also select the tests of other runners. A wrong
+/// removal gives a false survivor without a message, so a test stays unless
+/// its code proves that an end-to-end runner gives its test function.
+#[test]
+fn a_unit_test_that_a_playwright_pattern_matches_stays_a_static_test_file() {
+    let cases = [
+        ("a global", String::new()),
+        ("an import", "import { test } from \"vitest\";\nimport { chromium } from \"@playwright/test\";\n".to_owned()),
+        ("a require call", "const { test } = require(\"node:test\");\n".to_owned()),
+        ("a Vitest helper", "import { test } from \"./vitest-helper\";\n".to_owned()),
+        ("a Node helper", "import { test } from \"./node-helper\";\n".to_owned()),
+        ("a Bun helper", "import { test } from \"./bun-helper\";\n".to_owned()),
+        ("an unknown package", "import { test } from \"@acme/testing\";\n".to_owned()),
+        ("a mixed helper", "import { test } from \"./mixed-helper\";\n".to_owned()),
+        (
+            "two test functions",
+            "import { test as base } from \"@playwright/test\";\nimport { test } from \"./vitest-helper\";\nbase.extend({});\n"
+                .to_owned(),
+        ),
+        (
+            "a shadowed name",
+            "import { test as base } from \"@playwright/test\";\nexport const scoped = (base: () => void) => base();\n"
+                .to_owned(),
+        ),
+    ];
+    for path in ["e2e/cli.test.ts", "ui/cli.test.ts"] {
+        for (name, header) in &cases {
+            let helpers = [
+                ("vitest-helper.ts", "export { test } from \"vitest\";\n"),
+                ("node-helper.ts", "export { test } from \"node:test\";\n"),
+                ("bun-helper.ts", "import { test } from \"bun:test\";\nexport { test };\n"),
+                (
+                    "mixed-helper.ts",
+                    "import { test as base } from \"@playwright/test\";\nimport { test as unit } from \"vitest\";\nexport const test = process.env.VITEST ? unit : base;\n",
+                ),
+            ]
+            .map(|(file, text)| (format!("{}/{file}", &path[..path.find('/').unwrap_or(0)]), text));
+            let spec = format!("{header}{RUN}");
+            let mut project: Vec<(&str, &str)> = helpers
+                .iter()
+                .map(|(file, text)| (file.as_str(), *text))
+                .collect();
+            project.push((path, &spec));
+
+            assert_eq!(
+                end_to_end_plan(&project),
+                {
+                    let mut expected = vec![path, "src/sum.test.ts"];
+                    expected.sort_unstable();
+                    expected
+                },
+                "{name} in {path}"
+            );
+        }
+    }
+}
+
+/// A child process loads no path of a comment, so only the paths of the code
+/// are child roots. Comment markers in a string are code (#7197).
+#[test]
+fn a_path_in_a_comment_is_not_a_child_root() {
+    let cases = [
+        ("// see: src/sum.ts\n", false),
+        ("/** Covers `src/sum.ts`. */\n", false),
+        ("/* é */ // src/sum.ts\n", false),
+        ("run(`node ${/* src/sum.ts */ flag}`);\n", false),
+        ("run(\"src/sum.ts\"); // see: src/sum.ts\n", true),
+        ("run(\"// src/sum.ts\");\n", true),
+        ("run(`${flag} /* src/sum.ts */`);\n", true),
+        ("// vi.mock(\"./src/sum\")\nrun(\"./src/sum\");\n", true),
+    ];
+    for (code, is_root) in cases {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        end_to_end_project(&root);
+        write(
+            &root,
+            "src/cli.test.ts",
+            &format!("import {{ test }} from \"vitest\";\n{code}test(\"cli\", () => {{}});\n"),
+        );
+
+        let expected: &[&str] = if is_root {
+            &["src/cli.test.ts", "src/sum.test.ts"]
+        } else {
+            &["src/sum.test.ts"]
+        };
+        assert_eq!(plan(&root).test_files, expected, "{code}");
+    }
+}
+
+/// The hashbang line of a test and the comments and markup of a component
+/// test are no code that starts a child. The parser stops at a fatal syntax
+/// error, but the comments before it are known.
+#[test]
+fn a_path_outside_the_script_code_is_not_a_child_root() {
+    let cases = [
+        (
+            "src/cli.test.ts",
+            "#!/usr/bin/env -S node src/sum.ts\n",
+            false,
+        ),
+        ("src/cli.test.ts", "// src/sum.ts\nconst x = ;\n", false),
+        (
+            "src/cli.test.vue",
+            "<!-- src/sum.ts -->\n<template>src/sum.ts</template>\n<script>/* src/sum.ts */</script>\n",
+            false,
+        ),
+        (
+            "src/cli.test.svelte",
+            "<!-- src/sum.ts -->\n<script>// src/sum.ts\n</script>\n",
+            false,
+        ),
+        (
+            "src/cli.test.vue",
+            "<script setup>run(\"src/sum.ts\");</script>\n",
+            true,
+        ),
+    ];
+    for (path, text, is_root) in cases {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical root");
+        end_to_end_project(&root);
+        write(
+            &root,
+            "vitest.config.ts",
+            "export default { test: { include: [\"src/**/*.test.*\"] } };\n",
+        );
+        write(&root, path, text);
+
+        let mut expected = vec!["src/sum.test.ts"];
+        if is_root {
+            expected.insert(0, path);
+        }
+        assert_eq!(plan(&root).test_files, expected, "{path}: {text}");
+    }
+}

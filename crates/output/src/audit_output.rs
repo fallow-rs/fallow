@@ -4,7 +4,11 @@ use crate::{AuditCommand, CodeClimateFinding, codeclimate_findings_to_value};
 use fallow_config::{AuditGate, AuditWorsened};
 use fallow_types::envelope::{ElapsedMs, SchemaVersion, ToolVersion};
 use fallow_types::output::NextStep;
+use fallow_types::workspace::{
+    WorkspaceDiagnostic, merge_workspace_diagnostics, whole_run_diagnostics,
+};
 use serde::Serialize;
+use std::path::Path;
 
 /// Verdict for the audit command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -161,18 +165,21 @@ pub struct AuditJsonOutputInput<DeadCode, Duplication, Complexity> {
     /// Advisory workspace changes; `None` or an empty report omits the
     /// member.
     pub workspace_changes: Option<crate::WorkspaceChangesReport>,
-    /// The run notices of the audit; an empty list omits the root member.
-    /// See [`audit_run_notices`].
-    pub workspace_diagnostics: Vec<fallow_types::workspace::WorkspaceDiagnostic>,
+    /// The complete list of the run; an empty list omits the root member. The
+    /// list of the dead-code section is not in the report. See
+    /// [`audit_root_diagnostics`].
+    pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
+    /// Each analysis that the audit leaves out, with the reason.
+    pub skipped: Vec<crate::SkippedAnalysis>,
 }
 
 /// The run notices among the workspace diagnostics of the audit sections,
-/// once each, for the root `workspace_diagnostics` of the audit envelope.
+/// once each.
 pub fn audit_run_notices<'a>(
-    sections: impl IntoIterator<Item = &'a [fallow_types::workspace::WorkspaceDiagnostic]>,
-) -> Vec<fallow_types::workspace::WorkspaceDiagnostic> {
+    sections: impl IntoIterator<Item = &'a [WorkspaceDiagnostic]>,
+) -> Vec<WorkspaceDiagnostic> {
     sections
         .into_iter()
         .map(|diagnostics| {
@@ -182,10 +189,103 @@ pub fn audit_run_notices<'a>(
                 .cloned()
                 .collect()
         })
-        .fold(
-            Vec::new(),
-            fallow_types::workspace::merge_workspace_diagnostics,
-        )
+        .fold(Vec::new(), merge_workspace_diagnostics)
+}
+
+/// The workspace diagnostics of each audit section; `None` for an analysis that
+/// did not run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AuditSectionDiagnostics<'a> {
+    /// The diagnostics of the dead-code analysis.
+    pub dead_code: Option<&'a [WorkspaceDiagnostic]>,
+    /// The diagnostics of the duplication analysis.
+    pub duplication: Option<&'a [WorkspaceDiagnostic]>,
+    /// The duplication analysis took its file list from the dead-code analysis.
+    /// Its own list then has no entry for a file walk.
+    pub duplication_reuses_files: bool,
+    /// The diagnostics of the health analysis.
+    pub health: Option<&'a [WorkspaceDiagnostic]>,
+}
+
+impl<'a> AuditSectionDiagnostics<'a> {
+    /// The list of each analysis that ran, in the order of the sections.
+    pub fn ran(self) -> impl Iterator<Item = &'a [WorkspaceDiagnostic]> {
+        [self.dead_code, self.duplication, self.health]
+            .into_iter()
+            .flatten()
+    }
+
+    /// The list of each analysis that has its own file list.
+    fn walked(self) -> impl Iterator<Item = &'a [WorkspaceDiagnostic]> {
+        Self {
+            duplication: self.duplication.filter(|_| !self.duplication_reuses_files),
+            ..self
+        }
+        .ran()
+    }
+}
+
+/// The root `workspace_diagnostics` of the audit report: the complete list of
+/// the run (issue #7028).
+///
+/// The root has `no-source-files-analyzed` only when each analysis that ran has
+/// it, see [`whole_run_diagnostics`].
+///
+/// Two diagnostics are the same when the kind with its payload and the path are
+/// equal, as in [`merge_workspace_diagnostics`]. The run notices come first. The
+/// other entries are sorted by path, kind and message, so their order does not
+/// depend on the selected analyses.
+pub fn audit_root_diagnostics(
+    sections: AuditSectionDiagnostics<'_>,
+    root: &Path,
+) -> Vec<WorkspaceDiagnostic> {
+    let mut at_root = whole_run_diagnostics(sections.walked());
+    let (mut diagnostics, mut others): (Vec<_>, Vec<_>) = sections
+        .ran()
+        .map(|section| {
+            section
+                .iter()
+                .filter(|diagnostic| at_root(diagnostic))
+                .map(|diagnostic| diagnostic.clone().into_root_relative(root))
+                .collect()
+        })
+        .fold(Vec::new(), merge_workspace_diagnostics)
+        .into_iter()
+        .partition(|diagnostic| diagnostic.kind.is_run_notice());
+    others.sort_by(|left, right| {
+        left.path
+            .cmp(&right.path)
+            .then_with(|| left.kind.id().cmp(right.kind.id()))
+            .then_with(|| left.message.cmp(&right.message))
+    });
+    diagnostics.append(&mut others);
+    diagnostics
+}
+
+/// Sub-analyses selected for an `audit` SARIF document.
+///
+/// When a selected sub-analysis has no section or produces no run,
+/// [`build_audit_sarif`] adds a zero-result run for its category.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuditSarifSelectedRuns {
+    /// Dead-code (or architecture) sub-analysis is selected.
+    pub dead_code: bool,
+    /// Duplication sub-analysis is selected.
+    pub duplication: bool,
+    /// Health (complexity) sub-analysis is selected.
+    pub health: bool,
+}
+
+impl AuditSarifSelectedRuns {
+    /// Derive selected sub-analyses from an [`AuditSummary`].
+    #[must_use]
+    pub const fn from_summary(summary: &AuditSummary) -> Self {
+        Self {
+            dead_code: !summary.dead_code_skipped,
+            duplication: !summary.duplication_skipped,
+            health: !summary.complexity_skipped,
+        }
+    }
 }
 
 /// Typed audit SARIF assembly input.
@@ -193,14 +293,16 @@ pub fn audit_run_notices<'a>(
 pub struct AuditSarifOutputInput<'a> {
     /// Prebuilt dead-code SARIF document whose runs are merged in.
     pub dead_code: Option<&'a serde_json::Value>,
-    /// Duplication input of the dedicated SARIF run; skipped when the report
-    /// has no clone groups.
+    /// Duplication input of the dedicated SARIF run; falls back to an empty
+    /// run when selected and the report has no findings.
     pub duplication: Option<crate::DuplicationSarifInput<'a>>,
     /// Prebuilt health SARIF document whose runs are merged in.
     pub health: Option<&'a serde_json::Value>,
     /// Diff-risk findings, converted into a dedicated SARIF run; skipped when
     /// empty.
     pub diff_risk: Option<&'a crate::DiffRiskReport>,
+    /// Sub-analyses selected for this audit run.
+    pub selected_runs: AuditSarifSelectedRuns,
 }
 
 /// Typed audit CodeClimate assembly input.
@@ -372,8 +474,18 @@ where
         workspace_changes: input.workspace_changes.filter(|report| !report.is_empty()),
         workspace_diagnostics: input.workspace_diagnostics,
         next_steps: input.next_steps,
+        skipped: input.skipped,
     };
     let mut value = crate::serialize_audit_json_output(output, analysis_run_id)?;
+    // The final projection moves the list of a section to the root. That would
+    // state `no-source-files-analyzed` for a run in which only the dead-code
+    // analysis had no source file.
+    if let Some(section) = value
+        .get_mut("dead_code")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        section.shift_remove("workspace_diagnostics");
+    }
     attach_audit_wire_attribution(&mut value);
     Ok(value)
 }
@@ -495,6 +607,7 @@ pub fn attach_audit_styling_attribution(value: &mut serde_json::Value) {
 pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value {
     let mut all_runs = Vec::new();
 
+    let dead_code_before = all_runs.len();
     if let Some(sarif) = input.dead_code {
         crate::extend_sarif_runs_with_category(
             &mut all_runs,
@@ -502,7 +615,13 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
             crate::SARIF_CATEGORY_AUDIT_DEAD_CODE,
         );
     }
+    if all_runs.len() == dead_code_before && input.selected_runs.dead_code {
+        all_runs.push(build_empty_audit_sarif_run(
+            crate::SARIF_CATEGORY_AUDIT_DEAD_CODE,
+        ));
+    }
 
+    let duplication_before = all_runs.len();
     if let Some(duplication) = input.duplication {
         crate::extend_sarif_runs_with_duplication(
             &mut all_runs,
@@ -510,13 +629,24 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
             crate::SARIF_CATEGORY_AUDIT_DUPLICATION,
         );
     }
+    if all_runs.len() == duplication_before && input.selected_runs.duplication {
+        all_runs.push(build_empty_audit_sarif_run(
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION,
+        ));
+    }
 
+    let health_before = all_runs.len();
     if let Some(sarif) = input.health {
         crate::extend_sarif_runs_with_category(
             &mut all_runs,
             sarif,
             crate::SARIF_CATEGORY_AUDIT_HEALTH,
         );
+    }
+    if all_runs.len() == health_before && input.selected_runs.health {
+        all_runs.push(build_empty_audit_sarif_run(
+            crate::SARIF_CATEGORY_AUDIT_HEALTH,
+        ));
     }
 
     if let Some(diff_risk) = input.diff_risk
@@ -529,6 +659,21 @@ pub fn build_audit_sarif(input: AuditSarifOutputInput<'_>) -> serde_json::Value 
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": all_runs,
+    })
+}
+
+fn build_empty_audit_sarif_run(category: &str) -> serde_json::Value {
+    serde_json::json!({
+        "tool": {
+            "driver": {
+                "name": "fallow",
+                "version": env!("CARGO_PKG_VERSION"),
+                "informationUri": "https://github.com/fallow-rs/fallow",
+                "rules": [],
+            }
+        },
+        "automationDetails": { "id": category },
+        "results": [],
     })
 }
 
@@ -556,7 +701,7 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
                 crate::DiffRiskSeverity::Warn => "warning",
             };
             let mut physical = serde_json::json!({
-                "artifactLocation": { "uri": finding.path },
+                "artifactLocation": { "uri": crate::json_paths::encode_sarif_uri(&finding.path) },
             });
             if let Some(line) = finding.line {
                 physical["region"] = serde_json::json!({ "startLine": line });
@@ -574,7 +719,9 @@ fn build_audit_diff_risk_sarif_run(report: &crate::DiffRiskReport) -> serde_json
                     .map(|location| {
                         serde_json::json!({
                             "physicalLocation": {
-                                "artifactLocation": { "uri": location.path },
+                                "artifactLocation": {
+                                    "uri": crate::json_paths::encode_sarif_uri(&location.path)
+                                },
                                 "region": { "startLine": location.line },
                             }
                         })
@@ -718,6 +865,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             Some("run-1"),
         )
@@ -743,6 +891,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             None,
         )
@@ -819,6 +968,11 @@ mod tests {
             }),
             health: Some(&health),
             diff_risk: None,
+            selected_runs: AuditSarifSelectedRuns {
+                dead_code: true,
+                duplication: true,
+                health: true,
+            },
         });
 
         assert_eq!(value["version"], "2.1.0");
@@ -843,6 +997,94 @@ mod tests {
             })
             .collect();
         assert_eq!(uris, ["src/a.ts", "src/b.ts"]);
+    }
+
+    #[test]
+    fn audit_sarif_emits_zero_result_runs_for_selected_empty_analyses() {
+        let value = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: None,
+            health: None,
+            diff_risk: None,
+            selected_runs: AuditSarifSelectedRuns {
+                dead_code: true,
+                duplication: true,
+                health: true,
+            },
+        });
+
+        assert_eq!(value["version"], "2.1.0");
+        let runs = value["runs"].as_array().expect("runs");
+        let ids: Vec<&str> = runs
+            .iter()
+            .map(|run| {
+                assert_eq!(run["tool"]["driver"]["name"], "fallow");
+                assert_eq!(run["tool"]["driver"]["version"], env!("CARGO_PKG_VERSION"));
+                assert_eq!(
+                    run["tool"]["driver"]["informationUri"],
+                    "https://github.com/fallow-rs/fallow"
+                );
+                assert_eq!(run["tool"]["driver"]["rules"], serde_json::json!([]));
+                assert_eq!(run["results"], serde_json::json!([]));
+                run["automationDetails"]["id"]
+                    .as_str()
+                    .expect("automationDetails.id")
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                crate::SARIF_CATEGORY_AUDIT_DEAD_CODE,
+                crate::SARIF_CATEGORY_AUDIT_DUPLICATION,
+                crate::SARIF_CATEGORY_AUDIT_HEALTH,
+            ]
+        );
+    }
+
+    #[test]
+    fn audit_sarif_emits_zero_result_run_for_clean_selected_duplication_only() {
+        let empty_duplication = fallow_types::duplication::DuplicationReport::default();
+        let rule_builder = |id: &str, short: &str, level: &str| {
+            serde_json::json!({
+                "id": id,
+                "shortDescription": { "text": short },
+                "defaultConfiguration": { "level": level },
+            })
+        };
+
+        let selected = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: Some(crate::DuplicationSarifInput {
+                report: &empty_duplication,
+                root: std::path::Path::new(""),
+                rule_builder: &rule_builder,
+                audit: None,
+            }),
+            health: None,
+            diff_risk: None,
+            selected_runs: AuditSarifSelectedRuns {
+                dead_code: false,
+                duplication: true,
+                health: false,
+            },
+        });
+        let runs = selected["runs"].as_array().expect("runs");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(
+            runs[0]["automationDetails"]["id"],
+            crate::SARIF_CATEGORY_AUDIT_DUPLICATION
+        );
+        assert_eq!(runs[0]["tool"]["driver"]["name"], "fallow");
+        assert_eq!(runs[0]["results"], serde_json::json!([]));
+
+        let skipped = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: None,
+            health: None,
+            diff_risk: None,
+            selected_runs: AuditSarifSelectedRuns::default(),
+        });
+        assert!(skipped["runs"].as_array().expect("runs").is_empty());
     }
 
     #[test]
@@ -875,5 +1117,44 @@ mod tests {
         });
 
         assert_eq!(value.as_array().expect("findings").len(), 4);
+    }
+
+    #[test]
+    fn diff_risk_sarif_percent_encodes_primary_and_related_uris() {
+        let report = crate::DiffRiskReport {
+            findings: vec![crate::DiffRiskFinding {
+                rule: crate::DiffRiskRule::AddedDependency,
+                kind: None,
+                severity: crate::DiffRiskSeverity::Warn,
+                path: "src/a #.ts".to_owned(),
+                line: Some(4),
+                message: "Added dependency".to_owned(),
+                evidence: "left-pad".to_owned(),
+                introduced: true,
+                related: vec![crate::DiffRiskLocation {
+                    path: "src/other?.ts".to_owned(),
+                    line: 2,
+                }],
+                actions: Vec::new(),
+                suppression: None,
+            }],
+            policy_changes: Vec::new(),
+        };
+        let sarif = build_audit_sarif(AuditSarifOutputInput {
+            dead_code: None,
+            duplication: None,
+            health: None,
+            diff_risk: Some(&report),
+            selected_runs: AuditSarifSelectedRuns::default(),
+        });
+        let result = &sarif["runs"][0]["results"][0];
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/a%20%23.ts"
+        );
+        assert_eq!(
+            result["relatedLocations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/other%3F.ts"
+        );
     }
 }

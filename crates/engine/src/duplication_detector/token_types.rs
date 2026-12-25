@@ -3,7 +3,6 @@
 //! Contains the normalized token types (`TokenKind`, `KeywordType`, `OperatorType`,
 //! `PunctuationType`), the `SourceToken` wrapper, and `FileTokens` result struct.
 
-use bitcode::{Decode, Encode};
 use oxc_span::Span;
 
 /// A single token extracted from the AST with its source location.
@@ -16,7 +15,7 @@ pub struct SourceToken {
 }
 
 /// Syntactic role of an identifier token for role-aware clone detection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IdentifierRole {
     /// Local or parameter binding, or a reference to a non-import, non-ambient
     /// file-local binding. Safe to rename consistently in role-aware matching.
@@ -85,7 +84,7 @@ impl TypeStripping {
 }
 
 /// Normalized token types for clone detection.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Encode, Decode)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TokenKind {
     /// A language keyword.
     Keyword(KeywordType),
@@ -121,7 +120,7 @@ pub enum TokenKind {
 }
 
 /// TypeScript/JavaScript keyword types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeywordType {
     /// `var`
     Var,
@@ -262,7 +261,7 @@ impl KeywordType {
 }
 
 /// Operator categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OperatorType {
     /// `=`
     Assign,
@@ -367,7 +366,7 @@ pub enum OperatorType {
 }
 
 /// Punctuation / delimiter types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PunctuationType {
     /// `(`
     OpenParen,
@@ -387,6 +386,29 @@ pub enum PunctuationType {
     Colon,
     /// `.`
     Dot,
+}
+
+/// How much of a source file the tokenizer read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ParseStatus {
+    /// Every parse was clean.
+    #[default]
+    Clean,
+    /// A parse gave errors, so the tokens can be incomplete.
+    Errors,
+    /// The file or one of its scripts nests too deep, so it was not parsed.
+    TooDeep,
+}
+
+impl ParseStatus {
+    /// The status of one parse.
+    pub(super) fn of(parsed: &oxc_parser::ParserReturn<'_>) -> Self {
+        if parsed.fatal_error || !parsed.diagnostics.is_empty() {
+            Self::Errors
+        } else {
+            Self::Clean
+        }
+    }
 }
 
 /// Result of tokenizing a source file.
@@ -409,6 +431,8 @@ pub struct FileTokens {
     pub source: String,
     /// Total number of lines in the source.
     pub line_count: usize,
+    /// Whether the tokens cover the complete file.
+    pub parse_status: ParseStatus,
 }
 
 /// Create a 1-byte span at the given byte position.

@@ -2,7 +2,7 @@
   "protocol_version": 1,
   "schema_version": 2,
   "name": "fallow",
-  "version": "3.59.1",
+  "version": "4.0.1",
   "about": "Keep TypeScript and JavaScript codebases clean: dead code, duplication, architecture rules, import cycles, complexity hotspots, styling drift, and PR gates",
   "usage": "fallow [OPTIONS] [PATH] [COMMAND]",
   "root_command": {
@@ -562,7 +562,230 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "init"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup ci-template"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "sarif",
+              "compact",
+              "markdown",
+              "codeclimate",
+              "pr-comment-github",
+              "pr-comment-gitlab",
+              "review-github",
+              "review-gitlab",
+              "github-annotations",
+              "github-summary"
+            ],
+            "message": "`fallow watch` does not support `--format badge`. Use `--format badge` with `fallow health`.",
+            "command": "watch"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json",
+              "github-summary"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "fix"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "setup recommend"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config plugins"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config rule-pack list"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "config cache"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "license"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "telemetry"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "feedback"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "cloud"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "ci"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json",
+              "human"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "coverage"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage review-packet"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "json"
+            ],
+            "message": "`fallow <command>` outputs JSON only, so it supports only <formats>.",
+            "command": "coverage deployment-changes"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow viz` supports only <formats> for `--format`. Use `--viz-format` to select `html`, `dot`, or `mermaid`.",
+            "command": "viz"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project info"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project workspaces"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project boundaries"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact enable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact disable"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact default"
+          },
+          {
+            "status": "supported_with_formats",
+            "formats": [
+              "human",
+              "json"
+            ],
+            "message": "`fallow <command>` supports only <formats>.",
+            "command": "project impact reset"
+          }
+        ]
       }
     },
     {
@@ -593,7 +816,13 @@
         "default": {
           "status": "supported"
         },
-        "commands": []
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "`fallow viz` does not emit a JSON payload, so `--pretty` has no effect. Remove `--pretty`.",
+            "command": "viz"
+          }
+        ]
       }
     },
     {
@@ -1211,29 +1440,137 @@
       "negated_by": null,
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "project info"
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "security"
           },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
-            "command": "inspect"
+            "command": "security survivors"
+          },
+          {
+            "status": "supported",
+            "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code status"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code setup"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code review"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "similar-code cache"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
           },
           {
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "supported",
+            "command": "report"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation verify-tests"
           }
         ],
         "mode_restrictions": {
           "dead-code": {
             "conflicts_with": [
-              "--impact-closure"
+              "--impact-closure",
+              "--trace",
+              "--trace-file",
+              "--trace-dependency",
+              "--symbol-impact"
+            ]
+          },
+          "duplication": {
+            "conflicts_with": [
+              "--trace"
             ]
           }
         }
@@ -1294,7 +1631,7 @@
       "possible_values": [],
       "default": null,
       "env": null,
-      "help": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
+      "help": "Compare findings against a saved baseline file. Supported by bare `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For `migrate v4`, it names a saved baseline to convert. Other subcommands reject it. In bare combined mode, this applies to dead-code findings only. Set `baselines.health` and `baselines.duplication` for the other analyses",
       "long_help": null,
       "hidden": false,
       "hidden_in_short_help": true,
@@ -1354,6 +1691,10 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "supported",
+            "command": "migrate v4"
           }
         ],
         "mode_restrictions": {
@@ -3045,6 +3386,11 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow <command>`.",
             "command": "security blind-spots"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -4589,6 +4935,11 @@
             "status": "rejected",
             "message": "<option> is not valid with this `fallow similar-code` command.",
             "command": "similar-code"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow report` renders a saved JSON report without re-running analysis, so `<option>` has no effect. Pass `<option>` to the analysis command that produces `--format json`.",
+            "command": "report"
           }
         ],
         "mode_restrictions": {
@@ -5585,10 +5936,7 @@
           "possible_values": [
             {
               "name": "exact",
-              "aliases": [
-                "strict",
-                "mild"
-              ],
+              "aliases": [],
               "help": null,
               "hidden": false
             },
@@ -5600,22 +5948,14 @@
             },
             {
               "name": "loose",
-              "aliases": [
-                "semantic"
-              ],
-              "help": null,
-              "hidden": false
-            },
-            {
-              "name": "weak",
               "aliases": [],
               "help": null,
-              "hidden": true
+              "hidden": false
             }
           ],
           "default": null,
           "env": null,
-          "help": "Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated",
+          "help": "Match exact tokens (default), local renames (structural) or all names and literals (loose)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -5667,7 +6007,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Minimum token count for a clone group. Defaults to the config file value, or `50` if unset",
+          "help": "Minimum token count for a clone group, 1 or more. Defaults to the config file value, or `50` if unset",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -6472,18 +6812,12 @@
               "aliases": [],
               "help": "Show stable non-cryptographic pseudonyms (`xxh3:<hex>`)",
               "hidden": false
-            },
-            {
-              "name": "hash",
-              "aliases": [],
-              "help": "Alias for `anonymized`",
-              "hidden": true
             }
           ],
           "default": null,
           "env": null,
-          "help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`",
-          "long_help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`.\n\n`hash` is an older name for `anonymized` and still works. Set the default in `health.ownership.emailMode`.",
+          "help": "Privacy mode for author emails with `--ownership` (default: `handle`, local part only). Use `raw` for full addresses or `anonymized` for non-reversible pseudonyms. Implies `--ownership`. Set the default in `health.ownership.emailMode`",
+          "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -7368,7 +7702,7 @@
       "aliases": [],
       "help_group": "Analyze",
       "about": "Find local security candidates for verification (opt-in)",
-      "long_about": "Find local security candidates for verification (opt-in).\n\nBy default, report `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose arguments trace to an untrusted source. List codes or groups in `security.candidates` to report matches without source evidence. Enable `hardcoded-secret` and `secret-to-network` individually with `warn` or `error` in rules. An explicit `off` disables the rule.\n\nAll findings are candidates to verify, not confirmed vulnerabilities. Security findings appear only under `fallow security`, never under bare `fallow` or `fallow audit`. Build-config and test files are excluded, and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored. Supports `--root`, `--format` (`human`, `json`, `sarif`), `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`, `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`, `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.",
+      "long_about": "Find local security candidates for verification (opt-in).\n\nBy default, report `weak-crypto`, `insecure-randomness`, `postmessage-wildcard-origin`, `client-server-leak`, and sinks whose arguments trace to an untrusted source. List codes or groups in `security.candidates` to report matches without source evidence. Enable `hardcoded-secret` and `secret-to-network` individually with `warn` or `error` in rules. An explicit `off` disables the rule.\n\nAll findings are candidates to verify, not confirmed vulnerabilities. Security findings appear only under `fallow security`, never under bare `fallow` or `fallow audit`. Build-config and test files are excluded, and public prefixes such as `NEXT_PUBLIC_` and `VITE_` are ignored. Supports `--root`, `--format` (`human`, `json`, `sarif`, `codeclimate`, `github-annotations`, `github-summary`), `--changed-since`, `--file`, `--gate`, `--diff-file`, `--diff-stdin`, `--workspace`, `--changed-workspaces`, `--ci`, `--fail-on-findings`, `--no-findings-gate`, `--sarif-file`, `--summary`, `--explain`, and `--surface`.",
       "hidden": false,
       "usage": "fallow security [OPTIONS] [PATH] [COMMAND]",
       "always_json": false,
@@ -7557,7 +7891,7 @@
           "default": null,
           "env": null,
           "help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`)",
-          "long_help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2.\n\nOn a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`.",
+          "long_help": "Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`).\n\n`new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the merge base of `HEAD` and `--changed-since <ref>`; a diff-only input exits with code 2.\n\nOn a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`.",
           "hidden": false,
           "hidden_in_short_help": false,
           "global": false,
@@ -8080,7 +8414,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Exit with code 1 if any flag in scope is older than this many days. Requires flag age to be enabled",
+          "help": "Exit with code 1 if any flag in scope is older than this many days. Requires `--retirement`, and a `--flag-age` other than `off`",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -11446,7 +11780,7 @@
           ],
           "default": null,
           "env": null,
-          "help": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
+          "help": "Run only these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`), replacing `audit.deadCode`, `audit.health`, and `audit.duplication`. `dead-code` also selects the architecture report. Review briefs (`--brief`) and walkthroughs always run every analysis, so they reject this option",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -11504,7 +11838,7 @@
           ],
           "default": null,
           "env": null,
-          "help": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. Review briefs (`--brief`) and walkthroughs reject this option",
+          "help": "Skip these analyses (comma-separated: `dead-code`, `architecture`, `duplication`, `health`) in addition to the `audit.*` config settings. `dead-code` also skips the architecture report. Review briefs (`--brief`) and walkthroughs reject this option",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -13021,8 +13355,8 @@
               "possible_values": [],
               "default": null,
               "env": null,
-              "help": "List the test files that reach a file changed since `--base <REF>` through imports",
-              "long_help": "List the test files that reach a file changed since `--base <REF>` through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--base`; the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
+              "help": "List the test files that reach a file changed since `--changed-since <REF>` (alias `--base <REF>`) through imports",
+              "long_help": "List the test files that reach a file changed since `--changed-since <REF>` (alias `--base <REF>`) through imports.\n\nA fast advisory subset for a local run or a pre-push check, not a replacement for the full suite in CI. Stdout gets one test path per line, for `vitest run`, `node --test`, or `bun test`. When the diff touches a lockfile, a `package.json`, a runner config, a setup file or a module that one of them imports, a `.env` file, a deleted source file, or a source file with an unresolved or computed import, stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never listed. Requires `--changed-since` (alias `--base`); the other listing flags are refused.\n\nWith `--workspace <NAME>`, stdout gets only the test files of that package, relative to the package root, for a runner that starts in the package directory.",
               "hidden": false,
               "hidden_in_short_help": false,
               "global": false,
@@ -13871,7 +14205,7 @@
           "aliases": [],
           "help_group": null,
           "about": "Preview the v4 upgrade of project files and baselines",
-          "long_about": "Preview the v4 upgrade of project files and baselines.\n\nCheck the diff before you use --write. Use --regression-baseline to select a count baseline outside the default location. Use --config to select a config in the project.",
+          "long_about": "Preview the v4 upgrade of project files and baselines.\n\nCheck the diff before you use --write. Use --regression-baseline to select a count baseline outside the default location. Use --baseline to also convert a saved baseline that the config does not name. Repeat the command for each such file. Use --config to select a config in the project.",
           "hidden": false,
           "usage": "fallow migrate v4 [OPTIONS]",
           "always_json": false,
@@ -15747,7 +16081,7 @@
               "aliases": [],
               "help_group": null,
               "about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets",
-              "long_about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets.\n\nReads the files configured under `baselines.dead_code`, `baselines.health`, and `baselines.duplication`, runs a full-project analysis (respecting `--production` and the config file), removes entries that match no current finding, and tightens health severity slots down to the lower severities they cover. It also lowers saved complexity anchors. Use `--only-analyses` to select specific baseline kinds when other configured baselines use another mode. Never adds entries; use `fallow <command> --save-baseline` to record new findings.\n\nExit codes: 0 if pruned or already clean, 1 with `--check` if stale or tightenable entries exist, and 2 if a file cannot be read or pruned. Files using an older key format or a different mode (`--production` or `--include-entry-exports`) are skipped with the command to re-run.",
+              "long_about": "Remove baseline entries that match no current finding and tighten downgraded health severity buckets.\n\nReads the files configured under `baselines.deadCode`, `baselines.health`, and `baselines.duplication`, runs a full-project analysis (respecting `--production` and the config file), removes entries that match no current finding, and tightens health severity slots down to the lower severities they cover. It also lowers saved complexity anchors. Use `--only-analyses` to select specific baseline kinds when other configured baselines use another mode. Never adds entries; use `fallow <command> --save-baseline` to record new findings.\n\nExit codes: 0 if pruned or already clean, 1 with `--check` if stale or tightenable entries exist, and 2 if a file cannot be read or pruned. Files using an older key format or a different mode (`--production` or `--include-entry-exports`) are skipped with the command to re-run.",
               "hidden": false,
               "usage": "fallow config baselines prune [OPTIONS]",
               "always_json": false,
@@ -15796,7 +16130,7 @@
                     {
                       "name": "dead-code",
                       "aliases": [],
-                      "help": "Dead-code baseline (`baselines.dead_code`)",
+                      "help": "Dead-code baseline (`baselines.deadCode`)",
                       "hidden": false
                     },
                     {
@@ -15841,7 +16175,7 @@
                   "possible_values": [],
                   "default": null,
                   "env": null,
-                  "help": "Dead-code baseline file to prune. Overrides `baselines.dead_code`",
+                  "help": "Dead-code baseline file to prune. Overrides `baselines.deadCode`",
                   "long_help": null,
                   "hidden": false,
                   "hidden_in_short_help": false,
@@ -16193,7 +16527,7 @@
           "possible_values": [],
           "default": null,
           "env": null,
-          "help": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `security`, `fix`, or bare combined mode)",
+          "help": "Path to a JSON results file produced by `--format json` (`dead-code`, `architecture`, `duplication`, `health`, `audit`, `audit-brief`, `security`, `fix`, or bare combined mode)",
           "long_help": null,
           "hidden": false,
           "hidden_in_short_help": false,
@@ -18703,7 +19037,9 @@
               "global": false,
               "help_heading": null,
               "required": false,
-              "conflicts_with": [],
+              "conflicts_with": [
+                "JWT"
+              ],
               "negates": null,
               "negated_by": null
             },
@@ -22931,7 +23267,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line boundary-violation",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires configured boundary zones (boundaries config).",
@@ -22987,7 +23323,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-file boundary-coverage",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires boundaries.coverage.requireAllFiles.",
@@ -23043,7 +23379,7 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line boundary-call-violation",
       "configurable": true,
-      "default_severity": "warn",
+      "default_severity": "error",
       "opt_in": false,
       "frameworks": [],
       "note": "Requires boundaries.calls.forbidden patterns.",
@@ -26046,7 +26382,7 @@
       "command": "security",
       "category": "Security",
       "description": "Client-bound code reaches a non-public env read",
-      "label": "Client code reads a server secret",
+      "label": "Client code may read a server secret",
       "registry_index": 58,
       "lsp": true,
       "only_rules": "client-server-leak",
@@ -26090,7 +26426,7 @@
         "how_to_fix": "Keep non-public environment reads on the server, expose needed values through an API boundary, or rename intentionally public variables with your framework's public prefix. For `server-only-import` findings in a React Router `.server` module, move the call into `loader`, `action`, `middleware`, or `headers`, or move client-needed code out of the `.server` module. In Next.js, keep server-only imports out of the `\"use client\"` import graph (`next/dynamic(..., { ssr: false })`-only loads are excluded automatically, though wrappers fallow does not model may still need suppression).",
         "docs": "https://fallow.tools/docs/rules/client-server-leak/"
       },
-      "display_label": "Client code reads a server secret"
+      "display_label": "Client code may read a server secret"
     },
     {
       "id": "hardcoded-secret",

@@ -79,6 +79,8 @@ pub(super) fn dead_code_options_from_params(
             .map_err(super::validation_error_body)?;
     params.findings.apply(&mut gates);
     gates.baselines.dead_code = super::api_runtime::non_empty_path(params.baseline.as_deref());
+    fallow_engine::resolved_run::validate_tolerance(params.tolerance.as_deref())
+        .map_err(super::validation_error_body)?;
     gates
         .regression(
             params.fail_on_regression.unwrap_or(false),
@@ -550,13 +552,13 @@ mod tests {
         }
     }
 
-    /// `baselines.dead_code` makes `fallow dead-code` hide the findings of
+    /// `baselines.deadCode` makes `fallow dead-code` hide the findings of
     /// that file. The typed route applies it too for every family, so the
     /// tool needs no CLI.
     #[tokio::test]
     async fn config_dead_code_baseline_stays_on_the_typed_route() {
         use super::super::api_runtime::{baselines_config_project, typed_result_json};
-        let project = baselines_config_project(r#"{"dead_code":"d.json"}"#);
+        let project = baselines_config_project(r#"{"deadCode":"d.json"}"#);
 
         for only_rules in [None, Some(vec!["unused-file".to_string()])] {
             let params = AnalyzeParams {

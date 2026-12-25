@@ -7,16 +7,16 @@ use std::path::Path;
 
 use super::PluginResult;
 use super::alias_replacement::{
-    alias_target_is_source_file, credit_unrouted_replacement, is_bare_package_specifier,
+    alias_target_is_source_file, credit_exact_package_alias, credit_package_alias,
+    credit_unrouted_replacement, is_bare_package_specifier, split_exact_key,
 };
 use super::config_parser;
 
 /// Apply one alias entry to the plugin result.
 ///
-/// Path aliases feed `path_aliases`, source-file targets seed setup files, and
+/// Path aliases feed `path_aliases`, source-file targets seed `test_alias_files`, and
 /// bare-package aliases are credited as referenced dependencies. Bare-string
-/// package-to-package aliases are special-cased so they credit both packages
-/// without emitting a path alias.
+/// package-to-package aliases are special-cased so they credit both packages.
 pub(super) fn process_test_alias(
     result: &mut PluginResult,
     find: &str,
@@ -25,37 +25,42 @@ pub(super) fn process_test_alias(
     config_path: &Path,
     root: &Path,
 ) {
-    let find_is_pkg = is_bare_package_specifier(find);
+    let (key, _) = split_exact_key(find);
+    let find_is_pkg = is_bare_package_specifier(key);
 
     if find_is_pkg && replacement_is_bare_string_literal && is_bare_package_specifier(replacement) {
+        if !credit_package_alias(result, find, replacement, config_path, root) {
+            result
+                .referenced_dependencies
+                .push(crate::resolve::extract_package_name(replacement));
+        }
         result
             .referenced_dependencies
-            .push(crate::resolve::extract_package_name(replacement));
-        result
-            .referenced_dependencies
-            .push(crate::resolve::extract_package_name(find));
+            .push(crate::resolve::extract_package_name(key));
         return;
     }
 
-    let Some(normalized) = config_parser::normalize_config_path(replacement, config_path, root)
+    let Some(normalized) = config_parser::normalize_alias_target(replacement, config_path, root)
         .or_else(|| config_parser::parent_relative_config_path(replacement, config_path, root))
     else {
         return;
     };
 
-    result
-        .path_aliases
-        .push((find.to_owned(), normalized.clone()));
-    credit_unrouted_replacement(result, find, &normalized, config_path, root);
+    if !credit_exact_package_alias(result, find, &normalized, config_path, root) {
+        result
+            .path_aliases
+            .push((find.to_owned(), normalized.clone()));
+        credit_unrouted_replacement(result, key, &normalized, config_path, root);
+    }
     if alias_target_is_source_file(&normalized) {
         result
-            .setup_files
+            .test_alias_files
             .push(config_parser::lexical_normalize(&root.join(&normalized)));
     }
     if find_is_pkg {
         result
             .referenced_dependencies
-            .push(crate::resolve::extract_package_name(find));
+            .push(crate::resolve::extract_package_name(key));
     }
 
     tracing::debug!(find, target = %normalized, "test alias extracted");
@@ -266,13 +271,12 @@ mod tests {
     }
 
     #[test]
-    fn package_to_package_credits_both_no_path_alias() {
+    fn package_to_package_credits_both_and_maps_the_import() {
         let mut result = PluginResult::default();
         process_test_alias(&mut result, "lodash-es", "lodash", true, &cfg(), &root());
-        assert!(
-            result.path_aliases.is_empty(),
-            "package-to-package must emit no path alias: {:?}",
-            result.path_aliases
+        assert_eq!(
+            result.path_aliases,
+            [("lodash-es".to_string(), "npm:lodash".to_string())]
         );
         assert!(
             result

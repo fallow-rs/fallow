@@ -464,14 +464,6 @@ fn ci_json_accepts_and_honors_pretty_without_a_format_override() {
 
 #[test]
 fn human_only_commands_reject_pretty_even_with_json_format_selected() {
-    let template = run_fallow_raw(&[
-        "setup",
-        "ci-template",
-        "gitlab",
-        "--format",
-        "json",
-        "--pretty",
-    ]);
     let root = fixture_path("basic-project");
     let missing = root.join("missing-root");
     let missing = missing.to_str().expect("missing path should be UTF-8");
@@ -488,9 +480,6 @@ fn human_only_commands_reject_pretty_even_with_json_format_selected() {
         "json",
         "--pretty",
     ]);
-    let impact = run_fallow_raw(&[
-        "project", "impact", "enable", "--root", missing, "--format", "json", "--pretty",
-    ]);
     let coverage = run_fallow_raw(&[
         "coverage",
         "upload-inventory",
@@ -501,7 +490,7 @@ fn human_only_commands_reject_pretty_even_with_json_format_selected() {
         "--pretty",
     ]);
 
-    for output in [template, hooks, impact, coverage] {
+    for output in [hooks, coverage] {
         assert_eq!(output.code, 2);
         let error = parse_json(&output);
         assert_eq!(error["error"], true);
@@ -513,6 +502,79 @@ fn human_only_commands_reject_pretty_even_with_json_format_selected() {
         );
         assert!(output.stderr.is_empty());
         assert!(output.stdout.lines().count() > 1);
+    }
+
+    let template = run_fallow_raw(&[
+        "setup",
+        "ci-template",
+        "gitlab",
+        "--format",
+        "json",
+        "--pretty",
+    ]);
+    assert_eq!(template.code, 2);
+    let error = parse_json(&template);
+    assert_eq!(error["error"], true);
+    assert_eq!(error["exit_code"], 2);
+    assert!(error["message"].as_str().is_some_and(|message| {
+        message.contains("`fallow setup ci-template` supports only `--format human`.")
+    }));
+    assert!(template.stderr.is_empty());
+    assert!(template.stdout.lines().count() > 1);
+}
+
+#[test]
+fn project_impact_mutations_support_pretty_json() {
+    let home = tempfile::tempdir().expect("home tempdir");
+    let project = tempfile::tempdir().expect("project tempdir");
+    let root = project.path().to_str().expect("utf8 root");
+    let home_str = home.path().to_str().expect("utf8 home");
+    let xdg = home.path().join(".config");
+    let appdata = home.path().join("AppData");
+    let env = [
+        ("HOME", home_str),
+        ("USERPROFILE", home_str),
+        ("XDG_CONFIG_HOME", xdg.to_str().expect("utf8 xdg")),
+        ("APPDATA", appdata.to_str().expect("utf8 appdata")),
+    ];
+
+    for (args, expected_action) in [
+        (
+            &[
+                "project", "impact", "enable", "--root", root, "--format", "json", "--pretty",
+            ][..],
+            "enable",
+        ),
+        (
+            &[
+                "project", "impact", "disable", "--root", root, "--format", "json", "--pretty",
+            ],
+            "disable",
+        ),
+        (
+            &[
+                "project", "impact", "default", "on", "--root", root, "--format", "json",
+                "--pretty",
+            ],
+            "default",
+        ),
+        (
+            &[
+                "project", "impact", "reset", "--root", root, "--format", "json", "--pretty",
+            ],
+            "reset",
+        ),
+    ] {
+        let output = crate::common::run_fallow_raw_with_env(args, &env);
+        assert_eq!(
+            output.code, 0,
+            "{args:?} failed: stdout={} stderr={}",
+            output.stdout, output.stderr
+        );
+        let parsed = parse_json(&output);
+        assert_eq!(parsed["action"], expected_action, "{parsed}");
+        assert!(output.stdout.lines().count() > 1, "{}", output.stdout);
+        assert!(output.stderr.is_empty(), "{}", output.stderr);
     }
 }
 

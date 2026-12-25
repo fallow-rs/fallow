@@ -663,53 +663,7 @@ pub enum SweepSizes {
     Measure,
 }
 
-/// Which enumeration pass produced a sweep candidate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SweepPass {
-    /// The requested root's own cache entry.
-    Owned,
-    /// Old SHA-suffixed entries under this repo's hash.
-    Legacy,
-    /// Entries under other repo hashes (cross-repo pass, issue #2169).
-    Foreign,
-    /// Base-snapshot payload files below the project cache directory
-    /// (`<cache>/cache/audit-base-v*/<hash>.bin`).
-    Snapshot,
-}
-
-impl SweepPass {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Owned => "owned",
-            Self::Legacy => "legacy",
-            Self::Foreign => "foreign",
-            Self::Snapshot => "snapshot",
-        }
-    }
-}
-
-/// Decision bucket of a [`SweepDisposition`], the closed `disposition` set of
-/// the prune JSON envelope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SweepDecision {
-    Removed,
-    Kept,
-    Skipped,
-    Failed,
-}
-
-impl SweepDecision {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Removed => "removed",
-            Self::Kept => "kept",
-            Self::Skipped => "skipped",
-            Self::Failed => "failed",
-        }
-    }
-}
+pub use fallow_output::{AuditCacheDisposition as SweepDecision, AuditCachePass as SweepPass};
 
 /// Per-entry outcome of one sweep candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

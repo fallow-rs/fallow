@@ -2,7 +2,9 @@
 //! upgrade cannot see these calls, so it does not keep the v3 test patterns.
 
 use super::super::health_gates::HealthGateOptions;
-use super::super::invocations::{Threshold, arms_threshold, duplication_threshold};
+use super::super::invocations::{
+    Threshold, arms_threshold, bare_duplication_override_notes, duplication_threshold,
+};
 use super::{CommandMode, dynamic_value, key_line};
 
 pub(super) fn script_threshold(command: &str, gates: HealthGateOptions) -> Option<String> {
@@ -23,6 +25,11 @@ impl CommandMode {
     pub(super) fn note_threshold(&mut self, command: &str, line: usize) {
         let note = script_threshold(command, self.health_gates);
         self.notices.extend(note.map(|note| (line, note)));
+        self.notices.extend(
+            bare_duplication_override_notes(command)
+                .into_iter()
+                .map(|note| (line, note)),
+        );
     }
 
     /// The CI wrappers pass the threshold input or the extra arguments to a
@@ -46,11 +53,15 @@ impl CommandMode {
             return;
         }
         let notes: Vec<_> = keys()
-            .filter_map(|(line, key)| {
-                let note = if key.key == threshold {
-                    (arms_threshold(key.value) && !key.value.is_empty())
+            .flat_map(|(line, key)| {
+                let mut found = Vec::new();
+                if key.key == threshold {
+                    if let Some(note) = (arms_threshold(key.value) && !key.value.is_empty())
                         .then(|| script_threshold("fallow dupes --threshold 1", self.health_gates))
                         .flatten()
+                    {
+                        found.push((line, note));
+                    }
                 } else if key.key == args {
                     let value = block_text(lines, line - 1, key.value);
                     let run = if name.is_empty() {
@@ -58,11 +69,19 @@ impl CommandMode {
                     } else {
                         "fallow dupes"
                     };
-                    script_threshold(&format!("{run} {value}"), self.health_gates)
-                } else {
-                    None
-                };
-                Some((line, note?))
+                    let synthetic = format!("{run} {value}");
+                    if let Some(note) = script_threshold(&synthetic, self.health_gates) {
+                        found.push((line, note));
+                    }
+                    if name.is_empty() {
+                        found.extend(
+                            bare_duplication_override_notes(&synthetic)
+                                .into_iter()
+                                .map(|note| (line, note)),
+                        );
+                    }
+                }
+                found
             })
             .collect();
         self.notices.extend(notes);
@@ -70,7 +89,7 @@ impl CommandMode {
 }
 
 /// The value of a key, or the lines of its block scalar.
-fn block_text(lines: &[String], at: usize, value: &str) -> String {
+pub(super) fn block_text(lines: &[String], at: usize, value: &str) -> String {
     if !value.starts_with(['>', '|']) {
         return value.to_owned();
     }

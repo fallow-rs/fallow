@@ -7,15 +7,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::try_api_agent;
 
 use super::{
-    ApplyResult, CiProvider, PlannedReconcile, ReconcileOptions, apply_provider_reconcile,
-    emit_ci_command_json, envelope_comments_len, envelope_fingerprints, github_create_json,
-    github_repo, github_token, gitlab_api_url, gitlab_create_json, gitlab_project_id, gitlab_token,
-    load_provider_state, read_envelope, require_target, url_encode_path_segment,
-    validate_envelope_review_scope,
+    ApplyResult, CiProvider, PlannedReconcile, ProviderRequestError, ReconcileOptions,
+    apply_provider_reconcile, emit_ci_command_json, envelope_comments_len, envelope_fingerprints,
+    github_create_json, github_repo, github_token, gitlab_api_url, gitlab_create_json,
+    gitlab_project_id, gitlab_token, load_provider_state, read_envelope, require_target,
+    url_encode_path_segment, validate_envelope_review_scope,
 };
 
 #[derive(Clone, Copy)]
@@ -82,7 +81,7 @@ pub(super) fn post_review(
             return emit_coded_error_with_style(
                 e.message(),
                 e.code(),
-                NETWORK_FAILURE,
+                e.exit_code(),
                 output,
                 json_style,
             );
@@ -148,13 +147,13 @@ fn post_github_review(
     let payload = github_review_payload(envelope, &comments);
     let url = format!("{api}/repos/{repo}/pulls/{pr}/reviews");
     match github_create_json(&agent, &url, &token, &payload)
-        .and_then(|value| validate_github_review_response(&value))
+        .and_then(|value| Ok(validate_github_review_response(&value)?))
     {
         Ok(()) => {
             result.action = "post_review";
             result.comments_posted = comments.len();
         }
-        Err(e) => result.post_errors.push(e),
+        Err(e) => result.post_errors.push(e.to_string()),
     }
     result
 }
@@ -201,7 +200,7 @@ fn post_gitlab_review(
     for comment in &comments {
         match post_gitlab_inline_comment(&agent, &api, &encoded_project, mr, &token, comment) {
             Ok(()) => result.comments_posted += 1,
-            Err(e) => result.post_errors.push(e),
+            Err(e) => result.post_errors.push(e.to_string()),
         }
     }
     result
@@ -235,7 +234,7 @@ fn post_gitlab_inline_comment(
     mr: &str,
     token: &str,
     comment: &Value,
-) -> Result<(), String> {
+) -> Result<(), ProviderRequestError> {
     let position = comment.get("position").cloned().unwrap_or(Value::Null);
     let body = comment
         .get("body")
@@ -248,13 +247,13 @@ fn post_gitlab_inline_comment(
         let payload = serde_json::json!({ "body": body, "position": position });
         let url = format!("{api}/projects/{encoded_project}/merge_requests/{mr}/discussions");
         return gitlab_create_json(agent, &url, token, &payload)
-            .and_then(|value| validate_gitlab_discussion_response(&value));
+            .and_then(|value| Ok(validate_gitlab_discussion_response(&value)?));
     }
     let fallback_body = gitlab_fallback_body(&position, &body);
     let payload = serde_json::json!({ "body": fallback_body });
     let url = format!("{api}/projects/{encoded_project}/merge_requests/{mr}/discussions");
     gitlab_create_json(agent, &url, token, &payload)
-        .and_then(|value| validate_gitlab_discussion_response(&value))
+        .and_then(|value| Ok(validate_gitlab_discussion_response(&value)?))
 }
 
 /// The body of a discussion that GitLab cannot anchor to a diff line. The

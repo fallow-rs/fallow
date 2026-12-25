@@ -121,7 +121,7 @@ fn stale_reason(
     let Some(expected) = evidence.digests.get(file) else {
         return Some(HealthMutationStaleReason::NoDigest);
     };
-    let Ok(bytes) = std::fs::read(root.join(file)) else {
+    let Ok(bytes) = fallow_io::read_guard::read_regular_file(root.join(file)) else {
         return Some(HealthMutationStaleReason::FileMissing);
     };
     (sha256_hex(&bytes) != *expected).then_some(HealthMutationStaleReason::SourceChanged)

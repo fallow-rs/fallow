@@ -21,6 +21,8 @@
 #     - local: 'ci/gitlab-ci.yml'
 #
 # All variables are optional and have sensible defaults.
+# The job exits 2 when you set a variable that FALLOW_COMMAND does not use.
+# To drop a variable from the global `variables:` in one job, set it to "".
 #
 # Features:
 #   - Inline MR annotations via GitLab Code Quality reports (CodeClimate format)
@@ -101,17 +103,17 @@ variables:
   # Core
   FALLOW_VERSION: ""             # Empty selects ^4. The installed major must be 4. A range or latest resolves to the installed exact version for the FALLOW_COMMENT, FALLOW_REVIEW and FALLOW_MUTATION scripts
   FALLOW_SKIP_INSTALL: ""        # "true" skips `npm install -g fallow` and uses the fallow already on PATH (e.g. a pnpm-catalog pin installed by a prior `pnpm install`). Fails fast if no fallow is found. Type-aware analysis then needs `fallow-type-aware` at the same version in that install.
-  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, duplication and health in one combined run, without audit, security or fix
+  FALLOW_COMMAND: ""            # Selects the command: dead-code, architecture, duplication, health, audit, security or fix. An empty value runs dead-code, architecture, duplication and health in one combined run, without audit, security or fix
   FALLOW_ROOT: "."
   FALLOW_CONFIG: ""             # Path to .fallowrc.json, .fallowrc.jsonc, fallow.toml, or .fallow.toml
   FALLOW_PRODUCTION: ""                # Set true to enable production. The security command rejects true. Empty uses the config file.
   FALLOW_REPORT_ONLY: "false"    # Pass --report-only. Input and execution errors still fail.
-  # "true" passes --fail-on-findings. For audit, this fails the verdict on counted warnings.
+  # "true" passes --fail-on-findings, and the fix command rejects it. For audit, this fails the verdict on counted warnings.
   # "false" passes no flag, so audit.failOnFindings: true in the config still applies.
   FALLOW_FAIL_ON_FINDINGS: "false"
   FALLOW_FINDINGS_GATE: "true" # Set false to disable the default findings gates. Other gates stay active.
-  FALLOW_MIN_SEVERITY: ""       # Minimum severity for complexity findings. Use moderate, high or critical.
-  FALLOW_MIN_SCORE: ""          # Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
+  FALLOW_MIN_SEVERITY: ""       # With FALLOW_COMMAND=health. Minimum severity for complexity findings. Use moderate, high or critical.
+  FALLOW_MIN_SCORE: ""          # With FALLOW_COMMAND=health. Minimum health score from 0 to 100. If you also set FALLOW_MIN_SEVERITY, either gate can fail the job.
   # Fail the pipeline when the run analyzed no source file at all, so every
   # count it reports is zero because nothing was measured. Warns and passes by
   # default, because a scope that legitimately holds no source should not break.
@@ -142,10 +144,10 @@ variables:
   # updating, or deleting them.
 
   # Diff-based filtering
-  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix
-  FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security command rejects this input.
+  FALLOW_CHANGED_SINCE: ""      # Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. In an MR pipeline, the template sets the MR base SHA when this variable is empty, the SHA is available and FALLOW_COMMAND is not fix. The analysis is not limited to the changed files when the MR changes the Fallow config of the run and the run compares a dead-code baseline. A change of another file that the config names in `extends`, for example `./config/base.json`, does not remove the limit
+  FALLOW_BASELINE: ""           # Path to a v4 baseline container. The security and fix commands reject this input.
   FALLOW_SAVE_BASELINE: ""      # Save this run's findings as a baseline file for future comparisons. FALLOW_COMMAND fix, audit and security reject it (exit 2)
-  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security rejects true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
+  FALLOW_FAIL_ON_STALE_BASELINE: "false"  # Security and fix reject true. Check all loaded baselines unless the run only reports findings. A stale baseline exits 1. An incomplete required check exits 2 after the report is available.
 
   # Workspace / monorepo
   FALLOW_WORKSPACE: ""
@@ -154,27 +156,27 @@ variables:
   # Dead-code specific
   FALLOW_ONLY_RULES: ""             # Include rule codes or groups for dead-code or architecture. Leave FALLOW_SKIP_RULES empty.
   FALLOW_SKIP_RULES: ""           # Exclude rule codes or groups for dead-code or architecture. Leave FALLOW_ONLY_RULES empty.
-  FALLOW_FAIL_ON_REGRESSION: "false"   # Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE (dead-code and architecture commands)
-  FALLOW_TOLERANCE: "0"                # Allowed regression tolerance before failing (e.g. "2%" or "5")
-  FALLOW_REGRESSION_BASELINE: ""       # Path to a regression baseline file for comparison
-  FALLOW_SAVE_REGRESSION_BASELINE: ""  # Save the current finding counts as a regression baseline file
+  FALLOW_FAIL_ON_REGRESSION: "false"   # With FALLOW_COMMAND dead-code, architecture or empty. Exit with code 1 if the total finding count is higher than the regression baseline by more than FALLOW_TOLERANCE
+  FALLOW_TOLERANCE: "0"                # With FALLOW_COMMAND dead-code, architecture or empty. Allowed regression tolerance before failing (e.g. "2%" or "5")
+  FALLOW_REGRESSION_BASELINE: ""       # With FALLOW_COMMAND dead-code, architecture or empty. Path to a regression baseline file for comparison
+  FALLOW_SAVE_REGRESSION_BASELINE: ""  # With FALLOW_COMMAND dead-code, architecture or empty. Save the current finding counts as a regression baseline file
 
   # Dupes specific
 
   # Health specific
-  FALLOW_COVERAGE: ""             # Istanbul coverage-final.json for accurate CRAP scoring (health/audit/default combined)
-  FALLOW_PRODUCTION_COVERAGE: ""  # Path to paid runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
-  FALLOW_COVERAGE_ROOT: ""        # Rebase Istanbul file paths before matching coverage or runtime coverage input
-  FALLOW_SCORE: "false"          # health score (0-100 with letter grade), enables delta header in MR comments
-  FALLOW_SAVE_SNAPSHOT: ""       # save snapshot to .fallow/snapshots/ for trend tracking; cache this path across pipelines
-  FALLOW_TREND: "false"          # compare against most recent snapshot; requires FALLOW_SAVE_SNAPSHOT on a prior run
+  FALLOW_COVERAGE: ""             # With FALLOW_COMMAND health, audit or empty. Path to an Istanbul coverage-final.json file
+  FALLOW_PRODUCTION_COVERAGE: ""  # With FALLOW_COMMAND health, audit or security. Path to runtime coverage input (V8 dir/file or Istanbul coverage-final.json)
+  FALLOW_COVERAGE_ROOT: ""        # With FALLOW_COMMAND health, audit or empty. Original absolute path of the coverage files
+  FALLOW_SCORE: "false"           # Set FALLOW_COMMAND=health to show the health score and grade.
+  FALLOW_SAVE_SNAPSHOT: ""        # With FALLOW_COMMAND=health, use true for .fallow/snapshots/ or specify a file path.
+  FALLOW_TREND: "false"           # Set FALLOW_COMMAND=health to compare metrics with the latest snapshot.
 
   # Audit specific
-  FALLOW_AUDIT_GATE: ""                 # new-only or all
-  FALLOW_AUDIT_WORSENED: ""             # warn, error or off: effect of an inherited complexity finding that got worse
+  FALLOW_AUDIT_GATE: ""                 # With FALLOW_COMMAND=audit. new-only or all
+  FALLOW_AUDIT_WORSENED: ""             # With FALLOW_COMMAND=audit. warn, error or off: effect of an inherited complexity finding that got worse
 
   # Security specific
-  FALLOW_SECURITY_GATE: ""       # new or newly-reachable
+  FALLOW_SECURITY_GATE: ""       # With FALLOW_COMMAND=security. new or newly-reachable
 
   # Fix specific
   FALLOW_DRY_RUN: "true"        # The fix command only previews edits. A false value exits with code 2.
@@ -265,7 +267,24 @@ variables:
         while read -r name replacement; do
           variable=$name
           if [ -n "${!variable:-}" ]; then
-            echo "ERROR: Fallow v4 removed $name. Use $replacement."
+            if [ "$name" = FALLOW_DUPES_MODE ]; then
+              case "$(printf '%s' "${!variable}" | tr '[:upper:]' '[:lower:]')" in
+                strict|mild)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"exact\"."
+                  ;;
+                weak)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"exact\" with duplication.normalization.ignoreStringValues: true."
+                  ;;
+                semantic)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement: \"loose\" (set duplication.normalization.consistentIdentifiers: false to keep v3 matches)."
+                  ;;
+                *)
+                  echo "ERROR: Fallow v4 removed $name. Use $replacement (exact, structural, or loose)."
+                  ;;
+              esac
+            else
+              echo "ERROR: Fallow v4 removed $name. Use $replacement."
+            fi
             failed=true
           fi
         done <<'REMOVED'
@@ -320,16 +339,48 @@ variables:
         exit 2
       fi
 
+      SEMVER_RE='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?'
+
+      parse_fallow_version() {
+        local raw="${1%.}" line
+        local -a lines=()
+        raw="${raw%$'\n'}"
+        [ -n "$raw" ] || return 1
+        while IFS= read -r line; do
+          line="${line%$'\r'}"
+          [[ "$line" == *[[:cntrl:]]* ]] && return 1
+          lines+=("$line")
+        done <<< "$raw"
+        if [ "${#lines[@]}" -lt 1 ] || [ "${#lines[@]}" -gt 2 ]; then
+          return 1
+        fi
+        local version_re="^fallow[[:space:]]+(${SEMVER_RE})$"
+        if [[ ! "${lines[0]}" =~ $version_re ]]; then
+          return 1
+        fi
+        installed_version="${lines[0]}"
+        installed_semver="${BASH_REMATCH[1]}"
+        installed_major="${BASH_REMATCH[2]}"
+        installed_verified=""
+        if [ "${#lines[@]}" -eq 2 ]; then
+          local verified_re="^verified: (yes|skipped) \(.+\)(; fallow ${SEMVER_RE} (signed|unsigned \(predates 2\.77\.0\)))?$"
+          if [[ ! "${lines[1]}" =~ $verified_re ]]; then
+            return 1
+          fi
+          installed_verified="${lines[1]}"
+        fi
+      }
+
       check_version() {
-        if ! installed_version=$(fallow --version) || ! [[ "$installed_version" =~ ^fallow[[:space:]]+([0-9]+)\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]]; then
+        local version_output
+        if ! version_output="$(fallow --version; rc=$?; printf .; exit "$rc")" || ! parse_fallow_version "$version_output"; then
           echo "ERROR: Cannot read the installed Fallow version. Install Fallow 4."
           exit 2
         fi
-        if [ "${BASH_REMATCH[1]}" != 4 ]; then
+        if [ "$installed_major" != 4 ]; then
           echo "ERROR: This GitLab template needs Fallow 4. Found $installed_version. Set FALLOW_VERSION to ^4 or use the template for the installed major."
           exit 2
         fi
-        installed_semver=${installed_version#fallow }
         printf '%s\n' "$installed_semver" > /tmp/fallow-version-spec
       }
 
@@ -341,6 +392,9 @@ variables:
         fi
         check_version
         echo "Skipping install. Using pre-installed $installed_version."
+        if [ -n "$installed_verified" ]; then
+          echo "$installed_verified"
+        fi
         printf 'PATH (FALLOW_SKIP_INSTALL)\n' > /tmp/fallow-version-source
         exit 0
       fi
@@ -397,6 +451,9 @@ variables:
 
       check_version
       echo "Installed $installed_version"
+      if [ -n "$installed_verified" ]; then
+        echo "$installed_verified"
+      fi
       # `fallow` does not depend on `fallow-type-aware`, so the template
       # installs the exact-version companion next to the global `fallow`,
       # where the launcher finds it. FALLOW_TYPE_AWARE=false skips it.
@@ -430,7 +487,7 @@ variables:
           done
         else
           FALLOW_RESOLVED_VERSION="$(cat /tmp/fallow-version-spec || printf '%s' "${FALLOW_VERSION:-}")"
-          if [ -z "$FALLOW_SCRIPTS_REF" ] && echo "$FALLOW_RESOLVED_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([-.][a-zA-Z0-9.]+)?$'; then
+          if [ -z "$FALLOW_SCRIPTS_REF" ] && echo "$FALLOW_RESOLVED_VERSION" | grep -qE '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
             FALLOW_SCRIPTS_REF="v${FALLOW_RESOLVED_VERSION}"
           fi
 
@@ -442,7 +499,7 @@ variables:
             exit 2
           fi
 
-          if ! echo "$FALLOW_SCRIPTS_REF" | grep -qE '^[a-zA-Z0-9._/-]+$'; then
+          if ! echo "$FALLOW_SCRIPTS_REF" | grep -qE '^[a-zA-Z0-9._/+-]+$'; then
             echo "ERROR: Invalid FALLOW_SCRIPTS_REF: ${FALLOW_SCRIPTS_REF}"; exit 2
           fi
 
@@ -462,9 +519,9 @@ variables:
         fi
 
         if [ "$DOWNLOAD_FAILURES" -gt 0 ]; then
-          echo "WARNING: ${DOWNLOAD_FAILURES} script(s) failed to download, MR comments/review may be limited"
+          echo "WARNING: ${DOWNLOAD_FAILURES} script(s) are missing, MR comments/review may be limited"
         else
-          echo "Scripts downloaded"
+          echo "Scripts ready"
         fi
       fi
       FALLOW_SCRIPT_PREP_EOF
@@ -494,33 +551,101 @@ variables:
       if [ "${FALLOW_COMMAND:-}" = fix ] && [ "${FALLOW_DRY_RUN:-true}" != true ]; then
         refuse_fix_apply
       fi
-      if [ "$FALLOW_COMMAND" = security ]; then
-        if [ "${FALLOW_PRODUCTION:-}" = true ]; then
-          echo "ERROR: security does not accept FALLOW_PRODUCTION."
-          exit 2
-        fi
-        if [ -n "${FALLOW_BASELINE:-}" ]; then
-          echo "ERROR: security does not accept FALLOW_BASELINE."
-          exit 2
-        fi
-        if [ -n "${FALLOW_SAVE_BASELINE:-}" ]; then
-          echo "ERROR: security does not accept FALLOW_SAVE_BASELINE."
-          exit 2
-        fi
-        if [ "${FALLOW_FAIL_ON_STALE_BASELINE:-}" = true ]; then
-          echo "ERROR: security does not accept FALLOW_FAIL_ON_STALE_BASELINE."
-          exit 2
-        fi
-      fi
-      if [ "$FALLOW_COMMAND" != health ] && [ -n "${FALLOW_MIN_SCORE:-}${FALLOW_MIN_SEVERITY:-}" ]; then
-        echo "ERROR: Use min-score and min-severity with FALLOW_COMMAND=health."
-        exit 2
-      fi
+
+      # A copy of the block in action/scripts/input-rules.sh.
+      # --- input rules: begin ---
+      # Columns: the Action input, the GitLab variable, the values that set it, and
+      # the commands that use it. `combined` is the run without a command. The type
+      # `switch` is set only by `true`, and `number` by each value except 0, so the
+      # default of an input never sets it. `text` is set by each value.
+      input_rules() {
+        cat <<'INPUT_RULES'
+      production FALLOW_PRODUCTION switch combined dead-code architecture duplication health audit fix
+      baseline FALLOW_BASELINE text combined dead-code architecture duplication health audit
+      save-baseline FALLOW_SAVE_BASELINE text combined dead-code architecture duplication health
+      fail-on-stale-baseline FALLOW_FAIL_ON_STALE_BASELINE switch combined dead-code architecture duplication health audit
+      fail-on-findings FALLOW_FAIL_ON_FINDINGS switch combined dead-code architecture duplication health audit security
+      only-analyses FALLOW_ONLY_ANALYSES text combined audit
+      skip-analyses FALLOW_SKIP_ANALYSES text combined audit
+      fail-on-regression FALLOW_FAIL_ON_REGRESSION switch combined dead-code architecture
+      tolerance FALLOW_TOLERANCE number combined dead-code architecture
+      regression-baseline FALLOW_REGRESSION_BASELINE text combined dead-code architecture
+      save-regression-baseline FALLOW_SAVE_REGRESSION_BASELINE text combined dead-code architecture
+      min-score FALLOW_MIN_SCORE text health
+      min-severity FALLOW_MIN_SEVERITY text health
+      score FALLOW_SCORE switch health
+      trend FALLOW_TREND switch health
+      save-snapshot FALLOW_SAVE_SNAPSHOT text health
+      coverage FALLOW_COVERAGE text combined health audit
+      coverage-root FALLOW_COVERAGE_ROOT text combined health audit
+      runtime-coverage FALLOW_PRODUCTION_COVERAGE text health audit security
+      gate FALLOW_AUDIT_GATE text audit
+      worsened FALLOW_AUDIT_WORSENED text audit
+      security-gate FALLOW_SECURITY_GATE text security
+      INPUT_RULES
+      }
+
+      # Exits 2 when an input is set that the command does not use, and names each
+      # such input. $1 is `action` or `gitlab`, and $2 is the command.
+      check_input_rules() {
+        local integration=$1 command=${2:-combined} failed=false
+        local input variable type commands name value word used_by run
+        while read -r input variable type commands; do
+          case " $commands " in *" $command "*) continue ;; esac
+          name=$variable
+          if [ "$integration" = action ]; then
+            name=$input
+            variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
+          fi
+          value=${!variable:-}
+          [ -n "$value" ] || continue
+          case "$type:$value" in
+            number:0) continue ;;
+            switch:true) ;;
+            switch:*) continue ;;
+          esac
+
+          used_by=""
+          for word in $commands; do
+            [ "$word" = combined ] || used_by="${used_by:+$used_by, }$word"
+          done
+          case "$used_by" in *", "*) used_by="${used_by%, *} or ${used_by##*, }" ;; esac
+          if [ "$integration" = action ]; then
+            run="command: $command"
+            if [ "$command" = combined ]; then run="The combined run (no command)"; fi
+            case "$commands" in combined*) used_by="$used_by, or no command" ;; esac
+            echo "::error::$run does not accept $name. Remove $name, or use it with command: $used_by."
+          else
+            run="FALLOW_COMMAND=$command"
+            if [ "$command" = combined ]; then run="The combined run (empty FALLOW_COMMAND)"; fi
+            case "$commands" in combined*) used_by="$used_by, or an empty FALLOW_COMMAND" ;; esac
+            echo "ERROR: $run does not accept $name. Set $name to an empty string for this job, or use it with FALLOW_COMMAND=$used_by."
+          fi
+          failed=true
+        done < <(input_rules)
+        if [ "$failed" = true ]; then exit 2; fi
+      }
+      # --- input rules: end ---
+      check_input_rules gitlab "$FALLOW_COMMAND"
+
+      # An argument after `--` is a path, not an option.
+      read -ra CHECKED_ARGS <<< "${FALLOW_ARGS:-}"
+      for checked_arg in ${CHECKED_ARGS[@]+"${CHECKED_ARGS[@]}"}; do
+        case "$checked_arg" in
+          --) break ;;
+          --summary)
+            echo "ERROR: FALLOW_ARGS cannot contain --summary. The JSON report then has counts and no findings, and the template cannot make the MR comment or the Code Quality report. Remove --summary."
+            exit 2
+            ;;
+        esac
+      done
 
       # ── Auto changed-since in MR context ───────────────────────────
+      AUTO_CHANGED_SINCE=false
       if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$FALLOW_CHANGED_SINCE" ] && [ "$FALLOW_COMMAND" != "fix" ]; then
         if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
           FALLOW_CHANGED_SINCE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+          AUTO_CHANGED_SINCE=true
           echo "Auto-scoping to changed files (--changed-since ${FALLOW_CHANGED_SINCE:0:12})"
         fi
       fi
@@ -636,7 +761,6 @@ variables:
       ARGS+=(--root "$FALLOW_ROOT" --quiet --format json)
       [ -n "${FALLOW_CONFIG:-}" ] && ARGS+=(--config "$FALLOW_CONFIG")
       [ "${FALLOW_PRODUCTION:-}" = true ] && ARGS+=(--production)
-      [ -n "${FALLOW_CHANGED_SINCE:-}" ] && ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
       [ -n "${FALLOW_WORKSPACE:-}" ] && ARGS+=(--workspace "$FALLOW_WORKSPACE")
       [ -n "${FALLOW_CHANGED_WORKSPACES:-}" ] && ARGS+=(--changed-workspaces "$FALLOW_CHANGED_WORKSPACES")
       [ "${FALLOW_NO_CACHE:-}" = true ] && ARGS+=(--no-cache)
@@ -682,7 +806,13 @@ variables:
         health)
           [ -n "${FALLOW_MIN_SCORE:-}" ] && ARGS+=(--min-score "$FALLOW_MIN_SCORE")
           [ -n "${FALLOW_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$FALLOW_MIN_SEVERITY")
-          [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
+          [ "${FALLOW_SCORE:-}" = true ] && ARGS+=(--score)
+          [ "${FALLOW_TREND:-}" = true ] && ARGS+=(--trend)
+          case "${FALLOW_SAVE_SNAPSHOT:-}" in
+            "") ;;
+            true) ARGS+=(--save-snapshot) ;;
+            *) ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT") ;;
+          esac
           ;;
         fix)
           ARGS+=(--dry-run)
@@ -696,21 +826,19 @@ variables:
           [ -n "${FALLOW_SAVE_REGRESSION_BASELINE:-}" ] && ARGS+=(--save-regression-baseline "$FALLOW_SAVE_REGRESSION_BASELINE")
           ;;
       esac
+      # The run without a command has no coverage flags. The CLI reads
+      # FALLOW_COVERAGE and FALLOW_COVERAGE_ROOT from the job environment.
       case "$FALLOW_COMMAND" in
-        ""|health|audit)
+        health|audit)
           [ -n "${FALLOW_COVERAGE:-}" ] && ARGS+=(--coverage "$FALLOW_COVERAGE")
           [ -n "${FALLOW_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$FALLOW_COVERAGE_ROOT")
           ;;
       esac
-      if [ -z "$FALLOW_COMMAND" ] || [ "$FALLOW_COMMAND" = health ]; then
-        [ "${FALLOW_SCORE:-}" = true ] && ARGS+=(--score)
-        [ "${FALLOW_TREND:-}" = true ] && ARGS+=(--trend)
-        case "${FALLOW_SAVE_SNAPSHOT:-}" in
-          "") ;;
-          true) ARGS+=(--save-snapshot) ;;
-          *) ARGS+=(--save-snapshot "$FALLOW_SAVE_SNAPSHOT") ;;
-        esac
-      fi
+      case "$FALLOW_COMMAND" in
+        health|audit|security)
+          [ -n "${FALLOW_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$FALLOW_PRODUCTION_COVERAGE")
+          ;;
+      esac
 
       if [ -z "${FALLOW_PRODUCTION:-}" ]; then unset FALLOW_PRODUCTION; fi
       if [ -z "${FALLOW_TYPE_AWARE:-}" ]; then unset FALLOW_TYPE_AWARE; fi
@@ -751,14 +879,184 @@ variables:
       EXTRA_ARGS=()
       if [ "${#FILTERED_EXTRA_ARGS[@]}" -gt 0 ]; then
         EXTRA_ARGS=("${FILTERED_EXTRA_ARGS[@]}")
-        RUN_ARGS+=("${EXTRA_ARGS[@]}")
       fi
+
+      # ── Config change with a dead-code baseline ────────────────────
+      # A Fallow config can add findings in files that the merge request does
+      # not change. The change scope hides them, so a comparison with the
+      # dead-code baseline then covers the whole project. The mutation run is
+      # complete at this point and used the changed lines.
+
+      # --- config change: begin ---
+      # The Action and the GitLab template hold the same copy of this block.
+
+      # Reads the arguments of the analysis into RUN_* variables. Each word after
+      # `--` is a path. The path prefix options do not reach the analysis.
+      read_run_args() {
+        local arg previous="" skip=false
+        RUN_BASELINE="" RUN_CONFIG="" RUN_SCOPE_FLAG="" RUN_ONLY="," RUN_SKIP="," RUN_READS_CONFIG_BASELINE=true
+        for arg in "$@"; do
+          if [ "$skip" = true ]; then skip=false; continue; fi
+          case "$arg" in
+            --report-path-prefix|--annotations-path-prefix) skip=true; continue ;;
+            --report-path-prefix=*|--annotations-path-prefix=*) continue ;;
+          esac
+          case "$previous" in
+            --baseline) RUN_BASELINE=$arg ;;
+            --config|-c) RUN_CONFIG=$arg ;;
+            --only-analyses) RUN_ONLY="$RUN_ONLY$arg," ;;
+            --skip-analyses) RUN_SKIP="$RUN_SKIP$arg," ;;
+          esac
+          previous=$arg
+          case "$arg" in
+            --) return 0 ;;
+            --baseline=*) RUN_BASELINE=${arg#*=} ;;
+            --config=*|-c=*) RUN_CONFIG=${arg#*=} ;;
+            -c?*) RUN_CONFIG=${arg#-c} ;;
+            --only-analyses=*) RUN_ONLY="$RUN_ONLY${arg#*=}," ;;
+            --skip-analyses=*) RUN_SKIP="$RUN_SKIP${arg#*=}," ;;
+            --no-baseline|--save-baseline|--save-baseline=*) RUN_READS_CONFIG_BASELINE=false ;;
+            --changed-since|--changed-since=*|--diff-file|--diff-file=*|--diff-stdin) RUN_SCOPE_FLAG=${arg%%=*} ;;
+          esac
+        done
+      }
+
+      # Prints the path $1 relative to the repository of the working directory.
+      # Returns 1 for a path outside that repository.
+      repository_path() {
+        local top directory
+        top=$(git rev-parse --show-toplevel 2> /dev/null) || return 1
+        # `cd -P` reads `..` after a link as the operating system does.
+        directory=$(cd -P -- "$(dirname -- "$1")" 2> /dev/null && git rev-parse --show-toplevel --show-prefix 2> /dev/null) || return 1
+        case "$directory" in
+          "$top") directory="" ;;
+          "$top"$'\n'*) directory=${directory#"$top"$'\n'} ;;
+          *) return 1 ;;
+        esac
+        printf '%s%s\n' "$directory" "${1##*/}"
+      }
+
+      # Prints the paths where the CLI looks for the config of root $1, in the order
+      # of the CLI: the root first, then each parent directory in the repository.
+      config_search_paths() {
+        local dir name
+        dir=$(repository_path "$1/.") || return 0
+        dir=${dir%.}
+        while :; do
+          for name in .fallowrc.json .fallowrc.jsonc fallow.toml .fallow.toml; do
+            printf '%s\n' "$dir$name"
+          done
+          [ -n "$dir" ] || return 0
+          dir=${dir%/}
+          case "$dir" in */*) dir=${dir%/*}/ ;; *) dir="" ;; esac
+        done
+      }
+
+      # Prints the object of the file $2 at revision $1. Follows a link in the
+      # repository.
+      config_object() {
+        local object
+        object=$(printf '%s\n' "$1:$2" \
+          | git cat-file --batch-check='%(objecttype) %(objectname)' --follow-symlinks 2> /dev/null) || return 0
+        case "$object" in "blob "*) printf '%s\n' "${object#blob }" ;; esac
+      }
+
+      # Prints the Fallow config of the run that changed since $1. $2 is the root and
+      # $3 is the explicit config. When Git cannot read $1, the function uses $4, a
+      # JSON list of the old and the new names of the changed files.
+      #
+      # The CLI loads the first config on the search path. A changed config before the
+      # first unchanged one is thus the config of the run, at the base or at HEAD. A
+      # config with `extends` can load the other ones, so the search then continues.
+      # The function does not read the `extends` value. It does not find a changed
+      # parent config outside the search path, for example `./config/base.json`.
+      changed_fallow_config() {
+        local base path object content explicit="" extended=false changed
+        local extends_key=$'extends["\']?[[:space:]]*[:=]'
+        local -a search=()
+        base=$(git merge-base "$1" HEAD 2> /dev/null) || base=$1
+        if ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+          [ -n "$4" ] || return 0
+          base=""
+        fi
+        if [ -n "$3" ]; then
+          # The change cannot contain a config outside the repository.
+          explicit=$(repository_path "$3") || return 0
+          search+=("$explicit")
+        fi
+        while IFS= read -r path; do search+=("$path"); done < <(config_search_paths "$2")
+        for path in ${search[@]+"${search[@]}"}; do
+          object=$(config_object HEAD "$path")
+          changed=false
+          if [ -n "$base" ]; then
+            [ "$object" = "$(config_object "$base" "$path")" ] || changed=true
+          elif jq -e --arg path "$path" 'index($path) != null' <<< "$4" > /dev/null; then
+            changed=true
+          fi
+          if [ "$changed" = true ]; then
+            printf '%s\n' "$path"
+            return 0
+          fi
+          [ "$extended" = false ] || continue
+          if [ -n "$object" ]; then
+            content=$(git cat-file blob "$object" 2> /dev/null) || return 0
+            [[ "$content" =~ $extends_key ]] || return 0
+            extended=true
+          elif [ -n "$explicit" ]; then
+            return 0
+          fi
+        done
+      }
+
+      # True when command $1 compares a dead-code baseline. $2 is the baseline of the
+      # job, $3 is the root and $4 is the explicit config. Call read_run_args first.
+      # A combined run reads this baseline only for dead-code and architecture.
+      compares_dead_code_baseline() {
+        case "$1" in
+          dead-code|architecture) ;;
+          "")
+            if [[ "$RUN_ONLY" = *[!,]* ]]; then
+              [[ "$RUN_ONLY" = *,dead-code,* || "$RUN_ONLY" = *,architecture,* ]] || return 1
+            elif [[ "$RUN_SKIP" = *,dead-code,* && "$RUN_SKIP" = *,architecture,* ]]; then
+              return 1
+            fi
+            ;;
+          *) return 1 ;;
+        esac
+        [ -z "$2$RUN_BASELINE" ] || return 0
+        [ "$RUN_READS_CONFIG_BASELINE" = true ] || return 1
+        local -a show=(config show --root "$3")
+        [ -z "$4" ] || show+=(--config "$4")
+        # The command needs no token. The analysis reports an invalid config, so the
+        # message is discarded here.
+        env -u GH_TOKEN -u GITHUB_TOKEN -u GITLAB_TOKEN fallow "${show[@]}" 2> /dev/null \
+          | jq -e '.baselines.deadCode | strings | length > 0' > /dev/null 2>&1
+      }
+      # --- config change: end ---
+
+      if [ -n "$FALLOW_CHANGED_SINCE" ]; then
+        read_run_args "${RUN_ARGS[@]}" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+        CHANGED_CONFIG=$(changed_fallow_config "$SCOPE_BASE" "$FALLOW_ROOT" "$RUN_CONFIG" "")
+        if [ -n "$CHANGED_CONFIG" ] && compares_dead_code_baseline "$FALLOW_COMMAND" "$CI_BASELINE" "$FALLOW_ROOT" "$RUN_CONFIG"; then
+          SCOPE_LIMIT=$RUN_SCOPE_FLAG
+          if [ -z "$SCOPE_LIMIT" ] && [ -z "$SCOPE_DIFF" ] && [ -n "$FALLOW_DIFF_FILE" ]; then SCOPE_LIMIT=FALLOW_DIFF_FILE; fi
+          if [ "$AUTO_CHANGED_SINCE" = true ]; then FALLOW_CHANGED_SINCE=""; else SCOPE_LIMIT=FALLOW_CHANGED_SINCE; fi
+          if [ -n "$SCOPE_LIMIT" ]; then
+            echo "WARNING: '$CHANGED_CONFIG' changed, but $SCOPE_LIMIT limits the comparison with the dead-code baseline. A Fallow config can add findings in other files, and this run does not report them."
+          else
+            export FALLOW_DIFF_FILE=""
+            echo "WARNING: The analysis is not limited to the changed files, because '$CHANGED_CONFIG' changed and the run compares a dead-code baseline. A Fallow config can add findings in files that this merge request does not change."
+          fi
+        fi
+      fi
+      [ -z "$FALLOW_CHANGED_SINCE" ] || RUN_ARGS+=(--changed-since "$FALLOW_CHANGED_SINCE")
+      RUN_ARGS+=(${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"})
       # Either the score or the severity gate can fail. A section selector
       # hides complexity findings. Keep all default sections when none is set.
       if [ "$FALLOW_COMMAND" = health ]; then
         health_gate=false
         section_selected=false
-        for arg in "${ARGS[@]}" "${EXTRA_ARGS[@]}"; do
+        for arg in "${RUN_ARGS[@]}"; do
           case "$arg" in
             --complexity) section_selected=false; break ;;
             --min-severity|--min-severity=*) health_gate=true ;;
@@ -910,11 +1208,13 @@ variables:
           # In a shallow clone, the CLI skips the verdict gate and exits with
           # code 2. A pipeline of the default branch cannot supply the base that
           # the gate needs, so the skipped gate alone does not fail the job. A
-          # second skipped gate does. So does a process that crashed after it
-          # wrote the report, and a tag or another branch.
+          # second skipped gate does. So does a requested file that the CLI
+          # could not write (a line that starts with "Error: "), a process that
+          # crashed after it wrote the report, and a tag or another branch.
           if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] \
             && [ -n "${CI_COMMIT_BRANCH:-}" ] && [ "$CI_COMMIT_BRANCH" = "${CI_DEFAULT_BRANCH:-}" ] \
-            && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+            && [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ] \
+            && ! grep -q '^Error: ' fallow-stderr.log; then
             REPORT_EXIT=0
           fi
         elif [ "$AUDIT_CHANGED" = 0 ]; then
@@ -970,7 +1270,9 @@ variables:
           echo "Posting inline MR review..."
           export MAX_COMMENTS="$FALLOW_MAX_COMMENTS"
           export CHANGED_SINCE="$FALLOW_CHANGED_SINCE"
-          bash /tmp/fallow-scripts/review.sh || echo "WARNING: MR review failed"
+          # A review discussion needs a line of the merge request diff, also
+          # when the analysis covers the whole project.
+          FALLOW_DIFF_FILE="${FALLOW_DIFF_FILE:-$SCOPE_DIFF}" bash /tmp/fallow-scripts/review.sh || echo "WARNING: MR review failed"
         else
           echo "WARNING: review.sh not available, skipping MR review"
         fi

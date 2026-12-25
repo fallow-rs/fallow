@@ -2457,8 +2457,10 @@ fn gate_keeps_the_subshell_directory_rule_for_a_long_command() {
 /// Homebrew bash crashes at random when it restores the locale in a forked
 /// child, and the gate then skipped the audit without a message (issue #6949).
 /// So no function that sets `LC_ALL` runs in `$(...)`, `<(...)` or a pipeline.
+/// The two path functions of the command scan have the same rule, because a
+/// lost child hides a tree from the gate (issue #6976).
 #[test]
-fn gate_sets_the_locale_only_in_the_main_shell() {
+fn gate_scans_the_command_in_the_main_shell() {
     let script = rendered_gate_script();
     let mut current = "";
     let mut functions = Vec::new();
@@ -2470,6 +2472,7 @@ fn gate_sets_the_locale_only_in_the_main_shell() {
         }
     }
     assert!(functions.contains(&"gate_replace"), "{functions:?}");
+    functions.extend(["gate_join", "gate_parent"]);
     for name in functions {
         for prefix in ["$(", "<(", "| "] {
             let call = format!("{prefix}{name} ");
@@ -2574,6 +2577,242 @@ fn gate_names_a_skipped_audit_after_a_failed_cwd_read() {
     assert_eq!(run.output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("invalid tool input"), "{stderr}");
     assert!(run.audit_dirs.is_empty(), "{stderr}");
+}
+
+/// On Windows (Git Bash / MSYS2 / Cygwin), drive-letter paths such as
+/// `C:/demo/feature` and `C:\demo\feature` are absolute paths. The gate must
+/// follow them in `cd`, `git -C`, chained commands, and mixed Unix/Windows
+/// sequences instead of falling back to the session directory (issue #7058).
+#[test]
+fn gate_follows_windows_drive_paths_on_windows() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, root) = spaced_root();
+    let demo = root.join("demo");
+    let main = demo.join("main");
+    init_repo(&main);
+    let gate = install_gate(&main, ".claude");
+    let feature = demo.join("feature");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            feature.to_str().unwrap(),
+        ],
+    );
+    let home = root.join("home");
+
+    // Translate Windows drive paths and `/c/...` to the temporary root inside
+    // bash so the gate script runs end to end on Unix hosts. Paths prefixed
+    // with `./` (such as `./C:/...`) stay untouched and fail, matching Windows.
+    let shim = root.join("win-cd-shim.sh");
+    std::fs::write(
+        &shim,
+        r#"cd() {
+  local -a opts=()
+  local target=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --) opts+=("--"); shift; break ;;
+      -*) opts+=("$1"); shift ;;
+      *) break ;;
+    esac
+  done
+  if [ "$#" -eq 0 ]; then
+    builtin cd ${opts[@]+"${opts[@]}"}
+    return
+  fi
+  target="$1"
+  shift
+  case "$target" in
+    [Cc]:[\\/]*)
+      target="${target//\\//}"
+      target="$FAKE_C_DRIVE${target:2}"
+      ;;
+    /c | /c/*)
+      target="$FAKE_C_DRIVE${target:2}"
+      ;;
+  esac
+  builtin cd ${opts[@]+"${opts[@]}"} "$target" "$@"
+}
+OSTYPE=msys
+"#,
+    )
+    .unwrap();
+
+    let env = [
+        ("MSYSTEM", "MINGW64"),
+        ("BASH_ENV", shim.to_str().unwrap()),
+        ("FAKE_C_DRIVE", root.to_str().unwrap()),
+    ];
+
+    let pass_cases: &[(&str, &str, Vec<&Path>)] = &[
+        (
+            "cd forward-slash drive path",
+            "cd C:/demo/feature && git commit -m x",
+            vec![feature.as_path()],
+        ),
+        (
+            "cd single-quoted backslash drive path",
+            "cd 'C:\\demo\\feature' && git commit -m x",
+            vec![feature.as_path()],
+        ),
+        (
+            "cd double-quoted backslash drive path",
+            "cd \"C:\\demo\\feature\" && git commit -m x",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "cd escaped backslash drive path",
+            "cd C:\\\\demo\\\\feature && git commit -m x",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "git -C forward-slash drive path",
+            "git -C C:/demo/feature commit -m x",
+            vec![feature.as_path()],
+        ),
+        (
+            "git -C forward-slash drive path chained with && true",
+            "git -C C:/demo/feature commit -m x && true",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "git -C single-quoted backslash drive path chained",
+            "git -C 'C:\\demo\\feature' commit -m x && true",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "mixed unix /c and Windows C:/ cd steps",
+            "cd /c/demo/main && cd C:/demo/feature && git commit -m x",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "mixed unix /c and Windows C:/ git -C flags",
+            "git -C /c/demo/main -C C:/demo/feature commit -m x && true",
+            vec![main.as_path(), feature.as_path()],
+        ),
+        (
+            "bare drive root C:/ then relative git -C",
+            "cd C:/ && git -C demo/feature commit -m x",
+            vec![feature.as_path()],
+        ),
+        (
+            "non-existent Windows drive path terminates cleanly",
+            "cd C:/missing/sub && git commit -m x",
+            vec![main.as_path()],
+        ),
+        (
+            "git --git-dir with Windows backslash path",
+            "git --git-dir='C:\\demo\\feature\\.git' commit -m x",
+            vec![main.as_path(), feature.as_path()],
+        ),
+    ];
+
+    for (case, command, expected) in pass_cases {
+        let run = run_gate_with_env(&gate, &main, &home, &command_payload(&main, command), &env);
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(0), "{case}: stderr={stderr}");
+        assert_eq!(
+            run.audit_dirs, *expected,
+            "{case}: wrong audit roots for {command:?}; stderr={stderr}"
+        );
+    }
+
+    // With a finding in `feature`, commits targeting it through Windows drive
+    // paths must block with exit 2.
+    std::fs::write(feature.join(STUB_FAIL_MARKER), "").unwrap();
+    for command in [
+        "cd C:/demo/feature && git commit -m x",
+        "cd 'C:\\demo\\feature' && git commit -m x",
+        "git -C C:/demo/feature commit -m x && true",
+    ] {
+        let run = run_gate_with_env(&gate, &main, &home, &command_payload(&main, command), &env);
+        assert_eq!(
+            run.output.status.code(),
+            Some(2),
+            "{command}: must block; stderr={}",
+            String::from_utf8_lossy(&run.output.stderr)
+        );
+    }
+}
+
+/// On POSIX systems, a path such as `C:/feature` is relative. The gate must
+/// keep it relative to the current directory instead of treating `C:` as an
+/// absolute Windows drive prefix.
+#[test]
+fn gate_keeps_drive_like_paths_relative_on_posix() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, root) = spaced_root();
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let gate = install_gate(&repo, ".claude");
+    let rel_feature = repo.join("C:/feature");
+    init_repo(&rel_feature);
+    let nested_feature = repo.join("sub/C:/feature");
+    init_repo(&nested_feature);
+    let home = root.join("home");
+
+    let cases: &[(&str, &str, Vec<&Path>)] = &[
+        (
+            "cd C:/feature stays relative",
+            "cd C:/feature && git commit -m x",
+            vec![repo.as_path(), rel_feature.as_path()],
+        ),
+        (
+            "cd ./C:/feature stays relative",
+            "cd ./C:/feature && git commit -m x",
+            vec![rel_feature.as_path()],
+        ),
+        (
+            "git -C C:/feature stays relative",
+            "git -C C:/feature commit -m x",
+            vec![rel_feature.as_path()],
+        ),
+        (
+            "git -C C:/feature && true stays relative",
+            "git -C C:/feature commit -m x && true",
+            vec![repo.as_path(), rel_feature.as_path()],
+        ),
+        (
+            "git -C sub -C C:/feature keeps sub prefix",
+            "git -C sub -C C:/feature commit -m x && true",
+            vec![repo.as_path(), nested_feature.as_path()],
+        ),
+        (
+            "cd sub && cd C:/feature keeps sub prefix",
+            "cd sub && cd C:/feature && git commit -m x",
+            vec![repo.as_path(), nested_feature.as_path()],
+        ),
+    ];
+
+    for msystem in ["", "MINGW64"] {
+        for (case, command, expected) in cases {
+            let run = run_gate_with_env(
+                &gate,
+                &repo,
+                &home,
+                &command_payload(&repo, command),
+                &[("MSYSTEM", msystem)],
+            );
+            let stderr = String::from_utf8_lossy(&run.output.stderr);
+            assert_eq!(
+                run.output.status.code(),
+                Some(0),
+                "{case} (MSYSTEM={msystem}): stderr={stderr}"
+            );
+            assert_eq!(
+                run.audit_dirs, *expected,
+                "{case} (MSYSTEM={msystem}): wrong audit roots for {command:?}; stderr={stderr}"
+            );
+        }
+    }
 }
 
 #[path = "setup_hooks_grok_tests.rs"]

@@ -21,6 +21,7 @@ use oxc_span::SourceType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::asset_url::normalize_asset_url;
+use crate::css_imports::StyleSyntax;
 use crate::parse::compute_import_binding_usage;
 use crate::sfc_blocks::{script_blocks, style_blocks};
 use crate::sfc_template::{SfcKind, collect_template_usage_with_bound_targets};
@@ -29,7 +30,7 @@ use crate::visitor::ModuleInfoExtractor;
 use crate::{ImportInfo, ImportedName, ModuleInfo};
 use fallow_types::discover::FileId;
 use fallow_types::extract::{
-    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact,
+    FunctionComplexity, ImportLoadKind, ImportLoadKindOverrideFact, SemanticFact, StyleImport,
     byte_offset_to_line_col, compute_line_offsets,
 };
 use oxc_span::Span;
@@ -195,7 +196,10 @@ pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
 
     script_blocks(source)
         .into_iter()
-        .filter(|block| !in_ranges(&comment_ranges, block.span.start))
+        .filter(|block| {
+            !in_ranges(&comment_ranges, block.span.start)
+                && crate::html::is_component_code_script_attrs(&source[block.attrs.clone()])
+        })
         .map(|block| {
             let attrs = &source[block.attrs.clone()];
             let byte_offset = block.body.start;
@@ -865,15 +869,23 @@ fn add_script_src_import(module: &mut ModuleInfo, source: &str, source_span: Opt
 /// CSS. `less`, `stylus`, and `postcss` bodies are NOT scanned because their
 /// import syntax differs (`@import (reference)` modifiers, etc.); their
 /// `<style src="...">` references are still seeded.
-fn style_lang_is_scss(lang: Option<&str>) -> bool {
-    matches!(lang, Some("scss" | "sass"))
-}
-
-fn style_lang_is_css_like(lang: Option<&str>) -> bool {
-    lang.is_none() || matches!(lang, Some("css"))
+fn scanned_style_syntax(lang: Option<&str>) -> Option<StyleSyntax> {
+    match lang {
+        None | Some("css") => Some(StyleSyntax::Css),
+        Some("scss") => Some(StyleSyntax::Scss),
+        Some("sass") => Some(StyleSyntax::Sass),
+        Some(_) => None,
+    }
 }
 
 fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
+    let syntax = scanned_style_syntax(style.lang.as_deref());
+    let is_scss = syntax.is_some_and(StyleSyntax::is_preprocessor);
+    let block_style = if is_scss {
+        StyleImport::Sass
+    } else {
+        StyleImport::Css
+    };
     if let Some(src) = &style.src {
         let span = style.src_span.unwrap_or_default();
         combined.imports.push(
@@ -883,24 +895,22 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(span, span, oxc_span::Span::default())
-            .with_style(true),
+            .with_style(block_style),
         );
     }
 
-    let lang = style.lang.as_deref();
-    let is_scss = style_lang_is_scss(lang);
-    if !is_scss && !style_lang_is_css_like(lang) {
+    let Some(syntax) = syntax else {
         return;
-    }
+    };
 
     let masked = crate::css_url::mask_style_block(&style.body, is_scss, combined);
     let mut plugin_load_overrides = Vec::new();
-    for source in crate::css::import_sources_from_masked(&masked, is_scss) {
+    for source in crate::css_imports::import_sources_from_masked(&masked, syntax) {
         let source_span = Span::new(
             style.byte_offset as u32 + source.span.start,
             style.byte_offset as u32 + source.span.end,
         );
-        if source.is_plugin {
+        if source.style == StyleImport::Plugin {
             plugin_load_overrides.push(SemanticFact::ImportLoadKindOverride(
                 ImportLoadKindOverrideFact {
                     span_start: source_span.start,
@@ -911,7 +921,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
         combined.imports.push(
             ImportInfo::new(
                 source.normalized,
-                if source.is_plugin {
+                if source.style == StyleImport::Plugin {
                     ImportedName::Default
                 } else {
                     ImportedName::SideEffect
@@ -919,7 +929,7 @@ fn merge_style_into_module(style: &SfcStyle, combined: &mut ModuleInfo) {
                 String::new(),
             )
             .with_spans(source_span, source_span, oxc_span::Span::default())
-            .with_style(true),
+            .with_style(source.style.or(block_style)),
         );
     }
     if !plugin_load_overrides.is_empty() {
@@ -1093,6 +1103,40 @@ fn apply_prop_template_credit(
     }
 }
 
+/// Record each markup read `ns.Name` of a namespace import as a whole use of
+/// `Name`. The template scan keeps only the first member of a chain, so the
+/// member pass cannot see which enum member `ns.Status.Closed` reads.
+fn credit_template_namespace_reads(
+    accesses: &[fallow_types::extract::MemberAccess],
+    combined: &mut ModuleInfo,
+) {
+    use fallow_types::extract::{NamespaceMemberUseFact, SemanticFact};
+
+    let namespaces: FxHashSet<&str> = combined
+        .imports
+        .iter()
+        .filter(|import| matches!(import.imported_name(), ImportedName::Namespace))
+        .map(|import| import.local_name())
+        .collect();
+    let facts: Vec<SemanticFact> = accesses
+        .iter()
+        .filter(|access| namespaces.contains(access.object.as_str()))
+        .map(|access| {
+            SemanticFact::NamespaceMemberUse(NamespaceMemberUseFact {
+                object: access.object.clone(),
+                path: access.member.clone(),
+                whole: true,
+                class_field: false,
+            })
+        })
+        .collect();
+    if !facts.is_empty() {
+        let mut semantic_facts = std::mem::take(&mut combined.semantic_facts).to_vec();
+        semantic_facts.extend(facts);
+        combined.semantic_facts = semantic_facts.into();
+    }
+}
+
 /// Drain the scanned template usage into `combined`: retain unused-import
 /// bindings the template did not consume, extend member accesses / whole-object
 /// uses / security sinks, and fold unresolved tag names into auto-import
@@ -1120,6 +1164,7 @@ fn merge_template_usage_into_combined(
             }
         }
     }
+    credit_template_namespace_reads(&template_usage.member_accesses, combined);
     let mut member_accesses = std::mem::take(&mut combined.member_accesses).to_vec();
     member_accesses.extend(template_usage.member_accesses);
     combined.member_accesses = member_accesses.into();
@@ -1585,7 +1630,7 @@ export const foo = 1;
     }
 
     #[test]
-    fn parse_sfc_extracts_style_imports_with_from_style_flag() {
+    fn parse_sfc_extracts_style_imports_with_style_syntax() {
         let info = parse_sfc_to_module(
             FileId(0),
             Path::new("Foo.vue"),
@@ -1598,11 +1643,7 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./Foo")
             .expect("scss @import 'Foo' should be normalized to ./Foo");
-        assert!(
-            style_import.from_style,
-            "imports from <style> blocks must carry from_style=true so the resolver \
-             enables SCSS partial fallback for the SFC importer"
-        );
+        assert_eq!(style_import.style, StyleImport::Sass);
         assert!(matches!(
             style_import.imported_name(),
             ImportedName::SideEffect
@@ -1628,7 +1669,8 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./tailwind-plugin.js")
             .expect("style @plugin should create an import");
-        assert!(plugin_import.from_style);
+        assert_eq!(style_import.style, StyleImport::Css);
+        assert_eq!(plugin_import.style, StyleImport::Plugin);
         assert!(matches!(
             plugin_import.imported_name(),
             ImportedName::Default
@@ -1656,7 +1698,7 @@ export const foo = 1;
     }
 
     #[test]
-    fn parse_sfc_extracts_style_src_with_from_style_flag() {
+    fn parse_sfc_extracts_style_src_with_style_syntax() {
         let info = parse_sfc_to_module(
             FileId(0),
             Path::new("Bar.vue"),
@@ -1669,7 +1711,7 @@ export const foo = 1;
             .iter()
             .find(|i| i.source == "./Bar.scss")
             .expect("<style src=\"./Bar.scss\"> should produce a side-effect import");
-        assert!(style_src.from_style);
+        assert_eq!(style_src.style, StyleImport::Sass);
     }
 
     #[test]
@@ -1759,7 +1801,7 @@ export const foo = 1;
         assert!(
             info.imports.iter().any(|i| i.source == "./hero.png"
                 && matches!(i.imported_name(), ImportedName::SideEffect)
-                && !i.from_style),
+                && i.style == StyleImport::None),
             "template <img src> should seed a SideEffect import: {:?}",
             info.imports
         );

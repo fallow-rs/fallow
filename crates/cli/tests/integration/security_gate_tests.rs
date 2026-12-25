@@ -237,6 +237,69 @@ fn newly_reachable_gate_exits_0_when_sink_was_already_reachable_in_base() {
     assert_eq!(gate["gate"]["verdict"], "pass");
 }
 
+/// `main` cut the import of the component after the fork. The branch did not
+/// make the sink reachable.
+#[test]
+fn newly_reachable_gate_ignores_later_commits_of_the_base_branch() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    write_reachability_project(root, true);
+    commit_all(root, "fork point");
+    git(root, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(root.join("src/change.ts"), "export const marker = 1;\n").expect("change");
+    commit_all(root, "feature");
+    git(root, &["checkout", "-q", "main"]);
+    write_reachability_project(root, false);
+    commit_all(root, "main cuts the import");
+    git(root, &["checkout", "-q", "feature"]);
+
+    let (code, stdout) = run_security_gate(
+        root,
+        "newly-reachable",
+        &["--candidates", "--changed-since", "main", "--no-cache"],
+        None,
+    );
+    assert_eq!(code, 0, "stdout: {stdout}");
+    assert_eq!(parse_gate(&stdout)["gate"]["new_count"], 0);
+}
+
+/// A CI checkout of depth 1 has both tips and no common commit. The gate then
+/// compares with the ref, and the log names that commit.
+#[test]
+fn newly_reachable_gate_without_a_merge_base_names_the_compared_commit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let origin = dir.path().join("origin");
+    let clone = dir.path().join("clone");
+    std::fs::create_dir(&origin).expect("origin dir");
+    git(&origin, &["init", "-q", "-b", "main"]);
+    write_reachability_project(&origin, false);
+    commit_all(&origin, "first");
+    git(&origin, &["checkout", "-q", "-b", "feature"]);
+    write_reachability_project(&origin, true);
+    commit_all(&origin, "feature");
+    let tip = crate::common::git_capture(&origin, &["rev-parse", "main"]);
+    let origin_path = origin.to_str().expect("UTF-8 path");
+    let clone_path = clone.to_str().expect("UTF-8 path");
+    let mut args = vec!["clone", "-q", "--no-local", "--depth", "1"];
+    args.extend(["--no-single-branch", origin_path, clone_path]);
+    git(dir.path(), &args);
+
+    let mut args = vec!["security", "--gate", "newly-reachable", "--candidates"];
+    args.extend(["--root", clone_path, "--changed-since", "origin/main"]);
+    args.extend(["--no-cache", "--format", "json", "--quiet"]);
+    let output = crate::common::fallow_command()
+        .args(args)
+        .env_remove("RUST_LOG")
+        .output()
+        .expect("fallow should run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(8), "stderr: {stderr}");
+    assert!(stderr.contains(tip.trim()), "stderr: {stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(parse_gate(&stdout)["gate"]["new_count"], 1);
+}
+
 #[test]
 fn newly_reachable_gate_exits_0_when_sink_remains_unreachable_in_head() {
     let repo = newly_reachable_repo(false, false);

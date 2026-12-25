@@ -399,7 +399,7 @@ fn direct_non_css_imported_stylesheets(
         };
         for import in &module.imports {
             if !import.is_type_only
-                && !import.from_style
+                && import.style == fallow_types::extract::StyleImport::None
                 && let Some(target) =
                     resolve_local_css_import(&importer_rel, &import.source, known_files)
             {
@@ -684,7 +684,7 @@ mod tests {
                 fallow_types::extract::ImportedName::SideEffect,
                 String::new(),
             )
-            .with_style(true),
+            .with_style(fallow_types::extract::StyleImport::Sass),
         );
         let config = fallow_config::FallowConfig::default().resolve(
             root,

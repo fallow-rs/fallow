@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::{LazyLock, Mutex};
 
 use fallow_config::{FallowConfig, OutputFormat, PartialRulesConfig, RulesConfig};
-use fallow_engine::project_config::{ConfigFile, ConfigFileOptions, ConfigLoadError};
+use fallow_engine::project_config::{ConfigFile, ConfigFileOptions};
 use fallow_output::GroupByMode;
 use rustc_hash::FxHashSet;
 
@@ -60,7 +60,7 @@ impl From<GroupBy> for GroupByMode {
 pub fn build_ownership_resolver(
     group_by: Option<GroupBy>,
     root: &Path,
-    codeowners_path: Option<&str>,
+    codeowners: Option<crate::codeowners::CodeOwnersPath<'_>>,
     workspace_patterns: &[String],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
@@ -68,7 +68,7 @@ pub fn build_ownership_resolver(
     build_ownership_resolver_for_mode(
         group_by.map(Into::into),
         root,
-        codeowners_path,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
         output,
@@ -79,7 +79,7 @@ pub fn build_ownership_resolver(
 pub fn build_ownership_resolver_for_mode(
     group_by: Option<GroupByMode>,
     root: &Path,
-    codeowners_path: Option<&str>,
+    codeowners: Option<crate::codeowners::CodeOwnersPath<'_>>,
     workspace_patterns: &[String],
     ignore_workspaces: &fallow_config::IgnoreWorkspacesMatcher,
     output: OutputFormat,
@@ -87,7 +87,7 @@ pub fn build_ownership_resolver_for_mode(
     fallow_engine::programmatic::gates::grouping::resolve_grouping(
         group_by,
         root,
-        codeowners_path,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
     )
@@ -218,20 +218,7 @@ pub fn load_config_file(
         config_path,
         ConfigFileOptions::new(allow_remote_extends, &fallow_config::EnvSnapshot::capture()),
     )
-    .map_err(|err| crate::error::emit_input_error(&config_load_error_message(&err), output))
-}
-
-/// The CLI text of a config load error. An explicit file adds its path to the
-/// top error. The top error of a discovered file names the path itself.
-pub fn config_load_error_message(err: &ConfigLoadError) -> String {
-    match err {
-        ConfigLoadError::Parse {
-            path: Some(path),
-            message,
-            ..
-        } => format!("failed to load config '{}': {message}", path.display()),
-        _ => err.message().to_owned(),
-    }
+    .map_err(|err| crate::error::emit_input_error(&err.command_line_message(root, None), output))
 }
 
 /// The config inputs of a command line: the `--config` path and the trust
@@ -397,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn config_load_error_message_names_only_an_explicit_path() {
+    fn a_config_load_error_names_only_an_explicit_path() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".git")).unwrap();
         let path = dir.path().join(".fallowrc.json");
@@ -411,7 +398,7 @@ mod tests {
         )
         .expect_err("wrong type");
         assert_eq!(
-            config_load_error_message(&explicit),
+            explicit.command_line_message(dir.path(), None),
             format!("failed to load config '{}': {cause}", path.display())
         );
 
@@ -422,7 +409,7 @@ mod tests {
             ConfigFileOptions::default(),
         )
         .expect_err("wrong type");
-        assert_eq!(config_load_error_message(&discovered), cause);
+        assert_eq!(discovered.command_line_message(dir.path(), None), cause);
     }
 
     #[test]

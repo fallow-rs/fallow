@@ -6,10 +6,15 @@ mod prover_leaks;
 mod tsconfig_leaves;
 mod tsconfig_soundness;
 
+use std::path::Path;
+
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 
-use fallow_config::{EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity};
+use fallow_config::{
+    ConfigGlobs, EffectKind, ResolvedConfig, RulePackRule, RulePackRuleKind, RulePackSymbol,
+    Severity,
+};
 use fallow_types::extract::{
     CalleeUse, ImportLoadKind, ImportedName, ModuleInfo, SemanticFact, SinkShape,
 };
@@ -35,12 +40,25 @@ struct CompiledRule<'a> {
     callee_patterns: Vec<CalleePattern>,
     effects: FxHashSet<EffectKind>,
     zones: FxHashSet<String>,
-    files: Vec<fallow_config::PathMatcher>,
-    exclude: Vec<fallow_config::PathMatcher>,
-    allowed_files: Vec<fallow_config::PathMatcher>,
+    files: ConfigGlobs,
+    exclude: ConfigGlobs,
+    allowed_files: ConfigGlobs,
+    /// The path from the directory of the config to the analysis root.
+    below_base: &'a Path,
 }
 
 impl CompiledRule<'_> {
+    /// The analyzed file of the project module that `symbol` names.
+    fn module_file(
+        &self,
+        symbol: &RulePackSymbol,
+        files_by_path: &FxHashMap<String, FileId>,
+    ) -> Option<FileId> {
+        let module = symbol.normalized_module()?;
+        let relative = Path::new(&module).strip_prefix(self.below_base).ok()?;
+        files_by_path.get(relative.to_str()?).copied()
+    }
+
     /// Whether this rule applies to a project-root-relative file path.
     fn applies_to(&self, relative: &str, zone: Option<&str>) -> bool {
         compiled_scope_applies(&self.files, &self.exclude, &self.zones, relative, zone)
@@ -64,25 +82,15 @@ impl CompiledRule<'_> {
     }
 }
 
-fn compile_scope_globs(patterns: &[String]) -> Vec<fallow_config::PathMatcher> {
-    // Rule-pack loading validates these globs. An unexpected parse failure
-    // drops only that pattern, like the callee patterns in `compile_rules`.
-    patterns
-        .iter()
-        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
-        .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
-        .collect()
-}
-
 fn compiled_scope_applies(
-    files: &[fallow_config::PathMatcher],
-    exclude: &[fallow_config::PathMatcher],
+    files: &ConfigGlobs,
+    exclude: &ConfigGlobs,
     zones: &FxHashSet<String>,
     relative: &str,
     zone: Option<&str>,
 ) -> bool {
-    (files.is_empty() || files.iter().any(|m| m.is_match(relative)))
-        && !exclude.iter().any(|m| m.is_match(relative))
+    (files.is_empty() || files.is_match(relative))
+        && !exclude.is_match(relative)
         && (zones.is_empty() || zone.is_some_and(|zone| zones.contains(zone)))
 }
 
@@ -153,7 +161,8 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
     let mut violations = Vec::new();
     banned_deps::collect_banned_dependencies(input, &mut violations);
 
-    let rules = compile_rules(config);
+    let below_base = config.path_below_config_base();
+    let rules = compile_rules(config, &below_base);
     if rules.is_empty() {
         return violations;
     }
@@ -211,7 +220,7 @@ pub(super) fn find_policy_violations(input: PolicyAnalysisInput<'_>) -> Vec<Poli
         &mut violations,
     );
 
-    warn_unmatched_rule_files(config, &rules, &scoped_file_counts);
+    warn_unmatched_rule_files(config, graph, &rules, &scoped_file_counts);
 
     violations
 }
@@ -245,6 +254,7 @@ fn visit_production_excluded_policy_files(
 /// enforce reachability.
 fn warn_unmatched_rule_files(
     config: &ResolvedConfig,
+    graph: &ModuleGraph,
     rules: &[CompiledRule<'_>],
     scoped_file_counts: &[usize],
 ) {
@@ -268,6 +278,13 @@ fn warn_unmatched_rule_files(
             }
         }
     });
+    let still_unmatched: Vec<usize> = unmatched
+        .iter()
+        .zip(&production_matched)
+        .filter(|(_, matched)| !**matched)
+        .map(|(index, _)| *index)
+        .collect();
+    let package_relative = package_relative_rules(config, graph, rules, &still_unmatched);
     for (matched, &rule_index) in production_matched.into_iter().zip(&unmatched) {
         let Some(rule) = rules.get(rule_index) else {
             continue;
@@ -281,6 +298,26 @@ fn warn_unmatched_rule_files(
             );
             continue;
         }
+        if !rule.below_base.as_os_str().is_empty() {
+            if package_relative.contains(&rule_index) {
+                let package = rule.below_base.to_string_lossy().replace('\\', "/");
+                tracing::warn!(
+                    "rule pack '{}': rule '{}' has `files` globs that match only relative to \
+                     '{package}'. Fallow reads them relative to the directory of the config \
+                     file, so the rule enforces nothing. Start the globs with '{package}/'",
+                    rule.pack,
+                    rule.rule.id
+                );
+                continue;
+            }
+            // The rule can scope the files of another package.
+            tracing::debug!(
+                "rule pack '{}': rule '{}' matched no file below the analysis root",
+                rule.pack,
+                rule.rule.id
+            );
+            continue;
+        }
         tracing::warn!(
             "rule pack '{}': rule '{}' has `files` globs that matched no analyzed file; the \
              rule currently enforces nothing",
@@ -288,6 +325,68 @@ fn warn_unmatched_rule_files(
             rule.rule.id
         );
     }
+}
+
+/// The rules of `unmatched` whose `files` globs match files of the package only
+/// without the package path. Globs that match a source file below the config
+/// directory are correct for the files there.
+fn package_relative_rules(
+    config: &ResolvedConfig,
+    graph: &ModuleGraph,
+    rules: &[CompiledRule<'_>],
+    unmatched: &[usize],
+) -> FxHashSet<usize> {
+    let mut candidates: Vec<(usize, ConfigGlobs)> = unmatched
+        .iter()
+        .filter_map(|&index| {
+            let rule = rules.get(index)?;
+            if rule.below_base.as_os_str().is_empty() {
+                return None;
+            }
+            let globs = ConfigGlobs::compile(Path::new(""), &rule.rule.files);
+            graph
+                .modules()
+                .iter()
+                .any(|node| {
+                    node.path
+                        .strip_prefix(&config.root)
+                        .is_ok_and(|relative| globs.is_match(relative))
+                })
+                .then_some((index, globs))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return FxHashSet::default();
+    }
+    let base = config.config_base();
+    let walker = fallow_config::source_walk_builder(base, |entry| {
+        entry.depth() == 0
+            || (entry.file_name() != "node_modules"
+                && crate::discover::is_allowed_hidden_with_scopes(entry, &[]))
+    })
+    .build();
+    for entry in walker.flatten() {
+        let is_source = crate::discover::has_source_extension(entry.path())
+            && entry.file_type().is_some_and(|kind| {
+                if kind.is_symlink() {
+                    dunce::canonicalize(entry.path())
+                        .is_ok_and(|target| target.starts_with(base) && target.is_file())
+                } else {
+                    !kind.is_dir()
+                }
+            });
+        if !is_source {
+            continue;
+        }
+        let Ok(relative) = entry.path().strip_prefix(base) else {
+            continue;
+        };
+        candidates.retain(|(_, globs)| !globs.is_match(relative));
+        if candidates.is_empty() {
+            break;
+        }
+    }
+    candidates.into_iter().map(|(index, _)| index).collect()
 }
 
 /// The proof producer state that the per-file scan reads.
@@ -532,7 +631,7 @@ fn scoped_policy_rules<'a>(
 
 /// Compile every loaded pack rule. Rules pinned to `severity: "off"` are
 /// dropped here: they are disabled regardless of the master severity.
-fn compile_rules(config: &ResolvedConfig) -> Vec<CompiledRule<'_>> {
+fn compile_rules<'a>(config: &'a ResolvedConfig, below_base: &'a Path) -> Vec<CompiledRule<'a>> {
     let mut rules = Vec::new();
     for pack in &config.rule_packs {
         for rule in &pack.rules {
@@ -554,9 +653,10 @@ fn compile_rules(config: &ResolvedConfig) -> Vec<CompiledRule<'_>> {
                 callee_patterns,
                 effects,
                 zones,
-                files: compile_scope_globs(&rule.files),
-                exclude: compile_scope_globs(&rule.exclude),
-                allowed_files: compile_scope_globs(&rule.allowed_files),
+                files: ConfigGlobs::compile(below_base, &rule.files),
+                exclude: ConfigGlobs::compile(below_base, &rule.exclude),
+                allowed_files: ConfigGlobs::compile(below_base, &rule.allowed_files),
+                below_base,
             });
         }
     }

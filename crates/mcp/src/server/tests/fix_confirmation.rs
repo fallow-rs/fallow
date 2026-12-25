@@ -27,7 +27,7 @@ pub(super) struct Client {
 }
 
 impl Client {
-    fn start() -> Self {
+    pub(super) fn start() -> Self {
         Self::start_with_timeout(CONFIRM_TIMEOUT)
     }
 
@@ -328,6 +328,23 @@ async fn legacy_accept_for_a_changed_plan_writes_nothing() {
     assert_eq!(library(&root), changed);
 }
 
+/// When the check of the plan after an accept fails, the client gets that
+/// error, not a report that the project changed.
+#[tokio::test]
+async fn legacy_accept_returns_the_error_of_a_failed_plan_check() {
+    let (_dir, root) = project();
+    let mut client = Client::start();
+    let request = legacy_form(&mut client, &root).await;
+    std::fs::write(root.join(".fallowrc.json"), "{").expect("break the config");
+    client
+        .send(json!({ "jsonrpc": "2.0", "id": request["id"], "result": accept() }))
+        .await;
+    let response = client.next(2).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(body(&response)["confirmation"].is_null(), "{response}");
+    assert!(library(&root).contains(UNUSED_EXPORT));
+}
+
 /// A plan with a skip that the dry run reports with exit 2 still reaches the
 /// form, and the form names the skip.
 #[tokio::test]
@@ -519,4 +536,157 @@ async fn input_required_route_without_elicitation_applies_without_a_question() {
     let response = apply_without_a_form(&mut client, inline_call(2, &root, &json!({}), None)).await;
     assert_eq!(body(&response)["total_fixed"], 1, "{response}");
     assert!(!library(&root).contains(UNUSED_EXPORT));
+}
+
+fn arguments_with_plan(root: &Path, plan: &Value) -> Value {
+    json!({
+        "plan": plan,
+        "root": root.to_string_lossy(),
+        "no_cache": true,
+        "no_create_config": true
+    })
+}
+
+#[tokio::test]
+async fn plan_from_other_identical_root_is_rejected_before_writes() {
+    let (_dir_a, root_a) = project();
+    let (_dir_b, root_b) = project();
+    let plan_a = arguments(&root_a)["plan"].clone();
+
+    // Direct (unconfirmed) call against checkout B with checkout A's preview.
+    let mut direct_client = Client::start();
+    direct_client.initialize(json!({})).await;
+    let direct_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "fix_apply", "arguments": arguments_with_plan(&root_b, &plan_a) }
+    });
+    let direct_resp = apply_without_a_form(&mut direct_client, direct_req).await;
+    assert_eq!(direct_resp["result"]["isError"], true, "{direct_resp}");
+    assert!(
+        library(&root_b).contains(UNUSED_EXPORT),
+        "checkout B must remain untouched after direct rejection"
+    );
+
+    // Legacy confirmed call against checkout B with checkout A's preview.
+    let mut legacy_client = Client::start();
+    legacy_client.initialize(form_capabilities()).await;
+    legacy_client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "fix_apply", "arguments": arguments_with_plan(&root_b, &plan_a) }
+        }))
+        .await;
+    let form = legacy_client.next(2).await;
+    assert_eq!(form["method"], "elicitation/create", "{form}");
+    legacy_client
+        .send(json!({ "jsonrpc": "2.0", "id": form["id"], "result": accept() }))
+        .await;
+    let legacy_resp = legacy_client.next(2).await;
+    assert_eq!(
+        body(&legacy_resp)["confirmation"],
+        "plan_changed",
+        "{legacy_resp}"
+    );
+    assert!(
+        library(&root_b).contains(UNUSED_EXPORT),
+        "checkout B must remain untouched after legacy confirmation rejection"
+    );
+
+    // Protocol 2026-07-28 input_required call against checkout B with checkout A's preview.
+    let mut inline_client = Client::start();
+    let first_req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "fix_apply",
+            "arguments": arguments_with_plan(&root_b, &plan_a),
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": form_capabilities(),
+                "io.modelcontextprotocol/clientInfo": { "name": "fix-confirmation-test", "version": "0" }
+            }
+        }
+    });
+    inline_client.send(first_req).await;
+    let first_resp = inline_client.next(2).await;
+    let state = first_resp["result"]["requestState"]
+        .as_str()
+        .expect("requestState")
+        .to_owned();
+    let retry_req = json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "fix_apply",
+            "arguments": arguments_with_plan(&root_b, &plan_a),
+            "inputResponses": { CONFIRM_INPUT_KEY: accept() },
+            "requestState": state,
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": form_capabilities(),
+                "io.modelcontextprotocol/clientInfo": { "name": "fix-confirmation-test", "version": "0" }
+            }
+        }
+    });
+    inline_client.send(retry_req).await;
+    let inline_resp = inline_client.next(3).await;
+    assert_eq!(inline_resp["result"]["isError"], true, "{inline_resp}");
+    assert!(
+        library(&root_b).contains(UNUSED_EXPORT),
+        "checkout B must remain untouched after input_required rejection"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn plan_is_accepted_through_symlink_alias_of_same_root() {
+    let (dir, root) = project();
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&root, &alias).expect("create symlink alias");
+    let plan = arguments(&root)["plan"].clone();
+
+    let mut client = Client::start();
+    client.initialize(form_capabilities()).await;
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": { "name": "fix_apply", "arguments": arguments_with_plan(&alias, &plan) }
+        }))
+        .await;
+    let form = client.next(2).await;
+    assert_eq!(form["method"], "elicitation/create", "{form}");
+    client
+        .send(json!({ "jsonrpc": "2.0", "id": form["id"], "result": accept() }))
+        .await;
+    let response = client.next(2).await;
+    assert_eq!(body(&response)["total_fixed"], 1, "{response}");
+    assert!(!library(&root).contains(UNUSED_EXPORT));
+}
+
+#[tokio::test]
+async fn plan_with_stale_policy_hash_is_rejected_before_writes() {
+    let (_dir, root) = project();
+    let mut plan = arguments(&root)["plan"].clone();
+    plan["plan"]["policy_hash"] =
+        json!("0000000000000000000000000000000000000000000000000000000000000000");
+
+    let mut client = Client::start();
+    client.initialize(json!({})).await;
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "fix_apply", "arguments": arguments_with_plan(&root, &plan) }
+    });
+    let response = apply_without_a_form(&mut client, req).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert!(library(&root).contains(UNUSED_EXPORT));
 }

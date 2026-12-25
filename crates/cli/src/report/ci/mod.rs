@@ -22,7 +22,7 @@ pub(crate) fn saved_type_aware_metadata(
         let Some(value) = envelope.pointer(pointer).filter(|value| !value.is_null()) else {
             continue;
         };
-        let meta = serde_json::from_value(value.clone()).map_err(|error| {
+        let meta = serde::Deserialize::deserialize(value).map_err(|error| {
             format!(
                 "saved type-aware metadata at `{pointer}` is incompatible with this Fallow version: {error}"
             )

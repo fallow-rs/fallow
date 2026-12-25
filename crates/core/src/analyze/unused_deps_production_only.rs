@@ -145,9 +145,7 @@ pub fn credit_production_ignores(
     // The type-only rule reads only the root manifest, and the unused rule reads
     // only the workspaces that the source walk reaches.
     let walked = super::super::workspace_index::source_walked_workspaces_for_graph(
-        &config.root,
-        workspaces,
-        graph,
+        config, workspaces, graph,
     );
     for (index, manifest) in root_importers.manifests.iter().enumerate() {
         if !walked

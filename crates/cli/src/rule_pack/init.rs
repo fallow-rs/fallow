@@ -3,10 +3,10 @@ use std::process::ExitCode;
 
 use fallow_config::{ConfigWriteError, OutputFormat};
 use fallow_types::suppress::is_valid_policy_identifier;
-use serde_json::json;
 
 use super::{InitArgs, RulePackContext};
 use crate::error::emit_input_error;
+use crate::report::sink::outln;
 use crate::setup_hooks::symlink_guard::refusal_message;
 
 pub fn run(args: &InitArgs, ctx: &RulePackContext<'_>) -> ExitCode {
@@ -20,7 +20,9 @@ pub fn run(args: &InitArgs, ctx: &RulePackContext<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
-    if let Err(code) = write_rule_pack_file(ctx, &rel_path, &selected) {
+    let target = config_target(ctx);
+    let package = path_below_config(ctx.root, target.as_ref());
+    if let Err(code) = write_rule_pack_file(ctx, &rel_path, &selected, &package) {
         return code;
     }
 
@@ -30,16 +32,20 @@ pub fn run(args: &InitArgs, ctx: &RulePackContext<'_>) -> ExitCode {
         Err(code) => return code,
     };
 
+    let config_entry = path_to_config_string(&package.join(&rel_path));
     let config_result = if args.no_config {
         ConfigUpdateResult::Skipped
     } else {
-        update_config(ctx, &rel_string)
+        target.map_or(ConfigUpdateResult::Missing, |target| {
+            update_config(ctx, target, &config_entry)
+        })
     };
 
     emit_result(
         ctx,
         &InitResult {
             pack_path: rel_string,
+            config_entry,
             template: args.template.clone(),
             rules,
             config: config_result,
@@ -119,6 +125,7 @@ fn write_rule_pack_file(
     ctx: &RulePackContext<'_>,
     rel_path: &std::path::Path,
     selected: &SelectedTemplate,
+    package: &std::path::Path,
 ) -> Result<(), ExitCode> {
     let abs_path = ctx.root.join(rel_path);
     if let Some(parent) = abs_path.parent()
@@ -133,7 +140,7 @@ fn write_rule_pack_file(
         ));
     }
 
-    let rendered = super::templates::render(selected.template, &selected.pack_name);
+    let rendered = super::templates::render(selected.template, &selected.pack_name, package);
     std::fs::write(&abs_path, rendered).map_err(|err| {
         emit_input_error(
             &format!(
@@ -162,7 +169,10 @@ fn validate_generated_pack(ctx: &RulePackContext<'_>, rel_path: &str) -> Result<
 }
 
 struct InitResult {
+    /// The path of the created file, relative to the analysis root.
     pack_path: String,
+    /// The `rulePacks` entry of that file, relative to the config directory.
+    config_entry: String,
     template: String,
     rules: usize,
     config: ConfigUpdateResult,
@@ -177,29 +187,60 @@ enum ConfigUpdateResult {
     Error(ExitCode),
 }
 
-fn update_config(ctx: &RulePackContext<'_>, rel_path: &str) -> ConfigUpdateResult {
-    // `guard_root` is the directory that the config must not link out of.
-    // An absolute `--config` inside the root or its Git work tree is checked
-    // from that directory. An absolute `--config` elsewhere is the caller's
-    // choice and has none. Discovery can stop at a config above the root, up
-    // to the repository root, so a discovered config is checked against its
-    // own directory.
-    let (config_path, guard_root) = if let Some(config_path) = ctx.config_path {
-        if config_path.is_absolute() {
-            (
-                config_path.clone(),
-                absolute_config_guard_root(ctx.root, config_path),
-            )
-        } else {
-            (ctx.root.join(config_path), Some(ctx.root.to_path_buf()))
+/// The config file that lists the rule pack.
+struct ConfigTarget {
+    path: PathBuf,
+    /// The directory that the config must not link out of. An absolute
+    /// `--config` inside the root or its Git work tree is checked from that
+    /// directory. An absolute `--config` elsewhere is the caller's choice and
+    /// has none. Discovery can stop at a config above the root, up to the
+    /// repository root, so a discovered config is checked against its own
+    /// directory.
+    guard_root: Option<PathBuf>,
+}
+
+fn config_target(ctx: &RulePackContext<'_>) -> Option<ConfigTarget> {
+    let Some(config_path) = ctx.config_path else {
+        let path = fallow_engine::project_config::find_config_file(ctx.root)?;
+        let guard_root = path.parent().map(std::path::Path::to_path_buf);
+        return Some(ConfigTarget { path, guard_root });
+    };
+    Some(if config_path.is_absolute() {
+        ConfigTarget {
+            path: config_path.clone(),
+            guard_root: absolute_config_guard_root(ctx.root, config_path),
         }
     } else {
-        let Some(config_path) = fallow_engine::project_config::find_config_file(ctx.root) else {
-            return ConfigUpdateResult::Missing;
-        };
-        let guard_root = config_path.parent().map(std::path::Path::to_path_buf);
-        (config_path, guard_root)
+        ConfigTarget {
+            path: ctx.root.join(config_path),
+            guard_root: Some(ctx.root.to_path_buf()),
+        }
+    })
+}
+
+/// The path from the config directory to `root`. The config loader reads the
+/// `rulePacks` entries and the globs of a pack relative to that directory,
+/// which can be above `root`.
+fn path_below_config(root: &std::path::Path, target: Option<&ConfigTarget>) -> PathBuf {
+    let Some(target) = target else {
+        return PathBuf::new();
     };
+    let base = fallow_config::config_path_base(root, &target.path);
+    dunce::canonicalize(root)
+        .ok()
+        .and_then(|root| Some(root.strip_prefix(&base).ok()?.to_path_buf()))
+        .unwrap_or_default()
+}
+
+fn update_config(
+    ctx: &RulePackContext<'_>,
+    target: ConfigTarget,
+    config_entry: &str,
+) -> ConfigUpdateResult {
+    let ConfigTarget {
+        path: config_path,
+        guard_root,
+    } = target;
     let config_display = root_relative(ctx.root, &config_path);
     if let Some(guard_root) = guard_root
         && let Some(link) = fallow_io::path_guard::outside_link(&guard_root, &config_path)
@@ -211,7 +252,7 @@ fn update_config(ctx: &RulePackContext<'_>, rel_path: &str) -> ConfigUpdateResul
             reason,
         };
     }
-    match fallow_config::add_rule_pack_path(&config_path, rel_path) {
+    match fallow_config::add_rule_pack_path(&config_path, config_entry) {
         Ok(true) => ConfigUpdateResult::Updated(config_display),
         Ok(false) => ConfigUpdateResult::AlreadyPresent(config_display),
         Err(ConfigWriteError::Io(err)) => ConfigUpdateResult::Error(emit_input_error(
@@ -273,31 +314,32 @@ fn emit_result(ctx: &RulePackContext<'_>, result: &InitResult) -> ExitCode {
 
 fn emit_json_result(result: &InitResult, json_style: crate::json_style::JsonStyle) -> ExitCode {
     let (config_updated, config_path) = match &result.config {
-        ConfigUpdateResult::Updated(path) => (true, Some(path.as_str())),
+        ConfigUpdateResult::Updated(path) => (true, Some(path.clone())),
         ConfigUpdateResult::AlreadyPresent(path)
         | ConfigUpdateResult::ManualSnippet {
             config_path: path, ..
-        } => (false, Some(path.as_str())),
+        } => (false, Some(path.clone())),
         ConfigUpdateResult::Skipped
         | ConfigUpdateResult::Missing
         | ConfigUpdateResult::Error(_) => (false, None),
     };
-    super::emit_json(
-        json!({
-            "kind": "rule-pack-init",
-            "pack_path": result.pack_path,
-            "template": result.template,
-            "rules": result.rules,
-            "config_updated": config_updated,
-            "config_path": config_path,
-        }),
+    let output = fallow_output::RulePackInitOutput {
+        pack_path: result.pack_path.clone(),
+        template: result.template.clone(),
+        rules: result.rules,
+        config_updated,
+        config_path,
+    };
+    crate::report::emit_kind_json(
+        &output,
         "rule-pack-init",
         json_style,
+        crate::exit_codes::EXIT_OK,
     )
 }
 
 fn emit_human_result(result: &InitResult) {
-    println!(
+    outln!(
         "Created {} (template: {}, {} rule{})",
         result.pack_path,
         result.template,
@@ -306,37 +348,37 @@ fn emit_human_result(result: &InitResult) {
     );
     match &result.config {
         ConfigUpdateResult::Updated(path) => {
-            println!("Added \"{}\" to rulePacks in {path}", result.pack_path);
+            outln!("Added \"{}\" to rulePacks in {path}", result.config_entry);
         }
         ConfigUpdateResult::AlreadyPresent(path) => {
-            println!(
+            outln!(
                 "rulePacks in {path} already includes \"{}\"",
-                result.pack_path
+                result.config_entry
             );
         }
         ConfigUpdateResult::Skipped => {
-            println!("Config update skipped (--no-config)");
-            print_snippet(&result.pack_path);
+            outln!("Config update skipped (--no-config)");
+            print_snippet(&result.config_entry);
         }
         ConfigUpdateResult::Missing => {
-            println!("No fallow config file found.");
-            print_snippet(&result.pack_path);
+            outln!("No fallow config file found.");
+            print_snippet(&result.config_entry);
         }
         ConfigUpdateResult::ManualSnippet {
             config_path,
             reason,
         } => {
-            println!("Could not update {config_path}: {reason}");
-            print_snippet(&result.pack_path);
+            outln!("Could not update {config_path}: {reason}");
+            print_snippet(&result.config_entry);
         }
         ConfigUpdateResult::Error(_) => unreachable!("handled above"),
     }
-    println!("Next: fallow config rule-pack test {}", result.pack_path);
+    outln!("Next: fallow config rule-pack test {}", result.pack_path);
 }
 
-fn print_snippet(rel_path: &str) {
-    println!("Add this to your fallow config:");
-    println!("  \"rulePacks\": [\"{rel_path}\"]");
+fn print_snippet(config_entry: &str) {
+    outln!("Add this to your fallow config:");
+    outln!("  \"rulePacks\": [\"{config_entry}\"]");
 }
 
 /// Refusal for a rule-pack template name that is not registered.
@@ -374,6 +416,12 @@ fn pack_relative_path(dir: &str, pack_name: &str) -> Result<std::path::PathBuf, 
     {
         return Err("rule-pack directory must not contain '..'".to_string());
     }
+    // The config entry holds no `.` segment, so it equals an entry that
+    // names the same file.
+    let dir: PathBuf = dir
+        .components()
+        .filter(|component| !matches!(component, std::path::Component::CurDir))
+        .collect();
     Ok(dir.join(format!("{pack_name}.jsonc")))
 }
 

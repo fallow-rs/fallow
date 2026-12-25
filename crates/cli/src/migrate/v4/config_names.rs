@@ -5,7 +5,7 @@ use serde_json::Value;
 /// The parent object (empty for the root), the v3 name and the v4 name.
 const RENAMED: [(&str, &str, &str); 7] = [
     ("", "duplicates", "duplication"),
-    ("baselines", "deadCode", "dead_code"),
+    ("baselines", "dead_code", "deadCode"),
     ("baselines", "dupes", "duplication"),
     ("audit", "dupes", "duplication"),
     ("audit", "failOnWarnings", "failOnFindings"),
@@ -66,7 +66,7 @@ mod tests {
     fn v4_names_are_pinned() {
         let mut config = json!({
             "duplicates":{"mode":"exact"},
-            "baselines":{"deadCode":"d.json","dupes":"c.json","health":"h.json"},
+            "baselines":{"dead_code":"d.json","dupes":"c.json","health":"h.json"},
             "audit":{"dupes":false,"failOnWarnings":true},
             "production":{"dupes":true,"health":true},
             "workspaces":{"packages":["a/*"]}
@@ -74,7 +74,7 @@ mod tests {
         to_v4(&mut config).unwrap();
         let expected = json!({
             "duplication":{"mode":"exact"},
-            "baselines":{"dead_code":"d.json","duplication":"c.json","health":"h.json"},
+            "baselines":{"deadCode":"d.json","duplication":"c.json","health":"h.json"},
             "audit":{"duplication":false,"failOnFindings":true},
             "production":{"duplication":true,"health":true},
             "workspaces":{"patterns":["a/*"]}

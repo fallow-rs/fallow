@@ -7,7 +7,7 @@ Neovim configuration for [`fallow-lsp`](https://github.com/fallow-rs/fallow), th
 - diagnostics for unused files, exports, types, dependencies, enum/class members, unresolved imports, unlisted deps, duplicate exports, circular dependencies, and duplication
 - hover information
 - quick-fix code actions
-- code lens where Neovim surfaces them
+- code lens where Neovim surfaces them, as text without a click action
 
 This setup launches `fallow-lsp` to run analysis.
 
@@ -32,11 +32,28 @@ Add the language server to your Neovim config:
 ```lua
 vim.lsp.config("fallow", {
 	cmd = { "fallow-lsp" },
-	filetypes = { "javascript", "typescript", "javascriptreact", "typescriptreact" },
-	root_markers = { ".fallowrc.json", "package.json", ".git" },
+	filetypes = {
+		"javascript",
+		"javascriptreact",
+		"typescript",
+		"typescriptreact",
+		"vue",
+		"svelte",
+		"astro",
+		"mdx",
+		"json",
+	},
+	root_markers = {
+		".fallowrc.json",
+		".fallowrc.jsonc",
+		"fallow.toml",
+		".fallow.toml",
+		"package.json",
+		".git",
+	},
 	init_options = {
-		-- Every rule is enabled by default. List only the ones you
-		-- want to turn off; any key you omit stays enabled.
+		-- Hide the findings of a rule in the editor. A rule that you
+		-- do not list stays visible.
 		rules = {
 			["circular-dependency"] = false,
 		},
@@ -46,9 +63,22 @@ vim.lsp.config("fallow", {
 vim.lsp.enable("fallow")
 ```
 
-`init_options` is optional; `cmd`, `filetypes`, and `root_markers` alone are enough to attach. Fallow reads issue toggles from LSP initialization options: set a rule to `false` to disable it in editor diagnostics without changing your project config. The full list of keys matches Fallow's rules (kebab-case); a client can fetch the live catalog via the custom `fallow/rules` request.
+`init_options` is optional; `cmd`, `filetypes`, and `root_markers` alone are enough to attach. The `rules` table filters editor diagnostics and does not change your project config:
 
-Diagnostics are delivered through the LSP 3.17 pull model and refreshed on save. The first analysis runs when the server attaches, so a freshly opened buffer shows findings once the initial pass completes (or after the next save), not necessarily the instant the file opens.
+- `false` hides the findings of a rule.
+- `true` does not turn on a rule that the project config leaves off, such as an opt-in rule. Set the severity of that rule in the `rules` section of the project config, for example `"rules": { "prop-drilling": "warn" }`.
+
+The keys are the rule names of the Fallow config (kebab-case). A client can fetch the live catalog with the custom `fallow/rules` request.
+
+The server reads `init_options` once, when it starts. After you change them, restart Neovim, or stop the client with `:lua vim.lsp.stop_client(vim.lsp.get_clients({ name = "fallow" }))` and open the file again with `:edit`. The server picks up a change to the project config without a restart.
+
+If `:set filetype?` does not show `mdx` for an `.mdx` file, register the file type:
+
+```lua
+vim.filetype.add({ extension = { mdx = "mdx" } })
+```
+
+Fallow refreshes diagnostics on save. When the client supports `workspace.diagnostics.refreshSupport`, it can pull diagnostics (LSP 3.17) and the server asks it to pull again after each analysis. For a client without that capability, the server pushes the diagnostics instead. You do not need to configure this. The first analysis runs when the server attaches, so a freshly opened buffer shows findings once the initial pass completes (or after the next save), not necessarily the instant the file opens.
 
 ## Binary resolution
 
@@ -57,8 +87,25 @@ Neovim runs the `cmd` exactly as configured. If `fallow-lsp` is not on Neovim's 
 ```lua
 vim.lsp.config("fallow", {
 	cmd = { "/absolute/path/to/fallow-lsp" },
-	filetypes = { "javascript", "typescript", "javascriptreact", "typescriptreact" },
-	root_markers = { ".fallowrc.json", "package.json", ".git" },
+	filetypes = {
+		"javascript",
+		"javascriptreact",
+		"typescript",
+		"typescriptreact",
+		"vue",
+		"svelte",
+		"astro",
+		"mdx",
+		"json",
+	},
+	root_markers = {
+		".fallowrc.json",
+		".fallowrc.jsonc",
+		"fallow.toml",
+		".fallow.toml",
+		"package.json",
+		".git",
+	},
 })
 ```
 

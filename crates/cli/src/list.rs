@@ -76,6 +76,10 @@ struct ListData {
 }
 
 pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
+    if let Err(code) = validate_list_output(opts) {
+        return code;
+    }
+
     let (run, config) = match list_config(opts) {
         Ok(loaded) => loaded,
         Err(code) => return code,
@@ -117,7 +121,7 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
             workspace_data: data.workspace_data.as_ref(),
         })
         .map_or_else(|code| code, |()| gate_exit(gate_failed)),
-        _ => {
+        OutputFormat::Human => {
             print_list_human(&ListHumanInput {
                 opts,
                 show_all: data.show_all,
@@ -131,6 +135,25 @@ pub fn run_list(opts: &ListOptions<'_>) -> ExitCode {
             });
             gate_exit(gate_failed)
         }
+        _ => unreachable!("validated above"),
+    }
+}
+
+fn validate_list_output(opts: &ListOptions<'_>) -> Result<(), ExitCode> {
+    if matches!(opts.output, OutputFormat::Human | OutputFormat::Json) {
+        Ok(())
+    } else {
+        let command = if opts.flags.contains(ListFlags::BOUNDARIES) {
+            "fallow project boundaries"
+        } else if opts.flags.contains(ListFlags::WORKSPACES) {
+            "fallow project workspaces"
+        } else {
+            "fallow project info"
+        };
+        Err(crate::error::emit_input_error(
+            &format!("`{command}` supports only `--format human` or `--format json`."),
+            opts.output,
+        ))
     }
 }
 
@@ -1019,7 +1042,7 @@ fn boundary_data_to_json(bd: &BoundaryData) -> serde_json::Value {
 
 fn print_boundary_data_human(bd: &BoundaryData) {
     if bd.is_empty {
-        eprintln!("Boundaries: not configured");
+        crate::report::sink::stdoutln!("Boundaries: not configured");
         return;
     }
 
@@ -1042,7 +1065,7 @@ fn print_boundary_header(bd: &BoundaryData) {
             pluralize("group", bd.logical_groups.len())
         ));
     }
-    eprintln!("Boundaries: {}", header_parts.join(", "));
+    crate::report::sink::stdoutln!("Boundaries: {}", header_parts.join(", "));
 }
 
 /// Print the per-zone name / file-count / patterns section.
@@ -1050,13 +1073,13 @@ fn print_boundary_zones(zones: &[fallow_engine::programmatic::ZoneInfo]) {
     if zones.is_empty() {
         return;
     }
-    eprintln!("\nZones:");
+    crate::report::sink::stdoutln!("\nZones:");
     for zone in zones {
         let root = zone
             .root
             .as_deref()
             .map_or_else(String::new, |root| format!(" (root {root})"));
-        eprintln!(
+        crate::report::sink::stdoutln!(
             "  {:<20} {} {}  {}{root}",
             zone.name,
             zone.file_count,
@@ -1064,7 +1087,7 @@ fn print_boundary_zones(zones: &[fallow_engine::programmatic::ZoneInfo]) {
             zone.patterns.join(", ")
         );
         if !zone.public_files.is_empty() {
-            eprintln!(
+            crate::report::sink::stdoutln!(
                 "  {:<20} public files: {}",
                 "",
                 zone.public_files.join(", ")
@@ -1078,12 +1101,12 @@ fn print_boundary_rules(rules: &[fallow_engine::programmatic::RuleInfo]) {
     if rules.is_empty() {
         return;
     }
-    eprintln!("\nRules:");
+    crate::report::sink::stdoutln!("\nRules:");
     for rule in rules {
         if rule.allow.is_empty() {
-            eprintln!("  {:<20} (isolated, no imports allowed)", rule.from);
+            crate::report::sink::stdoutln!("  {:<20} (isolated, no imports allowed)", rule.from);
         } else {
-            eprintln!("  {:<20} → {}", rule.from, rule.allow.join(", "));
+            crate::report::sink::stdoutln!("  {:<20} → {}", rule.from, rule.allow.join(", "));
         }
     }
 }
@@ -1093,7 +1116,7 @@ fn print_boundary_logical_groups(logical_groups: &[fallow_engine::programmatic::
     if logical_groups.is_empty() {
         return;
     }
-    eprintln!("\nLogical groups:");
+    crate::report::sink::stdoutln!("\nLogical groups:");
     let mut ordered: Vec<&fallow_engine::programmatic::LogicalGroupInfo> =
         logical_groups.iter().collect();
     ordered.sort_by_key(|g| match g.status {
@@ -1124,7 +1147,7 @@ fn print_logical_group_row(g: &fallow_engine::programmatic::LogicalGroupInfo) {
     } else {
         format!("{} {}", g.file_count, pluralize("file", g.file_count))
     };
-    eprintln!(
+    crate::report::sink::stdoutln!(
         "  {:<20} {}  autoDiscover: {}{}",
         g.name,
         file_count_render,
@@ -1132,7 +1155,7 @@ fn print_logical_group_row(g: &fallow_engine::programmatic::LogicalGroupInfo) {
         status_suffix
     );
     if !g.children.is_empty() {
-        eprintln!("    children: {}", g.children.join(", "));
+        crate::report::sink::stdoutln!("    children: {}", g.children.join(", "));
     }
 }
 
@@ -1505,5 +1528,30 @@ mod tests {
         let json = boundary_data_to_json(&bd);
         assert_eq!(json["logical_groups"][0]["child_source_indices"][0], 0);
         assert_eq!(json["logical_groups"][0]["child_source_indices"][1], 1);
+    }
+
+    #[test]
+    fn validate_list_output_allows_only_human_and_json() {
+        for flags in [
+            ListFlags::empty(),
+            ListFlags::WORKSPACES,
+            ListFlags::BOUNDARIES,
+        ] {
+            for allowed in [OutputFormat::Human, OutputFormat::Json] {
+                let mut opts = make_opts(flags);
+                opts.output = allowed;
+                assert!(validate_list_output(&opts).is_ok());
+            }
+            for rejected in [
+                OutputFormat::Sarif,
+                OutputFormat::Compact,
+                OutputFormat::CodeClimate,
+                OutputFormat::Badge,
+            ] {
+                let mut opts = make_opts(flags);
+                opts.output = rejected;
+                assert_eq!(validate_list_output(&opts), Err(exit_invalid_input()));
+            }
+        }
     }
 }

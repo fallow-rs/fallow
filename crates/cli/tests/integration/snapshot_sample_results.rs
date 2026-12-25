@@ -175,6 +175,7 @@ pub(super) fn sample_results(root: &Path) -> AnalysisResults {
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 6,
                 hardcoded_consumers: vec![],
+                delegated: false,
             },
         ));
     r.unused_catalog_entries
@@ -185,6 +186,7 @@ pub(super) fn sample_results(root: &Path) -> AnalysisResults {
                 path: PathBuf::from("pnpm-workspace.yaml"),
                 line: 12,
                 hardcoded_consumers: vec![PathBuf::from("apps/web/package.json")],
+                delegated: false,
             },
         ));
     r.empty_catalog_groups
@@ -192,6 +194,7 @@ pub(super) fn sample_results(root: &Path) -> AnalysisResults {
             catalog_name: "react17".to_string(),
             path: PathBuf::from("pnpm-workspace.yaml"),
             line: 10,
+            delegated: false,
         }));
     r.unresolved_catalog_references
         .push(UnresolvedCatalogReferenceFinding::with_actions(

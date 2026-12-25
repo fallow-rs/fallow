@@ -6,4 +6,5 @@ Mutation plan (no code runs)
 Scope: all source files
 Mutants: 0 planned, 0 pending, 6 no coverage, 0 pruned
 Files: 0 instrumented, 0 test files reach them
-No tests: the project has no test files, so no mutant can be killed.
+No tests: Fallow found no test files, so no mutant can be killed.
+  hint: name the test runner in `mutation.runner`. If it is set, name the test files in a package.json script or in the config of the runner.

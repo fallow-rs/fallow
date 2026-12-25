@@ -93,11 +93,18 @@ impl crate::DispatchContext<'_> {
             return Ok(BareRunBaselines::default());
         };
         let invalid = |message: String| crate::error::emit_input_error(&message, self.output);
-        let text =
-            fallow_engine::saved_file::read_saved_file(self.root, &path).map_err(|error| {
-                invalid(format!("cannot read baseline {}: {error}", path.display()))
-            })?;
-        let file = fallow_engine::baseline::BaselineFile::parse(&text).map_err(invalid)?;
+        let shown = fallow_output::display_path(&path);
+        let text = fallow_engine::saved_file::read_saved_file(self.root, &path)
+            .map_err(|error| invalid(format!("cannot read baseline {shown}: {error}")))?;
+        let file = fallow_engine::baseline::BaselineFile::parse(&text).map_err(|error| {
+            let error = fallow_engine::baseline::BaselineFile::with_migration_path(
+                &error,
+                &path,
+                self.root,
+                self.cli.config.as_deref(),
+            );
+            invalid(format!("failed to parse baseline {shown}: {error}"))
+        })?;
         let selected = BareRunBaselines {
             dead_code: (analyses.run_check && file.dead_code.is_some()).then(|| path.clone()),
             health: (analyses.run_health && file.health.is_some()).then(|| path.clone()),
@@ -107,9 +114,9 @@ impl crate::DispatchContext<'_> {
             && selected.health.is_none()
             && selected.duplication.is_none()
         {
-            return Err(invalid(
-                "The baseline has no section for the selected analyses.".into(),
-            ));
+            return Err(invalid(format!(
+                "baseline {shown} has no section for the selected analyses."
+            )));
         }
         Ok(selected)
     }

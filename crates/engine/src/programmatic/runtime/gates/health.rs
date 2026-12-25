@@ -83,9 +83,28 @@ impl HealthRequest for HealthReportOptions {
     }
 }
 
+/// Validate `--min-score` / `HealthReportOptions::min_score` at the programmatic
+/// boundary. Rejects non-finite values and values outside `0.0..=100.0`, and
+/// normalizes `-0.0` to `0.0`.
+pub fn validate_min_score(min_score: Option<f64>) -> ProgrammaticResult<Option<f64>> {
+    match min_score {
+        Some(value) if !value.is_finite() || !(0.0..=100.0).contains(&value) => {
+            Err(ProgrammaticError::new(
+                format!(
+                    "Invalid min_score: must be a finite number between 0 and 100 (got {value})"
+                ),
+                2,
+            ))
+        }
+        Some(0.0) => Ok(Some(0.0)),
+        other => Ok(other),
+    }
+}
+
 fn run_health_report(
     request: &HealthReportOptions,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
+    let min_score = validate_min_score(request.min_score)?;
     let options = &request.complexity;
     programmatic::validate_complexity_options(options)?;
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
@@ -106,7 +125,8 @@ fn run_health_report(
             },
         )?;
         let settings = &options.analysis.gates;
-        let (mut opts, type_aware) = execution_options(request, &resolved, &run, health.config())?;
+        let (mut opts, type_aware) =
+            execution_options(request, min_score, &resolved, &run, health.config())?;
         let trend_from = request
             .trend_from
             .as_ref()
@@ -130,8 +150,18 @@ fn run_health_report(
                 .transpose()?,
         };
         resolved.measure_changed_since_scope(prepared.files.iter().map(|file| file.path.as_path()));
+        let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+            programmatic::extensions::HostCoverageProvider {
+                analyze,
+                cancellation: options.analysis.cancellation.as_deref(),
+            }
+        });
+        let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+            Some(provider) => provider,
+            None => &programmatic::extensions::ExtensionCoverageProvider,
+        };
         let seams = HealthSeams {
-            runtime_coverage_provider: Some(&programmatic::extensions::ExtensionCoverageProvider),
+            runtime_coverage_provider: Some(provider),
             note_graph_structure: &|_, _| {},
         };
         let (mut result, _) =
@@ -152,6 +182,7 @@ fn run_health_report(
 
 fn execution_options<'a>(
     request: &'a HealthReportOptions,
+    min_score: Option<f64>,
     resolved: &'a programmatic::ProgrammaticAnalysisContext,
     run: &crate::resolved_run::ResolvedRun,
     config: &fallow_config::ResolvedConfig,
@@ -167,7 +198,7 @@ fn execution_options<'a>(
     sections = sections
         .with_value(Sections::TYPE_COUPLING, request.type_coupling)
         .with_value(Sections::TREND, trend)
-        .with_value(Sections::SCORE_GATE, request.min_score.is_some())
+        .with_value(Sections::SCORE_GATE, min_score.is_some())
         .with_value(
             Sections::SNAPSHOT_REQUESTED,
             request.save_snapshot.is_some(),
@@ -179,7 +210,7 @@ fn execution_options<'a>(
     execution.sections = derived;
     let mut opts = super::super::health_execution_options(resolved, options, &execution);
     opts.flags = opts.flags.with_value(HealthExecutionFlags::TREND, trend);
-    opts.gates.min_score = request.min_score;
+    opts.gates.min_score = min_score;
     opts.gates.min_severity = request.min_severity;
     opts.output = fallow_config::OutputFormat::Json;
     opts.group_by = settings.group_by;
@@ -391,4 +422,56 @@ fn has_failing_runtime_coverage<R>(result: &HealthAnalysisResult<R>) -> bool {
                 .signals
                 .contains(&fallow_output::RuntimeCoverageSignal::ColdCodeDetected)
         })
+}
+
+#[cfg(test)]
+mod min_score_tests {
+    use super::*;
+
+    #[test]
+    fn run_health_report_rejects_non_finite_and_out_of_range_min_score() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"name":"min-score-api","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("src/index.ts"),
+            "export function ok(): number { return 1; }\n",
+        )
+        .unwrap();
+
+        for invalid in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -1.0, 101.0] {
+            let mut request = HealthReportOptions::default();
+            request.complexity.analysis.root = Some(dir.path().to_path_buf());
+            request.min_score = Some(invalid);
+            let err = run_health_report(&request)
+                .expect_err(&format!("min_score {invalid:?} must be rejected"));
+            assert_eq!(err.exit_code, 2, "min_score {invalid:?}: {err:?}");
+        }
+
+        for valid in [0.0, -0.0, 100.0] {
+            let mut request = HealthReportOptions::default();
+            request.complexity.analysis.root = Some(dir.path().to_path_buf());
+            request.min_score = Some(valid);
+            let output = run_health_report(&request)
+                .unwrap_or_else(|err| panic!("min_score {valid:?} must succeed: {err:?}"));
+            let gate = output
+                .gate_outcomes
+                .as_ref()
+                .expect("gate outcomes")
+                .get(&fallow_output::GateName::HealthMinScore)
+                .expect("health-min-score gate outcome");
+            let expected = if valid == 0.0 { 0.0 } else { valid };
+            assert_eq!(gate.threshold, Some(expected));
+            if valid == 0.0 {
+                assert!(
+                    !gate.threshold.unwrap().is_sign_negative(),
+                    "-0.0 must normalize to 0.0"
+                );
+            }
+        }
+    }
 }

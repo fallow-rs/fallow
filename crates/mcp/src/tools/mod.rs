@@ -72,6 +72,7 @@ pub use code_mode::{
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_find_duplication;
 pub use explain::run_explain;
+pub use fallback_policy::{bundled_provider_invocation, run_bundled_provider};
 pub use feedback::run_submit_feedback;
 #[cfg(test)]
 pub use fix::run_fix_apply;
@@ -181,15 +182,7 @@ fn push_production(args: &mut Vec<String>, production: Option<bool>) {
 }
 
 /// Detection modes for `analyze` with `kind = duplication`.
-pub const VALID_DUPLICATION_MODES: &[&str] = &[
-    "exact",
-    "structural",
-    "loose",
-    "strict",
-    "mild",
-    "weak",
-    "semantic",
-];
+pub const VALID_DUPLICATION_MODES: &[&str] = &["exact", "structural", "loose"];
 
 /// Map the `mode` parameter to a duplication mode. An absent or empty value
 /// keeps the configured default.
@@ -199,14 +192,21 @@ fn duplication_mode_from_param(
     use fallow_config::DetectionMode as DuplicationMode;
     match mode {
         None | Some("") => Ok(None),
-        Some("exact" | "strict" | "mild") => Ok(Some(DuplicationMode::Exact)),
+        Some("exact") => Ok(Some(DuplicationMode::Exact)),
         Some("structural") => Ok(Some(DuplicationMode::Structural)),
-        Some("weak") => Ok(Some(DuplicationMode::Weak)),
-        Some("loose" | "semantic") => Ok(Some(DuplicationMode::Loose)),
-        Some(mode) => Err(validation_error_body(format!(
-            "Invalid mode '{mode}'. Valid values: {}",
-            VALID_DUPLICATION_MODES.join(", ")
-        ))),
+        Some("loose") => Ok(Some(DuplicationMode::Loose)),
+        Some(mode) => {
+            if let Some(replacement) = fallow_config::removed_v3_mode_replacement(mode) {
+                Err(validation_error_body(format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )))
+            } else {
+                Err(validation_error_body(format!(
+                    "Invalid mode '{mode}'. Valid values: {}",
+                    VALID_DUPLICATION_MODES.join(", ")
+                )))
+            }
+        }
     }
 }
 
@@ -218,6 +218,35 @@ fn min_occurrences_from_param(value: Option<u32>) -> Result<Option<usize>, Strin
         Some(value) => Ok(Some(value as usize)),
         None => Ok(None),
     }
+}
+
+fn min_tokens_from_param(value: Option<u32>) -> Result<Option<usize>, String> {
+    let value = value.map(|value| value as usize);
+    if let Some(tokens) = value {
+        fallow_config::validate_min_tokens(tokens)
+            .map_err(|reason| validation_error_body(format!("min_tokens {reason}")))?;
+    }
+    Ok(value)
+}
+
+fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
+    fallow_engine::programmatic::validate_duplication_threshold(value)
+        .map_err(|err| validation_error_body(err.message))
+}
+
+fn max_crap_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
+    value
+        .map(fallow_engine::resolved_run::validate_max_crap)
+        .transpose()
+        .map_err(|reason| validation_error_body(format!("Invalid max_crap: {reason}")))
+}
+
+fn since_from_param(value: Option<&str>) -> Result<Option<String>, String> {
+    let value = api_runtime::non_empty_string(value);
+    if let Some(since) = &value {
+        fallow_engine::churn::parse_since(since).map_err(validation_error_body)?;
+    }
+    Ok(value)
 }
 
 /// Reject an empty or whitespace-only required string. The error is the plain
@@ -367,6 +396,7 @@ pub async fn run_tool_with_limit(
     run_child(
         command,
         false,
+        ChildOutputMode::Standard,
         timeout_duration(),
         output_limit(max_output_bytes),
         tool,
@@ -388,11 +418,21 @@ pub async fn run_tool_with_timeout(
     run_child(
         command,
         type_aware_complete_required(args),
+        ChildOutputMode::Standard,
         timeout,
         output_limit(max_output_bytes),
         tool,
     )
     .await
+}
+
+/// How [`run_child`] validates completed subprocess stdout.
+#[derive(Clone, Copy)]
+enum ChildOutputMode {
+    /// Standard extension output (JSON report, raw JSON packet, or plain text).
+    Standard,
+    /// `cargo-fallow` output: exit 0 and exit 1 must carry a valid Cargo JSON report object.
+    CargoJsonReport,
 }
 
 /// Presentation options belong to one request, including concurrent Code Mode calls.
@@ -442,6 +482,7 @@ fn apply_report_only(value: &mut serde_json::Value) {
 async fn run_child(
     mut command: Command,
     type_aware_complete_required: bool,
+    output_mode: ChildOutputMode,
     timeout: Duration,
     max_output_bytes: usize,
     tool: &'static str,
@@ -503,6 +544,7 @@ async fn run_child(
         stdout_task,
         stderr_task,
         exit_one_is_error: type_aware_complete_required,
+        output_mode,
     };
     let stop = ProcessStop {
         deadline: tokio::time::Instant::now() + timeout,
@@ -587,6 +629,7 @@ struct RunningFallowProcess {
     stdout_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     stderr_task: tokio::task::JoinHandle<io::Result<CapturedPipe>>,
     exit_one_is_error: bool,
+    output_mode: ChildOutputMode,
 }
 
 async fn complete_fallow_process(
@@ -602,6 +645,7 @@ async fn complete_fallow_process(
         mut stdout_task,
         mut stderr_task,
         exit_one_is_error,
+        output_mode,
     } = process;
 
     #[cfg(unix)]
@@ -692,6 +736,7 @@ async fn complete_fallow_process(
         },
         max_output_bytes,
         exit_one_is_error,
+        output_mode,
         tool,
     ))
 }
@@ -756,6 +801,7 @@ fn captured_output_result(
     output: &CapturedOutput,
     max_output_bytes: usize,
     exit_one_is_error: bool,
+    output_mode: ChildOutputMode,
     tool: &str,
 ) -> CallToolResult {
     if output.stdout.exceeded || output.stderr.exceeded {
@@ -774,6 +820,11 @@ fn captured_output_result(
         output.status.code().unwrap_or(-1)
     };
     if let Err(error) = check_protocol(binary, &stdout) {
+        return CallToolResult::error(vec![ContentBlock::text(error)]);
+    }
+    if matches!(output_mode, ChildOutputMode::CargoJsonReport)
+        && let Err(error) = rust::validate_cargo_stdout(binary, exit_code, &stdout, &stderr)
+    {
         return CallToolResult::error(vec![ContentBlock::text(error)]);
     }
     cli_exit_result(exit_code, &stdout, &stderr, exit_one_is_error)
@@ -1251,10 +1302,10 @@ fn over_limit_result(over: &OverLimit<'_>, max_output_bytes: usize) -> CallToolR
         captured,
         total,
     } = *over;
-    let public = call_telemetry::ROUTE
-        .try_with(|route| route.0)
-        .unwrap_or(tool);
-    let narrow = narrow::narrow_params(public);
+    let (public, kind) = call_telemetry::ROUTE
+        .try_with(|route| *route)
+        .unwrap_or((tool, ""));
+    let narrow = narrow::narrow_params(public, kind);
     let source = if context == "subprocess" {
         "fallow subprocess"
     } else {
@@ -1328,6 +1379,56 @@ mod output_limit_tests {
         assert_eq!(output_limit_within(Some(0), 4_000_000), 4_000_000);
         assert_eq!(output_limit_within(Some(1024), 4_000_000), 1024);
         assert_eq!(output_limit_within(Some(8_000_000), 4_000_000), 4_000_000);
+    }
+
+    #[tokio::test]
+    async fn combined_over_limit_suggests_only_valid_combined_narrow_params() {
+        let result = call_telemetry::ROUTE
+            .scope(("analyze", "combined"), async {
+                over_limit_result(
+                    &OverLimit {
+                        tool: "analyze",
+                        stream: "result",
+                        context: "typed",
+                        captured: "x",
+                        total: 2_000_000,
+                    },
+                    1024,
+                )
+            })
+            .await;
+        let body: serde_json::Value =
+            serde_json::from_str(&result.content[0].as_text().expect("text").text)
+                .expect("json body");
+        let narrow: Vec<&str> = body["narrow"]
+            .as_array()
+            .expect("narrow array")
+            .iter()
+            .map(|v| v.as_str().expect("param name"))
+            .collect();
+        assert!(narrow.contains(&"summary"), "{narrow:?}");
+        assert!(narrow.contains(&"only_analyses"), "{narrow:?}");
+        assert!(!narrow.contains(&"files"), "{narrow:?}");
+        assert!(!narrow.contains(&"top"), "{narrow:?}");
+
+        let group = crate::routes::group("analyze").expect("analyze group");
+        for param in narrow {
+            let mut args = serde_json::Map::new();
+            args.insert("kind".into(), serde_json::json!("combined"));
+            let sample = match param {
+                "summary" => serde_json::json!(true),
+                "only_analyses" => serde_json::json!(["dead-code"]),
+                "kind" => serde_json::json!("dead-code"),
+                "workspace" => serde_json::json!("web"),
+                "changed_since" => serde_json::json!("HEAD"),
+                other => panic!("unexpected narrow param for combined: {other}"),
+            };
+            args.insert(param.into(), sample);
+            assert!(
+                group.validate_detailed(&args).is_ok(),
+                "combined rejected suggested narrow param '{param}'"
+            );
+        }
     }
 }
 

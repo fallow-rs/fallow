@@ -17,6 +17,7 @@ resolve_results_file() {
       echo "::error::Fallow could not scope the saved report to the changed files." >&2
       return 2
     fi
+    record_action_artifact "$scoped_file"
     results_file="$scoped_file"
   fi
   printf '%s\n' "$results_file"

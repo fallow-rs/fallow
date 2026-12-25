@@ -73,9 +73,6 @@ pub enum EmailModeArg {
     Handle,
     /// Show stable non-cryptographic pseudonyms (`xxh3:<hex>`).
     Anonymized,
-    /// Alias for `anonymized`.
-    #[value(hide = true)]
-    Hash,
 }
 
 impl EmailModeArg {
@@ -85,7 +82,6 @@ impl EmailModeArg {
             Self::Raw => fallow_config::EmailMode::Raw,
             Self::Handle => fallow_config::EmailMode::Handle,
             Self::Anonymized => fallow_config::EmailMode::Anonymized,
-            Self::Hash => fallow_config::EmailMode::Hash,
         }
     }
 }

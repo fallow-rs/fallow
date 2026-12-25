@@ -761,8 +761,9 @@ incomparable scopes. A valid empty diff passes.
   such as the overload signatures of a function. A value and a type of one
   name, such as `const Foo` and `type Foo`, do not merge, so the type keeps
   its `export`. The enum fixer removes a whole enum only
-  when the enum itself is an unused export; another enum with all members
-  unused keeps an empty body. When source edits remove the last import or
+  when the enum itself is an unused export. When other code still uses the
+  enum and every member would go, the fixer keeps each member and records
+  the skip reason `no_safe_edit`. When source edits remove the last import or
   export, the planner appends `export {};` to keep the file a module and
   sets `adds_module_marker: true` on its export removals. The language
   server uses `SourceFacts::check_edits_keeping_module` to include the
@@ -1480,6 +1481,13 @@ lists to `PlannedAnalysis` lists. The `Architecture` mapping is asymmetric:
   still runs, and `resolve_architecture_selection` removes only its
   architecture findings. That function reads no config key.
 
+`skipped_analyses` names `dead-code` or `architecture` when the selection of a
+bare run or an audit leaves that report out. The JSON writers read only this list to omit a section
+(`SharedReports` in `crates/output/src/wire.rs`), so `skipped` and the sections
+cannot disagree. Without the `dead_code` section, `architecture` holds the data
+of the shared analysis. `read_report` restores that section as the shared
+analysis for the renderers of a saved report.
+
 `plan_run` applies this rule to each analysis:
 
 1. `Named` gives `Run`.
@@ -1798,8 +1806,8 @@ the request.
 - A run with `--format json` has an analysis run ID for `_meta.telemetry`.
   Another run gets one only while the file renders, so stdout of a review
   format stays the same with and without the option.
-- `cli_startup` rejects a trace option with `--json-file`, because the trace
-  replaces the report. `write_scope` rejects a file that is also an input of
+- `cli_startup` rejects a trace option with `--json-file` or `--sarif-file`,
+  because the trace replaces the report. `write_scope` rejects a file that is also an input of
   the run, such as `--baseline`, `--runtime-coverage` or `--flag-state`, for `--json-file`
   and `--output-file`. It also rejects a file inside an input folder, such
   as a folder of runtime coverage captures, because the run would read the
@@ -1811,6 +1819,15 @@ the request.
   when the run ended without a JSON report. A run that already exited 2
   keeps its own error. The message is on stderr, because stdout already
   holds the report of `--format`.
+- `run` calls `json_file::settle` with the exit code of the process. The file
+  is complete before the run writes `--output-file`, a pull request file or
+  stdout. When one of these writes fails, `settle` changes the `exit_code` in
+  the file to 2. When it cannot replace the file, it empties the file, and
+  when that fails too, it prints an error. It leaves a file alone that does
+  not have the bytes of this run.
+- A device or named pipe stays open from `arm` to the write, because the
+  reader of a pipe stops when the last writer closes it. `settle` does not
+  change it.
 - The file has no entry in `request_outcomes`. With `--format json`, an
   entry would make stdout and the file different.
 

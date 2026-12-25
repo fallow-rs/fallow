@@ -119,7 +119,7 @@ pub fn sarif_results(
                 "message": { "text": message },
                 "locations": [{
                     "physicalLocation": {
-                        "artifactLocation": { "uri": fallow_output::normalize_uri(path) },
+                        "artifactLocation": { "uri": fallow_output::encode_sarif_uri(path) },
                         "region": { "startLine": line.max(1), "startColumn": column },
                     }
                 }],

@@ -104,6 +104,7 @@ pub fn create_inspect_benchmark_corpus(_root: &Path, _threads: usize) -> Inspect
             file,
             export: None,
             impact: Ok(json!({"in_diff":[INSPECT_BENCH_TARGET],"affected_not_shown":imported_by})),
+            churn_cache_dir: None,
         },
         sections,
     }
@@ -173,7 +174,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
             file: INSPECT_BENCH_TARGET.to_owned(),
         },
         max_file_size: None,
-        churn_cache_dir: None,
+        include_churn: false,
         symbol_chain: false,
         cloud: false,
         analysis_run_id: run_id,
@@ -191,7 +192,7 @@ pub fn benchmark_inspect_file_evidence_bundle_json(
     validate_inspect_benchmark_bundle(&bundle)?;
     let value = fallow_output::serialize_inspect_json_output(bundle, run_id)
         .map_err(|error| error.to_string())?;
-    if value.get("kind").and_then(Value::as_str) != Some("inspect_target") {
+    if value.get("kind").and_then(Value::as_str) != Some("inspect-target") {
         return Err("inspect benchmark output kind changed".to_string());
     }
     let rendered = serde_json::to_vec(&value)

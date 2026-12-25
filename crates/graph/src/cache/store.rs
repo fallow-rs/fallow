@@ -13,6 +13,7 @@
 use fallow_io::path_guard::CacheTarget;
 use fallow_types::cache_rejection::CacheRejection;
 use serde::{Deserialize, Serialize};
+use xxhash_rust::xxh3::xxh3_64;
 
 use super::{CachedResolvedProject, GRAPH_CACHE_VERSION, GraphCacheManifest};
 use crate::graph::ModuleGraph;
@@ -111,10 +112,12 @@ impl GraphCacheStore {
     /// surrounding analysis run.
     ///
     /// A symlink that leaves the base of `target` skips the save.
-    pub fn save(&self, target: CacheTarget<'_>) {
+    ///
+    /// Returns true when the cache file is written.
+    pub fn save(&self, target: CacheTarget<'_>) -> bool {
         if let Err(error) = target.check(&target.dir().join(GRAPH_CACHE_FILE)) {
             tracing::debug!("Skipped the graph cache save: {error}");
-            return;
+            return false;
         }
         if let Err(error) = target.write_gitignore() {
             tracing::debug!("Failed to write graph cache .gitignore: {error}");
@@ -125,12 +128,31 @@ impl GraphCacheStore {
             Ok(bytes) => bytes,
             Err(error) => {
                 tracing::debug!("Failed to encode graph cache: {error}");
-                return;
+                return false;
             }
         };
 
         if let Err(error) = target.write_file(GRAPH_CACHE_FILE, &framed(self.version, &encoded)) {
             tracing::debug!("Failed to write graph cache: {error}");
+            return false;
+        }
+        true
+    }
+
+    /// Remove the graph cache from the cache directory of `target`,
+    /// best-effort, for a run whose result must not be stored. Without this,
+    /// each later run reads and decodes an old file that it cannot use.
+    ///
+    /// A symlink that leaves the base of `target` skips the removal.
+    pub fn remove(target: CacheTarget<'_>) {
+        let path = target.dir().join(GRAPH_CACHE_FILE);
+        let result = target
+            .check(&path)
+            .and_then(|()| std::fs::remove_file(&path));
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::debug!("Failed to remove graph cache: {error}");
         }
     }
 }
@@ -143,9 +165,9 @@ impl GraphCacheStore {
 /// caches still report an ambiguous decode failure.
 const GRAPH_CACHE_MAGIC: [u8; 4] = *b"FLWG";
 
-/// Bytes the framing adds ahead of the payload: the magic plus a little-endian
-/// `u32` format version.
-const GRAPH_CACHE_HEADER_LEN: usize = GRAPH_CACHE_MAGIC.len() + 4;
+/// Bytes the framing adds ahead of the payload: the magic, a little-endian
+/// `u32` format version and a little-endian `u64` checksum of the payload.
+const GRAPH_CACHE_HEADER_LEN: usize = GRAPH_CACHE_MAGIC.len() + size_of::<u32>() + size_of::<u64>();
 
 /// Prepend the format header to an encoded payload.
 ///
@@ -155,6 +177,7 @@ fn framed(version: u32, payload: &[u8]) -> Vec<u8> {
     let mut framed = Vec::with_capacity(GRAPH_CACHE_HEADER_LEN + payload.len());
     framed.extend_from_slice(&GRAPH_CACHE_MAGIC);
     framed.extend_from_slice(&version.to_le_bytes());
+    framed.extend_from_slice(&xxh3_64(payload).to_le_bytes());
     framed.extend_from_slice(payload);
     framed
 }
@@ -166,20 +189,25 @@ fn framed(version: u32, payload: &[u8]) -> Vec<u8> {
 /// before framing wrote raw payloads, so a missing header cannot distinguish
 /// an older cache from foreign or damaged data. `Undecodable` keeps that
 /// uncertainty explicit and the next successful run replaces the blob.
+///
+/// A payload with one changed bit can still decode, into another edge or
+/// another flag. The checksum refuses such a payload.
 fn read_header(data: &[u8]) -> Result<&[u8], CacheRejection> {
-    let Some((header, payload)) = data.split_at_checked(GRAPH_CACHE_HEADER_LEN) else {
+    let too_short = || {
         tracing::warn!("Graph cache is too short to carry a format header, rebuilding");
-        return Err(CacheRejection::Undecodable);
+        CacheRejection::Undecodable
     };
-    let (declared_magic, declared_version) = header.split_at(GRAPH_CACHE_MAGIC.len());
-    if declared_magic != GRAPH_CACHE_MAGIC {
+    let (declared_magic, rest) = data
+        .split_first_chunk::<{ GRAPH_CACHE_MAGIC.len() }>()
+        .ok_or_else(too_short)?;
+    let (declared_version, rest) = rest
+        .split_first_chunk::<{ size_of::<u32>() }>()
+        .ok_or_else(too_short)?;
+    if *declared_magic != GRAPH_CACHE_MAGIC {
         tracing::warn!("Graph cache does not carry fallow's cache framing, rebuilding");
         return Err(CacheRejection::Undecodable);
     }
-    // The slice is exactly four bytes; the fallback only has to be a version
-    // this binary never writes, so an impossible header is refused rather than
-    // trusted.
-    let declared = declared_version.try_into().map_or(0, u32::from_le_bytes);
+    let declared = u32::from_le_bytes(*declared_version);
     if declared != GRAPH_CACHE_VERSION {
         tracing::warn!(
             cached_version = declared,
@@ -187,6 +215,14 @@ fn read_header(data: &[u8]) -> Result<&[u8], CacheRejection> {
             "Graph cache format upgraded, rebuilding (one-time cost after version bump)"
         );
         return Err(CacheRejection::VersionMismatch);
+    }
+    // Another version can have another header, so the checksum comes last.
+    let (declared_checksum, payload) = rest
+        .split_first_chunk::<{ size_of::<u64>() }>()
+        .ok_or_else(too_short)?;
+    if u64::from_le_bytes(*declared_checksum) != xxh3_64(payload) {
+        tracing::warn!("Graph cache is damaged: its checksum does not match, rebuilding");
+        return Err(CacheRejection::Undecodable);
     }
     Ok(payload)
 }

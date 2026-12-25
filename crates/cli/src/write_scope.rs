@@ -40,11 +40,21 @@ use crate::{Cli, Command};
 /// point, and `--sarif-file` for the commands that write it.
 /// The check fails closed: when the working directory or the root cannot be
 /// resolved, a write is rejected.
+///
+/// The message can hold a path, so a control character in it becomes a visible
+/// escape.
 pub fn write_path_error(cli: &Cli, root: &Path) -> Option<String> {
+    refused_write(cli, root).map(|message| fallow_output::display_text(&message).into_owned())
+}
+
+fn refused_write(cli: &Cli, root: &Path) -> Option<String> {
     if let Some(message) = report_input_alias_error(cli) {
         return Some(message);
     }
     let targets = write_targets(cli, root);
+    if let Some(message) = stdout_marker_error(&targets) {
+        return Some(message);
+    }
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,
         Err(err) => {
@@ -82,39 +92,78 @@ pub fn write_path_error(cli: &Cli, root: &Path) -> Option<String> {
     error
 }
 
+/// `-` names a stream on the input flags, such as `--diff-file -`. The output
+/// flags have no stream form, and a report in a file with the name `-` is not
+/// what the caller asked for. `./-` still names that file.
+fn stdout_marker_error(targets: &[(&'static str, PathBuf, WriteTarget)]) -> Option<String> {
+    let (flag, _, _) = targets
+        .iter()
+        .find(|(_, path, _)| path.as_os_str() == "-")?;
+    Some(if *flag == "--output-file" {
+        "Output defaults to stdout; omit `--output-file` instead of passing `-`.".to_owned()
+    } else {
+        format!("{flag} does not write to stdout, so `-` is not valid. Pass a file path.")
+    })
+}
+
 /// Each save or report flag writes its own file. When two flags name one
 /// file, the later write replaces the earlier one, so one report is lost
 /// with no error. An existing device or named pipe, such as `/dev/stdout`,
 /// can take more than one write, so it is not refused. The root and the
 /// `health` form of `--save-snapshot` are one request, so one flag name is
-/// never compared with itself.
+/// never compared with itself. The files that the environment requests for a
+/// pull request comment take part too.
 fn overlapping_targets_error(
     targets: &[(&'static str, PathBuf, WriteTarget)],
     cwd: &Path,
 ) -> Option<String> {
-    let destinations: Vec<(&str, &Path, PathBuf)> = targets
+    let destinations: Vec<(&str, PathBuf, PathBuf)> = targets
         .iter()
-        .filter(|(_, path, _)| !is_existing_special_file(&cwd.join(path)))
-        .map(|(flag, path, _)| (*flag, path.as_path(), resolve_step_by_step(&cwd.join(path))))
+        .map(|(flag, path, _)| (*flag, path.clone()))
+        .chain(crate::report::ci::pr_comment::requested_sidecars())
+        .filter(|(_, path)| !is_existing_special_file(&cwd.join(path)))
+        .map(|(flag, path)| {
+            let resolved = resolve_step_by_step(&cwd.join(&path));
+            (flag, path, resolved)
+        })
         .collect();
     destinations
         .iter()
         .enumerate()
         .find_map(|(index, (flag, path, resolved))| {
-            let (other_flag, other_path, _) =
-                destinations[index + 1..]
-                    .iter()
-                    .find(|(other_flag, _, other_resolved)| {
-                        other_flag != flag
-                            && (other_resolved == resolved
-                                || same_existing_file(other_resolved, resolved))
-                    })?;
-            Some(format!(
-                "{flag} {} and {other_flag} {} name the same file. Write each report to its own file.",
-                path.display(),
-                other_path.display()
-            ))
+            destinations[index + 1..]
+                .iter()
+                .filter(|(other_flag, _, _)| other_flag != flag)
+                .find_map(|(other_flag, other_path, other_resolved)| {
+                    let conflict = if other_resolved == resolved
+                        || same_existing_file(other_resolved, resolved)
+                    {
+                        "name the same file"
+                    } else if CASE_INSENSITIVE_FILES && differ_only_in_case(other_resolved, resolved)
+                    {
+                        "differ only in letter case, so they name the same file on this system"
+                    } else {
+                        return None;
+                    };
+                    Some(format!(
+                        "{flag} {} and {other_flag} {} {conflict}. Write each report to its own file.",
+                        path.display(),
+                        other_path.display()
+                    ))
+                })
         })
+}
+
+/// Whether the default file system of the platform ignores letter case.
+const CASE_INSENSITIVE_FILES: bool = cfg!(any(target_os = "macos", windows));
+
+/// Whether two resolved output paths are equal without their letter case. Only
+/// for paths where no file exists yet: with one file or two files on disk,
+/// [`same_existing_file`] has the answer of the file system itself.
+fn differ_only_in_case(left: &Path, right: &Path) -> bool {
+    !left.exists()
+        && !right.exists()
+        && left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
 }
 
 /// Whether `path` is a device or an existing file that is not a regular

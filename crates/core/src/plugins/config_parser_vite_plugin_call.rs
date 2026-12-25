@@ -3,10 +3,11 @@
 
 use fallow_extract::JsText;
 use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
 
 use super::{
     MAX_VITE_PLUGIN_WRAPPER_DEPTH, expression_to_path_string, expression_to_string, find_property,
-    get_nested_expression, push_unique_string,
+    find_variable_init_object, get_nested_expression, push_unique_string, with_budget,
 };
 
 const VITE_PLUS_PACKAGE: &str = "vite-plus";
@@ -649,7 +650,7 @@ impl super::ParsedConfigAst<'_, '_> {
         if !self.source.contains(package) {
             return None;
         }
-        read_calls(self, package, export, |_, options| {
+        read_calls(self, "plugins", package, export, |_, options| {
             expression_to_path_string(get_nested_expression(options?, option_path)?)
         })?
         .pop()
@@ -725,10 +726,23 @@ impl super::ParsedConfigAst<'_, '_> {
     /// Read the options of each call to the export `export` of `package` in a
     /// Vite-style `plugins` list, in source order. `read` gets the config object
     /// that holds the list, and `None` for a call without arguments. A call whose
-    /// first argument is not an object literal is skipped, because its options
-    /// are unknown. Returns `None` when no call gives a value.
+    /// first argument is not an object literal or a top-level variable with one
+    /// is skipped, because its options are unknown. Returns `None` when no call
+    /// gives a value.
     pub(crate) fn read_each_vite_plugin_call<T>(
         &self,
+        package: &str,
+        export: &'static str,
+        read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
+    ) -> Option<Vec<T>> {
+        self.read_each_plugin_call("plugins", package, export, read)
+    }
+
+    /// [`Self::read_each_vite_plugin_call`] for the list at the config key
+    /// `list`, such as the Nitro `modules`.
+    pub(crate) fn read_each_plugin_call<T>(
+        &self,
+        list: &str,
         package: &str,
         export: &'static str,
         read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
@@ -736,12 +750,53 @@ impl super::ParsedConfigAst<'_, '_> {
         if !self.source.contains(package) {
             return None;
         }
-        read_calls(self, package, export, read)
+        read_calls(self, list, package, export, read)
+    }
+
+    /// Read the arguments of each call to the export `export` of `package`,
+    /// at any place in the config file.
+    pub(crate) fn read_each_imported_call<T>(
+        &self,
+        package: &str,
+        export: &'static str,
+        read: impl Fn(&[Argument<'_>]) -> Option<T> + Send + Sync,
+    ) -> Vec<T> {
+        if !self.source.contains(package) {
+            return Vec::new();
+        }
+        self.read(|program| {
+            let mut visitor = ImportedCallVisitor {
+                imports: collect_plugin_import_bindings(program, package, export),
+                read,
+                values: Vec::new(),
+            };
+            if !visitor.imports.is_empty() {
+                visitor.visit_program(program);
+            }
+            Some(visitor.values)
+        })
+        .unwrap_or_default()
+    }
+}
+
+struct ImportedCallVisitor<T, F> {
+    imports: PluginImportBindings,
+    read: F,
+    values: Vec<T>,
+}
+
+impl<'a, T, F: Fn(&[Argument<'_>]) -> Option<T>> Visit<'a> for ImportedCallVisitor<T, F> {
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if is_plugin_binding_call(call, &self.imports) {
+            self.values.extend((self.read)(&call.arguments));
+        }
+        walk::walk_call_expression(self, call);
     }
 }
 
 fn read_calls<T>(
     ast: &super::ParsedConfigAst<'_, '_>,
+    list: &str,
     package: &str,
     export: &'static str,
     read: impl Fn(&ObjectExpression<'_>, Option<&ObjectExpression<'_>>) -> Option<T> + Send + Sync,
@@ -750,7 +805,7 @@ fn read_calls<T>(
         let top_imports = collect_plugin_import_bindings(program, package, export);
         let lazy_bindings = collect_lazy_plugins_bindings(program);
         super::read_last_match(program, |obj| {
-            let plugins = get_nested_expression(obj, &["plugins"])?;
+            let plugins = get_nested_expression(obj, &[list])?;
             let sites = collect_vite_plugin_calls_with_bindings(&lazy_bindings, plugins);
             let mut cached_scope: Option<(usize, PluginImportBindings)> = None;
             let values: Vec<T> = sites
@@ -780,6 +835,12 @@ fn read_calls<T>(
                     {
                         None => read(obj, None),
                         Some(Some(Expression::ObjectExpression(options))) => {
+                            read(obj, Some(options))
+                        }
+                        Some(Some(Expression::Identifier(name))) => {
+                            let options = with_budget(|budget| {
+                                find_variable_init_object(program, &name.name, budget)
+                            })?;
                             read(obj, Some(options))
                         }
                         Some(_) => None,

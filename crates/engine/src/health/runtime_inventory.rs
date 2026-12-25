@@ -17,6 +17,7 @@ pub mod caller_attribution;
 mod coverage_callers;
 #[path = "runtime_static_signals.rs"]
 mod runtime_static_signals;
+pub use runtime_static_signals::UnusedFunctionIndex;
 
 /// Inputs the runtime coverage seam needs from the analysis core.
 pub struct RuntimeInventoryInput<'a> {
@@ -40,7 +41,7 @@ pub struct RuntimeInventoryInput<'a> {
     /// Cap on rendered findings, forwarded from `--top`.
     pub top: Option<usize>,
     /// CODEOWNERS override path for ownership attribution on findings.
-    pub codeowners_path: Option<&'a str>,
+    pub codeowners: Option<crate::codeowners::CodeOwnersPath<'a>>,
     /// Suppress progress notes on stderr.
     pub quiet: bool,
     /// Full-project graph for test reachability in production mode. `None`
@@ -93,7 +94,7 @@ fn build_static_files(
     let callers = coverage_callers::CallerIndex::new(input, |module, path, relative| {
         module_is_eligible(input, module, path, relative)
     });
-    let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners_path).ok();
+    let codeowners = crate::codeowners::CodeOwners::load(input.root, input.codeowners).ok();
     for module in input.modules {
         let Some(&path) = input.file_paths.get(&module.file_id) else {
             continue;
@@ -194,6 +195,9 @@ fn build_static_function(input: &BuildStaticFunctionInput<'_>) -> RuntimeStaticF
 }
 
 const SUPPORTED_EXTENSIONS: &[&str] = &["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
+/// Component files. The walker parses the inline scripts of a Vue or Svelte
+/// file and the frontmatter of an Astro file.
+const COMPONENT_EXTENSIONS: &[&str] = &["vue", "svelte", "astro"];
 /// Whether the inventory walker can parse this file. Shared with the cloud
 /// analyze path, which walks the same tree to index instrumenter names.
 pub fn extension_supported(path: &Path) -> bool {
@@ -207,6 +211,14 @@ pub fn extension_supported(path: &Path) -> bool {
                 .iter()
                 .any(|s| s.eq_ignore_ascii_case(ext))
         })
+        || is_component(path)
+}
+
+/// Whether the file is a component, whose template can call its functions.
+fn is_component(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| COMPONENT_EXTENSIONS.contains(&ext))
 }
 
 fn is_typescript_declaration(path: &Path) -> bool {
@@ -269,7 +281,7 @@ mod tests {
                 changed_files: None,
                 ws_roots: Some(&ws_roots),
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },
@@ -378,7 +390,7 @@ mod tests {
                 changed_files: None,
                 ws_roots: None,
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },
@@ -486,7 +498,7 @@ mod tests {
                 changed_files: Some(&changed_files),
                 ws_roots: Some(&ws_roots),
                 top: None,
-                codeowners_path: None,
+                codeowners: None,
                 quiet: true,
                 test_reach: None,
             },

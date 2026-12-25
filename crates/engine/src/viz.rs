@@ -24,12 +24,18 @@ use fallow_types::results::{AnalysisResults, FeatureFlag, SecurityFinding};
 
 use crate::module_graph::RetainedModuleGraph;
 
+#[path = "viz_dependency_findings.rs"]
+mod dependency_findings;
 #[path = "viz_files.rs"]
 mod files;
 #[path = "viz_framework_findings.rs"]
 mod framework_findings;
+#[path = "viz_path_keys.rs"]
+mod path_keys;
+use dependency_findings::build_dependencies;
 use files::build_files;
 use framework_findings::build_framework_findings;
+use path_keys::{is_path_collection_key, is_path_key};
 
 /// A file counts as a complexity hotspot at or above this cyclomatic score.
 const HOTSPOT_CYCLOMATIC_FLOOR: u16 = 10;
@@ -115,7 +121,7 @@ pub struct VizData {
     pub violations: Vec<VizViolation>,
     /// Architecture findings that do not fit the legacy graph overlays alone.
     pub architecture: VizFindingAnalysis,
-    /// Dependency and public-API findings, excluding unused dependencies.
+    /// Dependency and public-API findings, including unused package entries.
     pub dependencies: VizFindingAnalysis,
     /// Real health scoring and hotspot data from the shared analysis session.
     pub health: VizHealthData,
@@ -1198,40 +1204,6 @@ fn relativize_keyed_paths(value: &mut Value, root: &Path, is_path: bool) {
     }
 }
 
-fn is_path_key(key: &str) -> bool {
-    matches!(
-        key,
-        "path"
-            | "file"
-            | "from_path"
-            | "to_path"
-            | "consumer_path"
-            | "source_path"
-            | "definition_path"
-            | "template_path"
-            | "inherited_from"
-            | "reachable_via"
-            | "new_path"
-            | "old_path"
-            | "cycle_path"
-            | "docs_path"
-            | "meta_docs_path"
-            | "full_report_path"
-    )
-}
-
-fn is_path_collection_key(key: &str) -> bool {
-    matches!(
-        key,
-        "files"
-            | "paths"
-            | "conflicting_paths"
-            | "used_in_workspaces"
-            | "hardcoded_consumers"
-            | "hot_paths"
-    )
-}
-
 fn serialized_label<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -1310,89 +1282,6 @@ fn build_architecture(
         + results.re_export_cycles.len()
         + results.package_cycles.len();
     analysis_from_records(findings, total_findings, violation_count, "violations")
-}
-
-fn build_dependencies(
-    results: &AnalysisResults,
-    index: &FileIndex<'_>,
-    root: &Path,
-) -> VizFindingAnalysis {
-    let mut findings = Vec::new();
-    let mut count = 0;
-    macro_rules! add {
-        ($field:ident, $kind:literal, $title:literal) => {
-            count += results.$field.len();
-            push_findings(&mut findings, $kind, $title, &results.$field, root, index);
-        };
-    }
-    add!(unresolved_imports, "unresolved-import", "Unresolved import");
-    add!(
-        unlisted_dependencies,
-        "unlisted-dependency",
-        "Unlisted dependency"
-    );
-    add!(unlisted_binaries, "unlisted-binary", "Unlisted binary");
-    add!(
-        type_only_dependencies,
-        "type-only-dependency",
-        "Type-only dependency"
-    );
-    add!(
-        test_only_dependencies,
-        "test-only-dependency",
-        "Test-only dependency"
-    );
-    add!(
-        dev_dependencies_in_production,
-        "dev-dependency-in-production",
-        "Development dependency used in production"
-    );
-    add!(
-        duplicate_exports,
-        "duplicate-export",
-        "Duplicate public export"
-    );
-    add!(
-        duplicate_export_aliases,
-        "duplicate-export-alias",
-        "Binding exported under several names"
-    );
-    add!(
-        private_type_leaks,
-        "private-type-leak",
-        "Private type leaked by public API"
-    );
-    add!(
-        deprecated_exports_in_use,
-        "deprecated-export-in-use",
-        "Deprecated export still in use"
-    );
-    add!(
-        unused_catalog_entries,
-        "unused-catalog-entry",
-        "Unused catalog entry"
-    );
-    add!(
-        empty_catalog_groups,
-        "empty-catalog-group",
-        "Empty catalog group"
-    );
-    add!(
-        unresolved_catalog_references,
-        "unresolved-catalog-reference",
-        "Unresolved catalog reference"
-    );
-    add!(
-        unused_dependency_overrides,
-        "unused-dependency-override",
-        "Unused dependency override"
-    );
-    add!(
-        misconfigured_dependency_overrides,
-        "misconfigured-dependency-override",
-        "Misconfigured dependency override"
-    );
-    analysis_from_records(findings, count, count, "findings")
 }
 
 fn build_frameworks(

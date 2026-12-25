@@ -74,7 +74,7 @@ pub fn installs_package(root: &Path, package: &str) -> bool {
 /// `None` when the package is not installed or its `package.json` has no
 /// string `version`.
 fn installed_package_version(root: &Path, package: &str) -> Option<String> {
-    let text = fs::read_to_string(runner_manifest(root, package)?).ok()?;
+    let text = fallow_io::read_guard::read_regular_text(runner_manifest(root, package)?).ok()?;
     let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
     manifest
         .get("version")
@@ -121,7 +121,7 @@ fn node_modules_manifest(from: &Path, package: &str) -> Option<PathBuf> {
 }
 
 fn read_manifest(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_str(&fs::read_to_string(path).ok()?).ok()
+    serde_json::from_str(&fallow_io::read_guard::read_regular_text(path).ok()?).ok()
 }
 
 /// The names that `manifest` lists in `fields`, in field order and without

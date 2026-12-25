@@ -131,7 +131,7 @@ fn suppress_file_action(code: &str, description: &str) -> FindingAction {
 fn cause_suppress_action(finding: &SecurityFinding) -> Option<FindingAction> {
     let cause = fallow_security::client_server_leak_cause_hop(finding)?;
     let description = if cause.role == TraceHopRole::SecretSource {
-        "Suppress for every client file that reaches this secret: add the file-level \
+        "Suppress for every client file that reaches this env read: add the file-level \
          comment at the top of the secret-source module in the trace"
     } else {
         "Suppress for every client file that reaches this sink through the shared module: \
@@ -188,9 +188,15 @@ const USE_CLIENT: &str = "use client";
 /// The React Server Components server-action boundary directive.
 const USE_SERVER: &str = "use server";
 
-/// Singular/plural noun for the count of secret vars named in the evidence.
-const fn secret_word(count: usize) -> &'static str {
-    if count == 1 { "secret" } else { "secrets" }
+/// The reads named in the evidence. The rule knows only the names, so the
+/// text does not call a value a secret.
+fn env_read_phrase(names: &[String]) -> String {
+    let noun = if names.len() == 1 {
+        "env var"
+    } else {
+        "env vars"
+    };
+    format!("{noun} not public by name: {}", names.join(", "))
 }
 
 /// For each module that reads a non-public env secret: its reads in source
@@ -1075,17 +1081,16 @@ fn build_leak_finding(
 
     let anchor = &trace[0];
     let var_list = secret_names(reads);
-    let vars = var_list.join(", ");
-    let word = secret_word(var_list.len());
+    let reads_phrase = env_read_phrase(&var_list);
     // Do NOT embed the secret file path in the message: the SecretSource trace
     // hop already names it (and is root-relativized by the CLI before display),
     // so embedding the absolute path here would leak it past relativization and
     // make output environment-dependent.
     let subject = kind.subject();
     let evidence = format!(
-        "{subject} transitively imports a module that reads non-public \
-         env {word}: {vars} (see the secret-source hop in the trace). Candidate for \
-         verification: confirm the secret value actually reaches client-bundled code."
+        "{subject} transitively imports a module that reads {reads_phrase} (see the \
+         secret-source hop in the trace). Candidate for verification: confirm that the value is \
+         sensitive and that it reaches client-bundled code."
     );
 
     // The client-server-leak rule is graph-structural, not catalogue-driven:
@@ -1217,13 +1222,12 @@ fn build_direct_finding(
         .get(&client_id)
         .map_or(&[][..], Vec::as_slice);
     let var_list = secret_names(reads);
-    let vars = var_list.join(", ");
-    let word = secret_word(var_list.len());
+    let reads_phrase = env_read_phrase(&var_list);
     let subject = kind.subject();
     let evidence = format!(
-        "{subject} directly reads non-public env {word}: {vars}. \
-         Candidate for verification: confirm the secret value actually reaches client-bundled \
-         code (it may be guarded, server-only, or build-time-stripped)."
+        "{subject} directly reads {reads_phrase}. Candidate for verification: confirm that the \
+         value is sensitive and that it reaches client-bundled code (it may be guarded, \
+         server-only, or build-time-stripped)."
     );
     let hop = secret_source_hop(scan.graph, client_id, reads, scan.line_offsets_by_file);
     let candidate = client_leak_candidate(

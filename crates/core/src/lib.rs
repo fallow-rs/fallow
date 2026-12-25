@@ -78,7 +78,7 @@ use std::time::Instant;
 
 use errors::FallowError;
 use fallow_config::{EntryPointRole, PackageJson, ResolvedConfig};
-use fallow_types::cache_rejection::CacheRejection;
+use fallow_types::cache_rejection::{CacheRejection, GraphCacheSkip};
 use fallow_types::trace::EntryPointSpans;
 use package_credits::{
     credit_package_path_references, credit_runtime_binary_uses, credit_workspace_package_usage,
@@ -283,6 +283,8 @@ pub struct DeadCodeGraphRun {
     /// Why the persisted graph was not reused, when the run restored the
     /// resolver payload from the graph cache and built the graph again.
     pub graph_rejection: Option<CacheRejection>,
+    /// Why this run stored no graph cache, when it did not.
+    pub graph_skip: Option<GraphCacheSkip>,
 }
 
 /// Detector result for an engine-owned dead-code pipeline.
@@ -292,14 +294,16 @@ pub struct DeadCodeDetectorRun {
     pub elapsed_ms: f64,
 }
 
-/// Discover entry points for an engine-owned dead-code pipeline.
+/// Discover entry points for an engine-owned dead-code pipeline. Only a plugin
+/// with [`plugins::MarkedFileRule`]s reads `modules`.
 #[must_use]
 pub fn discover_dead_code_entry_points(
     prelude: &DeadCodeBackendPrelude<'_>,
+    modules: &[extract::ModuleInfo],
 ) -> DeadCodeEntryPoints {
     let shared = prelude.shared_input();
     DeadCodeEntryPoints {
-        inner: discover_analysis_entry_points(&shared),
+        inner: discover_analysis_entry_points(&shared, modules),
     }
 }
 
@@ -328,6 +332,7 @@ pub fn try_load_dead_code_graph_cache(
                 graph: hit.graph,
                 elapsed_ms: hit.elapsed_ms,
                 graph_rejection: hit.graph_rejection,
+                graph_skip: hit.graph_skip,
             },
         )
     })
@@ -361,6 +366,7 @@ pub fn build_dead_code_graph(
         graph: graph.graph,
         elapsed_ms: graph.elapsed_ms,
         graph_rejection: None,
+        graph_skip: graph.graph_skip,
     }
 }
 
@@ -433,6 +439,7 @@ struct TimedResolvedModules {
 struct TimedGraph {
     graph: graph::ModuleGraph,
     elapsed_ms: f64,
+    graph_skip: Option<GraphCacheSkip>,
 }
 
 struct GraphCacheHit {
@@ -443,16 +450,8 @@ struct GraphCacheHit {
     /// the resolver payload and built the graph again. `None` for a hit that
     /// reused the graph.
     graph_rejection: Option<CacheRejection>,
-}
-
-#[derive(Clone, Copy)]
-struct DiscoverAllEntryPointsInput<'a> {
-    config: &'a ResolvedConfig,
-    files: &'a [discover::DiscoveredFile],
-    workspaces: &'a [fallow_config::WorkspaceInfo],
-    root_pkg: Option<&'a PackageJson>,
-    workspace_pkgs: &'a [LoadedWorkspacePackage],
-    plugin_result: &'a plugins::AggregatedPluginResult,
+    /// Why a hit that built the graph again stored no graph cache.
+    graph_skip: Option<GraphCacheSkip>,
 }
 
 struct TimedAnalysis {
@@ -460,16 +459,12 @@ struct TimedAnalysis {
     elapsed_ms: f64,
 }
 
-fn discover_analysis_entry_points(input: &AnalysisCoreSharedInput<'_>) -> TimedEntryPoints {
+fn discover_analysis_entry_points(
+    input: &AnalysisCoreSharedInput<'_>,
+    modules: &[extract::ModuleInfo],
+) -> TimedEntryPoints {
     let t = Instant::now();
-    let (entry_points, spans) = discover_all_entry_points(DiscoverAllEntryPointsInput {
-        config: input.config,
-        files: input.files,
-        workspaces: input.workspaces,
-        root_pkg: input.root_pkg,
-        workspace_pkgs: input.workspace_pkgs,
-        plugin_result: input.plugin_result,
-    });
+    let (entry_points, spans) = discover_all_entry_points(input, modules);
     let elapsed_ms = t.elapsed().as_secs_f64() * 1000.0;
     let summary = discover::summarize_entry_points(&entry_points.all);
     let count = entry_points.all.len();
@@ -510,7 +505,7 @@ fn build_analysis_graph_timed(
         input.files,
         &project.modules,
     );
-    let mut graph = build_analysis_graph(&mut BuildAnalysisGraphInput {
+    let (mut graph, graph_skip) = build_analysis_graph(&mut BuildAnalysisGraphInput {
         config: input.config,
         plugin_result: input.plugin_result,
         project,
@@ -528,6 +523,7 @@ fn build_analysis_graph_timed(
     TimedGraph {
         graph,
         elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
+        graph_skip,
     }
 }
 
@@ -643,7 +639,11 @@ struct BuildAnalysisGraphInput<'a> {
 /// both credit steps, and persists the graph plus resolver outputs for next
 /// time. The cache is gated on `config.no_cache` and is a strict performance
 /// optimization: a cache hit produces identical analysis results.
-fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::ModuleGraph {
+///
+/// The second value names why a run with caching stored no graph cache.
+fn build_analysis_graph(
+    input: &mut BuildAnalysisGraphInput<'_>,
+) -> (graph::ModuleGraph, Option<GraphCacheSkip>) {
     let caching_enabled = !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
@@ -657,8 +657,8 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
             declaration_seeding: input.declaration_seeding,
         })
     });
-    let resolved_payload = current_manifest.as_ref().and_then(|_| {
-        graph_cache::cache_resolved_project(&input.config.root, input.files, input.project)
+    let resolved_payload = current_manifest.as_ref().map(|(_, input_files)| {
+        graph_cache_manifest::payload(input.config, input.files, input_files, input.project)
     });
     production_scope::neutralize(&mut input.project.modules, input.excluded);
     command_credits::synthesize_command_script_edges(
@@ -682,24 +682,11 @@ fn build_analysis_graph(input: &mut BuildAnalysisGraphInput<'_>) -> graph::Modul
     credit_package_path_references(&mut graph, input.modules, input.excluded);
     credit_workspace_package_usage(&mut graph, &input.project.modules, input.workspaces);
 
-    if let Some(manifest) = current_manifest {
-        let Some(resolved_project) = resolved_payload else {
-            return graph;
-        };
-        let store = graph_cache::GraphCacheStore {
-            version: graph_cache::GRAPH_CACHE_VERSION,
-            manifest,
-            graph,
-            resolved_project,
-        };
-        store.save(input.config.cache_target());
-        // `save` borrows the store, so the built graph moves back out. The
-        // warm path loads an identical graph from the same blob (the
-        // cold-vs-warm correctness gate proves this).
-        return store.graph;
+    if let (Some((manifest, _)), Some(payload)) = (current_manifest, resolved_payload) {
+        return graph_cache_manifest::store(input.config, manifest, graph, payload);
     }
 
-    graph
+    (graph, None)
 }
 
 fn load_workspace_packages(
@@ -837,11 +824,7 @@ fn analyze_root_scripts(
     } else {
         pkg_scripts.clone()
     };
-    scripts_to_analyze.extend(scripts::config_task_scripts(
-        &config.root,
-        "",
-        config.production(),
-    ));
+    scripts_to_analyze.extend(scripts::config_task_scripts(config, &config.root, ""));
     if scripts_to_analyze.is_empty() {
         return;
     }
@@ -857,13 +840,14 @@ fn analyze_root_scripts(
         scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
     );
     plugin_result.script_used_packages = std::mem::take(&mut script_analysis.used_packages);
-    plugin_result.merge_into(deps.registry.resolve_script_config_files(
+    let resolve_input = plugins::registry::ScriptConfigResolveInput::for_package(
         &script_analysis.binary_config_files,
         &config.root,
-        &config.root,
         "",
+        config,
         deps.all_dep_set,
-    ));
+    );
+    plugin_result.merge_into(deps.registry.resolve_script_config_files(&resolve_input));
 
     for config_file in &script_analysis.config_files {
         if let Some(path) = scripts::normalize_script_entry_pattern("", config_file) {
@@ -925,11 +909,7 @@ fn analyze_one_workspace_scripts(
     } else {
         ws_scripts.clone()
     };
-    scripts_to_analyze.extend(scripts::config_task_scripts(
-        &ws.root,
-        &ws_prefix,
-        config.production(),
-    ));
+    scripts_to_analyze.extend(scripts::config_task_scripts(config, &ws.root, &ws_prefix));
     if scripts_to_analyze.is_empty() {
         return Default::default();
     }
@@ -948,13 +928,14 @@ fn analyze_one_workspace_scripts(
         scripts::IgnoredCommandEntries::new(&config.ignore_command_entries),
     );
     used_packages.extend(std::mem::take(&mut ws_analysis.used_packages));
-    let config_result = deps.registry.resolve_script_config_files(
+    let resolve_input = plugins::registry::ScriptConfigResolveInput::for_package(
         &ws_analysis.binary_config_files,
         &ws.root,
-        &config.root,
         &ws_prefix,
+        config,
         deps.all_dep_set,
     );
+    let config_result = deps.registry.resolve_script_config_files(&resolve_input);
 
     for config_file in &ws_analysis.config_files {
         if let Some(path) = scripts::normalize_script_entry_pattern(&ws_prefix, config_file) {
@@ -978,7 +959,8 @@ fn analyze_one_workspace_scripts(
 
 /// Discover all entry points from static patterns, workspaces, plugins, and infrastructure.
 fn discover_all_entry_points(
-    input: DiscoverAllEntryPointsInput<'_>,
+    input: &AnalysisCoreSharedInput<'_>,
+    modules: &[extract::ModuleInfo],
 ) -> (discover::CategorizedEntryPoints, EntryPointSpans) {
     let _listings = discover::project_read::ListingScope::enter();
     let mut spans = EntryPointSpans::default();
@@ -1054,6 +1036,12 @@ fn discover_all_entry_points(
     spans.plugin_glob_build_ms = plugin_entries.build_ms;
     spans.plugin_glob_match_ms = plugin_entries.match_ms;
     entry_points.extend(plugin_entries.entries);
+    entry_points.extend_support(discover::discover_marked_entry_points(
+        input.plugin_result,
+        &input.config.root,
+        input.files,
+        modules,
+    ));
     spans.plugins_ms = split_ms(&mut mark);
 
     // Dockerfile, Procfile, and fly.toml script calls resolve against the CI command catalog.
@@ -1120,7 +1108,7 @@ fn run_plugins(
     config_candidates: &[std::path::PathBuf],
 ) -> Result<plugins::AggregatedPluginResult, FallowError> {
     let registry = plugins::PluginRegistry::for_config(config);
-    let mut file_paths: Vec<_> = files.iter().map(|f| f.path.clone()).collect();
+    let mut file_paths = plugins::wrangler::plugin_file_paths(config, files, config_candidates);
     let candidate_index = (!config.production()).then(|| {
         plugins::registry::ConfigCandidateIndex::for_project(
             config,
@@ -1711,8 +1699,8 @@ mod tests {
         let symlinks = fallow_types::discover::DiscoveredSymlinks::empty_known();
 
         assert_eq!(
-            resolver_options_hash(&config_a, &[], &[], &symlinks),
-            resolver_options_hash(&config_b, &[], &[], &symlinks),
+            resolver_options_hash(&config_a, &[], &[], &symlinks).0,
+            resolver_options_hash(&config_b, &[], &[], &symlinks).0,
             "root identity is handled separately from resolver options"
         );
     }

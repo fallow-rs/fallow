@@ -211,6 +211,9 @@ pub struct EditorDeadCodeAnalysisOutput {
     /// [`EditorAnalysisSession::analyze_project_with_changed_files`] fills
     /// the map.
     pub source_hashes: FxHashMap<PathBuf, u64>,
+    /// Named re-exports and retained imports for unused exports, used to
+    /// withhold single-document quick fixes that would break importers.
+    pub graph_facts: fallow_engine::fix_plan::GraphFacts,
 }
 
 impl EditorDeadCodeAnalysisOutput {
@@ -220,6 +223,7 @@ impl EditorDeadCodeAnalysisOutput {
             modules: output.modules,
             files: output.files,
             source_hashes: FxHashMap::default(),
+            graph_facts: fallow_engine::fix_plan::GraphFacts::default(),
         }
     }
 }
@@ -599,6 +603,7 @@ impl EditorAnalysisSession {
                 duplication,
                 artifacts: fallow_engine::programmatic::ProjectAnalysisArtifactOptions {
                     retain_complexity_artifacts,
+                    retain_graph: true,
                     changed_files: changed_files.cloned(),
                     source_hashes: fallow_engine::programmatic::SourceHashes::Always,
                     ..Default::default()
@@ -606,8 +611,15 @@ impl EditorAnalysisSession {
             },
         )?;
         let source_hashes = std::mem::take(&mut artifacts.dead_code.file_hashes);
+        let graph_facts = artifacts.dead_code.graph.as_ref().map_or_else(
+            fallow_engine::fix_plan::GraphFacts::default,
+            |graph| {
+                fallow_engine::fix_plan::GraphFacts::from_graph(graph, &artifacts.dead_code.results)
+            },
+        );
         let mut output = EditorProjectAnalysisOutput::from_engine(artifacts.into_output());
         output.dead_code.source_hashes = source_hashes;
+        output.dead_code.graph_facts = graph_facts;
         Ok(self.with_resolved_rule_severities(output))
     }
 
@@ -703,19 +715,22 @@ pub struct EditorAnalysisOutput {
     pub results: EditorAnalysisResults,
     /// Duplication report.
     pub duplication: EditorDuplicationReport,
+    /// Retained re-exports and imports for unused-export quick-fix safety.
+    pub graph_facts: fallow_engine::fix_plan::GraphFacts,
 }
 
 impl EditorAnalysisOutput {
     /// Pair dead-code results with a duplication report.
     #[must_use]
     #[cfg(test)]
-    pub(crate) const fn new(
+    pub(crate) fn new(
         results: EditorAnalysisResults,
         duplication: EditorDuplicationReport,
     ) -> Self {
         Self {
             results,
             duplication,
+            graph_facts: fallow_engine::fix_plan::GraphFacts::default(),
         }
     }
 
@@ -723,6 +738,12 @@ impl EditorAnalysisOutput {
     pub(crate) fn merge_project_output(&mut self, output: EditorProjectAnalysisOutput) {
         self.merge_results(output.dead_code.results);
         self.merge_duplication(output.duplication);
+        self.graph_facts
+            .re_exports
+            .extend(output.dead_code.graph_facts.re_exports);
+        self.graph_facts
+            .imports
+            .extend(output.dead_code.graph_facts.imports);
     }
 
     /// Merge another dead-code results set into this one.

@@ -80,6 +80,14 @@ fn template_head(tpl: &TemplateLiteral<'_>) -> Option<String> {
     Some(text)
 }
 
+/// The complete words of a text before a placeholder: `tsx src/${x}` gives
+/// `tsx `. `None` when the placeholder is a part of the first word.
+fn complete_words(mut head: String) -> Option<String> {
+    let end = head.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    head.truncate(end);
+    (!head.trim().is_empty()).then_some(head)
+}
+
 impl ModuleInfoExtractor {
     /// The process API that a callee or a template tag names.
     pub(super) fn command_api_of(&self, callee: &Expression<'_>) -> Option<CommandApi> {
@@ -197,17 +205,14 @@ impl ModuleInfoExtractor {
         // `` $`tsx src/${x}` `` / `` $`node scripts/build${sfx}.js` `` end
         // mid-word on an interpolated argument. Drop any trailing partial word
         // before the first interpolation so only complete tokens are recorded.
-        let head = if !expr.quasi.expressions.is_empty() && !head.ends_with(char::is_whitespace) {
-            let Some(last_ws) = head.rfind(char::is_whitespace) else {
-                return;
-            };
-            head[..=last_ws].to_string()
+        let head = if expr.quasi.expressions.is_empty() {
+            Some(head).filter(|head| !head.trim().is_empty())
         } else {
-            head
+            complete_words(head)
         };
-        if head.trim().is_empty() {
+        let Some(head) = head else {
             return;
-        }
+        };
         self.command_invocations.push(CommandInvocation {
             command: head,
             args: Vec::new(),

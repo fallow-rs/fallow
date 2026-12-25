@@ -185,7 +185,7 @@ test("guardBrokenStdout rethrows non-EPIPE stdout errors (exit 1)", () => {
   assert.doesNotMatch(res.stderr, /is not a function/, "guard must be present, not absent");
 });
 
-test("isVersionQuery recognizes --version, -V, and -v as the first argument", () => {
+test("isVersionQuery recognizes --version, -V, and -v as the first argument or after root options", () => {
   const { isVersionQuery } = require(RUN_BINARY);
   assert.equal(isVersionQuery(["node", "fallow", "--version"]), true);
   assert.equal(isVersionQuery(["node", "fallow", "-V"]), true);
@@ -194,14 +194,112 @@ test("isVersionQuery recognizes --version, -V, and -v as the first argument", ()
     true,
     "-v must append the verified line too",
   );
+  assert.equal(isVersionQuery(["node", "fallow", "--quiet", "--version"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--quiet", "-v"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-q", "-V"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-qv"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root", "/tmp/project", "--version"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root=/tmp/project", "-V"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "-r", "/tmp/project", "-v"]), true);
+  assert.equal(isVersionQuery(["node", "fallow", "--root", "/tmp/project", "--quiet", "-v"]), true);
   assert.equal(isVersionQuery(["node", "fallow"]), false);
   assert.equal(isVersionQuery(["node", "fallow", "dead-code"]), false);
   assert.equal(
     isVersionQuery(["node", "fallow", "dead-code", "-v"]),
     false,
-    "-v only counts as the first arg",
+    "-v after a subcommand is not a root version query",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--root", "/tmp/project", "dead-code", "-v"]),
+    false,
+    "stops at subcommand after root options",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--root", "--version"]),
+    false,
+    "--version consumed as --root value is not a version query",
+  );
+  assert.equal(isVersionQuery(["node", "fallow", "--", "--version"]), false, "stops at --");
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--help", "--version"]),
+    false,
+    "help precedes version",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--format", "json", "-v"]),
+    false,
+    "JSON format suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "-f", "json", "-v"]),
+    false,
+    "-f json suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--format=json", "-V"]),
+    false,
+    "--format=json suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "-f=json", "--version"]),
+    false,
+    "-f=json suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "-v", "--format", "json"]),
+    false,
+    "trailing --format json suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "-v"], { FALLOW_FORMAT: "json" }),
+    false,
+    "FALLOW_FORMAT=json suppresses plain-text verified status line",
+  );
+  assert.equal(
+    isVersionQuery(["node", "fallow", "--format", "human", "-v"], { FALLOW_FORMAT: "json" }),
+    true,
+    "explicit human format overrides FALLOW_FORMAT=json",
   );
 });
+
+test(
+  "launcher prints verified status line when root flags precede version flag",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { env } = installFakeBinary(t, 'process.stdout.write("fallow 3.5.0\\n");\n');
+    for (const args of [
+      ["--quiet", "--version"],
+      ["--root", "/tmp/project", "-v"],
+      ["-q", "-V"],
+    ]) {
+      const result = spawnSync(process.execPath, [path.join(BIN_DIR, "fallow"), ...args], {
+        encoding: "utf8",
+        env,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(
+        result.stdout,
+        /verified: skipped \(FALLOW_SKIP_BINARY_VERIFY is set\)/,
+        `expected verified status line for args ${JSON.stringify(args)}, got:\n${result.stdout}`,
+      );
+    }
+
+    const jsonResult = spawnSync(
+      process.execPath,
+      [path.join(BIN_DIR, "fallow"), "--format", "json", "-v"],
+      {
+        encoding: "utf8",
+        env,
+      },
+    );
+    assert.equal(jsonResult.status, 0, jsonResult.stderr);
+    assert.doesNotMatch(
+      jsonResult.stdout,
+      /verified:/,
+      `JSON version query must not append verified line, got:\n${jsonResult.stdout}`,
+    );
+  },
+);
 
 test("describeVerified annotates the resolved version's signing status", () => {
   const { describeVerified } = require(RUN_BINARY);
@@ -258,7 +356,7 @@ test("resolveTypeAwareCompanion accepts only an exact matching package", (t) => 
 // devDependency only into the project node_modules, where the wrapper package
 // cannot resolve it, so the launcher also resolves from the project root. It
 // accepts that companion only when the running `fallow` package is in the same
-// node_modules tree, so a global install never runs a project's companion.
+// node_modules tree.
 function writeProjectCompanion(t, version) {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-type-aware-project-"));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -401,6 +499,77 @@ test("missingPlatformPackageMessage names the detected libc and the reinstall fl
   assert.doesNotMatch(
     missingPlatformPackageMessage("@fallow-cli/darwin-arm64", undefined),
     /--libc/,
+  );
+});
+
+// Bun with `linker = "isolated"` and `globalStore = true`: each project links
+// its packages to separate directories of one shared store (issue #7410).
+function writeBunStoreProjects(t, version) {
+  const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fallow-bun-store-")));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const storePackage = (store, name) => {
+    const dir = path.join(work, store, `${name}@${version}-0a1b2c`, "node_modules", name);
+    fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version }));
+    fs.writeFileSync(path.join(dir, `${name}.mjs`), "#!/usr/bin/env node\n");
+    return dir;
+  };
+  const project = (name, links) => {
+    const nodeModules = path.join(work, name, "node_modules");
+    fs.mkdirSync(nodeModules, { recursive: true });
+    for (const [link, target] of Object.entries(links)) {
+      fs.symlinkSync(target, path.join(nodeModules, link), "junction");
+    }
+    return {
+      root: path.join(work, name),
+      startedPath: path.join(nodeModules, "fallow", "bin", "fallow"),
+    };
+  };
+  const fallow = storePackage("links", "fallow");
+  const companion = storePackage("links", "fallow-type-aware");
+  const foreign = storePackage("other-links", "fallow-type-aware");
+  const command = path.join(work, "bin", "fallow");
+  return {
+    launcherDir: path.join(fallow, "scripts"),
+    companion: path.join(companion, "fallow-type-aware.mjs"),
+    command,
+    linkCommand: (target) => {
+      fs.mkdirSync(path.dirname(command), { recursive: true });
+      fs.rmSync(command, { force: true });
+      fs.symlinkSync(path.join(target.root, "node_modules", "fallow"), command, "junction");
+    },
+    own: project("own", { fallow, "fallow-type-aware": companion }),
+    withoutCompanion: project("without", { fallow }),
+    foreignCompanion: project("foreign", { fallow, "fallow-type-aware": foreign }),
+  };
+}
+
+test("resolveTypeAwareCompanion uses the Bun global store only for the project that started fallow", (t) => {
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  const { launcherDir, companion, command, linkCommand, own, withoutCompanion, foreignCompanion } =
+    writeBunStoreProjects(t, "3.8.0");
+  const resolve = (version, cwd, startedPath) =>
+    resolveTypeAwareCompanion(version, undefined, undefined, cwd.root, launcherDir, startedPath);
+
+  assert.equal(resolve("3.8.0", own, own.startedPath), companion);
+  assert.equal(resolve("3.9.0", own, own.startedPath), undefined, "another version");
+  assert.equal(
+    resolve("3.8.0", own, withoutCompanion.startedPath),
+    undefined,
+    "the fallow of another install, from the same store, in this project",
+  );
+  linkCommand(withoutCompanion);
+  assert.equal(resolve("3.8.0", own, command), undefined, "a global fallow in this project");
+  linkCommand(own);
+  assert.equal(
+    resolve("3.8.0", withoutCompanion, command),
+    companion,
+    "a global fallow with its own companion",
+  );
+  assert.equal(
+    resolve("3.8.0", foreignCompanion, foreignCompanion.startedPath),
+    undefined,
+    "a companion outside the store of the running fallow",
   );
 });
 

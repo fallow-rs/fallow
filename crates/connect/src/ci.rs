@@ -10,11 +10,10 @@ use serde_json::Value;
 
 use crate::ci_input_file::{read_envelope, read_text_file};
 use crate::error::{emit_coded_error_with_style, emit_input_error_with_style};
-use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::url_encode_path_segment;
 use crate::http::{
-    RETRY_MAX_WAIT_SECONDS, ResponseBodyReader, SendCompactJson, sanitize_network_error,
-    should_retry_status, try_api_agent,
+    RETRY_MAX_WAIT_SECONDS, SendCompactJson, sanitize_network_error, should_retry_status,
+    try_api_agent,
 };
 use crate::retry_policy::RetryPolicy;
 #[path = "ci_check_run.rs"]
@@ -24,6 +23,8 @@ use crate::ci_plan::{emit_ci_command_json, emit_pr_comment_post_plan};
 mod markers;
 #[path = "ci_pr_comment_post.rs"]
 mod pr_comment_post;
+#[path = "ci_provider_request.rs"]
+mod provider_request;
 #[path = "ci_provider_state.rs"]
 mod provider_state;
 #[path = "ci_review_post.rs"]
@@ -32,7 +33,8 @@ mod review_post;
 use check_run::{PostCheckRunInput, post_check_run};
 use markers::{extract_fallow_fingerprint, parse_resolution_marker};
 use pr_comment_post::{PostPrCommentInput, post_pr_comment};
-use provider_state::{ProviderStateError, github_graphql_url, load_provider_state};
+use provider_request::{ProviderRequestError, read_json_response};
+use provider_state::{ProviderStateError, github_graphql_url, github_token, load_provider_state};
 use review_post::{PostReviewInput, post_review};
 
 pub enum CiCommand {
@@ -311,7 +313,7 @@ fn reconcile_review(
             return emit_coded_error_with_style(
                 e.message(),
                 e.code(),
-                NETWORK_FAILURE,
+                e.exit_code(),
                 output,
                 json_style,
             );
@@ -703,7 +705,7 @@ fn load_github_review_threads(
     state: &mut ProviderState,
     conn: GithubConnection<'_>,
     review_id: Option<&ReviewId>,
-) -> Result<(), String> {
+) -> Result<(), ProviderRequestError> {
     let GithubConnection {
         agent,
         repo,
@@ -730,9 +732,7 @@ fn load_github_review_threads(
         });
         let value = github_post_json(agent, &github_graphql_url(api), token, &payload)?;
         if value.get("errors").is_some() {
-            return Err(format!(
-                "GitHub GraphQL reviewThreads query failed: {value}"
-            ));
+            return Err(format!("GitHub GraphQL reviewThreads query failed: {value}").into());
         }
         let threads = value
             .pointer("/data/repository/pullRequest/reviewThreads/nodes")
@@ -765,7 +765,8 @@ fn load_github_review_threads(
         if page == 100 {
             return Err(
                 "GitHub reviewThreads pagination exceeded 100 pages; refusing partial provider state"
-                    .to_owned(),
+                    .to_owned()
+                    .into(),
             );
         }
         cursor = Some(next_cursor);
@@ -1233,7 +1234,7 @@ fn load_gitlab_authenticated_user(
     agent: &ureq::Agent,
     api: &str,
     token: &str,
-) -> Result<GitlabAuthenticatedUser, String> {
+) -> Result<GitlabAuthenticatedUser, ProviderRequestError> {
     let value = gitlab_get_json(agent, &format!("{api}/user"), token)?;
     let id = value
         .get("id")
@@ -1648,12 +1649,6 @@ fn require_target<'a>(label: &str, target: Option<&'a str>) -> Result<&'a str, S
         .ok_or_else(|| format!("{label} id is required"))
 }
 
-fn github_token() -> Result<String, String> {
-    std::env::var("GH_TOKEN")
-        .or_else(|_| std::env::var("GITHUB_TOKEN"))
-        .map_err(|_| "GitHub reconciliation requires GH_TOKEN or GITHUB_TOKEN".to_owned())
-}
-
 fn process_env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
@@ -1715,8 +1710,12 @@ fn gitlab_api_url(explicit: Option<&str>) -> String {
         .to_owned()
 }
 
-fn github_get_json(agent: &ureq::Agent, url: &str, token: &str) -> Result<Value, String> {
-    with_rate_limit_retry("GitHub", || {
+fn github_get_json(
+    agent: &ureq::Agent,
+    url: &str,
+    token: &str,
+) -> Result<Value, ProviderRequestError> {
+    with_rate_limit_retry("GitHub", token, || {
         agent
             .get(url)
             .header("Authorization", &format!("Bearer {token}"))
@@ -1732,8 +1731,8 @@ fn github_post_json(
     url: &str,
     token: &str,
     payload: &Value,
-) -> Result<Value, String> {
-    with_rate_limit_retry("GitHub", || {
+) -> Result<Value, ProviderRequestError> {
+    with_rate_limit_retry("GitHub", token, || {
         agent
             .post(url)
             .header("Authorization", &format!("Bearer {token}"))
@@ -1752,9 +1751,10 @@ fn github_create_json(
     url: &str,
     token: &str,
     payload: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, ProviderRequestError> {
     with_retryable_status(
         "GitHub",
+        token,
         |status| status == 429,
         || {
             agent
@@ -1773,8 +1773,8 @@ fn github_patch_json(
     url: &str,
     token: &str,
     payload: &Value,
-) -> Result<Value, String> {
-    with_rate_limit_retry("GitHub", || {
+) -> Result<Value, ProviderRequestError> {
+    with_rate_limit_retry("GitHub", token, || {
         agent
             .patch(url)
             .header("Authorization", &format!("Bearer {token}"))
@@ -1785,7 +1785,11 @@ fn github_patch_json(
     })
 }
 
-fn gitlab_get_json(agent: &ureq::Agent, url: &str, token: &str) -> Result<Value, String> {
+fn gitlab_get_json(
+    agent: &ureq::Agent,
+    url: &str,
+    token: &str,
+) -> Result<Value, ProviderRequestError> {
     gitlab_get_page(agent, url, token).map(|(value, _)| value)
 }
 
@@ -1795,7 +1799,7 @@ fn gitlab_get_page(
     agent: &ureq::Agent,
     url: &str,
     token: &str,
-) -> Result<(Value, Option<bool>), String> {
+) -> Result<(Value, Option<bool>), ProviderRequestError> {
     with_retryable_response(
         "GitLab",
         should_retry_status,
@@ -1812,7 +1816,7 @@ fn gitlab_get_page(
                 .get("x-next-page")
                 .and_then(|value| value.to_str().ok())
                 .map(|value| !value.trim().is_empty());
-            read_json_response(response, "GitLab").map(|value| (value, next_page))
+            read_json_response(response, "GitLab", token).map(|value| (value, next_page))
         },
     )
 }
@@ -1834,9 +1838,10 @@ fn gitlab_create_json(
     url: &str,
     token: &str,
     payload: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, ProviderRequestError> {
     with_retryable_status(
         "GitLab",
+        token,
         |status| status == 429,
         || {
             agent
@@ -1854,8 +1859,8 @@ fn gitlab_put_json(
     url: &str,
     token: &str,
     payload: &Value,
-) -> Result<Value, String> {
-    with_rate_limit_retry("GitLab", || {
+) -> Result<Value, ProviderRequestError> {
+    with_rate_limit_retry("GitLab", token, || {
         agent
             .put(url)
             .header("Authorization", &format!("Bearer {token}"))
@@ -1880,20 +1885,29 @@ fn gitlab_put_json(
 /// `Retry-After` from the server when present, falling back to the floor;
 /// either way it's clamped to `RETRY_MAX_WAIT_SECONDS` so a runaway server
 /// can't strand the runner.
-fn with_rate_limit_retry<F>(provider: &str, op: F) -> Result<Value, String>
+fn with_rate_limit_retry<F>(
+    provider: &str,
+    token: &str,
+    op: F,
+) -> Result<Value, ProviderRequestError>
 where
     F: FnMut() -> Result<http::Response<ureq::Body>, ureq::Error>,
 {
-    with_retryable_status(provider, should_retry_status, op)
+    with_retryable_status(provider, token, should_retry_status, op)
 }
 
-fn with_retryable_status<F, P>(provider: &str, should_retry: P, op: F) -> Result<Value, String>
+fn with_retryable_status<F, P>(
+    provider: &str,
+    token: &str,
+    should_retry: P,
+    op: F,
+) -> Result<Value, ProviderRequestError>
 where
     F: FnMut() -> Result<http::Response<ureq::Body>, ureq::Error>,
     P: Fn(u16) -> bool,
 {
     with_retryable_response(provider, should_retry, op, |response| {
-        read_json_response(response, provider)
+        read_json_response(response, provider, token)
     })
 }
 
@@ -1902,11 +1916,11 @@ fn with_retryable_response<F, P, R, T>(
     should_retry: P,
     mut op: F,
     read: R,
-) -> Result<T, String>
+) -> Result<T, ProviderRequestError>
 where
     F: FnMut() -> Result<http::Response<ureq::Body>, ureq::Error>,
     P: Fn(u16) -> bool,
-    R: FnOnce(&mut http::Response<ureq::Body>) -> Result<T, String>,
+    R: FnOnce(&mut http::Response<ureq::Body>) -> Result<T, ProviderRequestError>,
 {
     let policy = RetryPolicy::from_env();
     let max_attempts = policy.max_attempts;
@@ -1933,9 +1947,9 @@ where
                 return read(&mut response);
             }
             Err(e) => {
-                return Err(sanitize_network_error(&format!(
-                    "{provider} request failed: {e}"
-                )));
+                return Err(
+                    sanitize_network_error(&format!("{provider} request failed: {e}")).into(),
+                );
             }
         }
     }
@@ -1969,23 +1983,6 @@ fn parse_retry_after(headers: &http::HeaderMap) -> Option<u64> {
     let header = headers.get("Retry-After")?;
     let raw = header.to_str().ok()?.trim();
     raw.parse::<u64>().ok()
-}
-
-fn read_json_response(
-    response: &mut impl ResponseBodyReader,
-    provider: &str,
-) -> Result<Value, String> {
-    if !(200..300).contains(&response.status()) {
-        let status = response.status();
-        let body = response.read_to_string().unwrap_or_default();
-        return Err(format!(
-            "{provider} request failed with HTTP {status}: {}",
-            body.trim()
-        ));
-    }
-    response
-        .read_json::<Value>()
-        .map_err(|e| format!("{provider} response was not valid JSON: {e}"))
 }
 
 /// Resolved `FALLOW_BOT_LOGIN` state, read once per provider load and threaded
@@ -3131,84 +3128,12 @@ mod tests {
         ));
     }
 
-    // --- read_json_response: non-2xx path (lines 1288-1303) ---
-
     #[test]
     fn gitlab_has_more_pages_trusts_next_page_header_over_page_size() {
         assert!(gitlab_has_more_pages(Some(true), 99));
         assert!(!gitlab_has_more_pages(Some(false), 100));
         assert!(gitlab_has_more_pages(None, 100));
         assert!(!gitlab_has_more_pages(None, 99));
-    }
-
-    #[test]
-    fn read_json_response_error_on_non_2xx_status() {
-        struct StubReader {
-            status_code: u16,
-            body_text: String,
-        }
-        impl ResponseBodyReader for StubReader {
-            fn status(&self) -> u16 {
-                self.status_code
-            }
-
-            fn read_json<T: serde::de::DeserializeOwned>(&mut self) -> Result<T, ureq::Error> {
-                unreachable!("only called on 2xx, not in this test")
-            }
-
-            fn read_to_string(&mut self) -> Result<String, ureq::Error> {
-                Ok(std::mem::take(&mut self.body_text))
-            }
-        }
-
-        let mut stub = StubReader {
-            status_code: 403,
-            body_text: "Forbidden".to_owned(),
-        };
-        let result = read_json_response(&mut stub, "GitHub");
-        assert!(result.is_err());
-        let msg = result.unwrap_err();
-        assert!(msg.contains("403"), "error should mention status code");
-        assert!(msg.contains("Forbidden"), "error should include body");
-    }
-
-    #[test]
-    fn read_json_response_success_parses_json() {
-        struct SuccessReader {
-            body: serde_json::Value,
-        }
-        impl ResponseBodyReader for SuccessReader {
-            fn status(&self) -> u16 {
-                200
-            }
-
-            #[expect(
-                clippy::unwrap_in_result,
-                reason = "test helper: a panic fails the test"
-            )]
-            fn read_json<T: serde::de::DeserializeOwned>(&mut self) -> Result<T, ureq::Error> {
-                // Serialize to string and back to produce the generic T
-                let s = serde_json::to_string(&self.body).unwrap();
-                Ok(serde_json::from_str(&s).unwrap())
-            }
-
-            fn read_to_string(&mut self) -> Result<String, ureq::Error> {
-                unreachable!("not called on 2xx")
-            }
-        }
-
-        let mut reader = SuccessReader {
-            body: serde_json::json!({ "ok": true }),
-        };
-        let result = read_json_response(&mut reader, "GitHub");
-        assert!(result.is_ok());
-        assert_eq!(
-            result
-                .unwrap()
-                .get("ok")
-                .and_then(serde_json::Value::as_bool),
-            Some(true)
-        );
     }
 
     #[test]

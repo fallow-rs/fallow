@@ -549,6 +549,56 @@ fn project_glob_does_not_walk_node_modules_symlinks() {
     );
 }
 
+/// Issue #7209: a glob can name project configs that discovery does not find
+/// by their file name.
+#[test]
+fn project_glob_reads_named_configs_and_skips_the_other_configs() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    let write = |file: &str, setup: &str| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        let source = format!(
+            "export default {{ test: {{ environment: 'happy-dom', setupFiles: ['{setup}'] }} }};"
+        );
+        std::fs::write(path, source).expect("write config");
+    };
+    write("packages/a/vitest.config.rsc.mts", "config/rsc.ts");
+    write("apps/b/vitest.config.e2e.ts", "config/e2e.ts");
+    write("apps/b/vitest.config.other.ts", "config/other.ts");
+    write("packages/old/vitest.config.rsc.mts", "config/old.ts");
+    write("web/packages/c/vitest.config.rsc.mts", "config/web.ts");
+    let read = |root_dir: &str| {
+        let source = format!(
+            "export default {{ root: '{root_dir}', test: {{ projects: [
+                'packages/*/vitest.config.*.mts',
+                '<rootDir>/apps/*/vitest.config.{{e2e,unit}}.ts',
+                '!packages/old',
+            ] }} }};"
+        );
+        VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), &source, root)
+    };
+    let web = read("web").setup_files;
+    assert!(
+        web.contains(&root.join("web/packages/c/config/web.ts"))
+            && !web.contains(&root.join("packages/a/config/rsc.ts")),
+        "an entry resolves from the Vitest root: {web:?}"
+    );
+    let result = read(".");
+    let used = |file: &str| result.setup_files.contains(&root.join(file));
+    assert!(used("packages/a/config/rsc.ts"), "{:?}", result.setup_files);
+    assert!(used("apps/b/config/e2e.ts"), "{:?}", result.setup_files);
+    assert!(!used("apps/b/config/other.ts"), "{:?}", result.setup_files);
+    assert!(!used("packages/old/config/old.ts"), "a negated glob");
+    assert!(
+        result
+            .referenced_dependencies
+            .contains(&"happy-dom".to_string()),
+        "{:?}",
+        result.referenced_dependencies
+    );
+}
+
 /// A project glob whose literal base is inside `node_modules` names a
 /// dependency, not a project of the analyzed repository.
 #[test]
@@ -558,9 +608,17 @@ fn project_glob_with_a_node_modules_base_gives_nothing() {
     let config = root.join("node_modules/pkg/a/vitest.config.ts");
     std::fs::create_dir_all(config.parent().expect("parent")).expect("create dir");
     std::fs::write(&config, "").expect("write config");
-    assert!(project_config_paths("node_modules/pkg/*/vitest.config.ts", root, root).is_empty());
     assert!(
-        project_config_paths("*/vitest.config.ts", &root.join("node_modules/pkg"), root).is_empty()
+        project_config_paths("node_modules/pkg/*/vitest.config.ts", root, root, &[]).is_empty()
+    );
+    assert!(
+        project_config_paths(
+            "*/vitest.config.ts",
+            &root.join("node_modules/pkg"),
+            root,
+            &[]
+        )
+        .is_empty()
     );
 }
 
@@ -686,19 +744,6 @@ fn an_installed_vitest_link_out_of_the_project_is_not_read() {
         .resolve_fixture(&dir.join("vitest.config.ts"), source, &dir)
         .jsx_import_sources;
     assert!(rules.is_empty(), "{rules:?}");
-}
-
-#[test]
-fn vitest_range_max_major_reads_the_upper_major() {
-    assert_eq!(range_max_major("^4.0.0"), Some(4));
-    assert_eq!(range_max_major("~4.1.11"), Some(4));
-    assert_eq!(range_max_major("4.x"), Some(4));
-    assert_eq!(range_max_major("^4.0.0 || ^5.0.0"), Some(5));
-    assert_eq!(range_max_major("npm:vitest@^3.2.0"), Some(3));
-    assert_eq!(range_max_major(">=4"), None);
-    assert_eq!(range_max_major("latest"), None);
-    assert_eq!(range_max_major("catalog:"), None);
-    assert_eq!(range_max_major("*"), None);
 }
 
 #[test]
@@ -1394,10 +1439,10 @@ fn test_alias_object_form_virtual_module() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js")),
         "local mock file should be seeded as a support entry point: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
     assert!(
         result
@@ -1423,7 +1468,7 @@ fn test_alias_array_form_with_find_replacement() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js"))
     );
 }
@@ -1449,11 +1494,11 @@ fn test_alias_resolve_replacement_for_scoped_mock() {
         )]
     );
     assert!(
-        result.setup_files.contains(&std::path::PathBuf::from(
+        result.test_alias_files.contains(&std::path::PathBuf::from(
             "/project/__mocks__/@scope/pkg.ts"
         )),
         "scoped mock file should be seeded: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
     assert!(
         result
@@ -1486,7 +1531,7 @@ fn test_alias_projects_nested() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/test/mock/vscode.js"))
     );
 }
@@ -1518,7 +1563,7 @@ fn test_alias_projects_nested_new_url_pathname() {
     );
     assert!(
         result
-            .setup_files
+            .test_alias_files
             .contains(&std::path::PathBuf::from("/project/space/test-alias-to.ts"))
     );
 }
@@ -1538,14 +1583,14 @@ fn test_alias_directory_target_not_seeded_as_entry_point() {
         vec![("@/".to_string(), "src".to_string())]
     );
     assert!(
-        result.setup_files.is_empty(),
+        result.test_alias_files.is_empty(),
         "directory alias target should not be seeded: {:?}",
-        result.setup_files
+        result.test_alias_files
     );
 }
 
 #[test]
-fn test_alias_package_to_package_credits_both_no_path_alias() {
+fn test_alias_package_to_package_credits_both_and_maps_the_import() {
     let source = r#"
         export default {
             test: {
@@ -1554,10 +1599,9 @@ fn test_alias_package_to_package_credits_both_no_path_alias() {
         };
     "#;
     let result = resolve_abs(source);
-    assert!(
-        result.path_aliases.is_empty(),
-        "package-to-package alias should emit no path alias: {:?}",
-        result.path_aliases
+    assert_eq!(
+        result.path_aliases,
+        [("lodash-es".to_string(), "npm:lodash".to_string())]
     );
     assert!(
         result
@@ -1942,6 +1986,74 @@ fn project_object_in_a_const_credits_its_setup_files() {
         "the setup file of a project in a const must be credited: {:?}",
         result.setup_files
     );
+}
+
+/// Issue #7208: a project that a config helper returns, such as
+/// `defineVitestProject` of `@nuxt/test-utils`. The helper can add
+/// settings of its own, so the default include stays.
+#[test]
+fn project_in_a_helper_call_credits_its_setup_files() {
+    for project in [
+        "await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } })",
+        "defineVitestProject(mergeConfig(shared, { test: { setupFiles: ['./test/setup.ts'] } }))",
+        "NUXT",
+        "MERGED",
+    ] {
+        let source = format!(
+            "const NUXT = await defineVitestProject({{ test: {{ setupFiles: ['./test/setup.ts'] }} }});
+            const shared = {{ test: {{ name: 'shared' }} }};
+            const MERGED = defineProject(mergeConfig(shared, {{ test: {{ setupFiles: ['./test/setup.ts'] }} }}));
+            export default {{ test: {{ projects: [{project}] }} }};"
+        );
+        let result = resolve(&source);
+        assert_eq!(
+            result.setup_files,
+            [PathBuf::from("/project/test/setup.ts")],
+            "{project}"
+        );
+        assert!(!result.replace_entry_patterns, "{project}");
+    }
+}
+
+/// `@nuxt/test-utils` before 3.22 reads a setup file relative to the Nuxt
+/// `srcDir`, and later versions read it relative to the config directory.
+/// Without an installed version, the config directory goes first.
+#[test]
+fn nuxt_setup_file_resolves_from_the_config_or_the_source_directory() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    for file in [
+        "app/app.vue",
+        "app/test/setup.ts",
+        "test/setup.ts",
+        "tests/setup.ts",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, "").expect("write file");
+    }
+    let config = "import { defineVitestProject } from '@nuxt/test-utils/config';
+        export default { test: { projects: [
+            await defineVitestProject({ test: { setupFiles: ['../tests/setup.ts'] } }),
+            await defineVitestProject({ test: { setupFiles: ['./test/setup.ts'] } }),
+        ] } };";
+    let manifest = root.join("node_modules/@nuxt/test-utils/package.json");
+    std::fs::create_dir_all(manifest.parent().expect("parent")).expect("create dir");
+    for (version, setup) in [
+        (None, "test/setup.ts"),
+        (Some("3.19.2"), "app/test/setup.ts"),
+        (Some("4.4.0"), "test/setup.ts"),
+    ] {
+        if let Some(version) = version {
+            std::fs::write(&manifest, format!(r#"{{ "version": "{version}" }}"#)).expect("write");
+        }
+        let result = VitestPlugin.resolve_fixture(&root.join("vitest.config.ts"), config, root);
+        assert_eq!(
+            result.setup_files,
+            [root.join("tests/setup.ts"), root.join(setup)],
+            "{version:?}"
+        );
+    }
 }
 
 #[test]

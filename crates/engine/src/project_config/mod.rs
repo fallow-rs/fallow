@@ -50,7 +50,7 @@ pub use loader::load_count;
 pub(crate) use loader::load_snapshot_config;
 pub use loader::{
     ConfigChainSnapshot, ConfigFile, ConfigFileOptions, ConfigLoadError, find_config_file,
-    load_config_file, register_tracked_link_probe,
+    load_config_file, register_tracked_link_probe, try_find_config_file,
 };
 #[cfg(any(test, feature = "testing"))]
 pub use production_flags::ProductionFlags;

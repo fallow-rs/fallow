@@ -30,6 +30,7 @@ impl AuditArtifacts<'_> {
         &'a self,
         options: &'a programmatic::AuditOptions,
         changed_files: FxHashSet<PathBuf>,
+        base_commit: &'a str,
         inherited_base_refs: &'a [String],
     ) -> PreparedAudit<'a, Self> {
         PreparedAudit {
@@ -38,7 +39,7 @@ impl AuditArtifacts<'_> {
             host: self,
             root: self.opts.root,
             cache_dir: self.opts.cache_dir,
-            base_ref: self.base_ref,
+            base_ref: base_commit,
             inherited_base_refs,
             changed_files,
             include_base_sha: true,
@@ -66,7 +67,7 @@ impl AuditHost for AuditArtifacts<'_> {
 
     fn resolve_error(&self, error: &fallow_engine::resolved_run::ResolveError) -> ExitCode {
         emit_input_error(
-            &crate::cli_production::resolve_error_message(error, None),
+            &crate::cli_production::resolve_error_message(error, self.opts.root, None),
             self.opts.output,
         )
     }

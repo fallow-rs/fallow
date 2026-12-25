@@ -16,12 +16,17 @@ pub fn collect_config_search_roots(
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<PathBuf> {
     let workspaces = if config.production() { &[] } else { workspaces };
+    // The Wrangler plugin gets its config files by path. They add no search
+    // root, because a search root applies to the configs of every plugin.
+    let file_paths = file_paths
+        .iter()
+        .filter(|path| !crate::plugins::wrangler::is_config_file(path));
     search_roots(&config.root, file_paths, workspaces)
 }
 
-fn search_roots(
+fn search_roots<'a>(
     root: &Path,
-    file_paths: &[PathBuf],
+    file_paths: impl IntoIterator<Item = &'a PathBuf>,
     workspaces: &[fallow_config::WorkspaceInfo],
 ) -> Vec<PathBuf> {
     let mut roots: rustc_hash::FxHashSet<PathBuf> = rustc_hash::FxHashSet::default();
@@ -49,7 +54,7 @@ fn search_roots(
     );
 
     let mut roots_vec: Vec<_> = roots.into_iter().collect();
-    roots_vec.sort();
+    roots_vec.sort_by(|a, b| fallow_types::cmp_paths(a, b));
     roots_vec
 }
 

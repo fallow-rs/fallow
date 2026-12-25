@@ -1,9 +1,7 @@
 //! Dependency deltas for the decision surface: what a changed `package.json`
 //! adds or moves across a major version, read from the base and head manifest
-//! text, projected onto [`DependencyAnchor`]s. Pure over its inputs; the CLI
-//! reads base text through git and the typed runtime through the base
-//! worktree, and both hand the pairs to [`dependency_anchors_from_manifests`]
-//! so the two routes cannot drift.
+//! text, projected onto [`DependencyAnchor`]s. Pure over its inputs.
+//! `AuditManifestDeltas::read` reads both texts for all routes.
 //!
 //! Firing precision mirrors the public-API rule R1: a manifest yields at most
 //! one "added" candidate set and one "major bump" candidate set, never one
@@ -209,46 +207,6 @@ pub fn is_major_bump(from: &str, to: &str) -> bool {
         return true;
     }
     from_major == 0 && from_minor != to_minor
-}
-
-/// Project manifest pairs onto dependency anchors, one per manifest per kind,
-/// in manifest order. Importer counts come from the graph's package usage; a
-/// package the graph never saw counts zero.
-#[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashMap; the importer map is always built by the engine with the fallow hasher"
-)]
-pub fn dependency_anchors_from_manifests(
-    manifests: &[ManifestPair],
-    package_importers: Option<&FxHashMap<String, PackageImporters>>,
-) -> Vec<DependencyAnchor> {
-    dependency_anchors_from_manifests_with_workspaces(manifests, package_importers, None)
-}
-
-/// Project manifest pairs onto dependency anchors while recognizing both
-/// `workspace:` specifiers and discovered workspace package names as internal
-/// workspace dependency edges.
-#[must_use]
-#[expect(
-    clippy::implicit_hasher,
-    reason = "fallow standardizes on FxHashMap/FxHashSet for engine lookups"
-)]
-pub fn dependency_anchors_from_manifests_with_workspaces(
-    manifests: &[ManifestPair],
-    package_importers: Option<&FxHashMap<String, PackageImporters>>,
-    workspaces: Option<&WorkspaceLookup>,
-) -> Vec<DependencyAnchor> {
-    let mut anchors = Vec::new();
-    for pair in manifests {
-        let deltas = manifest_dependency_deltas_with_workspaces(
-            pair.base.as_deref().unwrap_or(""),
-            &pair.head,
-            workspaces.and_then(|lookup| lookup.names_for(&pair.manifest)),
-        );
-        push_manifest_anchors(&mut anchors, &pair.manifest, &deltas, package_importers);
-    }
-    anchors
 }
 
 /// Project the dependency deltas of one manifest onto its anchors, one per
@@ -460,6 +418,23 @@ fn entry_line(text: &str, section: &str, name: &str) -> u32 {
 mod tests {
     use super::*;
 
+    fn anchors_of(
+        pairs: &[ManifestPair],
+        importers: Option<&FxHashMap<String, PackageImporters>>,
+        workspaces: Option<&WorkspaceLookup>,
+    ) -> Vec<DependencyAnchor> {
+        let mut anchors = Vec::new();
+        for pair in pairs {
+            let deltas = manifest_dependency_deltas_with_workspaces(
+                pair.base.as_deref().unwrap_or(""),
+                &pair.head,
+                workspaces.and_then(|lookup| lookup.names_for(&pair.manifest)),
+            );
+            push_manifest_anchors(&mut anchors, &pair.manifest, &deltas, importers);
+        }
+        anchors
+    }
+
     fn change(
         name: &str,
         section: &str,
@@ -569,7 +544,7 @@ mod tests {
                 },
             );
         }
-        let anchors = dependency_anchors_from_manifests(&pairs, Some(&importers));
+        let anchors = anchors_of(&pairs, Some(&importers), None);
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].entries.len(), 2);
         assert_eq!(anchors[0].importers, 2, "two modules import both packages");
@@ -612,7 +587,7 @@ mod tests {
                 out_of_diff: ids(2..40),
             },
         );
-        let anchors = dependency_anchors_from_manifests(&pairs, Some(&importers));
+        let anchors = anchors_of(&pairs, Some(&importers), None);
         assert_eq!(anchors.len(), 2);
         assert_eq!(anchors[0].kind, DependencyChangeKind::Added);
         assert_eq!(anchors[0].importers, 0);
@@ -673,7 +648,7 @@ mod tests {
         assert_eq!(deltas_raw.workspace_added.len(), 1);
         assert_eq!(deltas_raw.workspace_added[0].name, "@acme/shared");
 
-        let anchors = dependency_anchors_from_manifests(&pairs, None);
+        let anchors = anchors_of(&pairs, None, None);
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].kind, DependencyChangeKind::WorkspaceAdded);
 
@@ -737,8 +712,7 @@ mod tests {
             base: Some(r#"{ "dependencies": {} }"#.to_string()),
             head: r#"{ "dependencies": { "shared": "^1.0.0" } }"#.to_string(),
         }];
-        let anchors =
-            dependency_anchors_from_manifests_with_workspaces(&pairs, None, Some(&lookup));
+        let anchors = anchors_of(&pairs, None, Some(&lookup));
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].kind, DependencyChangeKind::Added);
 
@@ -752,11 +726,7 @@ mod tests {
             "shared".to_string(),
         );
         other.insert("packages/app/package.json".to_string(), "app".to_string());
-        let anchors = dependency_anchors_from_manifests_with_workspaces(
-            &in_workspace,
-            None,
-            Some(&lookup_with_manifests(other)),
-        );
+        let anchors = anchors_of(&in_workspace, None, Some(&lookup_with_manifests(other)));
         assert_eq!(anchors[0].kind, DependencyChangeKind::WorkspaceAdded);
     }
 

@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use fallow_types::extract::StyleImport;
+
 use super::path_info::{extract_package_name, is_bare_specifier};
 use super::types::{ResolveContext, ResolveResult};
 use super::workspace_alias::{aliased_specifier, try_aliased_workspace_package_fallback};
@@ -47,7 +49,7 @@ pub(super) fn try_project_package_outside_root(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
     specifier: &str,
-    style_context: bool,
+    style: StyleImport,
     path: &Path,
 ) -> Option<ResolveResult> {
     if !is_bare_specifier(specifier) || is_inside_project_root(ctx, path) {
@@ -58,5 +60,5 @@ pub(super) fn try_project_package_outside_root(
     if !ctx.workspace_roots.contains_key(package_name.as_str()) {
         return None;
     }
-    try_aliased_workspace_package_fallback(ctx, from_file, specifier, style_context)
+    try_aliased_workspace_package_fallback(ctx, from_file, specifier, style)
 }

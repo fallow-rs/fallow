@@ -370,8 +370,9 @@ impl ModuleInfo {
         Self::release_vec(&mut self.flag_uses);
         self.flag_registry_facts = None;
         self.update_package_facts(|facts| {
+            // `type_package_references` stays: the class member pass reads the
+            // module augmentations of the project.
             facts.package_path_references = Box::default();
-            facts.type_package_references = Box::default();
             facts.bin_path_references = Box::default();
         });
         Self::release_arc_slice(&mut self.whole_object_uses);
@@ -785,6 +786,11 @@ pub struct MemberInfo {
     /// True for `dispose` when the class declares `[Symbol.dispose]` or `[Symbol.asyncDispose]`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pairs_with_symbol_dispose: bool,
+    /// True for declaration-only class members (`declare class` members, `abstract`
+    /// methods/properties, and bodyless method signatures with no implementation).
+    /// These declare type or subclass contracts rather than concrete implementations.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_declaration_only: bool,
 }
 
 /// The kind of member.
@@ -1053,7 +1059,7 @@ impl std::fmt::Display for ExportName {
 
 #[path = "extract_import.rs"]
 mod import;
-pub use import::ImportInfo;
+pub use import::{ImportInfo, StyleImport};
 
 /// How a symbol is imported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

@@ -17,12 +17,12 @@
 use std::process::ExitCode;
 
 use rmcp::ServiceExt;
-use rmcp::transport::stdio;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 mod nearest;
+mod outside_config;
 mod params;
 mod resources;
 mod root_scope;
@@ -31,6 +31,7 @@ pub mod schemas;
 mod scope;
 mod server;
 mod skills;
+mod stdio;
 mod tasks;
 mod tool_guides;
 mod tools;
@@ -42,7 +43,9 @@ mod test_support {
     /// nested PowerShell tree; running them concurrently on a loaded CI runner
     /// multiplies process-spawn latency past the fixture timeouts and they
     /// contend on the shared kill-target registry (issue #2112). A tokio mutex
-    /// is used so async tests can hold the guard across await points.
+    /// is used so async tests can hold the guard across await points. Nextest
+    /// starts a process for each test, so a test that takes this lock also
+    /// needs the `windows-process-tree` group in `.config/nextest.toml`.
     pub static PROCESS_TREE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 }
 
@@ -58,13 +61,26 @@ mod test_support {
 /// The arguments of the process can narrow the advertised tools. An argument
 /// that the server does not know ends it with exit code 2.
 pub fn run_stdio_server() -> ExitCode {
-    run_stdio_server_with_args(std::env::args().skip(1).collect())
+    let args_os: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some((provider, provider_args)) = tools::bundled_provider_invocation(&args_os) {
+        return tools::run_bundled_provider(provider, provider_args);
+    }
+    run_stdio_server_with_args(
+        args_os
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect(),
+    )
 }
 
 /// [`run_stdio_server`] with `args` in place of the process arguments, for a
 /// host process whose own arguments are not server arguments. `args` does not
 /// hold the program name.
 pub fn run_stdio_server_with_args(args: Vec<String>) -> ExitCode {
+    let args_os: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+    if let Some((provider, provider_args)) = tools::bundled_provider_invocation(&args_os) {
+        return tools::run_bundled_provider(provider, provider_args);
+    }
     // The server starts itself again with this flag to run one Code Mode
     // snippet in a process that it can kill.
     if args.iter().any(|arg| arg == tools::CODE_MODE_WORKER_FLAG) {
@@ -178,7 +194,10 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
     }
     let server = server::FallowMcp::with_scope(scope);
     let tasks = server.task_store();
-    let service = server.serve(stdio()).await?;
+    let (stdin, stdout) = rmcp::transport::stdio();
+    let service = server
+        .serve(stdio::StdioTransport::new(stdin, stdout))
+        .await?;
     let waited = service.waiting().await;
     tasks.shutdown().await;
     waited?;

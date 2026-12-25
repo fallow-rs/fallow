@@ -336,7 +336,7 @@ describe("Fallow VS Code extension", () => {
 
   it("leaves duplication settings in the project config for v4", async () => {
     const config = vscode.workspace.getConfiguration("fallow");
-    await config.update("duplication.mode", "mild", vscode.ConfigurationTarget.Workspace);
+    await config.update("duplication.mode", "exact", vscode.ConfigurationTarget.Workspace);
     await config.update("duplication.near", true, vscode.ConfigurationTarget.Workspace);
     await config.update("duplication.threshold", 0, vscode.ConfigurationTarget.Workspace);
     await config.update("duplication.minTokens", 80, vscode.ConfigurationTarget.Workspace);

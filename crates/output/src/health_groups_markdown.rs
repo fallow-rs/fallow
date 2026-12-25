@@ -167,8 +167,9 @@ fn write_group_details(out: &mut String, group: &Value, root_prefix: &str) {
     if findings.is_empty() {
         return;
     }
-    let total = group_finding_total(group).max(findings.len() as u64);
-    let shown = findings.len().min(GROUP_DETAILS_MAX_FINDINGS);
+    let rows = crate::json_function_rows(findings);
+    let total = group_finding_total(group).max(rows.len() as u64);
+    let shown = rows.len().min(GROUP_DETAILS_MAX_FINDINGS);
     let _ = write!(
         out,
         "\n<details>\n<summary><code>{}</code>: {total} finding{}</summary>\n\n",
@@ -177,8 +178,8 @@ fn write_group_details(out: &mut String, group: &Value, root_prefix: &str) {
     );
     out.push_str("| File | Function | Severity | Cyclomatic | Cognitive | CRAP | Lines |\n");
     out.push_str("|:-----|:---------|:---------|:-----------|:----------|:-----|:------|\n");
-    for finding in findings.iter().take(shown) {
-        write_finding_row(out, finding, root_prefix);
+    for row in &rows[..shown] {
+        write_finding_row(out, row, root_prefix);
     }
     let hidden = total.saturating_sub(shown as u64);
     if hidden > 0 {

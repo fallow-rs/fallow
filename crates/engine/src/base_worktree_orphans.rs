@@ -140,9 +140,9 @@ fn worktrees_admin_dir(dir: &Path) -> Option<PathBuf> {
         if metadata.is_dir() {
             return Some(dotgit.join("worktrees"));
         }
-        let contents = fs::read_to_string(&dotgit).ok()?;
+        let contents = fallow_io::read_guard::read_regular_text(&dotgit).ok()?;
         let gitdir = candidate.join(crate::repo_refs::parse_worktree_gitdir(&contents)?);
-        let common = fs::read_to_string(gitdir.join("commondir"))
+        let common = fallow_io::read_guard::read_regular_text(gitdir.join("commondir"))
             .map_or_else(|_| gitdir.clone(), |common| gitdir.join(common.trim()));
         return Some(common.join("worktrees"));
     }
@@ -360,7 +360,7 @@ mod windows_process {
         WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
 
     /// RAII wrapper that calls `CloseHandle` on drop, mirroring `std::mem::drop`
@@ -387,10 +387,13 @@ mod windows_process {
     /// definitively does not exist (`ERROR_INVALID_PARAMETER`) or the wait
     /// reports the process has exited.
     pub fn is_alive(pid: u32) -> bool {
+        // Without `PROCESS_SYNCHRONIZE` the wait always fails, and an exited
+        // process looks alive while another handle to it is open.
+        let access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE;
         // SAFETY: `OpenProcess` accepts any `u32` PID; it either returns a
         // non-null handle we own, or null on failure with `GetLastError`
         // describing why. No memory is borrowed across the FFI boundary.
-        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let raw = unsafe { OpenProcess(access, 0, pid) };
         if raw.is_null() {
             // SAFETY: `GetLastError` reads thread-local storage set by the
             // failing `OpenProcess` call. It has no preconditions.
@@ -441,6 +444,20 @@ mod tests {
         assert!(process_is_alive(1), "an uninspectable process is alive");
         assert!(process_is_alive(0), "process group ids are never probed");
         assert!(process_is_alive(u32::MAX));
+    }
+
+    /// `Child` keeps its handle after `wait`, so the process object still
+    /// exists when the check runs.
+    #[cfg(windows)]
+    #[test]
+    fn an_exited_owner_with_an_open_handle_is_dead() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .expect("spawn cmd");
+        child.wait().expect("wait for cmd");
+        assert!(!process_is_alive(child.id()));
+        assert!(process_is_alive(std::process::id()));
     }
 
     #[cfg(unix)]

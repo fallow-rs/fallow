@@ -147,9 +147,32 @@ pub fn annotation_codeclimate_findings(
     resolver: Option<&OwnershipResolver>,
 ) -> Vec<CodeClimateFinding> {
     let options = resolve_render_options(root);
+    let security_identities: Vec<(Option<u64>, Option<&str>)> = if kind == EnvelopeKind::Security {
+        envelope
+            .get("security_findings")
+            .and_then(serde_json::Value::as_array)
+            .map(|findings| {
+                findings
+                    .iter()
+                    .filter(|finding| fallow_output::wire::security_rule(finding).is_some())
+                    .map(|finding| {
+                        let raw_col = finding.get("col").and_then(serde_json::Value::as_u64);
+                        let finding_id = finding
+                            .get("finding_id")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|id| !id.is_empty());
+                        (raw_col, finding_id)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut cc_rows = collect_annotations(kind, envelope, options.pm)
         .into_iter()
-        .map(|annotation| {
+        .enumerate()
+        .map(|(index, annotation)| {
             let path = annotation.path;
             let line = annotation.line.unwrap_or(1).clamp(1, u64::from(u32::MAX)) as u32;
             let rule_id = annotation.rule_id;
@@ -158,16 +181,35 @@ pub fn annotation_codeclimate_findings(
             } else if rule_id == "fallow/runtime-review-required" {
                 CodeClimateSeverity::Major
             } else if super::sarif::is_dead_code_rule_id(rule_id) {
-                super::sarif::envelope_rule_level_with_config(kind, rule_id, root, report_config)
-                    .as_deref()
-                    .map_or_else(
-                        || annotation_codeclimate_severity(annotation.level),
-                        sarif_level_to_codeclimate,
-                    )
+                super::sarif::envelope_rule_level_with_config(
+                    kind,
+                    envelope,
+                    rule_id,
+                    root,
+                    report_config,
+                )
+                .as_deref()
+                .map_or_else(
+                    || annotation_codeclimate_severity(annotation.level),
+                    sarif_level_to_codeclimate,
+                )
             } else {
                 annotation_codeclimate_severity(annotation.level)
             };
-            let fingerprint = envelope_fingerprint(rule_id, &path, line, &annotation.message);
+            let fingerprint = if kind == EnvelopeKind::Security {
+                let (raw_col, finding_id) =
+                    security_identities.get(index).copied().unwrap_or_default();
+                security_envelope_fingerprint(
+                    rule_id,
+                    &path,
+                    line,
+                    raw_col,
+                    finding_id,
+                    &annotation.message,
+                )
+            } else {
+                envelope_fingerprint(rule_id, &path, line, &annotation.message)
+            };
             CodeClimateFinding {
                 kind: CodeClimateFindingKind::Finding,
                 check_name: rule_id.to_owned(),
@@ -209,7 +251,7 @@ fn saved_native_codeclimate_findings(
     report_config: ConfigFlags<'_>,
     resolver: Option<&OwnershipResolver>,
 ) -> Result<Vec<CodeClimateFinding>, String> {
-    let rules = super::sarif::saved_report_rules(root, report_config);
+    let rules = super::sarif::saved_report_rules(envelope, root, report_config);
     match kind {
         EnvelopeKind::DeadCode | EnvelopeKind::Architecture => {
             let mut results =
@@ -303,28 +345,34 @@ pub fn validate_saved_schema(
     if kind == EnvelopeKind::Security {
         return fallow_output::validate_saved_security_envelope(envelope);
     }
+    let label = envelope_schema_label(kind, envelope);
     let Some(value) = envelope.get("schema_version") else {
+        if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+            return Err(format!(
+                "saved {label} envelope is missing required field `schema_version`"
+            ));
+        }
         // Early Fallow envelopes did not consistently carry a schema version.
         // Their typed shape remains the compatibility check below.
         return Ok(());
     };
     let Some(version) = value.as_u64() else {
         return Err(format!(
-            "saved {} envelope has a non-numeric `schema_version`",
-            envelope_kind_label(kind)
+            "saved {label} envelope has a non-numeric `schema_version`"
         ));
     };
-    let Some(current) = current_schema_version(kind) else {
+    let Some(current) = current_schema_version_for(kind, envelope) else {
         return Ok(());
     };
     if version == 0 || version > u64::from(current) {
         return Err(format!(
-            "unsupported saved {} schema version {version}; this Fallow version supports versions 1 through {current}",
-            envelope_kind_label(kind)
+            "unsupported saved {label} schema version {version}; this Fallow version supports versions 1 through {current}"
         ));
     }
     validate_saved_section_versions(kind, envelope)?;
-    if !saved_schema_is_legacy(kind, envelope) {
+    if (kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope))
+        || !saved_schema_is_legacy(kind, envelope)
+    {
         validate_current_saved_envelope(kind, envelope)?;
     }
     Ok(())
@@ -435,6 +483,7 @@ fn validate_saved_section_versions(
 enum SavedFieldType {
     Array,
     Boolean,
+    Integer,
     Object,
     String,
     UnsignedInteger,
@@ -445,6 +494,7 @@ impl SavedFieldType {
         match self {
             Self::Array => "an array",
             Self::Boolean => "a boolean",
+            Self::Integer => "an integer",
             Self::Object => "an object",
             Self::String => "a string",
             Self::UnsignedInteger => "a non-negative integer",
@@ -455,6 +505,7 @@ impl SavedFieldType {
         match self {
             Self::Array => value.is_array(),
             Self::Boolean => value.is_boolean(),
+            Self::Integer => value.as_i64().is_some(),
             Self::Object => value.is_object(),
             Self::String => value.is_string(),
             Self::UnsignedInteger => value.as_u64().is_some(),
@@ -675,15 +726,20 @@ fn validate_current_audit_envelope(
     kind: EnvelopeKind,
     envelope: &serde_json::Value,
 ) -> Result<(), String> {
+    let is_brief = is_audit_brief_envelope(envelope);
+    let expected_command = if is_brief { "audit-brief" } else { "audit" };
+    let label = envelope_schema_label(kind, envelope);
     let command = require_saved_field(kind, envelope, "command", SavedFieldType::String)?;
-    if command.as_str() != Some("audit") {
-        return Err("saved audit envelope field `command` must be `audit`".to_owned());
+    if command.as_str() != Some(expected_command) {
+        return Err(format!(
+            "saved {label} envelope field `command` must be `{expected_command}`"
+        ));
     }
     let verdict = require_saved_field(kind, envelope, "verdict", SavedFieldType::String)?;
     if !matches!(verdict.as_str(), Some("pass" | "warn" | "fail")) {
-        return Err(
-            "saved audit envelope field `verdict` must be `pass`, `warn`, or `fail`".to_owned(),
-        );
+        return Err(format!(
+            "saved {label} envelope field `verdict` must be `pass`, `warn`, or `fail`"
+        ));
     }
     require_saved_field(
         kind,
@@ -692,6 +748,9 @@ fn validate_current_audit_envelope(
         SavedFieldType::UnsignedInteger,
     )?;
     require_saved_field(kind, envelope, "base_ref", SavedFieldType::String)?;
+    if is_brief {
+        validate_current_audit_brief_fields(kind, envelope)?;
+    }
 
     let summary = require_saved_field(kind, envelope, "summary", SavedFieldType::Object)?;
     for field in [
@@ -746,6 +805,73 @@ fn validate_current_audit_envelope(
     Ok(())
 }
 
+fn validate_current_audit_brief_fields(
+    kind: EnvelopeKind,
+    envelope: &serde_json::Value,
+) -> Result<(), String> {
+    let triage = require_saved_field(kind, envelope, "triage", SavedFieldType::Object)?;
+    require_saved_nested_field(
+        kind,
+        triage,
+        "triage",
+        "files",
+        SavedFieldType::UnsignedInteger,
+    )?;
+    let risk_class = triage.get("risk_class").ok_or_else(|| {
+        "saved audit-brief envelope is missing required field `triage.risk_class`".to_owned()
+    })?;
+    if !matches!(risk_class.as_str(), Some("low" | "medium" | "high")) {
+        return Err(
+            "saved audit-brief envelope field `triage.risk_class` must be `low`, `medium`, or `high`"
+                .to_owned(),
+        );
+    }
+    let review_effort = triage.get("review_effort").ok_or_else(|| {
+        "saved audit-brief envelope is missing required field `triage.review_effort`".to_owned()
+    })?;
+    if !matches!(
+        review_effort.as_str(),
+        Some("glance" | "review" | "deep_dive" | "deep-dive")
+    ) {
+        return Err(
+            "saved audit-brief envelope field `triage.review_effort` must be `glance`, `review`, or `deep_dive`"
+                .to_owned(),
+        );
+    }
+
+    let graph_facts = require_saved_field(kind, envelope, "graph_facts", SavedFieldType::Object)?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "exports_added",
+        SavedFieldType::UnsignedInteger,
+    )?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "api_width_delta",
+        SavedFieldType::Integer,
+    )?;
+    require_saved_nested_field(
+        kind,
+        graph_facts,
+        "graph_facts",
+        "boundaries_touched",
+        SavedFieldType::Array,
+    )?;
+
+    let partition = require_saved_field(kind, envelope, "partition", SavedFieldType::Object)?;
+    require_saved_nested_field(kind, partition, "partition", "units", SavedFieldType::Array)?;
+    require_saved_nested_field(kind, partition, "partition", "order", SavedFieldType::Array)?;
+
+    if let Some(diff_risk) = envelope.get("diff_risk").filter(|value| !value.is_null()) {
+        parse_saved_section::<fallow_output::DiffRiskReport>(diff_risk, "audit-brief diff_risk")?;
+    }
+    Ok(())
+}
+
 // These shapes already enforce complete typed payloads and consistent totals.
 // Additive schema bumps must not restore permissive legacy reconstruction.
 const FIRST_STRICT_CHECK_SCHEMA_VERSION: u32 = 10;
@@ -761,7 +887,7 @@ pub fn saved_schema_is_legacy(kind: EnvelopeKind, envelope: &serde_json::Value) 
     let strict_floor = match kind {
         EnvelopeKind::DeadCode => Some(FIRST_STRICT_CHECK_SCHEMA_VERSION),
         EnvelopeKind::Architecture => Some(FIRST_STRICT_ARCHITECTURE_SCHEMA_VERSION),
-        _ => current_schema_version(kind),
+        _ => current_schema_version_for(kind, envelope),
     };
     strict_floor.is_some_and(|floor| version < u64::from(floor))
         || saved_sections(kind)
@@ -781,6 +907,24 @@ fn saved_section_is_legacy(section: SavedSection, envelope: &serde_json::Value) 
         .and_then(serde_json::Value::as_u64)
         .is_some_and(|version| version >= u64::from(section.first_decoupled_version))
         && saved_schema_is_legacy(section.kind, value)
+}
+
+fn is_audit_brief_envelope(envelope: &serde_json::Value) -> bool {
+    envelope.get("kind").and_then(serde_json::Value::as_str) == Some("audit-brief")
+}
+
+fn current_schema_version_for(kind: EnvelopeKind, envelope: &serde_json::Value) -> Option<u32> {
+    if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+        return Some(fallow_output::wire::render_version("audit-brief"));
+    }
+    current_schema_version(kind)
+}
+
+fn envelope_schema_label(kind: EnvelopeKind, envelope: &serde_json::Value) -> &'static str {
+    if kind == EnvelopeKind::Audit && is_audit_brief_envelope(envelope) {
+        return "audit-brief";
+    }
+    envelope_kind_label(kind)
 }
 
 fn current_schema_version(kind: EnvelopeKind) -> Option<u32> {
@@ -812,7 +956,7 @@ fn parse_saved_section<T: serde::de::DeserializeOwned>(
     value: &serde_json::Value,
     label: &str,
 ) -> Result<T, String> {
-    serde_json::from_value(value.clone())
+    T::deserialize(value)
         .map_err(|error| format!("saved {label} is incompatible with this Fallow version: {error}"))
 }
 
@@ -888,11 +1032,9 @@ fn parse_optional_section<T: serde::de::DeserializeOwned>(
     let Some(value) = envelope.pointer(pointer).filter(|value| !value.is_null()) else {
         return Ok(None);
     };
-    serde_json::from_value(value.clone())
-        .map(Some)
-        .map_err(|error| {
-            format!("saved section `{pointer}` is incompatible with this Fallow version: {error}")
-        })
+    T::deserialize(value).map(Some).map_err(|error| {
+        format!("saved section `{pointer}` is incompatible with this Fallow version: {error}")
+    })
 }
 
 fn native_category(rule_id: &str) -> &'static str {
@@ -922,6 +1064,28 @@ fn sarif_level_to_codeclimate(level: &str) -> CodeClimateSeverity {
         "error" => CodeClimateSeverity::Major,
         "warning" => CodeClimateSeverity::Minor,
         _ => CodeClimateSeverity::Info,
+    }
+}
+
+fn security_envelope_fingerprint(
+    rule_id: &str,
+    path: &str,
+    line: u32,
+    raw_col: Option<u64>,
+    finding_id: Option<&str>,
+    message: &str,
+) -> String {
+    let line_text = line.to_string();
+    let col_text = raw_col.map(|value| value.to_string());
+    match (col_text.as_deref(), finding_id.filter(|id| !id.is_empty())) {
+        (Some(col_text), Some(id)) => {
+            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text, id])
+        }
+        (None, Some(id)) => codeclimate_fingerprint_hash(&[rule_id, path, &line_text, id]),
+        (Some(col_text), None) => {
+            codeclimate_fingerprint_hash(&[rule_id, path, &line_text, col_text, message])
+        }
+        (None, None) => codeclimate_fingerprint_hash(&[rule_id, path, &line_text, message]),
     }
 }
 

@@ -14,7 +14,7 @@ pub enum LicenseCli {
         jwt: Option<String>,
 
         /// Path to a file containing the license JWT.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "jwt")]
         from_file: Option<PathBuf>,
 
         /// Read the license JWT from stdin.
@@ -52,4 +52,45 @@ pub enum LicenseCli {
     },
     /// Remove the local license file.
     Deactivate,
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::LicenseCli;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(subcommand)]
+        command: LicenseCli,
+    }
+
+    #[test]
+    fn activate_rejects_positional_jwt_with_from_file() {
+        let err = TestCli::try_parse_from([
+            "license",
+            "activate",
+            "token.jwt",
+            "--from-file",
+            "path.jwt",
+        ])
+        .err()
+        .expect("conflicting JWT sources must fail parsing");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+
+        let err_reversed = TestCli::try_parse_from([
+            "license",
+            "activate",
+            "--from-file",
+            "path.jwt",
+            "token.jwt",
+        ])
+        .err()
+        .expect("conflicting JWT sources must fail parsing in either order");
+        assert_eq!(
+            err_reversed.kind(),
+            clap::error::ErrorKind::ArgumentConflict
+        );
+    }
 }

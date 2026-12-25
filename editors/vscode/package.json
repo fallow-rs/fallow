@@ -413,7 +413,7 @@
             "thin-wrapper": true,
             "duplicate-prop-shape": true
           },
-          "description": "Toggle individual rules on or off. Uses kebab-case names matching fallow's rules config.",
+          "description": "Show or hide the findings of each rule in the editor only. Uses the kebab-case rule names of the Fallow config. `false` hides a rule. `true` does not turn on a rule that the project config leaves off, such as an opt-in rule: set its severity in the `rules` section of the project config.",
           "properties": {
             "code-duplication": {
               "type": "boolean"
@@ -778,21 +778,13 @@
           "enum": [
             "exact",
             "structural",
-            "loose",
-            "strict",
-            "mild",
-            "weak",
-            "semantic"
+            "loose"
           ],
           "description": "Duplication detection mode.",
           "enumDescriptions": [
             "Match exact AST tokens",
             "Allow consistent local renames",
-            "Normalize all names and literals",
-            "Deprecated alias for exact",
-            "Deprecated alias for exact",
-            "Deprecated alias for exact with normalized strings",
-            "Deprecated alias for loose"
+            "Normalize all names and literals"
           ]
         },
         "fallow.duplication.near": {
@@ -950,12 +942,6 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Re-run the audit verdict automatically when a JS/TS file is saved. Off by default to avoid added latency; the **Fallow: Audit Changed Files** command and the status-bar item run it on demand."
-        },
-        "fallow.diagnostics.statusBar": {
-          "type": "boolean",
-          "default": true,
-          "markdownDescription": "Has no effect. The separate eye button is gone: use **Hide findings in the editor** in the menu of the **Fallow** status bar item, or the **Fallow: Toggle Hide All Findings** command.",
-          "markdownDeprecationMessage": "The Fallow status bar is now one item. Use **Hide findings in the editor** in its menu, or the **Fallow: Toggle Hide All Findings** command."
         },
         "fallow.diagnostics.severity": {
           "type": "string",
@@ -1293,11 +1279,11 @@
     "@types/semver": "7.8.0",
     "@types/vscode": "1.96.0",
     "@types/mocha": "10.0.10",
-    "@vscode/test-electron": "3.1.0",
+    "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",
     "json-schema-to-typescript": "16.0.0",
     "mocha": "11.8.0",
-    "rolldown": "1.4.0",
+    "rolldown": "1.5.1",
     "ovsx": "1.4.0",
     "playwright-core": "1.66.0",
     "typescript": "7.0.2",

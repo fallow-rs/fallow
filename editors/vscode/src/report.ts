@@ -77,7 +77,7 @@ type CheckRows = {
 };
 
 export type CheckResult = Omit<Wire.DeadCodeSection, "findings" | "summary"> &
-  CheckRows & { summary: Wire.CheckSummary };
+  CheckRows & { summary: Wire.CheckSummary & Partial<Wire.ArchitectureSummary> };
 
 export function visibleRuleCounts(result: CheckResult) {
   const counts = result.summary.by_rule;
@@ -109,6 +109,17 @@ function expand({ details, actions, finding_id }: Row) {
   return { ...details, actions, finding_id };
 }
 
+// A function over several limits has one row for each limit. The rows have the
+// same metrics and contributions, so the editor shows the first one.
+function oneRowPerFunction(rows: Wire.HealthFinding[]): Wire.HealthFinding[] {
+  const byFunction = new Map<string, Wire.HealthFinding>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.path, row.line, row.col, row.name]);
+    if (!byFunction.has(key)) byFunction.set(key, row);
+  }
+  return [...byFunction.values()];
+}
+
 // The tree groups check results by category and displays only complexity
 // rows in the health view.
 export function parseReport(text: string): unknown {
@@ -124,17 +135,20 @@ export function parseReport(text: string): unknown {
   if (Object.hasOwn(report, "dupes") || report.kind === "dupes") {
     throw new Error("This report uses dupes. Update Fallow to use duplication.");
   }
-  if (report.dead_code) {
-    const check = report.dead_code;
+  // A run without the dead-code report has the shared analysis in `architecture`.
+  const check = report.dead_code ?? report.architecture;
+  if (check) {
+    const architecture = report.dead_code ? report.architecture : undefined;
     const keys: Record<string, string> = LEGACY_COLLECTIONS;
     for (const key of Object.values(keys)) check[key] = [];
-    for (const row of [...check.findings, ...(report.architecture?.findings ?? [])] as Row[]) {
+    for (const row of [...check.findings, ...(architecture?.findings ?? [])] as Row[]) {
       const key = row.rule === "missing-suppression-reason" ? "stale_suppressions" : keys[row.rule];
       if (key) check[key].push(expand(row));
     }
-    check.summary.by_rule = { ...check.summary.by_rule, ...report.architecture?.summary.by_rule };
+    check.summary.by_rule = { ...check.summary.by_rule, ...architecture?.summary.by_rule };
     report.check = check;
-    if (report._meta) report._meta.check = report._meta.dead_code;
+    if (report._meta)
+      report._meta.check = report.dead_code ? report._meta.dead_code : report._meta.architecture;
   }
   if (report.duplication) {
     report.duplication.clone_groups = report.duplication.findings
@@ -152,6 +166,7 @@ export function parseReport(text: string): unknown {
         ].includes(row.rule),
       )
       .map(expand);
+    report.findings = oneRowPerFunction(report.findings);
   }
   if (report.kind === "security" && report.findings)
     report.security_findings = report.findings.map(expand);

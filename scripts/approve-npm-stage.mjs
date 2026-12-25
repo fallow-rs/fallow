@@ -6,20 +6,25 @@
 // built:
 //
 // 1. It waits until npm lists exactly one stage of `fallow`, at the version
-//    and the `latest` tag, staged by GitHub Actions.
+//    and the dist-tag of the release channel, staged by GitHub Actions. The
+//    dist-tag is `latest` for a stable release and `next` for a release
+//    candidate. npm fixes it at the stage, so an approval cannot change it.
 // 2. It downloads the `npm-tarballs` artifact of the release run and the
 //    staged tarball, and requires equal sha256 digests. It requires each
 //    platform package that the root pins to be public.
 // 3. It runs `npm stage approve` with the terminal attached, for the 2FA.
-// 4. It requires the public version and its SLSA provenance on npm.
+// 4. It requires the public version and its SLSA provenance on npm. For a
+//    release candidate it also requires that `latest` did not move.
 //
 // A stage at another version or tag, a second stage, or a digest mismatch
 // stops the script before the approval. Reject that stage with `npm stage reject` and
 // investigate. See "Publish" step 11 in docs/development/release-procedure.md.
 //
-// Usage: node scripts/approve-npm-stage.mjs --version <X.Y.Z> --run <id>
-//        --commit <sha> [--wait-minutes 90] [--poll-seconds 30]
+// Usage: node scripts/approve-npm-stage.mjs --version <X.Y.Z[-rc.N]> --run <id>
+//        --commit <sha> [--verify-only] [--wait-minutes 90] [--poll-seconds 30]
 //        [--repo owner/name]
+// Pass `--verify-only` to run steps 1 and 2 without calling `npm stage approve`,
+// then approve the verified stage on npmjs.com.
 // The script requires that run <id> is the release dispatch on `main` for
 // that version and commit, before it reads any artifact of the run.
 
@@ -32,16 +37,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { parseReleaseVersion } from "./release-channel.mjs";
+
 const PACKAGE = "fallow";
 const PINNED_WAIT_MINUTES = 15;
 const PROVENANCE = "https://slsa.dev/provenance/v1";
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/u;
 // The trusted publisher of the release workflow stages the root. A stage of
 // another identity did not come from a release run.
 const STAGER = "GitHub Actions";
-// The workflow stages the root without `--tag`, so npm records `latest`. The
-// tag of a stage is fixed, so another tag means another publish command.
-const TAG = "latest";
+const NPM_WEB_STAGES_URL = `https://www.npmjs.com/package/${PACKAGE}?activeTab=versions`;
 
 /** Returns the HTTP status of a HEAD request, or 0 on a network error. */
 const headStatus = async (url) => {
@@ -92,7 +96,7 @@ export const checkStages = (stages, version) => {
     };
   }
   const [stage] = stages;
-  const expected = { packageName: PACKAGE, version, tag: TAG };
+  const expected = { packageName: PACKAGE, version, tag: parseReleaseVersion(version).npmTag };
   for (const [field, value] of Object.entries(expected)) {
     if (stage[field] !== value) {
       return {
@@ -148,12 +152,13 @@ export const parseArguments = (argv) => {
       repo: { type: "string" },
       "wait-minutes": { type: "string", default: "90" },
       "poll-seconds": { type: "string", default: "30" },
+      "verify-only": { type: "boolean", default: false },
     },
     strict: true,
   });
   const version = values.version?.replace(/^v/u, "");
-  if (!version || !VERSION_PATTERN.test(version)) {
-    throw new Error("--version X.Y.Z is required");
+  if (!version || !parseReleaseVersion(version)) {
+    throw new Error("--version X.Y.Z or X.Y.Z-rc.N is required");
   }
   if (!values.run || !/^\d+$/u.test(values.run)) {
     throw new Error("--run <id> of the release run is required");
@@ -173,6 +178,7 @@ export const parseArguments = (argv) => {
     repo: values.repo ?? null,
     waitMinutes,
     pollSeconds,
+    verifyOnly: Boolean(values["verify-only"]),
   };
 };
 
@@ -292,6 +298,46 @@ const verifyPublic = (run, version) => {
   }
 };
 
+/** Reads the current npm dist-tags of the root from `npm dist-tag ls`. */
+const readDistTags = (run) =>
+  Object.fromEntries(
+    run("npm", ["dist-tag", "ls", PACKAGE])
+      .trim()
+      .split("\n")
+      .map((line) => line.split(": ")),
+  );
+
+/**
+ * Requires that a release candidate can leave `latest` alone, before the
+ * approval. Returns the current `latest`, or null for a stable release.
+ */
+const latestBeforeCandidate = (run, release) => {
+  if (!release.prerelease) return null;
+  const { latest } = readDistTags(run);
+  if (parseReleaseVersion(latest)?.channel !== "stable") {
+    throw new Error(
+      `the dist-tag latest of ${PACKAGE} is '${latest ?? ""}', which is not a stable release. Do not approve.`,
+    );
+  }
+  return latest;
+};
+
+/** Requires that the approval of a release candidate moved only `next`. */
+const verifyCandidateTags = (run, release, latestBefore) => {
+  if (!release.prerelease) return;
+  const { latest, next } = readDistTags(run);
+  if (latest !== latestBefore) {
+    throw new Error(
+      `the approval moved latest from ${latestBefore} to ${latest}. Run \`npm dist-tag add ${PACKAGE}@${latestBefore} latest\` now.`,
+    );
+  }
+  if (next !== release.version) {
+    throw new Error(
+      `the dist-tag next of ${PACKAGE} is '${next ?? ""}'; expected ${release.version}`,
+    );
+  }
+};
+
 /**
  * Runs the full check and approval. The commands, the timer and the HTTP
  * check are injectable, so the tests do not call npm, gh, or the registry.
@@ -308,6 +354,7 @@ export const approveNpmStage = async (
   } = {},
 ) => {
   const { version, repo } = options;
+  const release = parseReleaseVersion(version);
   // A tool version manager can pin an npm without `npm stage` inside the
   // repository, so every npm command runs in the temporary folder.
   const run = (command, args, runOptions = {}) =>
@@ -337,13 +384,23 @@ export const approveNpmStage = async (
   await waitForPinnedPackages(verified.pinned, { status, wait, log, now }, options.pollSeconds);
   const { digest } = verified;
 
+  const latestBefore = latestBeforeCandidate(run, release);
+
+  if (options.verifyOnly) {
+    log(
+      `Stage ${stageId} (${PACKAGE}@${version}, sha256 ${digest}) is verified. Approve it on ${NPM_WEB_STAGES_URL}`,
+    );
+    return { stageId, releaseRun, digest, approved: false };
+  }
+
   log("Approving the stage. npm asks for 2FA.");
   run("npm", ["stage", "approve", stageId], { inherit: true });
   verifyPublic(run, version);
+  verifyCandidateTags(run, release, latestBefore);
   log(
     `${PACKAGE}@${version} is public with SLSA provenance. Monitor release run ${releaseRun} until it completes.`,
   );
-  return { stageId, releaseRun, digest };
+  return { stageId, releaseRun, digest, approved: true };
 };
 
 const isMain = () => {

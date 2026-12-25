@@ -9,7 +9,7 @@
   },
   "deterministic_baseline": {
     "schema_version": 1,
-    "mode": "semantic",
+    "mode": "loose",
     "near": true,
     "min_tokens": 10,
     "min_lines": 3,

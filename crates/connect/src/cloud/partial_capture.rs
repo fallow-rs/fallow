@@ -68,10 +68,7 @@ pub fn apply_confidence_cap(
     findings: &mut [RuntimeCoverageFinding],
     snapshot: &CloudRuntimeContext,
 ) {
-    let Some(cap) = snapshot
-        .confidence_cap()
-        .and_then(|cap| cap.to_applied_output())
-    else {
+    let Some(cap) = snapshot.confidence_cap().map(|cap| cap.to_applied_output()) else {
         return;
     };
     for finding in findings {
@@ -92,9 +89,35 @@ pub fn report_verdict(
         return fallow_output::RuntimeCoverageReportVerdict::Unknown;
     }
     if findings.is_empty() {
-        fallow_output::RuntimeCoverageReportVerdict::Clean
-    } else {
+        return fallow_output::RuntimeCoverageReportVerdict::Clean;
+    }
+    let has_cold_code = findings.iter().any(|finding| {
+        matches!(
+            finding.verdict,
+            RuntimeCoverageVerdict::SafeToDelete | RuntimeCoverageVerdict::ReviewRequired
+        )
+    });
+    if has_cold_code {
         fallow_output::RuntimeCoverageReportVerdict::ColdCodeDetected
+    } else {
+        fallow_output::RuntimeCoverageReportVerdict::Unknown
+    }
+}
+
+/// Displayed `(observed, untracked)` function counts after applying any
+/// capture policy. Full captures count `(functions_tracked, functions_untracked)`;
+/// positive-only captures count `(functions_hit, functions_untracked + functions_unhit)`.
+pub fn displayed_capture_counts(snapshot: &CloudRuntimeContext) -> (usize, usize) {
+    let summary = &snapshot.summary;
+    if snapshot.capture_policy.is_some() {
+        (
+            summary.functions_hit,
+            summary
+                .functions_untracked
+                .saturating_add(summary.functions_unhit),
+        )
+    } else {
+        (summary.functions_tracked, summary.functions_untracked)
     }
 }
 
@@ -110,11 +133,7 @@ pub fn cloud_report_summary(
     // function rows that `apply_capture_policy` rewrote to untracked.
     let positive_only = snapshot.capture_policy.is_some();
     let full_capture = |value| (!positive_only).then_some(value);
-    let functions_untracked = if positive_only {
-        summary.functions_untracked + summary.functions_unhit
-    } else {
-        summary.functions_untracked
-    };
+    let (_, functions_untracked) = displayed_capture_counts(snapshot);
     RuntimeCoverageSummary {
         data_source: RuntimeCoverageDataSource::Cloud,
         last_received_at: summary.last_received_at.clone(),
@@ -132,46 +151,28 @@ pub fn cloud_report_summary(
             .and_then(|window| window.deployments_in_period),
         capture_quality,
         capture_policy: positive_only.then_some(RuntimeCoverageCapturePolicy::PositiveOnly),
-        confidence_cap: snapshot
-            .confidence_cap()
-            .and_then(|cap| cap.to_applied_output()),
+        confidence_cap: snapshot.confidence_cap().map(|cap| cap.to_applied_output()),
     }
 }
 
 /// Human-readable explanation line for a cloud confidence cap, or `None` when
-/// no cap was sent. An unrecognized future ceiling is reported explicitly as
-/// unsupported instead of claiming a cap was applied.
+/// no cap was sent.
 pub fn confidence_cap_line(report: &RuntimeCoverageReport) -> Option<String> {
-    if let Some(cap) = report.summary.confidence_cap.as_ref() {
-        let max_label = cap.max.as_str().replace('_', " ");
-        let reasons: Vec<&str> = cap
-            .reasons
-            .iter()
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|reason| !reason.is_empty())
-            .map(confidence_cap_reason_label)
-            .collect();
-        return if reasons.is_empty() {
-            Some(format!("confidence capped at {max_label}"))
-        } else {
-            Some(format!(
-                "confidence capped at {max_label} ({})",
-                reasons.join(", ")
-            ))
-        };
-    }
-    let raw_max = report
-        .cloud_context
-        .as_ref()
-        .and_then(|ctx| ctx.get("confidence_cap"))
-        .and_then(|cap| cap.get("max"))
-        .and_then(serde_json::Value::as_str)
+    let cap = report.summary.confidence_cap.as_ref()?;
+    let max_label = cap.max.as_str().replace('_', " ");
+    let reasons: Vec<&str> = cap
+        .reasons
+        .iter()
+        .map(String::as_str)
         .map(str::trim)
-        .filter(|value| !value.is_empty())?;
-    Some(format!(
-        "confidence cap \"{raw_max}\" is not supported by this fallow version (no cap applied)"
-    ))
+        .filter(|reason| !reason.is_empty())
+        .map(confidence_cap_reason_label)
+        .collect();
+    Some(if reasons.is_empty() {
+        format!("confidence capped at {max_label}")
+    } else {
+        format!("confidence capped at {max_label} ({})", reasons.join(", "))
+    })
 }
 
 fn confidence_cap_reason_label(reason: &str) -> &str {
@@ -202,4 +203,107 @@ fn evidence_basis_line(summary: &fallow_output::RuntimeCoverageSummary) -> Strin
 
 fn plural(count: u32, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cloud::cloud_client::{CloudRuntimeSummary, CloudRuntimeWindow};
+    use fallow_output::{
+        RuntimeCoverageConfidence, RuntimeCoverageEvidence, RuntimeCoverageReportVerdict,
+    };
+    use std::path::PathBuf;
+
+    fn context(functions_tracked: usize, functions_untracked: usize) -> CloudRuntimeContext {
+        CloudRuntimeContext {
+            capture_policy: None,
+            repo: "acme/web".to_owned(),
+            actionable: None,
+            actionability_reason: None,
+            verdict: None,
+            provenance: None,
+            window: CloudRuntimeWindow { period_days: 7 },
+            evidence_window: None,
+            summary: CloudRuntimeSummary {
+                trace_count: 10,
+                deployments_seen: 1,
+                functions_tracked,
+                functions_hit: functions_tracked,
+                functions_unhit: 0,
+                functions_untracked,
+                coverage_percent: if functions_tracked > 0 { 100.0 } else { 0.0 },
+                last_received_at: None,
+            },
+            functions: Vec::new(),
+            blast_radius: Vec::new(),
+            importance: Vec::new(),
+            warnings: Vec::new(),
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    fn finding(verdict: RuntimeCoverageVerdict) -> RuntimeCoverageFinding {
+        RuntimeCoverageFinding {
+            id: "fallow:finding:1".to_owned(),
+            stable_id: None,
+            source_hash: None,
+            path: PathBuf::from("src/a.ts"),
+            function: "a".to_owned(),
+            line: 1,
+            verdict,
+            invocations: None,
+            confidence: RuntimeCoverageConfidence::None,
+            evidence: RuntimeCoverageEvidence {
+                static_status: "used".to_owned(),
+                test_coverage: "unknown".to_owned(),
+                test_only_reference: None,
+                v8_tracking: "untracked".to_owned(),
+                untracked_reason: None,
+                observation_days: 7,
+                deployments_observed: 0,
+            },
+            actions: Vec::new(),
+            discriminators: None,
+            cloud_context: None,
+        }
+    }
+
+    #[test]
+    fn report_verdict_returns_unknown_for_unavailable_only_findings() {
+        let ctx = context(0, 2);
+        let findings = vec![finding(RuntimeCoverageVerdict::CoverageUnavailable)];
+        assert_eq!(
+            report_verdict(&ctx, &findings),
+            RuntimeCoverageReportVerdict::Unknown
+        );
+    }
+
+    #[test]
+    fn report_verdict_returns_clean_for_empty_findings_even_with_zero_traces() {
+        let mut ctx = context(0, 0);
+        ctx.summary.trace_count = 0;
+        assert_eq!(
+            report_verdict(&ctx, &[]),
+            RuntimeCoverageReportVerdict::Clean
+        );
+    }
+
+    #[test]
+    fn report_verdict_returns_clean_for_fully_observed_hits() {
+        let ctx = context(2, 0);
+        assert_eq!(
+            report_verdict(&ctx, &[]),
+            RuntimeCoverageReportVerdict::Clean
+        );
+    }
+
+    #[test]
+    fn report_verdict_returns_cold_code_detected_for_cold_findings() {
+        let ctx = context(2, 0);
+        let findings = vec![finding(RuntimeCoverageVerdict::ReviewRequired)];
+        assert_eq!(
+            report_verdict(&ctx, &findings),
+            RuntimeCoverageReportVerdict::ColdCodeDetected
+        );
+    }
 }

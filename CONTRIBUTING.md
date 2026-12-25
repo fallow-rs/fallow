@@ -142,7 +142,7 @@ cargo run --bin fallow -- dead-code       # Unused code analysis
 cargo run --bin fallow -- duplication           # Duplication detection
 cargo run --bin fallow -- health          # Complexity metrics
 cargo run --bin fallow -- fix --dry-run   # Auto-fix preview
-cargo run --bin fallow -- list --plugins  # Show detected plugins
+cargo run --bin fallow -- project info --plugins  # Show detected plugins
 ```
 
 ### Benchmarks

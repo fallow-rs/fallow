@@ -14,6 +14,7 @@ fn config(section: &TypeAwareConfig, audit: Option<bool>) -> TypeAwareConfigInpu
         section,
         audit,
         file: Some(Path::new(FILE)),
+        root: Some(Path::new("/p")),
     }
 }
 
@@ -260,4 +261,132 @@ fn the_on_value_error_comes_before_the_policy_error() {
     )
     .expect_err("unknown value");
     assert_eq!(input_error(&err).0, InputField::Env(EnvVar::TypeAware));
+}
+
+#[test]
+fn validate_project_paths_rejects_directories() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let sub = dir.path().join("packages/app");
+    std::fs::create_dir_all(&sub).expect("create subdir");
+    std::fs::write(sub.join("tsconfig.json"), "{}").expect("write tsconfig");
+
+    let err = validate_project_paths(
+        dir.path(),
+        &[PathBuf::from("packages/app")],
+        "--type-aware-project",
+    )
+    .expect_err("directory must be rejected");
+    assert!(
+        err.contains("directory") && err.contains("tsconfig.json"),
+        "expected directory guidance, got: {err}"
+    );
+
+    let root_dot_err =
+        validate_project_paths(dir.path(), &[PathBuf::from(".")], "--type-aware-project")
+            .expect_err("root directory must be rejected");
+    assert!(
+        root_dot_err.contains("directory"),
+        "expected directory guidance for '.', got: {root_dot_err}"
+    );
+
+    validate_project_paths(
+        dir.path(),
+        &[PathBuf::from("packages/app/tsconfig.json")],
+        "--type-aware-project",
+    )
+    .expect("file path must pass");
+}
+
+#[test]
+fn explicit_project_paths_are_normalized_and_deduplicated_in_order() {
+    let given = TypeAwareInputs {
+        projects: Some(Given {
+            value: vec![
+                PathBuf::from("./tsconfig.app.json"),
+                PathBuf::from("packages/a/../b/tsconfig.json"),
+                PathBuf::from("tsconfig.app.json"),
+                PathBuf::from("packages/./b/tsconfig.json"),
+            ],
+            origin: Origin::Flag("--type-aware-project"),
+        }),
+        ..TypeAwareInputs::default()
+    };
+    let settings = decide(
+        CommandKind::DeadCode,
+        &given,
+        &[],
+        &TypeAwareConfig::default(),
+        None,
+    )
+    .expect("settings");
+    assert_eq!(
+        settings.projects.value(),
+        &vec![
+            PathBuf::from("tsconfig.app.json"),
+            PathBuf::from("packages/b/tsconfig.json"),
+        ]
+    );
+}
+
+#[test]
+fn config_project_paths_are_normalized_and_deduplicated_in_order() {
+    let section = TypeAwareConfig {
+        enabled: true,
+        projects: vec![
+            "tsconfig.app.json".to_owned(),
+            "./tsconfig.app.json".to_owned(),
+            "packages/a/tsconfig.json".to_owned(),
+        ],
+        ..TypeAwareConfig::default()
+    };
+    let settings = decide(
+        CommandKind::DeadCode,
+        &TypeAwareInputs::default(),
+        &[],
+        &section,
+        None,
+    )
+    .expect("settings");
+    assert_eq!(
+        settings.projects.value(),
+        &vec![
+            PathBuf::from("tsconfig.app.json"),
+            PathBuf::from("packages/a/tsconfig.json"),
+        ]
+    );
+}
+
+#[test]
+fn explicit_project_paths_deduplicate_relative_and_absolute_against_root() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tsconfig = dir.path().join("tsconfig.json");
+    std::fs::write(&tsconfig, "{}").expect("write tsconfig");
+
+    let given = TypeAwareInputs {
+        projects: Some(Given {
+            value: vec![
+                PathBuf::from("tsconfig.json"),
+                dir.path().join("tsconfig.json"),
+                PathBuf::from("./tsconfig.json"),
+            ],
+            origin: Origin::Flag("--type-aware-project"),
+        }),
+        ..TypeAwareInputs::default()
+    };
+    let settings = decide_type_aware(
+        CommandKind::DeadCode,
+        &given,
+        &EnvSnapshot::from_pairs(&[], None),
+        TypeAwareConfigInput {
+            section: &TypeAwareConfig::default(),
+            audit: None,
+            file: None,
+            root: Some(dir.path()),
+        },
+    )
+    .expect("settings");
+    assert_eq!(
+        settings.projects.value(),
+        &vec![PathBuf::from("tsconfig.json")]
+    );
 }

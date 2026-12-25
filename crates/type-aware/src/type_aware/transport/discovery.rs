@@ -1,6 +1,7 @@
 //! Trusted discovery and canonicalization of the version-matched companion.
 
 use super::*;
+use fallow_engine::companion_install;
 use fallow_engine::type_aware_setup::{installed_bundles, select_bundle, store_root};
 
 /// Find the companion for this version or the newest compatible installation.
@@ -142,13 +143,23 @@ pub fn protocol_mismatch_hint() -> String {
 /// The project command uses the package manager of `project_root` (npm when
 /// no lockfile or `packageManager` field names one); the command is only shown.
 /// A binary outside `node_modules` gets the `FALLOW_TYPE_AWARE_BIN` route,
-/// because no npm launcher passes the companion to it.
+/// because no npm launcher passes the companion to it. A pnpm project that
+/// already has the companion gets the `pnpm exec` command.
 pub(super) fn missing_sidecar_install_hint(
     project_root: Option<&Path>,
     current_exe: Option<&Path>,
 ) -> String {
-    if fallow_engine::companion_install::is_standalone_fallow_binary(current_exe) {
+    if companion_install::is_standalone_fallow_binary(current_exe) {
         return standalone_install_hint(cfg!(windows));
+    }
+    if project_root.is_some_and(|root| {
+        companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
+    }) {
+        return format!(
+            "This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With a global package store of pnpm, a direct call of `node_modules/.bin/fallow` does not find it. Run `{}` instead, or set FALLOW_TYPE_AWARE_BIN to a trusted executable path.",
+            env!("CARGO_PKG_VERSION"),
+            companion_install::PNPM_EXEC_FALLOW,
+        );
     }
     let project_command = fallow_config::PackageManager::suggested_add_dev_command(
         project_root,
@@ -229,27 +240,21 @@ fn binary_names(binary: &str) -> Vec<String> {
         vec![binary.to_owned()]
     }
 }
+
 /// The directories of the compiler package that the companion at `sidecar`
-/// loads, found the way Node resolves `package` from the companion: the
-/// first `node_modules/<package>` at or above the resolved companion path.
-/// The list holds the resolved package directory and its enclosing
-/// `node_modules` directories, the same set that the companion allows its
-/// checker to read. The list is empty when no package is found.
+/// loads, found the way Node resolves `package` from the companion.
+///
+/// The list holds the resolved package directory, its enclosing
+/// `node_modules` directories, and the resolved directory of each installed
+/// platform package. It is the same set that the companion allows its checker
+/// to read (see `compiler-dirs.mjs` of the companion). In a shared package
+/// store, the platform package with the library files is not next to the
+/// compiler. The list is empty when no package is found.
 pub(super) fn companion_compiler_dirs(sidecar: &Path, package: &str) -> Vec<PathBuf> {
-    let Some(start) = dunce::canonicalize(sidecar)
+    let Some(package_dir) = dunce::canonicalize(sidecar)
         .ok()
-        .and_then(|real| real.parent().map(Path::to_path_buf))
+        .and_then(|real| resolve_package_dir(real.parent()?, package))
     else {
-        return Vec::new();
-    };
-    let Some(package_dir) = start.ancestors().find_map(|dir| {
-        let candidate = dir.join("node_modules").join(package);
-        candidate
-            .join("package.json")
-            .is_file()
-            .then(|| dunce::canonicalize(&candidate).ok())
-            .flatten()
-    }) else {
         return Vec::new();
     };
     let mut dirs = vec![package_dir.clone()];
@@ -261,5 +266,34 @@ pub(super) fn companion_compiler_dirs(sidecar: &Path, package: &str) -> Vec<Path
             .filter(|dir| dir.file_name() == Some(std::ffi::OsStr::new("node_modules")))
             .map(Path::to_path_buf),
     );
+    for platform in optional_dependencies(&package_dir) {
+        let Some(dir) = resolve_package_dir(&package_dir, &platform) else {
+            continue;
+        };
+        if !dirs.iter().any(|known| dir.starts_with(known)) {
+            dirs.push(dir);
+        }
+    }
     dirs
+}
+
+/// The resolved directory of `package`: the first `node_modules/<package>`
+/// with a manifest at or above `start`.
+fn resolve_package_dir(start: &Path, package: &str) -> Option<PathBuf> {
+    start.ancestors().find_map(|dir| {
+        let candidate = dir.join("node_modules").join(package);
+        if !candidate.join("package.json").is_file() {
+            return None;
+        }
+        dunce::canonicalize(&candidate).ok()
+    })
+}
+
+/// The names in `optionalDependencies` of the manifest in `package_dir`.
+fn optional_dependencies(package_dir: &Path) -> Vec<String> {
+    fallow_config::PackageJson::load(&package_dir.join("package.json"))
+        .ok()
+        .and_then(|manifest| manifest.optional_dependencies)
+        .map(|dependencies| dependencies.keys().cloned().collect())
+        .unwrap_or_default()
 }

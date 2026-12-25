@@ -13,6 +13,7 @@ use fallow_engine::programmatic as api;
 use fallow_engine::programmatic::CombinedFlags;
 use fallow_engine::programmatic::ComplexityFlags;
 use fallow_engine::programmatic::run::{EnvSnapshot, HostInputs, Surface};
+use fallow_types::unused_option;
 use napi::bindgen_prelude::{AsyncTask, JsObjectValue, ToNapiValue, Unknown};
 use napi::{Env, ScopedTask, Status};
 use napi_derive::napi;
@@ -165,10 +166,6 @@ struct FeatureFlagsOptions {
 struct ComplexityOptions {
     only_rules: Option<Vec<String>>,
     skip_rules: Option<Vec<String>>,
-    runtime_coverage: Option<String>,
-    min_invocations_hot: Option<u64>,
-    min_observation_volume: Option<u32>,
-    low_traffic_threshold: Option<f64>,
     root: Option<String>,
     config_path: Option<String>,
     allow_remote_extends: Option<bool>,
@@ -345,32 +342,8 @@ fn normalize_enum_literal(value: &str) -> String {
     value.trim().to_ascii_lowercase()
 }
 
-fn parse_duplication_mode(
-    value: Option<String>,
-) -> napi::Result<Option<fallow_config::DetectionMode>> {
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    match normalize_enum_literal(&value).as_str() {
-        "exact" | "strict" | "mild" => Ok(Some(fallow_config::DetectionMode::Exact)),
-        "structural" => Ok(Some(fallow_config::DetectionMode::Structural)),
-        "weak" => Ok(Some(fallow_config::DetectionMode::Weak)),
-        "loose" | "semantic" => Ok(Some(fallow_config::DetectionMode::Loose)),
-        _ => Err(invalid_enum_value(
-            "mode",
-            &value,
-            &[
-                "exact",
-                "structural",
-                "loose",
-                "strict",
-                "mild",
-                "weak",
-                "semantic",
-            ],
-        )),
-    }
-}
+mod duplication_mode;
+use duplication_mode::parse_duplication_mode;
 
 fn parse_complexity_sort(value: Option<String>) -> napi::Result<api::ComplexitySort> {
     let Some(value) = value else {
@@ -399,11 +372,14 @@ fn parse_ownership_email_mode(
         "raw" => Ok(Some(api::OwnershipEmailMode::Raw)),
         "handle" => Ok(Some(api::OwnershipEmailMode::Handle)),
         "anonymized" => Ok(Some(api::OwnershipEmailMode::Anonymized)),
-        "hash" => Ok(Some(api::OwnershipEmailMode::Hash)),
+        "hash" => Err(napi::Error::new(
+            Status::InvalidArg,
+            "ownershipEmails \"hash\" was removed in v4. Use \"anonymized\".",
+        )),
         _ => Err(invalid_enum_value(
             "ownershipEmails",
             &value,
-            &["raw", "handle", "anonymized", "hash"],
+            &["raw", "handle", "anonymized"],
         )),
     }
 }
@@ -561,18 +537,20 @@ impl ToApiOptions for DuplicationOptions {
             )?,
             mode: parse_duplication_mode(value.mode)?,
             near: value.near,
-            min_tokens: value.min_tokens.map(|n| n as usize),
+            min_tokens: analysis_input::min_tokens(value.min_tokens)?,
             min_lines: value.min_lines.map(|n| n as usize),
             min_occurrences: match value.min_occurrences {
                 Some(n) if n < 2 => {
-                    return Err(napi::Error::from_reason(format!(
-                        "min_occurrences must be at least 2 (got {n})"
-                    )));
+                    return Err(napi::Error::new(
+                        Status::InvalidArg,
+                        format!("minOccurrences must be at least 2 (got {n})"),
+                    ));
                 }
                 Some(n) => Some(n as usize),
                 None => None,
             },
-            threshold: value.threshold,
+            threshold: api::validate_duplication_threshold(value.threshold)
+                .map_err(|err| napi::Error::new(Status::InvalidArg, err.message))?,
             skip_local: value.skip_local,
             ignore_symlinks: value.ignore_symlinks,
             cross_language: value.cross_language,
@@ -692,14 +670,8 @@ impl ToApiOptions for ComplexityOptions {
                 fallow_types::rules::RuleSurface::Health,
             )
             .map_err(|error| selection_error(&error))?,
-            runtime_coverage: value.runtime_coverage.map(Into::into).map(|path| {
-                fallow_engine::health::RuntimeCoverageOptions {
-                    path,
-                    min_invocations_hot: value.min_invocations_hot.unwrap_or(100),
-                    min_observation_volume: value.min_observation_volume,
-                    low_traffic_threshold: value.low_traffic_threshold,
-                }
-            }),
+            // `analysis_input` refuses the runtime coverage options.
+            runtime_coverage: None,
             analysis: map_common_options(
                 CommonOptionsInput {
                     root: value.root,
@@ -727,7 +699,7 @@ impl ToApiOptions for ComplexityOptions {
                 .max_cognitive
                 .map(|n| narrow_to_u16("maxCognitive", n))
                 .transpose()?,
-            max_crap: value.max_crap,
+            max_crap: analysis_input::max_crap(value.max_crap)?,
             max_file_lines: value.max_file_lines,
             top: value.top.map(|n| n as usize),
             sort: parse_complexity_sort(value.sort)?,
@@ -745,7 +717,7 @@ impl ToApiOptions for ComplexityOptions {
             }),
             ownership_emails: parse_ownership_email_mode(value.ownership_emails)?,
             effort: parse_target_effort(value.effort)?,
-            since: value.since,
+            since: analysis_input::since(value.since)?,
             min_commits: value.min_commits,
             coverage: value.coverage.map(std::path::PathBuf::from),
             coverage_root: value.coverage_root.map(std::path::PathBuf::from),
@@ -819,6 +791,7 @@ impl<'task> ScopedTask<'task> for ProgrammaticTask {
         };
 
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(any(test, debug_assertions, feature = "test-hooks"))]
             assert!(
                 std::env::var_os("FALLOW_NAPI_TEST_PANIC").is_none(),
                 "FALLOW_NAPI_TEST_PANIC set: deliberate test panic"
@@ -913,8 +886,6 @@ struct CombinedInput {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AuditInput {
     kind: Option<AuditKind>,
-    runtime_coverage: Option<std::path::PathBuf>,
-    min_invocations_hot: Option<u64>,
     group_by: Option<String>,
     explain_skipped: Option<bool>,
     dead_code_baseline: Option<std::path::PathBuf>,
@@ -981,8 +952,6 @@ impl AuditInput {
             analysis.semantic_refinement = Some(fallow_type_aware::refine_audit);
         }
         Ok(api::AuditOptions {
-            runtime_coverage: self.runtime_coverage,
-            min_invocations_hot: self.min_invocations_hot.unwrap_or(100),
             production: analysis.production,
             analysis,
             base: self.base,
@@ -992,7 +961,7 @@ impl AuditInput {
             gate_test_files: self.gate_test_files,
             css: self.css,
             css_deep: self.css_deep,
-            max_crap: self.max_crap,
+            max_crap: analysis_input::max_crap(self.max_crap)?,
             coverage: self.coverage,
             coverage_root: self.coverage_root,
             ..Default::default()
@@ -1075,6 +1044,21 @@ struct GuardInput {
 
 #[napi(js_name = "guard")]
 pub fn guard(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    analysis_input::refuse_unread(
+        "guard",
+        &options,
+        &[
+            "diffFile",
+            "production",
+            "changedSince",
+            "workspace",
+            "changedWorkspaces",
+            "explain",
+            "typeAware",
+            "noBaseline",
+            "noPackageBaselines",
+        ],
+    )?;
     let input: GuardInput = decode(options)?;
     let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
@@ -1107,24 +1091,31 @@ struct InspectInput {
 
 #[napi(js_name = "inspect")]
 pub fn inspect(options: Value) -> napi::Result<AsyncTask<ProgrammaticTask>> {
+    analysis_input::refuse_unread(
+        "inspect",
+        &options,
+        &[
+            "diffFile",
+            "changedSince",
+            "changedWorkspaces",
+            "explain",
+            "noBaseline",
+            "noPackageBaselines",
+        ],
+    )?;
     let input: InspectInput = decode(options)?;
-    let mut analysis = map_common_options(input.common, EnvSnapshot::capture())?;
-    analysis.explain = false;
+    let analysis = map_common_options(input.common, EnvSnapshot::capture())?;
     let target = match input.target {
         Target::File { file } => api::InspectTarget::File { file },
         Target::Symbol { file, export_name } => api::InspectTarget::Symbol { file, export_name },
     };
     Ok(AsyncTask::new(ProgrammaticTask::new(move || {
-        let cache = api::context::resolve_analysis_root(analysis.root.as_deref())?.join(".fallow");
         let opts = api::InspectOptions {
             analysis,
             target,
             symbol_chain: input.symbol_chain.unwrap_or(false),
             cloud: false,
-            churn_cache_dir: input
-                .include_churn
-                .unwrap_or(false)
-                .then_some(cache.as_path()),
+            include_churn: input.include_churn.unwrap_or(false),
             analysis_run_id: None,
             max_file_size: None,
         };
@@ -1179,6 +1170,7 @@ fn dead_code_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTas
     gates.baselines.dead_code = input.baseline;
     input.enforcement.apply(&mut gates)?;
     options.analysis.gates = gates;
+    analysis_input::check_tolerance(input.tolerance.as_deref())?;
     options
         .analysis
         .gates
@@ -1211,6 +1203,12 @@ fn architecture_task(args: Value, env: EnvSnapshot) -> napi::Result<Programmatic
 
 fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
     let input: HealthInput = decode(args)?;
+    let filled = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if filled(&input.group) && !filled(&input.group_by) {
+        return Err(selection_error(&unused_option::group_without_grouping(
+            "groupBy",
+        )));
+    }
     let mut options = input.options.to_api(env)?;
     let mut gates = api::GateOptions::report(
         input.group_by.as_deref(),
@@ -1222,7 +1220,7 @@ fn health_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> 
     options.analysis.gates = gates;
     let options = api::HealthReportOptions {
         complexity: options,
-        min_score: input.min_score,
+        min_score: analysis_input::min_score(input.min_score)?,
         min_severity: input.min_severity,
         churn_file: input.churn_file,
         trend_from: input.trend_from,
@@ -1257,10 +1255,22 @@ fn duplication_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticT
 }
 
 fn flags_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask> {
+    analysis_input::refuse_unread("flags", &args, &["diffFile"])?;
     let input = decode::<FeatureFlagsOptions>(args)?;
     let enforcement = input.enforcement;
     let mut options = input.to_api(env)?;
     enforcement.apply(&mut options.analysis.gates)?;
+    if enforcement.fail_on_findings == Some(true) {
+        return Err(selection_error(&unused_option::flags_findings_promotion(
+            "failOnFindings",
+            "`failOnFindings`",
+        )));
+    }
+    if enforcement.findings_gate == Some(false) {
+        return Err(selection_error(&unused_option::findings_gate_off(
+            "findingsGate: false",
+        )));
+    }
     Ok(ProgrammaticTask::new(move || {
         api::run_feature_flags(&options).and_then(api::serialize_feature_flags_programmatic_json)
     }))
@@ -1307,6 +1317,10 @@ pub fn audit(options: Option<Value>) -> napi::Result<AsyncTask<ProgrammaticTask>
         ));
     }
     validate_analysis_input(&Value::from("audit"), &args)?;
+    analysis_input::refuse_unread("audit", &args, &["noPackageBaselines"])?;
+    if args.get("kind").is_some_and(|kind| kind == "brief") {
+        analysis_input::refuse_unread("audit --brief", &args, &["onlyAnalyses", "skipAnalyses"])?;
+    }
     let input = decode::<AuditInput>(args)?;
     let brief = matches!(input.kind, Some(AuditKind::Brief));
     let options = input.options(EnvSnapshot::capture())?;
@@ -1514,7 +1528,7 @@ mod tests {
         assert_eq!(error.status, Status::InvalidArg);
         assert_eq!(
             error.reason,
-            "invalid `mode` value `strictest`; expected one of: exact, structural, loose, strict, mild, weak, semantic"
+            "invalid `mode` value `strictest`; expected one of: exact, structural, loose"
         );
     }
 
@@ -1525,7 +1539,71 @@ mod tests {
             ..DuplicationOptions::default()
         }));
 
-        assert_eq!(reason, "min_occurrences must be at least 2 (got 1)");
+        assert_eq!(reason, "minOccurrences must be at least 2 (got 1)");
+    }
+
+    /// The status and the message of the error that `run` gives for `options`.
+    fn refusal(
+        run: fn(Value, EnvSnapshot) -> napi::Result<ProgrammaticTask>,
+        options: Value,
+    ) -> (Status, String) {
+        match run(options, EnvSnapshot::none()) {
+            Ok(_) => panic!("option validation should fail"),
+            Err(error) => (error.status, error.reason),
+        }
+    }
+
+    #[test]
+    fn a_number_that_cannot_work_is_an_invalid_argument_with_its_option_name() {
+        type Run = fn(Value, EnvSnapshot) -> napi::Result<ProgrammaticTask>;
+        let audit: Run = |options, env| {
+            decode::<AuditInput>(options)?
+                .options(env)
+                .map(|_| ProgrammaticTask::new(|| Ok(Value::Null)))
+        };
+        let cases: [(Run, Value, &str); 5] = [
+            (
+                health_task,
+                serde_json::json!({ "minScore": 101 }),
+                "minScore",
+            ),
+            (
+                health_task,
+                serde_json::json!({ "minScore": -1 }),
+                "minScore",
+            ),
+            (health_task, serde_json::json!({ "maxCrap": -1 }), "maxCrap"),
+            (audit, serde_json::json!({ "maxCrap": -1 }), "maxCrap"),
+            (
+                duplication_task,
+                serde_json::json!({ "minOccurrences": 1 }),
+                "minOccurrences",
+            ),
+        ];
+        for (run, options, name) in cases {
+            let (status, reason) = refusal(run, options);
+            assert_eq!(status, Status::InvalidArg, "{reason}");
+            assert!(reason.contains(name), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_tolerance_is_checked_without_the_regression_gate() {
+        for tolerance in ["zz-bogus", "-1", "NaN%"] {
+            let (status, reason) = refusal(
+                dead_code_task,
+                serde_json::json!({ "tolerance": tolerance }),
+            );
+            assert_eq!(status, Status::InvalidArg, "{reason}");
+            assert!(reason.contains("tolerance"), "{reason}");
+        }
+        assert!(
+            dead_code_task(
+                serde_json::json!({ "tolerance": "2%" }),
+                EnvSnapshot::none()
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -1550,7 +1628,20 @@ mod tests {
 
         assert_eq!(
             reason,
-            "invalid `ownershipEmails` value `masked`; expected one of: raw, handle, anonymized, hash"
+            "invalid `ownershipEmails` value `masked`; expected one of: raw, handle, anonymized"
+        );
+    }
+
+    #[test]
+    fn compute_complexity_rejects_removed_hash_ownership_email_mode() {
+        let reason = error_reason(to_api(ComplexityOptions {
+            ownership_emails: Some("hash".to_string()),
+            ..ComplexityOptions::default()
+        }));
+
+        assert_eq!(
+            reason,
+            "ownershipEmails \"hash\" was removed in v4. Use \"anonymized\"."
         );
     }
 
@@ -1594,7 +1685,7 @@ mod tests {
     #[test]
     fn duplication_options_map_modes_thresholds_and_flags() {
         let options = to_api(DuplicationOptions {
-            mode: Some(" SEMANTIC ".to_string()),
+            mode: Some(" LOOSE ".to_string()),
             near: Some(true),
             min_tokens: Some(30),
             min_lines: Some(4),
@@ -1623,6 +1714,26 @@ mod tests {
         assert_eq!(options.cross_language, Some(true));
         assert_eq!(options.ignore_imports, Some(true));
         assert_eq!(options.top, Some(7));
+    }
+
+    #[test]
+    fn duplication_options_reject_invalid_threshold_and_normalize_neg_zero() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 101.0] {
+            let err = to_api(DuplicationOptions {
+                threshold: Some(invalid),
+                ..DuplicationOptions::default()
+            })
+            .expect_err(&format!("threshold {invalid:?} must fail"));
+            assert_eq!(err.status, Status::InvalidArg);
+        }
+
+        let neg_zero = to_api(DuplicationOptions {
+            threshold: Some(-0.0),
+            ..DuplicationOptions::default()
+        })
+        .expect("-0.0 must succeed");
+        assert_eq!(neg_zero.threshold, Some(0.0));
+        assert!(!neg_zero.threshold.unwrap().is_sign_negative());
     }
 
     #[test]
@@ -1685,7 +1796,7 @@ mod tests {
             coverage_gaps: Some(true),
             hotspots: Some(true),
             ownership: Some(true),
-            ownership_emails: Some("hash".to_string()),
+            ownership_emails: Some("anonymized".to_string()),
             targets: Some(true),
             css: Some(true),
             css_deep: Some(true),
@@ -1717,7 +1828,7 @@ mod tests {
         assert!(options.flags.contains(ComplexityFlags::OWNERSHIP));
         assert!(matches!(
             options.ownership_emails,
-            Some(api::OwnershipEmailMode::Hash)
+            Some(api::OwnershipEmailMode::Anonymized)
         ));
         assert!(options.flags.contains(ComplexityFlags::TARGETS));
         assert!(options.flags.contains(ComplexityFlags::CSS));

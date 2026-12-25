@@ -6,6 +6,28 @@
 /// Its entries have the test role.
 pub const SCRIPT_TEST_ENTRY_SOURCE: &str = "script-tests";
 
+impl crate::DeadCodeBackendPrelude<'_> {
+    /// Makes the test files that `mutation.runner` runs at the project root
+    /// test entry points, as a `package.json` script that runs the runner
+    /// does. A script that names test files decides alone, so the plugin
+    /// result then stays as it is.
+    pub fn add_default_test_files(&mut self) {
+        let entries = &mut self.plugin_result.entry_patterns;
+        if entries
+            .iter()
+            .any(|(_, name)| name == SCRIPT_TEST_ENTRY_SOURCE)
+        {
+            return;
+        }
+        let rules = crate::plugins::registry::default_test_files::of(self.config);
+        entries.extend(
+            rules
+                .into_iter()
+                .map(|rule| (rule, SCRIPT_TEST_ENTRY_SOURCE.to_owned())),
+        );
+    }
+}
+
 /// The file arguments of script, task or CI commands that become entry
 /// points.
 #[derive(Clone, Copy)]

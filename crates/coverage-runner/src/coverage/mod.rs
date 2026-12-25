@@ -18,7 +18,7 @@
 use std::ffi::OsStr;
 use std::fmt::Write as FmtWrite;
 use std::fs::{File, OpenOptions};
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -50,6 +50,7 @@ mod cloud_context_ids;
 mod cloud_join;
 mod cloud_reads;
 mod cloud_rows;
+mod cloud_safety;
 use fallow_connect::cloud::cloud_transport;
 pub use fallow_connect::cloud::credentials;
 
@@ -306,7 +307,16 @@ struct SetupRecipeState {
 
 #[derive(Debug)]
 struct CoverageSetupLock {
-    _file: File,
+    file: File,
+}
+
+impl Drop for CoverageSetupLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl Default for CoverageSetupState {
@@ -332,7 +342,7 @@ impl CoverageSetupLock {
             .open(&lock_path)
             .map_err(|err| format!("failed to open {}: {err}", lock_path.display()))?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
+            Ok(()) => Ok(Self { file }),
             Err(std::fs::TryLockError::WouldBlock) => Err(format!(
                 "another fallow coverage setup is already running for this project. \
                  The advisory lock is at {}; retry after that process finishes.",
@@ -601,7 +611,7 @@ fn setup_context_key(context: &CoverageSetupContext) -> String {
 }
 
 fn hash_file(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = fallow_io::read_guard::read_regular_file(path).ok()?;
     Some(hash_bytes(&bytes))
 }
 
@@ -660,16 +670,20 @@ fn run_setup(
 }
 
 fn print_setup_intro(root: &Path) {
-    println!("fallow coverage setup");
-    println!();
-    println!("What \"runtime coverage\" means: fallow looks at which functions actually");
-    println!("ran in your deployed app, so it can say \"this code is never called\" with");
-    println!("proof, not just \"this code has no static references.\"");
-    println!(
+    fallow_output::stdoutln!("fallow coverage setup");
+    fallow_output::stdoutln!("");
+    fallow_output::stdoutln!(
+        "What \"runtime coverage\" means: fallow looks at which functions actually"
+    );
+    fallow_output::stdoutln!(
+        "ran in your deployed app, so it can say \"this code is never called\" with"
+    );
+    fallow_output::stdoutln!("proof, not just \"this code has no static references.\"");
+    fallow_output::stdoutln!(
         "Setup progress is saved at {} so interrupted runs can resume.",
         display_relative(root, &setup_state_path(root))
     );
-    println!();
+    fallow_output::stdoutln!("");
 }
 
 fn run_setup_license_step(
@@ -681,7 +695,7 @@ fn run_setup_license_step(
         license::verifying_key().map_err(|message| setup_error_exit(&message, INVALID_INPUT))?;
     let license_state = fallow_license::load_and_verify(&key, DEFAULT_HARD_FAIL_DAYS);
     if license_state_is_current(setup_state, &license_state) {
-        println!("Step 1/4: License check... ok (resumed).");
+        fallow_output::stdoutln!("Step 1/4: License check... ok (resumed).");
         return Ok(());
     }
 
@@ -723,7 +737,7 @@ fn run_setup_sidecar_step(
 
 fn print_resumed_sidecar_step(setup_state: &CoverageSetupState) {
     if let Some(sidecar) = setup_state.sidecar.as_ref() {
-        println!(
+        fallow_output::stdoutln!(
             "Step 2/4: Sidecar check... ok ({}) (resumed).",
             sidecar.path.to_string_lossy()
         );
@@ -736,11 +750,11 @@ fn run_setup_final_step(
     recipe: &RecipeOutcome,
 ) -> ExitCode {
     if let Some(coverage_path) = detect_coverage_artifact(root) {
-        println!(
+        fallow_output::stdoutln!(
             "Step 4/4: Coverage found at {}",
             display_relative(root, &coverage_path)
         );
-        println!(
+        fallow_output::stdoutln!(
             "Running fallow health --runtime-coverage {} ...",
             display_relative(root, &coverage_path)
         );
@@ -749,13 +763,15 @@ fn run_setup_final_step(
         return exit;
     }
 
-    println!("Step 4/4: Collecting coverage for your app.");
-    println!("  -> Detected: {}.", context.framework.label());
-    println!(
+    fallow_output::stdoutln!("Step 4/4: Collecting coverage for your app.");
+    fallow_output::stdoutln!("  -> Detected: {}.", context.framework.label());
+    fallow_output::stdoutln!(
         "{}",
         final_recipe_line(root, recipe, context.framework.label())
     );
-    println!("  -> Run your app with the instrumentation on, then re-run this command.");
+    fallow_output::stdoutln!(
+        "  -> Run your app with the instrumentation on, then re-run this command."
+    );
     print_upload_inventory_hint();
     ExitCode::SUCCESS
 }
@@ -773,7 +789,7 @@ fn run_setup_json(
     let payload = build_setup_json(root, explain);
     match render_setup_json(&payload, json_style) {
         Ok(json) => {
-            println!("{json}");
+            fallow_output::stdoutln!("{json}");
             ExitCode::SUCCESS
         }
         Err(err) => {
@@ -1193,9 +1209,9 @@ fn setup_json_warnings(
 /// Without this hint, trial users finish setup with no signal that the
 /// dashboard's Untracked filter needs a second CI step to light up.
 fn print_upload_inventory_hint() {
-    println!();
+    fallow_output::stdoutln!("");
     for line in upload_inventory_hint_lines() {
-        println!("{line}");
+        fallow_output::stdoutln!("{line}");
     }
 }
 
@@ -1220,28 +1236,32 @@ fn handle_license_step(
             | LicenseStatus::ExpiredWarning { .. }
             | LicenseStatus::ExpiredWatermark { .. },
         ) => {
-            println!("Step 1/4: License check... ok.");
+            fallow_output::stdoutln!("Step 1/4: License check... ok.");
             None
         }
         Ok(LicenseStatus::Missing) => {
-            println!("Step 1/4: License check... none found.");
+            fallow_output::stdoutln!("Step 1/4: License check... none found.");
             offer_trial_if_needed(root, args)
         }
         Ok(LicenseStatus::HardFail {
             days_since_expiry, ..
         }) => {
-            println!("Step 1/4: License check... expired {days_since_expiry} days ago.");
+            fallow_output::stdoutln!(
+                "Step 1/4: License check... expired {days_since_expiry} days ago."
+            );
             offer_trial_if_needed(root, args)
         }
         Err(err) => {
-            println!("Step 1/4: License check... existing token is invalid ({err}).");
+            fallow_output::stdoutln!(
+                "Step 1/4: License check... existing token is invalid ({err})."
+            );
             offer_trial_if_needed(root, args)
         }
     }
 }
 
 fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
-    println!("  -> Single local captures work without a license.");
+    fallow_output::stdoutln!("  -> Single local captures work without a license.");
     let prompt = "  -> Start a 30-day trial for continuous/multi-capture monitoring? [y/N] ";
     let accepted = match confirm_default_no(prompt, args) {
         Ok(accepted) => accepted,
@@ -1251,7 +1271,7 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
         }
     };
     if !accepted {
-        println!(
+        fallow_output::stdoutln!(
             "  -> For continuous monitoring, run: fallow license activate --trial --email you@company.com"
         );
         return None;
@@ -1270,11 +1290,11 @@ fn offer_trial_if_needed(root: &Path, args: SetupArgs) -> Option<ExitCode> {
     // wants the human-readable "stored at" line regardless of `--format`.
     match license::activate_trial(&email, false) {
         Ok(status) => {
-            println!(
+            fallow_output::stdoutln!(
                 "  -> This license is machine-scoped (stored at {}).",
                 default_license_display(root)
             );
-            println!("     Your teammates each start their own trial.");
+            fallow_output::stdoutln!("     Your teammates each start their own trial.");
             print_trial_status(&status);
             None
         }
@@ -1293,12 +1313,12 @@ fn handle_sidecar_step(
 ) -> Option<ExitCode> {
     match runtime_coverage::discover_sidecar_with(Some(root), search) {
         Ok(path) => {
-            println!("Step 2/4: Sidecar check... ok ({})", path.to_string_lossy());
+            fallow_output::stdoutln!("Step 2/4: Sidecar check... ok ({})", path.to_string_lossy());
             None
         }
         Err(message) => {
-            println!("Step 2/4: Sidecar check... not installed.");
-            println!("  -> {message}");
+            fallow_output::stdoutln!("Step 2/4: Sidecar check... not installed.");
+            fallow_output::stdoutln!("  -> {message}");
             let install_command = package_manager.map_or_else(
                 || "npm install -g @fallow-cli/fallow-cov".to_owned(),
                 |package_manager| package_manager.install_command(root),
@@ -1312,7 +1332,7 @@ fn handle_sidecar_step(
                 "  -> Install @fallow-cli/fallow-cov globally via npm? [Y/n] ".to_owned()
             };
             if package_manager.is_some() {
-                println!(
+                fallow_output::stdoutln!(
                     "  -> This runs `{install_command}` in {}. The package manager reads the project's config and can run its install scripts.",
                     root.display()
                 );
@@ -1325,8 +1345,8 @@ fn handle_sidecar_step(
                 }
             };
             if !accepted {
-                println!("  -> Run: {install_command}");
-                println!(
+                fallow_output::stdoutln!("  -> Run: {install_command}");
+                fallow_output::stdoutln!(
                     "  -> Manual fallback: install a signed binary and place it at {}",
                     search.canonical_sidecar_path().display()
                 );
@@ -1335,7 +1355,7 @@ fn handle_sidecar_step(
 
             match install_sidecar(root, package_manager, search) {
                 Ok(path) => {
-                    println!("  -> Installed at {}", path.display());
+                    fallow_output::stdoutln!("  -> Installed at {}", path.display());
                     None
                 }
                 Err(message) => {
@@ -1362,11 +1382,11 @@ fn confirm_with_default(
 ) -> Result<bool, String> {
     let prompt = prompt.as_ref();
     if args.contains(SetupArgs::NON_INTERACTIVE) {
-        println!("{prompt}skipped (--non-interactive)");
+        fallow_output::stdoutln!("{prompt}skipped (--non-interactive)");
         return Ok(false);
     }
     if args.contains(SetupArgs::YES) {
-        println!("{prompt}Y");
+        fallow_output::stdoutln!("{prompt}Y");
         return Ok(true);
     }
 
@@ -1376,10 +1396,7 @@ fn confirm_with_default(
         );
     }
 
-    print!("{prompt}");
-    io::stdout()
-        .flush()
-        .map_err(|err| format!("failed to flush stdout: {err}"))?;
+    fallow_output::host::sink::write_stdout_str(prompt);
     read_confirmation(&mut io::stdin().lock(), default)
 }
 
@@ -1403,24 +1420,23 @@ fn read_confirmation(input: &mut impl io::BufRead, default: bool) -> Result<bool
 
 fn prompt_email(args: SetupArgs) -> Result<Option<String>, String> {
     if args.contains(SetupArgs::NON_INTERACTIVE) {
-        println!("  -> Run: fallow license activate --trial --email you@company.com");
+        fallow_output::stdoutln!(
+            "  -> Run: fallow license activate --trial --email you@company.com"
+        );
         return Ok(None);
     }
     if args.contains(SetupArgs::YES) {
         let Some(email) = default_trial_email() else {
-            println!(
+            fallow_output::stdoutln!(
                 "  -> Unable to infer an email address for --yes. Run: fallow license activate --trial --email <addr>"
             );
             return Ok(None);
         };
-        println!("  -> Email: {email}");
+        fallow_output::stdoutln!("  -> Email: {email}");
         return Ok(Some(email));
     }
 
-    print!("  -> Email: ");
-    io::stdout()
-        .flush()
-        .map_err(|err| format!("failed to flush stdout: {err}"))?;
+    fallow_output::host::sink::write_stdout_str("  -> Email: ");
 
     let mut answer = String::new();
     io::stdin()
@@ -1462,7 +1478,7 @@ fn print_trial_status(status: &LicenseStatus) {
         LicenseStatus::Valid {
             days_until_expiry, ..
         } => {
-            println!("  -> Trial active. {days_until_expiry} days remaining.");
+            fallow_output::stdoutln!("  -> Trial active. {days_until_expiry} days remaining.");
         }
         LicenseStatus::ExpiredWarning {
             days_since_expiry, ..
@@ -1473,12 +1489,12 @@ fn print_trial_status(status: &LicenseStatus) {
         | LicenseStatus::HardFail {
             days_since_expiry, ..
         } => {
-            println!(
+            fallow_output::stdoutln!(
                 "  -> Trial activated, but it is already expired by {days_since_expiry} days."
             );
         }
         LicenseStatus::Missing => {
-            println!("  -> Trial request completed, but no license was stored.");
+            fallow_output::stdoutln!("  -> Trial request completed, but no license was stored.");
         }
     }
 }

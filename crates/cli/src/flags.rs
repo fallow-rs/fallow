@@ -1133,6 +1133,7 @@ fn print_flags_compact(
     config: &ResolvedConfig,
     retirement: Option<&FlagRetirementReport>,
 ) {
+    crate::report::sink::mark_rendered();
     for flag in flags {
         let relative = flag
             .path
@@ -1195,7 +1196,7 @@ fn print_flags_sarif(
         .iter()
         .map(|f| {
             let column = sources.start_column(&f.path, f.line, f.col);
-            let path = fallow_output::normalize_uri(&relative_path(f, &config.root));
+            let path = fallow_output::encode_sarif_uri(&relative_path(f, &config.root));
             let mut msg = format!("Feature flag '{}' ({})", f.flag_name, kind_label(f));
             if !f.guarded_dead_exports.is_empty() {
                 use std::fmt::Write;

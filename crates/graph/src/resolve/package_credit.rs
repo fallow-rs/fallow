@@ -15,6 +15,51 @@ use super::specifier::{local_tsconfig_chain, merged_tsconfig_cached, select_path
 use super::types::ResolveContext;
 use crate::read_trace::TracedPath;
 
+/// Return the workspace package that a direct bare import reached through its
+/// install link.
+///
+/// npm, yarn and pnpm link a workspace package into `node_modules`, so an
+/// import such as `@acme/lib/x` resolves to the source file of the package.
+/// Node.js uses the first `node_modules/@acme/lib` in the ancestor directories
+/// of the importing file. The package receives the credit only when that link
+/// points at the workspace package root and the resolved file is inside it. An
+/// import that only a tsconfig `paths` alias or a bundler alias resolves has no
+/// such link, so it keeps its plain internal edge.
+///
+/// A dependency can install a workspace package under another name
+/// (`"aliased": "workspace:@acme/lib@*"`, `"aliased": "file:../lib"`). No
+/// workspace package has that name, so the link itself then gives the package
+/// root. The importing package must declare the name.
+pub(super) fn installed_workspace_package_target(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    specifier: &str,
+    resolved_file: &Path,
+) -> Option<String> {
+    let name = package_usage_name_for_external_bare_specifier(specifier)?;
+    let workspace_root = ctx.workspace_roots.get(name.as_str()).copied();
+    if workspace_root.is_none() && !ctx.package_manifests.declares_dependency(from_file, &name) {
+        return None;
+    }
+    let resolved = ctx
+        .canonicalize_cache
+        .get(resolved_file)
+        .unwrap_or_else(|| resolved_file.to_path_buf());
+    if workspace_root.is_some_and(|root| !resolved.starts_with(root)) {
+        return None;
+    }
+    let installed = fallow_io::audit_snapshot::lookup_parents(from_file).find_map(|dir| {
+        ctx.canonicalize_cache
+            .get(&dir.join("node_modules").join(&name))
+    })?;
+    workspace_root
+        .map_or_else(
+            || resolved.starts_with(&installed),
+            |root| installed == root,
+        )
+        .then_some(name)
+}
+
 /// Package-usage key for an import from `from_file` that resolved into
 /// `node_modules`.
 ///

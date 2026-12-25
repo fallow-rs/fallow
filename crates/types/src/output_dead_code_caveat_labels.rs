@@ -62,6 +62,10 @@ pub fn caveat_label_for_token(token: &str) -> String {
         "incomplete-import-graph" => {
             ReachabilityCaveat::short_label(ReachabilityCaveat::IncompleteImportGraph).to_owned()
         }
+        "incomplete-peer-dependencies" => {
+            ReachabilityCaveat::short_label(ReachabilityCaveat::IncompletePeerDependencies)
+                .to_owned()
+        }
         other => other.replace('-', " "),
     }
 }

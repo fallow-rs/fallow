@@ -4,11 +4,11 @@ use std::time::Duration;
 use fallow_config::{MutationConfig, MutationOperatorName, OutputFormat};
 use fallow_mutation_runner::MutationRunScope;
 use fallow_output::{
-    MutantLocation, MutantResult, MutantStatus, MutantTestReach, MutationBaselineFailure,
-    MutationCompletion, MutationFunctionResult, MutationIncompleteReason, MutationPlanCountsOutput,
-    MutationPlanDisposition, MutationPlanFile, MutationPlanMutant, MutationPlanOutput,
-    MutationPlanSchemaVersion, MutationReport, MutationSchemaVersion, MutationScopeKind,
-    MutationScopeOutput, MutationStatusCounts, MutationSummary, MutationTimings,
+    GateName, GateStatus, MutantLocation, MutantResult, MutantStatus, MutantTestReach,
+    MutationBaselineFailure, MutationCompletion, MutationFunctionResult, MutationIncompleteReason,
+    MutationPlanCountsOutput, MutationPlanDisposition, MutationPlanFile, MutationPlanMutant,
+    MutationPlanOutput, MutationPlanSchemaVersion, MutationReport, MutationSchemaVersion,
+    MutationScopeKind, MutationScopeOutput, MutationStatusCounts, MutationSummary, MutationTimings,
     MutationWorktreeCheck, TestReachClass,
 };
 use fallow_types::envelope::{ElapsedMs, ToolVersion};
@@ -740,6 +740,64 @@ fn a_baseline_failure_does_not_fail_a_run_that_left_mutants_pending() {
     assert_eq!(run_exit_code(&stopped), 0);
 }
 
+/// The one survivor of this run lost its test and is `runtime_error`, so the
+/// score is 100%. The gate must not pass because the mutant left the score.
+#[test]
+fn a_gate_does_not_pass_on_a_run_with_an_unreliable_baseline() {
+    let gated_run = |min_score, min_coverage| {
+        let mut unreliable = report(
+            vec![
+                mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+                mutant("m2", "src/a.ts", 2, MutantStatus::RuntimeError),
+            ],
+            vec![MutationIncompleteReason::BaselineFailure],
+        );
+        unreliable.errors = vec![fallow_output::MutationRunFinding {
+            code: fallow_output::UNRELIABLE_BASELINE_CODE.to_owned(),
+            message: "this run is not reliable".to_owned(),
+            mutant_id: None,
+            stderr_tail: None,
+        }];
+        assert_eq!(unreliable.summary.score, Some(1.0));
+        assert_eq!(unreliable.summary.coverage, Some(1.0));
+        let (score, coverage) = gate_measurements(&unreliable);
+        unreliable.gate_outcomes =
+            crate::gates::mutation_gate_outcomes(score, min_score, coverage, min_coverage);
+        unreliable
+    };
+    for (name, minimums) in [
+        (GateName::MutationMinScore, (Some(80.0), None)),
+        (GateName::MutationMinCoverage, (None, Some(80.0))),
+    ] {
+        let mut unreliable = gated_run(minimums.0, minimums.1);
+        let gates = unreliable.gate_outcomes.as_ref().expect("a gate entry");
+        assert_eq!(
+            gates.get(&name).map(|gate| gate.status),
+            Some(GateStatus::Skipped)
+        );
+        let error = unreliable_gate_error(&unreliable).expect("no gate verdict");
+        assert_eq!(error.exit_code, 2);
+        assert_eq!(
+            error.code.as_deref(),
+            Some("FALLOW_MUTATION_UNRELIABLE_BASELINE")
+        );
+        let text = run_text(
+            &unreliable,
+            &RunReportOptions {
+                min_score: minimums.0,
+                min_coverage: minimums.1,
+                ..OPTIONS
+            },
+        );
+        assert!(text.contains("80%: not measured"), "{text}");
+        if let Some(gates) = &mut unreliable.gate_outcomes {
+            gates.make_advisory();
+        }
+        assert!(unreliable_gate_error(&unreliable).is_none(), "report only");
+    }
+    assert!(unreliable_gate_error(&gated_run(None, None)).is_none());
+}
+
 #[test]
 fn a_run_with_only_runtime_errors_and_baseline_failures_exits_2() {
     let mut errored = report(
@@ -933,7 +991,7 @@ fn human_run_report_has_one_line_for_no_tests_and_no_data() {
     let text = run_text(&no_tests, &OPTIONS);
     assert!(
         text.contains(
-            "No tests: the project has no test files, so the 3 mutants have no coverage."
+            "No tests: Fallow found no test files, so the 3 mutants have no coverage.\n  hint: name the test runner in `mutation.runner`."
         ),
         "{text}"
     );
@@ -957,7 +1015,7 @@ fn human_run_report_has_one_line_for_no_tests_and_no_data() {
     all_pruned.no_test_files = true;
     let text = run_text(&all_pruned, &OPTIONS);
     assert!(
-        text.contains("No tests: the project has no test files, so no mutant can be killed.\n"),
+        text.contains("No tests: Fallow found no test files, so no mutant can be killed.\n"),
         "{text}"
     );
 
@@ -1264,6 +1322,207 @@ fn the_header_says_that_tests_ran_only_when_a_mutant_ran() {
     let empty = report(Vec::new(), Vec::new());
     let text = run_text(&empty, &OPTIONS);
     insta::assert_snapshot!(text);
+}
+
+#[test]
+fn the_header_distinguishes_executed_cached_and_neutral_runs() {
+    let fake_runner = fallow_output::MutationRunnerOutput {
+        name: "vitest".to_owned(),
+        version: "4.1.5".to_owned(),
+        protocol_version: 1,
+        runtime: fallow_output::MutationRuntimeOutput {
+            name: "node".to_owned(),
+            version: "24.0.0".to_owned(),
+        },
+        concurrency: 2,
+        notes: Vec::new(),
+        worker_modes: None,
+    };
+
+    // Executed tests: mutant ran in this invocation.
+    let mut executed = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    executed.runner = Some(fake_runner.clone());
+    executed.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 0,
+        stored: 1,
+        dry_run_hits: 0,
+        dry_run_misses: 1,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 1,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&executed, &OPTIONS).starts_with("Mutation testing (ran the project tests)\n"),
+        "{}",
+        run_text(&executed, &OPTIONS)
+    );
+
+    // Partial cache (all mutants cached, but one dry-run missed and executed).
+    let mut partial = report(
+        vec![mutant("m1", "src/a.ts", 1, MutantStatus::Killed)],
+        Vec::new(),
+    );
+    partial.runner = Some(fake_runner.clone());
+    partial.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 1,
+        stored: 0,
+        dry_run_hits: 0,
+        dry_run_misses: 1,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&partial, &OPTIONS).starts_with("Mutation testing (ran the project tests)\n"),
+        "{}",
+        run_text(&partial, &OPTIONS)
+    );
+
+    // Fully cached run: 0 mutants executed, 0 dry runs executed, all from cache.
+    let mut fully_cached = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            mutant("m2", "src/a.ts", 2, MutantStatus::Survived),
+        ],
+        Vec::new(),
+    );
+    fully_cached.runner = Some(fake_runner.clone());
+    fully_cached.cache = Some(fallow_output::MutationCacheOutput {
+        hits: 2,
+        stored: 0,
+        dry_run_hits: 3,
+        dry_run_misses: 0,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    });
+    assert!(
+        run_text(&fully_cached, &OPTIONS)
+            .starts_with("Mutation testing (all results from cache)\n"),
+        "{}",
+        run_text(&fully_cached, &OPTIONS)
+    );
+
+    // Runner present without execution evidence or cache hits -> neutral header.
+    let mut neutral = report(Vec::new(), Vec::new());
+    neutral.runner = Some(fake_runner);
+    assert!(
+        run_text(&neutral, &OPTIONS).starts_with("Mutation testing\n"),
+        "{}",
+        run_text(&neutral, &OPTIONS)
+    );
+}
+
+#[test]
+fn the_header_handles_mixed_recheck_and_authored_provenance() {
+    use fallow_output::{
+        AuthoredMutantResult, AuthoredMutantStatus, MutationAuthoredOutput, MutationCacheOutput,
+        MutationRecheck,
+    };
+
+    let cache_dry_hit = |hits: usize| MutationCacheOutput {
+        hits,
+        stored: 0,
+        dry_run_hits: 1,
+        dry_run_misses: 0,
+        dry_run_miss_reasons: std::collections::BTreeMap::new(),
+        dry_run_stored: 0,
+        not_keyed: Vec::new(),
+        reach_selection: None,
+        test_run: None,
+    };
+    let make_recheck = |killed: usize, carried: usize| MutationRecheck {
+        report_sha256: "a".repeat(64),
+        killed,
+        survived: 0,
+        no_coverage: 0,
+        tests_fail_on_original: 0,
+        unsettled: 0,
+        mutants: Vec::new(),
+        carried,
+        stale_files: Vec::new(),
+    };
+
+    // Mixed recheck: 1 fresh kill + 1 carried no_coverage + dry-run cache hit must say tests ran.
+    let mut carried_nc = mutant("m2", "src/a.ts", 2, MutantStatus::NoCoverage);
+    carried_nc.carried = true;
+    let mut mixed = report(
+        vec![
+            mutant("m1", "src/a.ts", 1, MutantStatus::Killed),
+            carried_nc,
+        ],
+        Vec::new(),
+    );
+    mixed.recheck = Some(make_recheck(1, 1));
+    mixed.cache = Some(cache_dry_hit(0));
+    let mixed_out = run_text(&mixed, &OPTIONS);
+    assert!(
+        mixed_out.starts_with("Mutation testing (ran the project tests)\n"),
+        "fresh kill + carried no_coverage must report tests ran:\n{mixed_out}"
+    );
+
+    // Recheck with only carried kill + dry-run cache hit is not purely cached -> neutral header.
+    let mut carried_kill = mutant("m1", "src/a.ts", 1, MutantStatus::Killed);
+    carried_kill.carried = true;
+    let mut carried_only = report(vec![carried_kill], Vec::new());
+    carried_only.recheck = Some(make_recheck(0, 1));
+    carried_only.cache = Some(cache_dry_hit(0));
+    let carried_out = run_text(&carried_only, &OPTIONS);
+    assert!(
+        carried_out.starts_with("Mutation testing\n"),
+        "carried-only recheck must stay neutral:\n{carried_out}"
+    );
+
+    let authored_kill = || AuthoredMutantResult {
+        id: "a1".to_owned(),
+        author: "reviewer".to_owned(),
+        intent: "check guard".to_owned(),
+        file: "src/a.ts".to_owned(),
+        patch_sha256: "a".repeat(64),
+        source_sha256: Some("b".repeat(64)),
+        status: AuthoredMutantStatus::Killed,
+        reason: None,
+        result: None,
+    };
+
+    // Cached authored kill (0 fresh executions, cache.hits covers authored kill).
+    let mut cached_authored = report(Vec::new(), Vec::new());
+    cached_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    cached_authored.cache = Some(cache_dry_hit(1));
+    let cached_authored_out = run_text(&cached_authored, &OPTIONS);
+    assert!(
+        cached_authored_out.starts_with("Mutation testing (all results from cache)\n"),
+        "cached authored kill must not claim tests ran:\n{cached_authored_out}"
+    );
+
+    // Carried authored kill during recheck has ambiguous execution provenance -> neutral header.
+    let mut carried_authored = report(Vec::new(), Vec::new());
+    carried_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    carried_authored.recheck = Some(make_recheck(0, 1));
+    carried_authored.cache = Some(cache_dry_hit(0));
+    let carried_authored_out = run_text(&carried_authored, &OPTIONS);
+    assert!(
+        carried_authored_out.starts_with("Mutation testing\n"),
+        "carried authored kill in recheck must stay neutral:\n{carried_authored_out}"
+    );
+
+    // Fresh authored kill with no cache/recheck/resume proves tests ran.
+    let mut fresh_authored = report(Vec::new(), Vec::new());
+    fresh_authored.authored = Some(MutationAuthoredOutput::new(vec![authored_kill()]));
+    let fresh_authored_out = run_text(&fresh_authored, &OPTIONS);
+    assert!(
+        fresh_authored_out.starts_with("Mutation testing (ran the project tests)\n"),
+        "fresh uncached authored kill must report tests ran:\n{fresh_authored_out}"
+    );
 }
 
 #[test]

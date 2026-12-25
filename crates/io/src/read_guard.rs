@@ -77,6 +77,16 @@ impl ReadRefusal {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
     }
+
+    /// The refusal as an I/O error: the source error of [`Self::Io`], and an
+    /// [`std::io::ErrorKind::InvalidInput`] error with the reason otherwise.
+    #[must_use]
+    fn into_io(self) -> std::io::Error {
+        match self {
+            Self::Io { source, .. } => source,
+            refusal => std::io::Error::new(std::io::ErrorKind::InvalidInput, refusal),
+        }
+    }
 }
 
 impl fmt::Display for ReadRefusal {
@@ -448,6 +458,69 @@ pub fn read_bytes_bounded_prechecked(path: &Path, max_bytes: u64) -> Result<Vec<
     read_resolved_inner(path, path, None, path, max_bytes, false)
 }
 
+/// Read `path` as [`std::fs::read`] does, but refuse a path that is not a
+/// regular file.
+///
+/// A read of a special file can wait or can have no end. The check uses the
+/// opened file, so it costs no more system calls than [`std::fs::read`]. The
+/// read follows links and has no size limit.
+///
+/// Do not use it for a path that the user gives in a flag. Such a path can be
+/// a pipe on purpose, for example `--diff-file <(git diff)`.
+///
+/// # Errors
+///
+/// Returns the error of the open or the read, and
+/// [`std::io::ErrorKind::InvalidInput`] for a path that is not a regular file.
+pub fn read_regular_file(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    read_regular_up_to(path.as_ref(), u64::MAX)
+}
+
+/// [`read_regular_file`] as text.
+///
+/// # Errors
+///
+/// Returns an error of [`read_regular_file`], and
+/// [`std::io::ErrorKind::InvalidData`] for content that is not UTF-8.
+pub fn read_regular_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let path = path.as_ref();
+    into_string(path, read_regular_file(path)?).map_err(ReadRefusal::into_io)
+}
+
+/// [`read_regular_file`] for a file of at most `max_bytes` bytes.
+///
+/// # Errors
+///
+/// Returns an error of [`read_regular_file`], and
+/// [`std::io::ErrorKind::InvalidInput`] for a larger file.
+pub fn read_regular_up_to(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    let recorded = crate::installed_reads::start_read(path, path);
+    let (file, meta) = open_regular_file(path)?;
+    let bytes = read_opened(path, file, &meta, max_bytes).map_err(ReadRefusal::into_io)?;
+    if let Some(started) = recorded {
+        crate::installed_reads::record(path, path, &meta, started, &bytes);
+    }
+    Ok(bytes)
+}
+
+/// Open `path` as [`std::fs::File::open`] does, but refuse a path that is not
+/// a regular file (see [`read_regular_file`]). Returns the metadata of the
+/// opened file.
+///
+/// # Errors
+///
+/// Returns the error of the open or of the metadata call, and
+/// [`std::io::ErrorKind::InvalidInput`] for a path that is not a regular file.
+pub fn open_regular_file(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    let file = open_without_blocking(path, false)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        let path = path.to_path_buf();
+        return Err(ReadRefusal::NotRegularFile { path }.into_io());
+    }
+    Ok((file, meta))
+}
+
 /// Whether `path` is a regular file with at most `max_bytes` bytes, after a
 /// link resolves. A bounded read of such a file does not refuse it for its
 /// type or size.
@@ -802,6 +875,25 @@ fn read_resolved_inner(
     if !meta.is_file() {
         return Err(not_regular());
     }
+    let bytes = read_opened(path, file, &meta, max_bytes)?;
+    if let Some(started) = recorded {
+        crate::installed_reads::record(lookup, resolved, &meta, started, &bytes);
+    }
+    Ok(bytes)
+}
+
+/// Read the regular file `file` with the metadata `meta`, up to `max_bytes`
+/// bytes. `path` names the file in a refusal.
+fn read_opened(
+    path: &Path,
+    file: std::fs::File,
+    meta: &std::fs::Metadata,
+    max_bytes: u64,
+) -> Result<Vec<u8>, ReadRefusal> {
+    let too_large = || ReadRefusal::TooLarge {
+        path: path.to_path_buf(),
+        max_bytes,
+    };
     if meta.len() > max_bytes {
         return Err(too_large());
     }
@@ -815,12 +907,12 @@ fn read_resolved_inner(
     // past the limit and refuses the file when it reaches that byte.
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(io)?;
+        .map_err(|source| ReadRefusal::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     if bytes.len() as u64 > max_bytes {
         return Err(too_large());
-    }
-    if let Some(started) = recorded {
-        crate::installed_reads::record(lookup, resolved, meta, started, &bytes);
     }
     Ok(bytes)
 }

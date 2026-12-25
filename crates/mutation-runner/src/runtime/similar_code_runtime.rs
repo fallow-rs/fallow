@@ -24,8 +24,9 @@ use fallow_output::{
     SimilarCodeRuntimeCheckStatus, SimilarCodeRuntimeSide,
 };
 
-use super::mutation::{Planned, guard_cache_dir, millis, plan_for};
+use super::mutation::{Planned, millis, plan_for};
 use super::mutation_replay::{REPLAY_CLOCK_MS, REPLAY_SEED, start_replay_companion};
+use super::mutation_worktree::guard_cache_dir;
 use crate::AnalysisOptions;
 use crate::mutation::protocol::{LinkFault, ReplayCall, ReplayRequest, Request, Response};
 use crate::mutation::recorded_args::{self, StoredInput};

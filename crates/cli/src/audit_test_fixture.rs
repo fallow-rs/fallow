@@ -61,5 +61,6 @@ pub fn audit_result(verdict: AuditVerdict, output: OutputFormat) -> AuditResult 
         change_anchors: Vec::new(),
         diff_index: None,
         critical_entries: None,
+        skipped: Vec::new(),
     }
 }

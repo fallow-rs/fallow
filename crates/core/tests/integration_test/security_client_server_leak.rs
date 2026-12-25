@@ -170,7 +170,18 @@ fn direct_secret_read_in_client_file_is_reported() {
                 .ends_with("src/direct-client.tsx")
         })
         .expect("direct-client.tsx should be flagged");
-    assert!(finding.evidence.contains("STRIPE_SECRET_KEY"));
+    // The rule knows only the name, so the text must not call the value a
+    // secret (#7122).
+    assert!(
+        finding
+            .evidence
+            .contains("env var not public by name: process.env.STRIPE_SECRET_KEY")
+            && finding
+                .evidence
+                .contains("confirm that the value is sensitive"),
+        "{}",
+        finding.evidence
+    );
     assert_eq!(finding.trace.len(), 1);
     assert!(matches!(finding.trace[0].role, TraceHopRole::SecretSource));
 }

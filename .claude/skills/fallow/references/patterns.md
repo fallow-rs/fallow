@@ -128,20 +128,22 @@ Fail a PR only when it introduces new security candidates (or makes existing one
   with:
     command: security
     security-gate: new   # or newly-reachable (needs a base ref via changed-since or PR auto-scoping)
+    args: --candidates   # without it, the gate exits 2 when the defaults hide all matching candidates
 ```
 
-GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new"`.
+GitLab equivalent: `FALLOW_COMMAND: "security"` with `FALLOW_SECURITY_GATE: "new"` and `FALLOW_ARGS: "--candidates"`.
 
 ### GitHub Actions: With Health Score
 
 ```yaml
 - uses: fallow-rs/fallow@v4
   with:
+    command: health
     score: true
     changed-since: main
 ```
 
-Computes a health score (0-100 with letter grade) in combined mode and enables the health delta header in PR comments.
+Computes a health score (0-100 with letter grade) and enables the health delta header in PR comments. `score`, `trend` and `save-snapshot` need `command: health`. The Action exits 2 when an input is set that the command does not use.
 
 ### GitHub Actions: Severity-Aware PR Quality Gate (Audit)
 
@@ -168,7 +170,7 @@ The action exposes `outputs.verdict` (`pass`/`warn`/`fail`) and `outputs.gate` f
   run: exit 1
 ```
 
-Three additional outputs surface silent failures in the action's PR comment / review steps. `outputs.changed-files-unavailable` (`true`/`false`, default `false`) signals that the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions), so analysis ran against the full codebase. `outputs.post-skipped-reason` (`none`/`pagination_failure`) signals the Post review comments step aborted to avoid duplicate threads. `outputs.dedup-lookup-failed` (`true`/`false`) signals that fallow could not read the existing comments on the Post PR comment or Post review comments step, so that step posted nothing. All three are always emitted regardless of which failure path was taken, so downstream `if:` gates can match positively without absent-vs-false ambiguity. Gate on these to detect degraded posting state and re-run the action.
+Three additional outputs surface silent failures in the action's PR comment / review steps. `outputs.changed-files-unavailable` (`true`/`false`, default `false`) signals that the analyze step could not enumerate PR-changed files (transient GitHub API failure, expired token, missing permissions), so analysis ran against the full codebase. `outputs.post-skipped-reason` (`none`/`pagination_failure`) signals the Post review comments step aborted to avoid duplicate threads. `outputs.dedup-lookup-failed` (`true`/`false`) signals that fallow could not read the existing comments on the Post PR comment or Post review comments step, so that step posted nothing. `post-skipped-reason` is empty when the review step does not run. Gate on these to detect degraded posting state and re-run the action.
 
 ### GitHub Actions: Inline PR Annotations (No Advanced Security)
 
@@ -223,9 +225,9 @@ fallow:
     FALLOW_FINDINGS_GATE: "true"
 ```
 
-Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the target branch; no manual configuration needed.
+Generates Code Quality reports (inline MR annotations) automatically. In MR pipelines, `--changed-since` is automatically set to the merge base (`$CI_MERGE_REQUEST_DIFF_BASE_SHA`); no manual configuration needed.
 
-If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` and `action/` files, and use GitLab's local include syntax:
+If runners cannot reach `raw.githubusercontent.com`, run `fallow setup ci-template gitlab --vendor`, commit the generated `ci/` files, and use GitLab's local include syntax:
 
 ```yaml
 include:
@@ -246,7 +248,7 @@ fallow:
     FALLOW_PR_COMMENT_LAYOUT: "gate-only"
 ```
 
-Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
+Posts a summary comment on the MR with finding counts and findings. In MR pipelines, `--changed-since` is auto-detected from `$CI_MERGE_REQUEST_DIFF_BASE_SHA`, so only findings from changed files are reported. `FALLOW_SUMMARY_SCOPE: "diff"` also hides project-level dependency/catalog/override findings whose anchor line is outside the diff. `FALLOW_PR_COMMENT_LAYOUT: "gate-only"` keeps the sticky comment compact when GitLab Code Quality is the primary review surface. Requires `GITLAB_TOKEN` CI/CD variable (project access token with `api` scope); `CI_JOB_TOKEN` is read-only for MR notes in the official GitLab API.
 
 ### GitLab CI: With Inline Code Review Comments
 
@@ -291,6 +293,7 @@ include:
 fallow:
   extends: .fallow
   variables:
+    FALLOW_COMMAND: "health"
     FALLOW_SCORE: "true"
     FALLOW_TREND: "true"
     FALLOW_COMMENT: "true"
@@ -302,7 +305,7 @@ Computes the health score and compares against saved snapshots. The MR comment i
 
 ```yaml
 fallow:
-  image: node:20-slim
+  image: node:22-slim
   script:
     - npx fallow dead-code --fail-on-findings --quiet --format json > fallow-results.json
   artifacts:
@@ -319,8 +322,10 @@ For large projects with existing dead code. Adopt gradually without fixing every
 ### Step 1: Save current state as baseline
 
 ```bash
-fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-code.json
+fallow dead-code --format json --quiet --report-only --save-baseline fallow-baselines/dead-code.json
 ```
+
+`--report-only` exits 0 when the repository already has error-severity findings. Omit it on later `--baseline` runs so CI enforces new findings.
 
 ### Step 2: Commit the baseline
 
@@ -343,14 +348,14 @@ As you fix existing findings or lower the severity of baselined health findings,
 fallow config baselines prune --only-analyses dead-code --dead-code-baseline fallow-baselines/dead-code.json --format json --quiet
 ```
 
-With `baselines.dead_code`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow config baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow setup hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
+With `baselines.deadCode`, `baselines.health` and `baselines.duplication` in the config, every command reads its baseline without a flag, and `fallow config baselines prune` prunes all three files in one run. Pass `--only-analyses <dead-code|health|duplication>` to select specific baseline kinds when other configured baselines use a different mode. Pass `--production` or `--include-entry-exports` when the file was saved with that flag, or the prune refuses the file. Use `--save-baseline` only to record new findings on purpose. `fallow setup hooks install --target git --prune-baselines` runs the prune in the pre-commit hook and stages the pruned files.
 
 ### Duplication baseline
 
 Same pattern works for duplication:
 
 ```bash
-fallow duplication --format json --quiet --save-baseline fallow-baselines/duplication.json --threshold 5
+fallow duplication --format json --quiet --report-only --save-baseline fallow-baselines/duplication.json --threshold 5
 fallow duplication --format json --quiet --baseline fallow-baselines/duplication.json --threshold 5
 ```
 
@@ -488,7 +493,7 @@ fallow migrate
 Maps jscpd settings:
 - `minTokens` → `duplication.minTokens`
 - `minLines` → `duplication.minLines`
-- `threshold` → `duplication.threshold`
+- `threshold` → `duplication.threshold`, with `duplication.tests.ignore: false` because jscpd counts test files
 - `mode` → `duplication.mode`
 
 ### Step 3: Compare results
@@ -643,7 +648,7 @@ Focus on findings that are BOTH dead code and duplicated:
 
 ## Custom Plugin Setup
 
-For frameworks not covered by the current built-in registry from `fallow schema.plugins`.
+For frameworks not covered by the current built-in registry in the `plugins` field of `fallow schema`.
 
 ### Option 1: Inline framework config
 
@@ -667,12 +672,10 @@ Create `.fallow/plugins/my-framework.jsonc`:
 ```jsonc
 {
   "name": "my-framework",
-  "detection": { "dependency": "my-framework" },
+  "detection": { "type": "dependency", "package": "my-framework" },
   "entryPoints": ["src/routes/**/*.ts"],
-  "alwaysUsedFiles": ["src/bootstrap.ts"],
-  "usedExports": {
-    "src/config.ts": ["default"]
-  },
+  "alwaysUsed": ["src/bootstrap.ts"],
+  "usedExports": [{ "pattern": "src/config.ts", "exports": ["default"] }],
   "toolingDependencies": ["my-framework-cli"]
 }
 ```
@@ -884,7 +887,7 @@ Caveat for root-only path aliases: in monorepos where TypeScript path aliases (e
 
 Save counts to a separate file with `--save-regression-baseline counts.json`. Use `--regression-baseline counts.json` for the comparison.
 
-The paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication` can name one v4 file. Each save updates the selected analysis. Architecture shares the dead-code keys. Health compares function identities. If the analysis settings differ, the comparison exits with code 2. Run with the saved settings or save a new baseline after review.
+The paths in `baselines.deadCode`, `baselines.health` and `baselines.duplication` can name one v4 file. Each save updates the selected analysis. Architecture shares the dead-code keys. Health compares function identities. If the analysis settings differ, the comparison exits with code 2. Run with the saved settings or save a new baseline after review.
 
 Run `fallow migrate --from old.json` to print the converted baseline. Check the settings before you use it. If the old file lacks identities, save a new baseline from the original project revision.
 

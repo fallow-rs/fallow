@@ -1,7 +1,9 @@
 //! A path lookup over the test entry patterns that a test runner reads.
 
 use fallow_config::EntryPointRole;
+use fallow_types::discover::EndToEndMatch;
 
+use super::entry_point_roles::END_TO_END_PLUGINS;
 use super::{AggregatedPluginResult, PathRule, PathRuleIndex};
 
 /// The test entry patterns of one plugin run, compiled for path lookups.
@@ -14,7 +16,8 @@ use super::{AggregatedPluginResult, PathRule, PathRuleIndex};
 /// script names.
 #[derive(Debug, Clone)]
 pub struct TestIncludes {
-    rules: PathRuleIndex<()>,
+    /// Each pattern, with true for a pattern of an end-to-end runner.
+    rules: PathRuleIndex<bool>,
 }
 
 impl TestIncludes {
@@ -23,6 +26,23 @@ impl TestIncludes {
     #[must_use]
     pub fn selects(&self, rel_path: &str) -> bool {
         self.rules.any_match(rel_path)
+    }
+
+    /// How the patterns of the end-to-end runners select the
+    /// project-root-relative `rel_path`, with forward slashes.
+    #[must_use]
+    pub fn end_to_end_match(&self, rel_path: &str) -> EndToEndMatch {
+        let mut end_to_end = false;
+        let mut unit = false;
+        for &is_end_to_end in self.rules.matching(rel_path) {
+            end_to_end |= is_end_to_end;
+            unit |= !is_end_to_end;
+        }
+        match (end_to_end, unit) {
+            (false, _) => EndToEndMatch::None,
+            (true, true) => EndToEndMatch::Shared,
+            (true, false) => EndToEndMatch::Exclusive,
+        }
     }
 }
 
@@ -38,7 +58,7 @@ impl AggregatedPluginResult {
                 self.entry_point_roles.get(plugin) == Some(&EntryPointRole::Test)
                     && !is_vitest_tests_dir_convention(rule, plugin)
             })
-            .map(|(rule, _)| (rule, ()));
+            .map(|(rule, plugin)| (rule, END_TO_END_PLUGINS.contains(&plugin.as_str())));
         TestIncludes {
             rules: PathRuleIndex::build(rules, "test entry pattern"),
         }

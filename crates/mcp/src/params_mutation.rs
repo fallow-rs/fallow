@@ -31,6 +31,7 @@ pub struct MutationPlanParams {
 
     /// Maximum number of mutants to plan; the rest are `pending`. A run fills
     /// the limit with covered mutants, so it can also run a `pending` one.
+    #[schemars(range(min = 1))]
     pub max_mutants: Option<usize>,
 
     /// Keep at most this many mutants on each line; the rest are `pending`
@@ -51,7 +52,8 @@ pub struct MutationPlanParams {
     /// Disable the incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count; defaults to CPU cores.
+    /// Parser thread count (1 to 256); defaults to CPU cores.
+    #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
     /// The Cargo package of a Rust workspace with more than one package.

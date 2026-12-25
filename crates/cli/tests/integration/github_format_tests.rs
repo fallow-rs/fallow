@@ -898,7 +898,7 @@ fn annotations_stale_suppression_unknown_kind_branch() {
     let rendered = render_annotations(EnvelopeKind::DeadCode, &check_envelope(), &plain_options());
     assert!(
         rendered.contains(
-            "title=Unknown suppression kind::Unknown suppression rule 'not-a-kind'. Did you mean"
+            "title=Unknown suppression kind::Unknown suppression rule 'not-a-kind'. Other tokens on this line still apply."
         ),
         "{rendered}"
     );
@@ -2289,5 +2289,240 @@ fn internal_file_boundary_annotation_names_the_public_entry_files() {
     assert!(
         rendered.contains("Import from zone 'orders' to zone 'payments' is not allowed."),
         "a finding without reason keeps the zone-rule text, got {rendered}"
+    );
+}
+
+#[test]
+fn live_and_saved_github_summaries_preserve_distinct_monorepo_prefixes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","private":true,"workspaces":["docs","packages/*"]}"#,
+    )
+    .unwrap();
+    let repeated_fn = "export function renderPage(x: number, y: number, z: number): number {\n\
+        let total = 0;\n\
+        if (x > 0) { total += x; }\n\
+        if (x > 1) { total += x * 2; }\n\
+        if (x > 2) { total += x * 3; }\n\
+        if (x > 3) { total += x * 4; }\n\
+        if (x > 4) { total += x * 5; }\n\
+        if (y > 0) { total += y; }\n\
+        if (y > 1) { total += y * 2; }\n\
+        if (y > 2) { total += y * 3; }\n\
+        if (y > 3) { total += y * 4; }\n\
+        if (y > 4) { total += y * 5; }\n\
+        if (z > 0) { total += z; }\n\
+        if (z > 1) { total += z * 2; }\n\
+        if (z > 2) { total += z * 3; }\n\
+        if (z > 3) { total += z * 4; }\n\
+        if (z > 4) { total += z * 5; }\n\
+        if (x + y > 5) { total += 1; }\n\
+        if (y + z > 5) { total += 2; }\n\
+        if (x + z > 5) { total += 3; }\n\
+        if (x + y + z > 10) { total += 4; }\n\
+        if (x + y + z > 20) { total += 5; }\n\
+        if (x + y + z > 30) { total += 6; }\n\
+        return total;\n\
+    }\n";
+    for (ws_dir, pkg_name) in [("docs", "docs"), ("packages/a", "pkg-a")] {
+        let ws = root.join(ws_dir);
+        std::fs::create_dir_all(ws.join("src/pages")).unwrap();
+        std::fs::write(
+            ws.join("package.json"),
+            format!(r#"{{"name":"{pkg_name}","main":"src/pages/index.ts"}}"#),
+        )
+        .unwrap();
+        std::fs::write(ws.join("src/pages/index.ts"), repeated_fn).unwrap();
+    }
+
+    let root_str = root.to_str().unwrap();
+    let live = crate::common::run_fallow_raw(&[
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--quiet",
+    ]);
+    assert_eq!(live.code, 0, "stderr: {}", live.stderr);
+
+    let json_run =
+        crate::common::run_fallow_raw(&["--root", root_str, "--format", "json", "--quiet"]);
+    assert_eq!(json_run.code, 0, "stderr: {}", json_run.stderr);
+    let saved_path = root.join("combined.json");
+    std::fs::write(&saved_path, &json_run.stdout).unwrap();
+
+    let saved = crate::common::run_fallow_raw(&[
+        "--root",
+        root_str,
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--format",
+        "github-summary",
+        "--quiet",
+    ]);
+    assert_eq!(saved.code, 0, "stderr: {}", saved.stderr);
+    assert_eq!(
+        live.stdout, saved.stdout,
+        "live and saved summaries must match"
+    );
+    assert!(
+        live.stdout.contains("`docs/src/pages/index.ts:"),
+        "docs workspace prefix must stay visible: {}",
+        live.stdout
+    );
+    assert!(
+        live.stdout.contains("`packages/a/src/pages/index.ts:"),
+        "packages/a workspace prefix must stay visible: {}",
+        live.stdout
+    );
+    assert!(
+        !live.stdout.contains("`src/pages/index.ts:"),
+        "truncated colliding path must not appear: {}",
+        live.stdout
+    );
+}
+
+#[test]
+fn github_summary_applies_report_path_prefix_to_visible_labels_without_double_prefixing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"summary-prefix-test","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const kept = 1;\n").unwrap();
+    std::fs::write(root.join("src/orphan.ts"), "export const orphan = 1;\n").unwrap();
+
+    let root_str = root.to_str().unwrap();
+    let prefixed = crate::common::run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--report-only",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(prefixed.code, 0, "stderr: {}", prefixed.stderr);
+    assert!(
+        prefixed.stdout.contains("`apps/web/src/orphan.ts`"),
+        "visible github-summary table label must include --report-path-prefix:\n{}",
+        prefixed.stdout
+    );
+    assert!(
+        !prefixed.stdout.contains("apps/web/apps/web/"),
+        "github-summary must not double-prefix paths:\n{}",
+        prefixed.stdout
+    );
+
+    let empty_override = crate::common::run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "",
+        "--report-only",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(empty_override.code, 0, "stderr: {}", empty_override.stderr);
+    assert!(
+        empty_override.stdout.contains("`src/orphan.ts`"),
+        "empty --report-path-prefix must keep unprefixed paths:\n{}",
+        empty_override.stdout
+    );
+    assert!(
+        !empty_override.stdout.contains("apps/web/src/orphan.ts"),
+        "empty --report-path-prefix must not apply a prefix:\n{}",
+        empty_override.stdout
+    );
+}
+
+#[test]
+fn fix_github_summary_applies_report_path_prefix_in_live_and_saved_runs() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"fix-summary-prefix","main":"src/index.ts","dependencies":{"unused-dep":"1.0.0"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import { kept } from './utils';\nexport const entry = kept;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/utils.ts"),
+        "export const kept = 1;\nexport const unusedExport = 2;\n",
+    )
+    .unwrap();
+
+    let root_str = root.to_str().unwrap();
+    let live = crate::common::run_fallow_raw(&[
+        "fix",
+        "--dry-run",
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(live.code, 0, "stderr: {}", live.stderr);
+    assert!(
+        live.stdout.contains("`apps/web/src/utils.ts:2`"),
+        "live fix summary must prefix export removal path:\n{}",
+        live.stdout
+    );
+    assert!(
+        live.stdout.contains("`apps/web/package.json`"),
+        "live fix summary must prefix dependency removal file:\n{}",
+        live.stdout
+    );
+
+    let json_run = crate::common::run_fallow_raw(&[
+        "fix",
+        "--dry-run",
+        "--root",
+        root_str,
+        "--format",
+        "json",
+        "--quiet",
+        "--no-cache",
+    ]);
+    assert_eq!(json_run.code, 0, "stderr: {}", json_run.stderr);
+    let saved_path = root.join("fix.json");
+    std::fs::write(&saved_path, &json_run.stdout).unwrap();
+
+    let replayed = crate::common::run_fallow_raw(&[
+        "report",
+        "--from",
+        saved_path.to_str().unwrap(),
+        "--root",
+        root_str,
+        "--format",
+        "github-summary",
+        "--report-path-prefix",
+        "apps/web",
+        "--quiet",
+    ]);
+    assert_eq!(replayed.code, 0, "stderr: {}", replayed.stderr);
+    assert_eq!(
+        replayed.stdout, live.stdout,
+        "saved fix github-summary with --report-path-prefix must match live output byte-for-byte"
     );
 }

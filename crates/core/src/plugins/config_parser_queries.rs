@@ -214,6 +214,34 @@ impl ParsedConfigAst<'_, '_> {
         self.read(|program| read_last_config(program, prop_path, get_nested_string_from_object))
     }
 
+    /// A boolean literal, or `None` for a missing key or any other value.
+    pub(crate) fn boolean(&self, prop_path: &[&str]) -> Option<bool> {
+        self.read(|program| {
+            read_last_config(
+                program,
+                prop_path,
+                |obj, path| match get_nested_expression(obj, path)? {
+                    Expression::BooleanLiteral(boolean) => Some(boolean.value),
+                    _ => None,
+                },
+            )
+        })
+    }
+
+    /// A numeric literal, or `None` for a missing key or any other value.
+    pub(crate) fn number(&self, prop_path: &[&str]) -> Option<f64> {
+        self.read(|program| {
+            read_last_config(
+                program,
+                prop_path,
+                |obj, path| match get_nested_expression(obj, path)? {
+                    Expression::NumericLiteral(number) => Some(number.value),
+                    _ => None,
+                },
+            )
+        })
+    }
+
     pub(crate) fn property_strings(&self, key: &str) -> Vec<String> {
         self.read(|program| {
             read_each_config(program, |obj| {

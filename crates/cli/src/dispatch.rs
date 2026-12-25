@@ -818,7 +818,14 @@ fn dispatch_migrate_command(
     if let Some(command) = upgrade {
         return migrate::v4::run(dispatch, command);
     }
-    migrate::run_migrate(dispatch.root, toml, jsonc, dry_run, from.as_deref())
+    migrate::run_migrate(
+        dispatch.root,
+        toml,
+        jsonc,
+        dry_run,
+        from.as_deref(),
+        dispatch.output,
+    )
 }
 
 fn dispatch_ci_template_command(subcommand: CiTemplateCli) -> ExitCode {

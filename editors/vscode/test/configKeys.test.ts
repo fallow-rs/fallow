@@ -20,6 +20,11 @@ describe("config keys", () => {
     expect(REANALYSIS_CONFIG_KEYS).toContain("fallow.packageBaselines");
   });
 
+  it("restarts the LSP and re-runs the sidebar when the v3 issueTypes setting changes", () => {
+    expect(RESTART_CONFIG_KEYS).toContain("fallow.issueTypes");
+    expect(REANALYSIS_CONFIG_KEYS).toContain("fallow.issueTypes");
+  });
+
   it("restarts the LSP when duplication settings change", () => {
     expect(RESTART_CONFIG_KEYS).toContain("fallow.duplication");
     expect(REANALYSIS_CONFIG_KEYS).toContain("fallow.duplication");

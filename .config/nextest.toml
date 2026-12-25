@@ -19,6 +19,24 @@ platform = { host = "cfg(unix)" }
 filter = "all()"
 setup = "run-tmpdir"
 
+# These tests each start a nested PowerShell tree. Together they can pass the
+# time limits of their fixtures on a busy runner (issue #2112). The lock in
+# `crates/mcp/src/lib.rs` works only inside one process, and nextest starts a
+# process for each test.
+[test-groups]
+windows-process-tree = { max-threads = 1 }
+
+[[profile.default.overrides]]
+platform = "cfg(windows)"
+filter = """
+package(fallow-mcp) & (
+  test(/::completed_success_cleans_descendant_process_tree$/)
+  | test(/::run_fallow_completed_success_cleans_descendant_process_tree_windows_job$/)
+  | test(/::run_fallow_timeout_terminates_and_reaps_windows_job_tree$/)
+)
+"""
+test-group = "windows-process-tree"
+
 # CI runs every test so one run shows every failure. No retries: a retry
 # hides a flaky test. The JUnit report gives per-test timings and a
 # failure record. It is written to target/nextest/ci/junit.xml.

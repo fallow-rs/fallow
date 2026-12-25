@@ -216,7 +216,7 @@ fn a_failed_write_keeps_the_file_at_the_path() {
     std::fs::write(root.join("report.out"), "the report of an earlier run").expect("write report");
 
     for format in ["sarif", "codeclimate", "json"] {
-        for (option, code) in [("--output-file", 2), ("--sarif-file", 1)] {
+        for option in ["--output-file", "--sarif-file"] {
             for name in ["report.out", "lib.ts", "missing.out"] {
                 let out = root.join(name);
                 let before = std::fs::read(&out).ok();
@@ -233,11 +233,48 @@ fn a_failed_write_keeps_the_file_at_the_path() {
                 let messages =
                     String::from_utf8_lossy(&[result.stdout, result.stderr].concat()).into_owned();
                 let case = format!("{option} {name} {format}: {messages}");
-                assert_eq!(result.status.code(), Some(code), "{case}");
+                assert_eq!(result.status.code(), Some(2), "{case}");
                 assert!(messages.contains(name), "the error names the file: {case}");
                 assert!(std::fs::read(&out).ok() == before, "{case}");
             }
         }
+    }
+}
+
+/// A snapshot is the only copy of an earlier state, so a full disk must not
+/// empty it. The same applies to the map of `viz` and to the files of a pull
+/// request comment. The shell refuses each byte that the run writes to a file.
+#[cfg(unix)]
+#[test]
+fn a_failed_replacement_keeps_the_file_at_the_path() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"kept","main":"index.ts"}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(root.join("index.ts"), "export const a = 1;\n").expect("write index.ts");
+    let out = root.join("kept.out");
+    std::fs::write(&out, "the file of an earlier run").expect("write earlier file");
+
+    for args in [
+        ["health", "--save-snapshot=kept.out"].as_slice(),
+        &["viz", "--no-open", "--out", "kept.out"],
+        &["dead-code", "--format", "pr-comment-github"],
+    ] {
+        let result = Command::new("sh")
+            .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "sh"])
+            .arg(fallow_bin())
+            .args(args)
+            .args(["--quiet", "--no-cache"])
+            .env("FALLOW_PR_DECISION_FILE", "kept.out")
+            .current_dir(root)
+            .output()
+            .expect("run fallow");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{args:?}: {stderr}");
+        assert_eq!(read(&out), "the file of an earlier run", "{args:?}");
     }
 }
 
@@ -318,6 +355,109 @@ fn refuses_one_file_for_the_primary_and_the_sarif_report() {
         assert!(
             !dir.path().join("out.sarif").exists(),
             "no report is written when the destinations overlap"
+        );
+    }
+}
+
+/// Two names that differ only in letter case are one file on the default file
+/// systems of macOS and Windows. No file exists before the run, so the check
+/// cannot compare file identities.
+#[test]
+fn refuses_two_new_files_that_differ_only_in_letter_case() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    let result = run_fallow_raw_in_dir(
+        dir.path(),
+        &[
+            "dead-code",
+            "--root",
+            fixture.to_str().expect("utf8 path"),
+            "-o",
+            "R.json",
+            "--json-file",
+            "r.json",
+        ],
+    );
+
+    let written = std::fs::read_dir(dir.path()).expect("read dir").count();
+    if matches!(std::env::consts::OS, "macos" | "windows") {
+        assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+        assert!(
+            result.stderr.contains("differ only in letter case"),
+            "stderr: {}",
+            result.stderr
+        );
+        assert_eq!(written, 0, "a refused run writes no report");
+    } else {
+        assert_ne!(result.code, 2, "stderr: {}", result.stderr);
+        assert_eq!(written, 2, "a case-sensitive file system holds both");
+    }
+}
+
+/// The error names the two paths, and a path can hold a character that
+/// reorders the text after it.
+#[test]
+fn a_refused_output_path_shows_its_control_characters() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    let result = run_fallow_raw_in_dir(
+        dir.path(),
+        &[
+            "dead-code",
+            "--root",
+            fixture.to_str().expect("utf8 path"),
+            "-o",
+            "r\u{202e}nosj",
+            "--json-file",
+            "r\u{202e}nosj",
+        ],
+    );
+    assert_eq!(result.code, 2, "stderr: {}", result.stderr);
+    assert!(
+        result.stderr.contains(r"--output-file r\u{202E}nosj"),
+        "stderr: {}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains('\u{202e}'), "{:?}", result.stderr);
+}
+
+/// `-` names stdout in many tools. Fallow writes the report to stdout without
+/// a flag, and a file with the name `-` is not what the caller asked for.
+#[test]
+fn a_dash_is_refused_as_an_output_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fixture = fixture_path(FIXTURE);
+    for (flag, expected) in [
+        (
+            "-o",
+            "Output defaults to stdout; omit `--output-file` instead of passing `-`.",
+        ),
+        (
+            "--output-file",
+            "Output defaults to stdout; omit `--output-file` instead of passing `-`.",
+        ),
+        ("--sarif-file", "--sarif-file does not write to stdout"),
+        ("--json-file", "--json-file does not write to stdout"),
+    ] {
+        let result = run_fallow_raw_in_dir(
+            dir.path(),
+            &[
+                "dead-code",
+                "--root",
+                fixture.to_str().expect("utf8 path"),
+                flag,
+                "-",
+            ],
+        );
+        assert_eq!(result.code, 2, "{flag} -: stderr: {}", result.stderr);
+        assert!(
+            result.stderr.contains(expected),
+            "{flag} -: stderr: {}",
+            result.stderr
+        );
+        assert!(
+            !dir.path().join("-").exists(),
+            "{flag} - must not create a file with the name `-`"
         );
     }
 }

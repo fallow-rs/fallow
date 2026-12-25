@@ -28,8 +28,8 @@ has a `root` property, in `call_tool` before the router dispatches it, on the
 task route too. A tool without `root`, such as `explain`, needs no roots.
 
 - The effective root must resolve inside a `file://` root of the client
-  (`roots/list`). A missing, `null` or empty `root` is the server working
-  directory, as for the CLI. A client without the roots capability, or with
+  (`roots/list`). A missing, `null` or blank `root` is the server working
+  directory. A client without the roots capability, or with
   an empty list, gets the server working directory as its only root.
 - When the client declares roots but the request fails, times out or gives a
   result that does not parse, the call is refused with
@@ -44,6 +44,15 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
   server host of the snippet process checks the root of each host call,
   with the same missing-root rule.
 - `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns off the root check.
+- The root check does not cover `config` or `coverage`: a call can name a file
+  outside the roots. An error about such a file must not show its text.
+  `crates/mcp/src/outside_config.rs` replaces the error of a `config` outside
+  the roots and the project, for a direct call and for a host call. It keeps
+  the path and the position, or the name of the setting that is not valid. A
+  new error code that quotes only an argument of the call goes in
+  `ARGUMENT_CODES`. With `FALLOW_MCP_ALLOW_ANY_ROOT=1` it keeps the
+  error. The coverage reader of the engine has the same rule for a file
+  outside the project, on every surface.
 - The fix runner checks write access to each file in an approved fix plan.
   Use the CLI to save a baseline or snapshot.
 
@@ -164,6 +173,12 @@ gets the skill of the same version as the tools, with no separate install.
 - Run offline analysis in the server. Direct tools and Code Mode use the
   same runners. Only Connect, coverage, `cargo-fallow` and the Code Mode
   worker have separate process routes.
+- An optional scope with a blank text counts as not set. `drop_blank_scopes` in
+  `crates/mcp/src/routes.rs` removes it before a tool reads its arguments. The
+  scopes are `root`, `config`, `workspace`, `changed_since`,
+  `changed_workspaces`, `base` and `package`. A new optional scope needs its
+  name in `OPTIONAL_SCOPES`. Code Mode does the same in
+  `CodeModeTool::resolve`, before the root check.
 - Keep the three routes equal on the rules a caller acts on:
   - The direct subprocess route (`captured_output_result`) and Code Mode
     (`code_mode_subprocess::normalize_output`) call one exit-code policy,
@@ -290,6 +305,12 @@ gets the skill of the same version as the tools, with no separate install.
   The server counts work that continues past a deadline or cancellation
   until that work stops. When the count reaches its limit, new analysis
   calls get a retry error. Direct tools and Code Mode share this limit.
+- `BOUNDARY_JS` in `code_mode_json.rs` turns the params of a host call into
+  JSON text in one pass. It takes its intrinsics before the snippet runs. The
+  check and the text come from the same read, so a getter cannot
+  give a second value. The pass refuses a non-finite number with its path and
+  stops after `MAX_PARAM_VALUES` values. A host call from a getter or a
+  `toJSON` method of the params is refused.
 - Host calls are memoized per snippet, keyed on the tool plus its merged params
   in canonical form (object keys sorted, array order preserved), so
   `{ a: 1, b: 2 }` and `{ b: 2, a: 1 }` are one entry. A hit spawns nothing,
@@ -511,6 +532,10 @@ and no `package.json` takes it. Without `root`, the server folder decides.
 - `CARGO_FALLOW_BIN`, then a `cargo-fallow` binary next to `fallow-mcp`, then
   the `PATH` names the binary. A missing binary gives
   `FALLOW_RUST_BINARY_NOT_FOUND`.
+- The Rust tests of this route use a stub. In CI, the `Drift harness` job also
+  runs `scripts/cargo-fallow-mcp-smoke.mjs`. It sends each analysis route to a
+  published `cargo-fallow` release. The script pins the version and the
+  checksum of that release. Change both together.
 
 ## Telemetry consent form
 
@@ -633,6 +658,12 @@ still builds a `FALLOW_MCP_CANCELLED` result, but only tests that call a tool
 directly see it. Only a timeout gives the client a structured error:
 `FALLOW_MCP_SUBPROCESS_TIMEOUT` or `FALLOW_MCP_API_TIMEOUT`.
 
+`fix_apply` writes project files, so a stop also claims the `WriteGate` of the
+call. The first claim wins. When the stop wins, the run writes no file and
+stages no more temp files. When the first write wins, the run writes every file
+of the plan. The error message says which of the two happened. A call that the
+server drops, for example at shutdown, stops in the same way.
+
 ### Tasks
 
 The server advertises the tasks extension (`io.modelcontextprotocol/tasks`).
@@ -688,6 +719,12 @@ task carries `createdAt`, `lastUpdatedAt`, `ttlMs`, `pollIntervalMs` and a
   tool its `TaskContext`, for example to ask the client for input with
   `request_input`, which sets the task to `input_required`.
 
+`crates/mcp/src/stdio.rs` wraps the rmcp stdio transport. The wrapper removes
+each line that is not JSON before rmcp reads it, and answers it with one
+JSON-RPC parse error (`-32700`). The session continues. The error has no `id`,
+because the MCP schema does not permit `null` there. A blank line gets no
+answer.
+
 The store lives in memory. A client that resumes on a new server process gets
 `-32602` (unknown task) for an old task id.
 
@@ -700,11 +737,17 @@ the MCP surface and the snapshot (`AnalysisOptions::host`). A tool sets only
 its own fields on top.
 
 `audit` and `audit` with `kind = decision-surface` get no `changed_since` from the environment
-(`EnvScope::AuditBase`). The API resolves their base ref from the run inputs
+(`EnvScope::DiffOnly`). The API resolves their base ref from the run inputs
 with `decide_audit_base` in `crates/engine/src/resolved_run/audit_base.rs`:
 the `base` parameter, then `FALLOW_AUDIT_BASE`, then the detected base. The
 CLI route uses the same order. Only when the audit detects no base does the
 typed route use `FALLOW_CHANGED_SINCE`; the CLI route then fails.
+
+`security` has the same scope: it takes a git ref only from its
+`changed_since` parameter. The fix tools do not start from `typed_call`, so
+`tools/fix.rs` places `FALLOW_DIFF_FILE` itself. It gives the parsed diff and
+its text to the engine, because the approval of a preview contains a hash of
+the text.
 
 The `production` parameter goes into `production_override` as it is. The
 resolver of `fallow-engine` decides the production mode of each analysis: the

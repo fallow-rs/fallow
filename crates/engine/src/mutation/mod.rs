@@ -22,6 +22,7 @@ mod build_tool;
 mod child_roots;
 mod constant_condition;
 mod database_write;
+mod end_to_end;
 mod function_scope;
 mod layout;
 mod manifest_import;
@@ -30,6 +31,9 @@ mod probes;
 mod reach;
 mod revert_sinks;
 mod sampling;
+mod side_effect_calls;
+mod side_effect_origins;
+mod sink_regions;
 mod skipped_tests;
 #[cfg(test)]
 mod tests;
@@ -279,8 +283,10 @@ pub enum PruneReason {
     DeadCode,
     /// The file is generated code.
     Generated,
-    /// The enclosing function calls a file system, child process, network or
-    /// database sink of the security catalogue. A mutant outside each
+    /// The outermost function around the mutant calls a sink that writes to
+    /// the file system, starts or stops a process, or reaches the network or a
+    /// database. The call can be in a nested function. A call that only reads
+    /// a file does not count. A mutant outside each
     /// function gets this reason when the module calls such a sink outside
     /// each function, because that sink runs on each import of the module.
     /// A sink that only shapes a response or a navigation (a redirect, a
@@ -737,6 +743,8 @@ pub fn plan_mutations_for_session_with(
         .map_err(|error| MutationPlanError::Plugins(error.message().to_owned()))?;
     let framework_config_exports = framework_config_exports(session, graph, &inventory);
     let mut setup_files = inventory.plugins.backend().setup_files();
+    // An alias target can change the result of a test, as a setup file can.
+    setup_files.extend(inventory.plugins.backend().test_alias_files());
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
     let test_includes = inventory.plugins.backend().test_includes();
     let mutation_include =

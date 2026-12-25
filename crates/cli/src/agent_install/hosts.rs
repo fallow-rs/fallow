@@ -11,16 +11,9 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use super::Harness;
 
-/// Why a harness was selected.
-#[derive(Clone, Debug, Serialize)]
-pub struct Detection {
-    pub harness: Harness,
-    pub evidence: Vec<String>,
-}
+pub use fallow_output::AgentDetection as Detection;
 
 /// Detect harnesses from the project root, the home directory, and the
 /// process environment.

@@ -194,7 +194,7 @@ fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+    Ok(value.and_then(|value| T::deserialize(&value).ok()))
 }
 
 /// The witness reference of a saved mutant. It holds no value.
@@ -418,7 +418,7 @@ impl SavedAuthored {
     pub fn entries(&self) -> Vec<AuthoredMutantResult> {
         self.mutants
             .iter()
-            .filter_map(|value| serde_json::from_value(value.clone()).ok())
+            .filter_map(|value| Deserialize::deserialize(value).ok())
             .collect()
     }
 }

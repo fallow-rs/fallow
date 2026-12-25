@@ -110,16 +110,23 @@ pub(super) fn propagate_factory_fn_accesses(
     // A file reads many members of one factory call, and many files call the
     // same factory. The classes depend only on the seed key and the use, so
     // each pair walks the re-export chain one time.
-    let mut classes_by_use: FxHashMap<(&ExportKey, bool, bool), Vec<ExportKey>> =
+    let mut classes_by_use: FxHashMap<(ExportKey, bool, bool), Vec<ExportKey>> =
         FxHashMap::default();
+    let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for &(resolved, access) in &indexes.facts.factory_fn_accesses {
-        let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let Some(seed_keys) = local_to_export_keys.get(access.callee_name.as_str()) else {
+        let seed_keys = callee_seed_keys(
+            graph,
+            resolved,
+            indexes,
+            access.callee_name.as_str(),
+            &mut namespace_targets,
+        );
+        if seed_keys.is_empty() {
             continue;
-        };
-        for seed_key in seed_keys {
+        }
+        for seed_key in seed_keys.iter() {
             let classes = classes_by_use
-                .entry((seed_key, access.awaited, access.element))
+                .entry((seed_key.clone(), access.awaited, access.element))
                 .or_insert_with(|| {
                     if !access.element
                         && !contexts.is_empty()
@@ -147,6 +154,71 @@ pub(super) fn propagate_factory_fn_accesses(
             }
         }
     }
+}
+
+/// Resolve a factory callee name (`fn` or `ns.exportName` for a namespace import)
+/// to its seed `ExportKey` targets, caching namespace import targets per file.
+///
+/// The callee `Ctx.get` of an imported runed context gives the key `Ctx.get` in
+/// the module that declares `Ctx`.
+fn callee_seed_keys<'a, 'b>(
+    graph: &ModuleGraph,
+    resolved: &ResolvedModule,
+    indexes: &'a MemberPassIndexes<'_>,
+    callee_name: &'b str,
+    namespace_targets: &mut FxHashMap<(FileId, &'b str), Vec<FileId>>,
+) -> std::borrow::Cow<'a, [ExportKey]> {
+    if let Some((namespace_local, export_name)) = callee_name.split_once('.') {
+        if export_name.contains('.') {
+            return std::borrow::Cow::Borrowed(&[]);
+        }
+        let target_files = namespace_targets
+            .entry((resolved.file_id, namespace_local))
+            .or_insert_with(|| {
+                resolved
+                    .all_resolved_imports()
+                    .filter_map(|import| {
+                        if import.info.local_name() != namespace_local
+                            || !matches!(
+                                import.info.imported_name(),
+                                crate::extract::ImportedName::Namespace
+                            )
+                        {
+                            return None;
+                        }
+                        import.target.internal_file_id()
+                    })
+                    .collect()
+            });
+        if !target_files.is_empty() {
+            let keys: Vec<ExportKey> = target_files
+                .iter()
+                .map(|&file_id| ExportKey::new(file_id, export_name))
+                .collect();
+            return std::borrow::Cow::Owned(keys);
+        }
+        let contexts = indexes
+            .local_keys(resolved.file_id)
+            .get(namespace_local)
+            .map_or(&[][..], Vec::as_slice);
+        let keys: Vec<ExportKey> = contexts
+            .iter()
+            .filter_map(|key| walk_re_export_origins(graph, key.file_id, &key.export_name))
+            .map(|origin| {
+                ExportKey::new(
+                    origin.file_id,
+                    format!("{}.{export_name}", origin.export_name),
+                )
+            })
+            .collect();
+        return std::borrow::Cow::Owned(keys);
+    }
+    indexes
+        .local_keys(resolved.file_id)
+        .get(callee_name)
+        .map_or(std::borrow::Cow::Borrowed(&[]), |keys| {
+            std::borrow::Cow::Borrowed(keys.as_slice())
+        })
 }
 
 /// A structural interface alone cannot identify its implementing class.
@@ -295,14 +367,21 @@ pub(super) fn propagate_factory_return_object_accesses(
                 .iter()
                 .map(|&(resolved, access)| (resolved, access, true)),
         );
+    let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for (resolved, access, source_owned) in accesses {
-        let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let Some(seed_keys) = local_to_export_keys.get(access.callee_name.as_str()) else {
+        let seed_keys = callee_seed_keys(
+            graph,
+            resolved,
+            indexes,
+            access.callee_name.as_str(),
+            &mut namespace_targets,
+        );
+        if seed_keys.is_empty() {
             continue;
-        };
-        for seed in seed_keys {
+        }
+        for seed in seed_keys.iter() {
             let classes = classes_by_path
-                .entry((seed, access.property_path.as_str(), source_owned))
+                .entry((seed.clone(), access.property_path.as_str(), source_owned))
                 .or_insert_with(|| {
                     factory_return_object_property_classes(
                         graph,
@@ -715,9 +794,13 @@ fn factory_return_classes_for_callee(
     result_use: FactoryResultUse,
 ) -> Vec<ExportKey> {
     let mut origins = Vec::new();
-    let Some(factory_origin) =
+    // A dotted key such as `Ctx.get` already names the declaring module.
+    let factory_origin = if seed_key.export_name.contains('.') {
+        Some(seed_key.clone())
+    } else {
         walk_re_export_origins(graph, seed_key.file_id, seed_key.export_name.as_str())
-    else {
+    };
+    let Some(factory_origin) = factory_origin else {
         return origins;
     };
     let Some(factory_module) = indexes.module_by_id.get(&factory_origin.file_id) else {
@@ -761,11 +844,18 @@ pub(super) fn propagate_factory_fn_whole_object_uses(
     if !indexes.has_exported_factory_returns || indexes.facts.factory_fn_whole_objects.is_empty() {
         return;
     }
+    let mut namespace_targets: FxHashMap<(FileId, &str), Vec<FileId>> = FxHashMap::default();
     for &(resolved, fact) in &indexes.facts.factory_fn_whole_objects {
-        let local_to_export_keys = indexes.local_keys(resolved.file_id);
-        let Some(seed_keys) = local_to_export_keys.get(fact.callee_name.as_str()) else {
+        let seed_keys = callee_seed_keys(
+            graph,
+            resolved,
+            indexes,
+            fact.callee_name.as_str(),
+            &mut namespace_targets,
+        );
+        if seed_keys.is_empty() {
             continue;
-        };
+        }
         let classes = seed_keys.iter().flat_map(|seed_key| {
             factory_return_classes_for_callee(graph, indexes, seed_key, PLAIN_CALL)
         });

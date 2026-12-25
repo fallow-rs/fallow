@@ -24,20 +24,47 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    outputs:
+      use-candidate: ${{ steps.candidate-mode.outputs.use-candidate }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # The release pull request runs before npm has a v4 package.
+      # The Action requests v4 before the workspace reaches v4 on main.
+      # The v4 release branch also needs the candidate after the version bump.
+      - name: Select the CLI
+        id: candidate-mode
+        run: |
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { readFileSync } from 'node:fs';
+          import { execFileSync } from 'node:child_process';
+
+          const manifest = readFileSync('Cargo.toml', 'utf8');
+          const workspace = manifest.split(/^\[workspace\.package\]$/m)[1].split(/^\[/m)[0];
+          const [, major] = workspace.match(/^version\s*=\s*"(\d+)\./m);
+          const action = readFileSync('action.yml', 'utf8');
+          const input = action.split(/^  version:$/m)[1].split(/^  \S/m)[0];
+          const [, version] = input.match(/^    default: *['"]?([^'"\s]*)/m);
+
+          // An empty version input selects the default in the installer.
+          const install = execFileSync('bash', ['action/scripts/install.sh'], {
+            env: { ...process.env, FALLOW_VERSION: version, FALLOW_INSTALL_DRY_RUN: 'true', INPUT_TYPE_AWARE: 'false' },
+            encoding: 'utf8',
+          });
+          const requestsV4 = /fallow@\^?4(?:\.|$)/m.test(install);
+          const candidate = process.env.GITHUB_HEAD_REF === 'v4' || (requestsV4 && Number(major) < 4);
+          console.log(`use-candidate=${candidate}`);
+          JS
+
       - uses: ./.github/actions/setup-rust
-        if: github.head_ref == 'v4'
+        if: steps.candidate-mode.outputs.use-candidate == 'true'
         with:
           shared-key: debug-fallow-bin
           save-if: 'false'
       - name: Build the release candidate
-        if: github.head_ref == 'v4'
+        if: steps.candidate-mode.outputs.use-candidate == 'true'
         run: cargo build --bin fallow
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: github.head_ref == 'v4'
+        if: steps.candidate-mode.outputs.use-candidate == 'true'
         with:
           name: fallow-cli
           path: target/debug/fallow
@@ -66,13 +93,13 @@ jobs:
 
       - &download-cli
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: github.head_ref == 'v4'
+        if: needs.test-action-scripts.outputs.use-candidate == 'true'
         with:
           name: fallow-cli
           path: ${{ runner.temp }}/cli
       - &use-cli
         name: Use the release candidate
-        if: github.head_ref == 'v4'
+        if: needs.test-action-scripts.outputs.use-candidate == 'true'
         run: |
           chmod +x "$RUNNER_TEMP/cli/fallow"
           echo "$RUNNER_TEMP/cli" >> "$GITHUB_PATH"

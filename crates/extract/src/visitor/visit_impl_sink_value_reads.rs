@@ -42,7 +42,7 @@ fn only_identifier_reads(expr: &Expression<'_>, reads: &mut usize) -> bool {
             *reads += 1;
             is_identifier_path(&ident.name)
         }
-        Expression::StaticMemberExpression(_) => {
+        Expression::StaticMemberExpression(_) | Expression::ChainExpression(_) => {
             *reads += 1;
             flatten_member_path(expr).is_some_and(|path| is_identifier_path(&path))
         }

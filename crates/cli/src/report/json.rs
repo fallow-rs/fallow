@@ -6,7 +6,7 @@ use fallow_engine::duplication::EngineCloneMetadata;
 use fallow_output::duplication_output::DuplicationGrouping;
 use fallow_output::json_output::{
     CheckJsonExtraOutputs, CheckJsonOutputInput, CheckJsonPayloadInput,
-    GroupedCheckJsonOutputInput, serialize_grouped_check_json,
+    GroupedCheckJsonOutputInput, serialize_grouped_check_json_for_mode,
 };
 #[cfg(test)]
 use fallow_output::strip_root_prefix;
@@ -28,6 +28,7 @@ pub(super) struct PrintJsonInput<'a> {
     pub(super) regression: Option<&'a crate::regression::RegressionOutcome>,
     pub(super) baseline_matched: Option<(usize, usize)>,
     pub(super) config_fixable: bool,
+    pub(super) production: bool,
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     pub(super) finding_id_query: Option<fallow_output::FindingIdQuery>,
     pub(super) gate_outcomes: Option<fallow_output::GateOutcomes>,
@@ -44,6 +45,7 @@ fn with_check_doc<T>(
 ) -> T {
     let run_id = crate::output_runtime::telemetry_analysis_run_id();
     let extras = CheckJsonExtraOutputs {
+        production: input.production,
         package_baselines: input.package_baselines.to_vec(),
         finding_id_query: input.finding_id_query.clone(),
         ..check_json_extras_with_verdicts(
@@ -94,6 +96,7 @@ pub(super) struct PrintGroupedJsonInput<'a> {
     pub(super) type_aware: Option<&'a fallow_types::envelope::TypeAwareMeta>,
     pub(super) resolver: &'a OwnershipResolver,
     pub(super) config_fixable: bool,
+    pub(super) production: bool,
     pub(super) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     pub(super) finding_id_query: Option<fallow_output::FindingIdQuery>,
     pub(super) gate_outcomes: Option<fallow_output::GateOutcomes>,
@@ -105,30 +108,28 @@ pub(super) struct PrintGroupedJsonInput<'a> {
 }
 
 pub(super) fn print_grouped_json(input: &PrintGroupedJsonInput<'_>) -> ExitCode {
-    let output = match serialize_grouped_check_json(GroupedCheckJsonOutputInput {
-        envelope: input.envelope,
-        package_baselines: input.package_baselines.to_vec(),
-        gate_outcomes: input.gate_outcomes.clone(),
-        request_outcomes: crate::requests::request_outcomes(),
-        finding_id_query: input.finding_id_query.clone(),
-        groups: input.groups,
-        original: input.original,
-        root: input.root,
-        elapsed: input.elapsed,
-        grouped_by: group_by_mode_from_label(input.resolver.mode_label()),
-        config_fixable: input.config_fixable,
-        baseline_staleness: input.baseline_staleness,
-        meta: check_output_meta(input.explain, input.type_aware, input.envelope),
-        workspace_diagnostics: input.workspace_diagnostics.to_vec(),
-        next_steps: crate::report::suggestions::build_check_next_steps(
-            input.original,
-            input.root,
-            crate::report::suggestions::setup_pointer_applicable(input.root),
-            crate::report::suggestions::due_impact_digest(input.root),
-            input.envelope.command(),
-        ),
-        telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    }) {
+    let output = match serialize_grouped_check_json_for_mode(
+        GroupedCheckJsonOutputInput {
+            envelope: input.envelope,
+            package_baselines: input.package_baselines.to_vec(),
+            gate_outcomes: input.gate_outcomes.clone(),
+            request_outcomes: crate::requests::request_outcomes(),
+            finding_id_query: input.finding_id_query.clone(),
+            groups: input.groups,
+            original: input.original,
+            root: input.root,
+            elapsed: input.elapsed,
+            grouped_by: group_by_mode_from_label(input.resolver.mode_label()),
+            config_fixable: input.config_fixable,
+            baseline_staleness: input.baseline_staleness,
+            meta: check_output_meta(input.explain, input.type_aware, input.envelope),
+            workspace_diagnostics: input.workspace_diagnostics.to_vec(),
+            next_steps: check_steps(input.original, input.root, input.envelope),
+            telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id()
+                .as_deref(),
+        },
+        input.production,
+    ) {
         Ok(value) => value,
         Err(e) => {
             eprintln!("Error: failed to serialize grouped results: {e}");
@@ -239,14 +240,14 @@ pub fn api_check_json_payload_with_config_fixable(
     elapsed: Duration,
     config_fixable: bool,
     analysis_diagnostics: &[WorkspaceDiagnostic],
-    baseline_staleness: Option<fallow_output::BaselineStaleness>,
+    extras: CheckJsonExtraOutputs,
 ) -> Result<serde_json::Value, serde_json::Error> {
     fallow_output::json_output::serialize_check_json_payload(CheckJsonPayloadInput {
         results,
         root,
         elapsed,
         config_fixable,
-        extras: check_json_extras(None, None, None, baseline_staleness),
+        extras,
         workspace_diagnostics: analysis_diagnostics.to_vec(),
     })
 }
@@ -285,14 +286,13 @@ pub fn check_json_extras_with_verdicts(
     request_outcomes: Option<fallow_output::RequestOutcomes>,
 ) -> CheckJsonExtraOutputs {
     CheckJsonExtraOutputs {
-        package_baselines: Vec::new(),
         gate_outcomes,
         request_outcomes,
         regression: regression.map(regression_output),
         baseline_deltas,
         baseline: baseline_matched.map(|(entries, matched)| BaselineMatch { entries, matched }),
         baseline_staleness,
-        finding_id_query: None,
+        ..CheckJsonExtraOutputs::default()
     }
 }
 

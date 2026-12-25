@@ -789,7 +789,7 @@ fn decode_symbol_trace(
             actions: result.actions.clone(),
         });
     }
-    let data: SymbolTraceData = serde_json::from_value(result.data.clone()).map_err(|error| {
+    let data: SymbolTraceData = Deserialize::deserialize(&result.data).map_err(|error| {
         TypeAwareError::from(format!("failed to decode type-aware symbol trace: {error}"))
     })?;
     validate_returned_symbol(&symbol, &data.symbol, result.query_id)?;
@@ -874,7 +874,7 @@ fn decode_symbol_impact(
             actions: result.actions.clone(),
         });
     }
-    let data: SymbolImpactData = serde_json::from_value(result.data.clone()).map_err(|error| {
+    let data: SymbolImpactData = Deserialize::deserialize(&result.data).map_err(|error| {
         TypeAwareError::from(format!(
             "failed to decode type-aware symbol impact: {error}"
         ))
@@ -1141,7 +1141,7 @@ fn decode_type_coupling(
             actions: result.actions.clone(),
         });
     }
-    let data: TypeCouplingData = serde_json::from_value(result.data.clone()).map_err(|error| {
+    let data: TypeCouplingData = Deserialize::deserialize(&result.data).map_err(|error| {
         TypeAwareError::from(format!("failed to decode type-aware coupling: {error}"))
     })?;
     if data.total_file_count < data.files.len()
@@ -1429,7 +1429,7 @@ fn decode_candidate_decision(
     if result.status == SemanticCompleteness::Unavailable {
         return Ok(unavailable_candidate_decision(requested.clone(), result));
     }
-    let data: SymbolUseData = serde_json::from_value(result.data.clone()).map_err(|error| {
+    let data: SymbolUseData = Deserialize::deserialize(&result.data).map_err(|error| {
         TypeAwareError::from(format!(
             "failed to decode type-aware symbol-use decision: {error}"
         ))
@@ -1714,13 +1714,12 @@ fn decode_symbol_use_evidence(
 ) -> Result<Vec<SemanticReference>, TypeAwareError> {
     let mut references = Vec::new();
     for value in &result.evidence {
-        let evidence: SemanticReferenceData =
-            serde_json::from_value(value.clone()).map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to decode type-aware evidence for query {}: {error}",
-                    result.query_id
-                ))
-            })?;
+        let evidence: SemanticReferenceData = Deserialize::deserialize(value).map_err(|error| {
+            TypeAwareError::from(format!(
+                "failed to decode type-aware evidence for query {}: {error}",
+                result.query_id
+            ))
+        })?;
         let namespace = evidence.namespace.ok_or_else(|| {
             TypeAwareError::from(format!(
                 "type-aware reference for query {} omitted its namespace",
@@ -1749,13 +1748,12 @@ fn decode_symbol_trace_evidence(
 ) -> Result<Vec<SemanticReference>, TypeAwareError> {
     let mut references = Vec::new();
     for value in &result.evidence {
-        let evidence: SemanticReferenceData =
-            serde_json::from_value(value.clone()).map_err(|error| {
-                TypeAwareError::from(format!(
-                    "failed to decode type-aware trace evidence for query {}: {error}",
-                    result.query_id
-                ))
-            })?;
+        let evidence: SemanticReferenceData = Deserialize::deserialize(value).map_err(|error| {
+            TypeAwareError::from(format!(
+                "failed to decode type-aware trace evidence for query {}: {error}",
+                result.query_id
+            ))
+        })?;
         validate_reference_provenance(&evidence, result.query_id)?;
         if !reference_paths_in_scope(&evidence, scope)
             || (evidence.role == "declaration" && evidence.namespace.is_none())

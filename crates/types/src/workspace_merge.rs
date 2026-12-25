@@ -94,6 +94,30 @@ pub fn merge_workspace_diagnostic_slices(
     merged
 }
 
+/// The filter for a list that states facts of the whole run, such as the root of
+/// the audit and combined envelopes. It keeps each diagnostic except
+/// `no-source-files-analyzed`.
+///
+/// Each file walk records that kind for itself, and CI fails a job on it. With a
+/// production mode for one analysis, only that analysis can be without a source
+/// file. The filter therefore keeps the first entry of the kind, and only when
+/// each list of `analyses` has it. Leave an analysis out that took its file list
+/// from another one: its own list has no entry for the walk.
+pub fn whole_run_diagnostics<'a>(
+    analyses: impl IntoIterator<Item = &'a [WorkspaceDiagnostic]>,
+) -> impl FnMut(&WorkspaceDiagnostic) -> bool {
+    let states_no_source_files = |diagnostic: &WorkspaceDiagnostic| {
+        matches!(
+            diagnostic.kind,
+            WorkspaceDiagnosticKind::NoSourceFilesAnalyzed { .. }
+        )
+    };
+    let mut state_empty_run = analyses
+        .into_iter()
+        .all(|diagnostics| diagnostics.iter().any(states_no_source_files));
+    move |diagnostic| !states_no_source_files(diagnostic) || std::mem::take(&mut state_empty_run)
+}
+
 /// Keep the first occurrence of each `(kind, path)` pair in one list.
 ///
 /// The single-list form of [`merge_workspace_diagnostics`], applied where

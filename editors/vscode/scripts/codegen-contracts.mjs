@@ -422,7 +422,7 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = ${JSON.s
 
 function renderLspInitializationOptionsTs() {
   return `${LSP_INITIALIZATION_OPTIONS_BANNER}
-export type LspDuplicationMode = "exact" | "structural" | "loose" | "strict" | "mild" | "weak" | "semantic";
+export type LspDuplicationMode = "exact" | "structural" | "loose";
 
 export interface LspDuplicationOptions {
   readonly mode: LspDuplicationMode | undefined;

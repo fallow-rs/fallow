@@ -230,12 +230,14 @@ fn human_compact_and_markdown_name_the_grown_values() {
         "duplication",
     ];
     let compact = run_fallow_raw(&[&base[..], &["--format", "compact"]].concat());
-    assert!(
+    assert_eq!(
         compact
             .stdout
             .lines()
-            .any(|line| line.starts_with("worse-than-base:src/index.js:")
-                && line.contains(":work:attribution=worsened,line_count=")),
+            .filter(|line| line.starts_with("worse-than-base:src/index.js:")
+                && line.contains(":work:attribution=worsened,line_count="))
+            .count(),
+        1,
         "compact: {}",
         compact.stdout
     );
@@ -245,14 +247,27 @@ fn human_compact_and_markdown_name_the_grown_values() {
         "{}",
         markdown.stdout
     );
-    assert!(markdown.stdout.contains("| `work` | worsened | lines "));
+    let row = "| `work` | worsened | lines ";
+    assert_eq!(
+        markdown.stdout.matches(row).count(),
+        1,
+        "{}",
+        markdown.stdout
+    );
     let human = run_fallow_raw(&[&base[..], &["--format", "human"]].concat());
     let all = format!("{}{}", human.stdout, human.stderr);
-    assert!(all.contains("work  lines "), "{all}");
+    assert_eq!(all.matches("work  lines ").count(), 1, "{all}");
     assert!(
         all.contains("2 inherited complexity findings got worse since main"),
         "{all}"
     );
+    let summary = run_fallow_raw(&[&base[..], &["--format", "github-summary"]].concat()).stdout;
+    assert_eq!(
+        summary.matches("| `work` | worsened |").count(),
+        1,
+        "{summary}"
+    );
+    assert!(summary.contains("| **21** | **20** | - | - |"), "{summary}");
 }
 
 #[test]

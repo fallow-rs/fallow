@@ -27,6 +27,12 @@ fn assert_duplicate_dependency_removal(original: &str, expected: &str) {
     let root = dir.path();
     std::fs::write(root.join("package.json"), original).unwrap();
     std::fs::write(root.join("index.js"), "import 'used-package';\n").unwrap();
+    std::fs::create_dir_all(root.join("node_modules/used-package")).unwrap();
+    std::fs::write(
+        root.join("node_modules/used-package/package.json"),
+        r#"{"name":"used-package"}"#,
+    )
+    .unwrap();
     let preview = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
     assert_eq!(preview.code, 0, "{}", preview.stderr);
     let preview = parse_json(&preview);
@@ -101,6 +107,12 @@ fn fix_dependency_removal_preserves_manifest_formatting() {
         let root = dir.path();
         std::fs::write(root.join("package.json"), original).unwrap();
         std::fs::write(root.join("index.js"), "import 'used-package';\n").unwrap();
+        std::fs::create_dir_all(root.join("node_modules/used-package")).unwrap();
+        std::fs::write(
+            root.join("node_modules/used-package/package.json"),
+            r#"{"name":"used-package"}"#,
+        )
+        .unwrap();
         let dry_run =
             run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
         assert_eq!(dry_run.code, 0, "{name}: {}", dry_run.stderr);
@@ -208,10 +220,10 @@ fn fix_removes_unused_exported_enum_declaration() {
 }
 
 /// An imported enum whose members are all unused is still in use: the
-/// importer reads the enum itself. `fix` removes the members and keeps the
-/// declaration, so the import still resolves.
+/// importer reads the enum itself. `fix` keeps each member, because an empty
+/// enum breaks a member read that the analysis does not see.
 #[test]
-fn fix_keeps_the_declaration_of_an_imported_enum_with_all_members_unused() {
+fn fix_keeps_an_imported_enum_with_all_members_unused() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).unwrap();
@@ -233,45 +245,44 @@ fn fix_keeps_the_declaration_of_an_imported_enum_with_all_members_unused() {
 
     let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
     let json = parse_json(&output);
-    let planned: Vec<(&str, &str)> = json["fixes"]
+    let withheld: Vec<(&str, &str, &str)> = json["fixes"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|fix| (fix["type"].as_str().unwrap(), fix["name"].as_str().unwrap()))
+        .map(|fix| {
+            (
+                fix["type"].as_str().unwrap(),
+                fix["name"].as_str().unwrap(),
+                fix["skip_reason"].as_str().unwrap_or_default(),
+            )
+        })
         .collect();
     assert_eq!(
-        planned,
-        [("remove_enum_member", "B"), ("remove_enum_member", "A")],
+        withheld,
+        [
+            ("remove_enum_member", "B", "no_safe_edit"),
+            ("remove_enum_member", "A", "no_safe_edit")
+        ],
         "{json}"
     );
+    assert_eq!(json["skipped"], 2, "{json}");
 
     let human = run_fallow_in_root("fix", root, &["--dry-run"]);
     assert!(
         human
             .stderr
-            .contains("Would remove enum member from src/enum.ts:2 `MyEnum.A`"),
-        "stderr: {}",
-        human.stderr
-    );
-    assert!(
-        !human.stderr.contains("enum declaration") && !human.stderr.contains("Kept "),
+            .contains("Kept src/enum.ts:2 `MyEnum.A` as it is")
+            && !human.stderr.contains("Would remove"),
         "stderr: {}",
         human.stderr
     );
 
     let output = crate::common::apply_fix_plan(root, &["--quiet"]);
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
-    assert!(
-        !output.stderr.contains("Kept "),
-        "stderr: {}",
-        output.stderr
-    );
     assert_eq!(
         std::fs::read_to_string(root.join("src/enum.ts")).unwrap(),
-        "export enum MyEnum {\n}\n"
+        "export enum MyEnum {\n  A,\n  B,\n}\n"
     );
-    let output = run_fallow_in_root("fix", root, &["--dry-run", "--format", "json", "--quiet"]);
-    assert!(parse_json(&output)["fixes"].as_array().unwrap().is_empty());
 }
 
 /// TypeScript requires all declarations of one name to be exported, or none

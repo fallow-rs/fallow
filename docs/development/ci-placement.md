@@ -99,6 +99,12 @@ fix the failure. The label event starts a new run, and the job passes.
 node scripts/check-perf-label.mjs --base origin/main --labels-json '[]'
 ```
 
+By hand only: `Release Instrument` (`release-instrument.yml`). It builds and
+tests `@fallow-cli/instrument` on eight platforms, with two builds and two
+tests on macOS runners. On pull requests, the `Instrument package` job of `CI` packs
+the Linux x64 addon and tests that tarball. Run the workflow with
+`publish=false` on a branch that changes the build or the core version.
+
 `CI` uses no macOS runner. The `VS Code target host` job runs the Linux and
 Windows legs. The darwin-x64 leg runs in `Release Validation`: every week, in
 the release pre-flight, and in each release. The release `vscode-host-smoke`
@@ -337,6 +343,8 @@ without a push trigger therefore passes `save-if: 'false'`. `release.yml` keeps
 its caches, because a re-run of a failed release job reuses them.
 `release-validation.yml`
 saves only for a release or a manual run on `main`, not for its weekly run.
+Its Windows test and lint jobs only restore the `windows-debug` entry, which
+`Windows path and subprocess handling` in `ci.yml` saves.
 `PGO Validate` and `PGO Release Profile` call `.github/actions/pgo-train`
 with `save-cache: 'false'`: they restore the caches of the release but never
 save one. `scripts/workflow-policy.test.mjs` checks this rule.

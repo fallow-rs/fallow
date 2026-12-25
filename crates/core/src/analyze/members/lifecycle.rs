@@ -35,6 +35,13 @@ pub(super) fn is_angular_lifecycle_method(name: &str) -> bool {
     )
 }
 
+/// Whether the interfaces of the package `source` declare the methods of
+/// [`is_angular_lifecycle_method`] or the page hooks of the Ionic plugin. The
+/// analysis then knows their members without a declaration file.
+pub(super) fn has_built_in_hooks(source: &str) -> bool {
+    source.starts_with("@angular/") || source.starts_with("@ionic/")
+}
+
 pub(super) fn is_react_lifecycle_method(name: &str) -> bool {
     matches!(
         name,

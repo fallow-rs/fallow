@@ -167,9 +167,21 @@ impl WatchFilter {
     ) -> Self {
         let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
         let gitignores = build_project_gitignores(config, &ignore_workspaces);
+        let mut selected_configs = FxHashSet::default();
+        let canonical_root =
+            dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
+        for relative in fallow_config::pnpm_workspace_include_paths(&config.root) {
+            let joined = config.root.join(&relative);
+            selected_configs.insert(joined.clone());
+            selected_configs.insert(canonical_root.join(&relative));
+            selected_configs.extend(path_in_canonical_parent(&joined));
+            if let Ok(target) = dunce::canonicalize(&joined) {
+                selected_configs.insert(target);
+            }
+        }
         Self {
             root: config.root.clone(),
-            selected_configs: FxHashSet::default(),
+            selected_configs,
             bin_scripts: FxHashSet::default(),
             ignore_patterns: config.ignore_patterns.clone(),
             ignore_workspaces,
@@ -534,6 +546,7 @@ fn analyze_and_report(watch: &mut WatchConfig, opts: &WatchOptions<'_>, mode: Se
             SUMMARY_HEADING: true,
             SHOW_EXPLAIN_TIP: true,
             CONFIG_FIXABLE: crate::fix::is_config_fixable(&config.root, opts.config_path.as_ref()),
+            PRODUCTION: config.production(),
             INCLUDE_FRAGMENTS: true,
         }),
         type_aware: type_aware.as_ref(),
@@ -1427,6 +1440,7 @@ mod tests {
             cache: fallow_config::CacheConfig::default(),
             paths: fallow_config::ConfigPaths::default(),
             outside_keys: fallow_config::OutsideKeys::default(),
+            production_sources: fallow_config::ProductionSources::default(),
         }
         .resolve(root.to_path_buf(), output, threads, false, quiet, None)
     }

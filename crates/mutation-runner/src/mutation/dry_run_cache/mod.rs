@@ -141,7 +141,7 @@ pub fn shares_modules(mutation_cache: &Path, key: &str) -> bool {
 /// The key in the [`SHARES_MODULES_FILE`] at `file`, if the file exists and
 /// has the current format.
 fn read_shares_modules(file: &Path) -> Option<String> {
-    let bytes = std::fs::read(file).ok()?;
+    let bytes = fallow_io::read_guard::read_regular_file(file).ok()?;
     let part: SharesModulesFile = serde_json::from_slice(&bytes).ok()?;
     (part.format_version == FORMAT_VERSION).then_some(part.key)
 }
@@ -183,7 +183,7 @@ impl DryRunCache {
         init: &InitRequest,
     ) -> Self {
         let file = mutation_cache.join(DRY_RUN_CACHE_FILE);
-        let state = std::fs::read(&file)
+        let state = fallow_io::read_guard::read_regular_file(&file)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<CacheFile>(&bytes).ok())
             .filter(|state| {

@@ -717,6 +717,7 @@ fn clone_group_for_payload(group: &CloneGroup, include_fragments: bool) -> Clone
         return group.clone();
     }
     CloneGroup {
+        handle: None,
         instances: group
             .instances
             .iter()

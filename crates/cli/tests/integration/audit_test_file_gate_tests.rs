@@ -174,6 +174,69 @@ fn gate_all_does_not_gate_test_file_findings() {
     assert_eq!(finding(&json, TEST_FILE)["gate_exemption"], "test-file");
 }
 
+/// `--ci` and `--fail-on-findings` fail the verdict on a counted `warn`
+/// finding. A finding with a `gate_exemption` does not count.
+#[test]
+fn fail_on_findings_keeps_the_exemption_of_a_test_file() {
+    let tmp = fixture();
+    write(tmp.path(), TEST_FILE, &hotspot("testHotspot", 20));
+    commit_all(tmp.path(), "head");
+
+    for gate in ["new-only", "all"] {
+        for flag in ["--fail-on-findings", "--ci"] {
+            let output = run_audit_with(tmp.path(), gate, "human", &[flag]);
+            assert_eq!(
+                output.code, 0,
+                "{gate} {flag}: {}{}",
+                output.stdout, output.stderr
+            );
+        }
+        let output = run_audit_with(tmp.path(), gate, "json", &["--fail-on-findings"]);
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        let json = parse_analysis(&output);
+        assert_eq!(json["verdict"], "warn", "{json:#}");
+        assert_eq!(finding(&json, TEST_FILE)["gate_exemption"], "test-file");
+
+        let gated = run_audit_with(
+            tmp.path(),
+            gate,
+            "json",
+            &["--fail-on-findings", "--gate-test-files"],
+        );
+        assert_eq!(gated.code, 1, "{}", gated.stdout);
+    }
+}
+
+/// The exemption covers only the finding in the test file.
+#[test]
+fn fail_on_findings_still_counts_a_warn_finding_in_production_code() {
+    let tmp = TempDir::new().expect("failed to create temp dir");
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src/__tests__")).unwrap();
+    write(
+        dir,
+        "package.json",
+        r#"{"name": "audit-warn", "private": true}"#,
+    );
+    write(
+        dir,
+        ".fallowrc.json",
+        r#"{"entry": ["src/**/*.js"], "health": {"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999, "maxUnitSize": 999999}}"#,
+    );
+    write(dir, PRODUCTION_FILE, "export const value = 1;\n");
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    commit_all(dir, "baseline");
+    git(dir, &["checkout", "-b", "head"]);
+    write(dir, TEST_FILE, &hotspot("testHotspot", 20));
+    write(dir, PRODUCTION_FILE, &hotspot("hotspot", 20));
+    commit_all(dir, "head");
+
+    assert_eq!(run_audit(dir, "new-only", "json").code, 0);
+    let output = run_audit_with(dir, "new-only", "json", &["--fail-on-findings"]);
+    assert_eq!(output.code, 1, "{}", output.stdout);
+}
+
 #[test]
 fn health_still_reports_test_file_findings_at_rule_severity() {
     let tmp = fixture();
@@ -233,6 +296,10 @@ fn every_output_format_marks_the_test_file_finding() {
         "{}",
         compact.stdout
     );
+    assert_eq!(compact.stdout.matches("gate-exemption:").count(), 1);
+    let row = format!("| `{TEST_FILE}:1` | `testHotspot` | warn only: test file |");
+    assert_eq!(markdown.stdout.matches(&row).count(), 1);
+    assert_eq!(text.matches("(test file: warn only").count(), 1);
 
     let sarif = run_audit(tmp.path(), "new-only", "sarif");
     let sarif: Value = serde_json::from_str(&sarif.stdout).expect("sarif json");

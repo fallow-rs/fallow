@@ -44,8 +44,10 @@ pub const MI_DENSITY_MIN_LINES: f64 = 50.0;
 /// v4 marks the cognitive complexity change (#6653) that removes React
 /// hook-density and prop-count weight from `FunctionComplexity::cognitive`,
 /// resetting health score trend comparisons across this change.
+/// v5 marks the corrected complexity counts of v4.0.0 (#7387): each `?.` in
+/// cyclomatic, and operator sequences in cognitive complexity.
 /// See `engine::vital_signs` for the full penalty formula.
-pub const HEALTH_SCORE_FORMULA_VERSION: u32 = 4;
+pub const HEALTH_SCORE_FORMULA_VERSION: u32 = 5;
 
 /// Formula version for the styling-health score (the CSS / design-system axis).
 /// Bumped independently of [`HEALTH_SCORE_FORMULA_VERSION`] whenever the styling
@@ -1264,7 +1266,7 @@ pub struct HotspotEntry {
 pub struct ContributorEntry {
     /// Contributor identifier, encoded per `format`.
     pub identifier: String,
-    /// How `identifier` is encoded (raw, handle, anonymized, or hash).
+    /// How `identifier` is encoded (raw, handle, or anonymized).
     pub format: ContributorIdentifierFormat,
     /// Contributor's share of the file's commits, in `[0, 1]`.
     pub share: f64,
@@ -1285,8 +1287,6 @@ pub enum ContributorIdentifierFormat {
     Handle,
     /// Anonymized label that stays stable within the report.
     Anonymized,
-    /// One-way hash of the identity.
-    Hash,
 }
 
 /// Ownership lifecycle state of a file.

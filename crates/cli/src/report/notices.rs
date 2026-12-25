@@ -77,24 +77,49 @@ pub fn record_inert_flag(
     }
 }
 
-/// The run notices of an audit, for the root `workspace_diagnostics` of its
-/// JSON envelope. The sub-analysis sections carry the other diagnostics.
+/// The run notices of an audit, for the notes on stderr.
 pub fn audit_run_notices(result: &crate::audit::AuditResult) -> Vec<WorkspaceDiagnostic> {
-    let sections = [
-        result
+    fallow_output::audit_output::audit_run_notices(audit_section_diagnostics(result).ran())
+}
+
+/// The root `workspace_diagnostics` of the JSON report of an audit.
+pub fn audit_root_diagnostics(result: &crate::audit::AuditResult) -> Vec<WorkspaceDiagnostic> {
+    let (check, health, duplication) = (&result.check, &result.health, &result.duplication);
+    let config = check
+        .as_ref()
+        .map(|check| &check.config)
+        .or_else(|| health.as_ref().map(|health| &health.config))
+        .or_else(|| duplication.as_ref().map(|duplication| &duplication.config));
+    config.map_or_else(Vec::new, |config| {
+        fallow_output::audit_output::audit_root_diagnostics(
+            audit_section_diagnostics(result),
+            &config.root,
+        )
+    })
+}
+
+fn audit_section_diagnostics(
+    result: &crate::audit::AuditResult,
+) -> fallow_output::audit_output::AuditSectionDiagnostics<'_> {
+    fallow_output::audit_output::AuditSectionDiagnostics {
+        dead_code: result
             .check
             .as_ref()
             .map(|check| check.workspace_diagnostics.as_slice()),
-        result
+        duplication: result
             .duplication
             .as_ref()
             .map(|duplication| duplication.workspace_diagnostics.as_slice()),
-        result
+        duplication_reuses_files: result.duplication.as_ref().is_some_and(|duplication| {
+            duplication
+                .flags
+                .contains(crate::duplication::DuplicationResultFlags::REUSES_FILES)
+        }),
+        health: result
             .health
             .as_ref()
             .map(|health| health.workspace_diagnostics.as_slice()),
-    ];
-    fallow_output::audit_output::audit_run_notices(sections.into_iter().flatten())
+    }
 }
 
 #[cfg(test)]

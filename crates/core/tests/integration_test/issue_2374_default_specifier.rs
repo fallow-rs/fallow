@@ -250,11 +250,13 @@ fn a_css_module_class_named_default_is_not_a_default_export() {
     }
 }
 
-/// A CommonJS `exports.default = x` declares the same binding
-/// `import x from './m'` reads, and the extractor records it as
-/// `Named("default")` exactly like `export { x as default }`. Crediting it is
-/// deliberate: the graph cannot tell the two apart, and leaving it uncredited
-/// reported the default of every transpiled CommonJS module as unused.
+/// A default import of a CommonJS module credits `exports.default`, which the
+/// extractor records as `Named("default")`, like `export { x as default }`.
+/// Without that credit, Fallow reports the default of every transpiled
+/// CommonJS module as unused.
+///
+/// Node binds the import to `module.exports`, so the fixture reads
+/// `cjsDefault.default`. It does not read `cjsSibling`, which stays unused.
 #[test]
 fn a_commonjs_default_property_export_answers_a_plain_default_import() {
     let results =

@@ -242,7 +242,7 @@ fn programmatic_reports_use_the_configured_severity_for_the_exit_code() {
 #[test]
 fn dead_code_applies_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -266,7 +266,7 @@ fn dead_code_applies_the_dead_code_key() {
 #[test]
 fn an_explicit_baseline_wins_over_the_config_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",
@@ -310,6 +310,30 @@ fn health_applies_the_health_key() {
     assert_eq!(finding_names(&report), names, "{report:#}");
 }
 
+/// The advice names the file and the root, because a caller of the typed runner
+/// can have another working directory.
+#[test]
+fn a_v3_duplication_baseline_error_names_the_file_to_convert() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path(), r#"{"duplication": "duplication.json"}"#);
+    write(&root, "duplication.json", r#"{"clone_groups":[]}"#);
+    let error = run_duplication(&DuplicationOptions {
+        analysis: AnalysisOptions {
+            root: Some(root),
+            ..AnalysisOptions::default()
+        },
+        ..DuplicationOptions::default()
+    })
+    .expect_err("a v3 baseline fails the run");
+    assert_eq!(error.code.as_deref(), Some("FALLOW_BASELINE_INVALID"));
+    for part in [
+        "fallow migrate v4 --root ",
+        " --baseline duplication.json --write`",
+    ] {
+        assert!(error.message.contains(part), "{}", error.message);
+    }
+}
+
 #[test]
 fn duplication_applies_the_duplication_key() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -341,7 +365,7 @@ fn combined_applies_each_key_to_its_section() {
 
     let root = project(
         dir.path(),
-        r#"{"dead_code": "dead-code.json", "health": "health.json", "duplication": "duplication.json"}"#,
+        r#"{"deadCode": "dead-code.json", "health": "health.json", "duplication": "duplication.json"}"#,
     );
     write(
         &root,
@@ -374,7 +398,7 @@ fn combined_applies_each_key_to_its_section() {
 #[test]
 fn a_missing_file_fails_with_the_key_as_context() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "missing.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "missing.json"}"#);
     let err = run_dead_code(&DeadCodeOptions {
         analysis: analysis(&root, false),
         ..DeadCodeOptions::default()
@@ -387,7 +411,7 @@ fn a_missing_file_fails_with_the_key_as_context() {
     );
     assert_eq!(
         err.context.as_deref(),
-        Some("baselines.dead_code"),
+        Some("baselines.deadCode"),
         "{err:?}"
     );
     assert_eq!(err.exit_code, 2, "{err:?}");
@@ -417,7 +441,7 @@ fn a_runner_without_that_analysis_reads_no_key() {
 #[test]
 fn the_filtered_dead_code_runners_apply_the_dead_code_key() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = project(dir.path(), r#"{"dead_code": "dead-code.json"}"#);
+    let root = project(dir.path(), r#"{"deadCode": "dead-code.json"}"#);
     write(
         &root,
         "dead-code.json",

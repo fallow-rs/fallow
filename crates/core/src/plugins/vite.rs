@@ -15,84 +15,6 @@ const CONFIG_EXPORTS: &[&str] = &["default"];
 const CSS_IMPLEMENTATION_SELECTOR_PATHS: &[&[&str]] =
     &[&["css", "transformer"], &["build", "cssMinify"]];
 
-fn additional_data_entry_pattern(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-) -> Option<String> {
-    let normalized = source.normalized.trim_start_matches("./");
-    if normalized.is_empty()
-        || normalized.starts_with('/')
-        || is_additional_data_package_import(root, source, normalized)
-    {
-        return None;
-    }
-    // Sass resolves `@use "src/styles/tokens"` to `_tokens.scss`, `tokens.scss`
-    // or a directory index. An entry pattern is a glob, so it must name the
-    // file that Sass loads, not the specifier text.
-    Some(local_style_candidate(root, normalized).unwrap_or_else(|| normalized.to_string()))
-}
-
-fn additional_data_package_name(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-) -> Option<String> {
-    let normalized = source.normalized.trim_start_matches("./");
-    is_additional_data_package_import(root, source, normalized)
-        .then(|| crate::resolve::extract_package_name(&source.raw))
-}
-
-fn is_additional_data_package_import(
-    root: &std::path::Path,
-    source: &fallow_extract::css::CssImportSource,
-    normalized: &str,
-) -> bool {
-    let raw = source.raw.as_str();
-    if raw.starts_with('.') || raw.starts_with('/') || raw.contains(':') {
-        return false;
-    }
-    local_style_candidate(root, normalized).is_none()
-}
-
-/// The root-relative path of the local style file that a preprocessor loads
-/// for `normalized`: the exact file, then `<name>.<ext>`, the `_<name>.<ext>`
-/// partial, and the `<name>/_index.<ext>` and `<name>/index.<ext>` indexes.
-fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<String> {
-    let path = std::path::Path::new(normalized);
-    if root.join(path).is_file() {
-        return Some(normalized.to_string());
-    }
-
-    let has_style_ext = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-        matches!(
-            e.to_ascii_lowercase().as_str(),
-            "css" | "scss" | "sass" | "less" | "stylus"
-        )
-    });
-    if has_style_ext {
-        return None;
-    }
-
-    let file_name = path.file_name().and_then(|name| name.to_str())?;
-    let parent = normalized
-        .rsplit_once('/')
-        .map(|(parent, _)| parent)
-        .filter(|parent| !parent.is_empty());
-    let with_parent =
-        |name: &str| parent.map_or_else(|| name.to_string(), |p| format!("{p}/{name}"));
-
-    ["scss", "sass", "css", "less", "stylus"]
-        .iter()
-        .flat_map(|ext| {
-            [
-                with_parent(&format!("{file_name}.{ext}")),
-                with_parent(&format!("_{file_name}.{ext}")),
-                format!("{normalized}/_index.{ext}"),
-                format!("{normalized}/index.{ext}"),
-            ]
-        })
-        .find(|candidate| root.join(candidate).is_file())
-}
-
 /// Credit the CSS implementation package named under one of the CSS keys.
 ///
 /// The first key that carries a catalogued value wins; Vite loads one
@@ -328,6 +250,7 @@ fn resolve_vite(
         let dep = crate::resolve::extract_package_name(imp);
         result.referenced_dependencies.push(dep);
     }
+    super::unocss::credit_icon_collection(&mut result, ast);
     result
         .referenced_dependencies
         .extend(ast.vite_plugin_option_dependencies());
@@ -344,7 +267,7 @@ fn resolve_vite(
         "vite",
     );
 
-    add_resolve_aliases(&mut result, ast, config_path, root);
+    add_resolve_aliases(&mut result, ast, &["resolve", "alias"], root);
 
     super::test_alias::credit_regex_alias_packages(&mut result, ast, &["resolve", "alias"]);
     super::test_alias::apply_test_block_aliases(&mut result, ast, root);
@@ -371,21 +294,9 @@ fn resolve_vite(
 
     super::paraglide::credit_project(&mut result, ast, root);
 
-    for preprocessor in ["scss", "sass", "less", "stylus"] {
-        let body =
-            ast.string_or_array(&["css", "preprocessorOptions", preprocessor, "additionalData"]);
-        let is_scss_like = matches!(preprocessor, "scss" | "sass");
-        for blob in body {
-            for spec in fallow_extract::css::extract_css_import_sources(&blob, is_scss_like) {
-                if let Some(dep) = additional_data_package_name(root, &spec) {
-                    result.referenced_dependencies.push(dep);
-                }
-                if let Some(pattern) = additional_data_entry_pattern(root, &spec) {
-                    result.push_entry_pattern(pattern);
-                }
-            }
-        }
-    }
+    super::style_load_paths::add_style_load_paths(&mut result, ast, root, &[]);
+
+    super::vite_additional_data::credit_additional_data(&mut result, ast, root);
 
     result.set_config_production_output_bundling(
         config_path,
@@ -396,36 +307,36 @@ fn resolve_vite(
     result
 }
 
-fn add_resolve_aliases(
+/// Read the alias entries at `alias_path`, such as `resolve.alias`.
+pub(super) fn add_resolve_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
-    config_path: &std::path::Path,
+    alias_path: &[&str],
     root: &std::path::Path,
 ) {
-    for (find, replacement) in ast.path_aliases(&["resolve", "alias"]) {
+    let config_path = ast.path;
+    for (find, raw, is_bare) in ast.aliases_kinded(alias_path) {
+        if is_bare
+            && super::alias_replacement::credit_package_alias(
+                result,
+                &find,
+                &raw,
+                config_path,
+                root,
+            )
+        {
+            continue;
+        }
+        let replacement = config_parser::path_from_config_string(&raw);
         let replacement_str = config_parser::path_to_config_string(&replacement);
         let Some(normalized) =
-            config_parser::normalize_config_path(&replacement, config_path, root).or_else(|| {
+            config_parser::normalize_alias_target(&replacement, config_path, root).or_else(|| {
                 config_parser::parent_relative_config_path(&replacement_str, config_path, root)
             })
         else {
             continue;
         };
-        if super::alias_replacement::credit_unrouted_replacement(
-            result,
-            &find,
-            &normalized,
-            config_path,
-            root,
-        ) {
-            let pattern = globset::escape(&normalized);
-            if normalized.starts_with("../") {
-                result.push_parent_relative_entry_pattern(pattern);
-            } else {
-                result.push_entry_pattern(pattern);
-            }
-        }
-        result.path_aliases.push((find, normalized));
+        super::alias_replacement::push_path_alias(result, &find, normalized, config_path, root);
     }
 }
 
@@ -744,6 +655,63 @@ mod tests {
     }
 
     #[test]
+    fn package_aliases_credit_the_replacement_and_provide_the_original() {
+        let result = VitePlugin.resolve_fixture(
+            std::path::Path::new("/project/vite.config.ts"),
+            r#"export default {
+                resolve: { alias: { react: "preact/compat", "@": "./src" } },
+            };"#,
+            std::path::Path::new("/project"),
+        );
+        assert_eq!(result.referenced_dependencies, ["preact"]);
+        assert_eq!(
+            result.path_aliases,
+            [
+                ("react".to_string(), "npm:preact/compat".to_string()),
+                ("@".to_string(), "src".to_string()),
+            ]
+        );
+        assert_eq!(result.provided_dependencies.len(), 1);
+    }
+
+    #[test]
+    fn resolve_config_reads_alias_shapes_behind_functions_and_calls() {
+        for source in [
+            r#"export default defineConfig(() => {
+                const base = { resolve: { alias: { "@": "/src" } } };
+                return mergeConfig(base, {});
+            });"#,
+            r#"function config() { return { resolve: { alias: { "@": "/src" } } }; }
+               export default defineConfig(config);"#,
+            r#"export default defineConfig({
+                resolve: { alias: { "@": path.join(process.cwd(), "src") } },
+            });"#,
+            r#"export default defineConfig({
+                resolve: { alias: { "@": __dirname + "/src" } },
+            });"#,
+        ] {
+            let result = VitePlugin.resolve_fixture(
+                std::path::Path::new("/project/vite.config.ts"),
+                source,
+                std::path::Path::new("/project"),
+            );
+            assert_eq!(
+                result.path_aliases,
+                [("@".to_string(), "src".to_string())],
+                "{source}"
+            );
+        }
+        let regex = VitePlugin.resolve_fixture(
+            std::path::Path::new("/project/vite.config.ts"),
+            r#"export default defineConfig({ resolve: { alias: [
+                { find: /^~\//, replacement: path.resolve(__dirname, "src") + "/" },
+            ] } });"#,
+            std::path::Path::new("/project"),
+        );
+        assert_eq!(regex.path_aliases, [("~/".to_string(), "src".to_string())]);
+    }
+
+    #[test]
     fn resolve_config_credits_replacement_exports_of_unrouted_alias_keys() {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dir.path();
@@ -843,13 +811,60 @@ mod tests {
         assert_eq!(
             result.path_aliases,
             vec![
-                ("node:module".to_string(), "src/shim.ts".to_string()),
+                ("node:module$".to_string(), "src/shim.ts".to_string()),
                 ("@".to_string(), "src".to_string()),
                 ("#/".to_string(), "src/lib".to_string()),
                 ("~lib".to_string(), "lib".to_string()),
                 ("regex".to_string(), "dir".to_string()),
             ]
         );
+    }
+
+    /// Vite applies `/^@scope\/ui$/` to `@scope/ui` and loads
+    /// `@scope/ui/styles.css` from the package.
+    #[test]
+    fn exact_regex_alias_of_a_declared_package_captures_no_subpath() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{ "dependencies": { "@scope/ui": "1.0.0", "react": "1.0.0" } }"#,
+        )
+        .expect("write manifest");
+        std::fs::create_dir_all(root.join("src/ui")).expect("create dir");
+        std::fs::write(root.join("src/ui/index.ts"), "export {};").expect("write file");
+        let result = VitePlugin.resolve_fixture(
+            &root.join("vite.config.ts"),
+            r"export default { resolve: { alias: [
+                { find: /^@scope\/ui$/, replacement: path.resolve(__dirname, 'src/ui') },
+                { find: /^react$/, replacement: 'preact/compat' },
+                { find: /^virtual$/, replacement: path.resolve(__dirname, 'src/virtual.ts') },
+            ] } };",
+            root,
+        );
+        assert_eq!(
+            result.path_aliases,
+            [
+                ("react$".to_string(), "npm:preact/compat".to_string()),
+                ("virtual$".to_string(), "src/virtual.ts".to_string()),
+            ]
+        );
+        assert_eq!(result.entry_patterns, vec!["src/ui/index.ts"]);
+        assert_eq!(
+            result.entry_export_credits,
+            [crate::plugins::UsedExportRule::new(
+                "src/ui/index.ts",
+                ["*"]
+            )]
+        );
+        let provides = |specifier: &str| {
+            result
+                .provided_dependencies
+                .iter()
+                .any(|rule| rule.covers_specifier(specifier))
+        };
+        assert!(provides("@scope/ui") && provides("react"));
+        assert!(!provides("@scope/ui/styles.css") && !provides("react/jsx-runtime"));
     }
 
     #[test]
@@ -874,7 +889,7 @@ mod tests {
             std::path::Path::new("/project"),
         );
 
-        for pair in [("virtual-a", "src/a.ts"), ("virtual-b", "mock/b.ts")] {
+        for pair in [("virtual-a$", "src/a.ts"), ("virtual-b$", "mock/b.ts")] {
             assert!(
                 result
                     .path_aliases
@@ -1016,6 +1031,29 @@ mod tests {
                 .any(|rule| rule.pattern == "bulma"),
             "bare package imports should not be seeded as project entry globs"
         );
+    }
+
+    #[test]
+    fn resolve_config_additional_data_reads_package_prefixes() {
+        let tmp = tempfile::tempdir().expect("create temp dir");
+        let result = VitePlugin.resolve_fixture(
+            &tmp.path().join("vite.config.ts"),
+            r#"export default { css: { preprocessorOptions: { scss: {
+                additionalData: `@use "pkg:bootstrap/scss/functions"; @import "~@scope/ui/theme";`,
+            } } } };"#,
+            tmp.path(),
+        );
+        for package in ["bootstrap", "@scope/ui"] {
+            assert!(
+                result
+                    .referenced_dependencies
+                    .iter()
+                    .any(|name| name == package),
+                "{package} missing: {:?}",
+                result.referenced_dependencies
+            );
+        }
+        assert!(result.entry_patterns.is_empty());
     }
 
     #[test]

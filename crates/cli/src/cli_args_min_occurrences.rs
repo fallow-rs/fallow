@@ -1,4 +1,4 @@
-//! Parse the minimum clone occurrence count.
+//! Parse the minimum occurrence count and token count of a clone group.
 
 /// Parse `--min-occurrences` and reject values below 2. A single occurrence
 /// is not a duplicate; silently clamping would diverge from the config-file
@@ -13,4 +13,12 @@ pub(super) fn parse_min_occurrences(s: &str) -> Result<usize, String> {
         ));
     }
     Ok(value)
+}
+
+/// Parse `--min-tokens` and reject 0, as the config file does.
+pub(super) fn parse_min_tokens(s: &str) -> Result<usize, String> {
+    let value: usize = s
+        .parse()
+        .map_err(|_| format!("`{s}` is not a non-negative integer"))?;
+    fallow_config::validate_min_tokens(value).map(|()| value)
 }

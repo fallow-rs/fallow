@@ -16,6 +16,37 @@ const fn default_min_occurrences() -> usize {
     2
 }
 
+/// Reject `0` at deserialize time. No clone has zero tokens, so the detector
+/// would find nothing and the duplication gate would pass on every project.
+fn deserialize_min_tokens<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = usize::deserialize(deserializer)?;
+    validate_min_tokens(value)
+        .map_err(|reason| {
+            serde::de::Error::custom(crate::parse_error::own_message(format!(
+                "duplication.minTokens {reason}"
+            )))
+        })
+        .map(|()| value)
+}
+
+/// Check the minimum token count of a clone group.
+///
+/// # Errors
+///
+/// Returns the reason for a value of 0.
+pub fn validate_min_tokens(value: usize) -> Result<(), String> {
+    if value == 0 {
+        return Err(
+            "must be at least 1 (got 0). To turn duplication off, set the `code-duplication` rule to `off`"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// Reject `< 2` at deserialize time. A single occurrence isn't a duplicate;
 /// silently clamping would poison reproducibility across config / env / CLI
 /// override sources.
@@ -32,6 +63,22 @@ where
         )));
     }
     Ok(value)
+}
+
+fn deserialize_threshold<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<f64>::deserialize(deserializer)?;
+    match value {
+        Some(v) if !v.is_finite() || !(0.0..=100.0).contains(&v) => Err(serde::de::Error::custom(
+            crate::parse_error::own_message(format!(
+                "duplication.threshold must be a finite number between 0 and 100 (got {v})"
+            )),
+        )),
+        Some(0.0) => Ok(Some(0.0)),
+        other => Ok(other),
+    }
 }
 
 fn deserialize_ignored_clones<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -137,8 +184,8 @@ pub struct DuplicationConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Token matching mode. Defaults to `exact`. The v3 names `strict`,
-    /// `mild`, `weak` and `semantic` are deprecated aliases.
+    /// Token matching mode (`exact`, `structural`, or `loose`). Defaults to
+    /// `exact`.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(schema_with = "detection_mode_schema"))]
     pub mode: DetectionMode,
@@ -149,8 +196,12 @@ pub struct DuplicationConfig {
     pub near: bool,
 
     /// Minimum number of tokens required to report a clone group (default:
-    /// `50`).
-    #[serde(default = "default_min_tokens")]
+    /// `50`, minimum: `1`).
+    #[serde(
+        default = "default_min_tokens",
+        deserialize_with = "deserialize_min_tokens"
+    )]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub min_tokens: usize,
 
     /// Minimum number of lines required to report a clone group (default: `5`).
@@ -167,9 +218,14 @@ pub struct DuplicationConfig {
     #[cfg_attr(feature = "schema", schemars(range(min = 2)))]
     pub min_occurrences: usize,
 
-    /// Maximum duplication percentage. Omit or set to null to disable the gate.
-    /// Zero fails the gate for any positive percentage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Maximum duplication percentage (0 to 100). Omit or set to null to
+    /// disable the gate. Zero fails the gate for any positive percentage.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_threshold"
+    )]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0.0, max = 100.0)))]
     pub threshold: Option<f64>,
 
     /// Additional glob patterns to exclude from duplication analysis. A single
@@ -256,10 +312,11 @@ pub struct DuplicationConfig {
     #[serde(default = "default_min_corpus_size_for_shingle_filter")]
     pub min_corpus_size_for_shingle_filter: usize,
 
-    /// Minimum source file count before the persistent duplication token cache
-    /// activates (default: `5000`). Below this threshold, loading and saving
-    /// the cache costs more than re-tokenizing, so the cache stays disabled
-    /// even without `--no-cache`.
+    /// Minimum number of files that duplication analysis reads before the
+    /// persistent duplication token cache activates (default: `5000`). Files
+    /// that `ignore`, `ignoreDefaults` or `tests.ignore` skips do not count.
+    /// Below this threshold, loading and saving the cache costs more than
+    /// re-tokenizing, so the cache stays disabled even without `--no-cache`.
     #[serde(default = "default_min_corpus_size_for_token_cache")]
     pub min_corpus_size_for_token_cache: usize,
 
@@ -406,12 +463,13 @@ impl DuplicationTestsConfig {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct NormalizationConfig {
     /// Treat all identifiers (variable, function, and member names) as
-    /// identical. Enabled by default in `loose` mode.
+    /// identical. Enabled by default in `structural` mode for local names, and
+    /// in `loose` mode for all names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_identifiers: Option<bool>,
 
     /// Treat all string literal values as identical. Enabled by default in
-    /// `weak` and `loose` modes.
+    /// `loose` mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_string_values: Option<bool>,
 
@@ -458,7 +516,6 @@ impl ResolvedNormalization {
         let (default_ids, default_strings, default_numbers) = match mode {
             DetectionMode::Exact => (false, false, false),
             DetectionMode::Structural => (true, false, false),
-            DetectionMode::Weak => (false, true, false),
             DetectionMode::Loose => (true, true, true),
         };
 
@@ -474,19 +531,29 @@ impl ResolvedNormalization {
     }
 }
 
-// Serde aliases also need to pass config validation in editors.
 #[cfg(feature = "schema")]
 fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "oneOf": [
             {"const": "exact", "description": "Compare AST tokens, names and literals."},
-            {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies."},
-            {"const": "loose", "description": "Normalize all identifiers and literal values."},
-            {"enum": ["strict", "mild"], "deprecated": true, "description": "Use exact."},
-            {"const": "weak", "deprecated": true, "description": "Use exact with ignoreStringValues."},
-            {"const": "semantic", "deprecated": true, "description": "Use loose."}
+            {"const": "structural", "description": "Allow consistent local renames and strip annotations in functions with bodies. Also report each copy that `exact` reports."},
+            {"const": "loose", "description": "Normalize all identifiers and literal values."}
         ]
     })
+}
+
+/// Replacement guidance for a v3 duplication mode name removed in v4.
+/// Returns `None` for non-v3 values.
+#[must_use]
+pub fn removed_v3_mode_replacement(mode: &str) -> Option<&'static str> {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "strict" | "mild" => Some("exact"),
+        "weak" => Some("exact with normalization.ignoreStringValues: true"),
+        "semantic" => {
+            Some("loose (set normalization.consistentIdentifiers: false to keep v3 matches)")
+        }
+        _ => None,
+    }
 }
 
 /// Token normalization mode for duplication detection.
@@ -498,15 +565,11 @@ fn detection_mode_schema(_generator: &mut schemars::SchemaGenerator) -> schemars
 pub enum DetectionMode {
     /// Match AST tokens with their names and literals.
     #[default]
-    #[serde(alias = "strict", alias = "mild")]
     Exact,
     /// Rename locals consistently and strip annotations in functions with bodies.
     Structural,
     /// Normalize identifiers, including API names, and literal values.
-    #[serde(alias = "semantic")]
     Loose,
-    /// Deprecated alias for exact with string values normalized.
-    Weak,
 }
 
 impl std::fmt::Display for DetectionMode {
@@ -515,7 +578,6 @@ impl std::fmt::Display for DetectionMode {
             Self::Exact => "exact",
             Self::Structural => "structural",
             Self::Loose => "loose",
-            Self::Weak => "weak",
         })
     }
 }
@@ -525,11 +587,18 @@ impl std::str::FromStr for DetectionMode {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().as_str() {
-            "strict" | "mild" | "exact" => Ok(Self::Exact),
+            "exact" => Ok(Self::Exact),
             "structural" => Ok(Self::Structural),
-            "weak" => Ok(Self::Weak),
-            "semantic" | "loose" => Ok(Self::Loose),
-            other => Err(format!("unknown detection mode: '{other}'")),
+            "loose" => Ok(Self::Loose),
+            other => {
+                if let Some(replacement) = removed_v3_mode_replacement(other) {
+                    Err(format!(
+                        "duplication mode '{other}' was removed in v4. Use {replacement}."
+                    ))
+                } else {
+                    Err(format!("unknown detection mode: '{other}'"))
+                }
+            }
         }
     }
 }
@@ -562,21 +631,36 @@ mod tests {
     #[test]
     fn detection_mode_from_str_all_variants() {
         assert_eq!(
-            "strict".parse::<DetectionMode>().unwrap(),
+            "exact".parse::<DetectionMode>().unwrap(),
             DetectionMode::Exact
         );
         assert_eq!(
-            "mild".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Exact
+            "structural".parse::<DetectionMode>().unwrap(),
+            DetectionMode::Structural
         );
         assert_eq!(
-            "weak".parse::<DetectionMode>().unwrap(),
-            DetectionMode::Weak
-        );
-        assert_eq!(
-            "semantic".parse::<DetectionMode>().unwrap(),
+            "loose".parse::<DetectionMode>().unwrap(),
             DetectionMode::Loose
         );
+    }
+
+    #[test]
+    fn detection_mode_from_str_rejects_removed_v3_names() {
+        for (old, expected) in [
+            ("strict", "Use exact."),
+            ("mild", "Use exact."),
+            (
+                "weak",
+                "Use exact with normalization.ignoreStringValues: true.",
+            ),
+            (
+                "semantic",
+                "Use loose (set normalization.consistentIdentifiers: false to keep v3 matches).",
+            ),
+        ] {
+            let err = old.parse::<DetectionMode>().unwrap_err();
+            assert!(err.contains(old) && err.contains(expected), "{old}: {err}");
+        }
     }
 
     #[test]
@@ -590,7 +674,6 @@ mod tests {
     fn detection_mode_display() {
         assert_eq!(DetectionMode::Exact.to_string(), "exact");
         assert_eq!(DetectionMode::Structural.to_string(), "structural");
-        assert_eq!(DetectionMode::Weak.to_string(), "weak");
         assert_eq!(DetectionMode::Loose.to_string(), "loose");
     }
 
@@ -616,9 +699,12 @@ mod tests {
     }
 
     #[test]
-    fn resolve_weak_mode_only_strings_true() {
-        let resolved =
-            ResolvedNormalization::resolve(DetectionMode::Weak, &NormalizationConfig::default());
+    fn resolve_exact_with_ignore_string_values_only_strings_true() {
+        let overrides = NormalizationConfig {
+            ignore_string_values: Some(true),
+            ..NormalizationConfig::default()
+        };
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Exact, &overrides);
         assert!(!resolved.ignore_identifiers);
         assert!(resolved.ignore_string_values);
         assert!(!resolved.ignore_numeric_values);
@@ -662,16 +748,16 @@ mod tests {
     }
 
     #[test]
-    fn resolve_all_overrides_on_weak() {
+    fn resolve_all_overrides_on_structural() {
         let overrides = NormalizationConfig {
-            ignore_identifiers: Some(true),
-            ignore_string_values: Some(false), // override weak default (true -> false)
+            ignore_identifiers: Some(false),
+            ignore_string_values: Some(true),
             ignore_numeric_values: Some(true),
             consistent_identifiers: None,
         };
-        let resolved = ResolvedNormalization::resolve(DetectionMode::Weak, &overrides);
-        assert!(resolved.ignore_identifiers);
-        assert!(!resolved.ignore_string_values); // overridden from true to false
+        let resolved = ResolvedNormalization::resolve(DetectionMode::Structural, &overrides);
+        assert!(!resolved.ignore_identifiers);
+        assert!(resolved.ignore_string_values);
         assert!(resolved.ignore_numeric_values);
     }
 
@@ -700,7 +786,7 @@ mod tests {
     fn duplication_config_json_all_fields() {
         let json = r#"{
             "enabled": false,
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "minTokens": 100,
             "minLines": 10,
@@ -734,10 +820,10 @@ mod tests {
 
     #[test]
     fn duplication_config_json_partial_uses_defaults() {
-        let json = r#"{"mode": "weak"}"#;
+        let json = r#"{"mode": "structural"}"#;
         let config: DuplicationConfig = serde_json::from_str(json).unwrap();
         assert!(config.enabled); // default
-        assert_eq!(config.mode, DetectionMode::Weak);
+        assert_eq!(config.mode, DetectionMode::Structural);
         assert_eq!(config.min_tokens, 50); // default
         assert_eq!(config.min_lines, 5); // default
         assert!(config.ignored_clones.is_empty());
@@ -903,5 +989,66 @@ mod tests {
         let json = r#"{"minOccurrences": 1}"#;
         let err = serde_json::from_str::<DuplicationConfig>(json).unwrap_err();
         assert!(err.to_string().contains("at least 2"));
+    }
+
+    #[test]
+    fn min_tokens_rejects_zero() {
+        let err = serde_json::from_str::<DuplicationConfig>(r#"{"minTokens": 0}"#).unwrap_err();
+        assert!(err.to_string().contains("at least 1"), "{err}");
+        let config: DuplicationConfig = serde_json::from_str(r#"{"minTokens": 1}"#).unwrap();
+        assert_eq!(config.min_tokens, 1);
+    }
+
+    #[test]
+    fn threshold_validates_finite_percentage_bounds() {
+        let omitted: DuplicationConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.threshold, None);
+
+        let null_val: DuplicationConfig = serde_json::from_str(r#"{"threshold": null}"#).unwrap();
+        assert_eq!(null_val.threshold, None);
+
+        let zero: DuplicationConfig = serde_json::from_str(r#"{"threshold": 0}"#).unwrap();
+        assert_eq!(zero.threshold, Some(0.0));
+        assert!(!zero.threshold.unwrap().is_sign_negative());
+
+        let neg_zero: DuplicationConfig = serde_json::from_str(r#"{"threshold": -0.0}"#).unwrap();
+        assert_eq!(neg_zero.threshold, Some(0.0));
+        assert!(
+            !neg_zero.threshold.unwrap().is_sign_negative(),
+            "-0.0 must normalize to 0.0"
+        );
+
+        let hundred: DuplicationConfig = serde_json::from_str(r#"{"threshold": 100}"#).unwrap();
+        assert_eq!(hundred.threshold, Some(100.0));
+
+        for invalid in [r#"{"threshold": -1}"#, r#"{"threshold": 101}"#] {
+            let err = serde_json::from_str::<DuplicationConfig>(invalid)
+                .expect_err(&format!("{invalid} must be rejected"));
+            assert!(
+                err.to_string().contains("between 0 and 100"),
+                "unexpected error for {invalid}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_toml_rejects_non_finite_and_out_of_range_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        for bad in ["nan", "inf", "-inf", "-1", "101"] {
+            let cfg_path = dir.path().join("fallow.toml");
+            std::fs::write(&cfg_path, format!("[duplication]\nthreshold = {bad}\n")).unwrap();
+            let err = crate::FallowConfig::load(&cfg_path)
+                .expect_err(&format!("TOML threshold = {bad} must fail"));
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains("duplication.threshold") || msg.contains("between 0 and 100"),
+                "unexpected error for TOML threshold = {bad}: {msg}"
+            );
+        }
+
+        let cfg_path = dir.path().join("fallow.toml");
+        std::fs::write(&cfg_path, "[duplication]\nthreshold = 0\n").unwrap();
+        let loaded = crate::FallowConfig::load(&cfg_path).expect("threshold = 0 must succeed");
+        assert_eq!(loaded.duplication.threshold, Some(0.0));
     }
 }

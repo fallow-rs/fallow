@@ -31,6 +31,55 @@ pub(super) struct PeerDependencyResolver {
     bases: RwLock<FxHashMap<PathBuf, Option<Arc<NodeModulesDir>>>>,
     /// The project scope base that an installed manifest must resolve in.
     scope: PathBuf,
+    /// Local package names (root and workspace manifests) that do not require
+    /// an external `node_modules` install to verify peer completeness.
+    workspace_names: FxHashSet<String>,
+    /// Package manifest paths (`<package_root>/package.json`) whose peer
+    /// closure could not read at least one required installed manifest.
+    incomplete_manifests: RwLock<FxHashSet<PathBuf>>,
+}
+
+/// Outcome of the unused-dependency scan together with the manifests whose
+/// peer-dependency closure was incomplete.
+pub(in crate::analyze) struct UnusedDependencyScanResult {
+    pub(in crate::analyze) prod: Vec<crate::results::UnusedDependency>,
+    pub(in crate::analyze) dev: Vec<crate::results::UnusedDependency>,
+    pub(in crate::analyze) optional: Vec<crate::results::UnusedDependency>,
+    pub(in crate::analyze) incomplete_peer_manifests: FxHashSet<PathBuf>,
+}
+
+impl UnusedDependencyScanResult {
+    pub(super) fn from_parts(
+        prod: Vec<crate::results::UnusedDependency>,
+        dev: Vec<crate::results::UnusedDependency>,
+        optional: Vec<crate::results::UnusedDependency>,
+        resolver: PeerDependencyResolver,
+    ) -> Self {
+        Self {
+            prod,
+            dev,
+            optional,
+            incomplete_peer_manifests: resolver.into_incomplete_manifests(),
+        }
+    }
+}
+
+/// How a package entered a peer-dependency closure queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SeedOrigin {
+    /// Directly imported by a module in the package scope.
+    Imported,
+    /// Seeded from scripts, plugin references, or credited plugin tooling.
+    Extra,
+    /// Discovered from an installed manifest's `peerDependencies`.
+    ExpandedPeer,
+}
+
+/// Outcome of looking up a package's installed manifest along a `node_modules` chain.
+enum ManifestLookup {
+    Found(Arc<[InstalledPeer]>),
+    Unreadable,
+    Absent,
 }
 
 /// The result of each package name that a lookup checked in one
@@ -121,8 +170,10 @@ enum InstalledManifest {
     /// No `package.json` for the package in this folder. The lookup goes on
     /// to the next ancestor.
     Absent,
-    /// The `package.json` exists. The lookup stops here. A manifest that does
-    /// not load gives no peers.
+    /// A `package.json` exists in this folder, so the lookup stops here, but
+    /// it could not be loaded (malformed JSON, unreadable, or outside scope).
+    Unreadable,
+    /// The `package.json` loaded cleanly. The lookup stops here.
     Peers(Arc<[InstalledPeer]>),
 }
 
@@ -139,10 +190,49 @@ impl PeerDependencyResolver {
     /// [`fallow_config::project_scope_base`]), so a pnpm or Bun store link
     /// of a workspace package into the root store loads.
     pub(super) fn new(project_root: &Path) -> Self {
+        Self::with_workspace_names(project_root, FxHashSet::default())
+    }
+
+    fn with_workspace_names(project_root: &Path, workspace_names: FxHashSet<String>) -> Self {
         Self {
             bases: RwLock::new(FxHashMap::default()),
             scope: fallow_config::project_scope_base(project_root),
+            workspace_names,
+            incomplete_manifests: RwLock::new(FxHashSet::default()),
         }
+    }
+
+    /// A resolver initialized with the local package names of `root_name` and `workspaces`.
+    pub(super) fn for_project(
+        project_root: &Path,
+        root_name: Option<&str>,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> Self {
+        Self::with_workspace_names(
+            project_root,
+            Self::workspace_name_set(root_name, workspaces),
+        )
+    }
+
+    /// Collect local root and workspace package names for completeness filtering.
+    fn workspace_name_set(
+        root_name: Option<&str>,
+        workspaces: &[fallow_config::WorkspaceInfo],
+    ) -> FxHashSet<String> {
+        root_name
+            .into_iter()
+            .chain(workspaces.iter().map(|ws| ws.name.as_str()))
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The `package.json` paths whose peer closures missed at least one
+    /// required installed manifest.
+    fn into_incomplete_manifests(self) -> FxHashSet<PathBuf> {
+        self.incomplete_manifests
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Every package that a seed package lists in `peerDependencies`, directly
@@ -175,18 +265,102 @@ impl PeerDependencyResolver {
                 continue;
             }
 
-            for peer in self.peer_dependencies_for(&chain, &package_name).iter() {
-                if !peer.optional || listed.contains(peer.name.as_str()) {
-                    queue.push(peer.name.clone());
+            if let ManifestLookup::Found(peers) =
+                self.lookup_peer_dependencies(&chain, &package_name)
+            {
+                for peer in peers.iter() {
+                    if !peer.optional || listed.contains(peer.name.as_str()) {
+                        queue.push(peer.name.clone());
+                    }
+                    hosts_by_peer
+                        .entry(peer.name.clone())
+                        .or_default()
+                        .push(package_name.clone());
                 }
-                hosts_by_peer
-                    .entry(peer.name.clone())
-                    .or_default()
-                    .push(package_name.clone());
             }
         }
 
         hosts_by_peer
+    }
+
+    /// Compute the peer-dependency closure for `package_root` and record
+    /// `package_root/package.json` as incomplete when any used external package
+    /// manifest could not be loaded from `node_modules`.
+    pub(super) fn peer_dependency_closure_checked<'b>(
+        &self,
+        package_root: &Path,
+        imported: &FxHashSet<&'b str>,
+        extra_seeds: impl IntoIterator<Item = &'b str>,
+        manifest_declared: &[String],
+        listed: &FxHashSet<String>,
+    ) -> FxHashMap<String, Vec<String>> {
+        let chain = self.node_modules_chain(package_root);
+        let declared_here: FxHashSet<&str> = manifest_declared.iter().map(String::as_str).collect();
+        let mut hosts_by_peer: FxHashMap<String, Vec<String>> = FxHashMap::default();
+        let mut expanded = FxHashSet::default();
+        // Push extra seeds before imported packages so `pop()` visits direct
+        // imports first and assigns them `SeedOrigin::Imported`.
+        let mut queue: Vec<(String, SeedOrigin)> = extra_seeds
+            .into_iter()
+            .map(|name| (name.to_string(), SeedOrigin::Extra))
+            .chain(
+                imported
+                    .iter()
+                    .map(|name| ((*name).to_string(), SeedOrigin::Imported)),
+            )
+            .collect();
+        let mut incomplete = false;
+
+        while let Some((package_name, origin)) = queue.pop() {
+            if !expanded.insert(package_name.clone()) {
+                continue;
+            }
+            let skip_completeness = self.skips_completeness(&package_name);
+            match self.lookup_peer_dependencies(&chain, &package_name) {
+                ManifestLookup::Found(peers) => {
+                    record_expanded_peers(
+                        &package_name,
+                        &peers,
+                        listed,
+                        &mut queue,
+                        &mut hosts_by_peer,
+                    );
+                }
+                ManifestLookup::Unreadable => {
+                    incomplete |= !skip_completeness
+                        && is_unreadable_manifest_incomplete(
+                            origin,
+                            &package_name,
+                            &declared_here,
+                            listed,
+                        );
+                }
+                ManifestLookup::Absent => {
+                    incomplete |= !skip_completeness
+                        && is_absent_manifest_incomplete(
+                            chain.is_empty(),
+                            origin,
+                            &package_name,
+                            &declared_here,
+                            listed,
+                        );
+                }
+            }
+        }
+
+        if incomplete {
+            self.incomplete_manifests
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(package_root.join("package.json"));
+        }
+
+        hosts_by_peer
+    }
+
+    fn skips_completeness(&self, package_name: &str) -> bool {
+        self.workspace_names.contains(package_name)
+            || crate::analyze::is_builtin_module(package_name)
     }
 
     /// The ancestors of `package_root` that hold a `node_modules` folder,
@@ -217,13 +391,13 @@ impl PeerDependencyResolver {
             .collect()
     }
 
-    /// The peers of the manifest that the nearest `node_modules` of `chain`
-    /// holds for `package_name`, or none when no folder holds one.
-    fn peer_dependencies_for(
+    /// Look up the installed manifest for `package_name` in the nearest
+    /// `node_modules` of `chain`.
+    fn lookup_peer_dependencies(
         &self,
         chain: &[(&Path, Arc<NodeModulesDir>)],
         package_name: &str,
-    ) -> Arc<[InstalledPeer]> {
+    ) -> ManifestLookup {
         for (base, dir) in chain {
             if !dir.may_contain(base, package_name) {
                 continue;
@@ -234,11 +408,25 @@ impl PeerDependencyResolver {
                 dir.lookups.insert(package_name.to_string(), found.clone());
                 found
             });
-            if let InstalledManifest::Peers(peers) = found {
-                return peers;
+            match found {
+                InstalledManifest::Peers(peers) => return ManifestLookup::Found(peers),
+                InstalledManifest::Unreadable => return ManifestLookup::Unreadable,
+                InstalledManifest::Absent => {}
             }
         }
-        Arc::from([])
+        ManifestLookup::Absent
+    }
+
+    #[cfg(test)]
+    fn peer_dependencies_for(
+        &self,
+        chain: &[(&Path, Arc<NodeModulesDir>)],
+        package_name: &str,
+    ) -> Arc<[InstalledPeer]> {
+        match self.lookup_peer_dependencies(chain, package_name) {
+            ManifestLookup::Found(peers) => peers,
+            ManifestLookup::Unreadable | ManifestLookup::Absent => Arc::from([]),
+        }
     }
 
     fn load_installed_manifest(&self, base: &Path, package_name: &str) -> InstalledManifest {
@@ -246,18 +434,20 @@ impl PeerDependencyResolver {
         if !candidate.is_file() {
             return InstalledManifest::Absent;
         }
-        let peers = PackageJson::load_in_scope(&self.scope, &candidate)
-            .map(|pkg| {
-                pkg.peer_dependency_names()
+        match PackageJson::load_in_scope(&self.scope, &candidate) {
+            Ok(pkg) => {
+                let peers = pkg
+                    .peer_dependency_names()
                     .into_iter()
                     .map(|name| InstalledPeer {
                         optional: pkg.peer_dependency_is_optional(&name),
                         name,
                     })
-                    .collect()
-            })
-            .unwrap_or_default();
-        InstalledManifest::Peers(peers)
+                    .collect();
+                InstalledManifest::Peers(peers)
+            }
+            Err(_) => InstalledManifest::Unreadable,
+        }
     }
 }
 
@@ -371,6 +561,55 @@ pub(super) fn closure_listed_names<'a>(
         .chain(workspace_declared)
         .cloned()
         .collect()
+}
+
+fn record_expanded_peers(
+    host: &str,
+    peers: &[InstalledPeer],
+    listed: &FxHashSet<String>,
+    queue: &mut Vec<(String, SeedOrigin)>,
+    hosts_by_peer: &mut FxHashMap<String, Vec<String>>,
+) {
+    for peer in peers {
+        if !peer.optional || listed.contains(peer.name.as_str()) {
+            queue.push((peer.name.clone(), SeedOrigin::ExpandedPeer));
+        }
+        hosts_by_peer
+            .entry(peer.name.clone())
+            .or_default()
+            .push(host.to_string());
+    }
+}
+
+fn is_unreadable_manifest_incomplete(
+    origin: SeedOrigin,
+    package_name: &str,
+    declared_here: &FxHashSet<&str>,
+    listed: &FxHashSet<String>,
+) -> bool {
+    origin != SeedOrigin::Extra
+        || declared_here.contains(package_name)
+        || listed.contains(package_name)
+}
+
+fn is_absent_manifest_incomplete(
+    chain_empty: bool,
+    origin: SeedOrigin,
+    package_name: &str,
+    declared_here: &FxHashSet<&str>,
+    listed: &FxHashSet<String>,
+) -> bool {
+    if declared_here.contains(package_name) {
+        return true;
+    }
+    if chain_empty {
+        return origin == SeedOrigin::Imported
+            || (origin == SeedOrigin::Extra && listed.contains(package_name));
+    }
+    // Every `ExpandedPeer` entry is either a required transitive peer or a
+    // listed optional peer; missing its installed manifest leaves its own
+    // transitive peers unverified even when it is unlisted in the manifest.
+    origin == SeedOrigin::ExpandedPeer
 }
 
 fn node_modules_package_json(base: &Path, package_name: &str) -> PathBuf {
@@ -523,5 +762,155 @@ mod tests {
         let hosts = resolver.peer_dependency_closure(&package_root, ["lib"], &FxHashSet::default());
 
         assert!(hosts.is_empty());
+    }
+
+    #[test]
+    fn checked_closure_records_manifest_when_node_modules_is_missing_for_used_package() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let resolver = PeerDependencyResolver::new(&root);
+        let imported: FxHashSet<&str> = std::iter::once("rollup-plugin-esbuild").collect();
+        let declared = vec!["rollup-plugin-esbuild".to_string(), "esbuild".to_string()];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+
+        let hosts = resolver.peer_dependency_closure_checked(
+            &root,
+            &imported,
+            std::iter::empty(),
+            &declared,
+            &listed,
+        );
+        assert!(hosts.is_empty());
+        assert!(
+            resolver
+                .into_incomplete_manifests()
+                .contains(&root.join("package.json"))
+        );
+    }
+
+    #[test]
+    fn checked_closure_is_complete_when_used_manifests_are_installed_or_no_packages_are_used() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+
+        // No used packages: peer closure is complete even without node_modules.
+        let empty_resolver = PeerDependencyResolver::new(&root);
+        let declared = vec!["unused-only".to_string()];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+        empty_resolver.peer_dependency_closure_checked(
+            &root,
+            &FxHashSet::default(),
+            ["undeclared-plugin-tool"],
+            &declared,
+            &listed,
+        );
+        assert!(empty_resolver.into_incomplete_manifests().is_empty());
+
+        // Installed manifests for used package and its required peer: complete.
+        for (pkg, json) in [
+            (
+                "rollup-plugin-esbuild",
+                r#"{"name":"rollup-plugin-esbuild","peerDependencies":{"esbuild":"*"}}"#,
+            ),
+            ("esbuild", r#"{"name":"esbuild"}"#),
+        ] {
+            let pkg_dir = root.join("node_modules").join(pkg);
+            std::fs::create_dir_all(&pkg_dir).expect("create package dir");
+            std::fs::write(pkg_dir.join("package.json"), json).expect("write manifest");
+        }
+        let installed_resolver = PeerDependencyResolver::new(&root);
+        let imported: FxHashSet<&str> = std::iter::once("rollup-plugin-esbuild").collect();
+        let declared = vec![
+            "rollup-plugin-esbuild".to_string(),
+            "esbuild".to_string(),
+            "unused-control".to_string(),
+        ];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+        let hosts = installed_resolver.peer_dependency_closure_checked(
+            &root,
+            &imported,
+            ["undeclared-plugin-tool"],
+            &declared,
+            &listed,
+        );
+        assert_eq!(
+            hosts.get("esbuild"),
+            Some(&vec!["rollup-plugin-esbuild".to_string()])
+        );
+        assert!(installed_resolver.into_incomplete_manifests().is_empty());
+    }
+
+    #[test]
+    fn checked_closure_marks_unreadable_manifest_incomplete_and_skips_workspace_names() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let lib_dir = root.join("node_modules/lib");
+        std::fs::create_dir_all(&lib_dir).expect("create lib dir");
+        std::fs::write(lib_dir.join("package.json"), "{ invalid json").expect("write bad manifest");
+
+        let resolver = PeerDependencyResolver::new(&root);
+        let imported: FxHashSet<&str> = std::iter::once("lib").collect();
+        let declared = vec!["lib".to_string()];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+        resolver.peer_dependency_closure_checked(
+            &root,
+            &imported,
+            std::iter::empty(),
+            &declared,
+            &listed,
+        );
+        assert!(
+            resolver
+                .into_incomplete_manifests()
+                .contains(&root.join("package.json"))
+        );
+
+        let ws_resolver = PeerDependencyResolver::with_workspace_names(
+            &root,
+            std::iter::once("@repo/shared".to_string()).collect(),
+        );
+        let ws_imported: FxHashSet<&str> = std::iter::once("@repo/shared").collect();
+        let ws_declared = vec!["@repo/shared".to_string()];
+        let ws_listed: FxHashSet<String> = ws_declared.iter().cloned().collect();
+        ws_resolver.peer_dependency_closure_checked(
+            &root,
+            &ws_imported,
+            std::iter::empty(),
+            &ws_declared,
+            &ws_listed,
+        );
+        assert!(ws_resolver.into_incomplete_manifests().is_empty());
+    }
+
+    #[test]
+    fn checked_closure_marks_unlisted_missing_required_transitive_peer_incomplete() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical temp dir");
+        let host_dir = root.join("node_modules/host");
+        std::fs::create_dir_all(&host_dir).expect("create host dir");
+        std::fs::write(
+            host_dir.join("package.json"),
+            r#"{"name":"host","peerDependencies":{"req-mid":"*"}}"#,
+        )
+        .expect("write host manifest");
+
+        // `req-mid` is an unlisted required peer of `host` and its manifest is
+        // absent from `node_modules`, so `req-mid`'s own peers (`leaf-d`) are unknown.
+        let resolver = PeerDependencyResolver::new(&root);
+        let imported: FxHashSet<&str> = std::iter::once("host").collect();
+        let declared = vec!["host".to_string(), "leaf-d".to_string()];
+        let listed: FxHashSet<String> = declared.iter().cloned().collect();
+        resolver.peer_dependency_closure_checked(
+            &root,
+            &imported,
+            std::iter::empty(),
+            &declared,
+            &listed,
+        );
+        assert!(
+            resolver
+                .into_incomplete_manifests()
+                .contains(&root.join("package.json"))
+        );
     }
 }

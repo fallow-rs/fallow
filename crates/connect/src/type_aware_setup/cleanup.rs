@@ -113,8 +113,23 @@ pub fn cleanup_targets(store: &Path) -> CleanupPlan {
     plan
 }
 
-/// Hold the setup lock of `store` until the returned file drops.
-pub fn lock_store(store: &Path) -> Result<std::fs::File, String> {
+/// The setup lock of a store. The lock is free again when this value drops.
+#[derive(Debug)]
+pub struct StoreLock {
+    pub(super) file: std::fs::File,
+}
+
+impl Drop for StoreLock {
+    /// Unlocks the file, because a close alone can keep the lock. A child that
+    /// another thread forks holds a copy of the descriptor until it calls
+    /// exec, and the lock stays until each copy is closed (issue #6742).
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+/// Hold the setup lock of `store` until the returned value drops.
+pub fn lock_store(store: &Path) -> Result<StoreLock, String> {
     let path = store.join(SETUP_LOCK);
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -123,7 +138,7 @@ pub fn lock_store(store: &Path) -> Result<std::fs::File, String> {
         .open(&path)
         .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
     match try_lock_briefly(&file) {
-        Ok(true) => Ok(file),
+        Ok(true) => Ok(StoreLock { file }),
         Ok(false) => Err(format!(
             "another `fallow setup type-aware setup` runs for {}; wait until it ends",
             store.display()

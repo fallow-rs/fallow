@@ -29,6 +29,7 @@ use crate::http::{
     ErrorCandidate, SendCompactJson, parse_error_envelope, retry_delay_for_status,
     sanitize_network_error, try_api_agent_with_timeout,
 };
+use crate::server_text::{redact_known_secret, redact_server_text};
 
 /// Connect timeout for a cloud read.
 const CLOUD_CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -127,6 +128,28 @@ pub struct CloudHttpFailure {
     pub code: Option<String>,
     pub message: String,
     pub candidates: Vec<ErrorCandidate>,
+    pub retry_after: Option<String>,
+}
+
+impl CloudHttpFailure {
+    /// The failure without credentials in the server text.
+    fn without_api_key(self, api_key: &str) -> Self {
+        let clean = |text: String| redact_server_text(&text, api_key);
+        Self {
+            status: self.status,
+            code: self.code.map(clean),
+            message: clean(self.message),
+            candidates: self
+                .candidates
+                .into_iter()
+                .map(|candidate| ErrorCandidate {
+                    repo: clean(candidate.repo),
+                    last_received_at: candidate.last_received_at.map(clean),
+                })
+                .collect(),
+            retry_after: self.retry_after.map(clean),
+        }
+    }
 }
 
 /// Result of [`send`]: the answer, a failed HTTP answer, or a transport error.
@@ -193,8 +216,15 @@ fn send_with_timing(
     let agent =
         try_api_agent_with_timeout(CLOUD_CONNECT_TIMEOUT_SECS, timing.total_timeout_secs)
             .map_err(|err| CloudError::Network(unreachable_message(operation, &err.to_string())))?;
-    run_attempts(operation, timing, || {
+    let outcome = run_attempts(operation, timing, || {
         send_once(&agent, auth, url, body, operation)
+    })?;
+    Ok(match outcome {
+        CloudOutcome::Http(failure) => CloudOutcome::Http(failure.without_api_key(&auth.api_key)),
+        // A parse error of the caller can quote a value of the body.
+        CloudOutcome::Success(response) => CloudOutcome::Success(CloudResponse {
+            body: redact_known_secret(&response.body, &auth.api_key).into_owned(),
+        }),
     })
 }
 
@@ -254,6 +284,7 @@ fn run_attempts(
             code: envelope.code().map(str::to_owned),
             message,
             candidates: envelope.candidates().to_vec(),
+            retry_after,
         }));
     }
 }
@@ -472,6 +503,32 @@ mod tests {
         assert!(is_retryable_status(504));
         assert!(!is_retryable_status(500));
         assert!(!is_retryable_status(429));
+    }
+
+    #[test]
+    fn http_429_preserves_retry_after_without_retrying() {
+        let mut attempts = 0;
+        let outcome = run_attempts("runtime-context", fast_timing(), || {
+            attempts += 1;
+            Ok((
+                429,
+                Some("45".to_owned()),
+                br#"{"message":"Rate limit exceeded"}"#.to_vec(),
+                false,
+            ))
+        });
+        assert_eq!(attempts, 1);
+        match outcome {
+            Ok(CloudOutcome::Http(failure)) => {
+                assert_eq!(failure.status, 429);
+                assert_eq!(failure.retry_after.as_deref(), Some("45"));
+                assert_eq!(failure.message, "Rate limit exceeded");
+            }
+            Ok(CloudOutcome::Success(response)) => {
+                panic!("expected HTTP 429 failure, got success: {response:?}");
+            }
+            Err(err) => panic!("expected HTTP 429 failure, got error: {err:?}"),
+        }
     }
 
     #[test]

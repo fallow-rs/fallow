@@ -987,13 +987,13 @@ fn nuxt_ui_script_icon_strings_credit_icon_set_packages() {
         .iter()
         .map(|d| d.dep.package_name.as_str())
         .collect();
-    assert!(
-        !unused_dep_names.contains(&"@iconify-json/simple-icons"),
-        "@iconify-json/simple-icons should be credited via the Nuxt UI icon string: {unused_dep_names:?}"
-    );
+    for used in ["simple-icons", "circle-flags", "lucide"] {
+        let name = format!("@iconify-json/{used}");
+        assert!(!unused_dep_names.contains(&name.as_str()), "{name}");
+    }
     assert!(
         unused_dep_names.contains(&"@iconify-json/simple"),
-        "shorter matching Iconify collections should not be credited by a longer icon string: {unused_dep_names:?}"
+        "a longer set name or a commented-out icon must not credit a shorter set: {unused_dep_names:?}"
     );
     assert!(
         unused_dep_names.contains(&"unused-dep"),
@@ -1811,6 +1811,14 @@ fn wrangler_config_main_entries_keep_worker_files_alive() {
         "export default { fetch() { return new Response('preview'); } };\n",
     )
     .expect("preview worker");
+    // Issue #7229: this folder holds no source file.
+    std::fs::create_dir_all(root.join("workers/og")).expect("config dir");
+    std::fs::write(
+        root.join("workers/og/wrangler.jsonc"),
+        r#"{ "main": "../../src/og.ts" }"#,
+    )
+    .expect("nested wrangler config");
+    std::fs::write(root.join("src/og.ts"), "export default {};\n").expect("nested worker");
     std::fs::write(root.join("src/orphan.ts"), "export const orphan = true;\n").expect("orphan");
 
     let config = create_config(root.to_path_buf());
@@ -1835,6 +1843,10 @@ fn wrangler_config_main_entries_keep_worker_files_alive() {
     assert!(
         !unused_files.iter().any(|path| path == "worker/entry.ts"),
         "wrangler env main should be an entry point: {unused_files:?}"
+    );
+    assert!(
+        !unused_files.iter().any(|path| path == "src/og.ts"),
+        "the main of a nested wrangler config should be an entry point: {unused_files:?}"
     );
     assert!(
         unused_files.iter().any(|path| path == "src/orphan.ts"),

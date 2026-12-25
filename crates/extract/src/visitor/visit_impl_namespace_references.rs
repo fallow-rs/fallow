@@ -261,6 +261,7 @@ impl ModuleInfoExtractor {
         if name == "loaderData" || self.route_loader_data_bindings.contains(name) {
             self.push_whole_object_use(ROUTE_LOADER_DATA_OBJECT.to_string());
         }
+        self.record_scoped_factory_whole_object_use(name);
         // A `this.<field>` reflective use (`Object.keys(this.opts.c)`) is keyed
         // per class so it resolves against the same class's binding, then
         // stripped back to `this.` before emission (issue #1821).

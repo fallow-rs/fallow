@@ -2,6 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
+use fallow_engine::programmatic::ArchitectureSelection;
 use fallow_types::results::AnalysisResults;
 
 use super::counts::{
@@ -369,7 +370,7 @@ fn compare_check_regression(
         config_baseline,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
         "dead-code",
-        false,
+        ArchitectureSelection::All,
     )
 }
 
@@ -379,7 +380,7 @@ pub fn compare_check_regression_with_identity(
     config_baseline: Option<&fallow_config::RegressionBaseline>,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
     command: &str,
-    exclude_architecture: bool,
+    architecture: ArchitectureSelection,
 ) -> Result<Option<RegressionOutcome>, ExitCode> {
     if !opts.fail_on_regression {
         return Ok(None);
@@ -454,7 +455,7 @@ pub fn compare_check_regression_with_identity(
         baseline_counts,
         opts.tolerance,
         opts.regression_baseline_file.is_none(),
-        exclude_architecture,
+        architecture,
     )
     .map(Some)
     .map_err(|message| emit_input_error(message, opts.output))
@@ -966,7 +967,7 @@ mod tests {
             return;
         }
 
-        assert!(!crate::requests::comparison_failed());
+        assert!(!crate::requests::run_incomplete());
         let results = AnalysisResults::default();
         let opts = make_opts(true, Tolerance::Absolute(0), true, None);
         let config_baseline = fallow_config::RegressionBaseline {
@@ -975,7 +976,7 @@ mod tests {
         };
         let outcome = compare_check_regression(&results, &opts, Some(&config_baseline)).unwrap();
         assert!(matches!(outcome, Some(RegressionOutcome::Skipped { .. })));
-        assert!(crate::requests::comparison_failed());
+        assert!(crate::requests::run_incomplete());
     }
 
     #[test]

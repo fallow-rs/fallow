@@ -25,10 +25,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::mutation::{
-    Planned, ProgrammaticResult, guard_cache_dir, init_request, mutation_error, plan_for,
-    run_files, schedule_plan,
+    Planned, ProgrammaticResult, init_request, mutation_error, plan_for, run_files, schedule_plan,
 };
 use super::mutation_cache::{dry_run_cache, key_files};
+use super::mutation_worktree::guard_cache_dir;
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::discover_runtime;
 use crate::mutation::dry_run_cache::DryRunCache;

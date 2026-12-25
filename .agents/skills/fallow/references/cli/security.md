@@ -73,7 +73,7 @@ Build-config and test files are excluded from candidate generation. The open-red
 | `--runtime-coverage` | `string` | - | Path to runtime coverage input (a V8 directory, a single V8 JSON file, or an Istanbul `coverage-final.json`). Adds runtime execution state to `tainted-sink` candidates as a ranking signal. A single local capture is free; continuous or multi-capture monitoring requires a license (see `fallow license`) |
 | `--min-invocations-hot` | `string` | `100` | Minimum invocation count to classify a function as a hot path when `--runtime-coverage` is set |
 | `--file` | `string` | - | Only report security candidates in or reachable from the specified files (repeatable). Fallow still builds the full project graph and scopes output to matching anchors or trace hops |
-| `--gate` | `new\|newly-reachable` | - | Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`). `new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the base tree of `--changed-since <ref>`; a diff-only input exits with code 2. On a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`. |
+| `--gate` | `new\|newly-reachable` | - | Opt-in regression gate: exit with code 8 when the change adds a security-sink candidate (`new`) or makes one reachable from an entry point (`newly-reachable`). `new` needs a diff source (`--changed-since`, `--diff-file`, or `--diff-stdin`) and checks changed lines only. `newly-reachable` compares with the merge base of `HEAD` and `--changed-since <ref>`; a diff-only input exits with code 2. On a failed verdict, human output says `REVIEW REQUIRED`. JSON output adds a `gate` block (`mode`, `verdict`, `new_count`), and SARIF output holds the verdict in `run.properties.fallowGate`. |
 | `--candidates` | `bool` | `false` | Include unverified matches from all enabled categories for review |
 | `--surface` | `bool` | `false` | Include the attack-surface inventory in JSON output |
 
@@ -86,11 +86,11 @@ fallow security --format json --quiet
 fallow security --ci --sarif-file fallow-security.sarif
 git diff --unified=0 origin/main...HEAD | fallow security --diff-file -
 # Regression gate: fail (exit 8) only on candidates introduced in the changed lines
-fallow security --gate new --changed-since origin/main
-git diff --cached --unified=0 | fallow security --gate new --diff-stdin
+fallow security --gate new --changed-since origin/main --candidates
+git diff --cached --unified=0 | fallow security --gate new --diff-stdin --candidates
 
 # Reachability gate: fail when existing sinks become entry-point reachable
-fallow security --gate newly-reachable --changed-since origin/main
+fallow security --gate newly-reachable --changed-since origin/main --candidates
 ```
 
 ## JSON Output Structure
@@ -101,7 +101,7 @@ fallow security --gate newly-reachable --changed-since origin/main
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -133,7 +133,7 @@ fallow security --gate newly-reachable --changed-since origin/main
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 42,
   "config": {
     "rules": {
@@ -253,7 +253,7 @@ The JSON output has `kind: "security-survivors"`. `survivors` and `needs_human_r
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 3,
   "summary": {
     "candidates": 4,

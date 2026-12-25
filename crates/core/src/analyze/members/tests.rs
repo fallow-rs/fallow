@@ -17,6 +17,7 @@ use oxc_span::Span;
 use std::cell::OnceCell;
 use std::ops::Deref;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 #[expect(
     clippy::too_many_arguments,
@@ -32,6 +33,7 @@ fn find_unused_members(
     ignore_decorators: &[String],
 ) -> (Vec<UnusedMember>, Vec<UnusedMember>) {
     let results = find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
+        root: Path::new("/project"),
         graph,
         resolved_modules,
         modules,
@@ -176,6 +178,7 @@ fn make_member(name: &str, kind: MemberKind) -> MemberInfo {
         is_protected: false,
         is_static: false,
         pairs_with_symbol_dispose: false,
+        is_declaration_only: false,
     }
 }
 
@@ -1264,6 +1267,7 @@ fn decorated_class_member_not_flagged() {
                 is_protected: false,
                 is_static: false,
                 pairs_with_symbol_dispose: false,
+                is_declaration_only: false,
             }],
             Some(0),
         )],

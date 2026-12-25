@@ -218,8 +218,9 @@ pub struct GlobalArgs {
     pub max_file_size: Option<u32>,
 
     /// Compare findings against a saved baseline file. Supported by bare
-    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`; other
-    /// subcommands reject it. In bare combined mode, this applies to dead-code
+    /// `fallow`, `dead-code`, `architecture`, `duplication`, and `health`. For
+    /// `migrate v4`, it names a saved baseline to convert. Other subcommands
+    /// reject it. In bare combined mode, this applies to dead-code
     /// findings only. Set `baselines.health` and `baselines.duplication` for the other analyses.
     #[arg(
         hide_short_help = true,
@@ -635,6 +636,8 @@ pub struct GlobalArgs {
         hide_short_help = true,
         long,
         global = true,
+        allow_negative_numbers = true,
+        value_parser = parse_threads,
         help_heading = "Performance"
     )]
     pub threads: Option<usize>,
@@ -671,4 +674,19 @@ pub struct JsonPresentationArgs {
         help_heading = "Output"
     )]
     pub full_tables: bool,
+}
+
+/// Maximum number of worker threads accepted by `--threads`.
+pub const MAX_THREADS: usize = fallow_engine::thread_pool::MAX_THREADS;
+
+fn parse_threads(s: &str) -> Result<usize, String> {
+    let value: usize = s
+        .parse()
+        .map_err(|_| format!("`{s}` is not a non-negative integer"))?;
+    if value > MAX_THREADS {
+        return Err(format!(
+            "must be at most {MAX_THREADS} (got {value}); pass 0 for automatic sizing"
+        ));
+    }
+    Ok(value)
 }

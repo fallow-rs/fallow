@@ -19,6 +19,7 @@ mod mutation_test_sides;
 mod mutation_verify_tests;
 mod mutation_witness;
 mod mutation_workers;
+mod mutation_worktree;
 mod similar_code_runtime;
 
 pub use mutation::run_with_typechecker;

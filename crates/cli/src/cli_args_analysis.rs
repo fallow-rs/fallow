@@ -273,8 +273,8 @@ pub struct ListArgs {
     #[arg(long, help_heading = "Sections")]
     pub entry_weight: bool,
 
-    /// List the test files that reach a file changed since `--base <REF>`
-    /// through imports.
+    /// List the test files that reach a file changed since `--changed-since <REF>`
+    /// (alias `--base <REF>`) through imports.
     ///
     /// A fast advisory subset for a local run or a pre-push check, not a
     /// replacement for the full suite in CI. Stdout gets one test path per
@@ -283,7 +283,7 @@ pub struct ListArgs {
     /// or a module that one of them imports, a `.env` file, a deleted
     /// source file, or a source file with an unresolved or computed import,
     /// stdout gets every test file and stderr names the reason. End-to-end specs (Playwright, Cypress, WebdriverIO) are never
-    /// listed. Requires `--base`; the other listing flags are refused.
+    /// listed. Requires `--changed-since` (alias `--base`); the other listing flags are refused.
     ///
     /// With `--workspace <NAME>`, stdout gets only the test files of that
     /// package, relative to the package root, for a runner that starts in
@@ -318,8 +318,7 @@ pub struct DuplicationArgs {
     #[command(flatten)]
     pub rules: crate::rule_selection_args::RuleSelectionArgs<4>,
     /// Match exact tokens (default), local renames (structural) or all names
-    /// and literals (loose). The v3 aliases strict, mild, weak and semantic
-    /// are deprecated.
+    /// and literals (loose).
     #[arg(long, help_heading = "Detection")]
     pub mode: Option<DuplicationMode>,
 
@@ -327,9 +326,9 @@ pub struct DuplicationArgs {
     #[arg(long, help_heading = "Detection")]
     pub near: bool,
 
-    /// Minimum token count for a clone group. Defaults to the config file
-    /// value, or `50` if unset.
-    #[arg(long, help_heading = "Detection")]
+    /// Minimum token count for a clone group, 1 or more. Defaults to the
+    /// config file value, or `50` if unset.
+    #[arg(long, help_heading = "Detection", value_parser = parse_min_tokens)]
     pub min_tokens: Option<usize>,
 
     /// Minimum line count for a clone group. Defaults to the config file
@@ -401,7 +400,12 @@ pub struct DuplicationArgs {
 
     /// Fail if duplication exceeds this percentage. Zero permits no duplication.
     /// The gate is off when neither the command nor the config sets a limit.
-    #[arg(long, help_heading = "Gates")]
+    #[arg(
+        long,
+        allow_negative_numbers = true,
+        value_parser = parse_duplication_threshold,
+        help_heading = "Gates"
+    )]
     pub threshold: Option<f64>,
 
     /// Limit reported findings to this file or directory (default: whole project).
@@ -473,7 +477,7 @@ pub struct FlagsArgs {
     pub top: Option<usize>,
 
     /// Exit with code 1 if any flag in scope is older than this many days.
-    /// Requires flag age to be enabled.
+    /// Requires `--retirement`, and a `--flag-age` other than `off`.
     #[arg(
         long,
         value_name = "DAYS",
@@ -512,8 +516,8 @@ pub struct SecurityArgs {
     ///
     /// `new` needs a diff source (`--changed-since`, `--diff-file`, or
     /// `--diff-stdin`) and checks changed lines only. `newly-reachable`
-    /// compares with the base tree of `--changed-since <ref>`; a diff-only
-    /// input exits with code 2.
+    /// compares with the merge base of `HEAD` and `--changed-since <ref>`; a
+    /// diff-only input exits with code 2.
     ///
     /// On a failed verdict, human output says `REVIEW REQUIRED`. JSON
     /// output adds a `gate` block (`mode`, `verdict`, `new_count`), and
@@ -531,4 +535,15 @@ pub struct SecurityArgs {
     /// Fallow still builds the full project graph and narrows only the reported findings.
     #[arg(value_name = "PATH")]
     pub path: Option<PathBuf>,
+}
+
+/// Parse `--threshold` and reject non-finite values or values outside `0..=100`.
+fn parse_duplication_threshold(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return Err(format!(
+            "must be a finite number between 0 and 100 (got `{s}`)"
+        ));
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
 }

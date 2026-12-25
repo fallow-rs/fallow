@@ -360,11 +360,7 @@ fn file_leaks(
             }
         }
     }
-    if rule
-        .allowed_files
-        .iter()
-        .any(|matcher| matcher.is_match(relative))
-    {
+    if rule.allowed_files.is_match(relative) {
         return found;
     }
     let allowed = rule.rule.allowed_files.join(", ");

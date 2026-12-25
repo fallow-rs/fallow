@@ -19,6 +19,16 @@ use super::{
     VirtualModuleMatch, VirtualModuleProviderRule,
 };
 
+/// The effect of `replace_entry_patterns` when a config gives no entry pattern.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::plugins) enum EmptyEntryPatterns {
+    /// The reader can have missed a dynamic value, so the static defaults stay.
+    #[default]
+    KeepDefaults,
+    /// The config states that the tool loads no file by convention.
+    RemoveDefaults,
+}
+
 impl PluginResult {
     /// An ignored config can credit packages, but must not introduce entry
     /// points, aliases, diagnostics or rules for the files outside its folder.
@@ -52,6 +62,7 @@ impl PluginResult {
     /// Whether the result adds no entry, export or dependency credit.
     const fn has_no_credits(&self) -> bool {
         self.entry_patterns.is_empty()
+            && matches!(self.empty_entry_patterns, EmptyEntryPatterns::KeepDefaults)
             && self.used_exports.is_empty()
             && self.entry_export_credits.is_empty()
             && self.used_class_members.is_empty()
@@ -67,10 +78,14 @@ impl PluginResult {
     const fn has_no_paths(&self) -> bool {
         self.always_used_files.is_empty()
             && self.path_aliases.is_empty()
+            && self.scoped_path_aliases.is_empty()
             && self.wildcard_aliases.is_empty()
             && self.setup_files.is_empty()
+            && self.marked_files.is_empty()
+            && self.test_alias_files.is_empty()
             && self.fixture_patterns.is_empty()
             && self.scss_include_paths.is_empty()
+            && self.style_load_paths.is_empty()
             && self.static_dir_mappings.is_empty()
             && self.framework_static_dir_mappings.is_empty()
             && self.federation_sources.is_empty()
@@ -292,11 +307,12 @@ fn collect_static_plugin_metadata(
         .extend(plugin.provided_dependencies());
 }
 
-/// Resolve package.json metadata hooks for active plugins.
+/// Resolve package.json metadata hooks for active plugins. `pkg` is the
+/// manifest of `root`, a package inside `project_root`.
 pub fn process_package_json_metadata(
     active: &[&dyn Plugin],
     pkg: &PackageJson,
-    root: &Path,
+    (root, project_root): (&Path, &Path),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
@@ -322,7 +338,9 @@ pub fn process_package_json_metadata(
                     .map(|dep| (pkg_path.clone(), dep)),
             );
         }
-        let plugin_result = plugin.resolve_package_json(pkg, root);
+        let plugin_result = crate::discover::project_read::with_project_root(project_root, || {
+            plugin.resolve_package_json(pkg, root)
+        });
         if plugin_result.is_empty() {
             continue;
         }
@@ -383,7 +401,9 @@ pub fn process_external_plugins(
     for ext in external_plugins {
         let is_active = is_external_plugin_active(ext, all_deps, root, discovered_files);
         if is_active {
-            result.active_plugins.push(ext.name.clone());
+            if !(ext.is_copy && result.active_plugins.contains(&ext.name)) {
+                result.active_plugins.push(ext.name.clone());
+            }
             result
                 .entry_point_roles
                 .insert(ext.name.clone(), ext.effective_entry_point_role());
@@ -499,10 +519,10 @@ impl ConfigCandidateIndex {
     fn dirs_under<'a>(
         &'a self,
         root: &'a Path,
-    ) -> impl Iterator<Item = &'a FxHashSet<OsString>> + 'a {
+    ) -> impl Iterator<Item = (&'a Path, &'a FxHashSet<OsString>)> + 'a {
         let sorted = self.sorted_dirs.get_or_init(|| {
             let mut sorted: Vec<PathBuf> = self.dirs.keys().cloned().collect();
-            sorted.sort_unstable();
+            sorted.sort_unstable_by(|a, b| fallow_types::cmp_paths(a, b));
             sorted
         });
         let start = sorted.partition_point(|dir| dir.as_path() < root);
@@ -512,7 +532,7 @@ impl ConfigCandidateIndex {
                 count_dir_check();
                 dir.starts_with(root)
             })
-            .filter_map(|dir| self.dirs.get(dir))
+            .filter_map(|dir| Some((dir.as_path(), self.dirs.get(dir)?)))
     }
 
     /// Whether the discovery walk collected the file at `path`.
@@ -538,7 +558,20 @@ impl ConfigCandidateIndex {
     /// workspace subdirectory) without a recursive filesystem walk.
     #[must_use]
     pub(crate) fn any_descendant_contains(&self, root: &Path, name: &OsStr) -> bool {
-        self.dirs_under(root).any(|names| names.contains(name))
+        self.descendant_dirs_with(root, name).next().is_some()
+    }
+
+    /// The directories at or below `root` that contain a file named `name`,
+    /// per the files the discovery walk collected. Lets a plugin read each
+    /// candidate config before it activates.
+    pub(crate) fn descendant_dirs_with<'a>(
+        &'a self,
+        root: &'a Path,
+        name: &'a OsStr,
+    ) -> impl Iterator<Item = &'a Path> + 'a {
+        self.dirs_under(root)
+            .filter(move |(_, names)| names.contains(name))
+            .map(|(dir, _)| dir)
     }
 
     /// Whether any directory at or below `root` contains a file whose name
@@ -553,7 +586,7 @@ impl ConfigCandidateIndex {
         matcher: &fallow_config::PathMatcher,
     ) -> bool {
         self.dirs_under(root)
-            .any(|names| names.iter().any(|name| matcher.is_match(Path::new(name))))
+            .any(|(_, names)| names.iter().any(|name| matcher.is_match(Path::new(name))))
     }
 
     /// The file names that the discovery walk collected in the directory `dir`.
@@ -566,14 +599,23 @@ impl ConfigCandidateIndex {
         dir: &Path,
         matcher: &fallow_config::PathMatcher,
     ) -> Vec<PathBuf> {
-        self.dirs.get(dir).map_or_else(Vec::new, |names| {
-            names
-                .iter()
-                .filter(|name| matcher.is_match(Path::new(name)))
-                .map(|name| dir.join(name))
-                .collect()
-        })
+        self.dirs
+            .get(dir)
+            .map_or_else(Vec::new, |names| glob_matches_in_names(dir, names, matcher))
     }
+}
+
+/// The paths in `dir` of the `names` that match `matcher`.
+fn glob_matches_in_names(
+    dir: &Path,
+    names: &FxHashSet<OsString>,
+    matcher: &fallow_config::PathMatcher,
+) -> Vec<PathBuf> {
+    names
+        .iter()
+        .filter(|name| matcher.is_match(Path::new(name)))
+        .map(|name| dir.join(name))
+        .collect()
 }
 
 #[cfg(test)]
@@ -654,11 +696,26 @@ pub fn discover_config_files<'a>(
         })
         .collect();
 
-    let mut pending: Vec<(&'a dyn Plugin, &Path, &str, bool, &CompiledConfigPattern)> = Vec::new();
+    // Most patterns name a file directly in the root. Look up the names of each
+    // root once, because the lookup hashes the full path of the root.
+    let roots: Vec<ConfigSearchRoot<'_>> = roots
+        .iter()
+        .map(|root| ConfigSearchRoot {
+            path: root,
+            names: candidate_index.and_then(|index| index.names_in_dir(root)),
+        })
+        .collect();
+    let mut pending: Vec<(
+        &'a dyn Plugin,
+        &ConfigSearchRoot<'_>,
+        &str,
+        bool,
+        &CompiledConfigPattern,
+    )> = Vec::new();
     for entry in &expanded_by_plugin {
-        for root in roots {
+        for root in &roots {
             for (expanded, needs_fs, compiled) in &entry.patterns {
-                pending.push((entry.plugin, *root, expanded.as_str(), *needs_fs, compiled));
+                pending.push((entry.plugin, root, expanded.as_str(), *needs_fs, compiled));
             }
         }
     }
@@ -673,7 +730,7 @@ pub fn discover_config_files<'a>(
                 // index; probe the filesystem for those few patterns
                 // even on the fast path so they stay discoverable.
                 Some(index) if !needs_fs => match_compiled_pattern_in_index(root, compiled, index),
-                _ => discover_pattern_matches(root, expanded),
+                _ => discover_pattern_matches(root.path, expanded),
             };
             paths
                 .into_iter()
@@ -779,29 +836,41 @@ fn compile_config_pattern(mut pattern: &str) -> CompiledConfigPattern {
     CompiledConfigPattern::DirGlob { parent, matcher }
 }
 
+/// A directory that config discovery searches.
+struct ConfigSearchRoot<'a> {
+    path: &'a Path,
+    /// The file names that the candidate index holds directly in `path`.
+    names: Option<&'a FxHashSet<OsString>>,
+}
+
 fn match_compiled_pattern_in_index(
-    root: &Path,
+    root: &ConfigSearchRoot<'_>,
     compiled: &CompiledConfigPattern,
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
     match compiled {
         CompiledConfigPattern::ExactRoot(file_name) => {
-            if index.dir_contains(root, OsStr::new(file_name)) {
-                vec![root.join(file_name)]
+            if root
+                .names
+                .is_some_and(|names| names.contains(OsStr::new(file_name)))
+            {
+                vec![root.path.join(file_name)]
             } else {
                 Vec::new()
             }
         }
         CompiledConfigPattern::ExactNested(rel) => {
-            let path = root.join(rel);
+            let path = root.path.join(rel);
             match (path.parent(), path.file_name()) {
                 (Some(dir), Some(name)) if index.dir_contains(dir, name) => vec![path],
                 _ => Vec::new(),
             }
         }
         CompiledConfigPattern::DirGlob { parent, matcher } => match parent {
-            Some(parent) => index.glob_matches_in_dir(&root.join(parent), matcher),
-            None => index.glob_matches_in_dir(root, matcher),
+            Some(parent) => index.glob_matches_in_dir(&root.path.join(parent), matcher),
+            None => root.names.map_or_else(Vec::new, |names| {
+                glob_matches_in_names(root.path, names, matcher)
+            }),
         },
         CompiledConfigPattern::Empty => Vec::new(),
     }
@@ -818,7 +887,11 @@ fn match_pattern_in_index(
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
     let compiled = compile_config_pattern(pattern);
-    match_compiled_pattern_in_index(root, &compiled, index)
+    let root = ConfigSearchRoot {
+        path: root,
+        names: index.names_in_dir(root),
+    };
+    match_compiled_pattern_in_index(&root, &compiled, index)
 }
 
 fn discover_pattern_matches(root: &Path, pattern: &str) -> Vec<PathBuf> {
@@ -1022,7 +1095,10 @@ fn merge_entry_patterns(
     plugin_result: &mut PluginResult,
     result: &mut AggregatedPluginResult,
 ) {
-    if plugin_result.replace_entry_patterns && !plugin_result.entry_patterns.is_empty() {
+    if plugin_result.replace_entry_patterns
+        && (!plugin_result.entry_patterns.is_empty()
+            || plugin_result.empty_entry_patterns == EmptyEntryPatterns::RemoveDefaults)
+    {
         let first_replacement = result.replaced_entry_plugins.insert(pname.to_string());
         if !plugin_result.accumulate_config_entry_patterns {
             result.entry_patterns.retain(|(_, name)| name != pname);
@@ -1122,6 +1198,13 @@ fn merge_path_aliases(
         );
 }
 
+/// Each value of a plugin with the name of the plugin.
+fn with_plugin<T>(values: Vec<T>, pname: &str) -> impl Iterator<Item = (T, String)> {
+    values
+        .into_iter()
+        .map(move |value| (value, pname.to_string()))
+}
+
 /// Merge a validated `PluginResult`'s payload fields into the aggregate, applying
 /// the per-plugin `replace_*` semantics for entry patterns, used-export rules,
 /// and path aliases.
@@ -1151,12 +1234,9 @@ fn merge_plugin_result_fields(
         &mut result.required_dependencies,
         plugin_result.required_dependencies,
     );
-    result.discovered_always_used.extend(
-        plugin_result
-            .always_used_files
-            .into_iter()
-            .map(|p| (p, pname.to_string())),
-    );
+    result
+        .discovered_always_used
+        .extend(with_plugin(plugin_result.always_used_files, pname));
     merge_path_aliases(
         plugin_result.path_aliases,
         plugin_result.checked_alias_prefixes,
@@ -1165,12 +1245,19 @@ fn merge_plugin_result_fields(
     result
         .wildcard_aliases
         .extend(plugin_result.wildcard_aliases);
-    result.setup_files.extend(
-        plugin_result
-            .setup_files
-            .into_iter()
-            .map(|p| (p, pname.to_string())),
+    super::push_missing(
+        &mut result.scoped_path_aliases,
+        plugin_result.scoped_path_aliases,
     );
+    result
+        .setup_files
+        .extend(with_plugin(plugin_result.setup_files, pname));
+    result
+        .marked_files
+        .extend(with_plugin(plugin_result.marked_files, pname));
+    result
+        .test_alias_files
+        .extend(with_plugin(plugin_result.test_alias_files, pname));
     result.fixture_patterns.extend(
         plugin_result
             .fixture_patterns
@@ -1180,6 +1267,7 @@ fn merge_plugin_result_fields(
     result
         .scss_include_paths
         .extend(plugin_result.scss_include_paths);
+    super::push_missing(&mut result.style_load_paths, plugin_result.style_load_paths);
     result
         .static_dir_mappings
         .extend(plugin_result.static_dir_mappings);
@@ -1206,11 +1294,10 @@ fn merge_plugin_result_fields(
         &mut result.web_server_app_dirs,
         plugin_result.web_server_app_dirs,
     );
-    for dir in plugin_result.tsconfig_jsx_dirs {
-        if !result.tsconfig_jsx_dirs.contains(&dir) {
-            result.tsconfig_jsx_dirs.push(dir);
-        }
-    }
+    super::push_missing(
+        &mut result.tsconfig_jsx_dirs,
+        plugin_result.tsconfig_jsx_dirs,
+    );
     super::push_missing(
         &mut result.tsconfig_references,
         plugin_result.tsconfig_references,

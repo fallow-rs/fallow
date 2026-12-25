@@ -160,6 +160,10 @@ fn prepare_shared_analysis_output(
         None => crate::dead_code::analyze_with_parse_result(config, modules)
             .map_err(|e| HealthError::message(format!("analysis failed: {e}"), 2))?,
     };
+    // The caller can pass results that a rule pass filtered for a report. The
+    // vital signs and file scores measure the code, so they count the findings
+    // that the cascade filter hid.
+    artifacts.results.restore_cascade_findings();
     // The detector runs for the whole project when only an override enables
     // `prop-drilling`. Drop the chains whose source file resolves to `off`.
     crate::effective_severity::apply_prop_drilling_severities(&mut artifacts.results, config);
@@ -208,7 +212,7 @@ fn analyze_runtime_coverage(
             changed_files: input.changed_files,
             ws_roots: input.ws_roots,
             top: input.opts.top,
-            codeowners_path: input.config.codeowners.as_deref(),
+            codeowners: crate::codeowners::CodeOwnersPath::of(input.config),
             quiet: input
                 .opts
                 .flags
@@ -220,7 +224,7 @@ fn analyze_runtime_coverage(
     provider
         .analyze(&request)
         .map(Some)
-        .map_err(|err| HealthError::message(err.message, err.exit_code))
+        .map_err(|err| HealthError::with_optional_code(err.message, err.exit_code, err.code))
 }
 
 struct PreparedSharedHealthAnalysis {

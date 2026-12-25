@@ -94,6 +94,10 @@ pub enum FullRunReason {
     /// A setup or preload file of the test runner changed, or a module that
     /// one imports. Each test loads it.
     SetupFile,
+    /// A source file that an alias of the test runner config names as its
+    /// replacement changed, or a module that one imports. A test that imports
+    /// the aliased name loads it, and the graph cannot always show which.
+    TestAlias,
     /// A `.env` file changed. Tests can read it at run time.
     EnvFile,
     /// A source file was deleted. A test that imported it now fails to load.

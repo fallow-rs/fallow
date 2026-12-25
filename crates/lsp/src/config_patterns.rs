@@ -74,7 +74,7 @@ pub fn collect(
 /// order mark. The editor buffer does not hold the mark, so the position
 /// counts from the end of the mark.
 fn pattern_location(span: ConfigEntrySpan) -> Option<PatternLocation> {
-    let content = std::fs::read_to_string(&span.path).ok()?;
+    let content = fallow_engine::project_text::read_regular_text(&span.path).ok()?;
     let mark_len = byte_order_mark_len(&content);
     let text = &content[mark_len..];
     Some(PatternLocation {

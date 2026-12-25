@@ -14,9 +14,10 @@ use fallow_output::{
 };
 
 use super::mutation::{
-    DEFAULT_RUNNER_TIMEOUT, Planned, ProgrammaticResult, guard_cache_dir, init_options, millis,
-    mutation_error, plan_for, runtime_error,
+    DEFAULT_RUNNER_TIMEOUT, Planned, ProgrammaticResult, init_options, millis, mutation_error,
+    plan_for, runtime_error,
 };
+use super::mutation_worktree::guard_cache_dir;
 use crate::mutation::authored_run_dir::{AuthoredRunDir, write_authored_run_dir};
 use crate::mutation::companion::{COMPANION_FILES, install};
 use crate::mutation::discovery::discover_runtime;

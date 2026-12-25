@@ -320,6 +320,8 @@ pub struct LspAnalysisSnapshot {
     pub results: AnalysisResults,
     pub duplication: DuplicationReport,
     pub inline_complexity: Vec<InlineComplexityFinding>,
+    /// Re-exports and retained imports for unused-export quick-fix safety.
+    pub graph_facts: fallow_engine::fix_plan::GraphFacts,
     /// What the run proves about the content that it read. A request puts a
     /// position of these results onto a buffer only when the evidence proves
     /// the buffer.
@@ -336,8 +338,15 @@ impl LspAnalysisSnapshot {
             results,
             duplication,
             inline_complexity,
+            graph_facts: fallow_engine::fix_plan::GraphFacts::default(),
             evidence: RunEvidence::default(),
         }
+    }
+
+    #[must_use]
+    pub fn with_graph_facts(mut self, graph_facts: fallow_engine::fix_plan::GraphFacts) -> Self {
+        self.graph_facts = graph_facts;
+        self
     }
 
     #[must_use]

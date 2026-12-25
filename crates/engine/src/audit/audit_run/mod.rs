@@ -466,7 +466,7 @@ pub struct AuditRunInput<'a> {
     pub fail_on_findings: bool,
     /// Gate complexity findings in test files (`audit.gateTestFiles`).
     pub gate_test_files: bool,
-    /// Resolved base ref.
+    /// The commit that the run compares with.
     pub base_ref: &'a str,
     /// Cache directory of the run. A changed file inside it never blocks the
     /// reuse of the head run as the base snapshot.

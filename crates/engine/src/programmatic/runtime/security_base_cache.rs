@@ -37,9 +37,9 @@ pub fn cached_or_computed_base(
     if let Some(snapshot) = load_cached_security_base_snapshot(config, &key) {
         return Ok(snapshot);
     }
-    let _recording = crate::installed_reads::InstalledReadRecording::start();
+    let recording = crate::installed_reads::InstalledReadRecording::start();
     let snapshot = compute()?;
-    if let Some(installed) = crate::installed_reads::installed_context_record() {
+    if let Some(installed) = crate::installed_reads::recording_context_record(&recording) {
         save_cached_security_base_snapshot(config, &key, &snapshot, installed);
     }
     Ok(snapshot)

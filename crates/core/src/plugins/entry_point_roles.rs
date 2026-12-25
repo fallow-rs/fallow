@@ -20,6 +20,12 @@ pub(super) const TEST_ENTRY_POINT_PLUGINS: &[&str] = &[
     "webdriverio",
 ];
 
+/// The plugins of [`TEST_ENTRY_POINT_PLUGINS`] whose tests run against a
+/// started application, through their own runner. Vitest, Jest, `node --test`
+/// and `bun test` never run these files.
+pub(super) const END_TO_END_PLUGINS: &[&str] =
+    &["cucumber", "cypress", "k6", "playwright", "webdriverio"];
+
 pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "adonis",
     "analog",
@@ -46,7 +52,9 @@ pub(super) const RUNTIME_ENTRY_POINT_PLUGINS: &[&str] = &[
     "next-intl",
     "nextjs",
     "nitro",
+    "nitro-mcp-toolkit",
     "nuxt",
+    "nuxthub",
     "obsidian",
     "parcel",
     "qwik",

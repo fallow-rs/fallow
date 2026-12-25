@@ -514,3 +514,16 @@ fn an_epoch_one_journal_cannot_resume_or_lose_its_results() {
     );
     assert_eq!(lines(dir.path()), original);
 }
+
+#[test]
+fn a_resumed_run_does_not_get_a_result_that_the_journal_took_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = open(dir.path(), &header(), false).unwrap().journal;
+    first.append("m1", "k1", &killed("t1"));
+    first.append("m2", "k2", &killed("t1"));
+    first.retract("m1", "k1");
+    drop(first);
+    let resumed = open(dir.path(), &header(), true).unwrap().journal;
+    assert!(resumed.resumed("m1", "k1").is_none());
+    assert!(resumed.resumed("m2", "k2").is_some());
+}

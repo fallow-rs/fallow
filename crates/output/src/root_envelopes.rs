@@ -176,8 +176,8 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     pub verdict: Verdict,
     /// Number of changed files in the audit scope. When it is 0, the audit
     /// runs no analysis, the verdict is `pass`, and the output omits `dead_code`,
-    /// `duplication` and `complexity`. An absent section with a count above 0
-    /// means that the matching `summary.*_skipped` field is true.
+    /// `architecture`, `duplication` and `health`. An absent section with a
+    /// count above 0 means that `skipped` names the analysis.
     pub changed_files_count: u32,
     /// Git ref the change was diffed against.
     pub base_ref: String,
@@ -217,17 +217,17 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     pub meta: Option<Meta>,
     /// Dead-code findings scoped to the audit changeset. Absent when
     /// `changed_files_count` is 0, because the audit then runs no analysis.
-    /// Also absent when `summary.dead_code_skipped` is true.
+    /// Also absent when `skipped` names `dead-code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<DeadCode>,
     /// Duplication findings scoped to the audit changeset. Absent when
     /// `changed_files_count` is 0, because the audit then runs no analysis.
-    /// Also absent when `summary.duplication_skipped` is true.
+    /// Also absent when `skipped` names `duplication`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication: Option<Duplication>,
     /// Complexity findings scoped to the audit changeset. Absent when
     /// `changed_files_count` is 0, because the audit then runs no analysis.
-    /// Also absent when `summary.complexity_skipped` is true.
+    /// Also absent when `skipped` names `health`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub complexity: Option<Complexity>,
     /// Diff-risk findings: facts about the change itself, such as weakened
@@ -256,16 +256,25 @@ pub struct AuditOutput<Verdict, Summary, Attribution, DeadCode, Duplication, Com
     /// neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_changes: Option<crate::WorkspaceChangesReport>,
-    /// The run notices of the audit, such as a flag without effect or an
-    /// environment variable whose value the run ignores. The sub-analysis
-    /// sections carry the other workspace diagnostics. Absent when the run
-    /// has no notice.
+    /// The complete list of the workspace diagnostics of the audit, one time
+    /// each. The run notices come first, such as a flag without effect. The
+    /// diagnostics of the dead-code, duplication and health analyses follow,
+    /// sorted by path, kind and message. Absent when the run has none.
+    ///
+    /// One kind is an exception: `no-source-files-analyzed` is present only
+    /// when every analysis that ran had no source file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands computed from this run's findings. See
     /// `CheckOutput::next_steps` for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
+    /// Each analysis that the audit leaves out, with the reason, in the order
+    /// dead code, architecture, duplication, health. The report has no section
+    /// for an analysis in this list. Omitted when the audit leaves out no
+    /// analysis.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedAnalysis>,
 }
 
 /// Audit command singleton carried by [`AuditOutput`].
@@ -320,7 +329,8 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     /// for each section.
     #[serde(rename = "_meta", default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<CombinedMeta>,
-    /// Dead-code section of the combined run.
+    /// Dead-code section of the combined run. Absent when `skipped` names
+    /// `dead-code`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     /// Duplication section of the combined run.
@@ -335,6 +345,8 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     /// combined envelope carries them here rather than inside a section, so a
     /// run that skips a section (`--skip-analyses dead-code`, `--only-analyses health`,
     /// `--only-analyses duplication`) still reports every diagnostic its analyses recorded.
+    /// One kind is an exception: `no-source-files-analyzed` is present only
+    /// when every analysis that ran had no source file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     /// Read-only follow-up commands aggregated across the combined run's
@@ -342,8 +354,9 @@ pub struct CombinedOutput<Check, Duplication, Health> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub next_steps: Vec<NextStep>,
     /// Each analysis that the run skips, with the reason, in the order dead
-    /// code, duplication, health. The typed programmatic API fills it. The
-    /// CLI leaves it absent. Omitted when the run skips no analysis.
+    /// code, architecture, duplication, health. The report has no section for
+    /// an analysis in this list. A section that is present ran, also when its
+    /// counts are zero. Omitted when the run skips no analysis.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedAnalysis>,
 }
@@ -369,6 +382,8 @@ pub struct SkippedAnalysis {
 pub enum SkippedAnalysisName {
     /// The dead-code analysis: the `dead_code` section.
     DeadCode,
+    /// The architecture analysis: the `architecture` section.
+    Architecture,
     /// The duplication analysis: the `duplication` section.
     Duplication,
     /// The health analysis: the `health` section.
@@ -484,7 +499,7 @@ pub enum FallowOutput<
     #[serde(rename = "explain")]
     Explain(Explain),
     /// `fallow inspect --format json`.
-    #[serde(rename = "inspect_target")]
+    #[serde(rename = "inspect-target")]
     Inspect(Inspect),
     /// `fallow trace <symbol> --format json`.
     #[serde(rename = "trace")]
@@ -612,6 +627,98 @@ pub enum FallowOutput<
     /// `fallow mutation verify-tests --format json`.
     #[serde(rename = "mutation-verify-tests")]
     MutationVerifyTests(MutationVerifyTests),
+    /// `fallow setup agent install --format json`.
+    #[serde(rename = "agent-install")]
+    AgentInstall(crate::AgentSetupOutput),
+    /// `fallow setup agent uninstall --format json`.
+    #[serde(rename = "agent-uninstall")]
+    AgentUninstall(crate::AgentSetupOutput),
+    /// `fallow setup agent status --format json`.
+    #[serde(rename = "agent-status")]
+    AgentStatus(crate::AgentStatusOutput),
+    /// `fallow setup hooks status --format json`.
+    #[serde(rename = "hooks-status")]
+    HooksStatus(crate::HooksStatusOutput),
+    /// `fallow setup hooks install --format json`.
+    #[serde(rename = "hooks-install")]
+    HooksInstall(crate::HooksActionOutput),
+    /// `fallow setup hooks uninstall --format json`.
+    #[serde(rename = "hooks-uninstall")]
+    HooksUninstall(crate::HooksActionOutput),
+    /// `fallow setup recommend --format json`.
+    #[serde(rename = "recommendation")]
+    Recommendation(crate::RecommendationOutput),
+    /// `fallow config cache status --format json`.
+    #[serde(rename = "cache-status")]
+    CacheStatus(crate::CacheStatusOutput),
+    /// `fallow config cache clear --format json`.
+    #[serde(rename = "audit-cache-remove")]
+    AuditCacheRemove(crate::AuditCacheRemoveOutput),
+    /// `fallow config cache prune --format json`.
+    #[serde(rename = "audit-cache-prune")]
+    AuditCachePrune(crate::AuditCachePruneOutput),
+    /// `fallow config baselines prune --format json`.
+    #[serde(rename = "baselines-prune")]
+    BaselinesPrune(crate::BaselinesPruneOutput),
+    /// `fallow config plugins --format json`.
+    #[serde(rename = "plugin-check")]
+    PluginCheck(crate::PluginCheckOutput),
+    /// `fallow config rule-pack init --format json`.
+    #[serde(rename = "rule-pack-init")]
+    RulePackInit(crate::RulePackInitOutput),
+    /// `fallow config rule-pack list --format json`.
+    #[serde(rename = "rule-pack-list")]
+    RulePackList(crate::RulePackListOutput),
+    /// `fallow config rule-pack test --format json`.
+    #[serde(rename = "rule-pack-test")]
+    RulePackTest(crate::RulePackTestOutput<'static>),
+    /// `fallow config show --resolved --format json`.
+    #[serde(rename = "resolved-run")]
+    ResolvedRun(Box<crate::ResolvedRunView>),
+    /// `fallow guard <files> --format json`.
+    #[serde(rename = "guard")]
+    Guard(fallow_types::guard::GuardReport),
+    /// `fallow migrate v4 --format json`.
+    #[serde(rename = "migrate-v4")]
+    MigrateV4(crate::MigrateV4Output),
+    /// `fallow license status --format json`.
+    #[serde(rename = "license-status")]
+    LicenseStatus(crate::LicenseStatusOutput),
+    /// `fallow license activate --format json`.
+    #[serde(rename = "license-activate")]
+    LicenseActivate(crate::LicenseStatusOutput),
+    /// `fallow license refresh --format json`.
+    #[serde(rename = "license-refresh")]
+    LicenseRefresh(crate::LicenseStatusOutput),
+    /// `fallow license deactivate --format json`.
+    #[serde(rename = "license-deactivate")]
+    LicenseDeactivate(crate::LicenseStatusOutput),
+    /// `fallow cloud login --format json`.
+    #[serde(rename = "cloud-login")]
+    CloudLogin(crate::CloudLoginOutput),
+    /// `fallow cloud logout --format json`.
+    #[serde(rename = "cloud-logout")]
+    CloudLogout(crate::CloudLogoutOutput),
+    /// `fallow telemetry status --format json`.
+    #[serde(rename = "telemetry-status")]
+    TelemetryStatus(crate::TelemetryStatusOutput),
+    /// `fallow telemetry enable --format json`.
+    #[serde(rename = "telemetry-enable")]
+    TelemetryEnable(crate::TelemetrySettingOutput),
+    /// `fallow telemetry disable --format json`.
+    #[serde(rename = "telemetry-disable")]
+    TelemetryDisable(crate::TelemetrySettingOutput),
+    /// `fallow telemetry inspect --format json`.
+    #[serde(rename = "telemetry-inspect")]
+    TelemetryInspect(crate::TelemetryInspectOutput),
+    /// `fallow telemetry inspect --example --format json`.
+    #[serde(rename = "telemetry-inspect-example")]
+    TelemetryInspectExample(
+        crate::TelemetryInspectExampleOutput<serde_json::Map<String, serde_json::Value>>,
+    ),
+    /// `fallow feedback --format json`.
+    #[serde(rename = "feedback")]
+    Feedback(crate::FeedbackOutput),
 }
 
 #[cfg(test)]
@@ -717,6 +824,7 @@ mod tests {
                 workspace_changes: None,
                 workspace_diagnostics: Vec::new(),
                 next_steps: Vec::new(),
+                skipped: Vec::new(),
             },
             Some("run-audit"),
         )
@@ -728,7 +836,7 @@ mod tests {
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-audit");
         assert!(
             value.get("workspace_diagnostics").is_none(),
-            "an audit without a run notice has no root member: {value}"
+            "an audit without a diagnostic has no root member: {value}"
         );
     }
 

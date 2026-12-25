@@ -12,7 +12,8 @@ import type {
   TraceLevel,
 } from "./types.js";
 import { getDiagnosticCategories } from "./diagnosticFilter.js";
-import { RULE_DEFAULTS, type RuleKey } from "./generated/rules.js";
+import { RULE_DEFAULTS } from "./generated/rules.js";
+import { legacyRuleEntries, ruleEntries, warnLegacyIssueTypes } from "./legacyIssueTypes.js";
 
 const SECTION = "fallow";
 
@@ -81,20 +82,21 @@ export const getResolvedConfigPath = (workspaceRootOverride?: string): string =>
 
 export const getAutoDownload = (): boolean => getConfig().get<boolean>("autoDownload", true);
 
-const isRuleKey = (value: string): value is RuleKey => Object.hasOwn(RULE_DEFAULTS, value);
-
+/**
+ * The rules that the editor shows. An explicit `fallow.rules` setting wins as a
+ * whole. Without it, a v3 `fallow.issueTypes` setting still applies, because the
+ * extension can update before the user migrates the settings.
+ */
 export const getRules = (): RuleConfig => {
-  if (getConfig().get("issueTypes") !== undefined) {
-    throw new TypeError("Use fallow.rules instead of fallow.issueTypes.");
+  const legacy = getConfig().get<unknown>("issueTypes");
+  if (legacy !== undefined) {
+    void warnLegacyIssueTypes();
   }
-  const configured = getConfig().get<Record<string, boolean>>("rules", {});
-  const normalized: Record<RuleKey, boolean> = { ...RULE_DEFAULTS };
-  for (const [key, enabled] of Object.entries(configured)) {
-    if (isRuleKey(key)) {
-      normalized[key] = enabled;
-    }
-  }
-  return normalized;
+  const useLegacy = legacy !== undefined && getConfiguredValue<unknown>("rules") === undefined;
+  const entries = useLegacy
+    ? legacyRuleEntries(legacy)
+    : ruleEntries(getConfig().get<unknown>("rules"));
+  return { ...RULE_DEFAULTS, ...Object.fromEntries(entries) };
 };
 
 export const getDuplicationThresholdOverride = (): number | undefined =>
@@ -112,16 +114,47 @@ const DUPLICATION_MODES: ReadonlySet<string> = new Set<DuplicationMode>([
   "exact",
   "structural",
   "loose",
-  "strict",
-  "mild",
-  "weak",
-  "semantic",
 ]);
 
+const REMOVED_DUPLICATION_MODE_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
+  ["strict", "`exact`"],
+  ["mild", "`exact`"],
+  [
+    "weak",
+    "`exact` with `duplication.normalization.ignoreStringValues: true` in your Fallow config",
+  ],
+  [
+    "semantic",
+    "`loose` (set `duplication.normalization.consistentIdentifiers: false` in your Fallow config to keep v3 matches)",
+  ],
+]);
+
+const warnedRemovedDuplicationModes = new Set<string>();
+
+const warnRemovedDuplicationMode = (mode: string, replacement: string): void => {
+  if (warnedRemovedDuplicationModes.has(mode)) {
+    return;
+  }
+  warnedRemovedDuplicationModes.add(mode);
+  void vscode.window.showWarningMessage(
+    `Fallow: \`fallow.duplication.mode\` value \`${mode}\` was removed in v4. Use ${replacement}.`,
+  );
+};
+
 export const getDuplicationModeOverride = (): DuplicationMode | undefined => {
-  const value = getConfiguredValue<DuplicationMode>("duplication.mode");
-  // A hand-edited settings.json can contain a mode the server cannot use.
-  return value !== undefined && DUPLICATION_MODES.has(value) ? value : undefined;
+  const value = getConfiguredValue<unknown>("duplication.mode");
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  if (DUPLICATION_MODES.has(value)) {
+    return value as DuplicationMode;
+  }
+  const normalized = value.trim().toLowerCase();
+  const replacement = REMOVED_DUPLICATION_MODE_REPLACEMENTS.get(normalized);
+  if (replacement !== undefined) {
+    warnRemovedDuplicationMode(normalized, replacement);
+  }
+  return undefined;
 };
 
 export const getDuplicationNearOverride = (): boolean | undefined =>

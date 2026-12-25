@@ -77,7 +77,7 @@ fn should_build_token_consumers(input: &TokenConsumersInput<'_>) -> bool {
     if input.tokens.theme_token_definers.is_empty() || !project_uses_tailwind(&input.config.root) {
         return false;
     }
-    !project_uses_tailwind_plugin(input.tokens.any_plugin_directive, &input.config.root)
+    !project_uses_tailwind_plugin(input.tokens.has_opaque_theme_reader, &input.config.root)
 }
 
 fn build_token_consumer(
@@ -518,6 +518,7 @@ fn resolve_css_in_js_import_targets(
         auto_imports: &auto_imports,
         jsx_import_sources: &[],
         scss_include_paths: &scss_include_paths,
+        style_load_paths: &[],
         static_dir_mappings: &static_dir_mappings,
         framework_static_dir_mappings: &static_dir_mappings,
         root: &config.root,
@@ -526,8 +527,10 @@ fn resolve_css_in_js_import_targets(
         record_cache_probes: false,
     };
 
+    let project = fallow_graph::resolve::resolve_all_imports(&input);
+    project.log_tsconfig_errors();
     let mut targets = ResolvedCssInJsImportTargets::default();
-    for resolved in fallow_graph::resolve::resolve_all_imports(&input).modules {
+    for resolved in project.modules {
         for import in resolved.resolved_imports {
             let Some(file_id) = import.target.internal_file_id() else {
                 continue;

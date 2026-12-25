@@ -7,18 +7,44 @@
 //! file is then reachable, and each named class counts as a used export.
 //! `composes: name from global` and `composes: name` without `from` name no
 //! file, so they add no import.
+//!
+//! `composes: base` without `from` uses the class `.base` of the same file, and
+//! so does the Sass and Less form `@extend .base`. Another rule needs the class
+//! then, so the extractor marks its export as used by the module itself.
 
 use std::sync::LazyLock;
 
-use crate::ImportInfo;
-use crate::css::{is_css_url_import, normalize_css_import_path, trimmed_match_with_span};
+use rustc_hash::FxHashSet;
+
+use crate::css::CSS_NON_SELECTOR_RE;
+use crate::css_imports::{is_css_url_import, normalize_css_import_path, trimmed_match_with_span};
+use crate::css_mask::mask_with_whitespace;
+use crate::{ExportInfo, ExportName, ImportInfo};
 
 /// A `composes` declaration that names another file, with a double-quoted or
 /// single-quoted source. The class list cannot hold quotes or block
-/// delimiters, so a match stays inside one declaration.
+/// delimiters, so a match stays inside one declaration. A declaration starts
+/// after a delimiter or on a new line, so `--composes` does not match.
 static CSS_COMPOSES_FROM_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(r#"\bcomposes\s*:\s*([^;{}"']+?)\s+from\s+["']([^"']+)["']"#)
+    crate::static_regex(
+        r#"(?:^|[{};\r\n])\s*composes\s*:\s*([^;{}"']+?)\s+from\s+["']([^"']+)["']"#,
+    )
 });
+
+/// The class list of a `composes` declaration, with its `from` part.
+static CSS_COMPOSES_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r"(?:^|[{};\r\n])\s*composes\s*:\s*([^;{}]+)"));
+
+/// The selector of a Sass `@extend` rule, or of a Less `:extend(...)`. A
+/// selector list continues on the next line only after or before a comma,
+/// because a line end closes the rule in the indented Sass syntax.
+static CSS_EXTEND_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    crate::static_regex(r"@extend\s+([^;{},\r\n]+(?:\s*,\s*[^;{},\r\n]+)*)|:extend\(([^)]*)\)")
+});
+
+/// A class in the selector of an `@extend` rule.
+static CSS_EXTEND_CLASS_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r"\.(-?[a-zA-Z_][a-zA-Z0-9_-]*)"));
 
 /// A CSS Modules class name in a `composes` list.
 static CSS_COMPOSES_CLASS_RE: LazyLock<regex::Regex> =
@@ -48,6 +74,44 @@ pub fn push_composes_from_imports(stripped: &str, imports: &mut Vec<ImportInfo>)
                     oxc_span::Span::default(),
                 ),
             );
+        }
+    }
+}
+
+/// Mark the export of each class that a rule of the same file composes or
+/// extends. `stripped` is a CSS Modules source with its comments masked. This
+/// function masks the strings too, because a string holds no declaration.
+pub fn mark_same_file_uses(stripped: &str, exports: &mut [ExportInfo]) {
+    if exports.is_empty() || !(stripped.contains("composes") || stripped.contains("extend")) {
+        return;
+    }
+    let code = mask_with_whitespace(stripped, &CSS_NON_SELECTOR_RE);
+    let mut used: FxHashSet<&str> = FxHashSet::default();
+    for cap in CSS_COMPOSES_RE.captures_iter(&code) {
+        let classes = cap.get(1).map_or("", |list| list.as_str());
+        if !classes.split_whitespace().any(|word| word == "from") {
+            used.extend(
+                classes
+                    .split([' ', '\t', '\r', '\n', ','])
+                    .filter(|class| CSS_COMPOSES_CLASS_RE.is_match(class)),
+            );
+        }
+    }
+    for cap in CSS_EXTEND_RE.captures_iter(&code) {
+        let selector = cap.get(1).or_else(|| cap.get(2));
+        used.extend(
+            CSS_EXTEND_CLASS_RE
+                .captures_iter(selector.map_or("", |selector| selector.as_str()))
+                .filter_map(|class| class.get(1))
+                .map(|class| class.as_str()),
+        );
+    }
+    if used.is_empty() {
+        return;
+    }
+    for export in exports {
+        if matches!(&export.name, ExportName::Named(name) if used.contains(name.as_str())) {
+            export.mark_side_effect_used();
         }
     }
 }
@@ -110,6 +174,12 @@ mod tests {
         assert!(composes_imports("a.module.css", commented).is_empty());
         let plain = ".a { composes: base from \"./x.module.css\"; }";
         assert!(composes_imports("a.css", plain).is_empty());
+    }
+
+    #[test]
+    fn custom_property_named_composes_adds_no_import() {
+        let source = ".a { --composes: base from \"./x.module.css\"; }";
+        assert!(composes_imports("a.module.css", source).is_empty());
     }
 
     #[test]

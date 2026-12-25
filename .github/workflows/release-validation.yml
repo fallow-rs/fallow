@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         build: [minimal, default]
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
     defaults:
       run:
         shell: bash
@@ -147,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main","v4"]' || '[""]') }}
+        branch: ${{ fromJSON(github.event_name == 'schedule' && '["main"]' || '[""]') }}
     defaults:
       run:
         shell: bash
@@ -214,14 +214,101 @@ jobs:
           path: benchmarks/ledger/binary-size.json
           if-no-files-found: error
 
+  # The Windows checks of a release are the three jobs windows-verify,
+  # windows-napi and windows-lint. They share no build output, so they run in
+  # parallel. In one job, the same steps take 89 to 111 minutes with a warm
+  # Rust cache.
   windows-verify:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
-    name: Windows correctness and lifecycle
+    name: Windows tests (${{ matrix.partition }}/3)
     runs-on: windows-latest
-    # On a hosted Windows runner the job takes about 60 minutes with a warm
-    # Rust cache and about 110 minutes without one. Only a run on `main` saves
-    # the cache, so a run on another branch can start without it.
-    timeout-minutes: 150
+    # Each partition builds every test binary (10 minutes) and runs a third of
+    # the tests. A build without a Rust cache takes about twice as long.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Restore only: `Windows path and subprocess handling` in ci.yml builds
+      # the same profiles and saves this entry.
+      - uses: ./.github/actions/setup-rust
+        with:
+          shared-key: windows-debug
+          save-if: 'false'
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.25.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - uses: taiki-e/install-action@ddbdb3c12fbe943b2930a6348dda5ca57d70454f # v2.90.18
+        with:
+          tool: cargo-nextest
+
+      - name: Install type-aware sidecar dependencies
+        run: npm ci --prefix tools/type-aware-sidecar --no-audit --no-fund --ignore-scripts
+
+      # The MCP tests sign a private installation of both executables.
+      # Building the unit test harness for a binary does not build the executable.
+      - name: Build extensions for the MCP tests
+        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
+
+      # The same targets as `cargo test` with these flags. Neither command runs
+      # doctests. The `ci` profile runs each test after a failure, so one
+      # Windows failure hides no other failure.
+      - name: Run workspace tests
+        run: cargo nextest run --profile ci --workspace --lib --bins --tests --examples --partition hash:${{ matrix.partition }}/3
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nextest-junit-windows-verify-${{ matrix.partition }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Run runtime-coverage integration tests
+        if: matrix.partition == 2
+        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
+
+      - name: Run audit orphan-sweep and lock lifecycle tests
+        if: matrix.partition == 3
+        run: >
+          cargo test -p fallow-cli --lib --
+          --exact
+          audit::tests::audit_orphan_sweep_removes_dead_pid_worktree
+          audit::tests::audit_orphan_sweep_keeps_live_pid_worktree
+          audit::tests::reusable_worktree_lock_excludes_concurrent_acquires
+
+      - name: Run MCP timeout process-tree lifecycle test
+        if: matrix.partition == 3
+        run: >
+          cargo test -p fallow-mcp --lib
+          server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree
+          -- --exact
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  windows-napi:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    name: Windows NAPI package
+    runs-on: windows-latest
+    # Without a Rust cache, the job takes 35 minutes: 27 minutes for the package
+    # and 7 minutes for the smoke test, which also builds the CLI and the MCP
+    # server.
+    timeout-minutes: 75
     permissions:
       contents: read
     steps:
@@ -232,8 +319,42 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           save-if: ${{ github.event_name != 'schedule' && github.ref == 'refs/heads/main' }}
+          cache-key: release-windows-napi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install NAPI package dependencies
+        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
+
+      - name: Build NAPI package
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
+
+      - name: Run NAPI smoke test
+        run: cd crates/napi && npm test
+
+      - name: Check for uncommitted changes
+        run: git diff --exit-code
+
+  windows-lint:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    name: Windows lint and contracts
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Restore only, as in windows-verify.
+      - uses: ./.github/actions/setup-rust
+        with:
+          shared-key: windows-debug
+          save-if: 'false'
           components: clippy, rustfmt
-          cache-key: release-windows-verify
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -250,19 +371,6 @@ jobs:
         run: npm --prefix npm/fallow test
       - name: Test Windows child-process wiring
         run: node --test tools/type-aware-sidecar/test/windows-child-process.test.mjs
-
-      # The MCP tests sign a private installation of both executables.
-      # Building the unit test harness for a binary does not build the executable.
-      - name: Build extensions for the MCP tests
-        run: cargo build --locked --workspace --bin fallow-connect --bin fallow-coverage
-
-      # Without --no-fail-fast, cargo stops at the first failing test binary,
-      # so one Windows failure hides the failures in later binaries.
-      - name: Run workspace tests
-        run: cargo test --workspace --no-fail-fast --lib --bins --tests --examples
-
-      - name: Run runtime-coverage integration tests
-        run: cargo test -p fallow-coverage-runner --no-fail-fast --features test-sidecar-key --test runtime_coverage_tests --test audit_brief_runtime_focus_tests --test wire
 
       - name: Run schema drift gate
         run: cargo test -p fallow-cli --features schema-emit --bin fallow-schema-emit
@@ -297,29 +405,6 @@ jobs:
 
       - name: Format
         run: cargo fmt --all -- --check
-
-      - name: Install NAPI package dependencies
-        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
-
-      - name: Build NAPI package
-        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js && npm run publish:prepare
-
-      - name: Run NAPI smoke test
-        run: cd crates/napi && npm test
-
-      - name: Run audit orphan-sweep and lock lifecycle tests
-        run: >
-          cargo test -p fallow-cli --lib --
-          --exact
-          audit::tests::audit_orphan_sweep_removes_dead_pid_worktree
-          audit::tests::audit_orphan_sweep_keeps_live_pid_worktree
-          audit::tests::reusable_worktree_lock_excludes_concurrent_acquires
-
-      - name: Run MCP timeout process-tree lifecycle test
-        run: >
-          cargo test -p fallow-mcp --bin fallow-mcp
-          server::tests::run::run_fallow_timeout_terminates_and_reaps_windows_job_tree
-          -- --exact
 
       - name: Check for uncommitted changes
         run: git diff --exit-code

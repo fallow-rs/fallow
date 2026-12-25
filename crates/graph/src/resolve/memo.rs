@@ -1,9 +1,9 @@
-//! One resolution for each `(specifier, from_style)` pair of an importing file.
+//! One resolution for each `(specifier, style)` pair of an importing file.
 //!
 //! The extractor records one import entry for each binding, so
 //! `import { a, b, c } from './x'` asks three times for `./x` from the same
 //! file. The result depends only on the importing file, the specifier and the
-//! style flag, so the first result serves the other bindings.
+//! stylesheet syntax, so the first result serves the other bindings.
 //!
 //! The memo lives in a thread-local scope that covers one module. Resolution
 //! runs one module per rayon task, so the scope closes with the module and a
@@ -15,12 +15,14 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
+use fallow_types::extract::StyleImport;
+
 use super::ResolveResult;
 
 struct FileMemo {
     from_file: PathBuf,
-    /// Results for script context (`[0]`) and style context (`[1]`).
-    results: [FxHashMap<Box<str>, ResolveResult>; 2],
+    /// Results for each [`StyleImport`] value.
+    results: [FxHashMap<Box<str>, ResolveResult>; StyleImport::COUNT],
 }
 
 impl FileMemo {
@@ -49,7 +51,7 @@ impl Drop for ScopeGuard {
 pub(super) fn in_file_scope<T>(from_file: &Path, resolve: impl FnOnce() -> T) -> T {
     let fresh = FileMemo {
         from_file: from_file.to_path_buf(),
-        results: [FxHashMap::default(), FxHashMap::default()],
+        results: std::array::from_fn(|_| FxHashMap::default()),
     };
     let _guard = ScopeGuard {
         previous: MEMO.with(|memo| memo.replace(Some(fresh))),
@@ -62,10 +64,10 @@ pub(super) fn in_file_scope<T>(from_file: &Path, resolve: impl FnOnce() -> T) ->
 pub(super) fn resolve_once(
     from_file: &Path,
     specifier: &str,
-    from_style: bool,
+    style: StyleImport,
     resolve: impl FnOnce() -> ResolveResult,
 ) -> ResolveResult {
-    let slot = usize::from(from_style);
+    let slot = style as usize;
     let cached = MEMO.with(|memo| {
         let memo = memo.borrow();
         let memo = memo.as_ref().filter(|memo| memo.serves(from_file))?;
@@ -111,8 +113,8 @@ mod tests {
         let calls = Cell::new(0);
         let file = Path::new("/p/src/a.ts");
         in_file_scope(file, || {
-            let first = resolve_once(file, "./x", false, || counted(&calls, "x"));
-            let second = resolve_once(file, "./x", false, || counted(&calls, "other"));
+            let first = resolve_once(file, "./x", StyleImport::None, || counted(&calls, "x"));
+            let second = resolve_once(file, "./x", StyleImport::None, || counted(&calls, "other"));
             assert_eq!(package(&first), package(&second));
         });
         assert_eq!(calls.get(), 1);
@@ -123,8 +125,8 @@ mod tests {
         let calls = Cell::new(0);
         let file = Path::new("/p/src/a.vue");
         in_file_scope(file, || {
-            resolve_once(file, "./x", false, || counted(&calls, "script"));
-            let style = resolve_once(file, "./x", true, || counted(&calls, "style"));
+            resolve_once(file, "./x", StyleImport::None, || counted(&calls, "script"));
+            let style = resolve_once(file, "./x", StyleImport::Sass, || counted(&calls, "style"));
             assert_eq!(package(&style), "style");
         });
         assert_eq!(calls.get(), 2);
@@ -136,10 +138,10 @@ mod tests {
         let file = Path::new("/p/src/a.ts");
         let other = Path::new("/p/lib/b.ts");
         in_file_scope(file, || {
-            resolve_once(file, "./x", false, || counted(&calls, "a"));
-            let from_other = resolve_once(other, "./x", false, || counted(&calls, "b"));
+            resolve_once(file, "./x", StyleImport::None, || counted(&calls, "a"));
+            let from_other = resolve_once(other, "./x", StyleImport::None, || counted(&calls, "b"));
             assert_eq!(package(&from_other), "b");
-            resolve_once(other, "./x", false, || counted(&calls, "b"));
+            resolve_once(other, "./x", StyleImport::None, || counted(&calls, "b"));
         });
         assert_eq!(calls.get(), 3);
     }
@@ -148,13 +150,13 @@ mod tests {
     fn nothing_is_kept_outside_a_scope_or_between_scopes() {
         let calls = Cell::new(0);
         let file = Path::new("/p/src/a.ts");
-        resolve_once(file, "./x", false, || counted(&calls, "x"));
-        resolve_once(file, "./x", false, || counted(&calls, "x"));
+        resolve_once(file, "./x", StyleImport::None, || counted(&calls, "x"));
+        resolve_once(file, "./x", StyleImport::None, || counted(&calls, "x"));
         in_file_scope(file, || {
-            resolve_once(file, "./x", false, || counted(&calls, "x"))
+            resolve_once(file, "./x", StyleImport::None, || counted(&calls, "x"))
         });
         in_file_scope(file, || {
-            resolve_once(file, "./x", false, || counted(&calls, "x"))
+            resolve_once(file, "./x", StyleImport::None, || counted(&calls, "x"))
         });
         assert_eq!(calls.get(), 4);
     }

@@ -44,6 +44,19 @@ updates:
       default-days: 7
     open-pull-requests-limit: 10
 
+  - package-ecosystem: cargo
+    directory: /tools/instrument
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      # `oxc_coverage_instrument` selects the Oxc version, and the npm
+      # development dependency `oxc-coverage-instrument` must have the same
+      # version. Move all of them in one change by hand.
+      - dependency-name: "oxc_*"
+
   # The root tools install with pnpm. The npm ecosystem also updates
   # pnpm-lock.yaml, with the pnpm version in `engines.pnpm`.
   - package-ecosystem: npm
@@ -127,6 +140,17 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /tools/instrument
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    ignore:
+      # Moves by hand together with the `oxc_*` crates in Cargo.toml.
+      - dependency-name: oxc-coverage-instrument
 
   - package-ecosystem: npm
     directory: /tests/coverage-producer-corpus/producers

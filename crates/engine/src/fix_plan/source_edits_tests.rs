@@ -356,10 +356,11 @@ mod post_edit_check {
     }
 
     fn check(snapshots: &mut SourceSnapshots) -> Vec<DroppedEdit> {
-        let unused = rustc_hash::FxHashMap::default();
+        let unused = super::snapshots::UnusedExportNames::default();
         snapshots.check_edits(&PostEditInput {
             unused_exports: &unused,
             re_exports: &[],
+            imports: &[],
         })
     }
 
@@ -459,6 +460,58 @@ mod post_edit_check {
                 name: "a".to_owned()
             }
         );
+    }
+
+    /// The removal of the only import turns the importer into a script and
+    /// makes its `declare` global, so the check drops that edit. The export
+    /// that the kept import names must then stay too.
+    #[test]
+    fn drops_the_removal_of_an_export_that_a_kept_import_names() {
+        let (source, importer) = (
+            Path::new("/project/src/a.ts"),
+            Path::new("/project/src/b.ts"),
+        );
+        let (exported, imported) = (
+            "export type A = 1;\n",
+            "import type { A } from './a';\ndeclare const g: number;\n",
+        );
+        let mut snapshots = snapshots_with(source, exported);
+        snapshots.insert(
+            importer,
+            imported.to_owned(),
+            EncodingMetadata {
+                line_ending: "\n",
+                had_bom: false,
+            },
+        );
+        let unexport = replace(exported, "export ", "");
+        let unimport = replace(imported, "import type { A } from './a';\n", "");
+        assert_eq!(
+            snapshots.queue(source, vec![unexport]),
+            QueueOutcome::Queued
+        );
+        assert_eq!(
+            snapshots.queue(importer, vec![unimport]),
+            QueueOutcome::Queued
+        );
+        let mut unused = super::snapshots::UnusedExportNames::default();
+        unused
+            .types
+            .entry(source.to_path_buf())
+            .or_default()
+            .insert("A".to_owned());
+        let dropped = snapshots.check_edits(&PostEditInput {
+            unused_exports: &unused,
+            re_exports: &[],
+            imports: &[crate::module_graph::NamedImport {
+                path: importer.to_path_buf(),
+                source_path: source.to_path_buf(),
+                imported_name: "A".to_owned(),
+                local_name: "A".to_owned(),
+            }],
+        });
+        assert_eq!(dropped.len(), 2, "{dropped:?}");
+        assert!(snapshots.into_rewrites().is_empty());
     }
 }
 

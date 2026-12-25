@@ -436,7 +436,7 @@ pub fn push_boundary_violation_diagnostics(
     push_boundary_call_violation_diagnostics(map, results, mapper);
 }
 
-/// Push WARNING diagnostics for cross-zone import boundary violations, each
+/// Push diagnostics for cross-zone import boundary violations, each
 /// linking the target file as related info.
 fn push_boundary_import_violation_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
@@ -492,7 +492,7 @@ fn push_boundary_import_violation_diagnostics(
 
         map.entry(uri).or_default().push(Diagnostic {
             range,
-            severity: Some(DiagnosticSeverity::WARNING),
+            severity: Some(super::severity_or_warning(v.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String("boundary-violation".to_string())),
             code_description: doc_link_for_code("boundary-violation"),
@@ -504,7 +504,7 @@ fn push_boundary_import_violation_diagnostics(
     }
 }
 
-/// Push WARNING diagnostics for files that match no configured boundary zone.
+/// Push diagnostics for files that match no configured boundary zone.
 fn push_boundary_coverage_violation_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -518,7 +518,7 @@ fn push_boundary_coverage_violation_diagnostics(
         let range = line_range_from_byte_col(mapper, &v.violation.path, line, v.violation.col);
         map.entry(uri).or_default().push(Diagnostic {
             range,
-            severity: Some(DiagnosticSeverity::WARNING),
+            severity: Some(super::severity_or_warning(v.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String("boundary-coverage".to_string())),
             code_description: doc_link_for_code("boundary-coverage"),
@@ -530,7 +530,7 @@ fn push_boundary_coverage_violation_diagnostics(
     }
 }
 
-/// Push WARNING diagnostics for calls matching a forbidden boundary pattern.
+/// Push diagnostics for calls matching a forbidden boundary pattern.
 fn push_boundary_call_violation_diagnostics(
     map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
     results: &AnalysisResults,
@@ -544,7 +544,7 @@ fn push_boundary_call_violation_diagnostics(
         let range = line_range_from_byte_col(mapper, &v.violation.path, line, v.violation.col);
         map.entry(uri).or_default().push(Diagnostic {
             range,
-            severity: Some(DiagnosticSeverity::WARNING),
+            severity: Some(super::severity_or_warning(v.effective_severity)),
             source: Some("fallow".to_string()),
             code: Some(NumberOrString::String(
                 "boundary-call-violation".to_string(),
@@ -1302,7 +1302,7 @@ mod tests {
     }
 
     #[test]
-    fn boundary_call_violation_produces_warning_under_expected_uri() {
+    fn boundary_call_violation_uses_effective_severity_under_expected_uri() {
         let root = test_root();
         let file = root.join("src/domain/policy.ts");
 
@@ -1320,6 +1320,9 @@ mod tests {
             ),
         );
 
+        results.boundary_call_violations[0].effective_severity =
+            Some(fallow_types::output_dead_code::EffectiveSeverity::Error);
+
         let duplication = empty_duplication();
         let diags = build_diagnostics_for_test(&results, &duplication, &root);
 
@@ -1330,7 +1333,7 @@ mod tests {
         assert_eq!(file_diags.len(), 1);
 
         let d = &file_diags[0];
-        assert_eq!(d.severity, Some(DiagnosticSeverity::WARNING));
+        assert_eq!(d.severity, Some(DiagnosticSeverity::ERROR));
         assert_eq!(
             d.code,
             Some(NumberOrString::String(

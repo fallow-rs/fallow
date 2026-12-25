@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashSet;
+use serde::Deserialize;
 
 use super::FallowConfig;
 
@@ -160,7 +161,7 @@ impl OutsideKeys {
 /// names the files outside the project only.
 pub(super) fn merged_error(path: &Path, values: &[LocalValue]) -> miette::Report {
     for value in values.iter().filter(|value| value.inside) {
-        if let Err(error) = serde_json::from_value::<FallowConfig>(value.value.clone()) {
+        if let Err(error) = FallowConfig::deserialize(&value.value) {
             let reason = crate::parse_error::describe_json(&error);
             let hint = super::parsing::unknown_field_hint(&value.path, &reason);
             return miette::miette!("{reason} in {}{hint}", value.path.display());
@@ -172,7 +173,7 @@ pub(super) fn merged_error(path: &Path, values: &[LocalValue]) -> miette::Report
         .map(|value| value.path.display().to_string())
         .collect();
     miette::miette!(
-        "invalid config in {}: a file of its extends chain outside the project does not match the config schema ({}). The text of a file outside the project is not shown",
+        "invalid config in {}: a file of its extends chain outside the project does not match the config schema ({}). The text of a file outside the project is not shown. If that file is a v3 config, run `fallow migrate v4 --root <directory> --config <file>` with a directory that contains both files",
         path.display(),
         outside.join(", ")
     )

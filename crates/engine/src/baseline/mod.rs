@@ -7,8 +7,12 @@ use fallow_types::identity::{IdentifiedFinding, IdentityPaths};
 
 use crate::duplication::DuplicationReport;
 
+mod decorated_names;
 mod upgrade_clones;
-pub use upgrade_clones::{BaselineCloneUpgrade, CloneKeys};
+pub use decorated_names::v3_names_that_changed;
+pub use upgrade_clones::{
+    BaselineCloneUpgrade, CloneKeys, clone_keys_need_files, matching_clone_keys,
+};
 
 /// Strip the project root from a path to produce a portable relative key.
 ///
@@ -125,13 +129,14 @@ mod identity_counts;
 pub(crate) use identity_counts::match_severity_slots;
 use identity_counts::severity_tightenings;
 mod container;
+pub(crate) use container::root_relative_arg;
 pub use container::{BaselineFile, BaselineSettings};
 mod prune;
 pub mod saved_file;
 mod saved_scope;
 mod stale_advice;
 mod staleness;
-pub use staleness::{BaselineStaleness, LoadedBaselineFacts};
+pub use staleness::BaselineStaleness;
 
 pub(crate) use config_keys::configured_baseline_key;
 pub use config_keys::{

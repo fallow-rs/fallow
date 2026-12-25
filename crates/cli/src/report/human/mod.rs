@@ -80,12 +80,11 @@ fn print_explain_tip_if_tty(has_findings: bool, quiet: bool) {
         && std::io::stdout().is_terminal()
         && !crate::report::sink::is_redirected()
     {
-        println!(
-            "{}",
+        crate::report::sink::stdoutln!(
+            "{}\n",
             "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`."
                 .dimmed()
         );
-        println!();
     }
 }
 
@@ -243,6 +242,10 @@ fn section_dependency_footer_text(title: &str) -> Option<(&'static str, &'static
         "Stale suppressions" => Some((
             "Suppression comments or JSDoc tags that no longer match any finding",
             "https://fallow.tools/docs/rules/stale-suppression/",
+        )),
+        "Missing suppression reasons" => Some((
+            "Suppression comments or JSDoc tags that omit the required `-- <reason>` explanation",
+            "https://fallow.tools/docs/rules/missing-suppression-reason/",
         )),
         "Unused catalog entries" => Some((
             "pnpm-workspace.yaml catalog entries not referenced by any workspace package via the `catalog:` protocol",
@@ -945,6 +948,7 @@ mod tests {
         "Package cycles",
         "Boundary violations",
         "Stale suppressions",
+        "Missing suppression reasons",
         "Unused catalog entries",
         "Unresolved catalog references",
         "Unused dependency overrides",

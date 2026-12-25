@@ -2,20 +2,108 @@
 //! `setup hooks install --target agent` engine so both entry points stay
 //! byte-identical.
 
-use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
+use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepRow as _, StepStatus};
 use crate::agent_install::CtxFlags;
 use crate::setup_hooks::SetupHooksFlags;
 use crate::setup_hooks::{
     AgentsBlockReport, AgentsOutcome, GateReport, HookAgentArg, ScriptOutcome, SettingsOutcome,
-    SetupHooksOptions, execute_agent_hooks, symlinked_hook_target,
+    SetupHooksOptions, execute_agent_hooks, gate_script_refusal, symlinked_hook_target,
 };
 
 pub fn install(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    let blockers = preflight(ctx, harnesses);
+    if !blockers.is_empty() {
+        return blockers;
+    }
     harnesses.iter().flat_map(|h| run(ctx, *h)).collect()
 }
 
 pub fn uninstall(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    let blockers = preflight(ctx, harnesses);
+    if !blockers.is_empty() {
+        return blockers;
+    }
     harnesses.iter().flat_map(|h| run(ctx, *h)).collect()
+}
+
+/// Pre-validate all selected harness gates before any harness writes or deletes
+/// files. Returns blocker rows when any gate would refuse or fail.
+pub fn preflight(ctx: &Ctx, harnesses: &[Harness]) -> Vec<StepReport> {
+    let mut blockers = Vec::new();
+    for &harness in harnesses {
+        let Some(agent) = hook_agent(harness) else {
+            continue;
+        };
+        let dry_opts = hook_options(ctx, agent, true);
+        match symlinked_hook_target(&dry_opts, ctx.mode) {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(message) => {
+                blockers.push(StepReport::failed(
+                    Some(harness),
+                    Step::Hooks,
+                    ctx.scope(),
+                    message,
+                ));
+                continue;
+            }
+        }
+        match gate_script_refusal(&dry_opts, ctx.mode) {
+            Ok(Some((script_path, message))) => {
+                blockers.push(
+                    StepReport::new(Some(harness), Step::Hooks, StepStatus::Refused, ctx.scope())
+                        .path(ctx, &script_path)
+                        .reason(Reason::UserEdited)
+                        .detail(message),
+                );
+                continue;
+            }
+            Ok(None) => {}
+            Err(message) => {
+                blockers.push(StepReport::failed(
+                    Some(harness),
+                    Step::Hooks,
+                    ctx.scope(),
+                    message,
+                ));
+                continue;
+            }
+        }
+        if let Err(message) = execute_agent_hooks(&dry_opts, ctx.mode) {
+            blockers.push(StepReport::failed(
+                Some(harness),
+                Step::Hooks,
+                ctx.scope(),
+                message,
+            ));
+        }
+    }
+    blockers
+}
+
+const fn hook_agent(harness: Harness) -> Option<HookAgentArg> {
+    match harness {
+        Harness::Claude => Some(HookAgentArg::Claude),
+        Harness::Codex => Some(HookAgentArg::Codex),
+        Harness::Grok => Some(HookAgentArg::Grok),
+        Harness::Opencode | Harness::Gemini | Harness::Copilot => None,
+    }
+}
+
+fn hook_options(ctx: &Ctx, agent: HookAgentArg, dry_run: bool) -> SetupHooksOptions<'_> {
+    SetupHooksOptions {
+        root: &ctx.root,
+        agent: Some(agent),
+        flags: fallow_types::flag_set!(SetupHooksFlags {
+            DRY_RUN: dry_run,
+            FORCE: ctx.flags.contains(CtxFlags::FORCE),
+            USER: ctx.flags.contains(CtxFlags::USER),
+            GITIGNORE_CLAUDE: ctx.flags.contains(CtxFlags::GITIGNORE_CLAUDE),
+            UNINSTALL: ctx.mode == Mode::Uninstall,
+        }),
+        home: ctx.home.as_deref(),
+        strict: ctx.strict,
+    }
 }
 
 fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
@@ -45,25 +133,32 @@ fn run(ctx: &Ctx, harness: Harness) -> Vec<StepReport> {
             ];
         }
     };
-    let opts = SetupHooksOptions {
-        root: &ctx.root,
-        agent: Some(agent),
-        flags: fallow_types::flag_set!(SetupHooksFlags {
-            DRY_RUN: ctx.flags.contains(CtxFlags::DRY_RUN),
-            FORCE: ctx.flags.contains(CtxFlags::FORCE),
-            USER: ctx.flags.contains(CtxFlags::USER),
-            GITIGNORE_CLAUDE: ctx.flags.contains(CtxFlags::GITIGNORE_CLAUDE),
-            UNINSTALL: ctx.mode == Mode::Uninstall,
-        }),
-        home: ctx.home.as_deref(),
-        strict: ctx.strict,
-    };
+    let opts = hook_options(ctx, agent, ctx.flags.contains(CtxFlags::DRY_RUN));
     match symlinked_hook_target(&opts, ctx.mode) {
         Ok(Some(target)) => {
             return vec![
                 StepReport::new(Some(harness), Step::Hooks, StepStatus::Skipped, ctx.scope())
                     .path(ctx, &target.path)
                     .symlinked(ctx, &target.link),
+            ];
+        }
+        Ok(None) => {}
+        Err(message) => {
+            return vec![StepReport::failed(
+                Some(harness),
+                Step::Hooks,
+                ctx.scope(),
+                message,
+            )];
+        }
+    }
+    match gate_script_refusal(&opts, ctx.mode) {
+        Ok(Some((script_path, message))) => {
+            return vec![
+                StepReport::new(Some(harness), Step::Hooks, StepStatus::Refused, ctx.scope())
+                    .path(ctx, &script_path)
+                    .reason(Reason::UserEdited)
+                    .detail(message),
             ];
         }
         Ok(None) => {}
@@ -145,7 +240,8 @@ fn gate_steps(
         .path(ctx, &gate.script_path)
         .detail("gate script");
     if matches!(gate.script_outcome, ScriptOutcome::UserEditedPreserved) {
-        script.detail = Some("no fallow marker; pass --force to replace it".to_string());
+        script.detail =
+            Some("modified or not fallow-generated; pass --force to replace it".to_string());
     }
     script.reason = reason;
     vec![handler, script]

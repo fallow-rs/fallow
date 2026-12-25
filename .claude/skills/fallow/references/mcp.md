@@ -12,7 +12,7 @@ Use `analyze` with `kind: "dead-code"` and `only_rules: ["unused-deps", "misplac
 
 With `kind: "duplication"`, use `only_rules: ["code-duplication"]` for clones or `only_rules: ["suppressions"]` for both marker rules. To omit one rule, use `skip_rules: ["stale-suppression"]` or `skip_rules: ["invalid-suppression-marker"]`. An empty `only_rules` list selects no findings. An empty `skip_rules` list excludes none. If the config sets a requested marker rule to `off`, check `workspace_diagnostics` for `requested-rule-off`.
 
-Set `findings_gate: false` to keep explicit gates active and report default verdicts without enforcement. The default is `true`. Set `fail_on_findings: true` to promote warnings. The default is `false`. On `audit`, `fail_on_findings` overrides `audit.failOnFindings`. A value of `true` fails the verdict on counted warnings and keeps each severity. Use `report_only: true` to disable all gate enforcement.
+Set `findings_gate: false` to keep explicit gates active and report default verdicts without enforcement. The default is `true`. Set `fail_on_findings: true` to promote warnings. The default is `false`. On `audit`, `fail_on_findings` overrides `audit.failOnFindings`. A value of `true` fails the verdict on counted warnings and keeps each severity. Use `report_only: true` to disable all gate enforcement. `analyze` with kind `flags` rejects `findings_gate: false` and `fail_on_findings: true`, and `audit` with kind `decision-surface` rejects `findings_gate: false`, because these reports do not use them.
 
 <!-- generated:mcp-tools:start -->
 | Tool | Kind | License | CLI fallback | Key params | Description |
@@ -44,7 +44,7 @@ Resources contain read-only, compile-time reference documents. Use your client's
 
 Every payload is JSON. Each content item carries the server version in `_meta.fallow_version`. The payload itself is the plain document, so schema resources remain valid strict JSON Schema. Cache by URI and invalidate the cache when the server version changes.
 
-An unknown URI or rule returns a structured `resource_not_found` error. Its `data` lists the known URIs or the nearest rules. The numeric code is `-32002` on protocol versions before 2026-07-28 and `-32602` from then on, so key on `data`.
+An unknown URI or rule returns a structured error. Its `data` lists the known URIs or the nearest rules. For an unknown rule, `data.code` is `unknown_rule`. The numeric code is `-32002` on protocol versions before 2026-07-28 and `-32602` from then on, so key on `data`.
 
 Read `fallow://explain/{rule}` when you need only the reference document. `explain` with `rule` provides the tool equivalent. `rule` accepts the bare id (`unused-export`) or the namespaced rule id (`fallow/sql-injection`).
 

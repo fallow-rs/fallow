@@ -109,16 +109,9 @@ pub(super) fn run_audit_health_with_delta(
     };
     match health_run {
         Ok(mut r) => {
-            // The standalone command says this at its own print site, which
-            // audit never reaches, so an audit pointed at another command's
-            // health baseline was the one of its three that stayed silent about
-            // it. The dead-code and duplication notes come from the load sites
-            // audit shares.
-            crate::health::annotate_loaded_health_baseline(
-                &mut r,
-                opts.health_baseline,
-                "--health-baseline",
-            );
+            // The standalone command does this at its own print site, which
+            // audit never reaches.
+            crate::health::annotate_loaded_health_baseline(&mut r, opts.health_baseline);
             Ok(Some(r))
         }
         Err(code) => Err(code),
@@ -193,7 +186,7 @@ fn build_audit_health_options<'a>(
             // The base pass loads a relocated map that matches fewer
             // functions, so `measured` would drop base findings and report
             // head findings as introduced.
-            crap_coverage: Some(fallow_config::CrapCoverage::Estimate),
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Audit,
         },
         runtime_coverage,
         churn_file: None,

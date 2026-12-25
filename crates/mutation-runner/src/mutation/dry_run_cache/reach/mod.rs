@@ -398,7 +398,7 @@ impl ReachFacts {
                 outline: Some(outline.clone()),
             };
         }
-        let Ok(bytes) = std::fs::read(self.root.join(path)) else {
+        let Ok(bytes) = fallow_io::read_guard::read_regular_file(self.root.join(path)) else {
             return Fact {
                 key: "-".to_owned(),
                 outline: None,
@@ -413,7 +413,7 @@ impl ReachFacts {
     /// The outline of `path` for a file that the run did not probe but that
     /// a record names. Only a script file has one.
     fn outline_on_disk(&self, path: &str) -> Option<Outline> {
-        let source = std::fs::read_to_string(self.root.join(path)).ok()?;
+        let source = fallow_io::read_guard::read_regular_text(self.root.join(path)).ok()?;
         fallow_engine::mutation::outline_source(&source, path)
     }
 

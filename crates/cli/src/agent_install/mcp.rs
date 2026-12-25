@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepStatus};
+use super::{Ctx, Harness, Mode, Reason, Scope, Step, StepReport, StepRow as _, StepStatus};
 use crate::state_file::{Existing, load_existing, read_optional_text};
 use fallow_types::mcp_manifest::{MCP_SKILLS_ENV, MCP_SKILLS_OFF};
 
@@ -69,7 +69,7 @@ pub struct McpCommand {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum McpSource {
-    /// `npx --no fallow-mcp` against the project's own `node_modules/.bin`.
+    /// `npx --no -- fallow-mcp` against the project's own `node_modules/.bin`.
     NodeModules,
     /// A `fallow-mcp` executable found on `PATH`.
     Path,
@@ -103,7 +103,8 @@ impl McpCommand {
             .or_else(|| base.strip_suffix(".cmd"))
             .unwrap_or(&base);
         match (self.command.as_str(), self.args.as_slice()) {
-            ("npx", [no, launcher]) => no == "--no" && launcher == "fallow-mcp",
+            // Releases before 4.0.1 wrote the entry without `--`.
+            ("npx", args) => args == ["--no", "--", "fallow-mcp"] || args == ["--no", "fallow-mcp"],
             (_, []) => base == "fallow-mcp",
             (_, [sub]) => sub == "mcp-server" && base == "fallow",
             _ => false,
@@ -140,9 +141,15 @@ pub fn resolve_command_with(
     self_probe: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<McpCommand> {
     if node_modules_present {
+        // Without `--`, npm reads the server options that a user adds after
+        // `fallow-mcp` as its own, and `--read-only` has no effect.
         return Some(McpCommand {
             command: "npx".to_string(),
-            args: vec!["--no".to_string(), "fallow-mcp".to_string()],
+            args: vec![
+                "--no".to_string(),
+                "--".to_string(),
+                "fallow-mcp".to_string(),
+            ],
             source: McpSource::NodeModules,
         });
     }
@@ -1785,8 +1792,8 @@ mod shell_words_tests {
     #[test]
     fn plain_words_stay_unquoted() {
         assert_eq!(
-            command("npx", &["--no", "fallow-mcp"]).shell_words(),
-            "npx --no fallow-mcp"
+            command("npx", &["--no", "--", "fallow-mcp"]).shell_words(),
+            "npx --no -- fallow-mcp"
         );
     }
 

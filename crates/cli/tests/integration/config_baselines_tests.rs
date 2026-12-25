@@ -60,7 +60,7 @@ fn unused_export_count(json: &serde_json::Value) -> usize {
 
 #[test]
 fn dead_code_reads_the_dead_code_baseline_from_the_config() {
-    let dir = project(r#"{"baselines":{"dead_code":"fallow-baselines/dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}"#);
     std::fs::create_dir_all(dir.path().join("fallow-baselines")).expect("baseline dir");
     save(&dir, "dead-code", "fallow-baselines/dead-code.json");
 
@@ -94,7 +94,7 @@ fn health_and_duplication_read_their_baselines_from_the_config() {
 #[test]
 fn the_bare_run_reads_every_section_baseline_from_the_config() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
@@ -116,13 +116,13 @@ fn the_bare_run_reads_every_section_baseline_from_the_config() {
 
 #[test]
 fn a_missing_config_baseline_fails_with_the_save_command() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     let output = run(&dir, &["dead-code"]);
     assert_eq!(output.code, 2, "{}", output.stdout);
     let json = parse_json(&output);
     let message = json["message"].as_str().unwrap_or_default();
     assert!(
-        message.contains("baselines.dead_code names dead-code.json")
+        message.contains("baselines.deadCode names dead-code.json")
             && message.contains("fallow dead-code --save-baseline dead-code.json"),
         "{json}"
     );
@@ -130,7 +130,7 @@ fn a_missing_config_baseline_fails_with_the_save_command() {
 
 #[test]
 fn a_save_run_does_not_read_the_config_baseline() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     save(&dir, "dead-code", "dead-code.json");
     // A second save writes every current finding again. A run that read the
     // config baseline first would write a file without the unused export.
@@ -162,11 +162,11 @@ fn removed_keys_fail_with_migration_advice() {
     for (config, replacement) in [
         (
             r#"{"audit":{"deadCodeBaseline":"missing.json"}}"#,
-            "baselines.dead_code",
+            "baselines.deadCode",
         ),
         (
-            r#"{"baselines":{"deadCode":"old.json"}}"#,
-            "baselines.dead_code",
+            r#"{"baselines":{"dead_code":"old.json"}}"#,
+            "baselines.deadCode",
         ),
         (r#"{"audit":{"healthBaseline":null}}"#, "baselines.health"),
         (
@@ -178,15 +178,21 @@ fn removed_keys_fail_with_migration_advice() {
         let dir = project(config);
         let output = run(&dir, &["dead-code", "--no-baseline"]);
         assert_eq!(output.code, 2, "{config}: {}", output.stdout);
-        assert!(output.stdout.contains(replacement), "{}", output.stdout);
-        assert!(output.stdout.contains("fallow migrate v4 --write"));
+        let json = parse_json(&output);
+        let message = json["message"].as_str().unwrap();
+        assert!(message.contains(replacement), "{message}");
+        // The run starts in another directory, so the command names the root.
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.display().to_string().replace('\\', "/");
+        let command = format!("fallow migrate v4 --root {root} --write");
+        assert!(message.contains(&command), "{message}");
     }
 }
 
 #[test]
 fn shared_file_keeps_each_section_and_refuses_incompatible_settings() {
     let dir = project(
-        r#"{"baselines":{"health":"all.json","dead_code":"all.json","duplication":"all.json"}}"#,
+        r#"{"baselines":{"health":"all.json","deadCode":"all.json","duplication":"all.json"}}"#,
     );
     for command in ["dead-code", "architecture", "health", "duplication"] {
         save(&dir, command, "all.json");
@@ -263,7 +269,7 @@ fn a_skipped_analysis_does_not_read_its_missing_config_baseline() {
 
 #[test]
 fn baselines_prune_reads_the_baselines_section() {
-    let dir = project(r#"{"baselines":{"dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"deadCode":"dead-code.json"}}"#);
     save(&dir, "dead-code", "dead-code.json");
     let output = run(&dir, &["config", "baselines", "prune", "--check"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
@@ -274,7 +280,7 @@ fn baselines_prune_reads_the_baselines_section() {
 #[test]
 fn baseline_staleness_names_the_source_of_the_baseline_path() {
     let dir = project(
-        r#"{"baselines":{"dead_code":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
+        r#"{"baselines":{"deadCode":"dead-code.json","health":"health.json","duplication":"duplication.json"}}"#,
     );
     save(&dir, "dead-code", "dead-code.json");
     save(&dir, "health", "health.json");
@@ -309,7 +315,7 @@ fn baseline_staleness_names_the_source_of_the_baseline_path() {
 
 #[test]
 fn audit_names_the_config_section_of_each_baseline() {
-    let dir = project(r#"{"baselines":{"health":"health.json","dead_code":"dead-code.json"}}"#);
+    let dir = project(r#"{"baselines":{"health":"health.json","deadCode":"dead-code.json"}}"#);
     git(dir.path(), &["init", "-b", "main"]);
     commit_all(dir.path(), "initial");
     save(&dir, "dead-code", "dead-code.json");
@@ -387,4 +393,86 @@ fn migrate_v4_reads_the_container_and_regression_file_from_the_v3_migrator() {
         parse_json(&run(&dir, &["migrate", "v4"]))["changes"],
         serde_json::json!([])
     );
+}
+
+/// A committed project with one complex function and a change that calls it.
+fn complex_project(config: &str) -> TempDir {
+    use std::fmt::Write as _;
+    let dir = project(config);
+    let mut lib = String::from("export function used(n) {\n  let r = 0;\n");
+    for i in 0..25 {
+        writeln!(lib, "  if (n === {i}) r += {i};").unwrap();
+    }
+    lib.push_str("  return r;\n}\n");
+    std::fs::write(dir.path().join("src/lib.js"), lib).unwrap();
+    dir
+}
+
+fn commit_and_change(dir: &TempDir) {
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit_all(dir.path(), "base");
+    let changed = "import { used } from './lib.js';\nconsole.log(used(2));\n";
+    std::fs::write(dir.path().join("src/index.js"), changed).unwrap();
+}
+
+/// The audit always uses the estimate and has no option to change that, so a
+/// saved `measured` cannot make the baseline unusable.
+#[test]
+fn an_audit_accepts_a_health_baseline_with_each_crap_coverage() {
+    for config in ["measured", "estimate"] {
+        for saved in ["measured", "estimate"] {
+            let dir = complex_project(&format!(
+                r#"{{"health":{{"crapCoverage":"{config}"}},"baselines":{{"health":"health.json"}}}}"#
+            ));
+            let path = dir.path().join("health.json");
+            let path = path.to_str().unwrap();
+            let save = ["health", "--crap-coverage", saved, "--save-baseline", path];
+            assert!(run(&dir, &save).code <= 1);
+            commit_and_change(&dir);
+
+            let audit = run(&dir, &["audit", "--base", "HEAD"]);
+            assert_eq!(audit.code, 0, "{config}, {saved}: {}", audit.stdout);
+            assert_eq!(parse_json(&audit)["verdict"], "pass");
+            // `fallow health` has the option, so it still compares the value.
+            let health = run(&dir, &["health"]);
+            let expected = if config == saved { 0 } else { 2 };
+            assert_eq!(
+                health.code, expected,
+                "{config}, {saved}: {}",
+                health.stdout
+            );
+        }
+    }
+}
+
+/// `migrate v4` writes `type_aware: true` when the config enables it, but the
+/// audit and a run without the companion compare `false`.
+#[test]
+fn a_health_baseline_applies_with_and_without_type_aware_analysis() {
+    let dir = complex_project(r#"{"baselines":{"health":"health.json"}}"#);
+    save(&dir, "health", "health.json");
+    let path = dir.path().join("health.json");
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(file["health"]["settings"]["type_aware"], false);
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit_all(dir.path(), "syntactic baseline");
+    file["health"]["settings"]["type_aware"] = true.into();
+    std::fs::write(&path, file.to_string()).unwrap();
+    commit_and_change(&dir);
+
+    for command in [
+        &["audit", "--base", "HEAD"][..],
+        &["health"],
+        &["config", "baselines", "prune", "--check"],
+        &[
+            "health",
+            "--fail-on-baseline-growth",
+            "--baseline-base",
+            "HEAD~1",
+        ],
+    ] {
+        let output = run(&dir, command);
+        assert_eq!(output.code, 0, "{command:?}: {}", output.stdout);
+    }
 }

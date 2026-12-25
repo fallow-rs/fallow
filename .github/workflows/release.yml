@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag to publish, for example v3.11.0
+        description: Version tag to publish, for example v3.11.0 or v4.0.0-rc.1
         required: true
         type: string
       auth_check:
@@ -68,6 +68,10 @@ jobs:
       contents: read
       # Read the workflow runs of the release commit for the CI gate.
       actions: read
+    # Later jobs read the release channel from here and never parse the tag.
+    outputs:
+      channel: ${{ steps.channel.outputs.channel }}
+      npm_tag: ${{ steps.channel.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +82,7 @@ jobs:
           node-version: '26'
 
       - name: Verify dispatch inputs and release version
+        id: channel
         shell: bash
         env:
           TAG_NAME: ${{ inputs.tag }}
@@ -87,10 +92,9 @@ jobs:
             echo "::error::Release workflow must be dispatched from main"
             exit 1
           fi
-          if [[ ! "$TAG_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release tag must match vMAJOR.MINOR.PATCH"
-            exit 1
-          fi
+          # Accepts vMAJOR.MINOR.PATCH and vMAJOR.MINOR.PATCH-rc.N, and writes
+          # the channel outputs.
+          node scripts/release-channel.mjs outputs --tag "$TAG_NAME"
           # The push workflows give a commit with this subject a concurrency
           # group of its own, so a later merge cannot cancel the runs that the
           # CI gate below waits for. Another subject would let them be
@@ -214,8 +218,8 @@ jobs:
 
   publish-crates:
     name: Publish Rust crates
-    if: ${{ !inputs.auth_check }}
-    needs: [release-verified, release-assets, release-approval]
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'stable' }}
+    needs: [release-context, release-verified, release-assets, release-approval]
     # Every credential-bearing job runs in the `release` environment. Its
     # deployment branch policy admits `main` only, so a copy of this workflow
     # dispatched from another ref gets neither the environment secrets nor an
@@ -346,7 +350,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/pgo-release-plan.mjs
+          sparse-checkout: |
+            scripts/pgo-release-plan.mjs
+            scripts/release-channel.mjs
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2077,21 +2083,7 @@ jobs:
       - name: Update NAPI package version
         run: |
           VERSION="${RELEASE_TAG#v}"
-          PKG_VERSION="$VERSION" node -e '
-            const fs = require("fs");
-            const path = "crates/napi/package.json";
-            const version = process.env.PKG_VERSION;
-            const pkg = JSON.parse(fs.readFileSync(path, "utf8"));
-            pkg.version = version;
-            if (pkg.optionalDependencies) {
-              for (const key of Object.keys(pkg.optionalDependencies)) {
-                if (key.startsWith("@fallow-cli/fallow-node") || key === "fallow-type-aware" || key === "fallow-similar-code") {
-                  pkg.optionalDependencies[key] = version;
-                }
-              }
-            }
-            fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
-          '
+          node .github/scripts/update-napi-release-version.mjs --version "$VERSION"
 
       - name: Prepare NAPI root package for publish
         run: cd crates/napi && npm run publish:prepare
@@ -2241,16 +2233,18 @@ jobs:
     name: Publish to npm
     if: ${{ !inputs.auth_check }}
     # Privileged job. Keep the surface tiny:
-    # - downloads pre-packed tarballs (no fresh checkout, no installs)
+    # - downloads pre-packed tarballs (no installs). The checkout holds only
+    #   the two dist-tag scripts at the release commit
     # - the only network calls are `npm publish`, the single stage call for
-    #   the `fallow` root, and the `npm view` precheck
+    #   the `fallow` root, the `npm view` precheck, and the public dist-tag
+    #   reads for a release candidate
     # - --ignore-scripts on every publish blocks lifecycle scripts inside the
     #   tarballs from executing here.
     # - the `fallow` root is staged, not published. Its trusted publisher grants
     #   stage publish only, and it becomes installable when the maintainer
     #   approves the stage on npm with 2FA.
     # Anything that needs `npm ci` or runs dependency code belongs in npm-prep.
-    needs: [npm-prep, release-assets, release-approval]
+    needs: [release-context, npm-prep, release-assets, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -2260,9 +2254,23 @@ jobs:
     outputs:
       fallow_sha256: ${{ steps.publish.outputs.fallow_sha256 }}
       fallow_stage_id: ${{ steps.publish.outputs.fallow_stage_id }}
+      latest_baseline: ${{ steps.tags.outputs.latest_baseline }}
     env:
       NODE_AUTH_TOKEN: ''
+      RELEASE_CHANNEL: ${{ needs.release-context.outputs.channel }}
+      NPM_TAG: ${{ needs.release-context.outputs.npm_tag }}
     steps:
+      # The checkout empties the workspace, so it runs before the download.
+      - name: Checkout reviewed dist-tag checks
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/npm-release-tags.mjs
+            scripts/release-channel.mjs
+          sparse-checkout-cone-mode: false
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.1'
@@ -2281,15 +2289,38 @@ jobs:
           name: npm-tarballs
           path: tarballs
 
+      # Fails before the first publish when a release candidate would use
+      # `latest`, and records the `latest` version of each package.
+      - name: Check the npm dist-tag of this release
+        id: tags
+        run: >-
+          node scripts/npm-release-tags.mjs check
+          --tag "$RELEASE_TAG"
+          --npm-tag "$NPM_TAG"
+          --manifest tarballs/manifest.tsv
+
       - name: Publish all tarballs
         id: publish
         shell: bash
+        env:
+          LATEST_BASELINE: ${{ steps.tags.outputs.latest_baseline }}
         run: |
           if [ ! -s tarballs/manifest.tsv ]; then
             echo "::error::tarballs/manifest.tsv missing or empty; npm-prep did not produce any tarballs"
             exit 1
           fi
           VERSION="${RELEASE_TAG#v}"
+          # A stable release passes no `--tag`: npm then uses `latest`, and it
+          # refuses to move `latest` below a higher published version. A
+          # release candidate names `next` in each publish and stage command.
+          case "$RELEASE_CHANNEL:$NPM_TAG" in
+            stable:latest) TAG_ARGS=() ;;
+            rc:next) TAG_ARGS=(--tag next) ;;
+            *)
+              echo "::error::Unknown release channel '$RELEASE_CHANNEL' with npm dist-tag '$NPM_TAG'"
+              exit 1
+              ;;
+          esac
           # Fixed expected count: 8 cli platform + 8 similar-code platform +
           # 2 companion roots + 1 cli root + 8 napi platform + 1 napi root = 28 entries. If this number changes, update the
           # numbered-stage matrix in npm-prep AND this constant together.
@@ -2352,7 +2383,7 @@ jobs:
             local file="$1" name="$2" version="$3" attempt=0 output status
             while :; do
               set +e
-              output=$(npm publish "$file" --access public --provenance --ignore-scripts 2>&1)
+              output=$(npm publish "$file" --access public --provenance --ignore-scripts "${TAG_ARGS[@]}" 2>&1)
               status=$?
               set -e
               printf '%s\n' "$output"
@@ -2451,7 +2482,18 @@ jobs:
             if [ -n "$DEFERRED_NAME" ]; then
               echo "::error::Not staging $DEFERRED_NAME@$DEFERRED_VERSION because another package failed. Rerun the failed job."
             fi
+            # The packages before the failure are public. Name each one that
+            # moved `latest`. This check fails too, because the failed package
+            # has no `next`.
+            if [ "$RELEASE_CHANNEL" = rc ]; then
+              node scripts/npm-release-tags.mjs verify --tag "$RELEASE_TAG" --except fallow --wait-minutes 0
+            fi
             exit 1
+          fi
+          # Every package except the staged root is public now. Stop before the
+          # stage when one of them moved `latest`.
+          if [ "$RELEASE_CHANNEL" = rc ]; then
+            node scripts/npm-release-tags.mjs verify --tag "$RELEASE_TAG" --except fallow
           fi
           if [ -n "$DEFERRED_NAME" ]; then
             name="$DEFERRED_NAME"
@@ -2462,7 +2504,7 @@ jobs:
             # token stays empty so authentication always uses the
             # environment-scoped, stage-only trusted publisher.
             set +e
-            stage_output=$(NODE_AUTH_TOKEN="" npm stage publish "$DEFERRED_FILE" --access public --provenance --ignore-scripts 2>&1)
+            stage_output=$(NODE_AUTH_TOKEN="" npm stage publish "$DEFERRED_FILE" --access public --provenance --ignore-scripts "${TAG_ARGS[@]}" 2>&1)
             stage_status=$?
             set -e
             printf '%s\n' "$stage_output"
@@ -2572,6 +2614,36 @@ jobs:
           publisher=$(jq -r '[._npmUser.name // "unknown", (._npmUser.approver.name // empty)] | join(", approved by ")' <<<"$body")
           echo "fallow@${VERSION} is public with the staged bytes (published by ${publisher})"
           echo "- \`fallow@${VERSION}\` is public with sha256 \`${actual_sha256}\`, published by ${publisher}." >> "$GITHUB_STEP_SUMMARY"
+
+  # Only for a release candidate. After the approval made the `fallow` root
+  # public, this job requires on every package that `next` is the release
+  # candidate and that `latest` is the version from before the publish. No
+  # credentials: this job only reads the public registry.
+  npm-candidate-tags:
+    name: Verify the npm dist-tags of the release candidate
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'rc' }}
+    needs: [release-context, npm-publish, npm-root-approved]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/npm-release-tags.mjs
+            scripts/release-channel.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Require that latest did not move
+        env:
+          LATEST_BASELINE: ${{ needs.npm-publish.outputs.latest_baseline }}
+        run: node scripts/npm-release-tags.mjs verify --tag "$RELEASE_TAG"
 
   # Build all marketplace variants in a job with no marketplace tokens.
   # Publisher jobs below receive only this closed artifact set. They never
@@ -2818,8 +2890,8 @@ jobs:
 
   vscode-publish-marketplace:
     name: Publish VS Code Marketplace targets
-    if: ${{ !inputs.auth_check }}
-    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'stable' }}
+    needs: [release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -3058,8 +3130,8 @@ jobs:
 
   vscode-publish-open-vsx:
     name: Publish Open VSX targets
-    if: ${{ !inputs.auth_check }}
-    needs: [vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'stable' }}
+    needs: [release-context, vscode-prep, vscode-host-smoke, release-assets, npm-prep, npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -3254,8 +3326,8 @@ jobs:
 
   vscode-public-verify:
     name: Verify public VS Code registry targets
-    if: ${{ !inputs.auth_check }}
-    needs: [vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx]
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'stable' }}
+    needs: [release-context, vscode-prep, vscode-publish-marketplace, vscode-publish-open-vsx]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
@@ -3286,8 +3358,8 @@ jobs:
   # first and after a failed publish: a listed version is success on a rerun.
   mcp-registry-publish:
     name: Publish to the MCP Registry
-    if: ${{ !inputs.auth_check }}
-    needs: [npm-root-approved, release-approval]
+    if: ${{ !inputs.auth_check && needs.release-context.outputs.channel == 'stable' }}
+    needs: [release-context, npm-root-approved, release-approval]
     environment: release
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -3402,15 +3474,34 @@ jobs:
           echo "::error::${MCP_SERVER_NAME}@${VERSION} is not in the MCP Registry (publish exit ${publish_status}). Rerun the failed job: a listed version passes at once."
           exit 1
 
+  # A release candidate skips some publication jobs on purpose, and GitHub skips
+  # a job after a skipped need. So this job always runs, and its first step
+  # requires the exact result of each needed job for the release channel.
   release-ready:
     name: Release ready for signed tag
-    if: ${{ !inputs.auth_check }}
-    needs: [publish-crates, npm-publish, npm-root-approved, mcp-registry-publish, vscode-public-verify, release-assets]
+    if: ${{ !cancelled() && !inputs.auth_check }}
+    needs: [release-context, publish-crates, npm-publish, npm-root-approved, npm-candidate-tags, mcp-registry-publish, vscode-publish-marketplace, vscode-publish-open-vsx, vscode-public-verify, release-assets]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release-channel.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Require the job results of the release channel
+        env:
+          RELEASE_CHANNEL: ${{ needs.release-context.outputs.channel }}
+          RELEASE_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/release-channel.mjs gate --channel "$RELEASE_CHANNEL"
+
       - name: Require the release tag to remain absent
         shell: bash
         env:

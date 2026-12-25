@@ -56,7 +56,7 @@ pub(super) fn check_sections_catalog() -> Vec<SectionSpec> {
                     code_cell(it, "version_range"),
                     code_cell(it, "source"),
                     path_line_cell(it),
-                    markdown_table_text(str_or(it, "hint", "")),
+                    markdown_table_prose(str_or(it, "hint", "")),
                 )
             },
         },
@@ -71,7 +71,7 @@ pub(super) fn check_sections_catalog() -> Vec<SectionSpec> {
                     markdown_table_code_span(str_or(it, "raw_value", "")),
                     code_cell(it, "source"),
                     path_line_cell(it),
-                    markdown_table_text(str_or(it, "reason", "unparsable")),
+                    markdown_table_prose(str_or(it, "reason", "unparsable")),
                 )
             },
         },

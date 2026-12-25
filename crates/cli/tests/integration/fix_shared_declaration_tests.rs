@@ -367,3 +367,74 @@ fn fix_removes_the_export_of_the_second_function_on_one_line() {
         "export function live() {} function dead() {}\n"
     );
 }
+
+#[test]
+fn fix_keeps_merged_interface_and_class_when_class_value_is_live() {
+    let interface_first = "export interface Thing { a: number }\nexport class Thing { b = 1; }\n";
+    let index = "import { Thing } from './store.ts';\nconsole.log(new Thing());\n";
+    assert_withheld(interface_first, index, &[(1, "Thing")]);
+
+    let class_first = "export class Thing { b = 1; }\nexport interface Thing { a: number }\n";
+    assert_withheld(class_first, index, &[(2, "Thing")]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(root, interface_first, index);
+    apply(root);
+    let output = std::process::Command::new("node")
+        .arg("src/index.ts")
+        .current_dir(root)
+        .output()
+        .expect("node executes src/index.ts");
+    assert!(
+        output.status.success(),
+        "node failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "Thing { b: 1 }"
+    );
+}
+
+#[test]
+fn fix_removes_merged_interface_and_class_when_both_are_unused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        "export interface Thing { a: number }\nexport class Thing { b = 1; }\nexport const live = 1;\n",
+        "import { live } from './store';\n\nconsole.log(live);\n",
+    );
+
+    let preview = preview(root);
+    assert_eq!(preview.planned, vec![entry(1, "Thing"), entry(2, "Thing")]);
+    assert_eq!(preview.withheld, Vec::new());
+
+    apply(root);
+    assert_eq!(
+        read_store(root),
+        "interface Thing { a: number }\nclass Thing { b = 1; }\nexport const live = 1;\n"
+    );
+}
+
+#[test]
+fn fix_removes_independent_unused_type_when_same_name_const_is_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(
+        root,
+        "export type Thing = number;\nexport const Thing = 1;\n",
+        "import { Thing } from './store';\n\nconsole.log(Thing);\n",
+    );
+
+    let preview = preview(root);
+    assert_eq!(preview.planned, vec![entry(1, "Thing")]);
+    assert_eq!(preview.withheld, Vec::new());
+
+    apply(root);
+    assert_eq!(
+        read_store(root),
+        "type Thing = number;\nexport const Thing = 1;\n"
+    );
+}

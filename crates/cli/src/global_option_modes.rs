@@ -1,6 +1,7 @@
 //! Restrictions within a command that the command-level support row cannot express.
 
 use clap::ArgMatches;
+use fallow_config::OutputFormat;
 use serde_json::{Value, json};
 
 const PROJECT: &str = "project info";
@@ -37,13 +38,15 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "--walkthrough-guide",
             "--walkthrough-file",
         ])),
-        ("duplication", "--diff-file" | "--workspace" | "--changed-workspaces" | "--explain") => {
-            Some(Excludes(&["--trace"]))
-        }
+        (
+            "duplication",
+            "--diff-file" | "--diff-stdin" | "--workspace" | "--changed-workspaces" | "--explain",
+        ) => Some(Excludes(&["--trace"])),
         (
             "dead-code",
             "--changed-since"
             | "--diff-file"
+            | "--diff-stdin"
             | "--workspace"
             | "--changed-workspaces"
             | "--no-package-baselines",
@@ -89,7 +92,6 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "dead-code",
             "--lean"
             | "--full-tables"
-            | "--diff-stdin"
             | "--baseline"
             | "--baseline-mode"
             | "--save-baseline"
@@ -130,6 +132,24 @@ pub(super) fn describe(option: &str, support: &mut Value) {
             Rule::Excludes(flags) => json!({"conflicts_with": flags}),
         };
     }
+}
+
+pub(super) fn format_rejection(
+    command: &str,
+    leaf: &ArgMatches,
+    output: OutputFormat,
+) -> Option<String> {
+    if matches!(output, OutputFormat::Human | OutputFormat::Json) {
+        return None;
+    }
+    let mode = match command {
+        "duplication" => "trace",
+        "audit" => "decisions",
+        _ => return None,
+    };
+    (leaf.value_source(mode) == Some(clap::parser::ValueSource::CommandLine)).then(|| {
+        format!("`fallow {command} --{mode}` supports only `--format human` or `--format json`.")
+    })
 }
 
 pub(super) fn rejection(command: &str, leaf: &ArgMatches, option: &str) -> Option<String> {

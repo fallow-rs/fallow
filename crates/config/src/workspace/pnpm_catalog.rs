@@ -38,7 +38,18 @@
 //! YAML form and gives the line of each key. The `package.json` form uses a
 //! line scan.
 
+use std::path::{Path, PathBuf};
+
 use super::pnpm_workspace::KeyLocation;
+
+/// Parsed pnpm catalog data plus each resolved included YAML file.
+#[derive(Debug, Clone, Default)]
+pub struct LoadedPnpmCatalogs {
+    /// Merged catalog entries from `pnpm-workspace.yaml` and its valid includes.
+    pub data: PnpmCatalogData,
+    /// Resolved included files as `(workspace_relative_path, source_text)`.
+    pub included_files: Vec<(PathBuf, String)>,
+}
 
 /// Structured catalog data extracted from a package manager catalog source.
 #[derive(Debug, Clone, Default)]
@@ -103,6 +114,9 @@ pub struct PnpmCatalogEntry {
     /// Where the key of the entry is in the source. A fix can edit the
     /// entry by line only when this is [`KeyLocation::Block`].
     pub location: KeyLocation,
+    /// Workspace-relative path of the included YAML file that declared this
+    /// entry, or `None` when it lives in `pnpm-workspace.yaml` or `package.json`.
+    pub delegated_source: Option<PathBuf>,
 }
 
 /// A named catalog group under `catalogs:` with no package entries.
@@ -116,6 +130,9 @@ pub struct PnpmCatalogGroup {
     /// Where the key of the group is in the source. A fix can edit the
     /// group by line only when this is [`KeyLocation::Block`].
     pub location: KeyLocation,
+    /// Workspace-relative path of the included YAML file that declared this
+    /// group, or `None` when it lives in `pnpm-workspace.yaml` or `package.json`.
+    pub delegated_source: Option<PathBuf>,
 }
 
 /// Parse the catalog sections of a `pnpm-workspace.yaml` file.
@@ -129,6 +146,50 @@ pub fn parse_pnpm_catalog_data(source: &str) -> Result<PnpmCatalogData, String> 
     super::pnpm_workspace::PnpmWorkspaceDoc::parse(source)
         .map(super::pnpm_workspace::PnpmWorkspaceDoc::into_catalogs)
         .map_err(|error| error.to_string())
+}
+
+/// Parse the catalog sections of `pnpm-workspace.yaml` and resolve local
+/// pnpm 12 `include:` catalog delegate files inside `workspace_dir`.
+///
+/// Included files must resolve canonically inside `workspace_dir`, be regular
+/// `.yaml`/`.yml` files within the read limit, and match the declared selector
+/// list. Nested `include:` directives inside included files are ignored.
+///
+/// # Errors
+///
+/// Returns an error when the primary `pnpm-workspace.yaml` source is not valid
+/// YAML.
+pub fn parse_pnpm_catalog_data_with_includes(
+    workspace_dir: &Path,
+    source: &str,
+) -> Result<LoadedPnpmCatalogs, String> {
+    super::pnpm_workspace::load_pnpm_catalogs_with_includes(workspace_dir, source)
+}
+
+/// The catalogs that a `catalog:` reference of the project at `root` reads.
+///
+/// `pnpm-workspace.yaml` is the source when it exists, as in catalog analysis.
+/// Otherwise Bun catalogs in the root `package.json` are the source. `None`
+/// when there is no catalog, or when `pnpm-workspace.yaml` does not parse;
+/// catalog analysis reports the parse error.
+///
+/// Both reads refuse a link out of the root and a file that is not a regular
+/// file, so a named pipe cannot block the run.
+#[must_use]
+pub fn read_root_catalogs(root: &Path) -> Option<PnpmCatalogData> {
+    if let Some(source) = super::pnpm_workspace::read_pnpm_workspace(root) {
+        return parse_pnpm_catalog_data_with_includes(root, &source)
+            .ok()
+            .map(|loaded| loaded.data);
+    }
+    let source = fallow_io::read_guard::read_to_string_inside(
+        root,
+        Path::new("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    let data = parse_package_json_catalog_data(&source);
+    (!data.catalogs.is_empty()).then_some(data)
 }
 
 /// Parse Bun catalog sections from a root `package.json` file.
@@ -221,6 +282,7 @@ fn collect_json_named_catalogs(
                     name: name.clone(),
                     line: line_index.group_line_for(&line_key).unwrap_or(1),
                     location: KeyLocation::Unknown,
+                    delegated_source: None,
                 });
             } else {
                 catalogs.push(PnpmCatalog {
@@ -233,6 +295,7 @@ fn collect_json_named_catalogs(
                 name: name.clone(),
                 line: line_index.group_line_for(&line_key).unwrap_or(1),
                 location: KeyLocation::Unknown,
+                delegated_source: None,
             });
         }
     }
@@ -250,6 +313,7 @@ fn collect_json_entries(
             specifier: value.as_str().map(str::to_string),
             line: line_index.line_for(catalog_name, pkg).unwrap_or(1),
             location: KeyLocation::Unknown,
+            delegated_source: None,
         })
         .collect()
 }

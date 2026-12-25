@@ -17,7 +17,7 @@ A survived mutant is a code change that no test detects. The **Tests** section a
 
 2 survived mutants are not shown because their file changed after the run.
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.
 
 </details>
 
@@ -37,4 +37,4 @@ A survived mutant is a code change that no test detects. Add a test that fails o
 
 2 survived mutants are not shown because their file changed after the run.
 
-To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes.
+To inspect a mutant, run `fallow mutation inspect <mutant-id> --report fallow-mutation.json` with the report that this job writes. After a local run, omit `--report` to inspect the latest run.

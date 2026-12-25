@@ -17,15 +17,27 @@ pub(super) fn display_hook_path(root: &Path, path: &Path) -> String {
         .map_or_else(|_| path.display().to_string(), |p| p.display().to_string())
 }
 
-/// [`refuse_outside_link`] for a Git hook in the work tree, such as a
+/// [`check_outside_link`] for a Git hook in the work tree, such as a
 /// `core.hooksPath` of `.githooks`. A hook under `.git`, or in the common
 /// Git directory of a linked worktree, skips this check: a clone cannot
 /// commit files there, and users link `.git/hooks` on purpose.
-pub(super) fn refuse_tracked_hook_link(root: &Path, path: &Path) -> Result<(), ExitCode> {
+pub(super) fn check_tracked_hook_link(root: &Path, path: &Path) -> Result<(), String> {
     if !path.starts_with(root) || path.starts_with(root.join(".git")) {
         return Ok(());
     }
-    refuse_outside_link(root, path)
+    check_outside_link(root, path)
+}
+
+/// Return an error message when `path` goes through a symlink that resolves
+/// outside `root`.
+pub(super) fn check_outside_link(root: &Path, path: &Path) -> Result<(), String> {
+    check_with(root, path, refusal_message)
+}
+
+/// [`check_outside_link`] for a path that the command only checks and does
+/// not write.
+pub(super) fn check_outside_link_to_check(root: &Path, path: &Path) -> Result<(), String> {
+    check_with(root, path, check_refusal_message)
 }
 
 /// Print an error and fail when `path` goes through a symlink that resolves
@@ -36,7 +48,7 @@ pub(super) fn refuse_outside_link(root: &Path, path: &Path) -> Result<(), ExitCo
 
 /// [`refuse_outside_link`] for a path that the command only checks and does
 /// not write.
-pub(super) fn refuse_outside_link_to_check(root: &Path, path: &Path) -> Result<(), ExitCode> {
+fn refuse_outside_link_to_check(root: &Path, path: &Path) -> Result<(), ExitCode> {
     refuse_with(root, path, check_refusal_message)
 }
 
@@ -56,22 +68,26 @@ pub(super) fn refuse_config_link(root: &Path, path: &Path, use_toml: bool) -> Re
     }
 }
 
+fn check_with(root: &Path, path: &Path, message: fn(&str, &str) -> String) -> Result<(), String> {
+    let Some(link) = fallow_io::path_guard::outside_link(root, path) else {
+        return Ok(());
+    };
+    Err(message(
+        &display_hook_path(root, path),
+        &display_hook_path(root, &link),
+    ))
+}
+
 fn refuse_with(
     root: &Path,
     path: &Path,
     message: fn(&str, &str) -> String,
 ) -> Result<(), ExitCode> {
-    let Some(link) = fallow_io::path_guard::outside_link(root, path) else {
-        return Ok(());
-    };
-    eprintln!(
-        "Error: {}",
-        message(
-            &display_hook_path(root, path),
-            &display_hook_path(root, &link)
-        )
-    );
-    Err(exit_invalid_input())
+    if let Err(msg) = check_with(root, path, message) {
+        eprintln!("Error: {msg}");
+        return Err(exit_invalid_input());
+    }
+    Ok(())
 }
 
 /// Ensure `.fallow/` is listed in the project's `.gitignore`.

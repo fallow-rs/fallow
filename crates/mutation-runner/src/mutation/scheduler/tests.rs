@@ -240,6 +240,24 @@ fn standard_dry() -> DryRunResult {
     }
 }
 
+/// A run result with no test and no error, for `..` in the results of the tests.
+fn empty_result() -> RunResult {
+    RunResult {
+        switch_visit: None,
+        mutant_id: None,
+        status: RunStatus::Survived,
+        killed_by: None,
+        duration_ms: None,
+        tests_executed: 0,
+        tests: Vec::new(),
+        unhandled_errors: Vec::new(),
+        loop_timeout: false,
+        worker_mode: None,
+        isolated_after_pass: false,
+        shared_process: false,
+    }
+}
+
 fn run_result(run: &RunRequest, status: RunStatus, killed_by: Option<&str>) -> Response {
     let tests = match status {
         RunStatus::Survived => run
@@ -264,17 +282,13 @@ fn run_result(run: &RunRequest, status: RunStatus, killed_by: Option<&str>) -> R
         _ => Vec::new(),
     };
     Response::Run(RunResult {
-        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status,
         killed_by: killed_by.map(str::to_owned),
         duration_ms: Some(12.4),
         tests_executed: tests.len(),
         tests,
-        unhandled_errors: Vec::new(),
-        loop_timeout: false,
-        worker_mode: None,
-        isolated_after_pass: false,
+        ..empty_result()
     })
 }
 
@@ -612,22 +626,17 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
     let cases: Vec<(&str, Respond)> = vec![
         ("zero tests", |run| {
             Response::Run(RunResult {
-                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
                 duration_ms: None,
                 tests_executed: 0,
                 tests: Vec::new(),
-                unhandled_errors: Vec::new(),
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
+                ..empty_result()
             })
         }),
         ("one of two tests", |run| {
             Response::Run(RunResult {
-                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
@@ -639,15 +648,11 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                     failure_kind: None,
                     message: None,
                 }],
-                unhandled_errors: Vec::new(),
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
+                ..empty_result()
             })
         }),
         ("a failed test", |run| {
             Response::Run(RunResult {
-                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Survived,
                 killed_by: None,
@@ -667,10 +672,7 @@ fn fail_closed_a_survived_claim_without_full_evidence_is_a_runtime_error() {
                         message: None,
                     },
                 ],
-                unhandled_errors: Vec::new(),
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
+                ..empty_result()
             })
         }),
         ("another mutant", |run| {
@@ -707,7 +709,6 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
         |_| standard_dry(),
         |_, run| {
             Ok(Response::Run(RunResult {
-                switch_visit: None,
                 mutant_id: run.mutant_id.clone(),
                 status: RunStatus::Killed,
                 killed_by: None,
@@ -724,9 +725,7 @@ fn a_kill_by_an_unhandled_error_has_no_killer() {
                     message: "late rejection".to_owned(),
                     file: Some("test/a.test.ts".to_owned()),
                 }],
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
+                ..empty_result()
             }))
         },
     ));
@@ -1177,7 +1176,7 @@ fn a_kill_names_the_failure_kind_of_its_killing_test_or_an_error() {
         bail: true,
         worker_mode: None,
         confirm_reused_kills: false,
-        isolate_passing_batches: false,
+        shared_pass: SharedPass::Unconfirmed,
     };
     let Response::Run(mut result) = run_result(&request, RunStatus::Killed, Some(&tid("t1")))
     else {
@@ -2486,7 +2485,6 @@ fn a_cached_result_uses_a_place_in_the_mutant_limit() {
 /// executes no test.
 fn load_failure(run: &RunRequest) -> Response {
     Response::Run(RunResult {
-        switch_visit: None,
         mutant_id: run.mutant_id.clone(),
         status: RunStatus::Killed,
         killed_by: None,
@@ -2498,9 +2496,7 @@ fn load_failure(run: &RunRequest) -> Response {
             message: "createSpecification failed\n    at stack".to_owned(),
             file: None,
         }],
-        loop_timeout: false,
-        worker_mode: None,
-        isolated_after_pass: false,
+        ..empty_result()
     })
 }
 
@@ -2585,7 +2581,6 @@ fn t2_fails_in_control(run: &RunRequest) -> Response {
         .collect();
     let failed = run.test_ids.contains(&tid("t2"));
     Response::Run(RunResult {
-        switch_visit: None,
         mutant_id: None,
         status: if failed {
             RunStatus::Killed
@@ -2596,10 +2591,7 @@ fn t2_fails_in_control(run: &RunRequest) -> Response {
         duration_ms: Some(4.0),
         tests_executed: tests.len(),
         tests,
-        unhandled_errors: Vec::new(),
-        loop_timeout: false,
-        worker_mode: None,
-        isolated_after_pass: false,
+        ..empty_result()
     })
 }
 
@@ -2961,17 +2953,13 @@ fn a_timeout_of_the_self_check_is_reported_as_a_timeout_not_as_a_broken_run_path
     let cases: Vec<(&str, Control)> = vec![
         ("a timeout result with no executed test", |_| {
             Ok(Response::Run(RunResult {
-                switch_visit: None,
                 mutant_id: None,
                 status: RunStatus::Timeout,
                 killed_by: None,
                 duration_ms: Some(6000.0),
                 tests_executed: 0,
                 tests: Vec::new(),
-                unhandled_errors: Vec::new(),
-                loop_timeout: false,
-                worker_mode: None,
-                isolated_after_pass: false,
+                ..empty_result()
             }))
         }),
         ("a watchdog timeout", |_| Err(LinkFault::Timeout)),
@@ -3068,7 +3056,6 @@ fn only_t1_passes_in_control(run: &RunRequest) -> Response {
         .collect();
     let failed = tests.iter().any(|test| test.status == TestStatus::Fail);
     Response::Run(RunResult {
-        switch_visit: None,
         mutant_id: None,
         status: if failed {
             RunStatus::Killed
@@ -3079,10 +3066,7 @@ fn only_t1_passes_in_control(run: &RunRequest) -> Response {
         duration_ms: Some(4.0),
         tests_executed: tests.len(),
         tests,
-        unhandled_errors: Vec::new(),
-        loop_timeout: false,
-        worker_mode: None,
-        isolated_after_pass: false,
+        ..empty_result()
     })
 }
 
@@ -3526,7 +3510,7 @@ fn a_kill_by_a_new_test_that_fails_its_control_run_stays_survived() {
             .iter()
             .any(
                 |failure| failure.test_id.as_deref() == Some(tid("t2").as_str())
-                    && failure.message.as_deref() == Some(CONFIRMATION_RUN_FAILURE)
+                    && failure.message.as_deref() == Some(control::CONFIRMATION_RUN_FAILURE)
             ),
         "the test that fails without a mutant is a baseline failure, with the cause of a retry control run: {:#?}",
         outcome.baseline_failures
@@ -3691,6 +3675,13 @@ impl OutcomeJournal for FakeJournal {
             key.to_owned(),
             result.clone(),
         ));
+    }
+
+    fn retract(&self, mutant_id: &str, _key: &str) {
+        self.appended
+            .lock()
+            .expect("appended")
+            .retain(|(id, _, _)| id != mutant_id);
     }
 }
 
@@ -3900,6 +3891,8 @@ mod reach_select_tests;
 mod repeat_dry_tests;
 #[path = "retry_order_tests.rs"]
 mod retry_order_tests;
+#[path = "serial_repeat_tests.rs"]
+mod serial_repeat_tests;
 #[path = "shard_tests.rs"]
 mod shard_tests;
 #[path = "split_tests.rs"]
@@ -3914,6 +3907,8 @@ mod time_cap_tests;
 mod timeout_cause_tests;
 #[path = "timeout_check_tests.rs"]
 mod timeout_check_tests;
+#[path = "unreliable_tests.rs"]
+mod unreliable_tests;
 #[path = "verdict_model.rs"]
 mod verdict_model;
 #[path = "worker_checks_tests.rs"]

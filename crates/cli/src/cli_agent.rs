@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::agent_install::{
-    AgentInstallOptions, AgentUninstallOptions, HarnessArg, Step, run_agent_install,
+    AgentInstallOptions, AgentUninstallOptions, HarnessArg, StepArg, run_agent_install,
     run_agent_status, run_agent_uninstall,
 };
 
@@ -24,7 +24,7 @@ pub enum AgentCli {
 
         /// Skip a setup step (repeatable).
         #[arg(long, value_enum, value_delimiter = ',', help_heading = "Scope")]
-        without: Vec<Step>,
+        without: Vec<StepArg>,
 
         /// Print planned changes without writing files.
         #[arg(long, help_heading = "Run")]
@@ -89,7 +89,7 @@ pub fn run_agent_command(
             strict,
             no_strict,
             ..
-        } if (strict || no_strict) && without.contains(&Step::Hooks) => {
+        } if (strict || no_strict) && without.contains(&StepArg::Hooks) => {
             crate::error::emit_input_error(
                 "--strict and --no-strict set the gate script, so they need the hooks step; remove --without hooks",
                 output,

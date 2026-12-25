@@ -1,9 +1,10 @@
 //! Rule IDs that depend on the contents of a finding.
 
 use super::{EnvelopeKind, Rule, Value, arr, s};
+use serde::Deserialize;
 
 pub(super) fn complexity(row: &Value) -> Option<&'static str> {
-    serde_json::from_value(row["exceeded"].clone())
+    Deserialize::deserialize(&row["exceeded"])
         .ok()
         .map(fallow_output::complexity_check_name)
 }
@@ -13,13 +14,13 @@ pub(super) fn styling(row: &Value) -> Option<Rule> {
 }
 
 pub(super) fn runtime(row: &Value) -> Option<&'static str> {
-    serde_json::from_value(row["verdict"].clone())
+    Deserialize::deserialize(&row["verdict"])
         .ok()
         .map(fallow_output::runtime_coverage_check_name)
 }
 
 pub(super) fn recommendation(row: &Value) -> Option<&'static str> {
-    serde_json::from_value(row["recommendation"].clone())
+    Deserialize::deserialize(&row["recommendation"])
         .ok()
         .map(fallow_output::coverage_intelligence_check_name)
 }

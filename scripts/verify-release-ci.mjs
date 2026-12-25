@@ -56,8 +56,12 @@ const WORKFLOW_DIR = ".github/workflows/";
  */
 const IGNORED_EVENTS = new Set(["pull_request", "pull_request_target", "merge_group", "dynamic"]);
 
-/** The release workflows themselves. An earlier failed release attempt must not block a retry. */
-const IGNORED_FILES = new Set(["release.yml", "release-published.yml"]);
+/**
+ * The release workflows themselves. An earlier failed release attempt must not
+ * block a retry, and a run for `@fallow-cli/instrument` must not block a Fallow
+ * release.
+ */
+const IGNORED_FILES = new Set(["release.yml", "release-published.yml", "release-instrument.yml"]);
 
 /**
  * Scheduled runs that do not count for the release commit. The nightly

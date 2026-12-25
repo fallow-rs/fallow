@@ -5,7 +5,7 @@
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use super::mutation::guard_cache_dir;
+use super::mutation_worktree::guard_cache_dir;
 
 struct Fixture {
     _dir: tempfile::TempDir,

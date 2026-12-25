@@ -2,7 +2,8 @@
 //! and the Lefthook job that `fallow setup hooks install --target git` writes.
 
 use super::{
-    RESOLVE_FALLOW_BLOCK, build_pre_commit_hook_content, existing_hook_hint, lefthook_hint,
+    RESOLVE_FALLOW_BLOCK, build_pre_commit_hook_content, existing_hook_conflict_message,
+    existing_hook_hint, lefthook_hint,
 };
 
 #[test]
@@ -84,6 +85,24 @@ fn prune_baselines_hook_prunes_before_the_audit() {
         content.contains("elif run_fallow config baselines prune --quiet; then\n      git add -u")
     );
     assert!(!build_pre_commit_hook_content(false).contains("baselines prune"));
+}
+
+/// A second copy of the block does not help a hook that Fallow wrote.
+#[test]
+fn an_edited_fallow_hook_names_the_force_option() {
+    for (prune, command) in [
+        (false, "`fallow setup hooks install --target git --force`"),
+        (
+            true,
+            "`fallow setup hooks install --target git --prune-baselines --force`",
+        ),
+    ] {
+        let hook = format!("{}\necho mine\n", build_pre_commit_hook_content(prune));
+        let message =
+            existing_hook_conflict_message(".git/hooks/pre-commit", hook.as_bytes(), prune);
+        assert!(message.contains(command), "{message}");
+        assert!(!message.contains("command -v fallow"), "{message}");
+    }
 }
 
 #[test]
@@ -244,4 +263,67 @@ fn resolution_block_accepts_a_fallow_at_or_above_the_hook_floor() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(stdout.trim(), format!("fallow {version}"), "{output:?}");
     }
+}
+
+#[test]
+fn git_hooks_uninstall_removes_managed_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    assert_eq!(
+        super::run_git_hooks_install(&super::GitHooksInstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+            prune_baselines: false,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    let hook_path = root.join(".git/hooks/pre-commit");
+    assert!(hook_path.exists());
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    assert!(!hook_path.exists());
+}
+
+#[test]
+fn git_hooks_uninstall_preserves_user_hook_without_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    let hook_path = root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: false,
+        }),
+        crate::exit_codes::exit_invalid_input()
+    );
+    assert!(hook_path.exists());
+}
+
+#[test]
+fn git_hooks_uninstall_force_removes_user_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    let hook_path = root.join(".git/hooks/pre-commit");
+    std::fs::write(&hook_path, "#!/bin/sh\necho user\n").unwrap();
+    assert_eq!(
+        super::run_git_hooks_uninstall(&super::GitHooksUninstallOptions {
+            root,
+            dry_run: false,
+            force: true,
+        }),
+        std::process::ExitCode::SUCCESS
+    );
+    assert!(!hook_path.exists());
 }

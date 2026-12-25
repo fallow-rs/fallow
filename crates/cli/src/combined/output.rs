@@ -1,7 +1,7 @@
 use crate::check::CheckResultFlags;
 use crate::check::PrintCheckFlags;
 use crate::combined::CombinedFlags;
-use crate::duplication::DuplicationRenderFlags;
+use crate::duplication::{DuplicationRenderFlags, DuplicationResultFlags};
 use crate::exit_codes::INVALID_INPUT;
 use crate::health::HealthPrintFlags;
 use crate::report::sink::outln;
@@ -42,20 +42,28 @@ pub(super) fn print_combined_report(
         .map(|r| &r.config)
         .or_else(|| health_result.map(|r| &r.config))
         .or_else(|| duplication_result.map(|r| &r.config));
-    let codeowners_cfg = config.and_then(|c| c.codeowners.as_deref());
+    let codeowners = config.and_then(crate::codeowners::CodeOwnersPath::of);
     let workspace_patterns = config.map_or(&[][..], |c| c.workspace_patterns.as_slice());
     let empty_ignores = fallow_config::IgnoreWorkspacesMatcher::empty();
     let ignore_workspaces = config.map_or(&empty_ignores, |c| &c.ignore_workspaces);
     let resolver = crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
-        codeowners_cfg,
+        codeowners,
         workspace_patterns,
         ignore_workspaces,
         opts.output,
     )?;
     print_section_ignore_list_notes(opts, check_result, duplication_result, health_result);
     record_unjudged_baselines(opts, check_result, duplication_result, health_result);
+    if let Some(sarif_path) = opts.sarif_file {
+        let sarif = build_combined_sarif(check_result, duplication_result, health_result);
+        report::sarif::write_sarif_document_to_file(
+            sarif_path,
+            opts.flags.contains(CombinedFlags::QUIET),
+            &sarif,
+        );
+    }
     crate::json_file::write(|style| {
         let sections = CombinedSections {
             check: check_result,
@@ -357,8 +365,10 @@ fn print_combined_review(
         check_result,
         duplication_result,
         health_result,
+        gate_flags,
         ..
     } = input;
+    let gates = combined_gate_outcomes(check_result, duplication_result, health_result, gate_flags);
     let status_note = combined_status_note(input, opts.output)?;
     let issues =
         build_combined_codeclimate_findings(check_result, duplication_result, health_result);
@@ -371,6 +381,7 @@ fn print_combined_review(
             config_patterns: check_result
                 .map_or(&[], |check| check.workspace_diagnostics.as_slice()),
             audit_gate: None,
+            exit_code: fallow_engine::programmatic::gates::exit_code(gates.as_ref()),
         },
     );
     combined_machine_success(code)
@@ -457,11 +468,11 @@ fn print_combined_hints(
         return;
     }
 
-    println!(
+    outln!(
         "{}",
         "Tip: run `fallow explain <rule-code>`, for example `fallow explain unused-file`.".dimmed()
     );
-    println!();
+    outln!();
 
     let duplication_payload = duplication_result
         .map(|result| DuplicationReportPayload::<EngineCloneMetadata>::from_report(&result.report));
@@ -471,11 +482,11 @@ fn print_combined_hints(
         health_result.map(|result| &result.report),
         opts.root,
     ) {
-        println!(
+        outln!(
             "{}",
             format!("Next: {}  ({})", step.command, step.reason).dimmed()
         );
-        println!();
+        outln!();
     }
 }
 
@@ -885,6 +896,7 @@ fn print_failure_followups(root: &Path) {
 #[derive(Clone, Copy)]
 struct CombinedJsonPrintInput<'a> {
     run: &'a fallow_engine::resolved_run::ResolvedRun,
+    architecture: crate::check::ArchitectureSelection,
     check_result: Option<&'a CheckResult>,
     duplication_result: Option<&'a DuplicationResult>,
     health_result: Option<&'a HealthResult>,
@@ -911,6 +923,7 @@ fn combined_json_input<'a>(
 ) -> CombinedJsonPrintInput<'a> {
     CombinedJsonPrintInput {
         run: opts.run,
+        architecture: opts.architecture,
         check_result: sections.check,
         duplication_result: sections.duplication,
         health_result: sections.health,
@@ -999,7 +1012,10 @@ fn print_combined_json(
             workspace_diagnostics,
             next_steps,
             telemetry_analysis_run_id: run_id.as_deref(),
-            skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
+            skipped: fallow_engine::programmatic::runtime::skipped_analyses(
+                input.run,
+                input.architecture,
+            ),
         };
         let duplication_report = input
             .duplication_result
@@ -1041,6 +1057,10 @@ fn print_combined_json(
 /// between runs of the same command. Every section instead carries the list its
 /// own analysis observed, captured from that walk's return value, so the union
 /// is the same on every run and cannot import process-global history.
+///
+/// The union has `no-source-files-analyzed` only when each analysis has it. A
+/// duplication run that takes the files of the dead-code analysis does not
+/// count, because its own list has no entry for a file walk.
 fn combined_workspace_diagnostics(
     input: &CombinedJsonPrintInput<'_>,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
@@ -1055,7 +1075,20 @@ fn combined_workspace_diagnostics(
             .duplication_result
             .map_or(&[][..], |result| result.workspace_diagnostics.as_slice()),
     ];
-    fallow_types::workspace::merge_workspace_diagnostic_slices(&slices)
+    let [dead_code, health, duplication] = slices;
+    let walked = [
+        input.check_result.map(|_| dead_code),
+        input.health_result.map(|_| health),
+        input
+            .duplication_result
+            .filter(|result| !result.flags.contains(DuplicationResultFlags::REUSES_FILES))
+            .map(|_| duplication),
+    ];
+    let mut merged = fallow_types::workspace::merge_workspace_diagnostic_slices(&slices);
+    merged.retain(fallow_types::workspace::whole_run_diagnostics(
+        walked.into_iter().flatten(),
+    ));
+    merged
 }
 
 fn build_combined_json_output(
@@ -1107,7 +1140,10 @@ fn build_combined_json_output(
         workspace_diagnostics,
         next_steps,
         telemetry_analysis_run_id: crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-        skipped: fallow_engine::programmatic::runtime::skipped_analyses(input.run),
+        skipped: fallow_engine::programmatic::runtime::skipped_analyses(
+            input.run,
+            input.architecture,
+        ),
     })
     .and_then(|mut envelope| {
         if let Some(section) = envelope.get_mut("duplication") {
@@ -1360,15 +1396,18 @@ fn check_json_extras_for_combined(
                 .map(|(cat, delta)| (cat.as_str(), delta.current, delta.baseline, delta.delta)),
         )
     });
-    report::check_json_extras(
-        result.regression.as_ref(),
-        baseline_deltas,
-        result.baseline_matched,
-        result
-            .baseline_staleness
-            .as_ref()
-            .map(|loaded| loaded.to_envelope(0)),
-    )
+    fallow_output::json_output::CheckJsonExtraOutputs {
+        production: result.config.production(),
+        ..report::check_json_extras(
+            result.regression.as_ref(),
+            baseline_deltas,
+            result.baseline_matched,
+            result
+                .baseline_staleness
+                .as_ref()
+                .map(|loaded| loaded.to_envelope(0)),
+        )
+    }
 }
 
 fn json_output_error(error: &serde_json::Error) -> ExitCode {
@@ -1378,12 +1417,12 @@ fn json_output_error(error: &serde_json::Error) -> ExitCode {
     )
 }
 
-/// Print combined SARIF with multiple runs (one per analysis).
-fn print_combined_sarif(
-    check: Option<&CheckResult>,
-    duplication: Option<&DuplicationResult>,
-    health: Option<&HealthResult>,
-) -> ExitCode {
+/// Build combined SARIF with one categorized run per completed analysis.
+fn build_combined_sarif<'a>(
+    check: Option<&'a CheckResult>,
+    duplication: Option<&'a DuplicationResult>,
+    health: Option<&'a HealthResult>,
+) -> fallow_output::SarifDocument<'a> {
     let mut combined = fallow_output::SarifDocument::without_runs();
 
     if let Some(result) = check {
@@ -1401,12 +1440,13 @@ fn print_combined_sarif(
         combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DEAD_CODE);
     }
 
-    if let Some(sarif) = duplication.and_then(|result| {
-        fallow_output::duplication_run_sarif_document(report::api_duplication_sarif_input(
-            &result.report,
-            &result.config.root,
-        ))
-    }) {
+    if let Some(result) = duplication {
+        let input = report::api_duplication_sarif_input(&result.report, &result.config.root);
+        // Code scanning closes the alerts of a category only when an upload has
+        // a run for it, so a report without findings gives an empty run.
+        let sarif = fallow_output::duplication_run_sarif_document(input).unwrap_or_else(|| {
+            fallow_output::duplication_sarif_document(input.report, input.root, input.rule_builder)
+        });
         combined.append_runs(sarif, fallow_output::SARIF_CATEGORY_DUPLICATION);
     }
 
@@ -1417,6 +1457,16 @@ fn print_combined_sarif(
         );
     }
 
+    combined
+}
+
+/// Print combined SARIF with multiple runs (one per analysis).
+fn print_combined_sarif(
+    check: Option<&CheckResult>,
+    duplication: Option<&DuplicationResult>,
+    health: Option<&HealthResult>,
+) -> ExitCode {
+    let combined = build_combined_sarif(check, duplication, health);
     match report::write_pretty_report(&combined) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => emit_input_error(

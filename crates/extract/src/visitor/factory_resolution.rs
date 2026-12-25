@@ -3,6 +3,22 @@
 
 use super::*;
 
+/// The most reads that finalization credits by name to passed-on factory
+/// results. It bounds the product of reads and factory calls in a bundle.
+const MAX_PASSED_ON_CREDITS: usize = 65_536;
+
+/// What the factory return candidates of a module credit.
+#[derive(Default)]
+struct FactoryCandidateCredits {
+    /// `(local, class)` for a local that holds one class everywhere.
+    binding_targets: Vec<(String, String)>,
+    member_accesses: Vec<MemberAccess>,
+    /// `(callee, member, awaited)` for an imported callee.
+    factory_facts: Vec<(String, String, bool)>,
+    /// `(callee, property path, member)` for an imported callee.
+    object_property_facts: Vec<(String, String, String)>,
+}
+
 impl ModuleInfoExtractor {
     pub(super) fn record_exported_instance_bindings(&mut self) {
         if self.binding_target_names.is_empty() {
@@ -350,8 +366,32 @@ impl ModuleInfoExtractor {
         for (callee, _, _) in &mut self.factory_unnamed_result_accesses {
             target_of(callee);
         }
+        for (callee, _, _, _) in &mut self.factory_scoped_object_property_accesses {
+            target_of(callee);
+        }
         for callee in &mut self.factory_whole_object_candidates {
             target_of(callee);
+        }
+        for (callee, _, _) in &mut self.factory_scoped_whole_object_uses {
+            target_of(callee);
+        }
+    }
+
+    /// Count a function that returns a typed context value, such as
+    /// `const useConfig = () => ConfigContext.get()`, as a factory of the value
+    /// type.
+    pub(super) fn promote_context_read_functions(&mut self) {
+        for (function, callee) in &self.factory_pass_through_functions {
+            if callee.contains('.')
+                && self.name_has_one_fixed_binding(function)
+                && !self.factory_return_functions.contains_key(function)
+                && let Some(value_type) = self.strict_factory_return_functions.get(callee).cloned()
+            {
+                self.strict_factory_return_functions
+                    .insert(function.clone(), value_type.clone());
+                self.factory_return_functions
+                    .insert(function.clone(), value_type);
+            }
         }
     }
 
@@ -396,11 +436,12 @@ impl ModuleInfoExtractor {
         }
         let candidates = std::mem::take(&mut self.factory_return_candidates);
         let mut destructured_locals = self.uniform_destructured_locals(&candidates);
+        let uniform_locals = self.uniform_named_locals(&candidates);
+        let passed_on_index = self.index_passed_on_reads();
+        let mut passed_on_credits = 0;
+        let mut resolved_calls: FxHashSet<(String, String, bool, bool)> = FxHashSet::default();
         let mut member_access_index: Option<FxHashMap<&str, Vec<usize>>> = None;
-        let mut deferred_binding_targets: Vec<(String, String)> = Vec::new();
-        let mut deferred_factory_facts: Vec<(String, String, bool)> = Vec::new();
-        let mut deferred_object_property_facts: Vec<(String, String, String)> = Vec::new();
-        let mut deferred_member_accesses: Vec<MemberAccess> = Vec::new();
+        let mut credits = FactoryCandidateCredits::default();
         for candidate in candidates {
             if let Some(property) = &candidate.property_path {
                 // One resolution for each local name: the reads of a name are
@@ -412,97 +453,192 @@ impl ModuleInfoExtractor {
                     &candidate,
                     property,
                     &mut member_access_index,
-                    &mut deferred_member_accesses,
-                    &mut deferred_object_property_facts,
+                    &mut credits,
                 );
+                continue;
+            }
+            // The reads of a name are not scoped, so an equal binding adds the
+            // same reads again.
+            if !resolved_calls.insert((
+                candidate.local_name.clone(),
+                candidate.callee_name.clone(),
+                candidate.awaited,
+                candidate.is_passed_on,
+            )) {
+                continue;
+            }
+            // `record_scoped_factory_member_access` resolves a name with
+            // different bindings (for example `const s` in sibling functions)
+            // in lexical scope, so its reads never leak across functions. Only
+            // the reads on a local with an unknown value stay for this name.
+            if !uniform_locals.contains(&candidate.local_name) {
+                let reads = passed_on_index.get(candidate.local_name.as_str());
+                let Some(reads) = reads.filter(|_| candidate.is_passed_on) else {
+                    continue;
+                };
+                passed_on_credits += reads.len();
+                if passed_on_credits <= MAX_PASSED_ON_CREDITS {
+                    self.credit_candidate_reads(&candidate, reads, &mut credits);
+                }
                 continue;
             }
             // Same-file factory returning `new Class()`: bind the local to the
             // class so `resolve_bound_member_accesses` credits `x.member` directly.
             if let Some(class_name) = self.factory_return_functions.get(&candidate.callee_name) {
                 // A plain call of an `async` factory gives a promise, not the class.
-                if !self.call_result_is_returned_value(&candidate.callee_name, candidate.awaited) {
-                    continue;
-                }
-                deferred_binding_targets.push((candidate.local_name, class_name.clone()));
-                continue;
-            }
-            // Same-file factory returning an OBJECT LITERAL (`const ui = createUi();
-            // ui.orders.member`): resolve each `<local>.<property-path>` access
-            // through the captured shape and credit the property's class member
-            // directly. The `<local>.` prefix is a segment boundary, so `uiExtra`
-            // is not captured by `ui`. See issue #1858.
-            if let Some(shape) = self
-                .factory_return_object_shapes
-                .get(&candidate.callee_name)
-            {
-                let index = member_access_index
-                    .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
-                if let Some(indices) = index.get(candidate.local_name.as_str()) {
-                    for &idx in indices {
-                        let access = &self.member_accesses[idx];
-                        let Some((_, property_path)) = access.object.split_once('.') else {
-                            continue;
-                        };
-                        if let Some(property) =
-                            shape.iter().find(|p| p.property_path == property_path)
-                        {
-                            deferred_member_accesses.push(MemberAccess {
-                                object: property.class_local_name.clone(),
-                                member: access.member.clone(),
-                            });
-                        }
-                    }
+                if self.call_result_is_returned_value(&candidate.callee_name, candidate.awaited) {
+                    credits
+                        .binding_targets
+                        .push((candidate.local_name, class_name.clone()));
                 }
                 continue;
             }
-            // Cross-module: `const x = importedFactory()`. We do NOT route through
-            // `binding_target_names` here: the Pinia store-consumption heuristic
-            // (`is_store_factory_call`) already weakly binds every imported-call
-            // local to its bare callee name, which would shadow a fact binding.
-            // Instead emit the factory-fn member facts directly for the local's
-            // first-level reads. The analyze layer credits a class only when the
-            // callee resolves to a proven exported factory return; for any other
-            // callee (a real store, a plain helper) it is a harmless no-op.
-            // See issue #1441 (Part A).
-            if !self.has_imported_local(&candidate.callee_name) {
-                continue;
-            }
+            // We do NOT route an imported callee through `binding_target_names`:
+            // the Pinia store-consumption heuristic (`is_store_factory_call`)
+            // already weakly binds every imported-call local to its bare callee
+            // name, which would shadow a fact binding. See issue #1441 (Part A).
             let index = member_access_index
                 .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
             if let Some(indices) = index.get(candidate.local_name.as_str()) {
-                for &idx in indices {
-                    let access = &self.member_accesses[idx];
-                    if access.object == candidate.local_name {
-                        deferred_factory_facts.push((
-                            candidate.callee_name.clone(),
-                            access.member.clone(),
-                            candidate.awaited,
-                        ));
-                    } else if let Some((_, property_path)) = access.object.split_once('.') {
-                        // `const ui = importedObjectFactory(); ui.orders.member`: emit a
-                        // fact the analyze layer joins against the factory's exported
-                        // object shape. The `<local>.` prefix is a segment boundary. #1858.
-                        deferred_object_property_facts.push((
-                            candidate.callee_name.clone(),
-                            property_path.to_string(),
-                            access.member.clone(),
-                        ));
-                    }
-                }
+                let reads: Vec<&MemberAccess> = indices
+                    .iter()
+                    .map(|&index| &self.member_accesses[index])
+                    .collect();
+                self.credit_candidate_reads(&candidate, &reads, &mut credits);
             }
         }
         drop(member_access_index);
-        for (local_name, class_name) in deferred_binding_targets {
+        drop(passed_on_index);
+        self.flush_factory_candidate_credits(credits);
+    }
+
+    /// The local names that every binding in the module gives the result of one
+    /// call, as in a test file where each test runs `const s = createStore()`.
+    fn uniform_named_locals(&self, candidates: &[FactoryReturnCandidate]) -> FxHashSet<String> {
+        let mut groups: FxHashMap<&str, (u32, &FactoryReturnCandidate, bool)> =
+            FxHashMap::default();
+        for candidate in candidates.iter().filter(|c| c.property_path.is_none()) {
+            let group = groups
+                .entry(candidate.local_name.as_str())
+                .or_insert((0, candidate, true));
+            group.0 += 1;
+            group.2 &= group.1.callee_name == candidate.callee_name
+                && group.1.awaited == candidate.awaited;
+        }
+        groups
+            .into_iter()
+            .filter(|(local, (count, _, uniform))| {
+                *uniform && self.binding_name_counts.get(*local) == Some(count)
+            })
+            .map(|(local, _)| local.to_string())
+            .collect()
+    }
+
+    /// The different reads on locals with an unknown value, by the name of the
+    /// local.
+    fn index_passed_on_reads(&self) -> FxHashMap<&str, Vec<&MemberAccess>> {
+        let mut index: FxHashMap<&str, Vec<&MemberAccess>> = FxHashMap::default();
+        let mut seen: FxHashSet<(&str, &str)> = FxHashSet::default();
+        let mut factory_calls: FxHashMap<&str, bool> = FxHashMap::default();
+        for read in &self.passed_on_reads {
+            if let ScopedFactoryLocal::Call { callee_name, .. } = &read.binding
+                && *factory_calls
+                    .entry(callee_name)
+                    .or_insert_with(|| self.resolves_to_factory(callee_name))
+            {
+                continue;
+            }
+            let Some(access) = self.member_accesses.get(read.access_index) else {
+                continue;
+            };
+            if seen.insert((&access.object, &access.member)) {
+                let root = access.object.split('.').next().unwrap_or(&access.object);
+                index.entry(root).or_default().push(access);
+            }
+        }
+        index
+    }
+
+    /// Whether a call of `callee_name`, or of the function that it wraps, has a
+    /// factory result of its own: a same-file factory or an imported function.
+    fn resolves_to_factory(&self, callee_name: &str) -> bool {
+        let target = self.pass_through_target(callee_name);
+        let callee_name = target.as_deref().unwrap_or(callee_name);
+        self.is_same_file_factory(callee_name) || self.is_imported_factory_callee(callee_name)
+    }
+
+    /// Credit `reads`, which are on a local that holds the result of
+    /// `candidate`.
+    ///
+    /// A same-file factory credits its class, or the class of the property path
+    /// when it returns an object literal (issue #1858). An imported callee emits
+    /// facts, because the analyze layer credits a class only when the callee
+    /// resolves to a proven factory export (issue #1441, Part A). The first
+    /// segment of a read path is the local, so `uiExtra` is never a read of `ui`.
+    fn credit_candidate_reads(
+        &self,
+        candidate: &FactoryReturnCandidate,
+        reads: &[&MemberAccess],
+        credits: &mut FactoryCandidateCredits,
+    ) {
+        let callee_name = &candidate.callee_name;
+        if let Some(class_name) = self.factory_return_functions.get(callee_name) {
+            if self.call_result_is_returned_value(callee_name, candidate.awaited) {
+                credits
+                    .member_accesses
+                    .extend(reads.iter().map(|access| MemberAccess {
+                        object: match access.object.split_once('.') {
+                            Some((_, path)) => join_dot(class_name, path),
+                            None => class_name.clone(),
+                        },
+                        member: access.member.clone(),
+                    }));
+            }
+            return;
+        }
+        let shape = self.factory_return_object_shapes.get(callee_name);
+        if shape.is_none() && !self.is_imported_factory_callee(callee_name) {
+            return;
+        }
+        for access in reads {
+            let path = access.object.split_once('.').map(|(_, path)| path);
+            match (shape, path) {
+                (Some(shape), Some(path)) => {
+                    if let Some(property) = shape.iter().find(|p| p.property_path == path) {
+                        credits.member_accesses.push(MemberAccess {
+                            object: property.class_local_name.clone(),
+                            member: access.member.clone(),
+                        });
+                    }
+                }
+                (Some(_), None) => {}
+                (None, Some(path)) => credits.object_property_facts.push((
+                    callee_name.clone(),
+                    path.to_string(),
+                    access.member.clone(),
+                )),
+                (None, None) => credits.factory_facts.push((
+                    callee_name.clone(),
+                    access.member.clone(),
+                    candidate.awaited,
+                )),
+            }
+        }
+    }
+
+    fn flush_factory_candidate_credits(&mut self, credits: FactoryCandidateCredits) {
+        for (local_name, class_name) in credits.binding_targets {
             self.binding_target_names
                 .entry(local_name)
                 .or_insert(BindingTarget::Class(class_name));
         }
-        self.member_accesses.extend(deferred_member_accesses);
-        for (callee_name, member, awaited) in deferred_factory_facts {
+        for access in credits.member_accesses {
+            self.credit_class_path_member(access.object, access.member);
+        }
+        for (callee_name, member, awaited) in credits.factory_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
         }
-        for (callee_name, property_path, member) in deferred_object_property_facts {
+        for (callee_name, property_path, member) in credits.object_property_facts {
             self.semantic_facts
                 .push(SemanticFact::FactoryReturnObjectPropertyAccess(
                     FactoryReturnObjectPropertyAccessFact {
@@ -568,8 +704,7 @@ impl ModuleInfoExtractor {
         candidate: &FactoryReturnCandidate,
         property: &str,
         member_access_index: &mut Option<FxHashMap<&'a str, Vec<usize>>>,
-        member_accesses: &mut Vec<MemberAccess>,
-        object_property_facts: &mut Vec<(String, String, String)>,
+        credits: &mut FactoryCandidateCredits,
     ) {
         let same_file_shape = self
             .factory_return_object_shapes
@@ -593,7 +728,7 @@ impl ModuleInfoExtractor {
                     continue;
                 };
                 if let Some(entry) = shape.iter().find(|entry| entry.property_path == path) {
-                    member_accesses.push(MemberAccess {
+                    credits.member_accesses.push(MemberAccess {
                         object: entry.class_local_name.clone(),
                         member: access.member.clone(),
                     });
@@ -601,7 +736,7 @@ impl ModuleInfoExtractor {
             }
             return;
         }
-        if !self.has_imported_local(&candidate.callee_name) {
+        if !self.is_imported_factory_callee(&candidate.callee_name) {
             return;
         }
         let index = member_access_index
@@ -618,7 +753,7 @@ impl ModuleInfoExtractor {
             } else {
                 continue;
             };
-            object_property_facts.push((
+            credits.object_property_facts.push((
                 candidate.callee_name.clone(),
                 path,
                 access.member.clone(),
@@ -642,7 +777,9 @@ impl ModuleInfoExtractor {
     /// an imported factory is treated as that factory. It can only ADD credit, so the
     /// worst case is a member that stays unreported.
     pub(super) fn resolve_factory_unnamed_result_accesses(&mut self) {
-        if self.factory_unnamed_result_accesses.is_empty() {
+        if self.factory_unnamed_result_accesses.is_empty()
+            && self.factory_scoped_object_property_accesses.is_empty()
+        {
             return;
         }
         let inline_accesses = std::mem::take(&mut self.factory_unnamed_result_accesses);
@@ -656,12 +793,94 @@ impl ModuleInfoExtractor {
                 self.member_accesses.push(MemberAccess { object, member });
                 continue;
             }
-            if self.has_imported_local(&callee_name) {
+            if self.is_imported_factory_callee(&callee_name) {
                 deferred_facts.push((callee_name, member, awaited));
             }
         }
         for (callee_name, member, awaited) in deferred_facts {
             self.record_factory_fn_member_fact(callee_name, member, awaited);
+        }
+        let mut scoped_object_accesses =
+            std::mem::take(&mut self.factory_scoped_object_property_accesses);
+        let mut seen = FxHashSet::default();
+        scoped_object_accesses.retain(|access| seen.insert(access.clone()));
+        let mut deferred_object_members = Vec::new();
+        let mut deferred_object_facts = Vec::new();
+        for (callee_name, property_path, member, awaited) in scoped_object_accesses {
+            if self.is_same_file_factory(&callee_name) {
+                if self.call_result_is_returned_value(&callee_name, awaited) {
+                    let classes = self.result_property_classes(&callee_name, &property_path);
+                    deferred_object_members.extend(classes.into_iter().map(|object| {
+                        MemberAccess {
+                            object,
+                            member: member.clone(),
+                        }
+                    }));
+                }
+            } else if self.is_imported_factory_callee(&callee_name) {
+                deferred_object_facts.push((callee_name, property_path, member));
+            }
+        }
+        for access in deferred_object_members {
+            self.credit_class_path_member(access.object, access.member);
+        }
+        for (callee_name, property_path, member) in deferred_object_facts {
+            self.semantic_facts
+                .push(SemanticFact::FactoryReturnObjectPropertyAccess(
+                    FactoryReturnObjectPropertyAccessFact {
+                        callee_name,
+                        property_path,
+                        member,
+                    },
+                ));
+        }
+    }
+
+    fn is_same_file_factory(&self, callee_name: &str) -> bool {
+        self.factory_return_functions.contains_key(callee_name)
+            || self.factory_return_object_shapes.contains_key(callee_name)
+    }
+
+    /// The classes that the property `path` of a same-file factory result can
+    /// have. A final object literal gives the class of the value. Otherwise the
+    /// path through the type of the result, such as `Ctx.admin`, also counts.
+    fn result_property_classes(&self, callee_name: &str, path: &str) -> Vec<String> {
+        let shape = self.factory_return_object_shapes.get(callee_name);
+        let property = shape.and_then(|shape| shape.iter().find(|p| p.property_path == path));
+        let mut classes: Vec<String> = property
+            .map(|property| property.class_local_name.clone())
+            .into_iter()
+            .collect();
+        if (classes.is_empty() || self.changeable_factory_object_shapes.contains(callee_name))
+            && let Some(type_name) = self.factory_return_functions.get(callee_name)
+        {
+            classes.push(join_dot(type_name, path));
+        }
+        classes
+    }
+
+    /// Credit the class of a same-file factory result, or the class of its
+    /// property, wholesale for each opaque use of the local that holds it.
+    fn resolve_factory_scoped_whole_object_uses(&mut self) {
+        let mut uses = std::mem::take(&mut self.factory_scoped_whole_object_uses);
+        let mut seen = FxHashSet::default();
+        uses.retain(|result| seen.insert(result.clone()));
+        for (callee_name, property_path, awaited) in uses {
+            if !self.call_result_is_returned_value(&callee_name, awaited) {
+                continue;
+            }
+            let class_names = match property_path {
+                None => Vec::from_iter(self.factory_return_functions.get(&callee_name).cloned()),
+                Some(path) => self.result_property_classes(&callee_name, &path),
+            };
+            for class_name in class_names {
+                let class_name = match self.expand_typed_property_compound(&class_name, None) {
+                    TypedPropertyExpansion::Resolved(terminal, _, _) => terminal,
+                    _ if class_name.contains('.') => continue,
+                    _ => class_name,
+                };
+                self.push_whole_object_use(class_name);
+            }
         }
     }
 
@@ -670,6 +889,7 @@ impl ModuleInfoExtractor {
     /// Credit the returned class wholesale rather than credit the keys we happen to
     /// see: crediting only `a` would leave every other live member reported as dead.
     pub(super) fn resolve_factory_whole_object_candidates(&mut self) {
+        self.resolve_factory_scoped_whole_object_uses();
         if self.factory_whole_object_candidates.is_empty() {
             return;
         }
@@ -686,12 +906,40 @@ impl ModuleInfoExtractor {
             }
             // Cross-module: the analyze layer resolves the callee to the class it
             // returns and suppresses that export.
-            if self.has_imported_local(&callee_name) {
+            if self.is_imported_factory_callee(&callee_name) {
                 self.semantic_facts.push(SemanticFact::FactoryFnWholeObject(
                     FactoryFnWholeObjectFact { callee_name },
                 ));
             }
         }
+    }
+
+    /// True when `callee_name` is either an imported local binding (`fn`) or a
+    /// proven namespace-import member (`ns.exportName` where `ns` is a
+    /// namespace import). Arbitrary `obj.method` callees return false.
+    fn is_imported_factory_callee(&self, callee_name: &str) -> bool {
+        if let Some((namespace_local, export_name)) = callee_name.split_once('.') {
+            !export_name.contains('.')
+                && (self.has_namespace_import_local(namespace_local)
+                    || (super::visit_impl::visit_di::is_context_read(export_name)
+                        && self.imports_factory_local(namespace_local)))
+        } else {
+            self.imports_factory_local(callee_name)
+        }
+    }
+
+    /// Whether `name` is an import of this script, or of the script of the
+    /// component when this extractor reads a markup snippet.
+    pub(super) fn imports_factory_local(&self, name: &str) -> bool {
+        self.has_imported_local(name) || self.markup_imports_factory(name)
+    }
+
+    /// Whether the script of the component imports `name`, when this extractor
+    /// reads a markup snippet.
+    pub(super) fn markup_imports_factory(&self, name: &str) -> bool {
+        self.markup
+            .script_for(name)
+            .is_some_and(|script| script.factory_import_locals.contains(name))
     }
 
     /// Resolve each captured object-literal factory-return candidate's property

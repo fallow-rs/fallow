@@ -1351,12 +1351,12 @@ fn duplication_rejects_incompatible_detection_settings_before_comparison() {
     let save = run_fallow(
         "duplication",
         "duplicate-code",
-        &["--mode", "weak", "--save-baseline", path, "--quiet"],
+        &["--mode", "loose", "--save-baseline", path, "--quiet"],
     );
     assert_eq!(save.code, 0, "{}", save.stderr);
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(saved["duplication"]["settings"]["mode"], "exact");
+    assert_eq!(saved["duplication"]["settings"]["mode"], "loose");
     assert_eq!(
         saved["duplication"]["settings"]["thresholds"]["normalization"]["ignore_string_values"],
         true
@@ -1372,6 +1372,43 @@ fn duplication_rejects_incompatible_detection_settings_before_comparison() {
         "{}",
         compare.stderr
     );
+}
+
+#[test]
+fn duplication_cli_rejects_removed_v3_modes_with_exact_replacements() {
+    for (mode, expected) in [
+        (
+            "strict",
+            "--mode strict was removed in v4. Use --mode exact.",
+        ),
+        ("mild", "--mode mild was removed in v4. Use --mode exact."),
+        (
+            "weak",
+            "--mode weak was removed in v4. Use --mode exact with duplication.normalization.ignoreStringValues: true in your config.",
+        ),
+        (
+            "semantic",
+            "--mode semantic was removed in v4. Use --mode loose (set duplication.normalization.consistentIdentifiers: false in your config to keep v3 matches).",
+        ),
+    ] {
+        let eq_flag = format!("--mode={mode}");
+        for args in [
+            vec!["--mode", mode, "--quiet"],
+            vec![eq_flag.as_str(), "--quiet"],
+        ] {
+            let out = run_fallow("duplication", "duplicate-code", &args);
+            assert_eq!(
+                out.code, 2,
+                "{args:?}: stdout={} stderr={}",
+                out.stdout, out.stderr
+            );
+            assert!(
+                out.stderr.contains(expected),
+                "{args:?}: expected `{expected}` in stderr, got: {}",
+                out.stderr
+            );
+        }
+    }
 }
 
 /// Standalone `fallow duplication` must include React Router's `.client` / `.server`
@@ -1488,6 +1525,130 @@ fn duplication_threshold_verdict_matches_between_standalone_and_combined() {
         combined.stderr.contains("exceeds threshold"),
         "combined mode should keep its threshold diagnostic, got: {}",
         combined.stderr
+    );
+}
+
+#[test]
+fn duplication_cli_rejects_invalid_threshold_and_preserves_zero_gate() {
+    for invalid in ["NaN", "nan", "inf", "+inf", "-inf", "1e999", "-1", "101"] {
+        let flag = format!("--threshold={invalid}");
+        let output = run_fallow("duplication", "duplicate-code", &[&flag, "--quiet"]);
+        assert_eq!(
+            output.code, 2,
+            "--threshold={invalid} must exit 2, got {} (stderr: {})",
+            output.code, output.stderr
+        );
+    }
+
+    // `0` and `-0.0` are strict 0% gates (normalized to 0.0) and fail on duplicate-code.
+    for args in [
+        &["--threshold=0", "--format", "json", "--quiet"][..],
+        &["--threshold=-0.0", "--format", "json", "--quiet"][..],
+        &["--threshold", "-0.0", "--format", "json", "--quiet"][..],
+    ] {
+        let output = run_fallow("duplication", "duplicate-code", args);
+        assert_eq!(
+            output.code, 1,
+            "{args:?} must fail on duplicate-code, got {} (stderr: {})",
+            output.code, output.stderr
+        );
+        let parsed = parse_analysis(&output);
+        assert_eq!(
+            parsed["gate_outcomes"]["duplication-threshold"]["threshold"],
+            serde_json::json!(0.0)
+        );
+    }
+
+    // Space-separated `--threshold -0.0` also works in human mode, and
+    // `--threshold -1` produces the range validation error.
+    let human_neg_zero = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--threshold", "-0.0", "--quiet"],
+    );
+    assert_eq!(
+        human_neg_zero.code, 1,
+        "--threshold -0.0 must enforce 0% gate in human mode, stderr: {}",
+        human_neg_zero.stderr
+    );
+    let spaced_neg_one = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--threshold", "-1", "--quiet"],
+    );
+    assert_eq!(spaced_neg_one.code, 2);
+    assert!(
+        spaced_neg_one.stderr.contains("between 0 and 100"),
+        "expected range error for `--threshold -1`, got: {}",
+        spaced_neg_one.stderr
+    );
+
+    // `100` is a valid upper bound and passes.
+    let upper = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--threshold=100", "--quiet"],
+    );
+    assert_eq!(upper.code, 0, "--threshold=100 must pass: {}", upper.stderr);
+}
+
+#[test]
+fn duplication_config_rejects_invalid_threshold_and_preserves_zero_gate() {
+    // JSON config rejects out-of-range thresholds and allows null / 0.
+    for bad in ["-1", "101"] {
+        let config = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+        std::fs::write(
+            config.path(),
+            format!(r#"{{"duplication":{{"threshold":{bad}}}}}"#),
+        )
+        .unwrap();
+        let output = run_fallow(
+            "duplication",
+            "duplicate-code",
+            &["--config", config.path().to_str().unwrap(), "--quiet"],
+        );
+        assert_eq!(
+            output.code, 2,
+            "JSON threshold {bad} must exit 2, got {} (stderr: {})",
+            output.code, output.stderr
+        );
+    }
+
+    let null_cfg = tempfile::NamedTempFile::with_suffix(".json").unwrap();
+    std::fs::write(null_cfg.path(), r#"{"duplication":{"threshold":null}}"#).unwrap();
+    let null_out = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--config", null_cfg.path().to_str().unwrap(), "--quiet"],
+    );
+    assert_eq!(null_out.code, 0, "JSON threshold null disables gate");
+
+    // TOML config rejects nan, inf, -inf, -1, 101 and preserves 0.
+    for bad in ["nan", "inf", "-inf", "-1", "101"] {
+        let config = tempfile::NamedTempFile::with_suffix(".toml").unwrap();
+        std::fs::write(config.path(), format!("[duplication]\nthreshold = {bad}\n")).unwrap();
+        let output = run_fallow(
+            "duplication",
+            "duplicate-code",
+            &["--config", config.path().to_str().unwrap(), "--quiet"],
+        );
+        assert_eq!(
+            output.code, 2,
+            "TOML threshold {bad} must exit 2, got {} (stderr: {})",
+            output.code, output.stderr
+        );
+    }
+
+    let zero_toml = tempfile::NamedTempFile::with_suffix(".toml").unwrap();
+    std::fs::write(zero_toml.path(), "[duplication]\nthreshold = 0\n").unwrap();
+    let zero_out = run_fallow(
+        "duplication",
+        "duplicate-code",
+        &["--config", zero_toml.path().to_str().unwrap(), "--quiet"],
+    );
+    assert_eq!(
+        zero_out.code, 1,
+        "TOML threshold 0 must act as strict 0% gate"
     );
 }
 

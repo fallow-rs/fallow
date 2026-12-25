@@ -9,7 +9,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use fallow_config::JsxImportSourceRule;
-use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo};
+use fallow_types::extract::{ImportInfo, ImportedName, ModuleInfo, StyleImport};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 use rustc_hash::FxHashSet;
@@ -146,7 +146,7 @@ fn resolve_runtime(
     rule: &JsxImportSourceRule,
     specifier: &str,
 ) -> Option<ResolveResult> {
-    let from_file = resolve_import_specifier(ctx, file_path, specifier, false);
+    let from_file = resolve_import_specifier(ctx, file_path, specifier, StyleImport::None);
     if !matches!(from_file, ResolveResult::Unresolvable(_)) {
         return Some(from_file);
     }
@@ -156,7 +156,7 @@ fn resolve_runtime(
     // The resolver reads a leading `/` as root-relative, so the fallback
     // spells the config-relative target relative to the module directory.
     let from_config = config_relative_specifier(file_path.parent()?, &rule.config_dir, specifier)?;
-    match resolve_import_specifier(ctx, file_path, &from_config, false) {
+    match resolve_import_specifier(ctx, file_path, &from_config, StyleImport::None) {
         ResolveResult::Unresolvable(_) => None,
         target => Some(target),
     }

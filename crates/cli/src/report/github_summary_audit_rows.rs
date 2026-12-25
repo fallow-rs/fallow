@@ -2,17 +2,35 @@
 
 use super::*;
 
+/// The complex functions of the audit in display order.
+///
+/// Two findings of one function can have another status and rule severity. The
+/// row has the status that matters most to the gate, and the severity of the
+/// finding with that status. A new finding goes before an equal worsened one.
+fn ranked_audit_functions(env: &Value, complexity: &Value) -> Vec<Value> {
+    let priority =
+        |it: &Value| audit_priority(env, audit_rule_severity(it), complexity_status_label(it));
+    let mut findings = sorted_audit_findings(env, complexity, "findings");
+    findings.sort_by_key(|it| {
+        let (severity, status) = priority(it);
+        (status, severity, complexity_status_label(it) != "new")
+    });
+    let mut functions = fallow_output::json_function_rows(findings);
+    functions.sort_by_key(priority);
+    functions
+}
+
 pub(super) fn audit_complexity_section(env: &Value) -> String {
     let complexity = env.get("complexity").cloned().unwrap_or(Value::Null);
-    let findings = sorted_audit_findings(env, &complexity, "findings");
-    if findings.is_empty() {
+    let functions = ranked_audit_functions(env, &complexity);
+    if functions.is_empty() {
         return String::new();
     }
-    let budgets = findings
+    let budgets = functions
         .iter()
         .take(15)
         .any(|it| it.get("anchor_source").is_some());
-    let rows = findings
+    let rows = functions
         .iter()
         .take(15)
         .map(|it| {
@@ -23,12 +41,10 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
                 complexity_status_label(it),
                 audit_rule_severity(it),
                 markdown_table_text(str_or(it, "severity", "moderate")),
-                num(it, "cyclomatic"),
-                num(it, "cognitive"),
+                metric_cell(it, "cyclomatic", &["cyclomatic", "both", "all"]),
+                metric_cell(it, "cognitive", &["cognitive", "both", "all"]),
                 markdown_table_text(str_or(it, "coverage_tier", "-")),
-                it.get("crap")
-                    .filter(|crap| !crap.is_null())
-                    .map_or_else(|| "-".to_owned(), fmt_num),
+                crap_cell(it),
                 if budgets {
                     format!(
                         " | {}",
@@ -41,10 +57,10 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let tail = if findings.len() > 15 {
+    let tail = if functions.len() > 15 {
         format!(
-            "\n\n> {} more complexity findings in the full audit report",
-            findings.len() - 15,
+            "\n\n> {} more complex functions in the full audit report",
+            functions.len() - 15,
         )
     } else {
         String::new()
@@ -55,7 +71,7 @@ pub(super) fn audit_complexity_section(env: &Value) -> String {
         ("", "")
     };
     format!(
-        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |{heading}\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|{divider}\n{rows}{tail}{}\n\n",
+        "### Complexity\n\n| File | Function | Status | Rule severity | Complexity band | Cyclomatic | Cognitive | Coverage | CRAP |{heading}\n|:-----|:---------|:-------|:--------------|:----------------|:-----------|:----------|:---------|:-----|{divider}\n{rows}{tail}\n\nA bold value exceeds its threshold.{}\n\n",
         audit_coverage_model_note(&complexity),
     )
 }
@@ -75,7 +91,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
         let site = arr(it, "used_in").next().map_or_else(String::new, |site| {
             markdown_table_code_span(&format!(
                 "{}:{}",
-                rel_path_absolute_only(s(site, "path")),
+                display_summary_path(s(site, "path")),
                 num(site, "line"),
             ))
         });
@@ -92,7 +108,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
             .map(|loc| {
                 markdown_table_code_span(&format!(
                     "{}:{}",
-                    rel_path_absolute_only(s(loc, "path")),
+                    display_summary_path(s(loc, "path")),
                     num(loc, "line")
                 ))
             })
@@ -108,7 +124,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "circular_dependencies") {
         let location = arr(it, "files")
             .filter_map(Value::as_str)
-            .map(|file| markdown_table_code_span(&rel_path_absolute_only(file)))
+            .map(|file| markdown_table_code_span(&display_summary_path(file)))
             .collect::<Vec<_>>()
             .join(" -> ");
         rows.push(audit_row(
@@ -121,7 +137,7 @@ pub(super) fn audit_rows_graph(dead_code: &Value, rows: &mut Vec<AuditRow>) {
     for it in arr(dead_code, "re_export_cycles") {
         let location = arr(it, "files")
             .filter_map(Value::as_str)
-            .map(|file| markdown_table_code_span(&rel_path_absolute_only(file)))
+            .map(|file| markdown_table_code_span(&display_summary_path(file)))
             .collect::<Vec<_>>()
             .join(" <-> ");
         rows.push(audit_row(
@@ -170,8 +186,8 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
             rel_path_line_cell(it, "path"),
             format!(
                 "{} + {}",
-                code_cell(it, "client_origin"),
-                code_cell(it, "server_origin")
+                path_cell(it, "client_origin"),
+                path_cell(it, "server_origin")
             ),
             it,
         ));
@@ -195,7 +211,7 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
     for it in arr(dead_code, "route_collisions") {
         rows.push(audit_row(
             "Route collision",
-            markdown_table_code_span(&rel_path_absolute_only(s(it, "path"))),
+            path_cell(it, "path"),
             code_cell(it, "url"),
             it,
         ));
@@ -203,7 +219,7 @@ pub(super) fn audit_rows_frameworks(dead_code: &Value, rows: &mut Vec<AuditRow>)
     for it in arr(dead_code, "dynamic_segment_name_conflicts") {
         rows.push(audit_row(
             "Dynamic segment conflict",
-            markdown_table_code_span(&rel_path_absolute_only(s(it, "path"))),
+            path_cell(it, "path"),
             markdown_table_code_span(&plain_join(it, "conflicting_segments", ", ")),
             it,
         ));
@@ -218,4 +234,104 @@ pub(super) fn clone_row_anchor<'a>(instances: &[&'a Value]) -> Option<&'a Value>
         .find(|instance| instance.get("added").and_then(Value::as_bool) == Some(true))
         .or_else(|| instances.first())
         .copied()
+}
+
+std::thread_local! {
+    static ACTIVE_SUMMARY_PATH_PREFIX: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Scope a normalized `--report-path-prefix` for all visible summary path
+/// labels rendered within `f`.
+pub(super) fn with_summary_path_prefix<R>(prefix: &str, f: impl FnOnce() -> R) -> R {
+    struct Guard(String);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| {
+                *cell.borrow_mut() = std::mem::take(&mut self.0);
+            });
+        }
+    }
+
+    let normalized = prefix.replace('\\', "/");
+    let trimmed = normalized.trim_matches('/').to_owned();
+    let previous =
+        ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), trimmed));
+    let _guard = Guard(previous);
+    f()
+}
+
+/// Normalize a report path for GitHub summary output: strip roots and UNC
+/// authorities from absolute paths before keeping at most three trailing
+/// segments, normalize relative separators to `/`, and prepend `prefix` once
+/// to project-relative paths.
+pub(super) fn display_summary_path_with_prefix(path: &str, prefix: &str) -> String {
+    let Some(remainder) = strip_absolute_prefix(path) else {
+        let normalized = path.replace('\\', "/");
+        let trimmed_prefix = prefix.trim_matches('/');
+        if normalized.is_empty() || trimmed_prefix.is_empty() {
+            return normalized;
+        }
+        return fallow_output::apply_path_prefix(trimmed_prefix, &normalized);
+    };
+    let segments: Vec<&str> = remainder
+        .split(['/', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if segments.len() > 3 {
+        segments[segments.len() - 3..].join("/")
+    } else {
+        segments.join("/")
+    }
+}
+
+/// Normalize a report path using the active scoped summary path prefix.
+pub(super) fn display_summary_path(path: &str) -> String {
+    ACTIVE_SUMMARY_PATH_PREFIX.with(|cell| display_summary_path_with_prefix(path, &cell.borrow()))
+}
+
+fn strip_unc_authority(after: &str) -> &str {
+    let rest = after.trim_start_matches(['/', '\\']);
+    let after_server = rest
+        .find(['/', '\\'])
+        .map_or("", |i| rest[i..].trim_start_matches(['/', '\\']));
+    after_server
+        .find(['/', '\\'])
+        .map_or("", |i| after_server[i..].trim_start_matches(['/', '\\']))
+}
+
+fn strip_absolute_prefix(path: &str) -> Option<&str> {
+    let has_drive = |p: &str| {
+        let b = p.as_bytes();
+        b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+    };
+    if let Some(verbatim) = path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix("//?/"))
+    {
+        if let Some(unc) = verbatim
+            .strip_prefix("UNC\\")
+            .or_else(|| verbatim.strip_prefix("UNC/"))
+            .or_else(|| verbatim.strip_prefix("unc\\"))
+            .or_else(|| verbatim.strip_prefix("unc/"))
+        {
+            return Some(strip_unc_authority(unc));
+        }
+        return Some(if has_drive(verbatim) {
+            &verbatim[2..]
+        } else {
+            verbatim
+        });
+    }
+    if let Some(unc) = path
+        .strip_prefix(r"\\")
+        .or_else(|| path.strip_prefix("//"))
+        .filter(|rest| !rest.starts_with(['/', '\\']))
+    {
+        return Some(strip_unc_authority(unc));
+    }
+    if has_drive(path) {
+        return Some(&path[2..]);
+    }
+    (path.starts_with('/') || path.starts_with('\\')).then_some(path)
 }

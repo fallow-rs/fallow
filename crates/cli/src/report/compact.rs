@@ -96,6 +96,7 @@ fn format_type_aware_metadata(
 /// Each compact record is one line, so a control character in a project
 /// string is escaped and cannot start a second record.
 fn print_lines(lines: Vec<String>) {
+    crate::report::sink::mark_rendered();
     for line in lines {
         outln!("{}", fallow_output::display_text(&line));
     }

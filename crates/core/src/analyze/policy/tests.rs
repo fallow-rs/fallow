@@ -2,8 +2,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 
 use fallow_config::{
-    ConfigOverride, EffectKind, FallowConfig, OutputFormat, PartialRulesConfig, ResolvedConfig,
-    RulePackDef, RulePackRule, RulePackRuleKind, RulesConfig, Severity,
+    ConfigGlobs, ConfigOverride, EffectKind, FallowConfig, OutputFormat, PartialRulesConfig,
+    ResolvedConfig, RulePackDef, RulePackRule, RulePackRuleKind, RulesConfig, Severity,
 };
 use fallow_types::extract::{
     CalleeUse, DynamicImportInfo, ExportInfo, ExportName, ImportInfo, ImportedName, ModuleInfo,
@@ -17,8 +17,7 @@ use crate::resolve::ResolvedModule;
 use crate::suppress::SuppressionContext;
 
 use super::{
-    PolicyAnalysisInput, compile_rules, compile_scope_globs,
-    find_policy_violations as find_policy_violations_raw,
+    PolicyAnalysisInput, compile_rules, find_policy_violations as find_policy_violations_raw,
 };
 
 fn rule(id: &str, kind: RulePackRuleKind) -> RulePackRule {
@@ -88,7 +87,7 @@ fn pack(rules: Vec<RulePackRule>) -> RulePackDef {
 /// Rule ids whose compiled file and zone scope applies to `rel_path`.
 fn applying_rule_ids(config: &ResolvedConfig, rel_path: &str) -> Vec<String> {
     let zone = config.boundaries.classify_zone(rel_path);
-    compile_rules(config)
+    compile_rules(config, std::path::Path::new(""))
         .iter()
         .filter(|rule| rule.applies_to(rel_path, zone))
         .map(|rule| rule.rule.id.clone())
@@ -1773,10 +1772,9 @@ fn message_is_carried_onto_findings() {
 
 #[test]
 fn scope_glob_single_star_stays_within_one_segment() {
-    let matchers = compile_scope_globs(&["src/*.ts".to_string()]);
-    let matches = |path: &str| matchers.iter().any(|m| m.is_match(path));
-    assert!(matches("src/a.ts"));
-    assert!(!matches("src/nested/a.ts"));
+    let globs = ConfigGlobs::compile(std::path::Path::new(""), &["src/*.ts".to_string()]);
+    assert!(globs.is_match("src/a.ts"));
+    assert!(!globs.is_match("src/nested/a.ts"));
 }
 
 /// Run one `banned-effect` rule over a module and return the matched texts.

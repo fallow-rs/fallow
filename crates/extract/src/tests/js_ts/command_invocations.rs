@@ -169,3 +169,13 @@ fn interpolated_template_drops_trailing_partial_word() {
         ]
     );
 }
+
+#[test]
+fn a_space_of_more_than_one_byte_ends_a_word_of_a_template() {
+    for space in ['\u{a0}', '\u{3000}', '\u{2028}'] {
+        let found = commands(&format!(
+            "import {{ $ }} from 'zx';\nawait $`echo{space}a${{x}}`;"
+        ));
+        assert_eq!(found, vec![shell(&format!("echo{space}"))], "{space:?}");
+    }
+}

@@ -117,11 +117,15 @@ const fn status_color(status: VizFileStatus) -> &'static str {
 }
 
 /// Strip control characters so a hostile file name cannot split a node
-/// definition across lines in the line-oriented DOT and Mermaid outputs.
+/// definition across lines in the line-oriented DOT and Mermaid outputs. Also
+/// strip the bidirectional embeddings, overrides and isolates, which can show
+/// a file name in another order than its characters have.
 fn sanitize_label(path: &str) -> String {
     path.chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-        .filter(|c| !c.is_control())
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
         .collect()
 }
 
@@ -156,14 +160,31 @@ fn generate_dot(data: &Graph) -> String {
 
 // ── Mermaid generation ──────────────────────────────────────────
 
+/// Write each character with a meaning in a Mermaid label or in HTML as a
+/// Mermaid entity (`#<name or code>;`). Mermaid renders a label as HTML, and a
+/// host with the `loose` security level does not encode the tags in it.
+fn escape_mermaid_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for c in label.chars() {
+        match c {
+            '#' => out.push_str("#35;"),
+            '&' => out.push_str("#amp;"),
+            '<' => out.push_str("#lt;"),
+            '>' => out.push_str("#gt;"),
+            '"' => out.push_str("#quot;"),
+            '[' => out.push_str("#91;"),
+            ']' => out.push_str("#93;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn generate_mermaid(data: &Graph) -> String {
     let mut out = String::from("graph LR\n");
 
     for (i, f) in data.files.iter().enumerate() {
-        let escaped_path = sanitize_label(&f.path)
-            .replace('"', "#quot;")
-            .replace('[', "#91;")
-            .replace(']', "#93;");
+        let escaped_path = escape_mermaid_label(&sanitize_label(&f.path));
         let _ = writeln!(out, "  n{i}[\"{escaped_path}\"]");
     }
 
@@ -327,6 +348,17 @@ mod tests {
         // the quote still escapes.
         assert!(dot.contains(r#"n0 [label="evil name\".ts""#));
         assert!(!dot.contains("evil\n"));
+    }
+
+    #[test]
+    fn mermaid_labels_hold_no_html_and_no_live_entity() {
+        let mut data = graph();
+        data.files[0].path = "src/<img src=x onerror=alert(1)>&lt;#lt;\u{202e}.ts".into();
+        let mermaid = generate_mermaid(&data);
+        assert!(
+            mermaid.contains("n0[\"src/#lt;img src=x onerror=alert(1)#gt;#amp;lt;#35;lt;.ts\"]"),
+            "{mermaid}"
+        );
     }
 
     #[test]

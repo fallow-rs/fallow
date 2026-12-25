@@ -32,7 +32,7 @@ Common global flags: `--format`, `--quiet`, `--root`, `--config`, `--workspace`,
 
 ```json
 {
-  "kind": "inspect_target",
+  "kind": "inspect-target",
   "target": { "type": "file", "file": "src/api.ts" },
   "identity": {
     "file": "src/api.ts",

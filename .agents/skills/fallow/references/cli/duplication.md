@@ -14,9 +14,9 @@ By default, `fallow duplication` excludes two independent groups of files before
 |---|---|---|---|
 | `--only-rules` | `string` | - | Report only these rules or groups (comma-separated, repeatable). An empty list reports nothing. Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker. |
 | `--skip-rules` | `string` | - | Exclude these rules or groups (comma-separated, repeatable). Use a report rule code or a group. Valid names: suppressions, code-duplication, stale-suppression, invalid-suppression-marker. |
-| `--mode` | `exact\|structural\|loose` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose). The v3 aliases strict, mild, weak and semantic are deprecated |
+| `--mode` | `exact\|structural\|loose` | - | Match exact tokens (default), local renames (structural) or all names and literals (loose) |
 | `--near` | `bool` | `false` | Enable function-scoped near-miss clone detection |
-| `--min-tokens` | `string` | - | Minimum token count for a clone group. Defaults to the config file value, or `50` if unset |
+| `--min-tokens` | `string` | - | Minimum token count for a clone group, 1 or more. Defaults to the config file value, or `50` if unset |
 | `--min-lines` | `string` | - | Minimum line count for a clone group. Defaults to the config file value, or `5` if unset |
 | `--min-occurrences` | `string` | - | Minimum number of instances before reporting a clone group. Raise this to skip pair-only clones and focus on wider duplication. Defaults to the config file value, or `2` if unset |
 | `--skip-local` | `bool` | `false` | Report only the clone groups with instances in two or more directories |
@@ -33,17 +33,17 @@ By default, `fallow duplication` excludes two independent groups of files before
 Common global flags for this command: [`--format`](global-flags.md), [`--quiet`](global-flags.md), [`--changed-since`](global-flags.md), [`--baseline`](global-flags.md), [`--save-baseline`](global-flags.md), [`--workspace`](global-flags.md), [`--changed-workspaces`](global-flags.md), [`--group-by`](global-flags.md), [`--explain-skipped`](global-flags.md).
 <!-- generated:flags:duplication:end -->
 
-With `--group-by`, each clone group goes to its **largest owner** (the most instances; an alphabetical tiebreak): a group split 2 `src` / 1 `lib` appears under `src`. JSON adds `grouped_by` plus a `groups` array. Each bucket carries dedup-aware `stats`, `clone_groups` (each group has `primary_owner` and a per-instance `owner`), and `clone_families`. SARIF results carry `properties.group`, and CodeClimate findings carry a top-level `group` field. Compact and markdown output fall back to ungrouped output with a stderr note.
+With `--group-by`, each clone group goes to its **largest owner** (the most instances; an alphabetical tiebreak): a group split 2 `src` / 1 `lib` appears under `src`. JSON adds `grouped_by` plus a `groups` array. Each bucket carries `key`, dedup-aware `stats`, `findings`, and `clone_families`. Each finding has `details.primary_owner` and an `owner` in each entry of `details.instances[]`. SARIF results carry `properties.group`, and CodeClimate findings carry a top-level `group` field. Compact and markdown output fall back to ungrouped output with a stderr note.
 
 ## Detection Modes
 
 | Mode | Behavior |
 |------|----------|
 | `exact` | Match AST tokens, including identifiers and literals (default) |
-| `structural` | Allow consistent local renames and strip annotations inside functions with bodies |
+| `structural` | Allow consistent local renames and strip annotations inside functions with bodies. Also reports each copy that `exact` reports |
 | `loose` | Normalize all names and literal values |
 
-The deprecated names `strict` and `mild` select `exact`. The name `weak` selects `exact` with `ignoreStringValues: true`. The name `semantic` selects `loose`.
+V4 rejects the v3 mode names `strict`, `mild`, `weak`, and `semantic` with exact replacements (`exact`, `exact` with `ignoreStringValues: true`, and `loose` with `consistentIdentifiers: false` to keep v3 matches). Run `fallow migrate v4 --write` to upgrade v3 configs.
 
 Use `--near` for advisory Type-3 matches. Read `near_clone_groups` for their `similarity`. Only `code-duplication` findings count toward duplication statistics and gates. Omit the threshold to disable it. Zero permits no duplication.
 

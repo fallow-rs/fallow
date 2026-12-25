@@ -100,6 +100,7 @@ test("normalize masks nested measurements without dropping their siblings", () =
   const report = (ms) => ({
     check: { elapsed_ms: ms },
     dead_code: { elapsed_ms: ms },
+    architecture: { elapsed_ms: ms },
     _meta: { check: { type_aware: { phase_timings_ms: { diagnostics: ms, queries: 3 } } } },
     mutants: [{ duration_ms: ms, attempts: [{ duration_ms: ms, status: "timeout" }] }],
   });
@@ -111,11 +112,7 @@ test("normalize masks nested measurements without dropping their siblings", () =
 test("commandArgs maps bare to no arguments and splits the rest", () => {
   assert.deepEqual(commandArgs("bare"), []);
   assert.deepEqual(commandArgs("security"), ["security"]);
-  assert.deepEqual(commandArgs(" duplication  --mode semantic "), [
-    "duplication",
-    "--mode",
-    "semantic",
-  ]);
+  assert.deepEqual(commandArgs(" duplication  --mode loose "), ["duplication", "--mode", "loose"]);
 });
 
 test("parseUserCpu reads the last user line of time -p output", () => {
@@ -481,7 +478,7 @@ test("cache replay keeps its caches out of the project with a relative TMPDIR", 
 test("parseArgs refuses the duplication command in a cache replay", () => {
   const replayArgs = ["--base", "a", "--head", "b", "--cache-replay"];
   assert.throws(
-    () => parseArgs([...replayArgs, "--command", "duplication --mode semantic"]),
+    () => parseArgs([...replayArgs, "--command", "duplication --mode loose"]),
     /cannot check the duplication command/,
   );
   assert.deepEqual(parseArgs([...replayArgs, "--command", "health"]).commands, ["health"]);

@@ -93,6 +93,7 @@ fn test_config_argument_goes_to_vitest() {
         [BinaryConfigFile {
             binary: "vitest".to_string(),
             path: "vitest.e2e.config.ts".to_string(),
+            tsc_emit_override: crate::scripts::TscEmitOverride::None,
         }]
     );
 }

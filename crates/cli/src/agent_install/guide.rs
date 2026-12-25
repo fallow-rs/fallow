@@ -12,7 +12,8 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use super::{
-    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepStatus,
+    Ctx, Harness, MARKER_PREFIX, MARKER_VERSION, Reason, Scope, Step, StepReport, StepRow as _,
+    StepStatus,
 };
 use crate::setup_hooks::{
     AGENTS_BLOCK_START, AgentsOutcome, CLAUDE_GATE_DIR, CODEX_GATE_DIR, GROK_GATE_DIR,
@@ -155,12 +156,11 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
         agents_block_strict(&ctx.root, ctx.strict, &gate_dirs(harnesses)),
     );
 
-    if existing.is_none() {
+    let Some(existing) = existing else {
         if ctx.flags.contains(CtxFlags::DRY_RUN) {
             return base.detail("scaffold with the fallow task map");
         }
-        let info = crate::init::detect_project(&ctx.root);
-        let guide = crate::init::build_agents_guide(&info);
+        let guide = current_guide(&ctx.root);
         if let Err(error) = std::fs::write(&path, guide) {
             return failed(ctx, &path, error);
         }
@@ -169,6 +169,20 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
         }
         return match stamp_authored(&path) {
             Ok(()) => base.detail("scaffolded with the fallow task map"),
+            Err(error) => failed(ctx, &path, error),
+        };
+    };
+
+    if let Some(guide) = refreshed_guide(&ctx.root, &existing) {
+        let base = base.detail("fallow task map updated to this version");
+        if ctx.flags.contains(CtxFlags::DRY_RUN) {
+            return base;
+        }
+        let written = std::fs::write(&path, guide)
+            .and_then(|()| upsert_managed_block(&path, &body, false))
+            .and_then(|_| stamp_authored(&path));
+        return match written {
+            Ok(()) => base,
             Err(error) => failed(ctx, &path, error),
         };
     }
@@ -185,6 +199,53 @@ fn install_agents_guide(ctx: &Ctx, harnesses: &[Harness]) -> StepReport {
         }
         Err(error) => failed(ctx, &path, error),
     }
+}
+
+fn current_guide(root: &Path) -> String {
+    crate::init::build_agents_guide(&crate::init::detect_project(root))
+}
+
+/// The guide of this version for a file that fallow wrote and nobody edited.
+/// The import blocks of the file stay. The caller adds the checks block and
+/// the stamp. `None` when the user edited the file or when the guide is
+/// current.
+fn refreshed_guide(root: &Path, existing: &str) -> Option<String> {
+    if !authored_unmodified(existing) {
+        return None;
+    }
+    let mut text = current_guide(root);
+    if normalized_for_hash(existing).trim_end() == text.trim_end() {
+        return None;
+    }
+    let imports = ALL_IMPORTS
+        .iter()
+        .filter_map(|spec| import_block_bounds(existing, spec.block_key));
+    for (start, end) in imports {
+        text.push('\n');
+        text.push_str(existing[start..end].trim_end());
+        text.push('\n');
+    }
+    Some(text)
+}
+
+/// The lines of the project guide with a command that v4 removed. The guide
+/// has text of the user, so install does not edit these lines.
+pub fn stale_lines(ctx: &Ctx) -> Vec<usize> {
+    let path = ctx.root.join(AGENTS_FILE);
+    if ctx.symlink_on([path.as_path()]).is_some() {
+        return Vec::new();
+    }
+    match read_optional_text(&path) {
+        Ok(Some(text)) if !authored_unmodified(&text) => {
+            crate::migrate::v4::invocations::removed_command_lines(&text)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the file is a guide of an earlier version that install replaces.
+pub fn is_outdated(root: &Path, text: &str) -> bool {
+    refreshed_guide(root, text).is_some()
 }
 
 fn install_import(ctx: &Ctx, spec: ImportSpec) -> StepReport {
@@ -451,13 +512,6 @@ fn recorded_hash(text: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-impl StepReport {
-    pub fn with_status(mut self, status: StepStatus) -> Self {
-        self.status = status;
-        self
-    }
-}
-
 fn failed(ctx: &Ctx, path: &Path, error: impl std::fmt::Display) -> StepReport {
     failed_for(ctx, None, path, error)
 }
@@ -470,3 +524,7 @@ fn failed_for(
 ) -> StepReport {
     StepReport::failed(harness, Step::Guide, Scope::Shared, error.to_string()).path(ctx, path)
 }
+
+#[cfg(test)]
+#[path = "guide_upgrade_tests.rs"]
+mod upgrade_tests;

@@ -221,12 +221,30 @@ fn duplication_and_trace_refuse_a_bad_mode_or_occurrence_count() {
             message(&trace_clone(trace_params).unwrap_err()),
         ]
     };
-    for mode in ["aggressive", "Strict"] {
+    for mode in ["aggressive", "Exact"] {
         for text in refusals(json!({ "mode": mode })) {
             assert!(text.contains(&format!("Invalid mode '{mode}'")), "{text}");
-            for valid in ["strict", "mild", "weak", "semantic"] {
+            for valid in ["exact", "structural", "loose"] {
                 assert!(text.contains(valid), "{text}");
             }
+        }
+    }
+    for (mode, replacement) in [
+        ("strict", "exact"),
+        ("mild", "exact"),
+        ("weak", "exact with normalization.ignoreStringValues: true"),
+        (
+            "semantic",
+            "loose (set normalization.consistentIdentifiers: false to keep v3 matches)",
+        ),
+    ] {
+        for text in refusals(json!({ "mode": mode })) {
+            assert!(
+                text.contains(&format!(
+                    "mode '{mode}' was removed in v4. Use {replacement}."
+                )),
+                "{mode}: {text}"
+            );
         }
     }
     for text in refusals(json!({ "min_occurrences": 1 })) {
@@ -235,6 +253,9 @@ fn duplication_and_trace_refuse_a_bad_mode_or_occurrence_count() {
             "{text}"
         );
         assert!(text.contains("(got 1)"), "{text}");
+    }
+    for text in refusals(json!({ "min_tokens": 0 })) {
+        assert!(text.contains("min_tokens must be at least 1"), "{text}");
     }
     let blank = duplication(json!({ "mode": "" })).expect("a blank mode is not set");
     assert_eq!(blank.mode, None);
@@ -494,6 +515,28 @@ fn security_params_reach_the_options() {
     );
     assert!(!changed.flags.contains(SecurityFlags::CANDIDATES));
     assert!(changed.gate.is_none());
+}
+
+/// `security` takes a ref only from its parameter. The inherited
+/// `FALLOW_CHANGED_SINCE` must not narrow a security scan.
+#[test]
+fn security_takes_the_diff_but_no_ref_from_the_environment() {
+    let options = security::security_options_from_params(
+        &parse(json!({})),
+        None,
+        EnvSnapshot::from_pairs(
+            &[
+                ("FALLOW_DIFF_FILE", "pr.diff"),
+                ("FALLOW_CHANGED_SINCE", "origin/main"),
+            ],
+            None,
+        ),
+    )
+    .expect("security options");
+    let analysis = &options.analysis;
+    assert_eq!(analysis.ambient_diff_file, Some(path("pr.diff")));
+    assert_eq!(analysis.changed_since, None);
+    assert_eq!(analysis.ambient_changed_since, None);
 }
 
 #[test]
@@ -816,7 +859,7 @@ fn trace_clone_params_reach_the_options() {
     let options = trace_clone(json!({
         "file": "src/original.ts",
         "line": 12,
-        "mode": "semantic",
+        "mode": "loose",
         "min_tokens": 80,
         "min_lines": 7,
         "min_occurrences": 3,
@@ -924,5 +967,25 @@ fn validation_errors_use_the_structured_json_body() {
                 "unexpected key '{key}' in {body}"
             );
         }
+    }
+}
+
+#[test]
+fn an_option_value_that_cannot_work_is_refused() {
+    for tolerance in ["zz-bogus", "-1", "NaN%"] {
+        let refusal = analyze(json!({ "tolerance": tolerance })).unwrap_err();
+        assert!(message(&refusal).contains("tolerance"), "{refusal}");
+    }
+    assert!(analyze(json!({ "tolerance": "2%" })).is_ok());
+    let env = EnvSnapshot::none;
+    for refusal in [
+        health::health_options_from_params(&parse(json!({ "max_crap": -1.0 })), None, env())
+            .map(|_| ())
+            .unwrap_err(),
+        audit::audit_options_from_params(&parse(json!({ "max_crap": -1.0 })), None, env())
+            .map(|_| ())
+            .unwrap_err(),
+    ] {
+        assert!(message(&refusal).contains("max_crap"), "{refusal}");
     }
 }

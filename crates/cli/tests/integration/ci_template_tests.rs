@@ -87,3 +87,58 @@ fn gitlab_vendor_refuses_a_link_above_a_missing_vendor_dir() {
     assert_eq!(output.code, 2, "stderr: {}", output.stderr);
     assert!(!outside.join("vendor").exists());
 }
+
+#[test]
+fn gitlab_template_rejects_unsupported_formats_before_vendoring_and_explains_pretty() {
+    let default_yaml = run_fallow_raw(&["setup", "ci-template", "gitlab"]);
+    assert_eq!(default_yaml.code, 0, "stderr: {}", default_yaml.stderr);
+    let explicit_human = run_fallow_raw(&["setup", "ci-template", "gitlab", "--format", "human"]);
+    assert_eq!(explicit_human.code, 0, "stderr: {}", explicit_human.stderr);
+    assert_eq!(default_yaml.stdout, explicit_human.stdout);
+
+    for args in [
+        &["setup", "ci-template", "gitlab", "-f", "json"][..],
+        &["setup", "ci-template", "gitlab", "-f", "sarif"],
+        &["setup", "ci-template", "gitlab", "-qfjson"],
+        &["setup", "ci-template", "gitlab", "-f", "json", "--pretty"],
+    ] {
+        let output = run_fallow_raw(args);
+        assert_eq!(
+            output.code, 2,
+            "{args:?} must exit 2: stdout={} stderr={}",
+            output.stdout, output.stderr
+        );
+        let combined = format!("{}{}", output.stdout, output.stderr);
+        assert!(
+            combined.contains("`fallow setup ci-template` supports only `--format human`."),
+            "{args:?}: {combined}"
+        );
+    }
+
+    let vendor_dir = tempfile::tempdir().expect("tempdir");
+    let vendor_path = vendor_dir.path().join("target");
+    let vendor_arg = vendor_path.to_str().expect("utf8 path");
+    let vendored = run_fallow_raw(&[
+        "setup",
+        "ci-template",
+        "gitlab",
+        "--vendor",
+        vendor_arg,
+        "-f",
+        "json",
+    ]);
+    assert_eq!(vendored.code, 2, "stderr: {}", vendored.stderr);
+    assert!(
+        !vendor_path.exists(),
+        "--vendor must not write files when --format json is rejected"
+    );
+
+    let pretty = run_fallow_raw(&["setup", "ci-template", "gitlab", "--pretty"]);
+    assert_eq!(pretty.code, 2, "stderr: {}", pretty.stderr);
+    assert!(
+        pretty.stderr.contains("YAML template")
+            && !pretty.stderr.contains("--format json --pretty"),
+        "standalone --pretty must give template-specific advice: {}",
+        pretty.stderr
+    );
+}

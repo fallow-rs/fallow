@@ -32,8 +32,19 @@ pub fn by_name(name: &str) -> Option<&'static Template> {
     TEMPLATES.iter().find(|template| template.name == name)
 }
 
-pub fn render(template: &Template, pack_name: &str) -> String {
-    template.body.replace("__PACK_NAME__", pack_name)
+/// The text of a pack file. The globs of a pack are relative to the config
+/// directory, and `package` is the folder below it that the pack describes,
+/// empty for the config directory itself.
+pub fn render(template: &Template, pack_name: &str, package: &std::path::Path) -> String {
+    let mut base = package.to_string_lossy().replace('\\', "/");
+    if !base.is_empty() {
+        base = globset::escape(&base);
+        base.push('/');
+    }
+    template
+        .body
+        .replace("__PACK_NAME__", pack_name)
+        .replace("__BASE__", &base)
 }
 
 #[cfg(test)]
@@ -45,8 +56,15 @@ mod tests {
         for template in TEMPLATES {
             let dir = tempfile::tempdir().expect("create temp dir");
             let rel = format!("{}.jsonc", template.name);
-            std::fs::write(dir.path().join(&rel), render(template, template.name))
-                .expect("write template");
+            std::fs::write(
+                dir.path().join(&rel),
+                render(
+                    template,
+                    template.name,
+                    std::path::Path::new("packages/[web]"),
+                ),
+            )
+            .expect("write template");
             let loaded = fallow_config::load_rule_packs(dir.path(), std::slice::from_ref(&rel))
                 .unwrap_or_else(|errs| panic!("template {} invalid: {errs:?}", template.name));
 

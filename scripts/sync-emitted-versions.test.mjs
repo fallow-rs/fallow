@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -366,12 +367,46 @@ test("a named format version and third-party objects are outside the schema gate
   assert.deepEqual(findSchemaVersions(source), []);
 });
 
-test("an envelope outside the output schema reads its Rust constant", () => {
-  const source = '```json\n{ "kind": "agent-install", "schema_version": 1 }\n```\n';
-  const [site] = findSchemaVersions(source);
-  const constant = readFileSync("crates/cli/src/agent_install/mod.rs", "utf8").match(
-    /pub const SCHEMA_VERSION: u32 = (\d+);/u,
-  )[1];
+test("each root kind gets its version from its root branch", () => {
+  const kinds = schema.definitions.FallowOutput.oneOf.map(
+    (branch) => branch.allOf.find((part) => part.properties?.kind).properties.kind.const,
+  );
+  for (const kind of kinds) {
+    const [site] = findSchemaVersions(
+      `\`\`\`json\n{ "kind": "${kind}", "schema_version": 9 }\n\`\`\`\n`,
+    );
+    const result = resolve(site);
+    if (kind === "hooks-status") {
+      // This report has no `schema_version`, so an example must not show one.
+      assert.equal(result.ok, false, kind);
+    } else {
+      assert.deepEqual(result, { ok: true, raw: "1" }, kind);
+    }
+  }
+  for (const shared of ["hooks-uninstall", "license-deactivate", "telemetry-disable"]) {
+    assert.ok(kinds.includes(shared), shared);
+  }
+});
 
-  assert.deepEqual(resolve(site), { ok: true, raw: constant });
+test("the check reports a stale schema_version in a skill file", () => {
+  const root = mkdtempSync(join(tmpdir(), "fallow-stale-schema-"));
+  try {
+    const file = "npm/fallow/skills/fallow/references/cli/agent.md";
+    mkdirSync(join(root, "docs"), { recursive: true });
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, "docs/output-schema.json"), JSON.stringify(schema));
+    writeFileSync(
+      join(root, file),
+      '```json\n{ "kind": "agent-install", "schema_version": 3 }\n```\n',
+    );
+
+    const { drift } = auditSchemaVersions({ root });
+
+    assert.deepEqual(
+      drift.map((site) => [site.file, site.raw, site.expected.raw]),
+      [[file, "3", "1"]],
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

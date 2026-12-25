@@ -14,13 +14,15 @@ The `dead-code` command excludes these findings. To check both sets of rules, ru
 
 Supply one or more rule codes or groups. Repeat the option or use commas. Use `--skip-rules` to exclude rules. Without a rule list the command reports all enabled architecture rules. Use `--shared-state` for the separate inventory.
 
+The boundary rules default to `error`, so a violation exits 1. They report nothing until the config has `boundaries`. Set `boundary-violation`, `boundary-coverage` or `boundary-call-violation` to `warn` in [`rules`](configuration.md) to report without a failure.
+
 ```json
 {
   "kind": "architecture",
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 45,
   "total_findings": 1,
   "summary": { "by_rule": { "circular-dependency": 1 } },
@@ -41,7 +43,7 @@ Use `analyze` with `kind: "architecture"` in MCP and Node.
 
 With `--group-by`, each group shows its findings under one "Architecture" heading.
 
-Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Bare `fallow --skip-analyses architecture` removes them from the `architecture` section. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. The regression counts follow the narrowed section.
+Bare `fallow --only-analyses architecture` runs the `dead-code` analysis and reports only these findings in the `architecture` section. Its JSON has no `dead_code` section. Bare `fallow --skip-analyses architecture` omits the `architecture` section. The `skipped` list names each absent analysis. The health score, the duplication section and the file that `--save-baseline` writes stay the same as in a run without the value. With `--skip-analyses architecture`, the regression counts follow the narrowed section. With `--only-analyses architecture`, `--fail-on-regression` cannot compare the counts and the run exits 2. Use `fallow architecture --fail-on-regression` for that check.
 
 ## Examples
 

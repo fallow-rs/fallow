@@ -2,9 +2,15 @@
 //! shell scripts, Makefiles and other CI configurations.
 
 use super::super::health_gates::HealthGateOptions;
-use super::super::invocations::{command_notes, rewrite_command_for_migration};
+use super::super::invocations::{
+    bare_duplication_override_notes, command_notes, quoted_commands, rewrite_command_for_migration,
+};
+use super::gate_calls::DataValues;
 use super::threshold_notes::script_threshold;
-use super::{Disabled, Requests, manual_note, manual_replacements};
+use super::{
+    Disabled, Requests, manual_note, manual_replacements, path_replacements, removed_inputs,
+    string_end, support, unused_inputs,
+};
 
 /// Folders that hold no hand-written command of the project.
 const SKIPPED_DIRS: &[&str] = &[
@@ -20,6 +26,10 @@ const SKIPPED_DIRS: &[&str] = &[
     ".turbo",
 ];
 
+/// Files that name the `fallow` package or a path and never run a command.
+/// Their names and extensions do not tell them apart from a file with commands.
+const DATA_FILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json", "CODEOWNERS"];
+
 /// The lines of other project files that run Fallow with a v3 selection
 /// flag. The migration lists them and changes none.
 pub(super) fn other_files(
@@ -28,45 +38,115 @@ pub(super) fn other_files(
     handled: &rustc_hash::FxHashSet<std::path::PathBuf>,
     disabled: &Disabled,
     gates: HealthGateOptions,
-    shared: &mut super::super::config_paths::SharedConfigs,
+    plan: &mut super::super::files::Plan,
 ) -> Result<Vec<(std::path::PathBuf, usize, String)>, String> {
     let mut found = Vec::new();
-    for path in candidates {
-        if !handled.contains(&path) {
-            let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
-            else {
-                continue;
-            };
-            if !source.contains("fallow") || source.contains('\0') {
-                continue;
-            }
-            if disabled.needs_check() {
-                let mut requests = Requests::default();
-                requests.script(&source);
-                disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
-            }
-            for (line, note) in shared.source_notes(root, &path, &source) {
-                found.push((path.clone(), line, note));
-            }
-            for (line, suggestion) in old_selection_lines_for_path(&path, &source, gates) {
-                found.push((path.clone(), line, suggestion));
-            }
-            // A document explains a command and does not gate a build.
-            if !path
-                .extension()
-                .is_some_and(|ext| ext == "md" || ext == "mdx")
-            {
-                let notes = command_notes::file_notes(&source, has_blocks(&path));
-                found.extend(
-                    notes
-                        .into_iter()
-                        .map(|(line, note)| (path.clone(), line, note)),
-                );
-            }
+    let mut managed: Vec<std::path::PathBuf> = Vec::new();
+    for path in candidates
+        .into_iter()
+        .filter(|path| !handled.contains(path))
+    {
+        let Ok(source) = fallow_io::read_guard::read_to_string_inside(root, &path, 1024 * 1024)
+        else {
+            continue;
+        };
+        if !source.contains("fallow") || source.contains('\0') {
+            continue;
         }
+        if support::is_managed_agent_file(root, &path, &source) {
+            managed.push(path);
+            continue;
+        }
+        if is_saved_report(&path, &source) {
+            continue;
+        }
+        if disabled.needs_check() {
+            let mut requests = Requests::default();
+            requests.script(&source);
+            disabled.check(path.strip_prefix(root).unwrap_or(&path), requests)?;
+        }
+        plan.commands.extend(super::gate_commands::of_other_file(
+            &super::display_path(root, &path),
+            &path,
+            &source,
+        ));
+        let mut notes = plan.shared.source_notes(root, &path, &source);
+        notes.extend(file_notes(&path, &source, gates));
+        found.extend(
+            notes
+                .into_iter()
+                .map(|(line, note)| (path.clone(), line, note)),
+        );
     }
     found.sort();
+    managed.sort();
+    if let Some(first) = managed.into_iter().next() {
+        found.push((first, 1, MANAGED_FILES_NOTE.to_owned()));
+    }
     Ok(found)
+}
+
+/// Whether a file is the saved JSON output of a Fallow command. Its
+/// `next_steps` and descriptions name commands that nothing runs.
+fn is_saved_report(path: &std::path::Path, source: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Report {
+        #[serde(rename = "kind")]
+        _kind: String,
+        schema_version: serde_json::Value,
+        elapsed_ms: Option<u64>,
+        protocol_version: Option<u64>,
+    }
+    path.extension().is_some_and(|ext| ext == "json")
+        && serde_json::from_str::<Report>(source).is_ok_and(|report| {
+            (report.schema_version.is_u64() || report.schema_version.is_string())
+                && (report.elapsed_ms.is_some() || report.protocol_version.is_some())
+        })
+}
+
+/// The notes for the commands and the inputs in one file.
+fn file_notes(
+    path: &std::path::Path,
+    source: &str,
+    gates: HealthGateOptions,
+) -> Vec<(usize, String)> {
+    let mut notes = old_selection_lines_for_path(path, source, gates);
+    notes.extend(wrapper_input_notes(path, source));
+    // A document explains a command and does not gate a build.
+    if !path
+        .extension()
+        .is_some_and(|ext| ext == "md" || ext == "mdx")
+    {
+        notes.extend(command_notes::file_notes(source, has_blocks(path)));
+    }
+    notes
+}
+
+/// One note stands for all files that the next install replaces.
+const MANAGED_FILES_NOTE: &str = "Fallow writes this file and the other Fallow agent files. Run `fallow setup agent install` to update them.";
+
+/// The removed and unused wrapper inputs of a composite action, a reusable pipeline or
+/// another YAML file that the migration does not edit.
+fn wrapper_input_notes(path: &std::path::Path, source: &str) -> Vec<(usize, String)> {
+    if path
+        .extension()
+        .is_none_or(|ext| ext != "yml" && ext != "yaml")
+    {
+        return Vec::new();
+    }
+    let Ok(document) = support::yaml::parse_with_locations(source) else {
+        return Vec::new();
+    };
+    [
+        removed_inputs::Wrapper::Action,
+        removed_inputs::Wrapper::GitLab,
+    ]
+    .into_iter()
+    .flat_map(|wrapper| removed_inputs::find(source, document.root(), wrapper))
+    .map(removed_inputs::Found::into_note)
+    .chain(unused_inputs::action_notes(source, document.root()))
+    .chain(unused_inputs::pipeline_notes(source, document.root()))
+    .collect()
 }
 
 fn has_blocks(path: &std::path::Path) -> bool {
@@ -79,7 +159,9 @@ fn has_blocks(path: &std::path::Path) -> bool {
         .is_some_and(|ext| ext == "mk" || ext == "yml" || ext == "yaml")
 }
 
-const ROOT_TASK_RUNNERS: &[&str] = &["mise.toml", ".mise.toml", "justfile", "Justfile"];
+fn is_root_task_runner_name(name: &str) -> bool {
+    matches!(name, "mise.toml" | ".mise.toml") || name.eq_ignore_ascii_case("justfile")
+}
 
 /// Project files can run Fallow from scripts with any name or extension.
 pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
@@ -94,17 +176,25 @@ pub(super) fn command_files(root: &std::path::Path) -> Vec<std::path::PathBuf> {
         .build()
         .filter_map(Result::ok)
         .filter(|entry| {
-            !entry.path_is_symlink() && entry.metadata().is_ok_and(|meta| meta.is_file())
+            !DATA_FILES.iter().any(|name| entry.file_name() == *name)
+                && !entry.path_is_symlink()
+                && entry.metadata().is_ok_and(|meta| meta.is_file())
         })
         .map(ignore::DirEntry::into_path)
         .collect();
-    for name in ROOT_TASK_RUNNERS {
-        let candidate = root.join(name);
-        if !files.contains(&candidate)
-            && std::fs::symlink_metadata(&candidate)
-                .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
-        {
-            files.push(candidate);
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.filter_map(Result::ok) {
+            let file_name = entry.file_name();
+            if !file_name.to_str().is_some_and(is_root_task_runner_name) {
+                continue;
+            }
+            let candidate = entry.path();
+            if !files.contains(&candidate)
+                && std::fs::symlink_metadata(&candidate)
+                    .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
+            {
+                files.push(candidate);
+            }
         }
     }
     files
@@ -461,7 +551,7 @@ fn extract_toml_strings(slice: &str) -> Vec<String> {
 }
 
 fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -> Vec<String> {
-    let rewrite = rewrite_command_for_migration(candidate, gates.preserve);
+    let rewrite = rewrite_command_for_migration(candidate, gates);
     let suggestion = rewrite
         .text
         .map(|text| format!("Use `{}`.", text.trim()))
@@ -470,16 +560,92 @@ fn line_notices(candidate: &str, continuation: &str, gates: HealthGateOptions) -
                 .then(|| manual_note(&rewrite.skipped.join(". "), candidate))
         })
         .or_else(|| {
-            if !candidate.contains("--") {
-                return None;
-            }
-            let hints = manual_replacements(candidate);
+            let hints = if candidate.contains("--") {
+                manual_replacements(candidate, false)
+            } else if quoted_commands::code_spans(candidate).next().is_some() {
+                path_replacements(candidate).join(" ")
+            } else {
+                String::new()
+            };
             (!hints.is_empty()).then_some(hints)
-        });
+        })
+        .or_else(|| quoted_commands::argument_list_note(candidate));
     let mut notices = rewrite.notices;
     notices.extend(script_threshold(continuation, gates));
+    notices.extend(bare_duplication_override_notes(continuation));
     notices.extend(suggestion);
     notices
+}
+
+/// The notes for the string values on one line of a JSON file, such as the
+/// `command` of a hook in an agent settings file.
+fn json_notices(line: &str, gates: HealthGateOptions) -> Vec<String> {
+    let bytes = line.as_bytes();
+    let mut notices = Vec::new();
+    let mut index = 0;
+    let mut key = "";
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            index += 1;
+            continue;
+        }
+        let end = string_end(bytes, index);
+        let is_key = line
+            .get(end..)
+            .is_some_and(|rest| rest.trim_start().starts_with(':'));
+        if is_key {
+            key = line.get(index..end).unwrap_or_default();
+        } else if let Some(text) = line
+            .get(index..end)
+            .filter(|text| text.contains("fallow"))
+            .and_then(|text| serde_json::from_str::<String>(text).ok())
+            .filter(|text| key == "\"command\"" || quoted_commands::can_run_fallow(text))
+        {
+            for notice in line_notices(&text, &text, gates) {
+                if !notices.contains(&notice) {
+                    notices.push(notice);
+                }
+            }
+        }
+        index = end;
+    }
+    notices
+}
+
+/// The JSON keys with a text for a person.
+const TEXT_KEYS: &[&str] = &["\"description\"", "\"message\"", "\"title\""];
+
+/// A line of a JSON file without the texts for a person. A task can have the
+/// name of such a text, so `is_command` tells whether a command starts at a
+/// position of the line.
+fn without_texts(line: &str, is_command: impl Fn(usize) -> bool) -> std::borrow::Cow<'_, str> {
+    if !TEXT_KEYS.iter().any(|key| line.contains(key)) {
+        return line.into();
+    }
+    let bytes = line.as_bytes();
+    let mut kept = String::with_capacity(line.len());
+    let (mut index, mut from) = (0, 0);
+    let mut is_text = false;
+    while index < bytes.len() {
+        if bytes[index] != b'"' {
+            // The text comes directly after its key.
+            is_text &= bytes[index] == b':' || bytes[index].is_ascii_whitespace();
+            index += 1;
+            continue;
+        }
+        let end = string_end(bytes, index).min(bytes.len());
+        if is_text && !is_command(index) {
+            kept.push_str(&line[from..index]);
+            kept.push_str("\"\"");
+            from = end;
+        }
+        is_text = !is_text
+            && TEXT_KEYS.contains(&&line[index..end])
+            && line[end..].trim_start().starts_with(':');
+        index = end;
+    }
+    kept.push_str(&line[from..]);
+    kept.into()
 }
 
 fn old_selection_lines_for_path(
@@ -506,6 +672,10 @@ fn old_selection_lines_for_path(
         }
         return results;
     }
+    let json = path
+        .extension()
+        .is_some_and(|ext| ext == "json" || ext == "jsonc" || ext == "json5");
+    let values = json.then(|| DataValues::parse(source)).flatten();
     let lines: Vec<&str> = source.lines().collect();
     lines
         .iter()
@@ -514,12 +684,25 @@ fn old_selection_lines_for_path(
             if !line.contains("fallow") {
                 return None;
             }
-            let end = lines[index..]
-                .iter()
-                .position(|line| !line.trim_end().ends_with('\\'))
-                .map_or(lines.len(), |count| index + count + 1);
-            let continuation = lines[index..end].join("\n");
-            let notices = line_notices(line, &continuation, gates);
+            let notices = if json {
+                let line = without_texts(line, |column| {
+                    values
+                        .as_ref()
+                        .is_some_and(|values| values.is_command(index, column))
+                });
+                let notices = json_notices(&line, gates);
+                if notices.is_empty() && line.contains("fallow") {
+                    line_notices(&line, &line, gates)
+                } else {
+                    notices
+                }
+            } else {
+                let end = lines[index..]
+                    .iter()
+                    .position(|line| !line.trim_end().ends_with('\\'))
+                    .map_or(lines.len(), |count| index + count + 1);
+                line_notices(line, &lines[index..end].join("\n"), gates)
+            };
             (!notices.is_empty()).then(|| (index + 1, notices.join(" ")))
         })
         .collect()
@@ -530,4 +713,190 @@ fn old_selection_lines_for_path(
 #[cfg(test)]
 pub(super) fn old_selection_lines(source: &str, gates: HealthGateOptions) -> Vec<(usize, String)> {
     old_selection_lines_for_path(std::path::Path::new("script.sh"), source, gates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_files_reports_single_justfile_without_case_duplicate() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(
+            root.join("justfile"),
+            "lint:\n\tfallow check --unused-files\n",
+        )
+        .unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(
+            justfiles,
+            vec![&root.join("justfile")],
+            "expected a single justfile entry, got: {justfiles:?}"
+        );
+    }
+
+    #[test]
+    fn command_files_keeps_gitignored_root_task_runner_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join(".gitignore"), "justfile\nmise.toml\n").unwrap();
+        std::fs::write(
+            root.join("justfile"),
+            "lint:\n\tfallow check --unused-files\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("mise.toml"),
+            "[tasks]\nlint = \"fallow check --unused-files\"\n",
+        )
+        .unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(justfiles, vec![&root.join("justfile")]);
+        assert!(files.contains(&root.join("mise.toml")));
+    }
+
+    #[test]
+    fn command_files_keeps_gitignored_uppercase_justfile_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join(".gitignore"), "JUSTFILE\n").unwrap();
+        std::fs::write(root.join("JUSTFILE"), "lint:\n\t@fallow dupes\n").unwrap();
+
+        let files = command_files(&root);
+        let justfiles: Vec<_> = files
+            .iter()
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("justfile"))
+            })
+            .collect();
+        assert_eq!(
+            justfiles,
+            vec![&root.join("JUSTFILE")],
+            "expected gitignored JUSTFILE once, got: {justfiles:?}"
+        );
+    }
+
+    #[test]
+    fn agent_hook_settings_report_removed_commands() {
+        for (path, line) in [
+            (
+                ".claude/settings.json",
+                r#"{"type": "command", "command": "fallow check --format json"}"#,
+            ),
+            (".codex/hooks.json", r#"{"command": "npx fallow dupes"}"#),
+            (
+                ".cursor/hooks.json",
+                r#"{"command": "sh -c \"fallow check\""}"#,
+            ),
+            (
+                ".lintstagedrc.json",
+                r#"{"*.ts": ["eslint", "fallow check"]}"#,
+            ),
+        ] {
+            let notes = old_selection_lines_for_path(
+                std::path::Path::new(path),
+                line,
+                HealthGateOptions::default(),
+            );
+            assert_eq!(notes.len(), 1, "{path}: {notes:?}");
+            assert!(
+                notes[0].1.contains("fallow dead-code")
+                    || notes[0].1.contains("fallow duplication"),
+                "{path}: {notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_json_message_about_fallow_gets_no_note() {
+        for line in [
+            r#"  "statusMessage": "Checking fallow agent command guard...","#,
+            r#"  "description": "Add \"fallow\" to ignoreDependencies in fallow config""#,
+            r#"  "note": "Add \"react\" to ignoreDependencies in fallow config""#,
+            r#"  "title": "Run `fallow check --unused-files`""#,
+        ] {
+            assert!(
+                old_selection_lines_for_path(
+                    std::path::Path::new("report.json"),
+                    line,
+                    HealthGateOptions::default()
+                )
+                .is_empty(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_with_the_name_of_a_text_keeps_its_note() {
+        let source = r#"{
+  "tasks": {
+    "title": "fallow dupes",
+    "lint": { "description": "fallow dupes" }
+  }
+}"#;
+        let path = std::path::Path::new("deno.json");
+        let notes = old_selection_lines_for_path(path, source, HealthGateOptions::default());
+        assert!(matches!(notes.as_slice(), [(3, _)]), "{notes:?}");
+    }
+
+    #[test]
+    fn only_the_values_of_a_fallow_report_identify_it() {
+        for (fields, expected) in [
+            (r#""schema_version": 1, "protocol_version": 1"#, true),
+            (r#""schema_version": "2", "elapsed_ms": 5"#, true),
+            (r#""schema_version": 1"#, false),
+            (
+                r#""schema_version": 1, "protocol_version": "http/1.1""#,
+                false,
+            ),
+            (r#""schema_version": {}, "protocol_version": 1"#, false),
+            (r#""schema_version": 1, "elapsed_ms": false"#, false),
+        ] {
+            let source = format!(r#"{{"kind": "audit", {fields}}}"#);
+            let path = std::path::Path::new("report.json");
+            assert_eq!(is_saved_report(path, &source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_view_flag_belongs_to_the_command_path() {
+        for (line, expected) in [
+            (
+                "Run `fallow list --boundaries --format json`.",
+                "Use `fallow project boundaries`.",
+            ),
+            ("- Use `fallow dupes` first.", "Use `fallow duplication`."),
+            (
+                "See `fallow review --base main`.",
+                "Use `fallow audit --brief`.",
+            ),
+        ] {
+            assert_eq!(
+                old_selection_lines(line, HealthGateOptions::default()),
+                vec![(1, expected.to_owned())],
+                "{line}"
+            );
+        }
+        let prose = "The fallow config file and `fallow dead-code` stay.";
+        assert!(old_selection_lines(prose, HealthGateOptions::default()).is_empty());
+    }
 }

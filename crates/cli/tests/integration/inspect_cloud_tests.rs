@@ -557,7 +557,7 @@ fn inspect_cloud_reads_browser_and_caller_signals() {
     );
 }
 
-pub const DEVICE_START: &str = r#"{"data":{"deviceCode":"dev-code","userCode":"ABCD-EFGH","verificationUri":"https://fallow.cloud/device","expiresIn":900,"interval":0}}"#;
+pub const DEVICE_START: &str = r#"{"data":{"deviceCode":"dev-code","userCode":"ABCD-EFGH","verificationUri":"http://localhost:5173/device","expiresIn":900,"interval":0}}"#;
 const DEVICE_PENDING: &str =
     r#"{"error":true,"message":"Authorization pending","code":"authorization_pending"}"#;
 pub const DEVICE_TOKEN: &str = r#"{"data":{"licenseJwt":"jwt","apiKey":{"id":"key_1","key":"fallow_read_k1_fromlogin","prefix":"fallow_read_k1_fro","type":"read","name":"fallow cloud login (ci-box)"}}}"#;
@@ -684,7 +684,7 @@ fn cloud_login_names_the_owner_rule_when_the_cloud_mints_no_key() {
     let (dir, home) = project();
     let token = r#"{"data":{"licenseJwt":"jwt","apiKeyError":{"code":"owner_required","message":"Only an organization owner can create an API key. The CLI is signed in without one."}}}"#;
     let start = DEVICE_START.replace(
-        "https://fallow.cloud/device",
+        "http://localhost:5173/device",
         "http://127.0.0.1:5173/device",
     );
     let (endpoint, _captured, handle) = serve(vec![(200, start), (200, token.to_owned())]);

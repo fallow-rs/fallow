@@ -10,7 +10,9 @@ mod ledger_collections;
 #[path = "audit_keys_styling.rs"]
 mod styling;
 
-pub(crate) use styling::{styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff};
+pub(crate) use styling::{
+    styling_finding_is_introduced, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,
+};
 
 use collection::AuditCollection;
 

@@ -190,8 +190,18 @@ pub struct ConfigOverride {
     /// Setting one here triggers an `override-rule-ineffective` diagnostic
     /// pointing to the supported option.
     ///
-    /// For most other rules, an override cannot turn on detection if the rule
-    /// is `off` at the top level.
+    /// When a rule is `off` at the top level, an override can turn it on only if
+    /// it is a security rule or one of `absent-component-prop`,
+    /// `added-dependency`, `added-suppression`, `code-duplication`,
+    /// `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`,
+    /// `high-cognitive-complexity`, `high-crap-score`,
+    /// `high-cyclomatic-complexity`, `introduced-clone-group`,
+    /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
+    /// `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
+    /// `code-duplication` markers), `test-only-branch`, `test-only-export`,
+    /// `thin-wrapper` and `weakened-test`. The detector of each other rule does
+    /// not run, and fallow reports the entry as an `override-rule-ineffective`
+    /// diagnostic.
     #[serde(default, deserialize_with = "super::rules::deserialize_override_rules")]
     pub rules: PartialRulesConfig,
 }
@@ -248,6 +258,9 @@ fallow_types::flag_set! {
         /// for a rule: the side-effect check of `fallow mutation` reads the sink
         /// sites. Set before the session parses.
         SECURITY_FACTS_REQUESTED,
+        /// The run plans mutants. When the analysis finds no test file, the
+        /// default test files of `mutation.runner` are test entry points.
+        DEFAULT_TEST_FILES,
         /// Production mode for this analysis pass: test/spec/story/dev files are
         /// excluded from discovery. Out of [`FallowConfig::resolve`] this is the
         /// global `production` bool ([`super::ProductionConfig::global`]); the
@@ -519,31 +532,16 @@ const NON_DETECTION_CONFIG_KEYS: &[&str] = &[
     "cache",
 ];
 
-/// Serialize `value` with every object key sorted, so a map field gives the
-/// same bytes whatever its insertion order.
-fn canonical_json(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(map) => {
-            let mut entries: Vec<(String, serde_json::Value)> = map.into_iter().collect();
-            sort_rows(&mut entries, |a, b| a.0.cmp(&b.0));
-            serde_json::Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, value)| (key, canonical_json(value)))
-                    .collect(),
-            )
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(canonical_json).collect())
-        }
-        other => other,
-    }
+/// The JSON text of `value` with every object key sorted, so a map field
+/// gives the same bytes whatever its insertion order.
+fn canonical_json(mut value: serde_json::Value) -> String {
+    value.sort_all_objects();
+    value.to_string()
 }
 
 fn canonical_json_string<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .map(canonical_json)
-        .map(|value| value.to_string())
         .unwrap_or_default()
 }
 
@@ -555,7 +553,7 @@ fn detection_config_json(config: &FallowConfig) -> String {
             map.shift_remove(*key);
         }
     }
-    canonical_json(value).to_string()
+    canonical_json(value)
 }
 
 /// Default per-file size ceiling (in megabytes) for source discovery. A value

@@ -46,15 +46,20 @@ fn project(files: &[(&str, &str)]) -> TempDir {
     tmp
 }
 
-/// The project root without links. The macOS temp directory is behind one, and
-/// the resolved view prints an absolute path below a linked root.
-fn resolved_root(tmp: &TempDir) -> PathBuf {
-    dunce::canonicalize(tmp.path()).unwrap()
+/// The project root without links, and on Unix also through a link in `links`.
+fn roots_with_link(tmp: &TempDir, links: &TempDir) -> Vec<PathBuf> {
+    let real = dunce::canonicalize(tmp.path()).unwrap();
+    let link = links.path().join("linked-root");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    [real, link]
+        .into_iter()
+        .filter(|root| root.exists())
+        .collect()
 }
 
 fn config(tmp: &TempDir, args: &[&str], env: &[(&str, &str)]) -> CommandOutput {
-    let root = resolved_root(tmp);
-    let mut all = vec!["config", "show", "--root", root.to_str().unwrap()];
+    let mut all = vec!["config", "show", "--root", tmp.path().to_str().unwrap()];
     all.extend_from_slice(args);
     run_fallow_raw_with_env(&all, env)
 }
@@ -129,6 +134,34 @@ fn plain_config_ignores_a_broken_plugin_file() {
     );
     let printed = parse_json(&output);
     assert!(printed.get("plugins").is_some(), "{printed:#}");
+}
+
+/// The JSON shows `warn` for `unused-class-member`, but a type-aware run can
+/// give `error` to a finding while the config does not set the rule.
+#[test]
+fn plain_config_notes_the_severity_of_a_confirmed_class_member() {
+    let on = r#"{"typeAware":{"enabled":true}}"#;
+    let on_in_audit = r#"{"audit":{"typeAware":true}}"#;
+    let rule_set = r#"{"typeAware":{"enabled":true},"rules":{"unused-class-member":"warn"}}"#;
+    let check = |file: &str, args: &[&str], env: &[(&str, &str)], noted: bool| {
+        let tmp = project(&[(".fallowrc.json", file)]);
+        let output = config(&tmp, args, env);
+        let case = format!("{file} {args:?} {env:?}: {}", output.stderr);
+
+        assert_eq!(output.code, 0, "{case}");
+        let printed = parse_json(&output);
+        assert_eq!(printed["rules"]["unused-class-member"], "warn", "{case}");
+        let notes = output.stderr.matches("rules.unused-class-member").count();
+        assert_eq!(notes, usize::from(noted), "{case}");
+    };
+
+    check(on, &[], &[], true);
+    check(on_in_audit, &[], &[], true);
+    check("{}", &[], &[("FALLOW_TYPE_AWARE", "1")], true);
+    check("{}", &[], &[], false);
+    check(on, &[], &[("FALLOW_TYPE_AWARE", "0")], false);
+    check(rule_set, &[], &[], false);
+    check(on, &["--quiet"], &[], false);
 }
 
 #[test]
@@ -473,19 +506,223 @@ fn resolved_view_shows_the_winning_project_list_relative_to_the_root() {
         ),
         ("tsconfig.json", "{}"),
     ]);
-    let path = resolved_root(&tmp).join("tsconfig.json");
-    let output = config(
-        &tmp,
-        &["--resolved", "--type-aware-project", path.to_str().unwrap()],
-        &[("FALLOW_TYPE_AWARE_PROJECTS", "other.json")],
-    );
-    assert_eq!(output.code, 0, "{}", output.stdout);
+    let links = TempDir::new().unwrap();
+    for root in roots_with_link(&tmp, &links) {
+        let path = root.join("tsconfig.json");
+        let output = run_fallow_raw_with_env(
+            &[
+                "config",
+                "show",
+                "--root",
+                root.to_str().unwrap(),
+                "--resolved",
+                "--type-aware-project",
+                path.to_str().unwrap(),
+            ],
+            &[("FALLOW_TYPE_AWARE_PROJECTS", "other.json")],
+        );
+        assert_eq!(output.code, 0, "{}", output.stdout);
+        assert_eq!(
+            parse_json(&output)["settings"]["type_aware_projects"],
+            serde_json::json!({
+                "value": ["tsconfig.json"],
+                "scope": "global",
+                "source": {"kind": "given", "origin": {"kind": "flag", "name": "--type-aware-project"}}
+            }),
+            "root: {}",
+            root.display()
+        );
+    }
+}
+
+#[test]
+fn resolved_view_reports_default_production_when_config_omits_it() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    for (filename, content) in [
+        (".fallowrc.json", r#"{"rules":{"unused-export":"warn"}}"#),
+        ("fallow.toml", "entry = [\"src/index.ts\"]\n"),
+    ] {
+        let tmp = project(&[(filename, content)]);
+        let output = config(&tmp, &["--resolved"], &[]);
+        assert_eq!(
+            output.code, 0,
+            "{filename}\nstdout: {}\nstderr: {}",
+            output.stdout, output.stderr
+        );
+        let view = parse_json(&output);
+        for analysis in ["dead_code", "duplication", "health"] {
+            assert_eq!(
+                view["analyses"][analysis]["production"]["value"], false,
+                "{filename} {analysis}\n{view:#}"
+            );
+            assert_eq!(
+                view["analyses"][analysis]["production"]["source"], default_source,
+                "{filename} {analysis}\n{view:#}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resolved_view_cites_config_for_explicit_production_false_and_partial_object() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    let explicit_false = project(&[(".fallowrc.json", r#"{"production":false}"#)]);
+    let output = config(&explicit_false, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    let global_source = serde_json::json!({
+        "kind": "config-file",
+        "file": ".fallowrc.json",
+        "key": "production",
+    });
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], global_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let partial = project(&[(".fallowrc.json", r#"{"production":{"health":true}}"#)]);
+    let output = config(&partial, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["health"]["production"]["value"], true);
     assert_eq!(
-        parse_json(&output)["settings"]["type_aware_projects"],
+        view["analyses"]["health"]["production"]["source"],
         serde_json::json!({
-            "value": ["tsconfig.json"],
-            "scope": "global",
-            "source": {"kind": "given", "origin": {"kind": "flag", "name": "--type-aware-project"}}
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.health",
         })
     );
+    for analysis in ["dead_code", "duplication"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], default_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let explicit_per_analysis_false =
+        project(&[(".fallowrc.json", r#"{"production":{"deadCode":false}}"#)]);
+    let output = config(&explicit_per_analysis_false, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["dead_code"]["production"]["value"], false);
+    assert_eq!(
+        view["analyses"]["dead_code"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.deadCode",
+        })
+    );
+    for analysis in ["duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], false);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], default_source,
+            "{analysis}\n{view:#}"
+        );
+    }
+}
+
+#[test]
+fn resolved_view_attributes_production_to_supplying_file_in_extends_chain() {
+    let default_source = serde_json::json!({ "kind": "default", "rule": "production-off" });
+
+    let inherited_global = project(&[
+        ("base.json", r#"{"production":true}"#),
+        (".fallowrc.json", r#"{"extends":"./base.json"}"#),
+    ]);
+    let output = config(&inherited_global, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    let base_global = serde_json::json!({
+        "kind": "config-file",
+        "file": "base.json",
+        "key": "production",
+    });
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"], base_global,
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let split_extends = project(&[
+        ("base.json", r#"{"production":{"deadCode":true}}"#),
+        (
+            ".fallowrc.json",
+            r#"{"extends":"./base.json","production":{"health":true}}"#,
+        ),
+    ]);
+    let output = config(&split_extends, &["--resolved"], &[]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let view = parse_json(&output);
+    assert_eq!(view["analyses"]["dead_code"]["production"]["value"], true);
+    assert_eq!(
+        view["analyses"]["dead_code"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": "base.json",
+            "key": "production.deadCode",
+        })
+    );
+    assert_eq!(view["analyses"]["health"]["production"]["value"], true);
+    assert_eq!(
+        view["analyses"]["health"]["production"]["source"],
+        serde_json::json!({
+            "kind": "config-file",
+            "file": ".fallowrc.json",
+            "key": "production.health",
+        })
+    );
+    assert_eq!(
+        view["analyses"]["duplication"]["production"]["value"],
+        false
+    );
+    assert_eq!(
+        view["analyses"]["duplication"]["production"]["source"],
+        default_source
+    );
+}
+
+#[test]
+fn resolved_view_preserves_env_and_flag_production_precedence_with_config_file() {
+    let tmp = project(&[(".fallowrc.json", r#"{"production":false}"#)]);
+
+    let from_env = config(&tmp, &["--resolved"], &[("FALLOW_PRODUCTION", "true")]);
+    assert_eq!(from_env.code, 0, "{}", from_env.stderr);
+    let view = parse_json(&from_env);
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"],
+            serde_json::json!({ "kind": "environment", "name": "FALLOW_PRODUCTION" }),
+            "{analysis}\n{view:#}"
+        );
+    }
+
+    let from_flag = config(
+        &tmp,
+        &["--resolved", "--production"],
+        &[("FALLOW_PRODUCTION", "false")],
+    );
+    assert_eq!(from_flag.code, 0, "{}", from_flag.stderr);
+    let view = parse_json(&from_flag);
+    for analysis in ["dead_code", "duplication", "health"] {
+        assert_eq!(view["analyses"][analysis]["production"]["value"], true);
+        assert_eq!(
+            view["analyses"][analysis]["production"]["source"],
+            serde_json::json!({
+                "kind": "given",
+                "origin": { "kind": "flag", "name": "--production" }
+            }),
+            "{analysis}\n{view:#}"
+        );
+    }
 }

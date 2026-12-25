@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use serde::Deserialize;
 
 use super::FallowConfig;
 
@@ -121,25 +122,7 @@ impl ConfigFormat {
     }
 }
 
-/// Deep-merge two JSON values. `base` is lower-priority, `overlay` is higher.
-/// Objects: merge field by field. Arrays/scalars: overlay replaces base.
-fn deep_merge_json(base: &mut serde_json::Value, overlay: serde_json::Value) {
-    match (base, overlay) {
-        (serde_json::Value::Object(base_map), serde_json::Value::Object(overlay_map)) => {
-            super::rule_groups::apply_sink_group(base_map, &overlay_map);
-            for (key, value) in overlay_map {
-                if let Some(base_value) = base_map.get_mut(&key) {
-                    deep_merge_json(base_value, value);
-                } else {
-                    base_map.insert(key, value);
-                }
-            }
-        }
-        (base, overlay) => {
-            *base = overlay;
-        }
-    }
-}
+use super::merge::deep_merge_json;
 
 pub(super) fn parse_config_to_value(path: &Path) -> Result<serde_json::Value, miette::Report> {
     parse_config_to_value_in(path, true)
@@ -174,6 +157,16 @@ fn parse_config_to_value_in(
                 };
                 miette::miette!("Failed to parse config file {}: {reason}", path.display())
             })?;
+            // Reject non-finite TOML floats before converting to JSON:
+            // `serde_json::to_value` silently turns `nan`, `inf`, and `-inf` into `null`.
+            reject_non_finite_toml_floats(&toml_value, &mut Vec::new()).map_err(|reason| {
+                let detail = if inside {
+                    reason
+                } else {
+                    "non-finite float is not allowed".to_owned()
+                };
+                miette::miette!("Failed to parse config file {}: {detail}", path.display())
+            })?;
             serde_json::to_value(toml_value).map_err(|e| {
                 miette::miette!(
                     "Failed to convert TOML to JSON for {}: {}",
@@ -190,6 +183,41 @@ fn parse_config_to_value_in(
             };
             miette::miette!("Failed to parse config file {}: {reason}", path.display())
         }),
+    }
+}
+
+fn reject_non_finite_toml_floats(
+    value: &toml::Value,
+    path: &mut Vec<String>,
+) -> Result<(), String> {
+    match value {
+        toml::Value::Float(f) if !f.is_finite() => {
+            let location = if path.is_empty() {
+                "root".to_owned()
+            } else {
+                path.join(".")
+            };
+            Err(format!(
+                "non-finite float `{f}` at `{location}` is not allowed"
+            ))
+        }
+        toml::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                path.push(format!("[{index}]"));
+                reject_non_finite_toml_floats(item, path)?;
+                path.pop();
+            }
+            Ok(())
+        }
+        toml::Value::Table(table) => {
+            for (key, item) in table {
+                path.push(key.clone());
+                reject_non_finite_toml_floats(item, path)?;
+                path.pop();
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
@@ -335,12 +363,13 @@ fn resolve_package_exports(pkg: &serde_json::Value, package_dir: &Path) -> Optio
 }
 
 fn find_config_in_npm_package(
+    config_dir: &Path,
     package_dir: &Path,
     source_config: &Path,
 ) -> Result<PathBuf, miette::Report> {
     let pkg_json_path = package_dir.join("package.json");
     if pkg_json_path.exists() {
-        let scope = crate::project_scope_base(source_config.parent().unwrap_or(package_dir));
+        let scope = crate::project_scope_base(config_dir);
         let content = crate::PackageJson::read_source_in_scope(&scope, &pkg_json_path)
             .map_err(|e| miette::miette!("Failed to read {}: {}", pkg_json_path.display(), e))?;
         let pkg: serde_json::Value = serde_json::from_str(&content)
@@ -459,7 +488,7 @@ fn resolve_npm_package_in(
                     ))
                 }
             } else {
-                find_config_in_npm_package(&candidate, source_config)
+                find_config_in_npm_package(config_dir, &candidate, source_config)
             };
         }
         dir = d.parent();
@@ -627,6 +656,10 @@ struct ExtendsResolver {
     overrides: FxHashMap<PathBuf, serde_json::Value>,
     /// When set, refuse any `extends` target outside this canonical root before reading it.
     confined_root: Option<PathBuf>,
+    /// The project root of the load, when the caller knows it.
+    project_root: Option<PathBuf>,
+    /// Per-analysis `production` provenance of the most recently resolved config.
+    production_sources: super::ProductionSources,
 }
 
 /// Config sources in the order that the load merges their own keys: the
@@ -660,6 +693,8 @@ struct ResolvedConfig {
     /// cached value again. It is empty when the walk does not record the
     /// merge order.
     merge_order: MergeOrder,
+    /// Per-analysis `production` provenance of this resolved config.
+    production_sources: super::ProductionSources,
 }
 
 impl ExtendsResolver {
@@ -678,6 +713,8 @@ impl ExtendsResolver {
             local_topo: Vec::new(),
             overrides: FxHashMap::default(),
             confined_root: None,
+            project_root: None,
+            production_sources: super::ProductionSources::default(),
         }
     }
 
@@ -689,6 +726,18 @@ impl ExtendsResolver {
     fn with_confined_root(mut self, root: PathBuf) -> Self {
         self.confined_root = Some(root);
         self
+    }
+
+    /// The directory where the search for an `npm:` package of a remote config
+    /// starts. A remote config has no directory of its own, so the project
+    /// owns the package. The process directory can be another project.
+    fn npm_base(&self) -> Result<PathBuf, miette::Report> {
+        let config_dir = || Some(self.local_files.first()?.parent()?.to_path_buf());
+        if let Some(base) = self.project_root.clone().or_else(config_dir) {
+            return Ok(base);
+        }
+        std::env::current_dir()
+            .map_err(|e| miette::miette!("Cannot find the directory for an npm: config: {e}"))
     }
 
     /// Record the merge order of the walk. A normal load does not need it.
@@ -796,6 +845,7 @@ impl ExtendsResolver {
     fn reuse_resolved(&mut self, identity: &ConfigResourceId) -> Option<serde_json::Value> {
         let resolved = self.resolved.get(identity)?;
         let value = resolved.value.clone();
+        self.production_sources = resolved.production_sources.clone();
         if self.record_merge_order {
             let order = resolved.merge_order.clone();
             self.append_to_parent_order(&order);
@@ -814,6 +864,7 @@ impl ExtendsResolver {
             ResolvedConfig {
                 value: value.clone(),
                 merge_order,
+                production_sources: self.production_sources.clone(),
             },
         );
     }
@@ -837,7 +888,9 @@ impl ExtendsResolver {
         if self.migrating {
             migration::canonicalize_source_aliases(&mut value);
         }
+        let own_sources = super::ProductionSources::from_local_value(&value, path);
         if extends.is_empty() {
+            self.production_sources = own_sources;
             return Ok(value);
         }
 
@@ -873,14 +926,16 @@ impl ExtendsResolver {
         let targets = keep_last_entries(targets, extends_target_key);
         check_extends_count(targets.len(), &path.display().to_string()).map_err(outside_error)?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());
+        let mut sources = super::ProductionSources::default();
         for target in targets {
             let base = match target {
                 ExtendsTarget::Remote(url) => self.resolve_remote(url, depth + 1)?,
                 ExtendsTarget::Local(target) => self.resolve_local(&target, depth + 1)?,
             };
-            deep_merge_json(&mut merged, base);
+            sources.take_and_merge(&mut merged, base, &mut self.production_sources);
         }
-        deep_merge_json(&mut merged, value);
+        sources.merge_into(&mut merged, value, own_sources);
+        self.production_sources = sources;
         Ok(merged)
     }
     fn resolve_remote(
@@ -942,7 +997,9 @@ impl ExtendsResolver {
         let extends = extract_extends(&mut value, &url_display)?;
         super::banned_dependencies::canonicalize_remote_value(&mut value, &url_display)?;
         super::rule_groups::prepare(&mut value, self.migrating)?;
+        let own_sources = super::ProductionSources::from_remote_value(&value, &url_display);
         if extends.is_empty() {
+            self.production_sources = own_sources;
             return Ok(value);
         }
 
@@ -955,6 +1012,7 @@ impl ExtendsResolver {
         });
         check_extends_count(extends.len(), &format!("remote config {url_display}"))?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());
+        let mut sources = super::ProductionSources::default();
         for entry in &extends {
             let base = if starts_with_url_prefix(entry, HTTPS_PREFIX) {
                 self.resolve_remote(entry, depth + 1)?
@@ -967,14 +1025,9 @@ impl ExtendsResolver {
                     url_display
                 ));
             } else if let Some(npm_specifier) = entry.strip_prefix(NPM_PREFIX) {
-                let cwd = std::env::current_dir().map_err(|e| {
-                    miette::miette!(
-                        "Cannot resolve npm: specifier from URL-sourced config: \
-                         failed to determine current directory: {e}"
-                    )
-                })?;
                 let path_placeholder = PathBuf::from(&url_display);
-                let npm_path = resolve_npm_package(&cwd, npm_specifier, &path_placeholder)?;
+                let npm_path =
+                    resolve_npm_package(&self.npm_base()?, npm_specifier, &path_placeholder)?;
                 self.resolve_local(&npm_path, depth + 1)?
             } else {
                 return Err(miette::miette!(
@@ -983,9 +1036,10 @@ impl ExtendsResolver {
                      instead. Got: '{entry}'"
                 ));
             };
-            deep_merge_json(&mut merged, base);
+            sources.take_and_merge(&mut merged, base, &mut self.production_sources);
         }
-        deep_merge_json(&mut merged, value);
+        sources.merge_into(&mut merged, value, own_sources);
+        self.production_sources = sources;
         Ok(merged)
     }
 }
@@ -1049,8 +1103,8 @@ fn collect_unknown_rule_keys(merged: &serde_json::Value) -> Vec<super::rules::Un
 }
 
 /// `MAJOR.MINOR.PATCH` as a comparable triple. Deliberately not a full semver
-/// parser: the config field mirrors the release tag format, which the release
-/// workflow already constrains to exactly three numbers.
+/// parser: the config field names a stable release, which has exactly three
+/// numbers.
 fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
     let mut parts = value.split('.');
     let triple = (
@@ -1059,6 +1113,16 @@ fn version_triple(value: &str) -> Option<(u64, u64, u64)> {
         parts.next()?.parse().ok()?,
     );
     parts.next().is_none().then_some(triple)
+}
+
+/// True when the running binary has the fields of the `declared` release. A
+/// release candidate such as `4.0.0-rc.1` has the config fields of `4.0.0`, so
+/// the comparison ignores the prerelease and build parts of `running`.
+fn binary_meets_floor(running: &str, declared: (u64, u64, u64)) -> bool {
+    let core = running
+        .split_once(['-', '+'])
+        .map_or(running, |(core, _)| core);
+    version_triple(core).is_none_or(|current| current >= declared)
 }
 
 /// Refuse a config written for a newer binary before `deny_unknown_fields`
@@ -1089,10 +1153,7 @@ fn assert_binary_meets_minimum_version(
     })?;
 
     let running = env!("CARGO_PKG_VERSION");
-    let Some(current) = version_triple(running) else {
-        return Ok(());
-    };
-    if current >= declared {
+    if binary_meets_floor(running, declared) {
         return Ok(());
     }
 
@@ -1104,58 +1165,11 @@ fn assert_binary_meets_minimum_version(
     ))
 }
 
-fn validate_rule_names(
-    path: &Path,
-    merged: &serde_json::Value,
-    local_values: &[super::outside_root::LocalValue],
-) -> Result<(), miette::Report> {
-    let Some(finding) = collect_unknown_rule_keys(merged).into_iter().next() else {
-        return Ok(());
-    };
+#[path = "parsing_rule_names.rs"]
+mod rule_names;
 
-    // Top-level rules merge by name. An override index belongs to the file
-    // that supplied the entire array. Only show keys from project files.
-    let mut sources = local_values
-        .iter()
-        .filter(|value| value.inside)
-        .filter(|value| {
-            if finding.context == "rules" {
-                value
-                    .value
-                    .get("rules")
-                    .is_some_and(|rules| rules.get(&finding.key).is_some())
-            } else {
-                value.value.get("overrides") == merged.get("overrides")
-            }
-        });
-    let path = match (sources.next(), sources.next()) {
-        (Some(value), None) => &value.path,
-        (None, _) if super::outside_root::has_outside(local_values) => {
-            return Err(super::outside_root::merged_error(path, local_values));
-        }
-        _ => path,
-    };
-    let hint = if let Some(codes) = super::rules::group_rule_codes(&finding.key) {
-        format!(". Set these rules separately: '{}'.", codes.join("', '"))
-    } else if let Some(code) = super::rules::replacement_rule_code(&finding.key) {
-        format!(". Use '{code}'.")
-    } else {
-        finding.suggestion.map_or_else(
-            || {
-                ". Correct or remove the rule. If the rule needs a newer version of fallow, \
-             set minimumVersion and upgrade fallow."
-                    .to_owned()
-            },
-            |name| format!(" (did you mean '{name}'?)"),
-        )
-    };
-    Err(miette::miette!(
-        "unknown rule '{}' in {} of {}{hint}",
-        finding.key.escape_debug(),
-        finding.context,
-        path.display()
-    ))
-}
+#[path = "parsing_removed_keys.rs"]
+mod removed_keys;
 
 /// Return the lower-precedence config names from [`CONFIG_NAMES`] that ALSO
 /// exist in `dir`, given that `chosen_index` is the index of the first-match
@@ -1364,17 +1378,21 @@ impl FallowConfig {
         let source_root = options.head_root.as_deref().unwrap_or(&root);
         let policy_base = super::config_path_base(source_root, path);
         let base = super::path_base::checkout_base(&root, source_root, &policy_base);
+        let source_root = source_root.to_path_buf();
         let mut resolver = ExtendsResolver::new(options);
+        resolver.project_root = Some(source_root);
         let mut merged = resolver.resolve_local(path, 0)?;
+        let production_sources = std::mem::take(&mut resolver.production_sources);
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
-            return Self::from_merged(path, merged, &resolver.local_values);
+            return Self::from_merged(path, &merged, &resolver.local_values, production_sources);
         }
         // Validate the authored document first. Projection must not hide a
         // malformed glob or an unknown key in a rule outside this package.
         let mut authored = merged.clone();
         super::path_base::normalize_anchors(&mut authored);
-        let original = Self::from_merged(path, authored, &resolver.local_values)?;
+        let original =
+            Self::from_merged(path, &authored, &resolver.local_values, production_sources)?;
         let paths = super::path_base::project(
             &mut merged,
             base,
@@ -1382,11 +1400,12 @@ impl FallowConfig {
             &policy_base,
             &original.outside_keys,
         );
-        let mut config: Self = serde_json::from_value(merged)
+        let mut config = Self::deserialize(&merged)
             .map_err(|_| miette::miette!("Invalid config after resolving project paths"))?;
         config.outside_keys = original.outside_keys;
         config.type_aware.require_explicit = original.type_aware.require_explicit;
-        config.paths = paths;
+        config.production_sources = original.production_sources;
+        config.set_paths(paths);
         config.check_merged_values()?;
         Ok(config)
     }
@@ -1429,40 +1448,17 @@ impl FallowConfig {
 
     fn from_merged(
         path: &Path,
-        merged: serde_json::Value,
+        merged: &serde_json::Value,
         local_values: &[super::outside_root::LocalValue],
+        production_sources: super::ProductionSources,
     ) -> Result<Self, miette::Report> {
         let outside_keys = super::outside_root::OutsideKeys::from_values(local_values);
-        assert_binary_meets_minimum_version(path, &merged, &outside_keys)?;
-        if merged.get("duplicates").is_some() {
-            return Err(miette::miette!(
-                "duplicates was removed in v4. Use duplication. {}",
-                fallow_types::MIGRATE_V4_HINT
-            ));
-        }
-        for (section, key, replacement) in [
-            ("audit", "dupes", "audit.duplication"),
-            ("production", "dupes", "production.duplication"),
-            ("baselines", "dupes", "baselines.duplication"),
-            ("workspaces", "packages", "workspaces.patterns"),
-            ("audit", "failOnWarnings", "audit.failOnFindings"),
-            ("audit", "deadCodeBaseline", "baselines.dead_code"),
-            ("audit", "healthBaseline", "baselines.health"),
-            ("audit", "dupesBaseline", "baselines.duplication"),
-            ("regression", "baseline", "the --regression-baseline option"),
-            ("baselines", "deadCode", "baselines.dead_code"),
-        ] {
-            if merged[section].get(key).is_some() {
-                return Err(miette::miette!(
-                    "{section}.{key} was removed in v4. Use {replacement}. {}",
-                    fallow_types::MIGRATE_V4_HINT
-                ));
-            }
-        }
-        validate_rule_names(path, &merged, local_values)?;
+        assert_binary_meets_minimum_version(path, merged, &outside_keys)?;
+        removed_keys::check(path, merged, local_values)?;
+        rule_names::check(path, merged, local_values)?;
 
         let require_explicit = merged.pointer("/typeAware/require").is_some();
-        let mut config: Self = serde_json::from_value(merged).map_err(|e| {
+        let mut config = Self::deserialize(merged).map_err(|e| {
             if super::outside_root::has_outside(local_values) {
                 return super::outside_root::merged_error(path, local_values);
             }
@@ -1472,6 +1468,7 @@ impl FallowConfig {
         })?;
         config.outside_keys = outside_keys;
         config.type_aware.require_explicit = require_explicit;
+        config.production_sources = production_sources;
         warn_on_unknown_workspace_keys(path, config.workspaces.as_ref(), &config.outside_keys);
         config.check_merged_values()?;
         Ok(config)
@@ -1715,6 +1712,33 @@ impl FallowConfig {
         }
     }
 
+    /// Find the config file path without loading it, surfacing refused config
+    /// symlinks as errors instead of treating them as absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a discovered config entry is a refused symlink.
+    pub fn try_find_config_path(start: &Path) -> Result<Option<PathBuf>, String> {
+        let mut dir = start;
+        loop {
+            for name in CONFIG_NAMES {
+                let candidate = dir.join(name);
+                if entry_present(&candidate) {
+                    check_discovered_config(dir, &candidate)?;
+                    return Ok(Some(candidate));
+                }
+            }
+            if is_repo_root(dir) {
+                break;
+            }
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+            dir = parent;
+        }
+        Ok(None)
+    }
+
     /// Find the config file path without loading it.
     /// Searches the same locations as `find_and_load`.
     ///
@@ -1722,22 +1746,7 @@ impl FallowConfig {
     /// search stops there, as the load stops there with an error.
     #[must_use]
     pub fn find_config_path(start: &Path) -> Option<PathBuf> {
-        let mut dir = start;
-        loop {
-            for name in CONFIG_NAMES {
-                let candidate = dir.join(name);
-                if entry_present(&candidate) {
-                    return check_discovered_config(dir, &candidate)
-                        .is_ok()
-                        .then_some(candidate);
-                }
-            }
-            if is_repo_root(dir) {
-                break;
-            }
-            dir = dir.parent()?;
-        }
-        None
+        Self::try_find_config_path(start).ok().flatten()
     }
 
     /// Find and load config, searching from `start` up to the project root.

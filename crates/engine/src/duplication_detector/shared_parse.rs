@@ -8,6 +8,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::cache::TokenCacheEntry;
+use super::exact_copies::exact_copies_config;
 use super::normalize::{HashedToken, NormalizationPlan, normalize_and_hash_plan};
 use super::tokenize::{
     FileTokens, ParsedScript, TokenStream, TypeStripping, standard_script_source_type,
@@ -17,7 +18,7 @@ use super::{
     DuplicationConfig, IgnoreSet, TokenizeOutcome, TokenizedFile, build_ignore_set, stale_markers,
     token_cache_entry, without_byte_order_mark,
 };
-use crate::suppress::{self, Rule};
+use crate::suppress::{self, Rule, Suppression};
 
 /// Number of hash-map shards used by [`SharedParseTokens`] to avoid global
 /// mutex contention across parallel parser threads.
@@ -39,12 +40,13 @@ pub(super) enum SharedParseEntry {
         line_count: usize,
         source_digest: super::SourceDigest,
     },
-    /// Non-focus file without suppression markers: keeps only hashed tokens
-    /// and line count until shingle prefiltering selects the file as a clone
-    /// candidate.
+    /// Non-focus file without suppression markers: keeps only hashed tokens,
+    /// line count and the content digest until shingle prefiltering selects
+    /// the file as a clone candidate.
     Deferred {
         hashed_tokens: Vec<HashedToken>,
         line_count: usize,
+        source_digest: super::SourceDigest,
     },
     /// Non-focus file without suppression markers and fewer than `min_tokens`
     /// tokens.
@@ -108,6 +110,8 @@ pub struct SharedParseTokens {
     compact_min_tokens: Option<usize>,
     /// The tokens of each file, sharded by path hash.
     entries: [Mutex<FxHashMap<PathBuf, SharedParseEntry>>; SHARED_PARSE_SHARDS],
+    /// The tokens for the exact comparison of [`exact_copies_config`].
+    exact: Option<Box<Self>>,
 }
 
 #[cfg(test)]
@@ -156,7 +160,10 @@ impl SharedParseTokens {
     /// time of this call as the time before the source reads.
     #[must_use]
     pub fn new(root: &Path, config: &DuplicationConfig) -> Self {
-        Self::new_inner(root, config, None, None)
+        Self {
+            exact: exact_copies_config(config).map(|config| Box::new(Self::new(root, &config))),
+            ..Self::new_inner(root, config, None, None)
+        }
     }
 
     /// An empty store for an uncached exact-clone analysis that compacts
@@ -171,7 +178,11 @@ impl SharedParseTokens {
             && super::consistency_scope_for_plan(normalization)
                 == super::ConsistencyScope::Disabled)
             .then_some(config.min_tokens);
-        Self::new_inner(root, config, None, compact_min_tokens)
+        Self {
+            exact: exact_copies_config(config)
+                .map(|config| Box::new(Self::new_compact(root, &config))),
+            ..Self::new_inner(root, config, None, compact_min_tokens)
+        }
     }
 
     /// An empty store for an uncached focused exact-clone analysis.
@@ -186,7 +197,11 @@ impl SharedParseTokens {
         focus_files: &FxHashSet<PathBuf>,
     ) -> Self {
         let focused = (!config.near).then(|| FocusedDeferral::new(focus_files, config.min_tokens));
-        Self::new_inner(root, config, focused, None)
+        Self {
+            exact: exact_copies_config(config)
+                .map(|config| Box::new(Self::new_focused(root, &config, focus_files))),
+            ..Self::new_inner(root, config, focused, None)
+        }
     }
 
     fn new_inner(
@@ -215,6 +230,7 @@ impl SharedParseTokens {
             focused,
             compact_min_tokens,
             entries: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
+            exact: None,
         }
     }
 
@@ -249,6 +265,24 @@ impl SharedParseTokens {
                     == super::ConsistencyScope::Disabled;
         }
         true
+    }
+
+    /// An empty store for a run that tokenizes each file itself, and whose
+    /// token cache, scope and delta slot `input` describes.
+    pub(super) fn for_input(input: &super::TokenizeCorpusInput<'_>) -> Self {
+        let (root, config) = (input.root, input.config);
+        if input.cache_root.is_some() || input.retain_full_corpus {
+            return Self::new(root, config);
+        }
+        match input.focus_files {
+            Some(focus_files) => Self::new_focused(root, config, focus_files),
+            None => Self::new_compact(root, config),
+        }
+    }
+
+    /// The tokens for the exact comparison of [`exact_copies_config`].
+    pub(super) fn exact(&self) -> Option<&Self> {
+        self.exact.as_deref()
     }
 
     /// The time before the parse read the sources.
@@ -287,18 +321,45 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
         {
             return;
         }
-        let parsed = ParsedScript {
-            source: program.source,
-            parser_source: program.parser_source,
-            source_type: program.source_type,
-            program: program.program,
-        };
+        if let Some(exact) = &self.exact {
+            exact.observe(program);
+        }
+        self.record(
+            program.path,
+            &ParsedScript {
+                source: program.source,
+                parser_source: program.parser_source,
+                source_type: program.source_type,
+                program: program.program,
+            },
+        );
+    }
+
+    /// Only a full entry can reach the token cache, and a later run reads the
+    /// problem from there.
+    fn observe_parse_errors(&self, path: &Path, error_count: u32, panicked: bool) {
+        if let Ok(mut entries) = self.entries[shard_index(path)].lock()
+            && let Some(SharedParseEntry::Full(entry)) = entries.get_mut(path)
+        {
+            entry.parse_problem = Some(super::source_problems::ParseProblem {
+                error_count,
+                panicked,
+                nesting_limit: None,
+            });
+        }
+    }
+}
+
+impl SharedParseTokens {
+    /// Store the tokens of the parse of `path`, a standard JS/TS file that no
+    /// ignore pattern skips.
+    pub(super) fn record(&self, path: &Path, parsed: &ParsedScript<'_, '_>) {
         if let Some(focused) = &self.focused
-            && !focused.is_focus(program.path)
-            && !program.source.contains("fallow-")
+            && !focused.is_focus(path)
+            && !parsed.source.contains("fallow-")
         {
             let file_tokens = tokenize_js_ts_program_without_source(
-                &parsed,
+                parsed,
                 self.type_stripping,
                 self.skip_imports,
             );
@@ -312,16 +373,17 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
                     SharedParseEntry::Deferred {
                         hashed_tokens,
                         line_count,
+                        source_digest: super::SourceDigest::of(parsed.source),
                     }
                 };
-            self.insert(program.path.to_path_buf(), entry);
+            self.insert(path.to_path_buf(), entry);
             return;
         }
         if let Some(min_tokens) = self.compact_min_tokens
-            && !program.source.contains("fallow-")
+            && !parsed.source.contains("fallow-")
         {
             let file_tokens = tokenize_js_ts_program_without_source(
-                &parsed,
+                parsed,
                 self.type_stripping,
                 self.skip_imports,
             );
@@ -330,26 +392,40 @@ impl fallow_extract::ProgramObserver for SharedParseTokens {
             } else {
                 let hashed_tokens =
                     normalize_and_hash_plan(&file_tokens.tokens, self.normalization);
-                let exact = file_tokens.tokens.into_exact();
+                let exact = file_tokens.tokens.to_exact();
                 SharedParseEntry::Compact {
                     hashed_tokens,
                     exact,
                     atomic_invocation_spans: file_tokens.atomic_invocation_spans,
                     literal_argument_spans: file_tokens.literal_argument_spans,
                     line_count: file_tokens.line_count,
-                    source_digest: super::SourceDigest::of(program.source),
+                    source_digest: super::SourceDigest::of(parsed.source),
                 }
             };
-            self.insert(program.path.to_path_buf(), entry);
+            self.insert(path.to_path_buf(), entry);
             return;
         }
-        let file_tokens = tokenize_js_ts_program(&parsed, self.type_stripping, self.skip_imports);
-        let entry = token_cache_entry(program.source, file_tokens, self.normalization);
-        self.insert(
-            program.path.to_path_buf(),
-            SharedParseEntry::Full(Box::new(entry)),
-        );
+        let file_tokens = tokenize_js_ts_program(parsed, self.type_stripping, self.skip_imports);
+        let entry = token_cache_entry(parsed.source, file_tokens, self.normalization);
+        self.insert(path.to_path_buf(), SharedParseEntry::Full(Box::new(entry)));
     }
+}
+
+/// The markers of a file too small to hold a clone, or `None` when the file
+/// has no marker to check.
+pub(super) fn small_file_outcome(
+    path: &Path,
+    suppressions: &[Suppression],
+    range_problems: Vec<fallow_types::suppress::RangeMarkerProblem>,
+) -> Option<TokenizeOutcome> {
+    let markers = stale_markers::stale_check_markers(suppressions);
+    (!markers.is_empty() || !range_problems.is_empty()).then(|| {
+        TokenizeOutcome::TooSmall(super::SmallFileMarkers {
+            path: path.to_path_buf(),
+            suppressions: markers,
+            range_problems,
+        })
+    })
 }
 
 /// Convert a [`TokenCacheEntry`] into a [`TokenizeOutcome`].
@@ -357,20 +433,12 @@ pub(super) fn tokenized_file_from_entry(
     path: &Path,
     mut entry: TokenCacheEntry,
     metadata: Option<std::fs::Metadata>,
-    cache_hit: bool,
     min_tokens: usize,
 ) -> Option<TokenizeOutcome> {
     let suppressions = std::mem::take(&mut entry.suppressions);
     let range_problems = std::mem::take(&mut entry.range_problems);
     if entry.file_tokens.tokens.is_empty() || entry.hashed_tokens.len() < min_tokens {
-        let markers = stale_markers::stale_check_markers(&suppressions);
-        return (!markers.is_empty() || !range_problems.is_empty()).then(|| {
-            TokenizeOutcome::TooSmall(super::SmallFileMarkers {
-                path: path.to_path_buf(),
-                suppressions: markers,
-                range_problems,
-            })
-        });
+        return small_file_outcome(path, &suppressions, range_problems);
     }
     let file_suppressed = suppress::is_file_suppressed(&suppressions, Rule::CodeDuplication);
     Some(TokenizeOutcome::Tokenized(Box::new(TokenizedFile {
@@ -378,12 +446,12 @@ pub(super) fn tokenized_file_from_entry(
         hashed_tokens: std::mem::take(&mut entry.hashed_tokens),
         file_tokens: entry.file_tokens,
         metadata,
-        cache_hit,
         suppressions,
         range_problems,
         file_suppressed,
         detail: super::TokenDetail::Full,
         source_digest: None,
+        parse_problem: entry.parse_problem,
     })))
 }
 
@@ -417,19 +485,21 @@ pub(super) fn tokenized_file_from_shared(
                     literal_argument_spans,
                     source: String::new(),
                     line_count,
+                    parse_status: super::token_types::ParseStatus::Clean,
                 },
                 metadata,
-                cache_hit: false,
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
                 detail: super::TokenDetail::Exact(exact),
                 source_digest: Some(source_digest),
+                parse_problem: None,
             })))
         }
         SharedParseEntry::Deferred {
             hashed_tokens,
             line_count,
+            source_digest,
         } => {
             if hashed_tokens.len() < min_tokens {
                 return None;
@@ -444,18 +514,19 @@ pub(super) fn tokenized_file_from_shared(
                     literal_argument_spans: Vec::new(),
                     source: String::new(),
                     line_count,
+                    parse_status: super::token_types::ParseStatus::Clean,
                 },
                 metadata,
-                cache_hit: false,
                 suppressions: Vec::new(),
                 range_problems: Vec::new(),
                 file_suppressed: false,
-                detail: super::TokenDetail::Deferred,
+                detail: super::TokenDetail::Deferred(source_digest),
                 source_digest: None,
+                parse_problem: None,
             })))
         }
         SharedParseEntry::Full(entry) => {
-            tokenized_file_from_entry(path, *entry, metadata, false, min_tokens)
+            tokenized_file_from_entry(path, *entry, metadata, min_tokens)
         }
     }
 }
@@ -463,9 +534,10 @@ pub(super) fn tokenized_file_from_shared(
 /// Hydrate full [`FileTokens`] from disk for surviving deferred candidate
 /// files before clone detection.
 ///
-/// Always recomputes `hashed_tokens` from the hydrated tokens so token hashes
-/// and spans stay consistent with one source snapshot. Runs in parallel when
-/// more than one deferred file remains.
+/// A file that changed after its first read leaves `files`. The shingle filter
+/// and the corpus totals used the hashes of the first read, so the new content
+/// must not enter the report. Runs in parallel when more than one deferred file
+/// remains.
 pub(super) fn hydrate_deferred_files(
     files: &mut Vec<TokenizedFile>,
     type_stripping: TypeStripping,
@@ -474,19 +546,22 @@ pub(super) fn hydrate_deferred_files(
 ) {
     let deferred_count = files
         .iter()
-        .filter(|file| matches!(file.detail, super::TokenDetail::Deferred))
+        .filter(|file| matches!(file.detail, super::TokenDetail::Deferred(_)))
         .count();
     if deferred_count == 0 {
         return;
     }
     let hydrate_one = |file: &mut TokenizedFile| -> bool {
-        if !matches!(file.detail, super::TokenDetail::Deferred) {
+        let super::TokenDetail::Deferred(expected) = file.detail else {
             return true;
-        }
+        };
         let Ok(raw) = std::fs::read_to_string(&file.path) else {
             return false;
         };
         let source = without_byte_order_mark(&raw);
+        if super::SourceDigest::of(source) != expected {
+            return false;
+        }
         let file_tokens =
             tokenize_file_with_options(&file.path, source, type_stripping, skip_imports);
         file.hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, normalization);

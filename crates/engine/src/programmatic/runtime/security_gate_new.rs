@@ -3,7 +3,7 @@
 //! The gate keeps only the candidates on the changed lines and drives a
 //! dedicated exit code.
 
-use fallow_output::{DiffIndex, ProgrammaticError};
+use fallow_output::{DiffIndex, ProgrammaticError, RequestName};
 use std::path::Path;
 
 use fallow_types::results::AnalysisResults;
@@ -50,7 +50,7 @@ pub(super) fn resolve<'a>(
         return Ok(Some(GateNewDiff::Shared(shared)));
     }
     let Some(git_ref) = opts.changed_since else {
-        return Err(input_error(NEEDS_DIFF_SOURCE));
+        return Err(missing_diff_error(opts));
     };
     match crate::changed_files::try_get_changed_diff(opts.root(), git_ref) {
         Ok(text) => Ok(Some(GateNewDiff::Owned(Box::new(
@@ -60,6 +60,25 @@ pub(super) fn resolve<'a>(
             "fallow security --gate could not compute the diff for '{git_ref}': {}",
             err.describe()
         ))),
+    }
+}
+
+/// Why the gate has no diff: the call gave none, or the given one did not
+/// apply. The failed run has no report with `request_outcomes`, so the error
+/// carries the source and the reason. The message of that outcome does not fit
+/// here, because it says that the run reports all findings.
+fn missing_diff_error(opts: &PreparedSecurity<'_>) -> ProgrammaticError {
+    let requests = opts.host.request_outcomes();
+    let diff = requests
+        .as_ref()
+        .and_then(|requests| requests.get(RequestName::DiffFilter));
+    match diff.and_then(|diff| Some((&diff.requested, diff.reason.as_deref()?))) {
+        Some((source, reason)) => input_error(format!(
+            "fallow security --gate new cannot use the diff of {source} ({reason}). Check that \
+             the file exists and is the complete output of plain `git diff`, run from the \
+             repository root."
+        )),
+        None => input_error(NEEDS_DIFF_SOURCE),
     }
 }
 

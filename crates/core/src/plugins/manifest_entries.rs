@@ -1076,7 +1076,6 @@ mod tests {
         .unwrap();
 
         let ext = ExternalPluginDef {
-            schema: None,
             name: "kibana".to_string(),
             detection: None,
             enablers: vec![],
@@ -1104,6 +1103,7 @@ mod tests {
             tooling_dependencies: vec![],
             used_exports: vec![],
             used_class_members: vec![],
+            ..Default::default()
         };
 
         let rules = evaluate_manifest_entries(&ext, root, None);
@@ -1153,7 +1153,6 @@ mod tests {
 
     fn plugin_with(rules: Vec<ManifestEntryRule>) -> ExternalPluginDef {
         ExternalPluginDef {
-            schema: None,
             name: "kibana".to_string(),
             detection: None,
             enablers: vec![],
@@ -1166,6 +1165,7 @@ mod tests {
             tooling_dependencies: vec![],
             used_exports: vec![],
             used_class_members: vec![],
+            ..Default::default()
         }
     }
 

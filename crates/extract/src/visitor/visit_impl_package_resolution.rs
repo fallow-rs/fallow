@@ -313,7 +313,7 @@ fn reference_directive_attribute<'c>(content: &'c str, name: &str) -> Option<(&'
 /// The package that a resolution specifier names: everything before the
 /// first `/`, or before the second `/` for a scoped package. A subpath, such
 /// as `pkg/lib/tsc`, resolves inside the package, so it names `pkg` too.
-fn package_from_resolution_specifier(specifier: &str) -> Option<String> {
+pub(super) fn package_from_resolution_specifier(specifier: &str) -> Option<String> {
     if !is_package_resolution_specifier(specifier) {
         return None;
     }

@@ -118,6 +118,7 @@ fn sample_results_with_f1_tail(root: &Path) -> AnalysisResults {
 
 fn sample_duplication_report(root: &Path) -> DuplicationReport {
     let group = CloneGroup {
+        handle: None,
         instances: vec![
             CloneInstance {
                 file: root.join("src/a.ts"),
@@ -321,12 +322,52 @@ fn f1_stream_check_matches_value_oracle_with_production_tail_fields() {
     assert_compact_pretty_same_order(&compact_out, &pretty_out);
 }
 
+/// A zero count for a rule of the other command reads as a check that passed.
+#[test]
+fn each_check_report_counts_only_its_own_rules() {
+    let root = Path::new("/project");
+    let results = AnalysisResults::default();
+    for envelope in [CheckEnvelope::DeadCode, CheckEnvelope::Architecture] {
+        let make_input = || CheckJsonOutputInput {
+            envelope,
+            results: &results,
+            root,
+            elapsed: Duration::ZERO,
+            config_fixable: false,
+            meta: None,
+            extras: CheckJsonExtraOutputs::default(),
+            workspace_diagnostics: Vec::new(),
+            next_steps: Vec::new(),
+            telemetry_analysis_run_id: None,
+        };
+        let mut streamed = Vec::new();
+        write_check_wire_json(&mut streamed, make_input(), false, false).expect("stream check");
+        let streamed: serde_json::Value = serde_json::from_slice(&streamed).expect("valid JSON");
+        let value = render_check_value_oracle(make_input(), false, false);
+        let value: serde_json::Value = serde_json::from_str(&value).expect("valid JSON");
+        assert_eq!(streamed, value, "{envelope:?}");
+
+        let architecture = envelope == CheckEnvelope::Architecture;
+        let summary = streamed["summary"].as_object().expect("summary");
+        for key in crate::ARCHITECTURE_RESULT_KEYS {
+            assert_eq!(
+                summary.contains_key(*key),
+                architecture,
+                "{envelope:?} {key}"
+            );
+        }
+        assert_eq!(summary.contains_key("unused_files"), !architecture);
+        assert_eq!(summary["total_findings"], 0);
+    }
+}
+
 #[test]
 fn f1_stream_check_abstain_and_baseline_match_value_oracle() {
     let root = Path::new("/project");
     let mut results = sample_results_with_f1_tail(root);
     results.unused_load_data_keys_global_abstain = true;
     let extras = CheckJsonExtraOutputs {
+        production: true,
         baseline: Some(BaselineMatch {
             matched: 3,
             entries: 5,
@@ -366,11 +407,18 @@ fn f1_stream_check_abstain_and_baseline_match_value_oracle() {
 #[test]
 fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
     let root = Path::new("/project");
-    let results = sample_results_with_f1_tail(root);
+    let mut results = sample_results_with_f1_tail(root);
     let dup_report = sample_duplication_report(root);
     let dup_payload = DuplicationReportPayload::<TestMetadata>::from_report(&dup_report);
     let dup_baseline = sample_staleness();
-    let health = sample_health_report(root);
+    // The health report repeats the chain of the dead-code results. The second
+    // chain is only in the health report.
+    results.prop_drilling_chains[0].finding_id = Some("dc1:shared".to_owned());
+    let shared = results.prop_drilling_chains[0].clone();
+    let mut health_only = shared.clone();
+    health_only.finding_id = Some("dc1:health-only".to_owned());
+    let mut health = sample_health_report(root);
+    health.prop_drilling_chains = vec![shared, health_only];
 
     let mut compact_out = String::new();
     let mut pretty_out = String::new();
@@ -420,6 +468,21 @@ fn f2_stream_combined_matches_value_oracle_with_duplication_baseline() {
         }
     }
     assert_compact_pretty_same_order(&compact_out, &pretty_out);
+
+    let report: serde_json::Value = serde_json::from_str(&compact_out).expect("json");
+    let chains = |section: &str| -> Vec<&str> {
+        report[section]["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .filter(|row| row["rule"] == "prop-drilling")
+            .filter_map(|row| row["finding_id"].as_str())
+            .collect()
+    };
+    assert_eq!(chains("dead_code"), ["dc1:shared"]);
+    assert_eq!(chains("health"), ["dc1:health-only"]);
+    assert_eq!(report["health"]["summary"]["by_rule"]["prop-drilling"], 1);
+    assert_eq!(report["summary"]["by_rule"]["prop-drilling"], 2);
 }
 
 #[test]
@@ -429,6 +492,7 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
         let mut results = sample_results_with_f1_tail(root);
         results.unused_load_data_keys_global_abstain = abstain;
         let extras = CheckJsonExtraOutputs {
+            production: true,
             baseline: Some(BaselineMatch {
                 matched: 3,
                 entries: 5,
@@ -480,6 +544,79 @@ fn f3_stream_combined_matches_value_oracle_with_baseline_regression_and_abstain(
                 actual, expected,
                 "combined dead_code section order mismatch (abstain={abstain}, pretty={pretty})"
             );
+        }
+    }
+}
+
+/// The streaming writer and the render model omit the same section. The section
+/// that stays holds the baseline and regression data of the shared analysis.
+#[test]
+fn stream_combined_omits_the_section_that_skipped_names() {
+    use crate::{SkipReasonName, SkippedAnalysis, SkippedAnalysisName};
+    let root = Path::new("/project");
+    for (name, present, absent) in [
+        (SkippedAnalysisName::DeadCode, "architecture", "dead_code"),
+        (
+            SkippedAnalysisName::Architecture,
+            "dead_code",
+            "architecture",
+        ),
+    ] {
+        let mut results = sample_results_with_f1_tail(root);
+        if name == SkippedAnalysisName::Architecture {
+            results.exclude_architecture();
+        } else {
+            results = AnalysisResults::default();
+        }
+        let extras = CheckJsonExtraOutputs {
+            production: true,
+            baseline: Some(BaselineMatch {
+                matched: 3,
+                entries: 5,
+            }),
+            baseline_staleness: Some(sample_staleness()),
+            ..CheckJsonExtraOutputs::default()
+        };
+        for explain in [false, true] {
+            let make_input = || CombinedJsonOutputInput::<TestMetadata> {
+                package_baselines: Vec::new(),
+                gate_outcomes: None,
+                request_outcomes: None,
+                check: Some(CombinedCheckJsonSection {
+                    results: &results,
+                    root,
+                    elapsed: Duration::from_millis(5),
+                    config_fixable: false,
+                    extras: extras.clone(),
+                }),
+                duplication: None,
+                health: None,
+                root,
+                elapsed: Duration::from_millis(10),
+                explain,
+                type_aware: None,
+                health_type_aware: None,
+                workspace_diagnostics: Vec::new(),
+                next_steps: Vec::new(),
+                telemetry_analysis_run_id: None,
+                skipped: vec![SkippedAnalysis {
+                    analysis: name,
+                    reason: SkipReasonName::NotRequested,
+                    config_key: None,
+                }],
+            };
+            let expected = render_combined_value_oracle(make_input(), None, false);
+            let mut actual = Vec::new();
+            write_combined_wire_json(&mut actual, make_input(), None, None, false)
+                .expect("stream combined");
+            let actual = String::from_utf8(actual).expect("utf8");
+            assert_eq!(actual, expected, "{absent} (explain={explain})");
+            let report: serde_json::Value = serde_json::from_str(&actual).expect("json");
+            assert!(report.get(absent).is_none(), "{report}");
+            assert_eq!(report[present]["baseline"]["matched"], 3, "{report}");
+            assert!(report["baseline_staleness"][present].is_object());
+            assert_eq!(report["_meta"].get(present).is_some(), explain, "{report}");
+            assert!(report["_meta"].get(absent).is_none(), "{report}");
         }
     }
 }

@@ -19,7 +19,7 @@
 //! The recorder also collects each package manifest below `node_modules` that
 //! the resolver read, for [`crate::installed_versions`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -31,9 +31,21 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use crate::crossed_paths::{CrossedPaths, CrossedRecorder, Found};
 use crate::installed_versions::PARALLEL_MIN;
+use crate::outside_probes::OutsideProbes;
+use crate::resolve::{extract_package_name, is_bare_specifier};
 
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Active>>> = const { RefCell::new(None) };
+    /// True while the current task records paths inside installed packages.
+    static INSTALLED: Cell<bool> = const { Cell::new(false) };
+}
+
+struct InstalledGuard(bool);
+
+impl Drop for InstalledGuard {
+    fn drop(&mut self) {
+        INSTALLED.set(self.0);
+    }
 }
 
 struct ScopeGuard(Option<Arc<Active>>);
@@ -49,9 +61,22 @@ struct Active {
     scopes: Vec<PathBuf>,
     /// Root-relative missed paths.
     paths: DashSet<PathBuf, FxBuildHasher>,
+    /// Root-relative missed paths of [`MissRecorder::in_installed_scope`].
+    installed_paths: DashSet<PathBuf, FxBuildHasher>,
+    /// Absolute missed paths of [`MissRecorder::in_installed_scope`] outside
+    /// the project root.
+    outside_paths: DashSet<PathBuf, FxBuildHasher>,
+    /// Absolute found paths of the same scope in `node_modules` directories:
+    /// each one outside the project root, and each link.
+    outside_found: DashSet<PathBuf, FxBuildHasher>,
+    /// Absolute paths of the manifests that a lookup of the same scope read.
+    lookup_manifests: DashSet<PathBuf, FxBuildHasher>,
     /// Read package manifests below `node_modules`, spelled as
     /// [`crate::installed_versions::manifest_key`] gives them.
     package_manifests: DashSet<String, FxBuildHasher>,
+    /// Requested packages with a dot in the name, such as `foo.css` for
+    /// `foo.css/theme`.
+    dotted_packages: DashSet<String, FxBuildHasher>,
     crossed: CrossedRecorder,
 }
 
@@ -72,7 +97,12 @@ impl MissRecorder {
         Self(Some(Arc::new(Active {
             scopes,
             paths: DashSet::with_hasher(FxBuildHasher),
+            installed_paths: DashSet::with_hasher(FxBuildHasher),
+            outside_paths: DashSet::with_hasher(FxBuildHasher),
+            outside_found: DashSet::with_hasher(FxBuildHasher),
+            lookup_manifests: DashSet::with_hasher(FxBuildHasher),
             package_manifests: DashSet::with_hasher(FxBuildHasher),
+            dotted_packages: DashSet::with_hasher(FxBuildHasher),
             crossed: CrossedRecorder::new(root, files),
         })))
     }
@@ -82,6 +112,19 @@ impl MissRecorder {
     pub(crate) fn in_scope<T>(&self, task: impl FnOnce() -> T) -> T {
         let _guard = ScopeGuard(CURRENT.replace(self.0.clone()));
         task()
+    }
+
+    /// Like [`Self::in_scope`], and also record each path inside a package and
+    /// outside the project root. A build step or a manual edit can change what
+    /// is there without a change to an install marker.
+    pub(crate) fn in_installed_scope<T>(&self, task: impl FnOnce() -> T) -> T {
+        let _guard = InstalledGuard(INSTALLED.replace(true));
+        self.in_scope(task)
+    }
+
+    /// False when this run records nothing.
+    pub(crate) const fn is_recording(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Stop, with the same `files` as [`Self::start`].
@@ -99,6 +142,11 @@ impl MissRecorder {
             .iter()
             .filter_map(|path| key.record(&active.scopes[0], &path))
             .collect();
+        let installed_paths: Vec<String> = active
+            .installed_paths
+            .iter()
+            .filter_map(|path| key.record_installed(&active.scopes[0], &path))
+            .collect();
         let mut missed = MissedProbes {
             key,
             crossed: active.crossed.finish(&discovered),
@@ -109,6 +157,29 @@ impl MissRecorder {
         missed
             .dirs
             .retain(|entry| !discovered.contains(Path::new(&entry.dir)));
+        let extensions = crate::resolve::build_extensions(&[]);
+        for entry in &mut missed.dirs {
+            if is_below_node_modules(Path::new(&entry.dir)) {
+                let scope = entry
+                    .dir
+                    .rsplit('/')
+                    .next()
+                    .filter(|name| name.starts_with('@'));
+                drop_extension_probes(&mut entry.names, &extensions, |name| match scope {
+                    Some(scope) => active.dotted_packages.contains(&format!("{scope}/{name}")),
+                    None => active.dotted_packages.contains(name),
+                });
+            }
+        }
+        // The extension filter above is for imports, so these paths join after
+        // it.
+        missed.add_paths(installed_paths);
+        missed.outside = OutsideProbes::new(
+            &active.scopes[0],
+            active.outside_paths.iter().map(|path| path.clone()),
+            active.outside_found.iter().map(|path| path.clone()),
+            active.lookup_manifests.iter().map(|path| path.clone()),
+        );
         let mut package_manifests: Vec<String> = active
             .package_manifests
             .iter()
@@ -143,6 +214,7 @@ pub struct MissedProbes {
     pub(crate) key: ProbeKey,
     /// The directories and links on the way to each found path.
     pub(crate) crossed: CrossedPaths,
+    outside: OutsideProbes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -176,6 +248,14 @@ impl MissedProbes {
         }
     }
 
+    fn add_paths(&mut self, mut paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        paths.extend(self.paths());
+        self.dirs = Self::from_paths(paths).dirs;
+    }
+
     /// The number of missed paths.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -188,9 +268,12 @@ impl MissedProbes {
         self.dirs.is_empty()
     }
 
-    /// True when a missed path exists below `root` now.
+    /// True when a missed path exists now, below `root` or outside it.
     #[must_use]
     pub(crate) fn any_exists(&self, root: &Path) -> bool {
+        if self.outside.changed(root) {
+            return true;
+        }
         let check = |entry: &MissedDir| {
             let dir = root.join(&entry.dir);
             // A missing directory holds none of the names, and the creation
@@ -214,6 +297,7 @@ impl MissedProbes {
     pub(crate) fn has_plain_paths(&self) -> bool {
         self.key.has_plain_paths()
             && self.crossed.has_plain_paths()
+            && self.outside.has_plain_paths()
             && self.dirs.iter().all(|entry| {
                 (entry.dir.is_empty() || is_plain_relative(&entry.dir))
                     && entry.names.iter().all(|name| {
@@ -236,12 +320,69 @@ impl MissedProbes {
     }
 }
 
+/// Drop `<package>.ts` and the like from the sorted missed names in a
+/// `node_modules` directory.
+///
+/// For an import of a missing package, the resolver checks the package
+/// directory and then one file for each extension. No install and no link
+/// makes such a file, and the check of each name costs a system call on a warm
+/// run. A name with further extensions, such as `x.ts` with `x.ts.js`, was
+/// itself imported. `.js` is a usual end of a package name, as in `chart.js`,
+/// so those names stay. A name that `is_requested` accepts stays too: for
+/// `foo.css/theme`, the resolver checks only the directory `foo.css`.
+fn drop_extension_probes(
+    names: &mut Vec<String>,
+    extensions: &[String],
+    is_requested: impl Fn(&str) -> bool,
+) {
+    let missed = std::mem::take(names);
+    let is_missed = |name: &str| {
+        missed
+            .binary_search_by(|other| other.as_str().cmp(name))
+            .is_ok()
+    };
+    let is_extension_probe = |name: &str| {
+        extensions
+            .iter()
+            .filter(|extension| *extension != ".js")
+            .any(|extension| name.strip_suffix(extension.as_str()).is_some_and(is_missed))
+            && !is_missed(&format!("{name}.js"))
+            && !is_requested(name)
+    };
+    *names = missed
+        .iter()
+        .filter(|name| !is_extension_probe(name))
+        .cloned()
+        .collect();
+}
+
+/// Report that the resolver looks for `specifier`.
+pub(crate) fn note_request(specifier: &str) {
+    if !specifier.contains('.') || !is_bare_specifier(specifier) {
+        return;
+    }
+    let package = extract_package_name(specifier);
+    if !package.contains('.') {
+        return;
+    }
+    CURRENT.with_borrow(|current| {
+        if let Some(active) = current
+            && !active.dotted_packages.contains(&package)
+        {
+            active.dotted_packages.insert(package);
+        }
+    });
+}
+
 /// Report that a resolution step found nothing at `path`.
 ///
-/// A path below `node_modules` is not recorded: the graph cache key reads
-/// the lockfiles and install markers that a package manager writes on each
-/// install, and these cover the content of `node_modules`. A link or a file
-/// above such a path is recorded, because a repair of it is not an install.
+/// A path inside a package below `node_modules` is not recorded: the graph
+/// cache key reads the lockfiles and install markers that a package manager
+/// writes on each install, and these cover the content of the packages. The
+/// directory of a missing package is recorded, because `npm link`,
+/// `yarn link` and a manual link change no lockfile and no marker. A link or
+/// a file above such a path is recorded, because a repair of it is not an
+/// install.
 pub(crate) fn note(path: &Path) {
     CURRENT.with_borrow(|current| {
         let Some(active) = current else { return };
@@ -254,12 +395,19 @@ pub(crate) fn note(path: &Path) {
             .find_map(|scope| path.strip_prefix(scope).ok())
             .filter(|relative| !relative.as_os_str().is_empty())
         else {
+            if INSTALLED.get() {
+                active.outside_paths.insert(path.to_path_buf());
+            }
             return;
         };
         if is_below_node_modules(relative) {
             active.crossed.note_lost(&active.scopes, path);
         }
-        if covered_by_install(relative) {
+        if INSTALLED.get() {
+            active.installed_paths.insert(relative.to_path_buf());
+            return;
+        }
+        if covered_by_install(relative) && !is_package_directory(relative) {
             return;
         }
         if !active.paths.contains(relative) {
@@ -274,7 +422,22 @@ pub(crate) fn note_found(path: &Path, found: Found) {
         if let Some(active) = current
             && path.is_absolute()
         {
-            active.crossed.note(&active.scopes, path, found);
+            if !INSTALLED.get() {
+                active.crossed.note(&active.scopes, path, found);
+                return;
+            }
+            let is_inside = |path: &Path| active.scopes.iter().any(|scope| path.starts_with(scope));
+            if is_inside(path) {
+                active.crossed.keep(&active.scopes, path);
+            }
+            for part in path
+                .ancestors()
+                .take_while(|part| is_below_node_modules(part))
+            {
+                if !is_inside(part) || part.is_symlink() {
+                    active.outside_found.insert(part.to_path_buf());
+                }
+            }
         }
     });
 }
@@ -325,7 +488,18 @@ fn win32_code_of_hresult(raw: i32) -> Option<i32> {
 /// Report a read of `path`: a missing path as a missed probe, and a read
 /// package manifest below `node_modules` for
 /// [`crate::installed_versions`].
+///
+/// Inside [`MissRecorder::in_installed_scope`], each manifest that exists
+/// counts with its content. An unreadable one counts too, because a repair can
+/// change the result.
 pub(crate) fn note_read<T>(path: &Path, result: &io::Result<T>) {
+    if INSTALLED.get() && (result.is_ok() || path.exists()) {
+        CURRENT.with_borrow(|current| {
+            if let Some(active) = current {
+                active.lookup_manifests.insert(path.to_path_buf());
+            }
+        });
+    }
     if result.is_ok() {
         note_package_manifest(path);
     } else {
@@ -357,6 +531,13 @@ impl ProbeKey {
     /// Refuse the graph cache write if a probe has no safe key.
     /// An incomplete key can hide a change on the next run.
     pub(crate) fn record(&mut self, root: &Path, relative: &Path) -> Option<String> {
+        let path = self.record_installed(root, relative)?;
+        let relative = Path::new(&path);
+        (!is_below_node_modules(relative) || is_package_directory(relative)).then_some(path)
+    }
+
+    /// Like [`Self::record`], and also accept a path inside a package.
+    fn record_installed(&mut self, root: &Path, relative: &Path) -> Option<String> {
         if self.uncacheable {
             return None;
         }
@@ -365,7 +546,7 @@ impl ProbeKey {
             self.uncacheable = true;
             return None;
         };
-        (!is_below_node_modules(Path::new(&path))).then_some(path)
+        Some(path)
     }
 
     fn normalize(&mut self, root: &Path, relative: &Path) -> Option<String> {
@@ -462,10 +643,32 @@ fn covered_by_install(relative: &Path) -> bool {
             .any(|step| step == Component::ParentDir)
 }
 
-fn is_below_node_modules(relative: &Path) -> bool {
+pub(crate) fn is_below_node_modules(relative: &Path) -> bool {
     relative
         .components()
         .any(|component| component == Component::Normal("node_modules".as_ref()))
+}
+
+/// True when `relative` is the place of a package in a `node_modules`
+/// directory of the project: `node_modules/<name>` or
+/// `node_modules/@<scope>/<name>`. A `node_modules` directory inside a
+/// package belongs to the install.
+fn is_package_directory(relative: &Path) -> bool {
+    let mut below = relative
+        .components()
+        .skip_while(|component| component.as_os_str() != "node_modules")
+        .skip(1);
+    let Some(Component::Normal(first)) = below.next() else {
+        return false;
+    };
+    let first = first.as_encoded_bytes();
+    if first.starts_with(b".") {
+        return false;
+    }
+    if first.starts_with(b"@") && !matches!(below.next(), Some(Component::Normal(_))) {
+        return false;
+    }
+    below.next().is_none()
 }
 
 /// True when `relative` names a path below the root: it is not empty and
@@ -524,6 +727,58 @@ mod tests {
         });
         let missed: Vec<String> = recorder.finish(&[]).missed.paths().collect();
         assert_eq!(missed, vec!["src/util".to_string()]);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn records_the_missing_packages_of_the_project_and_nothing_inside_a_package() {
+        use oxc_resolver::FileSystem as _;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for dir in ["src", "node_modules/@scope/keep", "node_modules/there"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("node_modules/there/package.json"), "{}").unwrap();
+        let importer = root.join("src/a.ts");
+        std::fs::write(&importer, "").unwrap();
+        let recorder = MissRecorder::start(root, &[]);
+        recorder.in_scope(|| {
+            let resolver = crate::read_trace::Resolver::new_with_file_system(
+                crate::read_trace::ProbeFs::new(false),
+                oxc_resolver::ResolveOptions {
+                    extensions: vec![".ts".into(), ".d.ts".into(), ".js".into()],
+                    ..Default::default()
+                },
+            );
+            for specifier in [
+                "chart",
+                "chart.js",
+                "deep/sub",
+                "@scope/x",
+                "@other/x/sub",
+                "there/lost",
+            ] {
+                assert!(resolver.resolve_file(&importer, specifier).is_err());
+            }
+        });
+        let missed: Vec<String> = recorder
+            .finish(&[])
+            .missed
+            .paths()
+            .filter(|path| path.starts_with("node_modules/"))
+            .collect();
+        assert_eq!(
+            missed,
+            [
+                "node_modules/chart",
+                "node_modules/chart.js",
+                "node_modules/chart.js.js",
+                "node_modules/deep",
+                "node_modules/@other/x",
+                "node_modules/@scope/x",
+                "node_modules/@scope/x.js",
+            ]
+        );
     }
 
     #[test]

@@ -29,6 +29,10 @@ struct SinkInner {
     /// suppress the "Report written" confirmation when a command errored out
     /// before rendering anything (the error went to stdout, the file is empty).
     wrote: bool,
+    /// Whether a report renderer completed for the current run, even when the
+    /// rendered report has zero lines (for example `--format compact` with no
+    /// findings and a failed parse-error gate).
+    rendered: bool,
     /// State of stdout after the last report write.
     stdout: StdoutState,
     /// `Some` while [`capture`] collects report content. Takes precedence over
@@ -52,6 +56,7 @@ const EMPTY_SINK: SinkInner = SinkInner {
     file: None,
     error: None,
     wrote: false,
+    rendered: false,
     stdout: StdoutState::Open,
     capture: None,
 };
@@ -80,6 +85,7 @@ pub fn set_file_sink(file: StagedFile) {
         inner.file = Some(BufWriter::new(file));
         inner.error = None;
         inner.wrote = false;
+        inner.rendered = false;
     });
 }
 
@@ -93,6 +99,29 @@ pub fn is_redirected() -> bool {
 /// was the target, or when a command errored before rendering anything.
 pub fn wrote() -> bool {
     with_sink(|inner| inner.wrote)
+}
+
+/// Record that a report renderer completed, even if it emitted zero bytes.
+pub fn mark_rendered() {
+    with_sink(|inner| inner.rendered = true);
+}
+
+/// Whether a report renderer recorded completion for the current run.
+pub fn rendered() -> bool {
+    with_sink(|inner| inner.rendered)
+}
+
+/// Discard the staged file sink without committing any content, leaving the
+/// destination as it was before the run. No-op when writing to stdout.
+pub fn discard() {
+    with_sink(|inner| {
+        inner.error = None;
+        inner.wrote = false;
+        inner.rendered = false;
+        if let Some(mut writer) = inner.file.take() {
+            writer.get_mut().discard();
+        }
+    });
 }
 
 /// Commit the file sink and surface the first write error, if any. No-op (Ok)
@@ -535,6 +564,8 @@ mod tests {
         with_sink(|inner| {
             inner.file = None;
             inner.error = None;
+            inner.wrote = false;
+            inner.rendered = false;
         });
     }
 
@@ -702,6 +733,115 @@ mod tests {
         assert!(!wrote());
         flush().expect("flush ok");
         assert_eq!(std::fs::read_to_string(&path).expect("read"), "");
+        reset();
+    }
+
+    #[test]
+    fn discard_preserves_existing_file_and_clears_sink_state() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("existing.json");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+        assert!(is_redirected());
+        assert!(!wrote());
+
+        discard();
+        assert!(!is_redirected());
+        assert!(!wrote());
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            b"previous report\n",
+            "discard must preserve existing file bytes"
+        );
+        reset();
+    }
+
+    #[test]
+    fn discard_removes_newly_created_empty_file() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("new.json");
+        let file = std::fs::File::create(&path).expect("create");
+        set_file_sink(StagedFile::replacing(file, Some(path.clone())));
+        assert!(path.exists());
+
+        discard();
+        assert!(!is_redirected());
+        assert!(
+            !path.exists(),
+            "discard must remove a newly created empty file"
+        );
+        reset();
+    }
+
+    #[test]
+    fn discard_drops_buffered_writes_without_modifying_existing_file() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("existing.json");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+
+        outln!("uncommitted partial output");
+        assert!(wrote());
+        discard();
+
+        assert!(!is_redirected());
+        assert!(!wrote());
+        assert_eq!(
+            std::fs::read(&path).expect("read"),
+            b"previous report\n",
+            "discard must drop buffered bytes without modifying the destination"
+        );
+        reset();
+    }
+
+    #[test]
+    fn flush_commits_empty_report_when_nothing_was_written() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.txt");
+        std::fs::write(&path, "previous report\n").expect("seed");
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open");
+        set_file_sink(StagedFile::replacing(file, None));
+
+        assert!(!wrote());
+        flush().expect("flush ok");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "",
+            "flush must commit an empty report on a successful run"
+        );
+        reset();
+    }
+
+    #[test]
+    fn mark_rendered_tracks_empty_report_independently_of_wrote() {
+        reset();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("empty.txt");
+        set_file_sink(new_report(&path));
+        assert!(!wrote());
+        assert!(!rendered());
+
+        mark_rendered();
+        assert!(!wrote());
+        assert!(rendered());
+
+        discard();
+        assert!(!rendered());
         reset();
     }
 }

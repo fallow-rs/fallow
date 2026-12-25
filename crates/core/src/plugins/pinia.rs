@@ -36,6 +36,9 @@ impl Plugin for PiniaPlugin {
     }
 }
 
+/// Add a rule for each named value export of the files directly in `dir`.
+/// `@pinia/nuxt` adds the directory to the Nuxt import directories, and Nuxt
+/// then auto-imports every export, whatever its name is.
 fn collect_store_auto_imports(root: &Path, dir: &Path, rules: &mut Vec<AutoImportRule>) {
     let Some(entries) = project_read::read_project_dir(root, dir) else {
         return;
@@ -56,9 +59,7 @@ fn collect_store_auto_imports(root: &Path, dir: &Path, rules: &mut Vec<AutoImpor
             if export.is_type_only() {
                 continue;
             }
-            if let ExportName::Named(name) = &export.name
-                && is_store_export_name(name)
-            {
+            if let ExportName::Named(name) = &export.name {
                 push_store_rule(rules, name.clone(), path.clone());
             }
         }
@@ -73,10 +74,6 @@ fn has_store_extension(path: &Path) -> bool {
                 .iter()
                 .any(|candidate| ext.eq_ignore_ascii_case(candidate))
         })
-}
-
-fn is_store_export_name(name: &str) -> bool {
-    name.starts_with("use") && name.ends_with("Store") && name.len() > "useStore".len()
 }
 
 fn push_store_rule(rules: &mut Vec<AutoImportRule>, name: String, source: PathBuf) {
@@ -108,7 +105,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_imports_emit_named_store_exports() {
+    fn auto_imports_emit_each_named_value_export() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path();
         write_file(
@@ -116,16 +113,18 @@ mod tests {
             "stores/user.ts",
             r#"
                 export const useUserStore = defineStore("user", () => ({}));
-                export const unusedStoreHelper = () => null;
+                export const cartStore = defineStore("cart", () => ({}));
+                export interface User { name: string }
             "#,
         );
 
         let rules = PiniaPlugin.auto_imports(root);
 
         assert!(has_rule(&rules, "useUserStore", "stores/user.ts", root));
+        assert!(has_rule(&rules, "cartStore", "stores/user.ts", root));
         assert!(
-            !has_rule(&rules, "unusedStoreHelper", "stores/user.ts", root),
-            "non-store exports must not become Pinia auto-import providers"
+            !has_rule(&rules, "User", "stores/user.ts", root),
+            "a type export is not an auto-import provider"
         );
     }
 
@@ -174,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_imports_ignore_type_only_and_non_store_exports() {
+    fn auto_imports_ignore_type_only_exports() {
         let tmp = tempfile::tempdir().expect("temp dir");
         let root = tmp.path();
         write_file(
@@ -190,7 +189,8 @@ mod tests {
 
         let rules = PiniaPlugin.auto_imports(root);
 
-        assert!(rules.is_empty(), "no export should match use<Name>Store");
+        let names: Vec<&str> = rules.iter().map(|rule| rule.name.as_str()).collect();
+        assert_eq!(names, ["useUser", "useStore"]);
     }
 
     #[test]

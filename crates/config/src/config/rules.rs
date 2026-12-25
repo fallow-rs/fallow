@@ -455,14 +455,14 @@ pub struct RulesConfig {
     #[serde(default = "Severity::default_warn")]
     pub package_cycle: Severity,
     /// Imports that cross a forbidden architecture boundary configured under
-    /// `boundaries`. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// `boundaries`. Defaults to `error`.
+    #[serde(default)]
     pub boundary_violation: Severity,
-    /// Files outside all configured zones. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// Files outside all configured zones. Defaults to `error`.
+    #[serde(default)]
     pub boundary_coverage: Severity,
-    /// Calls that a zone forbids. Defaults to `warn`.
-    #[serde(default = "Severity::default_warn")]
+    /// Calls that a zone forbids. Defaults to `error`.
+    #[serde(default)]
     pub boundary_call_violation: Severity,
     /// Runtime files or exports not imported (directly or transitively) by any
     /// test file. Opt-in; defaults to `off`.
@@ -649,12 +649,11 @@ pub(super) fn deserialize_override_rules<'de, D: serde::Deserializer<'de>>(
     let mut value = serde_json::Value::deserialize(deserializer)?;
     let sinks = value
         .get("security-sinks")
-        .cloned()
-        .map(serde_json::from_value)
+        .map(Deserialize::deserialize)
         .transpose()
         .map_err(serde::de::Error::custom)?;
     expand_groups(&mut value);
-    let mut partial = PartialRulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    let mut partial = PartialRulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
     partial.sink_group = sinks;
     Ok(partial)
 }
@@ -674,7 +673,7 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
         .fold(RuleSet::empty(), RuleSet::with);
     let private_type_leaks_configured = value.get("private-type-leak").is_some();
     let configured = value.get("unused-class-member").is_some();
-    let mut rules = RulesConfig::deserialize(value).map_err(serde::de::Error::custom)?;
+    let mut rules = RulesConfig::deserialize(&value).map_err(serde::de::Error::custom)?;
     rules.explicitly_disabled = explicitly_disabled;
     rules.private_type_leaks_configured = private_type_leaks_configured;
     rules.unused_class_members_configured = configured;
@@ -739,9 +738,9 @@ impl Default for RulesConfig {
             circular_dependencies: Severity::Error,
             re_export_cycle: Severity::Warn,
             package_cycle: Severity::Warn,
-            boundary_violation: Severity::Warn,
-            boundary_coverage: Severity::Warn,
-            boundary_call_violation: Severity::Warn,
+            boundary_violation: Severity::Error,
+            boundary_coverage: Severity::Error,
+            boundary_call_violation: Severity::Error,
             explicitly_disabled: fallow_types::rules::RuleSet::empty(),
             untested_file: Severity::Off,
             untested_export: Severity::Off,
@@ -802,6 +801,18 @@ macro_rules! rule_severities {
                     Rule::SharedState => None,
                     $($rule => Some(&mut self.$field),)*
                     _ => None,
+                }
+            }
+        }
+
+        impl PartialRulesConfig {
+            /// The severity that these rules set, or `None` when they do not
+            /// name the rule.
+            pub(super) const fn severity_for_kind(&self, rule: Rule) -> Option<Severity> {
+                match rule {
+                    Rule::SharedState => None,
+                    $($rule => self.$field,)*
+                    _ => self.security.get(rule),
                 }
             }
         }

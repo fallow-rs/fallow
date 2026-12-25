@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use crate::mutation_authored_saved::printable;
 use crate::report::colorize::Colorize as _;
-use fallow_mutation_runner::mutation::split_control_run_failure;
+use fallow_mutation_runner::mutation::{gate_measurements, split_control_run_failure};
 use fallow_output::mutation_headline::{MutationHeadline, headline};
 use fallow_output::{
     DUPLICATE_TEST_IDS_CODE, MutantEquivalenceHint, MutantResult, MutantStatus, MutantTestReach,
@@ -807,6 +807,11 @@ fn write_minimum_line(out: &mut String, label: &str, measured: Option<f64>, mini
     let _ = writeln!(out, "{line}");
 }
 
+const NO_TESTS_LINE: &str = "No tests: Fallow found no test files, so no mutant can be killed.";
+
+/// The settings that select the test files of a run or a plan.
+const NO_TESTS_HINT: &str = "  hint: name the test runner in `mutation.runner`. If it is set, name the test files in a package.json script or in the config of the runner.";
+
 /// The lines under the score line: the coverage, the empty states, the
 /// minimums and the runner facts.
 fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunReportOptions<'_>) {
@@ -831,12 +836,12 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
     } else if report.no_test_files && counts.no_coverage > 0 {
         let _ = writeln!(
             out,
-            "No tests: the project has no test files, so the {} {} no coverage.",
+            "No tests: Fallow found no test files, so the {} {} no coverage.\n{NO_TESTS_HINT}",
             counts.no_coverage,
             plural(counts.no_coverage, "mutant has", "mutants have")
         );
     } else if report.no_test_files {
-        out.push_str("No tests: the project has no test files, so no mutant can be killed.\n");
+        let _ = writeln!(out, "{NO_TESTS_LINE}\n{NO_TESTS_HINT}");
     } else if counts.total == 0
         && report
             .reverted_changes
@@ -853,16 +858,12 @@ fn render_status_lines(out: &mut String, report: &MutationReport, options: &RunR
             let _ = writeln!(out, "{}", result.text(counts));
         }
     }
+    let (gate_score, gate_coverage) = gate_measurements(report);
     if let Some(min_score) = min_score {
-        write_minimum_line(out, "Minimum score", report.summary.score, min_score);
+        write_minimum_line(out, "Minimum score", gate_score, min_score);
     }
     if let Some(min_coverage) = min_coverage {
-        write_minimum_line(
-            out,
-            "Minimum coverage",
-            report.summary.coverage,
-            min_coverage,
-        );
+        write_minimum_line(out, "Minimum coverage", gate_coverage, min_coverage);
     }
     let typecheck_not_run = report.runner.as_ref().is_some_and(|runner| {
         runner
@@ -1500,14 +1501,12 @@ fn render_kill_matrix(out: &mut String, matrix: &MutationKillMatrix) {
     render_test_kill_rows(out, "Observed test kills", &other_rows);
 }
 
+#[path = "mutation_human_header.rs"]
+mod header;
+
 /// Renders the human report of a run.
 pub fn render_run(report: &MutationReport, options: &RunReportOptions<'_>) -> String {
-    let tested = report.summary.counts.executed();
-    let mut out = if report.runner.is_some() || tested > 0 {
-        String::from("Mutation testing (ran the project tests)\n")
-    } else {
-        String::from("Mutation testing (no test ran)\n")
-    };
+    let mut out = String::from(header::run_header(report));
     let _ = writeln!(out, "Scope: {}", scope_line(&report.scope));
     let _ = writeln!(out, "{}", summary_line(report, options.min_score));
     render_status_lines(&mut out, report, options);
@@ -1595,7 +1594,7 @@ pub fn render_plan(plan: &MutationPlanOutput) -> String {
     if explained {
         // The unmatched lines are the status.
     } else if plan.no_test_files {
-        out.push_str("No tests: the project has no test files, so no mutant can be killed.\n");
+        let _ = writeln!(out, "{NO_TESTS_LINE}\n{NO_TESTS_HINT}");
     } else if counts.total == 0 {
         out.push_str(&no_data_line(&plan.scope));
     }

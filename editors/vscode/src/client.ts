@@ -7,6 +7,7 @@ import {
   LanguageClientOptions,
   ServerOptions,
   State,
+  type StaticFeature,
   TransportKind,
 } from "vscode-languageclient/node";
 import { DocumentDiagnosticRequest, Trace } from "vscode-languageserver-protocol";
@@ -45,6 +46,25 @@ import {
 } from "./diagnosticFilter.js";
 import { fallowChildEnvironment } from "./typeAwareCompanion.js";
 import { getWorkspaceRoot } from "./workspaceRoot.js";
+
+/**
+ * The commands that the code lenses of the server can run. `extension.ts`
+ * registers them. The server gives a lens a command only when the client
+ * lists it, so a new lens command must be added here too.
+ */
+const LENS_COMMANDS = ["fallow.noop", "fallow.showReferences"] as const;
+
+const lensCommandsFeature: StaticFeature = {
+  fillClientCapabilities: (capabilities) => {
+    capabilities.experimental = {
+      ...capabilities.experimental,
+      commands: { commands: [...LENS_COMMANDS] },
+    };
+  },
+  initialize: () => {},
+  getState: () => ({ kind: "static" }),
+  clear: () => {},
+};
 
 let client: LanguageClient | null = null;
 
@@ -233,6 +253,7 @@ export const startClient = async (
     serverOptions,
     clientOptions,
   );
+  nextClient.registerFeature(lensCommandsFeature);
   client = nextClient;
 
   if (traceLevel !== "off") {

@@ -31,10 +31,7 @@ impl LayerConfig {
         let mut layer = Self::default();
         for file in LAYER_CONFIG_FILES {
             let path = dir.join(file);
-            let Some(source) = crate::discover::project_read::read_project_file(root, &path) else {
-                continue;
-            };
-            config_parser::ParsedConfigAst::with(&source, &path, |ast| {
+            read_layer_config(root, &path, |ast| {
                 layer.name = layer.name.take().or_else(|| ast.string(&["$meta", "name"]));
                 layer.content |= super::extract_nuxt_modules(ast).iter().any(|module| {
                     crate::resolve::extract_package_name(module) == super::CONTENT_MODULE
@@ -55,6 +52,16 @@ impl LayerConfig {
             })
             .filter(|name| is_valid_layer_name(name))
     }
+}
+
+/// Read the config file of a layer. `None` when the file does not exist.
+pub(super) fn read_layer_config<T: Send>(
+    root: &Path,
+    path: &Path,
+    read: impl FnMut(&config_parser::ParsedConfigAst<'_, '_>) -> T + Send,
+) -> Option<T> {
+    let source = crate::discover::project_read::read_project_file(root, path)?;
+    Some(config_parser::ParsedConfigAst::with(&source, path, read))
 }
 
 fn is_valid_layer_name(name: &str) -> bool {

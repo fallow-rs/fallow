@@ -23,8 +23,87 @@ pub fn styling_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHash
                 &relative_key_path(Path::new(path), root),
             ));
         }
+        if let Some(classes) = scoped_unused_class_names(finding) {
+            let rel_path = relative_key_path(Path::new(&finding.path), root);
+            for class in classes {
+                keys.insert(scoped_unused_class_key(&rel_path, class));
+            }
+        }
     }
     keys
+}
+
+/// Extract surviving class names from a `scoped-unused-class` finding value.
+fn scoped_unused_class_names(
+    finding: &fallow_output::StylingFinding,
+) -> Option<impl Iterator<Item = &str>> {
+    if finding.code != "css-dead-surface" || finding.sub_kind != "scoped-unused-class" {
+        return None;
+    }
+    let (_, rest) = finding.value.split_once("unused: ")?;
+    Some(rest.split(", ").filter(|name| !name.is_empty()))
+}
+
+/// Per-class attribution key for one surviving scoped unused class.
+fn scoped_unused_class_key(rel_path: &str, class: &str) -> String {
+    format!("styling:css-dead-surface:scoped-unused-class:{rel_path}:class:{class}")
+}
+
+/// Canonical orientation-independent attribution key for a near-duplicate token pair.
+fn near_duplicate_pair_key(finding: &fallow_output::StylingFinding, root: &Path) -> Option<String> {
+    if finding.code != "css-token-drift"
+        || !matches!(
+            finding.sub_kind.as_str(),
+            "near-duplicate-theme-token" | "near-duplicate-css-in-js-token"
+        )
+    {
+        return None;
+    }
+    let nearest = finding.nearest_token.as_ref()?;
+    let (token, _) = finding.value.split_once(": ")?;
+    let left = (
+        relative_key_path(Path::new(&finding.path), root),
+        token.to_string(),
+    );
+    let right = (
+        relative_key_path(Path::new(&nearest.path), root),
+        nearest.name.clone(),
+    );
+    let (first, second) = if left <= right {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let pair_path = if first.0 == second.0 {
+        first.0
+    } else {
+        format!("{}|{}", first.0, second.0)
+    };
+    Some(format!(
+        "styling:{}:{}:{pair_path}:{}|{}",
+        finding.code, finding.sub_kind, first.1, second.1
+    ))
+}
+
+/// Return `true` when `finding` is introduced relative to the `base` styling key set.
+///
+/// A grouped `scoped-unused-class` finding is introduced when any surviving
+/// class was absent from `base`, so suppressing one sibling does not mark
+/// unchanged siblings as introduced.
+pub fn styling_finding_is_introduced(
+    finding: &fallow_output::StylingFinding,
+    key: &str,
+    root: &Path,
+    base: &FxHashSet<String>,
+) -> bool {
+    if let Some(classes) = scoped_unused_class_names(finding) {
+        let rel_path = relative_key_path(Path::new(&finding.path), root);
+        return !classes
+            .into_iter()
+            .all(|class| base.contains(&scoped_unused_class_key(&rel_path, class)))
+            && !base.contains(key);
+    }
+    !base.contains(key)
 }
 
 /// Identity key for one styling finding:
@@ -43,6 +122,9 @@ pub fn styling_keys(report: &fallow_output::HealthReport, root: &Path) -> FxHash
 /// because a selector can contain the `:` and `|` key separators. Use
 /// [`styling_ledger_keys`] to tell repeated findings apart.
 fn styling_finding_key(finding: &fallow_output::StylingFinding, root: &Path) -> String {
+    if let Some(pair_key) = near_duplicate_pair_key(finding, root) {
+        return pair_key;
+    }
     let path = if finding.internal.group_paths.is_empty() {
         relative_key_path(Path::new(&finding.path), root)
     } else {
@@ -141,7 +223,7 @@ pub(super) fn annotate_styling_json(
             let introduced = finding
                 .internal
                 .introduced
-                .unwrap_or_else(|| !base.contains(key));
+                .unwrap_or_else(|| styling_finding_is_introduced(finding, key, root, base));
             map.insert("introduced".to_string(), serde_json::json!(introduced));
         }
     }

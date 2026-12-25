@@ -38,6 +38,15 @@ pub fn client_supports_workspace_diagnostic_refresh(capabilities: &ClientCapabil
         .unwrap_or(false)
 }
 
+pub fn client_supports_code_lens_refresh(capabilities: &ClientCapabilities) -> bool {
+    capabilities
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.code_lens.as_ref())
+        .and_then(|code_lens| code_lens.refresh_support)
+        .unwrap_or(false)
+}
+
 pub fn client_supports_watched_file_registration(capabilities: &ClientCapabilities) -> bool {
     capabilities
         .workspace

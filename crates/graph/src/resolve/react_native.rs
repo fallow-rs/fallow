@@ -298,7 +298,7 @@ pub(super) fn without_platform_extensions(mut options: ResolveOptions) -> Resolv
 
 /// Build the resolver extension list, optionally prepending React Native platform
 /// extensions when the RN/Expo plugin is active.
-pub(super) fn build_extensions(active_plugins: &[String]) -> Vec<String> {
+pub fn build_extensions(active_plugins: &[String]) -> Vec<String> {
     let base: Vec<String> = vec![
         ".ts".into(),
         ".tsx".into(),

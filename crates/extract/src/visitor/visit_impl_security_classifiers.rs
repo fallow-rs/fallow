@@ -5,6 +5,7 @@ use oxc_ast::ast::{
 
 use fallow_types::extract::{SecurityUrlShape, SinkArgKind, SinkLiteralValue, SinkObjectProperty};
 
+use super::visit_source_paths::is_request_call;
 use super::{ModuleInfoExtractor, flatten_callee_path, unwrap_parens, unwrap_static_expr};
 use crate::js_text::JsText;
 
@@ -364,6 +365,7 @@ pub(super) fn classify_arg_kind(expr: &Expression<'_>) -> SinkArgKind {
         }
         Expression::ObjectExpression(_) => SinkArgKind::Object,
         Expression::CallExpression(_) => SinkArgKind::Call,
+        Expression::ChainExpression(chain) if is_request_call(chain) => SinkArgKind::Call,
         _ => SinkArgKind::Other,
     }
 }

@@ -29,13 +29,29 @@ mod alias_constant;
 #[path = "config_parser_alias_entry.rs"]
 mod alias_entry;
 #[path = "config_parser_alias_resolve.rs"]
-mod alias_resolve;
+pub(super) mod alias_resolve;
 use alias_resolve::{AliasResolveState, resolve_alias_pairs_kinded};
+#[path = "config_parser_path_helper.rs"]
+mod path_helper;
+use path_helper::local_helper_call_path;
+#[cfg(test)]
+pub(crate) use path_helper::take_helper_lookups;
 #[path = "config_parser_visitors.rs"]
 mod visitors;
 pub(crate) use visitors::{
-    array_element_objects, find_merged_config_objects, object_nested_is_disabled,
+    array_element_objects, find_merged_config_objects, has_spread, object_nested_is_disabled,
     object_nested_string, object_nested_string_or_array,
+};
+#[path = "config_parser_path_values.rs"]
+mod path_values;
+use path_values::{PathScope, is_dirname_constant};
+pub(crate) use path_values::{expression_to_path_values, expression_to_path_values_in_program};
+#[path = "config_parser_path_normalize.rs"]
+mod path_normalize;
+pub(crate) use path_normalize::{
+    normalize_alias_target, normalize_config_path, normalize_config_path_buf,
+    normalize_filesystem_alias_target, normalize_filesystem_config_path,
+    normalize_filesystem_config_path_buf,
 };
 #[path = "config_parser_parent_relative.rs"]
 mod parent_relative;
@@ -113,18 +129,6 @@ pub(crate) fn path_to_config_string(path: &Path) -> String {
 /// Convert a path-like expression to a statically recoverable path.
 pub(crate) fn expression_to_path(expr: &Expression<'_>) -> Option<PathBuf> {
     expression_to_path_string(expr).map(|path| path_from_config_string(&path))
-}
-
-/// Convert a path-like expression to zero or more statically recoverable paths.
-pub(crate) fn expression_to_path_values(expr: &Expression<'_>) -> Vec<PathBuf> {
-    match expr {
-        Expression::ArrayExpression(arr) => arr
-            .elements
-            .iter()
-            .filter_map(|element| element.as_expression().and_then(expression_to_path))
-            .collect(),
-        _ => expression_to_path(expr).into_iter().collect(),
-    }
 }
 
 /// True when an expression explicitly disables a config section.
@@ -315,114 +319,6 @@ pub(crate) fn config_string_package_name(raw: &str) -> Option<String> {
     is_package_specifier(specifier).then(|| crate::resolve::extract_package_name(specifier))
 }
 
-/// How a config reader reads a path value with a leading `/`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LeadingSlash {
-    /// Relative to the project root, as Vite reads `/src`.
-    RootRelative,
-    /// A filesystem path, as webpack and Node read `/src`.
-    Filesystem,
-}
-
-/// Normalize a config-relative path to a project-root-relative path.
-///
-/// Handles values extracted from config files such as `"./src"`, `"src/lib"`,
-/// `"/src"`, or absolute filesystem paths under `root`. An absolute path under
-/// `root` is read as absolute. Any other leading `/` is read as relative to
-/// `root`, the same as Vite: this includes the root itself and, when
-/// `<root>/<root>` is a directory, every leading-`/` value. Use [`normalize_filesystem_config_path_buf`] for a reader whose tool
-/// reads a leading `/` as a filesystem path.
-#[must_use]
-pub(crate) fn normalize_config_path_buf(
-    raw: impl AsRef<Path>,
-    config_path: &Path,
-    root: &Path,
-) -> Option<PathBuf> {
-    normalize_path_value(raw.as_ref(), config_path, root, LeadingSlash::RootRelative)
-}
-
-/// Normalize a config path value for a reader whose tool reads a leading `/`
-/// as a filesystem path, such as webpack. A leading-`/` path outside `root`
-/// resolves to `None` (issue #2806).
-#[must_use]
-pub(crate) fn normalize_filesystem_config_path_buf(
-    raw: impl AsRef<Path>,
-    config_path: &Path,
-    root: &Path,
-) -> Option<PathBuf> {
-    normalize_path_value(raw.as_ref(), config_path, root, LeadingSlash::Filesystem)
-}
-
-fn normalize_path_value(
-    raw: &Path,
-    config_path: &Path,
-    root: &Path,
-    leading_slash: LeadingSlash,
-) -> Option<PathBuf> {
-    if raw.as_os_str().is_empty() {
-        return None;
-    }
-
-    let raw_string = path_to_config_string(raw);
-    let raw_path = Path::new(&raw_string);
-    let root_relative_slash =
-        leading_slash == LeadingSlash::RootRelative && raw_string.starts_with('/');
-    let absolute = raw_path
-        .is_absolute()
-        .then(|| lexical_normalize(raw_path))
-        .filter(|absolute| absolute.starts_with(root))
-        .filter(|absolute| !(root_relative_slash && (absolute == root || root_in_root(root))));
-    let candidate = if let Some(absolute) = absolute {
-        absolute
-    } else if let Some(stripped) = raw_string.strip_prefix('/') {
-        match leading_slash {
-            LeadingSlash::RootRelative => lexical_normalize(&root.join(stripped)),
-            LeadingSlash::Filesystem => return None,
-        }
-    } else if raw_path.is_absolute() {
-        return None;
-    } else {
-        let base = config_path.parent().unwrap_or(root);
-        lexical_normalize(&base.join(raw_path))
-    };
-
-    let relative = candidate.strip_prefix(root).ok()?;
-    (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf())
-}
-
-/// Vite's `rootInRoot` rule: when `<root>/<root>` is a directory, Vite reads
-/// every leading-`/` value as relative to the root, also one that starts with
-/// the root path.
-fn root_in_root(root: &Path) -> bool {
-    let root_string = path_to_config_string(root);
-    let Some(stripped) = root_string.strip_prefix('/') else {
-        return false;
-    };
-    !stripped.is_empty() && root.join(stripped).is_dir()
-}
-
-/// [`normalize_filesystem_config_path_buf`] as a project-root-relative
-/// forward-slash string.
-#[must_use]
-pub(crate) fn normalize_filesystem_config_path(
-    raw: impl AsRef<Path>,
-    config_path: &Path,
-    root: &Path,
-) -> Option<String> {
-    normalize_filesystem_config_path_buf(raw, config_path, root)
-        .map(|path| path_to_config_string(&path))
-}
-
-/// Normalize a config-relative path to a project-root-relative forward-slash string.
-#[must_use]
-pub(crate) fn normalize_config_path(
-    raw: impl AsRef<Path>,
-    config_path: &Path,
-    root: &Path,
-) -> Option<String> {
-    normalize_config_path_buf(raw, config_path, root).map(|path| path_to_config_string(&path))
-}
-
 /// One file in a bounded stack frame. Data formats that have their own
 /// readers use the source without starting the JavaScript parser.
 pub struct ParsedConfigAst<'p, 'a> {
@@ -476,7 +372,7 @@ impl<'a> ParsedConfigAst<'_, 'a> {
                 count: std::sync::Arc::clone(&count),
             };
             let result = read(&ast);
-            const_inline::clear_changed_names();
+            const_inline::clear_program_caches();
             result
         };
         // A bounded parse can run on a worker. Keep the config path on its warnings.
@@ -971,9 +867,9 @@ pub(crate) fn find_config_merge_arguments<'a>(
 
 /// Every top-level variable declaration, including the one an
 /// `export const NAME = ...` declaration wraps.
-pub(super) fn top_level_variable_declarations<'a>(
-    program: &'a Program<'a>,
-) -> impl Iterator<Item = &'a VariableDeclaration<'a>> {
+pub(super) fn top_level_variable_declarations<'e, 'a>(
+    program: &'e Program<'a>,
+) -> impl Iterator<Item = &'e VariableDeclaration<'a>> {
     program.body.iter().filter_map(|stmt| match stmt {
         Statement::VariableDeclaration(decl) => Some(&**decl),
         Statement::ExportDeclaration(export) => match &export.declaration {
@@ -1104,7 +1000,7 @@ pub(crate) fn expression_to_string(expr: &Expression) -> Option<String> {
 }
 
 /// Convert an expression to a shell command when static command tokens are recoverable.
-fn expression_to_command(expr: &Expression) -> Option<String> {
+pub(crate) fn expression_to_command(expr: &Expression) -> Option<String> {
     match expr {
         Expression::StringLiteral(s) => Some(s.value.text().into_owned()),
         Expression::TemplateLiteral(template) => template_literal_to_command(template),
@@ -1149,17 +1045,6 @@ fn dynamic_template_boundary_splits_static_token(before: &str, after: &str) -> b
 
 fn is_command_token_char(ch: char) -> bool {
     !ch.is_whitespace() && !matches!(ch, '&' | '|' | ';' | '"' | '\'')
-}
-
-/// The identifiers that a path expression can resolve.
-#[derive(Clone, Copy)]
-enum PathScope<'p> {
-    /// No identifier resolves.
-    Bare,
-    /// A call to a module-level path helper of this program resolves.
-    Program(&'p Program<'p>),
-    /// Inside a helper body, the parameter `name` holds the literal `value`.
-    Param { name: &'p str, value: &'p str },
 }
 
 /// Convert an expression to a path-like string if it's statically recoverable.
@@ -1221,7 +1106,7 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
     for (index, arg) in call.arguments.iter().enumerate() {
         let expr = arg.as_expression()?;
 
-        if is_dirname_anchor(expr) {
+        if is_dirname_anchor(expr) || is_dirname_constant(expr, scope) {
             if index == 0 {
                 continue;
             }
@@ -1236,94 +1121,10 @@ fn call_expression_to_path_string(call: &CallExpression, scope: PathScope<'_>) -
     (!segments.is_empty()).then(|| join_path_segments(&segments))
 }
 
-/// Evaluate a call to a module-level path helper with one literal argument.
-///
-/// Configs often declare a small helper such as
-/// `const p = (rel) => fileURLToPath(new URL(rel, import.meta.url))` and call
-/// it as `p("./src/main.ts")`. The helper body is evaluated with its parameter
-/// bound to the literal argument. The body can not call another helper.
-fn local_helper_call_path(program: &Program, name: &str, call: &CallExpression) -> Option<String> {
-    let [argument] = call.arguments.as_slice() else {
-        return None;
-    };
-    let value = expression_to_string(argument.as_expression()?)?;
-    let (param, body) = find_local_path_helper(program, name)?;
-    path_string_in(
-        body,
-        PathScope::Param {
-            name: param,
-            value: &value,
-        },
-    )
-}
-
-/// Find a module-level function `name` with one simple parameter and a body
-/// that only returns one expression. Return the parameter name and that
-/// expression.
-fn find_local_path_helper<'a>(
-    program: &'a Program<'a>,
-    name: &str,
-) -> Option<(&'a str, &'a Expression<'a>)> {
-    let declared = program.body.iter().find_map(|stmt| {
-        let func = match stmt {
-            Statement::FunctionDeclaration(func) => func,
-            Statement::ExportDeclaration(export) => match &export.declaration {
-                Declaration::FunctionDeclaration(func) => func,
-                _ => return None,
-            },
-            _ => return None,
-        };
-        func.id
-            .as_ref()
-            .is_some_and(|id| id.name == name)
-            .then_some(&**func)
-    });
-    if let Some(func) = declared {
-        return function_helper_body(func);
-    }
-    match find_variable_init_expression(program, name)?.without_parentheses() {
-        Expression::ArrowFunctionExpression(arrow) => {
-            let param = single_simple_param(&arrow.params)?;
-            let body = match &arrow.body {
-                ArrowFunctionBody::FunctionBody(body) => single_returned_expression(body)?,
-                body => body.as_expression()?,
-            };
-            Some((param, body))
-        }
-        Expression::FunctionExpression(func) => function_helper_body(func),
-        _ => None,
-    }
-}
-
-fn function_helper_body<'a>(func: &'a Function<'a>) -> Option<(&'a str, &'a Expression<'a>)> {
-    let param = single_simple_param(&func.params)?;
-    let body = single_returned_expression(func.body.as_ref()?)?;
-    Some((param, body))
-}
-
-fn single_simple_param<'a>(params: &'a FormalParameters<'a>) -> Option<&'a str> {
-    let [param] = params.items.as_slice() else {
-        return None;
-    };
-    if params.rest.is_some() || param.initializer.is_some() {
-        return None;
-    }
-    match &param.pattern {
-        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
-        _ => None,
-    }
-}
-
-fn single_returned_expression<'a>(body: &'a FunctionBody<'a>) -> Option<&'a Expression<'a>> {
-    match body.statements.as_slice() {
-        [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
-        _ => None,
-    }
-}
-
 /// True when an expression is a "current directory" anchor (`__dirname`,
-/// `import.meta.dirname`, or Bun's `import.meta.dir`). Dropped as the leading
-/// argument of `resolve(...)` / `join(...)` to yield a config-relative path.
+/// `import.meta.dirname`, Bun's `import.meta.dir`, or `process.cwd()`, which is
+/// the config directory in the usual run). Dropped as the leading argument of
+/// `resolve(...)` / `join(...)` to yield a config-relative path.
 pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
     match expr {
         Expression::Identifier(id) => id.name == "__dirname",
@@ -1331,6 +1132,7 @@ pub(crate) fn is_dirname_anchor(expr: &Expression) -> bool {
             matches!(member.property.name.as_str(), "dirname" | "dir")
                 && is_import_meta_expression(&member.object)
         }
+        Expression::CallExpression(call) => path_helper::is_process_cwd_call(call),
         _ => false,
     }
 }
@@ -1399,6 +1201,7 @@ fn alias_replacement_kinded(expr: &Expression, scope: PathScope<'_>) -> Option<(
             .iter()
             .find_map(ArrayExpressionElement::as_expression)
             .and_then(|element| alias_replacement_kinded(element, scope)),
+        _ if alias_entry::names_config_directory(expr, scope) => Some((".".to_owned(), false)),
         Expression::Identifier(id) => alias_constant::constant_replacement(id.name.as_str(), scope),
         _ => alias_entry::path_value(expr, scope).map(|value| (value, false)),
     }

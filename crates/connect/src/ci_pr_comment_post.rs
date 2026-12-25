@@ -11,9 +11,9 @@ use crate::exit_codes::NETWORK_FAILURE;
 use crate::http::try_api_agent;
 
 use super::{
-    BotLogin, CiProvider, GITLAB_PER_PAGE, GitlabAuthenticatedUser, emit_pr_comment_post_plan,
-    github_create_json, github_get_json, github_repo, github_token, gitlab_api_url,
-    gitlab_create_json, gitlab_get_page, gitlab_has_more_pages,
+    BotLogin, CiProvider, GITLAB_PER_PAGE, GitlabAuthenticatedUser, ProviderRequestError,
+    emit_pr_comment_post_plan, github_create_json, github_get_json, github_repo, github_token,
+    gitlab_api_url, gitlab_create_json, gitlab_get_page, gitlab_has_more_pages,
     gitlab_note_has_native_bot_metadata, gitlab_project_id, gitlab_put_json, gitlab_token,
     is_github_bot_comment, is_gitlab_bot_note, load_gitlab_authenticated_user, read_json_response,
     read_text_file, require_target, should_retry_status, url_encode_path_segment,
@@ -66,7 +66,7 @@ fn post_github_pr_comment(
     let token = match github_token() {
         Ok(token) => token,
         Err(e) => {
-            return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+            return emit_input_error_with_style(&e, output, json_style);
         }
     };
     let api = input
@@ -84,9 +84,9 @@ fn post_github_pr_comment(
             Ok(existing) => existing,
             Err(e) => {
                 return emit_coded_error_with_style(
-                    &e,
+                    e.message(),
                     Some(super::ProviderStateError::LOOKUP_CODE),
-                    NETWORK_FAILURE,
+                    e.exit_code(),
                     output,
                     json_style,
                 );
@@ -99,7 +99,7 @@ fn post_github_pr_comment(
     if !input.dry_run
         && let Err(e) = apply_github_pr_comment_plan(&agent, api, &repo, pr, &token, &plan)
     {
-        return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+        return emit_error_with_style(e.message(), e.exit_code(), output, json_style);
     }
     emit_pr_comment_post_plan(&plan, output, json_style)
 }
@@ -125,7 +125,7 @@ fn post_gitlab_mr_comment(
     let token = match gitlab_token("MR comment") {
         Ok(token) => token,
         Err(e) => {
-            return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+            return emit_input_error_with_style(&e, output, json_style);
         }
     };
     let api = gitlab_api_url(input.api_url);
@@ -142,9 +142,9 @@ fn post_gitlab_mr_comment(
             Ok(existing) => existing,
             Err(e) => {
                 return emit_coded_error_with_style(
-                    &e,
+                    e.message(),
                     Some(super::ProviderStateError::LOOKUP_CODE),
-                    NETWORK_FAILURE,
+                    e.exit_code(),
                     output,
                     json_style,
                 );
@@ -158,7 +158,7 @@ fn post_gitlab_mr_comment(
         && let Err(e) =
             apply_gitlab_mr_comment_plan(&agent, &api, &encoded_project, mr, &token, &plan)
     {
-        return emit_error_with_style(&e, NETWORK_FAILURE, output, json_style);
+        return emit_error_with_style(e.message(), e.exit_code(), output, json_style);
     }
     emit_pr_comment_post_plan(&plan, output, json_style)
 }
@@ -196,7 +196,7 @@ fn find_github_sticky_comment(
     pr: &str,
     token: &str,
     marker_id: &str,
-) -> Result<Option<fallow_output::ExistingPrComment>, String> {
+) -> Result<Option<fallow_output::ExistingPrComment>, ProviderRequestError> {
     let bot_login_var = std::env::var("FALLOW_BOT_LOGIN");
     let bot_login = BotLogin::from_var(&bot_login_var);
     let mut token_login: Option<Option<String>> = None;
@@ -228,7 +228,7 @@ fn find_gitlab_sticky_note(
     mr: &str,
     token: &str,
     marker_id: &str,
-) -> Result<Option<fallow_output::ExistingPrComment>, String> {
+) -> Result<Option<fallow_output::ExistingPrComment>, ProviderRequestError> {
     let bot_login_var = std::env::var("FALLOW_BOT_LOGIN");
     let bot_login = BotLogin::from_var(&bot_login_var);
     let mut authenticated_user = None;
@@ -306,7 +306,7 @@ fn github_token_login(
     agent: &ureq::Agent,
     api: &str,
     token: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, ProviderRequestError> {
     let url = format!("{api}/user");
     with_retryable_response(
         "GitHub",
@@ -324,14 +324,16 @@ fn github_token_login(
             if matches!(response.status().as_u16(), 401 | 403) {
                 return Ok(None);
             }
-            let value = read_json_response(response, "GitHub")?;
+            let value = read_json_response(response, "GitHub", token)?;
             value
                 .get("login")
                 .and_then(Value::as_str)
                 .filter(|login| !login.is_empty())
                 .map(|login| Some(login.to_owned()))
                 .ok_or_else(|| {
-                    "GitHub current-user response did not contain a non-empty login".to_owned()
+                    ProviderRequestError::Failed(
+                        "GitHub current-user response did not contain a non-empty login".to_owned(),
+                    )
                 })
         },
     )
@@ -385,7 +387,7 @@ fn apply_github_pr_comment_plan(
     pr: &str,
     token: &str,
     plan: &fallow_output::PrCommentPostPlan,
-) -> Result<(), String> {
+) -> Result<(), ProviderRequestError> {
     match plan.action {
         fallow_output::PrCommentPostAction::Create => {
             let body = plan
@@ -395,7 +397,7 @@ fn apply_github_pr_comment_plan(
             let url = format!("{api}/repos/{repo}/issues/{pr}/comments");
             let payload = serde_json::json!({ "body": body });
             github_create_json(agent, &url, token, &payload)
-                .and_then(|value| validate_created_comment(&value, body, "GitHub"))
+                .and_then(|value| Ok(validate_created_comment(&value, body, "GitHub")?))
         }
         fallow_output::PrCommentPostAction::Update => {
             let body = plan
@@ -421,7 +423,7 @@ fn apply_gitlab_mr_comment_plan(
     mr: &str,
     token: &str,
     plan: &fallow_output::PrCommentPostPlan,
-) -> Result<(), String> {
+) -> Result<(), ProviderRequestError> {
     match plan.action {
         fallow_output::PrCommentPostAction::Create => {
             let body = plan
@@ -431,7 +433,7 @@ fn apply_gitlab_mr_comment_plan(
             let url = format!("{api}/projects/{encoded_project}/merge_requests/{mr}/notes");
             let payload = serde_json::json!({ "body": body });
             gitlab_create_json(agent, &url, token, &payload)
-                .and_then(|value| validate_created_comment(&value, body, "GitLab"))
+                .and_then(|value| Ok(validate_created_comment(&value, body, "GitLab")?))
         }
         fallow_output::PrCommentPostAction::Update => {
             let body = plan

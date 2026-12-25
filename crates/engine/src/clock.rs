@@ -140,6 +140,14 @@ impl AnalysisClock {
 /// makes the window mean one thing everywhere.
 #[must_use]
 pub(crate) fn utc_midnight_epoch(iso_date: &str) -> Option<u64> {
+    let (year, month, day) = civil_date(iso_date)?;
+    u64::try_from(days_from_civil(year, month, day))
+        .ok()
+        .map(|days| days * SECS_PER_DAY)
+}
+
+/// The year, month and day of a `YYYY-MM-DD` date that the calendar has.
+fn civil_date(iso_date: &str) -> Option<(i64, i64, i64)> {
     let mut parts = iso_date.split('-');
     let year: i64 = parts.next()?.parse().ok()?;
     let month: i64 = parts.next()?.parse().ok()?;
@@ -150,9 +158,23 @@ pub(crate) fn utc_midnight_epoch(iso_date: &str) -> Option<u64> {
     if day < 1 || day > days_in_month(year, month) {
         return None;
     }
-    u64::try_from(days_from_civil(year, month, day))
-        .ok()
-        .map(|days| days * SECS_PER_DAY)
+    Some((year, month, day))
+}
+
+/// Whether the calendar has this `YYYY-MM-DD` date. A date before 1970 is
+/// valid here, and it has no [`utc_midnight_epoch`].
+pub(crate) fn is_calendar_date(iso_date: &str) -> bool {
+    civil_date(iso_date).is_some()
+}
+
+/// Whether the text has the shape `YYYY-MM-DD`. The date can be invalid.
+pub(crate) fn is_iso_date(input: &str) -> bool {
+    input.len() == 10
+        && input.as_bytes().get(4) == Some(&b'-')
+        && input.as_bytes().get(7) == Some(&b'-')
+        && input[..4].bytes().all(|b| b.is_ascii_digit())
+        && input[5..7].bytes().all(|b| b.is_ascii_digit())
+        && input[8..10].bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The UTC calendar date of a unix epoch, as `YYYY-MM-DD`.
@@ -265,8 +287,8 @@ const fn is_leap_year(year: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnalysisClock, AnalysisClockSource, civil_from_days, days_from_civil, utc_date,
-        utc_midnight_epoch, utc_timestamp,
+        AnalysisClock, AnalysisClockSource, civil_from_days, days_from_civil, is_iso_date,
+        utc_date, utc_midnight_epoch, utc_timestamp,
     };
 
     /// 2026-09-07T12:00:00Z.
@@ -297,6 +319,25 @@ mod tests {
         assert_eq!(utc_midnight_epoch("2025-13-01"), None);
         assert_eq!(utc_midnight_epoch("2025-06"), None);
         assert_eq!(utc_midnight_epoch("2025-06-01-01"), None);
+    }
+
+    #[test]
+    fn iso_date_valid() {
+        assert!(is_iso_date("2025-06-01"));
+        assert!(is_iso_date("2025-12-31"));
+    }
+
+    #[test]
+    fn iso_date_with_time_rejected() {
+        assert!(!is_iso_date("2025-06-01T00:00:00"));
+    }
+
+    #[test]
+    fn iso_date_invalid() {
+        assert!(!is_iso_date("6months"));
+        assert!(!is_iso_date("2025"));
+        assert!(!is_iso_date("not-a-date"));
+        assert!(!is_iso_date("abcd-ef-gh"));
     }
 
     #[test]

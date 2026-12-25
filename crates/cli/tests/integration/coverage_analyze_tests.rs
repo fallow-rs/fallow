@@ -714,6 +714,86 @@ fn coverage_analyze_cloud_applies_confidence_cap_in_json() {
     );
 }
 
+/// `used` calls `cold` in a branch that production did not run. No other
+/// module imports `cold` or `dead`, and only `dead` has no caller.
+#[test]
+fn coverage_analyze_cloud_keeps_an_export_with_a_same_file_caller() {
+    let project = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir(project.path().join("src")).expect("src dir");
+    for (path, text) in [
+        (
+            "package.json",
+            r#"{"name":"demo","type":"module","main":"src/index.ts"}"#,
+        ),
+        ("src/index.ts", "import { used } from './lib';\nused();\n"),
+        (
+            "src/lib.ts",
+            "export function used(x?: number) { return x === 99 ? cold() : 1; }\n\
+             export function cold() { return 2; }\n\
+             export function dead() { return 3; }\n",
+        ),
+    ] {
+        std::fs::write(project.path().join(path), text).expect("fixture file");
+    }
+    let (endpoint, _request, handle) = serve_once(
+        r#"{ "data": {
+          "repo": "acme/web",
+          "window": { "period_days": 30 },
+          "summary": { "trace_count": 100, "deployments_seen": 1, "functions_tracked": 3 },
+          "functions": [
+            { "file_path": "src/lib.ts", "function_name": "used", "start_line": 1, "end_line": 1,
+              "hit_count": 50, "tracking_state": "called" },
+            { "file_path": "src/lib.ts", "function_name": "cold", "start_line": 2, "end_line": 2,
+              "hit_count": 0, "tracking_state": "never_called",
+              "never_called_source": "runtime_observed" },
+            { "file_path": "src/lib.ts", "function_name": "dead", "start_line": 3, "end_line": 3,
+              "hit_count": 0, "tracking_state": "never_called",
+              "never_called_source": "runtime_observed" }
+          ]
+        } }"#,
+    );
+    let output = std::process::Command::new(fallow_bin())
+        .args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/web",
+            "--api-endpoint",
+            &endpoint,
+            "--format",
+            "json",
+            "--root",
+        ])
+        .arg(project.path())
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_KEY", "fallow_live_test")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+        .output()
+        .expect("run fallow");
+    handle.join().expect("server joins");
+    let command_output = crate::common::CommandOutput::from_process(output);
+    assert_eq!(command_output.code, 0, "stderr={}", command_output.stderr);
+    let json = crate::common::parse_analysis(&command_output);
+    let verdicts: Vec<(&str, &str)> = json
+        .pointer("/runtime_coverage/findings")
+        .and_then(serde_json::Value::as_array)
+        .expect("findings")
+        .iter()
+        .map(|finding| {
+            (
+                finding["function"].as_str().unwrap_or_default(),
+                finding["verdict"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        [("dead", "safe_to_delete"), ("cold", "review_required")]
+    );
+}
+
 #[test]
 fn coverage_analyze_cloud_prints_confidence_cap_reasons_in_human_output() {
     let (endpoint, _request, handle) = serve_once(CONFIDENCE_CAP_BODY);
@@ -799,4 +879,119 @@ fn coverage_analyze_cloud_displays_unknown_project_candidates() {
         "stderr={}",
         command_output.stderr
     );
+}
+
+#[test]
+fn coverage_analyze_cloud_http_error_preserves_output_file() {
+    let body = r#"{"error":{"code":"unauthorized","message":"Invalid API key"}}"#;
+    for format in ["json", "human"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let existing = dir.path().join("report.json");
+        std::fs::write(&existing, "previous report\n").expect("seed existing report");
+        let missing = dir.path().join("missing.json");
+
+        for (target, existed) in [(&existing, true), (&missing, false)] {
+            let (endpoint, _request, handle) = serve_once_status("401 Unauthorized", body);
+            let output = std::process::Command::new(fallow_bin())
+                .args([
+                    "coverage",
+                    "analyze",
+                    "--cloud",
+                    "--repo",
+                    "acme/web",
+                    "--api-endpoint",
+                    &endpoint,
+                    "--format",
+                    format,
+                    "--output-file",
+                ])
+                .arg(target)
+                .arg("--root")
+                .arg(fixture_path("coverage-gaps"))
+                .env("NO_COLOR", "1")
+                .env("RUST_LOG", "")
+                .env("FALLOW_API_KEY", "fallow_live_test")
+                .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE")
+                .output()
+                .expect("run fallow");
+            handle.join().expect("server joins");
+            let command_output = crate::common::CommandOutput::from_process(output);
+            assert_eq!(
+                command_output.code, 3,
+                "format={format} stderr={}",
+                command_output.stderr
+            );
+            assert!(
+                !command_output.stderr.contains("Report written to"),
+                "stderr={}",
+                command_output.stderr
+            );
+            if existed {
+                assert_eq!(
+                    std::fs::read(target).expect("existing file preserved"),
+                    b"previous report\n",
+                    "format={format} must preserve existing file bytes"
+                );
+            } else {
+                assert!(
+                    !target.exists(),
+                    "format={format} must not create missing output file on HTTP failure"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn coverage_analyze_cloud_missing_api_key_preserves_output_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("create fake home");
+    let existing = dir.path().join("report.json");
+    std::fs::write(&existing, "previous report\n").expect("seed existing report");
+    let missing = dir.path().join("missing.json");
+
+    for (target, existed) in [(&existing, true), (&missing, false)] {
+        let mut cmd = crate::common::fallow_command();
+        cmd.args([
+            "coverage",
+            "analyze",
+            "--cloud",
+            "--repo",
+            "acme/web",
+            "--format",
+            "json",
+            "--output-file",
+        ])
+        .arg(target)
+        .arg("--root")
+        .arg(fixture_path("coverage-gaps"))
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &home)
+        .env_remove("FALLOW_API_KEY")
+        .env_remove("FALLOW_RUNTIME_COVERAGE_SOURCE");
+        let command_output = crate::common::execute_command(cmd);
+        assert_eq!(
+            command_output.code, 3,
+            "stdout={} stderr={}",
+            command_output.stdout, command_output.stderr
+        );
+        assert!(
+            !command_output.stderr.contains("Report written to"),
+            "stderr={}",
+            command_output.stderr
+        );
+        if existed {
+            assert_eq!(
+                std::fs::read(target).expect("existing file preserved"),
+                b"previous report\n",
+                "must preserve existing file bytes when API key is missing"
+            );
+        } else {
+            assert!(
+                !target.exists(),
+                "must not create missing output file when API key is missing"
+            );
+        }
+    }
 }

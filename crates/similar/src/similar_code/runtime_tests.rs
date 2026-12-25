@@ -167,8 +167,26 @@ fn run_with_fixture(
     status: &SimilarCodeProviderStatus,
     embedder: &mut FixtureEmbedder,
 ) -> ProgrammaticResult<SimilarCodeOutput> {
+    run_with_fixture_and_diff(options, None, status, embedder)
+}
+
+fn run_with_fixture_and_diff(
+    options: &SimilarCodeOptions,
+    preloaded_diff: Option<&fallow_output::DiffIndex>,
+    status: &SimilarCodeProviderStatus,
+    embedder: &mut FixtureEmbedder,
+) -> ProgrammaticResult<SimilarCodeOutput> {
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
-    resolved.install(|| run_similar_code_inner_with_embedder(options, &resolved, status, embedder))
+    resolved.install(|| {
+        run_similar_code_inner_with_embedder(
+            options,
+            &resolved,
+            preloaded_diff,
+            None,
+            status,
+            embedder,
+        )
+    })
 }
 
 fn find_cache_file(root: &Path) -> Option<PathBuf> {
@@ -248,6 +266,66 @@ fn similar_code_runtime_covers_cold_warm_corrupt_cache_scope_and_output_contract
     assert_eq!(recovered.completion.cache.invalid_entries, 1);
     assert!(recovered.completion.cache.writes > 0);
     assert!(state.lock().unwrap().spawns > cold_spawns);
+}
+
+#[test]
+fn a_directory_scope_applies_before_the_top_cap() {
+    let (_temp, project, status) = similar_code_fixture();
+    for name in ["x", "y", "z"] {
+        let dir = project.join(if name == "z" { "zeta-extra" } else { "zeta" });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.ts")),
+            format!("export function {name}(input: number) {{\n  const {name}1 = input;\n  return {name}1;\n}}\n"),
+        )
+        .unwrap();
+    }
+    let mut embedder = FixtureEmbedder {
+        provider_cache_dir: PathBuf::from(&status.cache_dir),
+        run_timeout: Duration::from_secs(5),
+        factory: FakeEmbeddingFactory {
+            state: Arc::new(Mutex::new(FakeProviderState::default())),
+            dimensions: status.dimensions,
+        },
+    };
+    let touches_zeta = |candidate: &SimilarCodeCandidate| {
+        candidate.left.path.starts_with("zeta/") || candidate.right.path.starts_with("zeta/")
+    };
+    let mut run = |directory: Option<&Path>, top: Option<usize>| {
+        let mut options = fixture_options(&project);
+        options.top = top;
+        let resolved = resolve_programmatic_analysis_context(&options.analysis).unwrap();
+        resolved
+            .install(|| {
+                run_similar_code_inner_with_embedder(
+                    &options,
+                    &resolved,
+                    None,
+                    directory,
+                    &status,
+                    &mut embedder,
+                )
+            })
+            .unwrap()
+    };
+
+    let project_top = run(None, Some(1));
+    assert!(
+        !project_top.candidates.iter().any(touches_zeta),
+        "the best pair of the project is outside the directory"
+    );
+
+    let all = run(Some(Path::new("zeta")), None);
+    assert!(all.candidates.len() > 1);
+    assert!(all.candidates.iter().all(touches_zeta));
+    assert_eq!(all.generation.scope.paths, ["zeta/x.ts", "zeta/y.ts"]);
+
+    let top = run(Some(Path::new("zeta")), Some(1));
+    assert_eq!(top.candidates.len(), 1);
+    assert_eq!(
+        top.candidates[0].candidate_id,
+        all.candidates[0].candidate_id
+    );
 }
 
 #[test]
@@ -547,7 +625,7 @@ fn similar_code_scope_requires_one_endpoint_to_match_every_active_filter() {
 
     assert!(similar_code_scope_active(
         &options,
-        &resolved,
+        resolved.diff_index(),
         Some(&changed),
         None,
     ));
@@ -555,6 +633,7 @@ fn similar_code_scope_requires_one_endpoint_to_match_every_active_filter() {
         "src/file-scoped.ts",
         &options,
         &resolved,
+        resolved.diff_index(),
         Some(&changed),
         None,
     ));
@@ -562,6 +641,7 @@ fn similar_code_scope_requires_one_endpoint_to_match_every_active_filter() {
         "src/changed.ts",
         &options,
         &resolved,
+        resolved.diff_index(),
         Some(&changed),
         None,
     ));
@@ -571,6 +651,7 @@ fn similar_code_scope_requires_one_endpoint_to_match_every_active_filter() {
         "src/file-scoped.ts",
         &options,
         &resolved,
+        resolved.diff_index(),
         Some(&changed),
         None,
     ));
@@ -698,6 +779,7 @@ fn similar_code_clone_coverage_counts_unique_exact_lines_only() {
     let near = fallow_engine::duplication::CloneGroup {
         instances: vec![clone_instance("/repo/src/a.ts", 7, 9)],
         similarity: Some(0.9),
+        handle: None,
         ..exact
     };
     let report = fallow_engine::duplication::DuplicationReport {
@@ -981,4 +1063,205 @@ fn review_rejects_repeated_identities_that_do_not_identify_one_candidate() {
             review_similar_code(&candidate_json, &verdict_document(&verdicts), false).unwrap_err();
         assert_eq!(error.message, message);
     }
+}
+
+#[test]
+fn preloaded_diff_scopes_discovery_identically_to_diff_file() {
+    let (_temp, project, status) = similar_code_fixture();
+    let patch_text = "diff --git a/src/a.ts b/src/a.ts\n\
+                      --- a/src/a.ts\n\
+                      +++ b/src/a.ts\n\
+                      @@ -1,3 +1,3 @@\n\
+                      \x20export function a(input: number) {\n\
+                      -  const adjusted = input + 1;\n\
+                      +  const adjusted = input + 10;\n\
+                      \x20  return adjusted * 2;\n";
+    let patch_path = project.join("pr.diff");
+    std::fs::write(&patch_path, patch_text).unwrap();
+
+    let state = Arc::new(Mutex::new(FakeProviderState::default()));
+    let mut embedder = FixtureEmbedder {
+        provider_cache_dir: PathBuf::from(&status.cache_dir),
+        run_timeout: Duration::from_secs(5),
+        factory: FakeEmbeddingFactory {
+            state: Arc::clone(&state),
+            dimensions: status.dimensions,
+        },
+    };
+
+    let mut file_options = fixture_options(&project);
+    file_options.analysis.diff_file = Some(patch_path);
+    let from_file = run_with_fixture(&file_options, &status, &mut embedder).unwrap();
+
+    let placed = fallow_engine::diff_source::place_diff(
+        fallow_output::DiffIndex::from_unified_diff(patch_text),
+        &project,
+        std::slice::from_ref(&project),
+        "--diff-stdin",
+    )
+    .unwrap();
+    let stdin_options = fixture_options(&project);
+    let from_preloaded =
+        run_with_fixture_and_diff(&stdin_options, Some(&placed), &status, &mut embedder).unwrap();
+
+    assert!(!from_preloaded.candidates.is_empty());
+    assert!(from_preloaded.generation.scope.active);
+    assert_eq!(
+        from_preloaded.generation.scope.paths,
+        vec!["src/a.ts".to_owned()]
+    );
+    assert!(from_preloaded.candidates.iter().all(|candidate| {
+        candidate.left.path == "src/a.ts" || candidate.right.path == "src/a.ts"
+    }));
+    let ids = |output: &SimilarCodeOutput| {
+        output
+            .candidates
+            .iter()
+            .map(|candidate| candidate.candidate_id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&from_preloaded), ids(&from_file));
+}
+
+#[test]
+fn empty_preloaded_diff_produces_active_empty_scope_matching_empty_diff_file() {
+    let (_temp, project, status) = similar_code_fixture();
+    let patch_path = project.join("empty.diff");
+    std::fs::write(&patch_path, "").unwrap();
+
+    let state = Arc::new(Mutex::new(FakeProviderState::default()));
+    let mut embedder = FixtureEmbedder {
+        provider_cache_dir: PathBuf::from(&status.cache_dir),
+        run_timeout: Duration::from_secs(5),
+        factory: FakeEmbeddingFactory {
+            state: Arc::clone(&state),
+            dimensions: status.dimensions,
+        },
+    };
+
+    let mut file_options = fixture_options(&project);
+    file_options.analysis.diff_file = Some(patch_path);
+    let from_file = run_with_fixture(&file_options, &status, &mut embedder).unwrap();
+
+    let empty_index = fallow_output::DiffIndex::from_unified_diff("");
+    let stdin_options = fixture_options(&project);
+    let from_preloaded =
+        run_with_fixture_and_diff(&stdin_options, Some(&empty_index), &status, &mut embedder)
+            .unwrap();
+
+    assert!(from_file.generation.scope.active);
+    assert!(from_file.generation.scope.paths.is_empty());
+    assert!(from_file.candidates.is_empty());
+
+    assert!(from_preloaded.generation.scope.active);
+    assert!(from_preloaded.generation.scope.paths.is_empty());
+    assert!(from_preloaded.candidates.is_empty());
+}
+
+#[test]
+fn preloaded_diff_intersects_with_changed_since() {
+    let (_temp, project, status) = similar_code_fixture();
+    let git = |args: &[&str]| {
+        let mut command = std::process::Command::new("git");
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        ] {
+            command.env_remove(var);
+        }
+        let output = command
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .current_dir(&project)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .expect("git command");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "--no-verify", "-m", "initial"]);
+
+    // Modify src/a.ts and src/b.ts in the working tree so --changed-since HEAD covers both.
+    std::fs::write(
+        project.join("src/a.ts"),
+        "export function a(input: number) {\n  const adjusted = input + 11;\n  return adjusted * 2;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join("src/b.ts"),
+        "export function b(input: number) {\n  const adjusted = input + 22;\n  return adjusted * 2;\n}\n",
+    )
+    .unwrap();
+
+    let state = Arc::new(Mutex::new(FakeProviderState::default()));
+    let mut embedder = FixtureEmbedder {
+        provider_cache_dir: PathBuf::from(&status.cache_dir),
+        run_timeout: Duration::from_secs(5),
+        factory: FakeEmbeddingFactory {
+            state: Arc::clone(&state),
+            dimensions: status.dimensions,
+        },
+    };
+
+    let mut options = fixture_options(&project);
+    options.analysis.changed_since = Some("HEAD".to_owned());
+
+    // Diff touching only src/a.ts intersects with {src/a.ts, src/b.ts} -> {src/a.ts}.
+    let diff_a = fallow_engine::diff_source::place_diff(
+        fallow_output::DiffIndex::from_unified_diff(
+            "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,3 @@\n+export const x = 1;\n",
+        ),
+        &project,
+        std::slice::from_ref(&project),
+        "--diff-stdin",
+    )
+    .unwrap();
+    let intersected =
+        run_with_fixture_and_diff(&options, Some(&diff_a), &status, &mut embedder).unwrap();
+    assert!(intersected.generation.scope.active);
+    assert_eq!(
+        intersected.generation.scope.paths,
+        vec!["src/a.ts".to_owned()]
+    );
+    assert!(!intersected.candidates.is_empty());
+    assert!(intersected.candidates.iter().all(|candidate| {
+        candidate.left.path == "src/a.ts" || candidate.right.path == "src/a.ts"
+    }));
+
+    // Diff touching only src/c.ts (unchanged since HEAD) -> empty intersection.
+    let diff_c = fallow_engine::diff_source::place_diff(
+        fallow_output::DiffIndex::from_unified_diff(
+            "diff --git a/src/c.ts b/src/c.ts\n--- a/src/c.ts\n+++ b/src/c.ts\n@@ -1,3 +1,3 @@\n+export const y = 1;\n",
+        ),
+        &project,
+        std::slice::from_ref(&project),
+        "--diff-stdin",
+    )
+    .unwrap();
+    let disjoint =
+        run_with_fixture_and_diff(&options, Some(&diff_c), &status, &mut embedder).unwrap();
+    assert!(disjoint.generation.scope.active);
+    assert!(disjoint.generation.scope.paths.is_empty());
+    assert!(disjoint.candidates.is_empty());
 }

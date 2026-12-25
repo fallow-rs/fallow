@@ -15,20 +15,33 @@ pub(super) struct DependencyDetectorInput<'a> {
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
 }
 
-pub(super) fn run_dependency_detectors(input: DependencyDetectorInput<'_>) -> AnalysisResults {
+pub(super) struct DependencyDetectorResults {
+    pub(super) results: AnalysisResults,
+    pub(super) incomplete_peer_manifests: FxHashSet<std::path::PathBuf>,
+}
+
+pub(super) fn run_dependency_detectors(
+    input: DependencyDetectorInput<'_>,
+) -> DependencyDetectorResults {
     let mut results = AnalysisResults::default();
     let Some(pkg) = input.pkg else {
-        return results;
+        return DependencyDetectorResults {
+            results,
+            incomplete_peer_manifests: FxHashSet::default(),
+        };
     };
 
-    populate_unused_dependency_findings(input, pkg, &mut results);
+    let incomplete_peer_manifests = populate_unused_dependency_findings(input, pkg, &mut results);
     populate_unlisted_dependency_findings(input, pkg, &mut results);
     populate_unlisted_binary_findings(input, pkg, &mut results);
     populate_type_only_dependency_findings(input, pkg, &mut results);
     populate_test_only_dependency_findings(input, pkg, &mut results);
     populate_dev_dependency_in_production_findings(input, pkg, &mut results);
     unused_deps::credit_production_ignores(input.graph, pkg, input.config, input.workspaces);
-    results
+    DependencyDetectorResults {
+        results,
+        incomplete_peer_manifests,
+    }
 }
 
 fn populate_unlisted_dependency_findings(
@@ -134,20 +147,21 @@ fn populate_unused_dependency_findings(
     input: DependencyDetectorInput<'_>,
     pkg: &PackageJson,
     results: &mut AnalysisResults,
-) {
+) -> FxHashSet<std::path::PathBuf> {
     if unused_dependency_rules_are_disabled(input.config) {
-        return;
+        return FxHashSet::default();
     }
-    let (deps, dev_deps, optional_deps) = find_unused_dependencies(
+    let outcome = find_unused_dependencies_with_peers(
         input.graph,
         pkg,
         input.config,
         input.plugin_result,
         input.workspaces,
     );
-    populate_unused_prod_dependency_findings(results, input.config, deps);
-    populate_unused_dev_dependency_findings(results, input.config, dev_deps);
-    populate_unused_optional_dependency_findings(results, input.config, optional_deps);
+    populate_unused_prod_dependency_findings(results, input.config, outcome.prod);
+    populate_unused_dev_dependency_findings(results, input.config, outcome.dev);
+    populate_unused_optional_dependency_findings(results, input.config, outcome.optional);
+    outcome.incomplete_peer_manifests
 }
 
 fn unused_dependency_rules_are_disabled(config: &ResolvedConfig) -> bool {

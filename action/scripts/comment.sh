@@ -28,9 +28,17 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
   } >> "$GITHUB_OUTPUT"
 fi
 
-# Track mktemp files so an EXIT trap cleans them up on signal or early exit.
+# Track mktemp files so an EXIT trap cleans them up on signal or early exit,
+# and record written artifacts for subsequent Action steps in the same job.
 _FALLOW_TMPS=()
-trap 'rm -f "${_FALLOW_TMPS[@]:-}"' EXIT
+_FALLOW_RECORDED_ARTIFACTS=()
+cleanup_comment_step() {
+  rm -f "${_FALLOW_TMPS[@]:-}"
+  if [ "${#_FALLOW_RECORDED_ARTIFACTS[@]}" -gt 0 ]; then
+    record_action_artifact "${_FALLOW_RECORDED_ARTIFACTS[@]}"
+  fi
+}
+trap cleanup_comment_step EXIT
 
 # shellcheck source=action/scripts/render-common.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/render-common.sh"
@@ -66,6 +74,10 @@ PR_COMMENT_ENVELOPE_FILE=$(artifact_path fallow-pr-comment-envelope.json)
 PR_DECISION_FILE=$(artifact_path fallow-pr-decision.json)
 PR_DETAILS_FILE=$(artifact_path fallow-pr-details.json)
 PLAN_FILE=$(artifact_path fallow-pr-comment-plan.json)
+_FALLOW_RECORDED_ARTIFACTS=(
+  "$PR_COMMENT_FILE" "$PR_COMMENT_ENVELOPE_FILE" "$PR_DECISION_FILE"
+  "$PR_DETAILS_FILE" "$(artifact_path fallow-comment-stderr.log)"
+)
 # Remove stale output artifacts after prepare_artifacts validated every path so
 # a sidecar write failure cannot leak an earlier or repo-committed decision.
 rm -f -- "$PR_COMMENT_FILE" "$PR_COMMENT_ENVELOPE_FILE" "$PR_DECISION_FILE" "$PR_DETAILS_FILE" "$PLAN_FILE"
@@ -90,7 +102,10 @@ if FALLOW_PR_COMMENT_ENVELOPE_FILE="$PR_COMMENT_ENVELOPE_FILE" \
   # JSON format puts a failure on stdout as an error document with a code.
   POST_COMMENT_ARGS+=(--format json)
   POST_COMMENT_ARGS+=(--marker-id "$COMMENT_MARKER_ID")
-  if ! fallow "${POST_COMMENT_ARGS[@]}" > "$PLAN_FILE"; then
+  _FALLOW_RECORDED_ARTIFACTS+=("$PLAN_FILE")
+  # The body is final here. The diff has paths relative to the analysis root, and
+  # this command runs in the repository root, so it could not place the diff.
+  if ! FALLOW_DIFF_FILE="" fallow "${POST_COMMENT_ARGS[@]}" > "$PLAN_FILE"; then
     if is_dedup_lookup_failure "$PLAN_FILE"; then
       [ -z "${GITHUB_OUTPUT:-}" ] || echo "dedup_lookup_failed=true" >> "$GITHUB_OUTPUT"
       echo "::warning::Skipped the PR comment: fallow could not read the existing comments, so a new comment could be a duplicate"

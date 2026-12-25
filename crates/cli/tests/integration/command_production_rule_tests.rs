@@ -253,7 +253,7 @@ fn baselines_prune_production_rule_is_unchanged() {
     let root = dir.path();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"production": true, "baselines": {"dead_code": "baseline.json"}}"#,
+        r#"{"production": true, "baselines": {"deadCode": "baseline.json"}}"#,
     )
     .unwrap();
     // The save runs without the variable, so the baseline has the production
@@ -348,4 +348,75 @@ fn doctor_broken_config_is_a_fail_check() {
         config["message"],
         "Fallow configuration could not be resolved."
     );
+}
+
+/// `--production` turns the dev and optional dependency rules off after the
+/// config loads. A saved report must give these rules the level of the run.
+#[test]
+fn a_saved_production_report_keeps_the_sarif_rule_levels_of_the_run() {
+    let project = project("{}");
+    let root = project.path();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "base"]);
+    std::fs::write(root.join("src/extra.ts"), "export const extra = 1;\n").unwrap();
+    let saved_dir = tempfile::tempdir().expect("tempdir");
+    let saved = saved_dir.path().join("report.json");
+    let sarif = |args: &[&str]| {
+        let output = command(root)
+            .args(args)
+            .args(["--format", "sarif", "--quiet"])
+            .output()
+            .expect("run fallow");
+        dependency_rule_levels(&json(&CommandOutput::from_process(output)))
+    };
+
+    for (args, expected) in [
+        (&["dead-code", "--production"][..], "none"),
+        (
+            &["dead-code", "--production", "--group-by", "directory"],
+            "none",
+        ),
+        (&["--production"], "none"),
+        (&["audit", "--base", "HEAD", "--production"], "none"),
+        (&["dead-code"], "warning"),
+    ] {
+        let live = sarif(args);
+        assert_eq!(live, [expected, expected], "live {args:?}");
+
+        std::fs::write(&saved, run_with_format_json(root, args)).unwrap();
+        let replayed = sarif(&["report", "--from", saved.to_str().expect("utf8")]);
+        assert_eq!(replayed, live, "saved {args:?}");
+    }
+}
+
+fn run_with_format_json(root: &Path, args: &[&str]) -> String {
+    let output = command(root)
+        .args(args)
+        .args(["--format", "json", "--quiet"])
+        .output()
+        .expect("run fallow");
+    CommandOutput::from_process(output).stdout
+}
+
+/// The default levels of the unused dev and optional dependency rules.
+fn dependency_rule_levels(sarif: &serde_json::Value) -> [String; 2] {
+    let rules: Vec<&serde_json::Value> = sarif["runs"]
+        .as_array()
+        .expect("SARIF runs")
+        .iter()
+        .filter_map(|run| run.pointer("/tool/driver/rules")?.as_array())
+        .flatten()
+        .collect();
+    [
+        "fallow/unused-dev-dependency",
+        "fallow/unused-optional-dependency",
+    ]
+    .map(|id| {
+        rules
+            .iter()
+            .find(|rule| rule["id"] == id)
+            .and_then(|rule| rule.pointer("/defaultConfiguration/level")?.as_str())
+            .unwrap_or_else(|| panic!("{id} has no level"))
+            .to_owned()
+    })
 }

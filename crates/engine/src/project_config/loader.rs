@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fallow_config::{ConfigLoadOptions, EnvSnapshot, FallowConfig};
+use fallow_types::MIGRATE_V4_HINT;
 
 use super::remote_extends::HttpRemoteExtendsFetcher;
 use crate::EngineError;
+use crate::shell_quote::shell_path_arg;
 
 /// The options of [`load_config_file`].
 ///
@@ -148,6 +150,60 @@ impl ConfigLoadError {
             Self::Parse { chain, .. } => chain,
         }
     }
+
+    /// The top error for a command line that runs in `root`. `given` is the
+    /// `--config` path as the user wrote it. Without `given`, an explicit
+    /// file shows its loaded path. The migration commands in the text name
+    /// the project and the config of the run.
+    #[must_use]
+    pub fn command_line_message(&self, root: &Path, given: Option<&Path>) -> String {
+        let Self::Parse { path, message, .. } = self;
+        let explicit = path.as_deref().map(|path| given.unwrap_or(path));
+        let message = if message.contains(MIGRATE_V4_HINT) {
+            let command = migrate_command(root, explicit);
+            let hint = format!("Run `{command}` to preview, then `{command} --write`.");
+            message.replace(MIGRATE_V4_HINT, &hint)
+        } else {
+            message.clone()
+        };
+        match explicit {
+            Some(shown) => format!("failed to load config '{}': {message}", shown.display()),
+            None => message,
+        }
+    }
+}
+
+/// The migration command for the project in `root`. The migration reads
+/// `--config` relative to `--root`, but `config` is relative to the current
+/// directory.
+fn migrate_command(root: &Path, config: Option<&Path>) -> String {
+    let real = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let below = |path: &Path, dir: &Path| {
+        path.strip_prefix(dir)
+            .map_or_else(|_| path.to_path_buf(), Path::to_path_buf)
+    };
+    let root = real(root);
+    let cwd = std::env::current_dir().map_or_else(|_| root.clone(), |dir| real(&dir));
+    let mut command = "fallow migrate v4".to_owned();
+    if root != cwd {
+        command.push_str(" --root ");
+        command.push_str(&path_arg(&below(&root, &cwd)));
+    }
+    if let Some(config) = config {
+        let config = if root == cwd {
+            config.to_path_buf()
+        } else {
+            below(&real(config), &root)
+        };
+        command.push_str(" --config ");
+        command.push_str(&path_arg(&config));
+    }
+    command
+}
+
+/// `path` as the value of an option in a shell command.
+fn path_arg(path: &Path) -> String {
+    shell_path_arg(&path.display().to_string()).unwrap_or_else(|| "<path>".to_owned())
 }
 
 impl From<ConfigLoadError> for EngineError {
@@ -163,6 +219,17 @@ impl From<ConfigLoadError> for EngineError {
 pub fn find_config_file(root: &Path) -> Option<PathBuf> {
     register_tracked_link_probe();
     FallowConfig::find_config_path(root)
+}
+
+/// Find the config file from `root` up to the repository root without loading
+/// it, returning an error when a discovered config entry is a refused symlink.
+///
+/// # Errors
+///
+/// Returns an error if a discovered config entry is a refused symlink.
+pub fn try_find_config_file(root: &Path) -> Result<Option<PathBuf>, String> {
+    register_tracked_link_probe();
+    FallowConfig::try_find_config_path(root)
 }
 
 /// Give config discovery the git probe for a config file link out of the

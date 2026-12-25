@@ -158,7 +158,9 @@ fn base_side(
         )
     });
     let base_run = crate::audit::runs::base_worktree_run(input.head_run, base_root, no_cache)
-        .map_err(|err| crate::cli_production::resolve_error_message(&err, None))?;
+        .map_err(|err| {
+            crate::cli_production::resolve_error_message(&err, &input.config.root, None)
+        })?;
     let runnable = crate::cli_production::runnable(&base_run, PlannedAnalysis::DeadCode)
         .ok_or_else(|| "--base: the base revision runs no dead-code analysis".to_string())?;
     let analysis_error = |err: fallow_engine::EngineError| format!("--base analysis error: {err}");

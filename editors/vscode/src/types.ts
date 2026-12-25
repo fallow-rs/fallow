@@ -97,7 +97,7 @@ export type {
   SecurityOutput,
 } from "./report.js";
 export type FallowAnalysisScope = Pick<CombinedOutput, "request_outcomes" | "package_baselines">;
-export type FallowInspectResult = Extract<FallowOutput, { kind: "inspect_target" }>;
+export type FallowInspectResult = Extract<FallowOutput, { kind: "inspect-target" }>;
 
 export type {
   DiagnosticSeveritySetting,

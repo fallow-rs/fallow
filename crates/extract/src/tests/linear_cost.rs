@@ -79,6 +79,11 @@ fn shapes() -> Vec<Shape> {
             "export const x = {};\n",
             member("a", n)
         )),
+        shape!("nested value wrapper type", "a.ts", |n| format!(
+            "export type T = {}string{};\n",
+            "Array<".repeat(n),
+            ">".repeat(n)
+        )),
         shape!("export default", "a.ts", |n| format!(
             "export default {};\n",
             member("a", n)

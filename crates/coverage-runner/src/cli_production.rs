@@ -1,18 +1,13 @@
 use fallow_config::{CommandKind, OutputFormat, PlannedAnalysis};
-use fallow_engine::project_config::ConfigLoadError;
 use fallow_engine::resolved_run::{AnalysisSlot, ResolveError, ResolvedRun, Runnable};
 use std::process::ExitCode;
-pub fn resolve_error_message(err: &ResolveError, given_config: Option<&std::path::Path>) -> String {
-    match (err, given_config) {
-        (
-            ResolveError::ConfigLoad(ConfigLoadError::Parse {
-                path: Some(_),
-                message,
-                ..
-            }),
-            Some(given),
-        ) => format!("failed to load config '{}': {message}", given.display()),
-        (ResolveError::ConfigLoad(load), _) => load.message().to_owned(),
+pub fn resolve_error_message(
+    err: &ResolveError,
+    root: &std::path::Path,
+    given_config: Option<&std::path::Path>,
+) -> String {
+    match err {
+        ResolveError::ConfigLoad(load) => load.command_line_message(root, given_config),
         _ => err.message(),
     }
 }

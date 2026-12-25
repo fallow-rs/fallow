@@ -8,6 +8,8 @@ use super::{EncodingMetadata, bytes_with_optional_bom};
 use crate::source_edits::SpanEdit;
 
 mod verify;
+#[cfg(test)]
+pub use verify::UnusedExportNames;
 pub use verify::{DroppedEdit, PostEditInput, unused_export_names};
 
 /// One replacement of a byte range of the analysed text of a source file.

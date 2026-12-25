@@ -99,3 +99,45 @@ fn nextjs_credit_stays_in_the_nextjs_workspace() {
         "a workspace without JSX does not use `react`, unused: {unused:?}"
     );
 }
+
+#[test]
+fn reachable_component_files_credit_their_framework_runtime() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().canonicalize().expect("canonical temp dir");
+    let write = |path: &str, source: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, source).expect("write file");
+    };
+    write(
+        "package.json",
+        r#"{"name":"root","private":true,"workspaces":["packages/*"]}"#,
+    );
+    for (name, package, extension, entry) in [
+        ("used-vue", "vue", "vue", "import './App.vue';"),
+        ("used-svelte", "svelte", "svelte", "import './App.svelte';"),
+        ("unused-vue", "vue", "vue", "console.log(1);"),
+    ] {
+        write(
+            &format!("packages/{name}/package.json"),
+            &format!(
+                r#"{{"name":"{name}","main":"src/index.ts","dependencies":{{"{package}":"1.0.0"}}}}"#
+            ),
+        );
+        write(&format!("packages/{name}/src/index.ts"), entry);
+        write(
+            &format!("packages/{name}/src/App.{extension}"),
+            "<script>\nlet a = 1;\n</script>\n<div />\n",
+        );
+    }
+
+    let results = crate::run(&create_config(root.clone())).expect("analysis should succeed");
+
+    assert_eq!(
+        unused_dependencies(&results, &root),
+        [(
+            "packages/unused-vue/package.json".to_string(),
+            "vue".to_string()
+        )]
+    );
+}

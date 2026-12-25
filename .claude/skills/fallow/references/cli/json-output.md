@@ -5,6 +5,8 @@ These examples show selected fields. Read `protocol_version` and the integer
 `rule` in `findings`. Use `location` for its source and `details` for rule
 data. The optional `attribution` field is reserved for change attribution.
 Groups use the same rows. The `summary.by_rule` object gives counts.
+A `dead-code` report has no summary count for cycles, boundaries or policy.
+Run `fallow architecture` for those counts.
 
 Read `gate_outcomes`, `request_outcomes`, `workspace_diagnostics` and
 `baseline_staleness` at the root when present. A report with multiple
@@ -18,7 +20,7 @@ sections keys its baselines by section. Abstention flags are in `_meta`.
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 45,
   "total_findings": 1,
   "summary": { "total_findings": 1, "by_rule": { "unused-export": 1 } },
@@ -43,7 +45,7 @@ Every finding in `dead-code` JSON output includes an `actions` array with struct
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `type` | string | yes | Action type in kebab-case (for example `remove-export`, `remove-file`, `remove-dependency`, `move-dependency`, `suppress-line`, `add-to-config`) |
+| `type` | string | yes | Action type in kebab-case (for example `remove-export`, `delete-file`, `remove-dependency`, `move-dependency`, `suppress-line`, `add-to-config`) |
 | `auto_fixable` | bool | yes | `true` if `fallow fix` handles this action automatically. Evaluated PER FINDING, not per action type: the same `type` may carry `true` on one finding and `false` on another when per-instance guards in the applier discriminate. Filter on this bool of each individual action, not on `type` alone. |
 | `description` | string | yes | Human-readable description of the action |
 | `comment` | string | no | Suppression comment text (on `suppress-line` actions) |
@@ -56,9 +58,11 @@ Example:
 
 ```json
 {
-  "path": "src/utils.ts",
-  "name": "helperFn",
-  "line": 10,
+  "rule": "unused-export",
+  "finding_id": "dc1:unused-export:4957c5e7cf9ff45e",
+  "severity": "error",
+  "location": { "path": "src/utils.ts", "line": 10, "col": 13 },
+  "details": { "export_name": "helperFn" },
   "actions": [
     {
       "type": "remove-export",
@@ -79,8 +83,10 @@ Dependency findings use `add-to-config` with `config_key` and `value`:
 
 ```json
 {
-  "name": "autoprefixer",
-  "line": 5,
+  "rule": "unused-dependency",
+  "severity": "error",
+  "location": { "path": "package.json", "line": 5 },
+  "details": { "package_name": "autoprefixer" },
   "actions": [
     {
       "type": "remove-dependency",
@@ -131,21 +137,17 @@ The `refactor-function` text of a function asks for a function that is easier to
 
 The `suppress-line` action is auto-omitted when `--baseline`/`--save-baseline` is set, OR when `health.suggestInlineSuppression: false` in config. The report root carries an `actions_meta: { suppression_hints_omitted: true, reason: "baseline-active" | "config-disabled" }` breadcrumb in that case.
 
-### `baseline_deltas` Object
+### `baseline` and `baseline_staleness` Objects
 
-When `--baseline` is used in combined output, the JSON includes a `baseline_deltas` object showing per-category changes since the baseline:
+With `--baseline`, a `dead-code` report has a `baseline` object. A combined report has it in the `dead_code` section. `entries` counts the findings in the file, and `matched` counts the entries that match a current finding:
 
 ```json
 {
-  "baseline_deltas": {
-    "total_delta": -3,
-    "per_category": {
-      "unused_files": { "current": 5, "baseline": 7, "delta": -2 },
-      "unused_exports": { "current": 10, "baseline": 11, "delta": -1 }
-    }
-  }
+  "baseline": { "entries": 7, "matched": 6 }
 }
 ```
+
+`baseline_staleness` tells you if the baseline has old entries. In a combined report, it has one object for each analysis, for example `baseline_staleness.dead_code`.
 
 ## `duplication` output
 
@@ -155,7 +157,7 @@ When `--baseline` is used in combined output, the JSON includes a `baseline_delt
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 45,
   "summary": { "by_rule": { "code-duplication": 1 } },
   "near_clone_groups": [],
@@ -186,13 +188,51 @@ The `mirrored_directories` array lists directory pairs whose same-named files ar
 
 ```json
 {
-  "changes": [
-    { "path": "src/utils.ts", "action": "remove_export", "name": "unusedFn", "line": 42 },
-    { "path": "package.json", "action": "remove_dependency", "name": "lodash" }
+  "kind": "fix",
+  "protocol_version": 1,
+  "schema_version": 1,
+  "type_aware": { "enabled": false, "version": null },
+  "dry_run": true,
+  "plan": {
+    "version": 1,
+    "analysis_fingerprint": "af1:ebfb58600899045f",
+    "policy_hash": "22958b16da63867c28b171634fb932fea49860a03b61aa6b7bce77d1130ac516",
+    "finding_ids": [
+      "dc1:unused-dependency:e2f217ff5a209568",
+      "dc1:unused-export:9efdb65aac4f32e3"
+    ],
+    "files": [
+      {
+        "path": "package.json",
+        "resolved_path": "package.json",
+        "content_hash": "8a3c4f9b7e2d1a0c5b6e7f8a9d0c1b2a3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b",
+        "result_hash": "1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+        "edits": [
+          { "start": 48, "end": 73, "text": "" }
+        ]
+      },
+      {
+        "path": "src/utils.ts",
+        "resolved_path": "src/utils.ts",
+        "content_hash": "f419f0aefbc5e8012cf7440f87312993b9ee2275722e2a7b0e5edabc258e6332",
+        "result_hash": "202e49b3b454a0d5892ea6e395a9c97676ab8b93408387ba953424599584cf02",
+        "edits": [
+          { "start": 29, "end": 62, "text": "const unusedFn = () => 2;\n" }
+        ]
+      }
+    ]
+  },
+  "fixes": [
+    { "type": "remove_export", "path": "src/utils.ts", "line": 2, "name": "unusedFn" },
+    { "type": "remove_dependency", "package": "lodash", "location": "dependencies", "file": "package.json" }
   ],
-  "total_changes": 2
+  "total_fixed": 0,
+  "skipped": 0,
+  "exit_code": 0
 }
 ```
+
+In a `--dry-run` preview, `fixes[]` lists each evaluated fix, including planned edits and skipped entries (which carry `skip_reason`), `plan.files[].edits` holds the exact byte-range replacements for `fallow fix --plan <file>`, and `total_fixed` is `0` because Fallow writes no files during a preview.
 
 ## Combined output (`fallow` with no subcommand)
 
@@ -204,7 +244,7 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "3.59.1",
+  "version": "4.0.1",
   "elapsed_ms": 45,
   "summary": { "by_rule": {} },
   "dead_code": { "schema_version": 1, "summary": { "by_rule": {} }, "findings": [] },
@@ -216,9 +256,17 @@ When running `fallow` with no subcommand (all analyses), the JSON output combine
 
 Each section (`dead_code`, `architecture`, `duplication`, `health`) carries the `schema_version` of its standalone envelope. The root `schema_version` changes only when a root field changes.
 
-Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them. Use `--coverage` and `--coverage-root` to feed Istanbul coverage data to the embedded health analysis for exact CRAP scoring.
+Use `--only-analyses` or `--skip-analyses` to control which analyses are included in the combined output. The `dead_code` and `architecture` sections have separate findings and totals. Count each section once. Use `--only-analyses architecture` to select cycles, boundaries and policy violations. Use `--skip-analyses architecture` to omit them.
 
-With `--score`, the combined output's `health` section includes a `health_score` object (same schema as `health --score`). With `--trend`, it includes a `health_trend` object comparing against the most recent saved snapshot. With `--save-snapshot`, a vital signs snapshot is persisted for future trend comparisons.
+The report has a section only for an analysis that ran. `fallow audit` follows the same rule. `skipped` names each absent analysis: `dead-code`, `architecture`, `duplication` or `health`. A section with zero counts ran and found nothing. Do not read an absent section as zero findings. In a run without the dead-code report, `architecture` also holds the data of the shared analysis, for example `baseline` and `regression`.
+
+For a combined run, set `FALLOW_COVERAGE` to the path of the Istanbul or raw V8 coverage data. If the checkout path differs, set `FALLOW_COVERAGE_ROOT` to the original absolute path. Only `fallow health` and `fallow audit` accept `--coverage` and `--coverage-root`.
+
+Only `fallow health` accepts `--score`, `--trend` and `--save-snapshot`. A combined run rejects these flags with exit code 2.
+
+- `fallow health --score` includes `health_score` in the JSON report.
+- `fallow health --save-snapshot` saves the current metrics for future comparisons.
+- `fallow health --trend` compares the current metrics with the latest saved snapshot and includes `health_score` and `health_trend`. When no saved snapshot exists, Fallow exits 0 and omits `health_trend`.
 
 ## Error output (exit code 2)
 

@@ -98,7 +98,7 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
 
     assert!(PluginResult::default().is_empty());
 
-    let rows: [(&str, Fill); 20] = [
+    let rows: [(&str, Fill); 22] = [
         ("entry_patterns", |r| {
             r.entry_patterns.push(PathRule::new("src/*.ts"));
         }),
@@ -123,6 +123,14 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
         ("path_aliases", |r| {
             r.path_aliases.push(("@".to_string(), "src".to_string()));
         }),
+        ("scoped_path_aliases", |r| {
+            r.scoped_path_aliases
+                .push(fallow_graph::resolve::ScopedPathAlias {
+                    scope: "docs".to_string(),
+                    prefix: "/".to_string(),
+                    replacement: "docs".to_string(),
+                });
+        }),
         ("setup_files", |r| {
             r.setup_files.push(PathBuf::from("/setup.ts"));
         }),
@@ -131,6 +139,15 @@ fn plugin_result_is_empty_only_when_every_field_is_empty() {
         }),
         ("scss_include_paths", |r| {
             r.scss_include_paths.push(PathBuf::from("/project/styles"));
+        }),
+        ("style_load_paths", |r| {
+            r.style_load_paths
+                .push(fallow_graph::resolve::StyleLoadPaths {
+                    config_dir: PathBuf::from("/project"),
+                    syntax: fallow_graph::resolve::SassSyntax::Scss,
+                    dirs: vec![PathBuf::from("/project/styles")],
+                    has_unknown_dirs: false,
+                });
         }),
         ("static_dir_mappings", |r| {
             r.static_dir_mappings

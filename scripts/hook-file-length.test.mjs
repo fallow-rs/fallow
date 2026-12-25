@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
@@ -54,7 +55,26 @@ const createRepo = (t) => {
   const run = (...args) => spawnSync("sh", [SCRIPT, ...args], { cwd: work, env, encoding: "utf8" });
   const auditArgs = () => readFileSync(join(work, ARGS_FILE), "utf8").trim().split("\n");
   git("init", "--quiet");
-  return { git, commit, run, auditArgs };
+  // Move the fallow stub from the checkout to the PATH, with the given version
+  // output, and set the version of the workspace.
+  const installFallow = (versionOutput, workspaceVersion) => {
+    rmSync(stub);
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    const installed = join(bin, "fallow");
+    writeFileSync(
+      installed,
+      `#!/bin/sh\nif [ "$1" = --version ]; then echo '${versionOutput}'; exit 0; fi\nprintf '%s\\n' "$@" > ${ARGS_FILE}\n`,
+    );
+    chmodSync(installed, 0o755);
+    env.PATH = `${bin}${delimiter}${env.PATH}`;
+    writeFileSync(
+      join(work, "Cargo.toml"),
+      `[workspace.package]\nversion = "${workspaceVersion}"\n\n[workspace.dependencies.other]\nversion = "9.0.0"\n`,
+    );
+  };
+  const audited = () => existsSync(join(work, ARGS_FILE));
+  return { git, commit, run, auditArgs, installFallow, audited };
 };
 
 const baseOf = (args) => args[args.indexOf("--base") + 1];
@@ -98,3 +118,35 @@ test("the script passes with a note when no ref exists", (t) => {
   assert.equal(result.status, 0);
   assert.match(result.stderr, /no ref of 'origin\/main upstream\/main' exists/u);
 });
+
+test("an installed fallow of the same major version runs the audit", (t) => {
+  const repo = createRepo(t);
+  const head = repo.commit("a.mjs", "one\n", "start");
+  repo.installFallow("fallow 7.0.1", "7.2.0");
+
+  const result = repo.run("HEAD");
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(baseOf(repo.auditArgs()), head);
+});
+
+// Another major version can reject the config of this repository. The hook then
+// blocks each push, also the push of a release tag.
+for (const [name, versionOutput, shown] of [
+  ["another major version", "fallow 6.57.0", "6.57.0"],
+  ["a longer major version with the same first digit", "fallow 70.1.0", "70.1.0"],
+  ["no readable version", "unexpected output", "unknown"],
+]) {
+  test(`the script skips with a note for an installed fallow with ${name}`, (t) => {
+    const repo = createRepo(t);
+    repo.commit("a.mjs", "one\n", "start");
+    repo.installFallow(versionOutput, "7.2.0");
+
+    const result = repo.run("HEAD");
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(repo.audited(), false);
+    assert.ok(result.stderr.includes(`version ${shown}, and this repository needs version 7.x`));
+    assert.match(result.stderr, /CI still checks it/u);
+  });
+}

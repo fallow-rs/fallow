@@ -1,7 +1,7 @@
 //! Shared request execution for MCP and the isolated Code Mode worker.
 use super::api_runtime::{self, EnvScope, SharedParams};
 use fallow_engine::programmatic::{
-    AnalysisOptions,
+    AnalysisOptions, WriteGate,
     run::{EnvSnapshot, HostInputs, Surface},
 };
 use fallow_output::ProgrammaticError;
@@ -21,10 +21,23 @@ pub(super) async fn call<P: Send + 'static>(
     limit: Option<usize>,
     run: fn(&P, Token) -> Report,
 ) -> Result<CallToolResult, ErrorData> {
+    call_with_gate(name, params, limit, None, run).await
+}
+
+/// [`call`] for a tool that writes project files behind `write_gate`.
+pub(super) async fn call_with_gate<P: Send + 'static>(
+    name: &'static str,
+    params: P,
+    limit: Option<usize>,
+    write_gate: Option<Arc<WriteGate>>,
+    run: fn(&P, Token) -> Report,
+) -> Result<CallToolResult, ErrorData> {
     let token = api_runtime::call_cancellation();
     let result =
-        api_runtime::run_api_blocking(name, Arc::clone(&token), move || run(&params, Some(token)))
-            .await?;
+        api_runtime::run_gated_api_blocking(name, Arc::clone(&token), write_gate, move || {
+            run(&params, Some(token))
+        })
+        .await?;
     Ok(match result {
         Ok(Value::String(text)) => {
             let limit = super::output_limit(limit);

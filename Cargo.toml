@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "3.59.1"
+version = "4.0.1"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -14,23 +14,23 @@ keywords = ["typescript", "javascript", "lint", "static-analysis", "code-quality
 categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
-fallow-similar = { version = "3.59.1", path = "crates/similar" }
-fallow-type-aware = { version = "3.59.1", path = "crates/type-aware" }
-fallow-core = { version = "3.59.1", path = "crates/core" }
-fallow-config = { version = "3.59.1", path = "crates/config" }
-fallow-extract = { version = "3.59.1", path = "crates/extract" }
-fallow-coverage-runner = { version = "3.59.1", path = "crates/coverage-runner" }
-fallow-connect = { version = "3.59.1", path = "crates/connect" }
-fallow-engine = { version = "3.59.1", path = "crates/engine", default-features = false }
-fallow-graph = { version = "3.59.1", path = "crates/graph" }
-fallow-io = { version = "3.59.1", path = "crates/io" }
-fallow-mutation-runner = { version = "3.59.1", path = "crates/mutation-runner" }
-fallow-mutation = { version = "3.59.1", path = "crates/mutation" }
-fallow-output = { version = "3.59.1", path = "crates/output" }
-fallow-process = { version = "3.59.1", path = "crates/process" }
-fallow-report-protocol = { version = "3.59.1", path = "crates/report-protocol" }
-fallow-security = { version = "3.59.1", path = "crates/security" }
-fallow-types = { version = "3.59.1", path = "crates/types" }
+fallow-similar = { version = "4.0.1", path = "crates/similar" }
+fallow-type-aware = { version = "4.0.1", path = "crates/type-aware" }
+fallow-core = { version = "4.0.1", path = "crates/core" }
+fallow-config = { version = "4.0.1", path = "crates/config" }
+fallow-extract = { version = "4.0.1", path = "crates/extract" }
+fallow-coverage-runner = { version = "4.0.1", path = "crates/coverage-runner" }
+fallow-connect = { version = "4.0.1", path = "crates/connect" }
+fallow-engine = { version = "4.0.1", path = "crates/engine", default-features = false }
+fallow-graph = { version = "4.0.1", path = "crates/graph" }
+fallow-io = { version = "4.0.1", path = "crates/io" }
+fallow-mutation-runner = { version = "4.0.1", path = "crates/mutation-runner" }
+fallow-mutation = { version = "4.0.1", path = "crates/mutation" }
+fallow-output = { version = "4.0.1", path = "crates/output" }
+fallow-process = { version = "4.0.1", path = "crates/process" }
+fallow-report-protocol = { version = "4.0.1", path = "crates/report-protocol" }
+fallow-security = { version = "4.0.1", path = "crates/security" }
+fallow-types = { version = "4.0.1", path = "crates/types" }
 
 # Parsing & analysis
 oxc_allocator = "0.158"
@@ -380,6 +380,8 @@ allow = [
     { path = "crates/output/src/audit_cleared_complexity.rs", max = 1 },
     { path = "crates/output/src/audit_output.rs", max = 1 },
     { path = "crates/output/src/baseline_staleness.rs", max = 1 },
+    # RecommendationDetected has one boolean per project fact of the public report.
+    { path = "crates/output/src/extension_envelopes.rs", max = 1 },
     { path = "crates/output/src/host/mod.rs", max = 1 },
     { path = "crates/output/src/impact.rs", max = 1 },
     { path = "crates/output/src/mutation.rs", max = 1 },
@@ -443,8 +445,11 @@ deny = ["Parser::new("]
 scope = "production"
 message = "{path} calls a parser outside the listed sites. Run the parse inside fallow_extract::parse_bounded, then add the file to the allow list of this rule in Cargo.toml"
 allow = [
+    { path = "crates/core/src/analyze/members/declaration_file.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/core/src/plugins/config_parser.rs", max = 1, require = ["parse_bounded("] },
+    { path = "crates/engine/src/duplication.rs", max = 1, require = ["parse_bounded_for_file("] },
     { path = "crates/engine/src/duplication_detector/tokenize/mod.rs", max = 4, require = ["parse_bounded_for_file("] },
+    { path = "crates/engine/src/health/css_analytics/tailwind_config.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/import_bindings.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/engine/src/search_visibility.rs", max = 2, require = ["parse_bounded("] },
     { path = "crates/engine/src/post_edit.rs", max = 1, require = ["parse_bounded("] },
@@ -496,7 +501,7 @@ allow = [
     { path = "crates/config/src/config/glob_validation.rs", max = 1 },
     { path = "crates/config/src/config/resolution.rs", max = 1 },
     { path = "crates/config/src/workspace/mod.rs", max = 1 },
-    { path = "crates/core/src/analyze/members/mod.rs", max = 1 },
+    { path = "crates/core/src/analyze/members/class_member_allowlist.rs", max = 1 },
     { path = "crates/core/src/discover/default_index.rs", max = 1 },
     { path = "crates/core/src/plugins/graphql_config.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/helpers.rs", max = 2 },
@@ -746,6 +751,8 @@ allow = [
     { path = "crates/core/src/plugins/registry/mod.rs", max = 4 },
     { path = "crates/core/src/plugins/rstest.rs", max = 1 },
     { path = "crates/core/src/plugins/stylelint.rs", max = 1 },
+    # Options in the Vite config next to a Svelte config replace that config.
+    { path = "crates/core/src/plugins/sveltekit.rs", max = 1 },
     { path = "crates/core/src/plugins/tanstack_router.rs", max = 1 },
     { path = "crates/core/src/plugins/vite_plus.rs", max = 1 },
     # Activation checks the root Vite config before reading config/vite.json.

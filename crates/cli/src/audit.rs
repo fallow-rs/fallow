@@ -105,6 +105,8 @@ pub struct AuditResult {
     /// The eager closure changes of each `--critical-entry` selector.
     /// Populated only on the brief path with at least one selector.
     pub critical_entries: Option<fallow_output::CriticalEntriesReport>,
+    /// Each analysis that the audit leaves out, with the reason.
+    pub skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 impl AuditResult {
@@ -621,6 +623,7 @@ struct AuditResultParts {
     change_anchors: Vec<crate::audit_walkthrough::ChangeAnchor>,
     diff_index: Option<fallow_output::DiffIndex>,
     critical_entries: Option<fallow_output::CriticalEntriesReport>,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 #[derive(Default)]
@@ -880,12 +883,23 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
         (BaselineKind::Duplication, opts.duplication_baseline),
     ] {
         let Some(path) = path else { continue };
+        let shown = fallow_output::display_path(path);
         let content =
             fallow_engine::saved_file::read_saved_file(opts.root, path).map_err(|error| {
                 emit_input_error(&format!("failed to read baseline: {error}"), opts.output)
             })?;
-        let file =
-            BaselineFile::parse(&content).map_err(|error| emit_input_error(&error, opts.output))?;
+        let file = BaselineFile::parse(&content).map_err(|error| {
+            let error = BaselineFile::with_migration_path(
+                &error,
+                path,
+                opts.root,
+                opts.config_path.as_deref(),
+            );
+            emit_input_error(
+                &format!("failed to parse baseline {shown}: {error}"),
+                opts.output,
+            )
+        })?;
         let present = match kind {
             BaselineKind::DeadCode => file.dead_code.is_some(),
             BaselineKind::Health => file.health.is_some(),
@@ -893,7 +907,10 @@ fn validate_empty_audit_baselines(opts: &AuditOptions<'_>) -> Result<(), ExitCod
         };
         if !present {
             return Err(emit_input_error(
-                &format!("no {} section in the baseline", kind.as_str()),
+                &format!(
+                    "failed to parse baseline {shown}: no {} section in the baseline",
+                    kind.as_str()
+                ),
                 opts.output,
             ));
         }
@@ -934,9 +951,13 @@ fn execute_audit_for_host(
         .transpose()?;
     let active_head = staged.as_ref().unwrap_or(head);
     validate_audit_type_aware_options(opts, type_aware, active_head)?;
+    let skipped = fallow_engine::programmatic::runtime::skipped_analyses(
+        active_head,
+        opts.analyses.architecture,
+    );
     if changed_files.is_empty() {
         validate_empty_audit_baselines(opts)?;
-        return Ok(empty_audit_result(base, opts, start.elapsed()));
+        return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     }
     let rule_packs = weakening::rule_pack_config(active_head);
     let host = AuditArtifacts {
@@ -948,13 +969,15 @@ fn execute_audit_for_host(
         base_run: OnceLock::new(),
     };
     let options = opts.engine_options();
+    let compare_commit = base.compare_commit(opts.root);
     let audit = fallow_engine::programmatic::run_audit(host.prepared(
         &options,
         changed_files,
+        &compare_commit,
         &base.inherited_refs,
     ))?;
     let Some(run) = audit.comparison else {
-        return Ok(empty_audit_result(base, opts, start.elapsed()));
+        return Ok(empty_audit_result(base, opts, skipped, start.elapsed()));
     };
     Ok(finish_audit_result(
         AuditFinishInput {
@@ -968,6 +991,7 @@ fn execute_audit_for_host(
                 head_sha: audit.head_sha,
             },
             start,
+            skipped,
         },
         run,
         compute_audit_brief_data,
@@ -984,6 +1008,7 @@ struct AuditFinishInput<'a> {
     base_description: Option<String>,
     shas: AuditShas,
     start: Instant,
+    skipped: Vec<fallow_output::SkippedAnalysis>,
 }
 
 struct AuditShas {
@@ -1120,6 +1145,7 @@ fn finish_audit_result(
         change_anchors: brief.change_anchors,
         diff_index: brief.diff_index,
         critical_entries,
+        skipped: input.skipped,
     })
 }
 
@@ -1132,7 +1158,13 @@ fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
         .check
         .map(|check| check.config.root.clone())
         .unwrap_or_default();
-    let head_source = |rel: &str| std::fs::read_to_string(root.join(rel)).ok();
+    let max_file_size_bytes = input
+        .check
+        .and_then(|check| check.config.max_file_size_bytes);
+    let head_source = |rel: &str| {
+        fallow_engine::project_text::read_project_text(&root, Path::new(rel), max_file_size_bytes)
+            .ok()
+    };
     compute_audit_brief_data_with_lookups(input, None, &head_source)
 }
 
@@ -1400,6 +1432,7 @@ fn benchmark_audit_review_brief_started_at(
                 head_sha: Some("benchmark-head".to_owned()),
             },
             start,
+            skipped: Vec::new(),
         },
         run,
         |input| compute_audit_brief_data_with_lookups(input, Some(external), &head_source),
@@ -1473,7 +1506,7 @@ fn compute_audit_brief_data_with_lookups(
         return AuditBriefData::default();
     }
 
-    let mut review_deltas = review_deltas::compute_review_deltas(&input);
+    let mut review_deltas = Some(review_deltas::compute_review_deltas(&input));
     // Every git-backed pass (security steps, routing, diff evidence, manifest
     // diff) comes from the preloaded package when one exists, so the benchmark
     // path never re-spawns git per iteration.
@@ -1733,6 +1766,7 @@ fn build_audit_result(parts: AuditResultParts) -> AuditResult {
         change_anchors: parts.change_anchors,
         diff_index: parts.diff_index,
         critical_entries: parts.critical_entries,
+        skipped: parts.skipped,
     }
 }
 
@@ -1784,7 +1818,7 @@ pub fn run_audit_with_type_aware(
             notes::record_incomplete_comparison(opts, &result);
             let report_exit = print_audit_command_result(opts, &mut result, opts.json_style);
             notes::print_run_notes(opts, &result, head);
-            if crate::requests::comparison_failed() {
+            if crate::requests::run_incomplete() {
                 return exit_invalid_input();
             }
             if report_exit != ExitCode::SUCCESS {

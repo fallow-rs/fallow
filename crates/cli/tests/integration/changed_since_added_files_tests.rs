@@ -423,3 +423,91 @@ fn combined_changed_since_keeps_added_file_findings() {
         "combined duplication output must retain groups touching added files"
     );
 }
+
+#[test]
+fn combined_changed_since_unknown_ref_warns_once_and_omits_exit_code_1_line() {
+    let tmp = build_fixture();
+    let output = run_fallow_raw(&[
+        "--root",
+        tmp.path().to_str().unwrap(),
+        "--changed-since",
+        "unknown-ref",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+
+    assert_eq!(
+        output.code, 2,
+        "unresolved --changed-since ref must exit with code 2, stderr:\n{}",
+        output.stderr
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&output.stdout).expect("combined stdout must be valid JSON");
+    assert_eq!(json["exit_code"], serde_json::json!(2));
+
+    let warning_count = output
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("Warning: "))
+        .count();
+    assert_eq!(
+        warning_count, 1,
+        "combined run must emit at most one comparison-failure warning, stderr:\n{}",
+        output.stderr
+    );
+    assert!(
+        !output.stderr.contains("Exit code 1"),
+        "comparison failure (exit 2) must not print an Exit code 1 gate summary, stderr:\n{}",
+        output.stderr
+    );
+}
+
+#[test]
+fn combined_changed_since_outside_git_repo_warns_once_and_omits_exit_code_1_line() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"changed-since-no-git","private":true,"type":"module"}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("src/index.ts"), "export const used = 1;\n").unwrap();
+    fs::write(dir.join("src/unused.ts"), "export const orphan = 2;\n").unwrap();
+
+    let output = run_fallow_raw(&[
+        "--root",
+        dir.to_str().unwrap(),
+        "--changed-since",
+        "HEAD",
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+
+    assert_eq!(
+        output.code, 2,
+        "--changed-since outside a Git repo must exit with code 2, stderr:\n{}",
+        output.stderr
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&output.stdout).expect("combined stdout must be valid JSON");
+    assert_eq!(json["exit_code"], serde_json::json!(2));
+
+    let warning_count = output
+        .stderr
+        .lines()
+        .filter(|line| line.starts_with("Warning: "))
+        .count();
+    assert_eq!(
+        warning_count, 1,
+        "combined run outside Git must emit at most one warning, stderr:\n{}",
+        output.stderr
+    );
+    assert!(
+        !output.stderr.contains("Exit code 1"),
+        "comparison failure outside Git must not print Exit code 1, stderr:\n{}",
+        output.stderr
+    );
+}

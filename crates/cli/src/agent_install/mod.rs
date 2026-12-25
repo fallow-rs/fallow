@@ -18,8 +18,6 @@ mod status;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Serialize;
-
 pub use crate::setup_hooks::Mode;
 
 pub use mcp::git_tracks_any;
@@ -33,56 +31,13 @@ pub const MARKER_PREFIX: &str = "fallow:agent-install";
 /// JSON envelope version of `setup agent install|status|uninstall`.
 pub const SCHEMA_VERSION: u32 = 3;
 
-/// A coding-agent harness fallow knows how to wire up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub enum Harness {
-    /// Claude Code: `.mcp.json`, `.claude/skills/`, `.claude/settings.json` gate, `CLAUDE.md` import.
-    Claude,
-    /// OpenAI Codex CLI: `.codex/config.toml`, `.agents/skills/`, `.codex/hooks.json` gate, `AGENTS.md` block.
-    Codex,
-    /// Grok Build: `.cursor/mcp.json`, `.agents/skills/`, project `.grok/skills/`, `AGENTS.md`.
-    Grok,
-    /// OpenCode: `opencode.json` (`mcp.servers`), `.agents/skills/`, `AGENTS.md`.
-    Opencode,
-    /// Gemini CLI: `.gemini/settings.json`, `.agents/skills/`, `GEMINI.md` import.
-    Gemini,
-    /// GitHub Copilot: `.mcp.json` (or `~/.copilot/mcp-config.json`), `.agents/skills/`, `AGENTS.md`.
-    Copilot,
-}
-
-impl Harness {
-    pub const ALL: [Self; 6] = [
-        Self::Claude,
-        Self::Codex,
-        Self::Grok,
-        Self::Opencode,
-        Self::Gemini,
-        Self::Copilot,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Grok => "grok",
-            Self::Opencode => "opencode",
-            Self::Gemini => "gemini",
-            Self::Copilot => "copilot",
-        }
-    }
-
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Claude => "Claude Code",
-            Self::Codex => "Codex",
-            Self::Grok => "Grok Build",
-            Self::Opencode => "OpenCode",
-            Self::Gemini => "Gemini CLI",
-            Self::Copilot => "GitHub Copilot",
-        }
-    }
-}
+use fallow_output::AgentSetupOutput;
+/// Wire types of the agent reports.
+pub use fallow_output::{
+    AgentHarness as Harness, AgentNextAction as NextAction, AgentStep as Step,
+    AgentStepReason as Reason, AgentStepReport as StepReport, AgentStepScope as Scope,
+    AgentStepStatus as StepStatus,
+};
 
 /// `--harness` argument: explicit harnesses or automatic detection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -103,10 +58,9 @@ pub enum HarnessArg {
     Copilot,
 }
 
-/// One installable piece. `--without` skips it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "snake_case")]
-pub enum Step {
+/// One installable piece, as `--without` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum StepArg {
     /// `AGENTS.md` scaffold or checks block, plus the `CLAUDE.md` import for Claude Code.
     Guide,
     /// The fallow skills under `.claude/skills/`, `.agents/skills/`, or project `.grok/skills/`.
@@ -117,149 +71,40 @@ pub enum Step {
     Hooks,
 }
 
-impl Step {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Guide => "guide",
-            Self::Skill => "skill",
-            Self::Mcp => "mcp",
-            Self::Hooks => "hooks",
+impl From<StepArg> for Step {
+    fn from(arg: StepArg) -> Self {
+        match arg {
+            StepArg::Guide => Self::Guide,
+            StepArg::Skill => Self::Skill,
+            StepArg::Mcp => Self::Mcp,
+            StepArg::Hooks => Self::Hooks,
         }
     }
 }
 
-/// Why a step was skipped or refused. The set is part of the JSON contract
-/// (`docs/backwards-compatibility.md`); add a variant there when adding one
-/// here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    /// A skill named `fallow` exists at the target without a fallow marker.
-    SkillNameTaken,
-    /// The shipped skill was not available at build time (crates.io builds).
-    SkillNotEmbedded,
-    /// No `fallow-mcp` launcher could be resolved.
-    McpEntryUnavailable,
-    /// A `fallow` MCP entry exists that fallow did not write.
-    McpEntryForeign,
-    /// The only launcher is an absolute path on this machine, unfit for a shared file.
-    MachineLocalLauncher,
-    /// `--approve` was not passed.
-    ApprovalNotRequested,
-    /// `.claude/settings.local.json` is tracked by git.
-    SettingsLocalTracked,
-    /// The harness stores this under a file fallow does not edit; a command is printed instead.
-    ManualCommand,
-    /// The harness has no supported surface for this step.
-    UnsupportedHarness,
-    /// The step is project-only and `--user` was passed.
-    UserScopeUnsupported,
-    /// A hook script has no fallow marker or a managed SKILL.md has local edits.
-    UserEdited,
-    /// The file is not valid JSON.
-    InvalidJson,
-    /// The file is not valid TOML.
-    InvalidToml,
-    /// The JSON document's top level is not an object.
-    NotAnObject,
-    /// Fallow markers exist but not as a start-then-end pair.
-    ManagedBlockMalformed,
-    /// In project scope, the path or a directory on the way to it is a
-    /// symlink that resolves outside the project root, or a dangling link.
-    SymlinkedPath,
-}
-
-impl Reason {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read by the documentation drift test")
-    )]
-    pub const ALL: [Self; 16] = [
-        Self::SkillNameTaken,
-        Self::SkillNotEmbedded,
-        Self::McpEntryUnavailable,
-        Self::McpEntryForeign,
-        Self::MachineLocalLauncher,
-        Self::ApprovalNotRequested,
-        Self::SettingsLocalTracked,
-        Self::ManualCommand,
-        Self::UnsupportedHarness,
-        Self::UserScopeUnsupported,
-        Self::UserEdited,
-        Self::InvalidJson,
-        Self::InvalidToml,
-        Self::NotAnObject,
-        Self::ManagedBlockMalformed,
-        Self::SymlinkedPath,
-    ];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::SkillNameTaken => "skill_name_taken",
-            Self::SkillNotEmbedded => "skill_not_embedded",
-            Self::McpEntryUnavailable => "mcp_entry_unavailable",
-            Self::McpEntryForeign => "mcp_entry_foreign",
-            Self::MachineLocalLauncher => "machine_local_launcher",
-            Self::ApprovalNotRequested => "approval_not_requested",
-            Self::SettingsLocalTracked => "settings_local_tracked",
-            Self::ManualCommand => "manual_command",
-            Self::UnsupportedHarness => "unsupported_harness",
-            Self::UserScopeUnsupported => "user_scope_unsupported",
-            Self::UserEdited => "user_edited",
-            Self::InvalidJson => "invalid_json",
-            Self::InvalidToml => "invalid_toml",
-            Self::NotAnObject => "not_an_object",
-            Self::ManagedBlockMalformed => "managed_block_malformed",
-            Self::SymlinkedPath => "symlinked_path",
-        }
+/// Builders for one row of the install or uninstall report.
+pub trait StepRow: Sized {
+    fn new(harness: Option<Harness>, step: Step, status: StepStatus, scope: Scope) -> Self;
+    fn with_status(self, status: StepStatus) -> Self;
+    fn path(self, ctx: &Ctx, path: &Path) -> Self;
+    fn reason(self, reason: Reason) -> Self;
+    fn detail(self, detail: impl Into<String>) -> Self;
+    /// Turn the row into a skip because its path goes through the symlink
+    /// `link`, which resolves outside the project root. The row keeps its own
+    /// path, and `detail` names the link.
+    fn symlinked(self, ctx: &Ctx, link: &Path) -> Self;
+    fn failed(
+        harness: Option<Harness>,
+        step: Step,
+        scope: Scope,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::new(harness, step, StepStatus::Failed, scope).detail(message)
     }
 }
 
-/// What happened to one path during install or uninstall.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepStatus {
-    /// File or block created or updated (or would be, under `--dry-run`).
-    Written,
-    /// Managed content removed (or would be, under `--dry-run`).
-    Removed,
-    /// Already in the desired state.
-    Unchanged,
-    /// Nothing to do for this harness or scope; `reason` says why.
-    Skipped,
-    /// Existing content is not fallow-managed; left untouched without `--force`.
-    Refused,
-    /// I/O or parse error; `detail` carries the message.
-    Failed,
-}
-
-/// Whether a path is normally committed with the project or stays with the
-/// person who ran the command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    Shared,
-    Local,
-}
-
-/// One row of the install, uninstall, or status report.
-#[derive(Clone, Debug, Serialize)]
-pub struct StepReport {
-    /// `None` for harness-neutral files such as `AGENTS.md` or `.agents/skills/`.
-    pub harness: Option<Harness>,
-    pub step: Step,
-    pub status: StepStatus,
-    pub scope: Scope,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<Reason>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-}
-
-impl StepReport {
-    pub fn new(harness: Option<Harness>, step: Step, status: StepStatus, scope: Scope) -> Self {
+impl StepRow for StepReport {
+    fn new(harness: Option<Harness>, step: Step, status: StepStatus, scope: Scope) -> Self {
         Self {
             harness,
             step,
@@ -271,25 +116,27 @@ impl StepReport {
         }
     }
 
-    pub fn path(mut self, ctx: &Ctx, path: &Path) -> Self {
+    fn with_status(mut self, status: StepStatus) -> Self {
+        self.status = status;
+        self
+    }
+
+    fn path(mut self, ctx: &Ctx, path: &Path) -> Self {
         self.path = Some(display_path(&ctx.root, ctx.home.as_deref(), path));
         self
     }
 
-    pub fn reason(mut self, reason: Reason) -> Self {
+    fn reason(mut self, reason: Reason) -> Self {
         self.reason = Some(reason);
         self
     }
 
-    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+    fn detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
         self
     }
 
-    /// Turn the row into a skip because its path goes through the symlink
-    /// `link`, which resolves outside the project root. The row keeps its own
-    /// path, and `detail` names the link.
-    pub fn symlinked(mut self, ctx: &Ctx, link: &Path) -> Self {
+    fn symlinked(mut self, ctx: &Ctx, link: &Path) -> Self {
         self.status = StepStatus::Skipped;
         self.reason = Some(Reason::SymlinkedPath);
         self.detail = Some(format!(
@@ -300,26 +147,15 @@ impl StepReport {
         ));
         self
     }
-
-    pub fn failed(
-        harness: Option<Harness>,
-        step: Step,
-        scope: Scope,
-        message: impl Into<String>,
-    ) -> Self {
-        Self::new(harness, step, StepStatus::Failed, scope).detail(message)
-    }
 }
 
-/// A follow-up the user or agent may run after the install. Unlike the
-/// read-only `next_steps[]` of analysis commands, these can mutate harness
-/// config, which `mutating` states per entry.
-#[derive(Clone, Debug, Serialize)]
-pub struct NextAction {
-    pub id: &'static str,
-    pub command: String,
-    pub reason: String,
-    pub mutating: bool,
+/// Whether `setup agent install` wrote the file and replaces it on the next
+/// run. A file with local edits is not in this set, because install keeps it.
+pub fn is_managed_file(root: &Path, path: &Path, text: &str) -> bool {
+    let guide = path.parent() == Some(root) && guide::authored_unmodified(text);
+    guide
+        || crate::setup_hooks::is_generated_gate_script(text)
+        || skill::is_managed_path(root, path)
 }
 
 /// Render a path relative to the project root, as `~/...` under the home
@@ -360,7 +196,7 @@ pub struct AgentInstallOptions<'a> {
     /// Flags for this request.
     pub(crate) flags: AgentInstallFlags,
     pub harnesses: &'a [HarnessArg],
-    pub without: &'a [Step],
+    pub without: &'a [StepArg],
     /// See [`crate::setup_hooks::SetupHooksOptions::strict`].
     pub strict: Option<bool>,
 }
@@ -436,22 +272,6 @@ impl Ctx {
             Scope::Shared
         }
     }
-}
-
-#[derive(Serialize)]
-struct Report {
-    kind: &'static str,
-    schema_version: u32,
-    fallow_version: &'static str,
-    root: String,
-    mode: Mode,
-    dry_run: bool,
-    harnesses: Vec<Harness>,
-    /// True when the harness list came from detection rather than `--harness`.
-    detected: bool,
-    evidence: Vec<hosts::Detection>,
-    steps: Vec<StepReport>,
-    next_actions: Vec<NextAction>,
 }
 
 /// Pick the project root: an explicit `--root` is used as given; otherwise
@@ -545,7 +365,15 @@ pub fn run_agent_install(
         strict: opts.strict,
         mode: Mode::Install,
     };
-    let skip = |step: Step| opts.without.contains(&step);
+    let skip = |step: Step| opts.without.iter().any(|arg| Step::from(*arg) == step);
+
+    if !skip(Step::Hooks) {
+        let blockers = hooks::preflight(&ctx, &harnesses);
+        if !blockers.is_empty() {
+            let report = preflight_blocker_report(&ctx, harnesses, detected, evidence, blockers);
+            return render(&report, output, json_style);
+        }
+    }
 
     let mut steps: Vec<StepReport> = Vec::new();
     if !skip(Step::Guide) {
@@ -606,8 +434,7 @@ pub fn run_agent_install(
     if let Some(apply) = apply_dry_run_action(opts, &root, &harnesses, &steps) {
         next_actions.insert(0, apply);
     }
-    let report = Report {
-        kind: "agent-install",
+    let report = AgentSetupOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: slashes(&root),
@@ -675,6 +502,12 @@ pub fn run_agent_uninstall(
         && !harnesses.contains(&Harness::Copilot)
         && hosts::has_copilot_project_marker(&root);
 
+    let blockers = hooks::preflight(&ctx, &harnesses);
+    if !blockers.is_empty() {
+        let report = preflight_blocker_report(&ctx, harnesses, detected, evidence, blockers);
+        return render(&report, output, json_style);
+    }
+
     let mut steps: Vec<StepReport> = Vec::new();
     steps.extend(hooks::uninstall(&ctx, &harnesses));
     steps.extend(mcp::uninstall_with_remaining(
@@ -694,8 +527,7 @@ pub fn run_agent_uninstall(
         &remaining_in_scope,
     ));
 
-    let report = Report {
-        kind: "agent-uninstall",
+    let report = AgentSetupOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: slashes(&root),
@@ -757,7 +589,7 @@ fn apply_command(opts: &AgentInstallOptions<'_>, root: &Path, harnesses: &[Harne
     }
     for step in opts.without {
         words.push("--without".into());
-        words.push(step.as_str().into());
+        words.push(Step::from(*step).as_str().into());
     }
     for (set, flag) in [
         (opts.flags.contains(AgentInstallFlags::FORCE), "--force"),
@@ -897,6 +729,27 @@ fn next_actions(
             });
         }
     }
+    // The guide is a project file, so a user-scope install leaves it alone.
+    let guide_ran = steps
+        .iter()
+        .any(|step| step.step == Step::Guide && step.reason != Some(Reason::UserScopeUnsupported));
+    let stale = if guide_ran {
+        guide::stale_lines(ctx)
+    } else {
+        Vec::new()
+    };
+    if !stale.is_empty() {
+        let lines: Vec<String> = stale.iter().map(ToString::to_string).collect();
+        next.push(NextAction {
+            id: "update-agents-guide",
+            command: format!("fallow migrate v4{}", follow_up.root_arg()),
+            reason: format!(
+                "AGENTS.md has your own text, so agent install did not rewrite it. These lines name commands that v4 removed: {}. The preview shows each replacement.",
+                lines.join(", ")
+            ),
+            mutating: false,
+        });
+    }
     if !has_config_file(&ctx.root) {
         next.push(NextAction {
             id: "recommend-config",
@@ -920,8 +773,29 @@ fn has_config_file(root: &Path) -> bool {
     .any(|name| root.join(name).is_file())
 }
 
+fn preflight_blocker_report(
+    ctx: &Ctx,
+    harnesses: Vec<Harness>,
+    detected: bool,
+    evidence: Vec<hosts::Detection>,
+    steps: Vec<StepReport>,
+) -> AgentSetupOutput {
+    AgentSetupOutput {
+        schema_version: SCHEMA_VERSION,
+        fallow_version: env!("CARGO_PKG_VERSION"),
+        root: slashes(&ctx.root),
+        mode: ctx.mode,
+        dry_run: ctx.flags.contains(CtxFlags::DRY_RUN),
+        harnesses,
+        detected,
+        evidence,
+        steps,
+        next_actions: Vec::new(),
+    }
+}
+
 fn render(
-    report: &Report,
+    report: &AgentSetupOutput,
     output: fallow_config::OutputFormat,
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
@@ -934,17 +808,14 @@ fn render(
     } else {
         crate::exit_codes::EXIT_OK
     };
+    let kind = match report.mode {
+        Mode::Install => "agent-install",
+        Mode::Uninstall => "agent-uninstall",
+    };
     match output {
-        fallow_config::OutputFormat::Json => match serde_json::to_value(report) {
-            Ok(value) => {
-                crate::report::emit_report_json_with_exit(value, "agent report", json_style, code)
-            }
-            Err(error) => crate::error::emit_input_error_with_style(
-                &format!("failed to serialize agent report: {error}"),
-                output,
-                json_style,
-            ),
-        },
+        fallow_config::OutputFormat::Json => {
+            crate::report::emit_kind_json(report, kind, json_style, code)
+        }
         fallow_config::OutputFormat::Human => {
             print_human(report);
             ExitCode::from(code)
@@ -953,7 +824,7 @@ fn render(
     }
 }
 
-fn print_human(report: &Report) {
+fn print_human(report: &AgentSetupOutput) {
     eprint!("{}", render_human(report));
 }
 
@@ -970,7 +841,54 @@ fn human_harness_names() -> impl FnMut(Harness) -> &'static str {
     }
 }
 
-fn render_human(report: &Report) -> String {
+/// Whether each step was refused, failed or skipped. A blocked gate stops the
+/// run before the first step writes a file.
+fn no_step_ran(report: &AgentSetupOutput) -> bool {
+    report.steps.iter().all(|step| {
+        matches!(
+            step.status,
+            StepStatus::Refused | StepStatus::Failed | StepStatus::Skipped
+        )
+    })
+}
+
+/// The closing line for refused and failed steps, or `None` when there are none.
+fn incomplete_steps_line(report: &AgentSetupOutput) -> Option<String> {
+    let refused = report
+        .steps
+        .iter()
+        .filter(|step| step.status == StepStatus::Refused)
+        .count();
+    let failed = report
+        .steps
+        .iter()
+        .filter(|step| step.status == StepStatus::Failed)
+        .count();
+    if refused + failed == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if refused > 0 {
+        parts.push(format!(
+            "{refused} step{} refused (existing content is not fallow-managed; pass --force to replace it)",
+            if refused == 1 { "" } else { "s" }
+        ));
+    }
+    if failed > 0 {
+        parts.push(format!(
+            "{failed} step{} failed",
+            if failed == 1 { "" } else { "s" }
+        ));
+    }
+    let others = if no_step_ran(report) {
+        "no other step ran"
+    } else {
+        "every other step still ran"
+    };
+    Some(format!("{}; {others}. Exit code 2.", parts.join(", ")))
+}
+
+fn render_human(report: &AgentSetupOutput) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let suffix = if report.dry_run { " (dry run)" } else { "" };
@@ -1020,36 +938,9 @@ fn render_human(report: &Report) -> String {
         }
     }
 
-    let refused = report
-        .steps
-        .iter()
-        .filter(|step| step.status == StepStatus::Refused)
-        .count();
-    let failed = report
-        .steps
-        .iter()
-        .filter(|step| step.status == StepStatus::Failed)
-        .count();
-    if refused + failed > 0 {
+    if let Some(line) = incomplete_steps_line(report) {
         out.push('\n');
-        let mut parts: Vec<String> = Vec::new();
-        if refused > 0 {
-            parts.push(format!(
-                "{refused} step{} refused (existing content is not fallow-managed; pass --force to replace it)",
-                if refused == 1 { "" } else { "s" }
-            ));
-        }
-        if failed > 0 {
-            parts.push(format!(
-                "{failed} step{} failed",
-                if failed == 1 { "" } else { "s" }
-            ));
-        }
-        let _ = writeln!(
-            out,
-            "{}; every other step still ran. Exit code 2.",
-            parts.join(", ")
-        );
+        let _ = writeln!(out, "{line}");
     } else if report.mode == Mode::Uninstall
         && report
             .steps

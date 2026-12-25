@@ -125,7 +125,11 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4004 stores the installed files that the run read (#7016). A
 /// version-4003 snapshot has no such record, so an edit of an installed preset
 /// in place could reuse a stale base snapshot.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4004;
+/// Version 4005 stores per-class scoped unused keys and canonical near-duplicate
+/// token pair keys in `styling`.
+/// Version 4007 adds the exact copies to the clone keys of `structural` mode
+/// (#7390).
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4007;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a
@@ -665,7 +669,11 @@ pub(super) fn ensure_audit_base_snapshot_cache_dir(dir: &Path) -> Result<(), std
     std::fs::create_dir_all(dir)?;
     sweep_stale_snapshot_cache_versions(dir);
     let gitignore = dir.join(".gitignore");
-    if std::fs::read_to_string(&gitignore).ok().as_deref() != Some("*\n") {
+    if fallow_io::read_guard::read_regular_text(&gitignore)
+        .ok()
+        .as_deref()
+        != Some("*\n")
+    {
         std::fs::write(gitignore, "*\n")?;
     }
     Ok(())

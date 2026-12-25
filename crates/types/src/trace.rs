@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 
-use crate::cache_rejection::CacheRejection;
+use crate::cache_rejection::{CacheRejection, GraphCacheSkip};
 use crate::duplication::{CloneInstance, RefactoringSuggestion};
 use crate::semantic::SemanticNamespace;
 use crate::serde_path;
@@ -593,6 +593,8 @@ pub struct ToolingCredit {
     /// a source file imports a virtual module that the package provides, such
     /// as the SvelteKit `$app/state`, `jsx-runtime` when a file with JSX
     /// and no runtime pragma uses the automatic JSX runtime,
+    /// `component-runtime` when a reachable `.vue` or `.svelte` component file
+    /// compiles against its framework runtime package,
     /// `config-reference` when a config or a package.json key that an active
     /// plugin reads names the package, `platform-binary` for a platform binary
     /// package such as `@esbuild/darwin-arm64` in `optionalDependencies`,
@@ -628,7 +630,9 @@ pub struct ToolingCredit {
     /// `plugin-reference`, or the package that a `@types/` package types,
     /// for `types-target`. For `virtual-module-import`, the imported
     /// specifier. For `jsx-runtime`, the first JSX file in path order that
-    /// uses the automatic runtime. For `config-reference`, the package that
+    /// uses the automatic runtime. For `component-runtime`, the first
+    /// reachable component file in path order that relies on the framework
+    /// runtime. For `config-reference`, the package that
     /// the config needs, when the traced package is another package that
     /// also provides it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1047,7 +1051,7 @@ pub struct PipelineCounters {
     /// static import binding, re-export, `require()`, `import()` and module
     /// mock. Internal retries inside the resolver are not counted here.
     pub resolve_specifier_calls: u64,
-    /// Distinct `(specifier, from_style)` pairs for each importing file,
+    /// Distinct `(specifier, style)` pairs for each importing file,
     /// summed over all files. A ratio of `resolve_specifier_calls` to this
     /// value above 1.0 shows bindings that share a specifier. The resolver
     /// runs at most once for each of these pairs. A pair that returns before
@@ -1098,6 +1102,10 @@ pub struct PipelineTimings {
     /// Why the persisted module-graph cache was not reused, when it was not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph_cache_rejection: Option<CacheRejection>,
+    /// Why this run stored no module-graph cache, when it did not. Each later
+    /// run then resolves every import again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_cache_skip: Option<GraphCacheSkip>,
     /// Time spent updating the parse cache.
     pub cache_update_ms: f64,
     /// Time spent categorizing entry points.

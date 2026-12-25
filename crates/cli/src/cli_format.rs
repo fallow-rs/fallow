@@ -74,6 +74,25 @@ pub fn format_from_env() -> Option<Format> {
     parse_format_arg(&val)
 }
 
+/// The error text for a `FALLOW_FORMAT` value that names no format. An empty
+/// value counts as unset.
+pub fn unknown_env_format_error() -> Option<String> {
+    let value = std::env::var_os("FALLOW_FORMAT").filter(|value| !value.is_empty())?;
+    let value = value.to_string_lossy();
+    if parse_format_arg(&value).is_some() {
+        return None;
+    }
+    let names: Vec<String> = Format::value_variants()
+        .iter()
+        .filter_map(Format::to_possible_value)
+        .map(|format| format.get_name().to_owned())
+        .collect();
+    Some(format!(
+        "invalid value '{value}' for 'FALLOW_FORMAT'\n  [possible values: {}]\n",
+        names.join(", ")
+    ))
+}
+
 pub fn parse_format_arg(value: &str) -> Option<Format> {
     Format::from_str(value, true).ok()
 }
@@ -83,8 +102,31 @@ fn quiet_from_env() -> bool {
     std::env::var("FALLOW_QUIET").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+#[cfg(test)]
 pub fn resolve_format(cli: &Cli) -> FormatConfig {
-    let (output, quiet, fail_on_findings) = selected_format(cli);
+    resolve_format_inner(cli, cli_format_explicit_from_env_args())
+}
+
+/// Resolve the output format using clap's parsed `matches` so grouped short
+/// flags such as `-qfjson` take precedence over `FALLOW_FORMAT`.
+pub fn resolve_format_with_matches(cli: &Cli, matches: &clap::ArgMatches) -> FormatConfig {
+    resolve_format_inner(cli, format_was_explicit(matches))
+}
+
+/// Whether `--format` or `-f` (including grouped short flags such as `-qfjson`)
+/// came from the command line in clap's parsed `matches`.
+#[must_use]
+pub fn format_was_explicit(matches: &clap::ArgMatches) -> bool {
+    let mut current = matches;
+    while let Some((_, sub)) = current.subcommand() {
+        current = sub;
+    }
+    current.value_source("format") == Some(clap::parser::ValueSource::CommandLine)
+}
+
+fn resolve_format_inner(cli: &Cli, cli_format_was_explicit: bool) -> FormatConfig {
+    let (output, quiet, fail_on_findings) =
+        selected_format_with_explicit(cli, cli_format_was_explicit);
     let output = resolve_command_output(cli, output);
     let payload_is_json = command_payload_is_json(cli, output);
 
@@ -101,21 +143,23 @@ pub fn resolve_format(cli: &Cli) -> FormatConfig {
 /// prints JSON replaces it. `fallow config show` prints JSON on stdout for each
 /// format, and prints its notes on stderr only for the human format.
 pub fn selected_output(cli: &Cli) -> OutputFormat {
-    selected_format(cli).0
+    selected_format_with_explicit(cli, cli_format_explicit_from_env_args()).0
+}
+
+fn cli_format_explicit_from_env_args() -> bool {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    crate::cli_startup::raw_format_value(&args).is_some()
 }
 
 /// The output format, the quiet mode and the fail-on-findings mode that the
 /// flags, `FALLOW_FORMAT`, `FALLOW_QUIET` and `--ci` select.
-fn selected_format(cli: &Cli) -> (OutputFormat, bool, bool) {
-    let cli_format_was_explicit = std::env::args_os().any(|arg| {
-        let a = arg.to_string_lossy();
-        a == "--format"
-            || a == "--output"
-            || a.starts_with("--format=")
-            || a.starts_with("--output=")
-            || a == "-f"
-            || (a.starts_with("-f") && a.len() > 2)
-    });
+fn selected_format_with_explicit(
+    cli: &Cli,
+    cli_format_was_explicit: bool,
+) -> (OutputFormat, bool, bool) {
     let format: Format = if cli_format_was_explicit {
         cli.format
     } else {
@@ -185,6 +229,14 @@ pub fn json_presentation_error(cli: &Cli, fmt: &FormatConfig) -> Option<&'static
         }
     }
     if cli.json.pretty && !fmt.payload_is_json && cli.json_file.is_none() {
+        if matches!(
+            cli.command.as_ref(),
+            Some(Command::Setup(crate::cli_args::SetupCli::CiTemplate { .. }))
+        ) {
+            return Some(
+                "`fallow setup ci-template` outputs a YAML template, not JSON. Remove --pretty.",
+            );
+        }
         return Some(
             "--pretty requires JSON output. Use --format json --pretty or --json-file, or remove --pretty.",
         );
@@ -256,17 +308,11 @@ pub fn command_payload_is_json(cli: &Cli, selected: OutputFormat) -> bool {
             .unwrap_or(matches!(selected, OutputFormat::Json)),
         Some(
             Command::Project(crate::cli_args::ProjectCli::Impact {
-                subcommand:
-                    Some(
-                        ImpactCli::Enable
-                        | ImpactCli::Disable
-                        | ImpactCli::Default { .. }
-                        | ImpactCli::Reset { .. }
-                        | ImpactCli::Statusline,
-                    ),
+                subcommand: Some(ImpactCli::Statusline),
                 ..
             })
             | Command::Init(_)
+            | Command::Viz(_)
             | Command::Setup(
                 crate::cli_args::SetupCli::CiTemplate { .. }
                 | crate::cli_args::SetupCli::Hooks {
@@ -325,5 +371,25 @@ mod tests {
             unsupported_lean_use(&parse(&["health", "--top", "3", "--full-tables"])).is_some(),
             "--full-tables cannot restore rows that --top cut"
         );
+    }
+
+    #[test]
+    fn format_was_explicit_detects_grouped_short_flags() {
+        use clap::CommandFactory;
+
+        let check = |args: &[&str]| {
+            let matches = Cli::command()
+                .try_get_matches_from(std::iter::once("fallow").chain(args.iter().copied()))
+                .expect("valid CLI arguments");
+            format_was_explicit(&matches)
+        };
+
+        assert!(!check(&["init"]));
+        assert!(!check(&["project", "info"]));
+        assert!(check(&["init", "--format", "json"]));
+        assert!(check(&["init", "-fjson"]));
+        assert!(check(&["init", "-qfjson"]));
+        assert!(check(&["project", "boundaries", "-qfsarif"]));
+        assert!(check(&["project", "info", "-qfjson"]));
     }
 }

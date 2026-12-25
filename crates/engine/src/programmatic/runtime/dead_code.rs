@@ -247,7 +247,7 @@ pub fn run_dead_code_with_baseline(
 }
 
 /// Record the dead-code baseline of a dead-code run: `baseline` when the
-/// caller passed one, else the `baselines.dead_code` key, as `fallow
+/// caller passed one, else the `baselines.deadCode` key, as `fallow
 /// dead-code` and `fallow architecture` read it.
 fn load_dead_code_baseline(
     resolved: &ProgrammaticAnalysisContext,
@@ -1237,6 +1237,7 @@ fn build_dead_code_programmatic_output(
         next_steps,
     });
     output.gate_outcomes = check_gates(options, &config, &output, baseline_staleness.as_ref());
+    output.production = config.production();
     output.request_outcomes = resolved.request_outcomes();
     output.package_baselines = package_baselines;
     output.baseline = baseline_staleness.map(|staleness| fallow_types::envelope::BaselineMatch {

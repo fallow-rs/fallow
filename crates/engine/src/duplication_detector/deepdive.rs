@@ -64,6 +64,7 @@ impl CloneFingerprintKey {
 ///
 /// Each handle has 16 hex digits. When a full hash occurs more than once,
 /// every entry in that collision bucket receives a deterministic `-rN` suffix.
+/// A group with a stored [`CloneGroup::handle`] keeps it, and does not count.
 /// Legacy `-N` suffixes deliberately do not resolve, since their assignment
 /// depended on the absolute checkout path and could address a different group.
 #[derive(Debug, Clone)]
@@ -178,8 +179,10 @@ impl CloneFingerprintSet {
     ) -> (Self, Vec<String>) {
         let mut full_counts: FxHashMap<u64, usize> =
             FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
-        for (_, hash, _) in entries {
-            *full_counts.entry(*hash).or_insert(0) += 1;
+        for (group, hash, _) in entries {
+            if group.handle.is_none() {
+                *full_counts.entry(*hash).or_insert(0) += 1;
+            }
         }
 
         // Only full collisions need location ordering. Within one report, a
@@ -215,9 +218,11 @@ impl CloneFingerprintSet {
         let mut key_by_fingerprint =
             FxHashMap::with_capacity_and_hasher(entries.len(), rustc_hash::FxBuildHasher);
 
-        for (_, key, hash, _) in &sorted_entries {
+        for (orig_idx, key, hash, _) in &sorted_entries {
             let full_handle = fingerprint_for_hash(*hash);
-            let fingerprint = if full_counts.get(hash).copied().unwrap_or(0) == 1 {
+            let fingerprint = if let Some(handle) = &entries[*orig_idx].0.handle {
+                handle.clone()
+            } else if full_counts.get(hash).copied().unwrap_or(0) == 1 {
                 full_handle
             } else {
                 let ordinal = full_ordinals.entry(*hash).or_insert(0);
@@ -275,6 +280,61 @@ pub fn clone_fingerprints(groups: &[CloneGroup]) -> Vec<String> {
         .par_iter()
         .map(|group| clone_fingerprint(&group.instances))
         .collect()
+}
+
+/// Store the report handle in each group. It then stays when a filter removes
+/// another group.
+pub(super) fn assign_handles(groups: &mut [CloneGroup]) {
+    let (_, handles) = CloneFingerprintSet::from_groups_with_ordered(groups);
+    for (group, handle) in groups.iter_mut().zip(handles) {
+        group.handle = Some(handle);
+    }
+}
+
+/// The number of groups with each content hash. Each group has its handle from
+/// [`assign_handles`].
+pub(super) fn handle_counts(groups: &[CloneGroup]) -> FxHashMap<String, usize> {
+    let mut counts = FxHashMap::default();
+    for handle in groups.iter().filter_map(|group| group.handle.as_deref()) {
+        *counts
+            .entry(split_ordinal(handle).0.to_owned())
+            .or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Remove the stored handle of each group, except when `before` has more groups
+/// with that content hash. Such a group would get another suffix.
+pub(super) fn release_handles(groups: &mut [CloneGroup], before: &FxHashMap<String, usize>) {
+    let now = handle_counts(groups);
+    for group in groups {
+        group.handle = group.handle.take().filter(|handle| {
+            let hash = split_ordinal(handle).0;
+            now.get(hash) != before.get(hash)
+        });
+    }
+}
+
+/// Assign handles that no group of `before` can get. In a bucket that `before`
+/// has, the ordinals start after its last one. A filter can only lower the
+/// ordinals of the other groups, so the handles stay different.
+pub(super) fn assign_handles_after(groups: &mut [CloneGroup], before: &FxHashMap<String, usize>) {
+    assign_handles(groups);
+    for group in groups {
+        group.handle = group.handle.take().map(|handle| {
+            let (hash, ordinal) = split_ordinal(&handle);
+            before.get(hash).map_or_else(
+                || handle.clone(),
+                |count| format!("{hash}-r{}", count + ordinal.unwrap_or(1)),
+            )
+        });
+    }
+}
+
+fn split_ordinal(handle: &str) -> (&str, Option<usize>) {
+    handle
+        .split_once("-r")
+        .map_or((handle, None), |(hash, n)| (hash, n.parse().ok()))
 }
 
 /// The digest leaves out `\r`. It orders the groups of one full-hash

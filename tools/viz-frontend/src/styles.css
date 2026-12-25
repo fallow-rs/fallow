@@ -1673,6 +1673,12 @@ button {
   cursor: help;
 }
 
+#panel .fn-rules {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-low);
+}
+
 #panel .fn-fix {
   margin-top: 6px;
   color: var(--text-low);

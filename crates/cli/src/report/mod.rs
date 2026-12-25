@@ -122,6 +122,8 @@ fallow_types::flag_set! {
         /// This is caller-provided because an explicit `--config` path is fixable
         /// even when default config discovery from the root would find nothing.
         CONFIG_FIXABLE,
+        /// Dead-code JSON only: whether the analysis ran in production mode.
+        PRODUCTION,
         /// When set, the human health renderer skips the `● Health score:` and
         /// trend table sections because they have already been rendered upstream
         /// (combined-mode orientation header). Standalone `fallow health` keeps
@@ -302,7 +304,7 @@ pub(crate) fn write_pretty_report<T: serde::Serialize + ?Sized>(
 }
 
 /// Serialize report JSON with the requested presentation style.
-pub(crate) use fallow_output::host::{emit_report_json, emit_report_json_with_exit};
+pub(crate) use fallow_output::host::{emit_kind_json, emit_report_json};
 
 pub(crate) struct CheckJsonRenderInput<'a> {
     pub(crate) package_baselines: &'a [fallow_output::PackageBaselineStatus],
@@ -315,6 +317,7 @@ pub(crate) struct CheckJsonRenderInput<'a> {
     pub(crate) baseline_staleness: Option<fallow_output::BaselineStaleness>,
     pub(crate) gate_outcomes: Option<fallow_output::GateOutcomes>,
     pub(crate) config_fixable: bool,
+    pub(crate) production: bool,
     pub(crate) workspace_diagnostics: &'a [fallow_config::WorkspaceDiagnostic],
     pub(crate) json_style: crate::json_style::JsonStyle,
 }
@@ -335,6 +338,7 @@ pub(crate) fn render_check_json(
         finding_id_query: None,
         gate_outcomes: input.gate_outcomes.clone(),
         config_fixable: input.config_fixable,
+        production: input.production,
         workspace_diagnostics: input.workspace_diagnostics,
         json_style: input.json_style,
         envelope: fallow_output::CheckEnvelope::DeadCode,
@@ -529,6 +533,7 @@ pub(crate) fn print_results(
                     architecture_layout: ctx.architecture_layout,
                 });
             }
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::Json => json::print_json(&json::PrintJsonInput {
@@ -544,6 +549,7 @@ pub(crate) fn print_results(
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),
             config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
+            production: ctx.flags.contains(ReportContextFlags::PRODUCTION),
             workspace_diagnostics: ctx.workspace_diagnostics,
             json_style: ctx.json_style,
             envelope: ctx.architecture_layout.envelope(),
@@ -564,6 +570,7 @@ pub(crate) fn print_results(
             markdown::print_markdown(results, ctx.root);
             markdown::print_type_aware_markdown(ctx.type_aware, ctx.type_aware_scope);
             markdown::print_config_pattern_markdown(ctx.workspace_diagnostics);
+            crate::report::sink::mark_rendered();
             ExitCode::SUCCESS
         }
         OutputFormat::CodeClimate => codeclimate::print_codeclimate(results, ctx.root, ctx.rules),
@@ -722,7 +729,9 @@ fn print_results_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");
@@ -764,6 +773,7 @@ fn print_grouped_results(
             type_aware: ctx.type_aware,
             resolver,
             config_fixable: ctx.flags.contains(ReportContextFlags::CONFIG_FIXABLE),
+            production: ctx.flags.contains(ReportContextFlags::PRODUCTION),
             baseline_staleness: ctx.baseline_staleness,
             finding_id_query: ctx.finding_id_query.clone(),
             gate_outcomes: ctx.gate_outcomes.clone(),
@@ -966,7 +976,9 @@ fn print_duplication_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");
@@ -1060,14 +1072,19 @@ fn print_grouped_duplication_report(
 /// for one release reaches the renderer. A round trip through the CodeClimate
 /// wire shape would drop it.
 ///
-/// Returns `Some(exit_code)` for the four CI comment/review formats and `None`
-/// for every other output format, so callers keep their exhaustive match arms.
+/// `exit_code` is the exit code that the gates of the run give. The review
+/// envelope states it.
+///
+/// Returns `Some` with the result of the print for the four CI comment and
+/// review formats. Returns `None` for each other format, so callers keep their
+/// exhaustive match arms.
 fn print_ci_comment_format_with_status(
     analysis: &str,
     findings: &[fallow_output::CodeClimateFinding],
     output: OutputFormat,
     conclusion: Option<fallow_output::PrDecisionConclusion>,
     status: ci::pr_comment::PrCommentStatus<'_>,
+    exit_code: u8,
 ) -> Option<ExitCode> {
     let provider = match output {
         OutputFormat::PrCommentGithub | OutputFormat::ReviewGithub => {
@@ -1086,22 +1103,16 @@ fn print_ci_comment_format_with_status(
             analysis, provider, findings, conclusion, status,
         )
     } else {
+        let notes = ci::review::ReviewSummaryNotes::from_comment_status(status, exit_code);
         conclusion.map_or_else(
             || {
                 ci::review::print_review_envelope_from_codeclimate_findings(
-                    analysis,
-                    provider,
-                    findings,
-                    status.into(),
+                    analysis, provider, findings, notes,
                 )
             },
             |conclusion| {
                 ci::review::print_review_envelope_from_codeclimate_findings_with_conclusion(
-                    analysis,
-                    provider,
-                    findings,
-                    conclusion,
-                    status.into(),
+                    analysis, provider, findings, conclusion, notes,
                 )
             },
         )
@@ -1372,7 +1383,9 @@ fn print_health_ci_comment(
             gates: &gate_outcome_text::gate_rows_for_gates(ctx.gate_outcomes.as_ref()),
             config_patterns: ctx.workspace_diagnostics,
             audit_gate: None,
+            evidence: ci::pr_comment::RunEvidence::Complete,
         },
+        fallow_engine::programmatic::gates::exit_code(ctx.gate_outcomes.as_ref()),
     )
     .unwrap_or_else(|| {
         eprintln!("Error: badge format is only supported for the health command");

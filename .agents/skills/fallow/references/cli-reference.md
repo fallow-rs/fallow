@@ -10,7 +10,7 @@ The command catalogue of the fallow CLI. Each command and each shared topic has 
 | [`cli/architecture.md`](cli/architecture.md) | `architecture`: Cycles, Boundaries and Policy Rules |
 | [`cli/duplication.md`](cli/duplication.md) | `duplication`: Duplication Detection |
 | [`cli/fix.md`](cli/fix.md) | `fix`: Auto-Remove Unused Code |
-| [`cli/list.md`](cli/list.md) | `list`: Project Introspection |
+| [`cli/list.md`](cli/list.md) | `project info`, `project workspaces` and `project boundaries` |
 | [`cli/init.md`](cli/init.md) | `init`: Config Generation |
 | [`cli/hooks.md`](cli/hooks.md) | `hooks`: Managed Hook Status And Installation |
 | [`cli/agent.md`](cli/agent.md) | `agent`: One-Pass Agent Onboarding |
@@ -30,7 +30,7 @@ The command catalogue of the fallow CLI. Each command and each shared topic has 
 | [`cli/telemetry.md`](cli/telemetry.md) | `telemetry`: Opt-in Product Telemetry |
 | [`cli/impact.md`](cli/impact.md) | `impact`: Local Impact History |
 | [`cli/coverage.md`](cli/coverage.md) | `coverage`: Production-Coverage Workflow |
-| [`cli/config.md`](cli/config.md) | `config`: Show Resolved Config |
+| [`cli/config.md`](cli/config.md) | `config show` |
 | [`cli/global-flags.md`](cli/global-flags.md) | Global Flags |
 | [`cli/environment-variables.md`](cli/environment-variables.md) | Environment Variables |
 | [`cli/output-formats.md`](cli/output-formats.md) | Output Formats |
@@ -63,7 +63,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `inspect` | Compose one evidence bundle for a file or exported symbol, with optional Fallow Cloud production data | `--file <path>`, `--symbol <file>:<export>`, `--cloud`, `--repo <owner/repo>` |
 | `trace` | Trace a symbol's call chain, or with `--path` the shortest import path between two modules (best-effort, syntactic; OFF the ranked path) | `symbol`, `--path <FROM> <TO>`, `--eager-only`, `--callers`, `--callees`, `--depth` |
 | `fix` | Auto-remove unused exports/deps | `--dry-run`, `--plan`, `--yes`, `--no-create-config` |
-| `init` | Generate config file, AGENTS.md agent guide, or pre-commit hook | `--toml`, `--agents`, `--hooks`, `--branch` |
+| `init` | Generate config file, AGENTS.md agent guide, or pre-commit hook | `--toml`, `--agents`, `--hooks`, `--decline` |
 | `guard` | Show which architecture rules apply to files before changing them | `files` |
 | `duplication` | Code duplication detection | `--only-rules`, `--skip-rules`, `--mode`, `--near`, `--threshold`, `--top`, `--changed-since`, `--workspace`, `--changed-workspaces`, `--skip-local`, `--cross-language`, `--ignore-imports`, `--explain-skipped`, `--fail-on-regression`, `--tolerance`, `--regression-baseline`, `--save-regression-baseline` |
 | `health` | Function complexity analysis (also covers component templates as synthetic `<template>` findings: Angular external `.html` files via `templateUrl` AND inline `@Component({ template: \`...\` })` literals, plus Vue, Svelte and Astro single-file components; suppress an Angular external template with `<!-- fallow-ignore-file complexity -->` at the top of the `.html` file, an Angular inline template with `// fallow-ignore-next-line complexity` directly above the `@Component` decorator, and a `.svelte` / `.vue` / `.astro` template with `<!-- fallow-ignore-next-line complexity -->` on the line immediately above the reported line) | `--complexity`, `--max-cyclomatic`, `--max-cognitive`, `--max-crap`, `--max-file-lines`, `--top`, `--sort`, `--file-scores`, `--hotspots`, `--ownership`, `--ownership-emails`, `--targets`, `--effort`, `--score`, `--min-score`, `--since`, `--min-commits`, `--save-snapshot`, `--trend`, `--coverage-gaps`, `--coverage`, `--coverage-root`, `--runtime-coverage`, `--min-invocations-hot`, `--min-observation-volume`, `--low-traffic-threshold`, `--css`, `--complexity-breakdown`, `--min-severity`, `--report-only`, `--workspace`, `--changed-workspaces`, `--baseline`, `--save-baseline`, `--only-rules`, `--skip-rules` |
@@ -89,7 +89,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `config rule-pack` | Manage declarative rule packs (policy-as-code) |  |
 | `config show` | Show the loaded config path and resolved config (verifies which `.fallowrc.json` is in effect); `--resolved` shows each decision of a run and its cause | `--path`, `--resolved`, `--for`, `--only-analyses`, `--skip-analyses`, `--production-dead-code`, `--production-health`, `--production-duplication` |
 | `config cache` | Inspect, prune or clear reusable audit base snapshots |  |
-| `config baselines` | Maintain committed baselines: `baselines prune` removes the entries of fixed findings and never adds one | `prune --check`, `prune --only-analyses`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
+| `config baselines` | `config baselines prune --only-analyses dead-code` removes fixed findings from the dead-code baseline and adds no entries | `prune --check`, `prune --only-analyses dead-code`, `prune --dead-code-baseline`, `prune --health-baseline`, `prune --duplication-baseline`, `prune --production`, `prune --include-entry-exports` |
 | `project` | Inspect project files, workspaces, boundaries, suppressions and impact |  |
 | `project info` | Inspect project structure | `--files`, `--entry-points`, `--plugins`, `--entry-weight`, `--affected-tests`, `--committed-only` |
 | `project boundaries` | Inspect boundary zones and rules | (no flags) |

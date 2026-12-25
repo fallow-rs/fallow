@@ -677,47 +677,74 @@ pub struct UnknownSuppressionKind {
     pub reason: Option<String>,
 }
 
-/// The nearest report code. A tie uses registry order. A former shorthand
-/// can be closer to an unrelated rule, so give its exact replacement first.
+/// Retired aliases mapped to their current suppression target names.
+const RETIRED_NAME_ALIASES: &[(&str, &str)] = &[
+    ("complexity-cyclomatic", "high-cyclomatic-complexity"),
+    ("complexity-cognitive", "high-cognitive-complexity"),
+    ("complexity-crap", "high-crap-score"),
+    ("complexity-file-lines", "long-file"),
+    ("file-lines", "long-file"),
+    ("coverage-gap", "coverage-gaps"),
+    ("security-sink", "security-sinks"),
+    ("security-client-server-leak", "server-leaks"),
+];
+
+/// Retired aliases mapped to their current `Rule` variants.
+const RETIRED_RULE_ALIASES: &[(&str, Rule)] = &[
+    ("unused-dev-deps", Rule::UnusedDevDependency),
+    ("unused-optional-deps", Rule::UnusedOptionalDependency),
+    ("boundary-calls", Rule::BoundaryCallViolation),
+    ("boundary-coverage-violations", Rule::BoundaryCoverage),
+    ("catalog", Rule::UnusedCatalogEntry),
+    ("empty-catalog", Rule::EmptyCatalogGroup),
+    ("unresolved-catalog", Rule::UnresolvedCatalogReference),
+    ("unused-override", Rule::UnusedDependencyOverride),
+    ("unused-overrides", Rule::UnusedDependencyOverride),
+    (
+        "misconfigured-override",
+        Rule::MisconfiguredDependencyOverride,
+    ),
+    (
+        "misconfigured-overrides",
+        Rule::MisconfiguredDependencyOverride,
+    ),
+];
+
+/// Suggest a report code when an unknown token is a retired alias, a plural
+/// spelling, or a close typo. Distant tokens return `None` so callers stay
+/// silent instead of recommending an unrelated rule.
 #[must_use]
 pub fn closest_known_kind_name(input: &str) -> Option<&'static str> {
     if input.is_empty() || Rule::from_code(input).is_some() || RuleGroup::parse(input).is_some() {
         return None;
     }
-    let retired = match input {
-        "complexity-cyclomatic" => return Some("high-cyclomatic-complexity"),
-        "complexity-cognitive" => return Some("high-cognitive-complexity"),
-        "complexity-crap" => return Some("high-crap-score"),
-        "complexity-file-lines" | "file-lines" => return Some("long-file"),
-        "coverage-gap" => return Some("coverage-gaps"),
-        "security-sink" => return Some("security-sinks"),
-        "security-client-server-leak" => return Some("server-leaks"),
-
-        "unused-dev-deps" => Rule::UnusedDevDependency,
-        "unused-optional-deps" => Rule::UnusedOptionalDependency,
-        "boundary-calls" => Rule::BoundaryCallViolation,
-        "boundary-coverage-violations" => Rule::BoundaryCoverage,
-        "catalog" => Rule::UnusedCatalogEntry,
-        "empty-catalog" => Rule::EmptyCatalogGroup,
-        "unresolved-catalog" => Rule::UnresolvedCatalogReference,
-        "unused-override" | "unused-overrides" => Rule::UnusedDependencyOverride,
-        "misconfigured-override" | "misconfigured-overrides" => {
-            Rule::MisconfiguredDependencyOverride
+    if let Some((_, target)) = RETIRED_NAME_ALIASES.iter().find(|(old, _)| *old == input) {
+        return Some(target);
+    }
+    if let Some((_, rule)) = RETIRED_RULE_ALIASES.iter().find(|(old, _)| *old == input) {
+        return Some(rule.descriptor().code);
+    }
+    let normalized = input.to_ascii_lowercase().replace('_', "-");
+    if let Some(rule) = Rule::from_code(&normalized) {
+        return Some(rule.descriptor().code);
+    }
+    if let Some(group) = RuleGroup::parse(&normalized) {
+        return Some(group.name());
+    }
+    if let Some(stem) = normalized.strip_suffix("ies") {
+        let singular = format!("{stem}y");
+        if let Some(rule) = Rule::from_code(&singular) {
+            return Some(rule.descriptor().code);
         }
-        _ => {
-            let lower = input.to_ascii_lowercase();
-            return KNOWN_FINDING_KIND_NAMES
+    }
+    crate::levenshtein::closest_match(
+        &normalized,
+        KNOWN_FINDING_KIND_NAMES.iter().copied().chain(
+            RULE_GROUPS
                 .iter()
-                .copied()
-                .chain(
-                    RULE_GROUPS
-                        .iter()
-                        .filter_map(|(name, _)| RuleGroup::parse(name).map(|g| g.name())),
-                )
-                .min_by_key(|code| crate::levenshtein::levenshtein(&lower, code));
-        }
-    };
-    Some(retired.descriptor().code)
+                .filter_map(|(name, _)| RuleGroup::parse(name).map(|g| g.name())),
+        ),
+    )
 }
 
 /// Keep the pack and rule ID when a scoped policy token uses the old prefix.
@@ -923,15 +950,22 @@ mod tests {
         miri,
         ignore = "too slow under Miri: edit distance over every rule in safe code"
     )]
-    fn suggest_a_code_for_every_unknown_token() {
-        assert!(
-            closest_known_kind_name("xyzzy")
-                .and_then(Rule::from_code)
-                .is_some()
+    fn closest_known_kind_name_withholds_distant_tokens_and_maps_retired_aliases() {
+        assert_eq!(closest_known_kind_name("COMPLEXITY"), Some("complexity"));
+        assert_eq!(
+            closest_known_kind_name("coverage_gaps"),
+            Some("coverage-gaps")
         );
+        assert_eq!(closest_known_kind_name("xyzzy"), None);
+        assert_eq!(closest_known_kind_name("dupes"), None);
+        assert_eq!(closest_known_kind_name("typo-code"), None);
         assert_eq!(
             closest_known_kind_name("circular-dependencies"),
             Some("circular-dependency")
+        );
+        assert_eq!(
+            closest_known_kind_name("unused_dependencies"),
+            Some("unused-dependency")
         );
         assert_eq!(
             closest_known_kind_name("boundary-calls"),

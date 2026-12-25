@@ -84,6 +84,9 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 /// A part of the message for a format that a command does not support for
 /// `--output-file`.
 const FORMATS_MESSAGE_PART: &str = "writes the file of `--output-file` only with";
+/// The message part of a command that rejects the format without a file
+/// option too. The `--format` row of the table comes first.
+const COMMAND_FORMATS_MESSAGE_PART: &str = "supports only `--format human`";
 
 /// Subcommand forms that the file test runs besides the command paths that
 /// the table names. Each form has the support of its parent command.
@@ -250,7 +253,11 @@ fn command_args(
         | "config rule-pack list"
         | "config rule-pack schema"
         | "config show"
-        | "doctor" => command.split_whitespace().map(str::to_owned).collect(),
+        | "doctor"
+        | "project impact enable"
+        | "project impact disable"
+        | "project impact reset"
+        | "project impact statusline" => command.split_whitespace().map(str::to_owned).collect(),
         "security blind-spots" => vec!["security".into(), "blind-spots".into()],
         "security survivors" => survivor_args(scratch),
         "audit" => {
@@ -320,7 +327,10 @@ fn command_args(
         "explain" => vec!["explain".into(), "unused-file".into()],
         "setup hooks" => vec!["setup".into(), "hooks".into(), "status".into()],
         "project impact" => vec!["project".into(), "impact".into(), "status".into()],
-        "project impact statusline" => vec!["project".into(), "impact".into(), "statusline".into()],
+        "project impact default" => ["project", "impact", "default", "off"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         "license" => vec!["license".into(), "status".into()],
         "config cache" => vec!["config".into(), "cache".into(), "prune".into()],
         "setup ci-template" => vec!["setup".into(), "ci-template".into(), "gitlab".into()],
@@ -685,7 +695,7 @@ fn check_rejected_format(
             output.status
         ));
     }
-    if text.contains(FORMATS_MESSAGE_PART) {
+    if text.contains(FORMATS_MESSAGE_PART) || text.contains(COMMAND_FORMATS_MESSAGE_PART) {
         FileCheck::Pass
     } else {
         FileCheck::Problem(format!(
@@ -1035,4 +1045,29 @@ fn rejected_scope_cannot_overwrite_a_map() {
         "{stderr}"
     );
     assert_eq!(std::fs::read_to_string(map).unwrap(), "original");
+}
+
+#[test]
+fn fallow_format_badge_exits_2_before_watch_and_config_cache() {
+    let project = copy_fixture("basic-project");
+    for args in [&["watch"][..], &["config", "cache", "status"]] {
+        let mut cmd = Command::new(fallow_bin());
+        scrub_analysis_env(&mut cmd);
+        let output = output_bounded(
+            cmd.current_dir(project.path())
+                .env("FALLOW_FORMAT", "badge")
+                .args(args),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?} with FALLOW_FORMAT=badge must exit 2: stdout={}, stderr={stderr}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            !stderr.contains(WATCH_READY),
+            "{args:?} must not enter watch loop: {stderr}"
+        );
+    }
 }

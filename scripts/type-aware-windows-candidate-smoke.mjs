@@ -36,8 +36,52 @@ export const assertCommandSucceeded = (command, args, result, acceptedExitCodes 
   return result.stdout;
 };
 
+const VALID_TARBALL_FILENAME = /^[^.<>:"/\\|?*][^<>:"/\\|?*]*\.tgz$/u;
+
+const hasControlCharacter = (value) => {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+};
+
+const extractFilename = (entry) => {
+  if (
+    entry === null ||
+    typeof entry !== "object" ||
+    Array.isArray(entry) ||
+    typeof entry.filename !== "string" ||
+    entry.filename.trim() !== entry.filename ||
+    hasControlCharacter(entry.filename) ||
+    !VALID_TARBALL_FILENAME.test(entry.filename)
+  ) {
+    throw new Error("npm pack --json did not return a valid tarball filename");
+  }
+  return entry.filename;
+};
+
 /** Returns the tarball file name from `npm pack --json` output. */
-export const packedFilename = (stdout) => JSON.parse(stdout)[0].filename;
+export const packedFilename = (stdout) => {
+  const parsed = JSON.parse(stdout);
+  if (Array.isArray(parsed)) return extractFilename(parsed[0]);
+  if (parsed !== null && typeof parsed === "object") {
+    const entries = Object.entries(parsed);
+    if (entries.length !== 1) {
+      throw new Error("npm pack --json package map must contain one entry");
+    }
+    const [packageName, entry] = entries[0];
+    if (packageName === "" || packageName.trim() !== packageName) {
+      throw new Error("npm pack --json package map key must be a trimmed non-empty package name");
+    }
+    const filename = extractFilename(entry);
+    if (entry.name !== undefined && entry.name !== packageName) {
+      throw new Error("npm pack --json package name does not match its map key");
+    }
+    return filename;
+  }
+  throw new Error("npm pack --json returned an unexpected JSON value");
+};
 
 /** Returns a copy of the platform manifest at the release version. */
 export const stageReleaseVersion = (manifest, releaseVersion) => ({

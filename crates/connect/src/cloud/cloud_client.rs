@@ -78,19 +78,97 @@ impl CloudError {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-enum CloudRuntimeContextResponse {
-    Envelope { data: CloudRuntimeContext },
-    Direct(CloudRuntimeContext),
+struct RuntimeContextEnvelope {
+    data: CloudRuntimeContext,
 }
 
-impl CloudRuntimeContextResponse {
-    fn into_context(self) -> CloudRuntimeContext {
-        match self {
-            Self::Envelope { data } => data,
-            Self::Direct(context) => context,
+struct IsJsonObject(bool);
+
+impl<'de> Deserialize<'de> for IsJsonObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = IsJsonObject;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::MapAccess<'de>,
+            {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(IsJsonObject(true))
+            }
+
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(IsJsonObject(false))
+            }
+
+            fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                IsJsonObject::deserialize(deserializer)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: serde::de::SeqAccess<'de>,
+            {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(IsJsonObject(false))
+            }
         }
+
+        deserializer.deserialize_any(Visitor)
     }
+}
+
+#[derive(Deserialize)]
+struct EnvelopeProbe {
+    #[serde(default)]
+    data: Option<IsJsonObject>,
+}
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -129,51 +207,81 @@ pub struct CloudRuntimeContext {
     pub extra: Map<String, Value>,
 }
 
-/// A managed runtime capture that supports positive execution evidence only.
-#[derive(Debug, Clone, Deserialize)]
+/// A managed runtime capture that restricts coverage to positive execution evidence.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum CloudCapturePolicy {
-    #[serde(rename = "positive_only")]
     PositiveOnly,
+    #[serde(other)]
+    Unknown,
 }
 
 impl CloudRuntimeContext {
     /// Parse the optional `confidence_cap` header from `extra` without removing
     /// the raw value from `cloud_context`, so existing JSON and MCP readers keep
     /// the exact server payload (including explicit `null` and extension keys).
+    ///
+    /// A cap that does not parse has the `Unknown` ceiling: the cloud set a
+    /// limit, and this version cannot read it. The cap must be an object with a
+    /// text `max`, because serde also reads the list `["high"]` as this struct
+    /// and the object `{"high": null}` as a level.
     pub(crate) fn confidence_cap(&self) -> Option<CloudConfidenceCap> {
-        let value = self.extra.get("confidence_cap")?;
-        if value.is_null() {
-            return None;
-        }
-        serde_json::from_value(value.clone()).ok()
+        let value = self.raw_confidence_cap()?;
+        let has_cap_shape =
+            value.is_object() && value.get("max").is_some_and(serde_json::Value::is_string);
+        let cap = has_cap_shape.then(|| Deserialize::deserialize(value).ok());
+        Some(cap.flatten().unwrap_or_default())
     }
-}
 
-/// Confidence ceiling sent in the runtime-context response header.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct CloudConfidenceCap {
-    pub max: CloudConfidenceLevel,
-    #[serde(default)]
-    pub reasons: Vec<String>,
-}
+    fn raw_confidence_cap(&self) -> Option<&Value> {
+        self.extra
+            .get("confidence_cap")
+            .filter(|value| !value.is_null())
+    }
 
-impl CloudConfidenceCap {
-    /// Convert to the output summary cap when `max` is a recognized ceiling.
-    /// Returns `None` for an unrecognized future ceiling so `summary.confidence_cap`
-    /// only reports caps that were actually applied.
-    pub(crate) fn to_applied_output(&self) -> Option<RuntimeCoverageConfidenceCap> {
-        if self.max == CloudConfidenceLevel::Unknown {
-            return None;
-        }
-        Some(RuntimeCoverageConfidenceCap {
-            max: self.max.to_output(),
-            reasons: self.reasons.clone(),
+    /// The ceiling, or the whole cap, that this version cannot read.
+    #[must_use]
+    pub fn unrecognized_confidence_cap(&self) -> Option<&Value> {
+        let raw = self.raw_confidence_cap()?;
+        (self.confidence_cap()?.max == CloudConfidenceLevel::Unknown)
+            .then(|| raw.get("max").unwrap_or(raw))
+    }
+
+    /// Whether the cap is too low for a delete verdict.
+    #[must_use]
+    pub fn confidence_cap_blocks_delete(&self) -> bool {
+        self.confidence_cap().is_some_and(|cap| {
+            matches!(
+                cap.max,
+                CloudConfidenceLevel::Low
+                    | CloudConfidenceLevel::None
+                    | CloudConfidenceLevel::Unknown
+            )
         })
     }
 }
 
+/// Confidence ceiling sent in the runtime-context response header.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct CloudConfidenceCap {
+    pub max: CloudConfidenceLevel,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub reasons: Vec<String>,
+}
+
+impl CloudConfidenceCap {
+    /// The cap that applies to the findings, as `summary.confidence_cap`
+    /// reports it.
+    pub(crate) fn to_applied_output(&self) -> RuntimeCoverageConfidenceCap {
+        RuntimeCoverageConfidenceCap {
+            max: self.max.to_output(),
+            reasons: self.reasons.clone(),
+        }
+    }
+}
+
 /// Wire confidence level in [`CloudConfidenceCap`]. Unknown values from newer
-/// servers deserialize as `Unknown`, which leaves finding confidence unchanged.
+/// servers deserialize as `Unknown`, which caps finding confidence at `low`.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CloudConfidenceLevel {
@@ -193,9 +301,8 @@ impl CloudConfidenceLevel {
             Self::VeryHigh => RuntimeCoverageConfidence::VeryHigh,
             Self::High => RuntimeCoverageConfidence::High,
             Self::Medium => RuntimeCoverageConfidence::Medium,
-            Self::Low => RuntimeCoverageConfidence::Low,
+            Self::Low | Self::Unknown => RuntimeCoverageConfidence::Low,
             Self::None => RuntimeCoverageConfidence::None,
-            Self::Unknown => RuntimeCoverageConfidence::Unknown,
         }
     }
 }
@@ -360,6 +467,7 @@ pub struct CloudRuntimeBlastRadiusEntry {
     pub caller_count_weighted_by_traffic: Option<u64>,
     #[serde(default)]
     pub deploys_touched: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub risk_band: CloudRuntimeRiskBand,
     /// Every row field that this struct does not name, for example
     /// `production_callers` and `caller_sites`. The output copies them to the
@@ -375,6 +483,7 @@ pub enum CloudRuntimeRiskBand {
     Medium,
     High,
     #[default]
+    #[serde(other)]
     Unknown,
 }
 
@@ -411,6 +520,7 @@ pub enum CloudTrackingState {
     NeverCalled,
     Untracked,
     #[default]
+    #[serde(other)]
     Unknown,
 }
 
@@ -434,17 +544,7 @@ pub fn fetch_runtime_context(request: &CloudRequest) -> Result<CloudRuntimeConte
         agent_source: request.agent_source.clone(),
     };
     match cloud_transport::send(&auth, &url, &CloudBody::None, RUNTIME_CONTEXT_OPERATION)? {
-        CloudOutcome::Success(response) => {
-            serde_json::from_str::<CloudRuntimeContextResponse>(&response.body)
-                .map(|response| {
-                    let mut context = response.into_context();
-                    super::partial_capture::apply_capture_policy(&mut context);
-                    context
-                })
-                .map_err(|err| {
-                    CloudError::Server(format!("malformed runtime-context response: {err}"))
-                })
-        }
+        CloudOutcome::Success(response) => parse_runtime_context(&response.body),
         CloudOutcome::Http(failure) => Err(map_http_failure_with_project(
             &failure,
             RUNTIME_CONTEXT_OPERATION,
@@ -456,6 +556,26 @@ pub fn fetch_runtime_context(request: &CloudRequest) -> Result<CloudRuntimeConte
                 .filter(|id| !id.is_empty()),
         )),
     }
+}
+
+fn parse_runtime_context(body: &str) -> Result<CloudRuntimeContext, CloudError> {
+    let parsed = match serde_json::from_str::<EnvelopeProbe>(body) {
+        Ok(EnvelopeProbe {
+            data: Some(IsJsonObject(true)),
+        }) => match serde_json::from_str::<RuntimeContextEnvelope>(body) {
+            Ok(envelope) => Ok(envelope.data),
+            Err(envelope_err) => {
+                serde_json::from_str::<CloudRuntimeContext>(body).map_err(|_| envelope_err)
+            }
+        },
+        _ => serde_json::from_str::<CloudRuntimeContext>(body),
+    };
+    parsed
+        .map(|mut context| {
+            super::partial_capture::apply_capture_policy(&mut context);
+            context
+        })
+        .map_err(|err| CloudError::Server(format!("malformed runtime-context response: {err}")))
 }
 
 /// Map a non-2xx cloud answer to a [`CloudError`]. The 5xx statuses never
@@ -476,17 +596,64 @@ fn map_http_failure_with_project(
         (403, Some("tier_required")) => CloudError::TierRequired(
             "cloud-pull is a Team-tier feature. Start a free trial:\n\n  fallow license activate --trial --email <addr>".to_owned(),
         ),
+        (403, _) => {
+            if message.trim().is_empty() {
+                CloudError::Auth(format!("Access denied for {operation}."))
+            } else {
+                CloudError::Auth(format!("Access denied for {operation}: {message}"))
+            }
+        }
         (404, Some("unknown_project" | "repo_not_found")) => CloudError::NotFound(
             format_unknown_project_error(repo, project_id, message, &failure.candidates),
         ),
         (404, _) => CloudError::NotFound(format!("{operation}: {message}")),
-        (400 | 413, Some("validation_error" | "payload_too_large")) => {
-            CloudError::Validation(format!("Cloud rejected the request: {message}"))
-        }
+        (400 | 413, _) => CloudError::Validation(format!("Cloud rejected the request: {message}")),
+        (429, _) => CloudError::Server(format_rate_limited_error(
+            operation,
+            message,
+            failure.retry_after.as_deref(),
+        )),
         (status, _) => CloudError::Server(format!(
             "{operation} request failed with HTTP {status}: {message}"
         )),
     }
+}
+
+fn format_rate_limited_error(operation: &str, message: &str, retry_after: Option<&str>) -> String {
+    let base = if message.trim().is_empty() {
+        format!("{operation} request failed with HTTP 429")
+    } else {
+        format!("{operation} request failed with HTTP 429: {message}")
+    };
+    let Some(advice) = retry_after_advice(retry_after, std::time::SystemTime::now()) else {
+        return base;
+    };
+    if base.ends_with('.') {
+        format!("{base} {advice}")
+    } else {
+        format!("{base}. {advice}")
+    }
+}
+
+fn retry_after_advice(retry_after: Option<&str>, now: std::time::SystemTime) -> Option<String> {
+    let value = retry_after?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(format!("Retry after {seconds}s."));
+    }
+    if let Ok(date) = httpdate::parse_http_date(value) {
+        let seconds = date.duration_since(now).map_or(0, |delay| {
+            if delay.subsec_nanos() > 0 {
+                delay.as_secs().saturating_add(1)
+            } else {
+                delay.as_secs()
+            }
+        });
+        return Some(format!("Retry after {seconds}s ({value})."));
+    }
+    Some(format!("Retry-After: {value}."))
 }
 
 fn format_unknown_project_error(
@@ -809,9 +976,8 @@ mod tests {
           }
         }"#;
 
-        let context = serde_json::from_str::<CloudRuntimeContextResponse>(body)
-            .expect("new-cloud runtime-context envelope must deserialize")
-            .into_context();
+        let context = parse_runtime_context(body)
+            .expect("new-cloud runtime-context envelope must deserialize");
         assert_eq!(context.repo, "owner/repo");
         assert_eq!(context.actionable, Some(true));
         assert_eq!(context.actionability_reason, None);
@@ -865,9 +1031,7 @@ mod tests {
             }]
           }
         }"#;
-        let context = serde_json::from_str::<CloudRuntimeContextResponse>(body)
-            .expect("parse")
-            .into_context();
+        let context = parse_runtime_context(body).expect("parse");
         assert_eq!(context.extra["page"]["total"], 3);
         assert_eq!(context.extra["capabilities"][0], "function_errors");
         assert!(!context.extra.contains_key("repo"), "named fields stay out");
@@ -895,6 +1059,7 @@ mod tests {
                     last_received_at: None,
                 },
             ],
+            retry_after: None,
         };
         let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "wrong");
         assert!(matches!(err, CloudError::NotFound(_)));
@@ -915,6 +1080,7 @@ mod tests {
                 repo: "my-service-api".to_owned(),
                 last_received_at: None,
             }],
+            retry_after: None,
         };
         let err = map_http_failure_with_project(
             &failure,
@@ -945,6 +1111,7 @@ mod tests {
             code: envelope.code().map(str::to_owned),
             message: envelope.message().unwrap_or_default().to_owned(),
             candidates: envelope.candidates().to_vec(),
+            retry_after: None,
         };
         let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "acme/web");
         assert!(matches!(err, CloudError::NotFound(_)));
@@ -968,12 +1135,185 @@ mod tests {
             code: Some("repo_not_found".to_owned()),
             message: "Not found".to_owned(),
             candidates: Vec::new(),
+            retry_after: None,
         };
         let err = map_http_failure(&failure, RUNTIME_CONTEXT_OPERATION, "acme/missing");
         assert!(matches!(err, CloudError::NotFound(_)));
         assert_eq!(
             err.message(),
             "Repo not accessible to your org: acme/missing"
+        );
+    }
+
+    #[test]
+    fn forward_compatible_enums_and_missing_risk_band_deserialize() {
+        let body = r#"{
+          "data": {
+            "capturePolicy": "future_restricted_policy",
+            "repo": "acme/web",
+            "summary": { "functions_tracked": 2, "functions_hit": 1, "functions_unhit": 1 },
+            "functions": [{
+              "file_path": "src/a.ts",
+              "function_name": "a",
+              "tracking_state": "future_state",
+              "period_tracking_state": "future_period_state"
+            }],
+            "blast_radius": [
+              { "id": "fallow:blast:1", "file": "src/a.ts", "function": "a", "line": 1, "risk_band": "extreme" },
+              { "id": "fallow:blast:2", "file": "src/b.ts", "function": "b", "line": 2 }
+            ]
+          }
+        }"#;
+        let context = parse_runtime_context(body).expect("future enum values must deserialize");
+        assert_eq!(context.capture_policy, Some(CloudCapturePolicy::Unknown));
+        assert_eq!(context.actionable, Some(false));
+        assert_eq!(
+            context.functions[0].tracking_state,
+            CloudTrackingState::Untracked,
+            "unknown capture policy stays conservative and rewrites non-called rows to untracked"
+        );
+        assert_eq!(
+            context.blast_radius[0].risk_band,
+            CloudRuntimeRiskBand::Unknown
+        );
+        assert_eq!(
+            context.blast_radius[1].risk_band,
+            CloudRuntimeRiskBand::Unknown
+        );
+    }
+
+    #[test]
+    fn future_tracking_and_period_states_deserialize_as_unknown() {
+        let body = r#"{
+          "data": {
+            "repo": "acme/web",
+            "summary": { "functions_tracked": 1 },
+            "functions": [{
+              "file_path": "src/a.ts",
+              "function_name": "a",
+              "tracking_state": "sampled_zero",
+              "period_tracking_state": "partially_observed"
+            }]
+          }
+        }"#;
+        let context = parse_runtime_context(body).expect("future tracking states must deserialize");
+        assert_eq!(
+            context.functions[0].tracking_state,
+            CloudTrackingState::Unknown
+        );
+        assert_eq!(
+            context.functions[0].period_tracking_state,
+            Some(CloudTrackingState::Unknown)
+        );
+    }
+
+    fn cap_of(cap: &serde_json::Value) -> Option<CloudConfidenceCap> {
+        let body = serde_json::json!({
+            "data": { "summary": {}, "confidence_cap": cap }
+        });
+        parse_runtime_context(&body.to_string())
+            .expect("a cap of any shape parses")
+            .confidence_cap()
+    }
+
+    #[test]
+    fn confidence_cap_accepts_null_reasons() {
+        assert_eq!(
+            cap_of(&serde_json::json!({ "max": "low", "reasons": null })),
+            Some(CloudConfidenceCap {
+                max: CloudConfidenceLevel::Low,
+                reasons: Vec::new(),
+            })
+        );
+        assert_eq!(cap_of(&serde_json::Value::Null), None);
+    }
+
+    #[test]
+    fn unreadable_confidence_cap_applies_as_low() {
+        for cap in [
+            serde_json::json!({ "max": "very_low" }),
+            serde_json::json!({ "max": 1 }),
+            serde_json::json!({ "max": "high", "reasons": 5 }),
+            serde_json::json!({}),
+            serde_json::json!("low"),
+            // Serde reads a list as the fields of a struct in order, and an
+            // object with one key as an enum variant.
+            serde_json::json!(["high"]),
+            serde_json::json!({ "max": { "high": null } }),
+        ] {
+            let applied = cap_of(&cap).map(|cap| cap.to_applied_output());
+            assert_eq!(
+                applied.map(|cap| cap.max),
+                Some(RuntimeCoverageConfidence::Low),
+                "{cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_runtime_context_names_the_failing_field() {
+        let err = parse_runtime_context(r#"{"data":{"repo":"acme/web"}}"#)
+            .expect_err("missing summary must fail");
+        assert!(
+            err.message().contains("summary"),
+            "error should name the missing field, got: {}",
+            err.message()
+        );
+        assert!(
+            !err.message().contains("CloudRuntimeContextResponse"),
+            "error must not hide behind untagged enum name: {}",
+            err.message()
+        );
+    }
+
+    #[test]
+    fn envelope_data_takes_precedence_over_top_level_summary() {
+        let body = r#"{"summary":{},"data":{"summary":{"trace_count":5,"functions_tracked":1,"functions_hit":1}}}"#;
+        let context = parse_runtime_context(body).expect("envelope must win over outer summary");
+        assert_eq!(context.summary.trace_count, 5);
+        assert_eq!(context.summary.functions_tracked, 1);
+        assert_eq!(context.summary.functions_hit, 1);
+    }
+
+    #[test]
+    fn map_http_failure_classifies_generic_400_403_and_429_retry_after() {
+        let bad_request = CloudHttpFailure {
+            status: 400,
+            code: Some("bad_request".to_owned()),
+            message: "periodDays is out of range".to_owned(),
+            candidates: Vec::new(),
+            retry_after: None,
+        };
+        let err = map_http_failure(&bad_request, RUNTIME_CONTEXT_OPERATION, "acme/web");
+        assert!(matches!(err, CloudError::Validation(_)));
+        assert_eq!(err.exit_code().get(), 2);
+
+        let forbidden = CloudHttpFailure {
+            status: 403,
+            code: Some("forbidden".to_owned()),
+            message: "token lacks runtime:read scope".to_owned(),
+            candidates: Vec::new(),
+            retry_after: None,
+        };
+        let err = map_http_failure(&forbidden, RUNTIME_CONTEXT_OPERATION, "acme/web");
+        assert!(matches!(err, CloudError::Auth(_)));
+        assert_eq!(err.exit_code().get(), 3);
+        assert!(err.message().contains("token lacks runtime:read scope"));
+
+        let rate_limited = CloudHttpFailure {
+            status: 429,
+            code: None,
+            message: "Too many requests".to_owned(),
+            candidates: Vec::new(),
+            retry_after: Some("120".to_owned()),
+        };
+        let err = map_http_failure(&rate_limited, RUNTIME_CONTEXT_OPERATION, "acme/web");
+        assert!(matches!(err, CloudError::Server(_)));
+        assert_eq!(err.exit_code().get(), 7);
+        assert!(
+            err.message().contains("Retry after 120s."),
+            "got: {}",
+            err.message()
         );
     }
 }

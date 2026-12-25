@@ -103,8 +103,11 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
+/// The content hash of the regular file at `path`. A special file counts as a
+/// file that cannot be read.
 fn file_hash(path: &Path) -> String {
-    std::fs::read(path).map_or_else(|_| ABSENT.to_owned(), |bytes| hex(&Sha256::digest(bytes)))
+    fallow_io::read_guard::read_regular_file(path)
+        .map_or_else(|_| ABSENT.to_owned(), |bytes| hex(&Sha256::digest(bytes)))
 }
 
 /// Adds one length-prefixed text to `hasher`, so that two parts never run
@@ -185,7 +188,10 @@ fn feed_tsconfig_extends(hasher: &mut Sha256, tsconfig: &Path) {
 /// The `extends` entries of a tsconfig file: one text or an array of texts.
 /// A file that does not read or parse has none.
 fn extends_of(config: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(config) else {
+    let Ok(text) = fallow_io::read_guard::read_to_string_bounded(
+        config,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) else {
         return Vec::new();
     };
     let Ok(value) = fallow_config::jsonc::parse_to_value::<serde_json::Value>(&text) else {

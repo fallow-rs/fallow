@@ -46,17 +46,56 @@ const VALUE_WRAPPERS: &[&str] = &[
     "ReadonlyArray",
 ];
 
+/// A set of names from [`VALUE_WRAPPERS`], one bit for each index.
+#[derive(Clone, Copy, Default)]
+struct WrapperNames(u8);
+
+const _: () = assert!(VALUE_WRAPPERS.len() <= u8::BITS as usize);
+
+impl WrapperNames {
+    const fn with(self, name_index: usize) -> Self {
+        Self(self.0 | (1 << name_index))
+    }
+
+    const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    fn iter(self) -> impl Iterator<Item = &'static str> {
+        VALUE_WRAPPERS
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| self.0 & (1 << index) != 0)
+            .map(|(_, name)| *name)
+    }
+}
+
+/// A reference to a value wrapper name with type arguments.
+struct ValueWrapper {
+    name_span: Span,
+    /// The index of the name in [`VALUE_WRAPPERS`].
+    name_index: usize,
+    /// The index of the innermost value wrapper around this one.
+    parent: Option<usize>,
+}
+
 /// The visitor state that the semantic pass reads to filter the proof facts.
 #[derive(Default)]
 pub(super) struct ProofScan {
     /// The identifier spans of the recorded type name roots and of the value
     /// wrapper names.
     candidates: FxHashSet<Span>,
-    /// The value wrapper names around the type that the collection visits.
-    wrappers: Vec<(Span, &'static str)>,
-    /// Each value wrapper name and the start of a recorded type inside it.
-    /// The type stays only when the wrapper name is the global type.
-    wrapped: Vec<(Span, &'static str, u32)>,
+    /// Each value wrapper that the collection visited, an outer wrapper
+    /// before the wrappers inside it.
+    wrappers: Vec<ValueWrapper>,
+    /// The index of the innermost value wrapper around the type that the
+    /// collection visits.
+    open_wrapper: Option<usize>,
+    /// The innermost value wrapper of each recorded type inside a wrapper,
+    /// and the start of the type. The type stays only when the name of each
+    /// wrapper around it is the global type. One entry for each wrapper of
+    /// each type would cost the square of the nesting depth.
+    wrapped: Vec<(usize, u32)>,
     /// The start of each target of each type alias in `proof_facts`.
     alias_starts: Vec<Box<[u32]>>,
     /// Whether the program is a declaration file, where each declaration
@@ -506,14 +545,20 @@ impl ModuleInfoExtractor {
             return;
         }
         if member_path.is_empty()
-            && let Some(wrapper) = VALUE_WRAPPERS.iter().copied().find(|name| *name == root)
+            && let Some(name_index) = VALUE_WRAPPERS.iter().position(|name| *name == root)
             && let Some(arguments) = &reference.type_arguments
         {
-            self.proof_scan.wrappers.push((root_span, wrapper));
+            let parent = self.proof_scan.open_wrapper;
+            self.proof_scan.open_wrapper = Some(self.proof_scan.wrappers.len());
+            self.proof_scan.wrappers.push(ValueWrapper {
+                name_span: root_span,
+                name_index,
+                parent,
+            });
             for argument in &arguments.params {
                 self.collect_value_types(argument, found);
             }
-            self.proof_scan.wrappers.pop();
+            self.proof_scan.open_wrapper = parent;
         }
         self.proof_scan.candidates.insert(root_span);
         if !self.proof_scan.namespace_path.is_empty() {
@@ -533,15 +578,12 @@ impl ModuleInfoExtractor {
         );
     }
 
-    /// Note that the type at `start` is inside each value wrapper that the
-    /// collection visits.
+    /// Note the innermost value wrapper around the type at `start`.
     fn record_wrapped(&mut self, start: u32) {
         let scan = &mut self.proof_scan;
-        scan.wrapped.extend(
-            scan.wrappers
-                .iter()
-                .map(|(span, name)| (*span, *name, start)),
-        );
+        if let Some(wrapper) = scan.open_wrapper {
+            scan.wrapped.push((wrapper, start));
+        }
     }
 
     /// Enter (`true`) or leave (`false`) a namespace body, and note the
@@ -626,14 +668,35 @@ impl ModuleInfoExtractor {
             .map(|span| span.start)
             .filter(|start| !merged_members.contains(start))
             .collect();
+        // The names of each wrapper and of the wrappers around it. `None` when
+        // a binding declares one of these names, so that it is not the global
+        // wrapper. A namespace body can declare a type with a wrapper name,
+        // such as `type Promise<T> = (value: T) => void`. Another body of the
+        // same namespace then binds that name.
+        let mut wrapper_names: Vec<Option<WrapperNames>> = Vec::with_capacity(scan.wrappers.len());
+        for wrapper in &scan.wrappers {
+            let outer = match wrapper.parent {
+                Some(parent) => wrapper_names[parent],
+                None => Some(WrapperNames::default()),
+            };
+            let is_open = unresolved.contains(&wrapper.name_span)
+                && !merged_members.contains(&wrapper.name_span.start);
+            wrapper_names.push(
+                outer
+                    .filter(|_| is_open)
+                    .map(|names| names.with(wrapper.name_index)),
+            );
+        }
         let mut dropped: FxHashSet<u32> = FxHashSet::default();
-        let mut open_wrappers: FxHashMap<u32, Vec<&'static str>> = FxHashMap::default();
-        // A namespace body can declare a type with a wrapper name, such as
-        // `type Promise<T> = (value: T) => void`. Another body of the same
-        // namespace then binds that name, so it is not the global wrapper.
-        for (wrapper, name, start) in &scan.wrapped {
-            if unresolved.contains(wrapper) && !merged_members.contains(&wrapper.start) {
-                open_wrappers.entry(*start).or_default().push(name);
+        let mut open_wrappers: FxHashMap<u32, WrapperNames> = FxHashMap::default();
+        let is_sfc_script = self.flags.contains(VisitorFlags::SFC_SCRIPT);
+        for (wrapper, start) in &scan.wrapped {
+            if let Some(names) = wrapper_names[*wrapper] {
+                if !is_sfc_script {
+                    continue;
+                }
+                let open = open_wrappers.entry(*start).or_default();
+                *open = open.union(names);
             } else {
                 dropped.insert(*start);
             }
@@ -666,7 +729,7 @@ impl ModuleInfoExtractor {
                 alias_starts.push(kept_starts);
             }
         }
-        if self.flags.contains(VisitorFlags::SFC_SCRIPT) && !open_wrappers.is_empty() {
+        if !open_wrappers.is_empty() {
             self.record_open_wrappers(&open_wrappers, &alias_starts);
         }
     }
@@ -675,18 +738,22 @@ impl ModuleInfoExtractor {
     /// script block declares, for the check of the other blocks.
     fn record_open_wrappers(
         &mut self,
-        open_wrappers: &FxHashMap<u32, Vec<&'static str>>,
+        open_wrappers: &FxHashMap<u32, WrapperNames>,
         alias_starts: &[Vec<u32>],
     ) {
+        let names_at = |start: u32| {
+            let names = open_wrappers.get(&start).copied().unwrap_or_default();
+            names.iter()
+        };
         let block = &mut self.proof_scan.block_wrappers;
         for site in &self.proof_facts.type_sites {
-            for name in open_wrappers.get(&site.span_start).into_iter().flatten() {
+            for name in names_at(site.span_start) {
                 block.sites.push((name, site.span_start));
             }
         }
         for (alias_index, starts) in alias_starts.iter().enumerate() {
             for (target_index, start) in starts.iter().enumerate() {
-                for name in open_wrappers.get(start).into_iter().flatten() {
+                for name in names_at(*start) {
                     block.alias_targets.push((name, alias_index, target_index));
                 }
             }

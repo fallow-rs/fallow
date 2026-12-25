@@ -74,52 +74,6 @@ fn script_externalizes_packages_ignores_other_commands() {
     }
 }
 
-#[test]
-fn script_program_files_reads_node_runner_programs() {
-    for (script, expected) in [
-        ("node build.mjs", "build.mjs"),
-        ("node ./scripts/bundle", "./scripts/bundle"),
-        ("NODE_ENV=production node --import tsx build.ts", "build.ts"),
-        ("npx tsx scripts/build.ts --watch", "scripts/build.ts"),
-        ("bun run scripts/build.ts", "scripts/build.ts"),
-        ("bun --watch build.ts", "build.ts"),
-        ("bun x tsx build.ts", "build.ts"),
-        ("rm -rf dist && node build.mjs src/index.ts", "build.mjs"),
-        (
-            "tsx --tsconfig tsconfig.build.json scripts/build.ts",
-            "scripts/build.ts",
-        ),
-        ("node scripts/contest.mjs", "scripts/contest.mjs"),
-        ("node ./build", "./build"),
-    ] {
-        assert_eq!(script_program_files(script), vec![expected], "{script}");
-    }
-}
-
-#[test]
-fn script_program_files_ignores_tests_and_other_commands() {
-    for script in [
-        "vitest run test/plugin.test.ts",
-        "node --test test/plugin.test.mjs",
-        "tsx --test test/plugin.test.ts",
-        "node --test-reporter=spec --test test/a.test.mjs",
-        "bun test test/plugin.test.ts",
-        "bun build ./src/index.ts --outdir dist",
-        "bun run build",
-        "node -e \"require('./build.js')\"",
-        "jest test/plugin.test.ts",
-        "node --import tsx test/plugin.test.ts",
-        "tsx test/plugin.test.ts",
-        "node test/run.mjs",
-        "node tests/run.mjs",
-        "node src/__tests__/run.mjs",
-        "node src/plugin.spec.mjs",
-        "node build",
-    ] {
-        assert!(script_program_files(script).is_empty(), "{script}");
-    }
-}
-
 /// Analyze every script value without dependency context.
 fn analyze_scripts(
     scripts: &HashMap<String, String>,
@@ -2112,7 +2066,9 @@ mod proptests {
             bins in prop::collection::vec("[a-z][a-z0-9]{0,10}", 2..5),
         ) {
             let reserved = ["npm", "npx", "yarn", "pnpm", "pnpx", "bun", "bunx",
-                "node", "env", "cross", "sh", "bash", "exec", "sudo", "nohup",
+                "node", "env", "dotenv", "cross", "sh", "bash", "exec", "sudo", "nohup",
+                // `run <name>` is a script call of the Yarn 2+ shell.
+                "run",
                 // Shell reserved words start or end a compound command, not a binary.
                 "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "for",
                 "select", "case", "esac", "in", "function"];
@@ -2699,6 +2655,67 @@ fn react_email_binary_credits_the_package_without_node_modules() {
         "{:?}",
         result.used_packages
     );
+}
+
+/// Issue #7226: the preview app of `email dev` is a package of its own from
+/// React Email 4.1, with another name from 6.0.
+#[test]
+fn react_email_preview_command_credits_the_package_of_its_version() {
+    let ui = "@react-email/ui";
+    let preview_server = "@react-email/preview-server";
+    for (range, installed, script, expected) in [
+        ("^6.1.0", None, "email dev", vec![ui]),
+        ("^6.1.0", None, "npx react-email dev", vec![ui]),
+        (
+            "5.2.11",
+            None,
+            "email build --dir emails",
+            vec![preview_server],
+        ),
+        ("4.0.17", None, "email dev", vec![]),
+        ("^4.0.17", None, "email dev", vec![preview_server]),
+        ("catalog:", None, "email start", vec![preview_server, ui]),
+        (
+            "^5.2.0 || ^6.0.0",
+            None,
+            "email dev",
+            vec![preview_server, ui],
+        ),
+        ("^5.2.0 || ^6.0.0", Some("6.1.0"), "email dev", vec![ui]),
+        ("^6.1.0", None, "email export", vec![]),
+        (
+            "5.2.11",
+            None,
+            "node -e \"import('@react-email/ui')\"",
+            vec![ui],
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let package = dir.path().join("packages/mail");
+        let store = dir.path().join("node_modules/react-email");
+        std::fs::create_dir_all(&package).expect("create package");
+        std::fs::create_dir_all(&store).expect("create store");
+        std::fs::create_dir(dir.path().join(".git")).expect("create .git");
+        std::fs::write(
+            dir.path().join("package.json"),
+            format!(r#"{{ "workspaces": ["packages/*"], "dependencies": {{ "react-email": "{range}" }} }}"#),
+        )
+        .expect("write manifest");
+        if let Some(version) = installed {
+            let manifest = format!(r#"{{ "name": "react-email", "version": "{version}" }}"#);
+            std::fs::write(store.join("package.json"), manifest).expect("write installed manifest");
+        }
+        let result = analyze_command(script, &package, &FxHashMap::default());
+        let mut credited: Vec<&str> = [preview_server, ui]
+            .into_iter()
+            .filter(|name| result.used_packages.contains(*name))
+            .collect();
+        credited.sort_unstable();
+        assert_eq!(
+            credited, expected,
+            "`{script}` with {range} and {installed:?}"
+        );
+    }
 }
 
 #[test]

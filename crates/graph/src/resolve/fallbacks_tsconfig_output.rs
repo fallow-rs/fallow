@@ -549,7 +549,11 @@ mod tests {
             &[(index_src, FileId(41)), (button_src, FileId(42))],
             |ctx, _, _| {
                 assert!(matches!(
-                    super::super::try_workspace_package_fallback(ctx, "@acme/ui", false),
+                    super::super::try_workspace_package_fallback(
+                        ctx,
+                        "@acme/ui",
+                        crate::resolve::style_context::StyleLookup::Script
+                    ),
                     Some(super::ResolveResult::InternalPackageModule {
                         file_id: FileId(41),
                         ..
@@ -559,7 +563,7 @@ mod tests {
                     super::super::try_workspace_package_fallback(
                         ctx,
                         "@acme/ui/Button.svelte",
-                        false,
+                        crate::resolve::style_context::StyleLookup::Script,
                     ),
                     Some(super::ResolveResult::InternalPackageModule {
                         file_id: FileId(42),
@@ -607,13 +611,14 @@ mod tests {
         let condition_names = crate::resolve::react_native::build_condition_names(&[], &[]);
         let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
-        let tsconfig_warned = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
+        let tsconfig_errors = std::sync::Mutex::new(rustc_hash::FxHashSet::default());
         let tsconfig_cache = crate::resolve::types::TsconfigCache::default();
         let canonicalize_cache = crate::resolve::types::CanonicalizeCache::default();
         let ctx = super::ResolveContext {
             resolver: &resolver,
             script_resolver: &script_resolver,
-            style_resolver: &resolver,
+            style_resolvers: &crate::resolve::style_context::StyleResolvers::new(&[], &[]),
+            stylesheet_ids: &crate::resolve::style_context::StylesheetIds::default(),
             extensions: &[],
             path_to_id: &path_to_id,
             raw_path_to_id: &path_to_id,
@@ -624,11 +629,12 @@ mod tests {
             path_aliases: &[],
             scoped_path_aliases: &scoped_aliases,
             scss_include_paths: &[],
+            style_load_paths: &[],
             static_dir_mappings: &[],
             framework_static_dir_mappings: &[],
             root: &project_root,
             canonical_fallback: None,
-            tsconfig_warned: &tsconfig_warned,
+            tsconfig_errors: &tsconfig_errors,
             tsconfig_cache: &tsconfig_cache,
             canonicalize_cache: &canonicalize_cache,
         };

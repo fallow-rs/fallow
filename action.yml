@@ -54,24 +54,24 @@ inputs:
     required: false
     default: 'true'
   fail-on-findings:
-    description: 'Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. For audit, fail on counted warnings.'
+    description: 'Fix rejects true. Pass --fail-on-findings to promote warnings and fail on any clone group or security candidate. For audit, fail on counted warnings.'
     required: false
     default: 'false'
   changed-since:
     description: 'Sets the git ref that is the base of the changed-code check. Fallow reports the findings in the files that changed since this ref. Some findings stay outside the changed files: project-level dependency findings and clone groups with one changed instance. With the default new-only gate, audit also keeps an unused file or export that the change made unused. A shallow checkout works: the action fetches the base commit when it needs it.'
     required: false
   auto-changed-since:
-    description: 'On a pull request or merge_group event, the action uses the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set.'
+    description: 'On a pull request or merge_group event, the action uses the event base SHA (`pull_request.base.sha` or `merge_group.base_sha`) as changed-since. A shallow checkout works: the action fetches the base commit when it needs it. The action ignores this input when changed-since is set. The analysis is not limited to the changed files when the pull request changes the Fallow config of the run and the run compares a dead-code baseline. A change of another file that the config names in `extends`, for example `./config/base.json`, does not remove the limit.'
     required: false
     default: 'true'
   baseline:
-    description: 'Security rejects this input. Path to a v4 baseline container. The selected analyses read their sections.'
+    description: 'Security and fix reject this input. Path to a v4 baseline container. The selected analyses read their sections.'
     required: false
   save-baseline:
     description: 'Save the current findings as a baseline file. The dead-code, architecture, duplication and health commands and the combined run use this input. On the combined run it saves the dead-code baseline only: save the others with `fallow health --save-baseline health-baseline.json` and `fallow duplication --save-baseline duplication-baseline.json`. The fix, audit and security commands reject it with exit 2.'
     required: false
   fail-on-stale-baseline:
-    description: 'Security rejects true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
+    description: 'Security and fix reject true. Pass --fail-on-stale-baseline to the CLI. An incomplete required comparison fails the run.'
     required: false
     default: 'false'
   version:
@@ -83,7 +83,7 @@ inputs:
     required: false
     default: ''
   artifacts-dir:
-    description: 'Directory for generated action artifacts such as fallow-results.json, fallow-results.sarif, fallow-stderr.log, and fallow-analysis-args.sh. Relative to the workflow workspace.'
+    description: 'Directory for generated action artifacts such as fallow-results.json, fallow-results.sarif, and fallow-stderr.log. Relative to the workflow workspace. Only the current step outputs identify fresh reports. Use a unique directory per invocation when you run the action more than once in one job. An unscoped run leaves an earlier fallow-results-scoped.json untouched.'
     required: false
     default: '.'
   comment:
@@ -223,13 +223,13 @@ inputs:
     required: false
     default: ''
   coverage:
-    description: 'Path to Istanbul coverage-final.json data for accurate CRAP scoring (health, audit, and bare command).'
+    description: 'Use command: health, command: audit or no command. Specify the path to an Istanbul coverage-final.json file for CRAP scores.'
     required: false
   runtime-coverage:
-    description: 'Path to paid runtime coverage input for the health command: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json'
+    description: 'Use command: health, command: audit or command: security. Specify the path to runtime coverage input: a V8 coverage directory, V8 JSON file, or Istanbul coverage-final.json'
     required: false
   coverage-root:
-    description: 'Rebase Istanbul file paths before matching coverage or runtime coverage input (health and audit commands)'
+    description: 'Use command: health, command: audit or no command. Specify the absolute path prefix to remove from the paths in the coverage file.'
     required: false
   min-invocations-hot:
     description: 'Fallow v4 removed min-invocations-hot. Use args --min-invocations-hot.'
@@ -287,24 +287,24 @@ inputs:
     required: false
     default: ''
   score:
-    description: 'Compute health score (0-100 with letter grade). Enables the health delta header in PR comments. The health command and the combined run (empty command) use this input.'
+    description: 'Use command: health to show the health score (0-100) and letter grade.'
     required: false
     default: 'false'
   min-severity:
-    description: 'Set the minimum severity for complexity findings with a rule set to error. Use moderate, high or critical. Include complexity findings in the report.'
+    description: 'Use command: health. Set the minimum severity for complexity findings with a rule set to error. Use moderate, high or critical. Include complexity findings in the report.'
     required: false
   min-score:
-    description: 'Minimum health score from 0 to 100. Include complexity findings. If you also set min-severity, either gate can fail the job.'
+    description: 'Use command: health. Set the minimum health score from 0 to 100. Include complexity findings. If you also set min-severity, either gate can fail the job.'
     required: false
   fail-on-empty-analysis:
     description: 'Fail the job when the run analyzed no source file at all, so every count it reports is zero because nothing was measured. Warns and passes by default, because a repository whose scope legitimately holds no source should keep passing.'
     required: false
     default: 'false'
   save-snapshot:
-    description: 'Save vital signs snapshot to .fallow/snapshots/ for trend tracking. Use actions/cache to persist across runs. Provide a path or leave empty for default. Works with health and bare command.'
+    description: 'Use command: health. Set this input to true to save a snapshot in .fallow/snapshots/ or specify a file path. Use actions/cache to keep snapshots across runs.'
     required: false
   trend:
-    description: 'Compare current metrics against the most recent saved snapshot and show per-metric deltas. Requires a previous snapshot from save-snapshot. Works with health and bare command.'
+    description: 'Use command: health to compare each metric with the latest snapshot from save-snapshot.'
     required: false
   only-rules:
     description: 'Include rule codes or groups for dead-code or architecture. Leave skip-rules empty.'
@@ -353,13 +353,13 @@ inputs:
     default: ''
   # Audit-specific inputs
   gate:
-    description: 'Audit verdict gate: new-only (default) fails only introduced findings, all fails on every finding in changed files.'
+    description: 'Use command: audit. Verdict gate: new-only (default) fails only introduced findings, all fails on every finding in changed files.'
     required: false
   worsened:
-    description: 'Audit effect of an inherited complexity finding that got worse under gate new-only: warn (default) gives at least a warn verdict, error counts it like an introduced finding, off reports only the growth of an exceeded metric as worsened.'
+    description: 'Use command: audit. Effect of an inherited complexity finding that got worse under gate new-only: warn (default) gives at least a warn verdict, error counts it like an introduced finding, off reports only the growth of an exceeded metric as worsened.'
     required: false
   security-gate:
-    description: 'Security regression gate: new fails on candidates introduced on changed lines, newly-reachable fails on existing candidates that became reachable from entry points.'
+    description: 'Use command: security. Regression gate: new fails on candidates introduced on changed lines, newly-reachable fails on existing candidates that became reachable from entry points.'
     required: false
   dead-code-baseline:
     description: 'Fallow v4 removed dead-code-baseline. Use baseline.'
@@ -378,18 +378,18 @@ inputs:
     default: ''
   # Regression detection
   fail-on-regression:
-    description: 'Exit with code 1 if the total finding count is higher than the regression baseline by more than the tolerance (dead-code and architecture commands, and the combined run)'
+    description: 'Use command: dead-code, command: architecture or no command. Exit with code 1 if the total finding count is higher than the regression baseline by more than the tolerance.'
     required: false
     default: 'false'
   tolerance:
-    description: 'Allowed regression tolerance before failing (e.g. "2%" or "5") (dead-code and architecture commands, and the combined run)'
+    description: 'Use command: dead-code, command: architecture or no command. Allowed regression tolerance before failing (e.g. "2%" or "5").'
     required: false
     default: '0'
   regression-baseline:
-    description: 'Path to regression baseline file for comparison (dead-code and architecture commands, and the combined run)'
+    description: 'Use command: dead-code, command: architecture or no command. Path to the regression baseline file for comparison.'
     required: false
   save-regression-baseline:
-    description: 'Save the current finding counts as a regression baseline file (dead-code and architecture commands, and the combined run)'
+    description: 'Use command: dead-code, command: architecture or no command. Save the current finding counts as a regression baseline file.'
     required: false
   # Fix-specific inputs
   dry-run:
@@ -493,7 +493,7 @@ outputs:
     description: 'Comma-separated names of the gates that ran and passed.'
     value: ${{ steps.analyze.outputs.gates_passed }}
   analysis-degraded:
-    description: 'true when the run recorded a diagnostic meaning its findings were computed over less than the whole project. Read from the envelope root, or from the dead_code section on command: audit.'
+    description: 'true when the run recorded a diagnostic meaning its findings were computed over less than the whole project. Read from the envelope root.'
     value: ${{ steps.analyze.outputs.analysis_degraded }}
   requests-unapplied:
     description: 'Comma-separated names of the narrowing requests the run could not apply, each with its reason in parentheses (for example "changed-since (git-failed)"). Empty when every narrowing request applied and when nothing was asked for. Any entry means the report covers MORE than was requested, so a changed-code review read it as if it were scoped. Only requests that narrow the report are listed (the envelope entries whose affects is "scope"); a request that writes a file beside the report, such as sarif-file, never appears here, because its failure does not change what the report covers.'
@@ -523,7 +523,7 @@ outputs:
 runs:
   using: 'composite'
   steps:
-    - name: Check removed inputs
+    - name: Check inputs
       shell: bash
       env:
         INPUT_COMMAND: ${{ inputs.command }}
@@ -562,7 +562,32 @@ runs:
         INPUT_INCLUDE_ENTRY_EXPORTS: ${{ inputs.include-entry-exports }}
         INPUT_TYPE_AWARE_PROJECTS: ${{ inputs.type-aware-projects }}
         INPUT_TYPE_AWARE_REQUIRE: ${{ inputs.type-aware-require }}
-      run: bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
+        INPUT_PRODUCTION: ${{ inputs.production }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
+        INPUT_FAIL_ON_STALE_BASELINE: ${{ inputs.fail-on-stale-baseline }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        INPUT_MIN_SCORE: ${{ inputs.min-score }}
+        INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
+        INPUT_SCORE: ${{ inputs.score }}
+        INPUT_TREND: ${{ inputs.trend }}
+        INPUT_SAVE_SNAPSHOT: ${{ inputs.save-snapshot }}
+        INPUT_COVERAGE: ${{ inputs.coverage }}
+        INPUT_COVERAGE_ROOT: ${{ inputs.coverage-root }}
+        INPUT_RUNTIME_COVERAGE: ${{ inputs.runtime-coverage }}
+        INPUT_ONLY_ANALYSES: ${{ inputs.only-analyses }}
+        INPUT_SKIP_ANALYSES: ${{ inputs.skip-analyses }}
+        INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        INPUT_TOLERANCE: ${{ inputs.tolerance }}
+        INPUT_REGRESSION_BASELINE: ${{ inputs.regression-baseline }}
+        INPUT_SAVE_REGRESSION_BASELINE: ${{ inputs.save-regression-baseline }}
+        INPUT_GATE: ${{ inputs.gate }}
+        INPUT_WORSENED: ${{ inputs.worsened }}
+        INPUT_SECURITY_GATE: ${{ inputs.security-gate }}
+        INPUT_ARGS: ${{ inputs.args }}
+      run: |
+        bash "${GITHUB_ACTION_PATH}/action/scripts/removed-inputs.sh"
+        bash "${GITHUB_ACTION_PATH}/action/scripts/check-inputs.sh"
 
     - name: Install fallow
       shell: bash
@@ -639,6 +664,8 @@ runs:
         INPUT_COMMAND: ${{ inputs.command }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE_BASELINE: ${{ inputs.save-baseline }}
+        INPUT_ONLY_ANALYSES: ${{ inputs.only-analyses }}
+        INPUT_SKIP_ANALYSES: ${{ inputs.skip-analyses }}
         INPUT_ARGS: ${{ inputs.args }}
         INPUT_CHANGED_SINCE: ${{ inputs.changed-since }}
         INPUT_AUTO_CHANGED_SINCE: ${{ inputs.auto-changed-since }}
@@ -745,7 +772,7 @@ runs:
         INPUT_WORKSPACE: ${{ inputs.workspace }}
         INPUT_CHANGED_WORKSPACES: ${{ inputs.changed-workspaces }}
         INPUT_COVERAGE: ${{ inputs.coverage }}
-        INPUT_PRODUCTION_COVERAGE: ${{ inputs.runtime-coverage }}
+        INPUT_RUNTIME_COVERAGE: ${{ inputs.runtime-coverage }}
         INPUT_COVERAGE_ROOT: ${{ inputs.coverage-root }}
         INPUT_SCORE: ${{ inputs.score }}
         INPUT_MIN_SEVERITY: ${{ inputs.min-severity }}
@@ -798,7 +825,7 @@ runs:
         steps.analyze.outputs.sarif != '' &&
         steps.ghas-check.outputs.available == 'true' &&
         always()
-      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         sarif_file: ${{ steps.analyze.outputs.sarif }}
         category: fallow

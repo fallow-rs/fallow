@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -19,6 +20,7 @@ import { checkAuditBudget } from "./tests/audit-budget.mjs";
 import {
   analyze,
   audit,
+  guard,
   impactClosure,
   inspect,
   project,
@@ -224,6 +226,15 @@ function makeAdversarialFixture() {
   return root;
 }
 
+/** Whether the addon has the deliberate panic. A release build leaves it out. */
+function addonHasPanicHook() {
+  const addons = readdirSync(napiRoot).filter((name) => name.endsWith(".node"));
+  assert.ok(addons.length > 0, "build the addon first");
+  return addons.some((name) =>
+    readFileSync(join(napiRoot, name)).includes("FALLOW_NAPI_TEST_PANIC"),
+  );
+}
+
 function runPanicBoundaryChild() {
   const script = String.raw`
 const { mkdtempSync, mkdirSync, writeFileSync } = require("node:fs");
@@ -239,7 +250,7 @@ writeFileSync(join(root, "src", "main.ts"), "export const value = 1;\n");
 (async () => {
   try {
     await analyze({ kind: "dead-code",  root });
-    throw new Error("expected FALLOW_NAPI_TEST_PANIC to reject");
+    console.log("NO_PANIC");
   } catch (error) {
     if (error.name !== "FallowError" || error.code !== "FALLOW_PANIC") {
       throw error;
@@ -688,15 +699,73 @@ await assert.rejects(analyze({ kind: "health", onlyAnalyses: ["health"] }), /com
 await assert.rejects(analyze({ kind: "dead-code", onlyRules: ["unused-fil"] }), /unused-file/);
 for (const filters of [{ onlyAnalyses: ["architecture"] }, { skipAnalyses: ["dead-code"] }]) {
   const report = await analyze({ root, ...filters });
-  assert.equal(report.dead_code.total_findings, 0);
+  assert.equal(report.dead_code, undefined);
+  assert.ok(report.skipped.some((entry) => entry.analysis === "dead-code"));
+  assert.ok(!report.skipped.some((entry) => entry.analysis === "architecture"));
   assert.equal(findingsFor(report.architecture, "circular-dependency").length, 1);
 }
 for (const filters of [{ onlyAnalyses: ["dead-code"] }, { skipAnalyses: ["architecture"] }]) {
   const report = await analyze({ root, ...filters });
-  assert.equal(report.architecture.total_findings, 0);
+  assert.equal(report.architecture, undefined);
+  assert.ok(report.skipped.some((entry) => entry.analysis === "architecture"));
+  assert.ok(!report.skipped.some((entry) => entry.analysis === "dead-code"));
   assert.ok(findingsFor(report.dead_code, "unused-export").length > 0);
 }
+{
+  const auditRoot = makeFixture();
+  writeFileSync(join(auditRoot, "src/added.ts"), "export const added = 1;\n");
+  for (const [filters, present, absent] of [
+    [{ onlyAnalyses: ["architecture"] }, "architecture", "dead-code"],
+    [{ skipAnalyses: ["architecture"] }, "dead_code", "architecture"],
+  ]) {
+    const report = await audit({ root: auditRoot, base: "HEAD", ...filters });
+    assert.equal(report.changed_files_count, 1);
+    assert.equal(report[absent.replace("-", "_")], undefined);
+    assert.ok(report[present]);
+    assert.ok(report.skipped.some((entry) => entry.analysis === absent));
+    assert.ok(validator(report), JSON.stringify(validator.errors));
+  }
+}
 await assert.rejects(analyze({ kind: "duplication", minScore: 90 }), /minScore/);
+for (const [run, options, message] of [
+  [analyze, { kind: "health", minScore: 101 }, /minScore/],
+  [analyze, { kind: "health", minScore: Number.NaN }, /minScore/],
+  [analyze, { kind: "health", maxCrap: Number.POSITIVE_INFINITY }, /maxCrap/],
+  [analyze, { kind: "health", maxCrap: -1 }, /maxCrap/],
+  [audit, { maxCrap: -1 }, /maxCrap/],
+  [analyze, { kind: "duplication", threshold: Number.NaN }, /threshold/],
+  [analyze, { kind: "duplication", minOccurrences: 1 }, /minOccurrences/],
+  [analyze, { kind: "dead-code", tolerance: "zz-bogus" }, /tolerance/],
+  [analyze, { typeAware: { projects: [Number.NaN] } }, /typeAware\.projects\[0\]/],
+]) {
+  await assert.rejects(run({ root, ...options }), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message,
+  });
+}
+{
+  // A getter can give another value for each read, so the loader reads it once.
+  const values = [10, Number.NaN];
+  let reads = 0;
+  const report = await analyze({
+    root,
+    kind: "health",
+    get maxCrap() {
+      reads += 1;
+      return values.shift();
+    },
+  });
+  assert.equal(report.kind, "health");
+  assert.equal(reads, 1);
+  const inherited = Object.create({ maxCrap: Number.NaN }, {});
+  Object.assign(inherited, { root, kind: "health" });
+  await assert.rejects(analyze(inherited), { code: "FALLOW_INVALID_INPUT", message: /maxCrap/ });
+  const cyclic = { root, kind: "health" };
+  cyclic.typeAware = cyclic;
+  await assert.rejects(analyze(cyclic), { name: "FallowError", exitCode: 2 });
+}
 await assert.rejects(analyze({ kind: "health", failOnRegression: true }), /failOnRegression/);
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);
@@ -713,6 +782,39 @@ for (const kind of ["combined", "dead-code", "architecture", "duplication", "hea
   );
 }
 await assert.rejects(audit({ findingsGate: false, failOnFindings: true }), /findingsGate/);
+for (const [run, options, message] of [
+  [analyze, { kind: "flags", failOnFindings: true }, /^failOnFindings is not valid with/u],
+  [analyze, { kind: "flags", findingsGate: false }, /^Use `findingsGate: false` with dead-code/u],
+  [analyze, { kind: "flags", diffFile: "x.diff" }, /^`fallow flags` does not read `diffFile`/u],
+  [audit, { noPackageBaselines: true }, /^`fallow audit` does not read `noPackageBaselines`/u],
+  [
+    audit,
+    { kind: "brief", onlyAnalyses: ["health"] },
+    /^`fallow audit --brief` does not read `onlyAnalyses`/u,
+  ],
+  [
+    guard,
+    { files: ["src/index.ts"], changedSince: "no-such-ref" },
+    /^`fallow guard` does not read `changedSince`/u,
+  ],
+  [
+    inspect,
+    { target: { type: "file", file: "src/index.ts" }, explain: true },
+    /^`fallow inspect` does not read `explain`/u,
+  ],
+  [analyze, { kind: "health", group: "src" }, /^Parameter 'group' requires 'groupBy'\.$/u],
+]) {
+  await assert.rejects(run({ root, ...options }), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message,
+  });
+}
+assert.equal(
+  (await analyze({ root, kind: "flags", findingsGate: true, failOnFindings: false })).kind,
+  "feature-flags",
+);
 const severityFloor = await analyze({
   root,
   kind: "health",
@@ -735,6 +837,24 @@ const gated = await analyze({
 });
 assert.equal(gated.exit_code, 1);
 assert.equal(gated.gate_outcomes["duplication-threshold"].status, "fail");
+for (const option of [
+  { runtimeCoverage: "v8" },
+  { minInvocationsHot: 5 },
+  { minObservationVolume: 5 },
+  { lowTrafficThreshold: 0.1 },
+]) {
+  for (const [run, options, command] of [
+    [analyze, { kind: "health" }, "health"],
+    [audit, {}, "audit"],
+  ]) {
+    await assert.rejects(run({ root, ...options, ...option }), {
+      name: "FallowError",
+      code: "FALLOW_INVALID_INPUT",
+      exitCode: 2,
+      message: `The Node API does not support ${Object.keys(option)[0]}. Run \`fallow ${command} --runtime-coverage <path> --format json --quiet\` instead.`,
+    });
+  }
+}
 
 const serviceDiff = join(root, "service.diff");
 writeFileSync(
@@ -743,7 +863,7 @@ writeFileSync(
     "diff --git a/src/application/service.ts b/src/application/service.ts",
     "--- a/src/application/service.ts",
     "+++ b/src/application/service.ts",
-    "@@ -1,5 +1,5 @@",
+    "@@ -1,4 +1,5 @@",
     " export function usedThing() {",
     "   return 'ok';",
     " }",
@@ -855,6 +975,9 @@ try {
   assert.equal(report.summary.circular_dependencies, 1);
   assert.equal(report.summary.total_findings, 1);
   assert.equal(findingsFor(report, "boundary-violation").length, 0);
+  assert.equal("unused_files" in report.summary, false);
+  const deadCode = await analyze({ kind: "dead-code", root });
+  assert.equal("circular_dependencies" in deadCode.summary, false);
   console.log("  [PASS] analyze architecture");
 }
 
@@ -906,11 +1029,23 @@ try {
   const report = await analyze({
     kind: "duplication",
     root,
-    mode: "mild",
+    mode: "exact",
     minTokens: 10,
     minLines: 3,
   });
   assert.ok(findingsFor(report, "code-duplication").length >= 1);
+  for (const [mode, replacement] of [
+    ["strict", "exact"],
+    ["mild", "exact"],
+    ["weak", "exact with normalization.ignoreStringValues: true"],
+    ["semantic", "loose (set normalization.consistentIdentifiers: false to keep v3 matches)"],
+  ]) {
+    await assert.rejects(
+      () => analyze({ kind: "duplication", root, mode }),
+      (err) => err.message.includes(`mode '${mode}' was removed in v4. Use ${replacement}.`),
+      `expected removed mode ${mode} to fail with exact replacement`,
+    );
+  }
   console.log("  [PASS] analyze duplication");
 }
 
@@ -970,8 +1105,9 @@ try {
 {
   const child = runPanicBoundaryChild();
   assert.equal(child.status, 0, child.stderr);
-  assert.match(child.stdout, /CAUGHT:FALLOW_PANIC:FallowError/);
-  console.log("  [PASS] panic boundary");
+  const hasHook = addonHasPanicHook();
+  assert.match(child.stdout, hasHook ? /CAUGHT:FALLOW_PANIC:FallowError/ : /NO_PANIC/);
+  console.log(`  [PASS] panic boundary (${hasHook ? "panic" : "release build without the hook"})`);
 }
 
 {

@@ -87,6 +87,12 @@ fn canonical_root(dir: &tempfile::TempDir) -> PathBuf {
 /// Run fallow in `root` with `args` and `envs`. The production variables of
 /// the parent process do not reach the run.
 fn run(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> CommandOutput {
+    let root_arg = root.to_str().expect("UTF-8 root");
+    run_in(root, &with_args(args, &["--root", root_arg]), envs)
+}
+
+/// Run fallow in the directory `cwd` with `args` only.
+fn run_in(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> CommandOutput {
     let mut cmd = Command::new(fallow_bin());
     cmd.env("RUST_LOG", "").env("NO_COLOR", "1");
     scrub_analysis_env(&mut cmd);
@@ -103,11 +109,7 @@ fn run(root: &Path, args: &[&str], envs: &[(&str, &str)]) -> CommandOutput {
     ] {
         cmd.env_remove(name);
     }
-    cmd.envs(envs.iter().copied())
-        .current_dir(root)
-        .args(args)
-        .arg("--root")
-        .arg(root);
+    cmd.envs(envs.iter().copied()).current_dir(cwd).args(args);
     let output = cmd.output().expect("run fallow");
     CommandOutput::from_process(output)
 }
@@ -171,6 +173,50 @@ fn an_explicit_config_that_does_not_load_names_its_path() {
         let cause = FallowConfig::load(path).expect_err("does not load");
         let message = format!("failed to load config '{}': {cause}", path.display());
         assert_config_error(&root, &["--config", path.to_str().unwrap()], &message);
+    }
+
+    // The CLI reads a separate value that starts with a dash as an option.
+    let file = root.join("-v3.json");
+    std::fs::write(&file, r#"{"rules":{"unused-exports":"warn"}}"#).unwrap();
+    let command = "fallow migrate v4 --config ./-v3.json";
+    let message = format!(
+        "failed to load config '-v3.json': unknown rule 'unused-exports' in rules of {}. \
+         Use 'unused-export'. Run `{command}` to preview, then `{command} --write`.",
+        file.display()
+    );
+    assert_config_error(&root, &["--config=-v3.json"], &message);
+}
+
+#[test]
+fn a_migration_command_names_the_project_of_the_run() {
+    let dir = project();
+    let root = canonical_root(&dir);
+    let app = root.join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("package.json"), "{}").unwrap();
+    let old = r#"{"rules":{"unused-exports":"warn"}}"#;
+    for (name, extra, options) in [
+        (".fallowrc.json", &[][..], "--root app"),
+        (
+            "ci.json",
+            &["--config", "app/ci.json"][..],
+            "--root app --config ci.json",
+        ),
+    ] {
+        std::fs::write(app.join(name), old).unwrap();
+        let args = with_args(&["dead-code", "--root", "app"], extra);
+        let failed = run_in(&root, &args, &[]);
+        let command = format!("migrate v4 {options} --write");
+        assert_eq!(failed.code, 2, "{}", failed.stderr);
+        assert!(
+            failed.stderr.contains(&format!("then `fallow {command}`.")),
+            "{}",
+            failed.stderr
+        );
+        let migrate: Vec<&str> = command.split(' ').collect();
+        assert_eq!(run_in(&root, &migrate, &[]).code, 0, "{command}");
+        let migrated = std::fs::read_to_string(app.join(name)).unwrap();
+        assert!(migrated.contains("\"unused-export\""), "{migrated}");
     }
 }
 
@@ -388,6 +434,56 @@ fn report_from_a_saved_file_fetches_remote_extends_only_with_the_flag() {
         "{}",
         output.stderr
     );
+}
+
+/// A package run has one copy of an inline plugin for each place that can
+/// activate it. Each report shows the plugin one time.
+#[test]
+fn a_package_run_reports_an_inline_plugin_one_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = canonical_root(&dir);
+    let app = root.join("packages/app");
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("package.json"), r#"{"name":"app"}"#).unwrap();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"framework":[{"name":"routes","detection":{"type":"any","conditions":[
+            {"type":"fileExists","pattern":"packages/app/a.json"},
+            {"type":"fileExists","pattern":"b.json"}]},"entryPoints":["src/*.ts"]}]}"#,
+    )
+    .unwrap();
+
+    // The first file activates one copy, and the second file the other copy.
+    for file in ["a.json", "b.json"] {
+        std::fs::write(app.join(file), "{}").unwrap();
+        let plugins = parse_json(&run(&app, &["config", "plugins", "--format", "json"], &[]));
+        assert_eq!(plugins["plugins"].as_array().unwrap().len(), 1, "{plugins}");
+        assert_eq!(plugins["plugins"][0]["active"], true, "{plugins}");
+        assert_eq!(plugins["plugins"][0]["active_in"], serde_json::json!(["."]));
+
+        let doctor = run(&app, &["doctor", "--format", "json"], &[]).stdout;
+        assert!(doctor.contains("(1 active of 1 configured)"), "{doctor}");
+    }
+    let active = parse_json(&run(
+        &app,
+        &["project", "info", "--plugins", "--format", "json"],
+        &[],
+    ));
+    let names = active["plugins"].to_string();
+    assert_eq!(names.matches("routes").count(), 1, "{active}");
+    let shown = parse_json(&run(&app, &["config", "show"], &[]));
+    assert_eq!(shown["framework"].as_array().unwrap().len(), 1, "{shown}");
+
+    // A plugin file with the same name is another plugin.
+    std::fs::create_dir_all(root.join(".fallow/plugins")).unwrap();
+    std::fs::write(
+        root.join(".fallow/plugins/routes.json"),
+        r#"{"name":"routes","enablers":["absent"]}"#,
+    )
+    .unwrap();
+    let plugins = parse_json(&run(&app, &["config", "plugins", "--format", "json"], &[]));
+    assert_eq!(plugins["plugins"].as_array().unwrap().len(), 2, "{plugins}");
 }
 
 /// `plugin-check` reads the external plugins of the `--config` file.

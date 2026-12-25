@@ -3,12 +3,17 @@
 # Run: bash action/tests/run.sh
 
 set -o pipefail
+# A Git hook sets these variables. The Git commands of the fixtures would then
+# change the repository of the caller.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$DIR/fixtures"
 # The scope step writes to $RUNNER_TEMP/fallow-scope. A private directory
 # keeps two runs of this suite on one machine apart.
 RUN_SH_RUNNER_TEMP=$(mktemp -d)
+unset FALLOW_ACTION_ARTIFACTS_MANIFEST
 export RUNNER_TEMP="$RUN_SH_RUNNER_TEMP"
 PASSED=0
 FAILED=0
@@ -233,6 +238,12 @@ if node --test "$DIR/install-verification-timeout.test.mjs"; then
   pass "install: binary verification is supervised"
 else
   fail "install: binary verification is supervised" "regression test failed"
+fi
+
+if node --test "$DIR/rebase-sarif.test.mjs"; then
+  pass "sarif: nested root URIs rebase onto the repository checkout"
+else
+  fail "sarif: nested root URIs rebase onto the repository checkout" "regression test failed"
 fi
 
 INSTALL_TMP=$(mktemp -d)
@@ -566,6 +577,10 @@ while read -r setting hint; do
   fi
 done <<'INPUTS'
 INPUT_DUPES_MODE=false .fallowrc duplication.mode
+INPUT_DUPES_MODE=strict .fallowrc duplication.mode: "exact"
+INPUT_DUPES_MODE=mild .fallowrc duplication.mode: "exact"
+INPUT_DUPES_MODE=weak duplication.normalization.ignoreStringValues: true
+INPUT_DUPES_MODE=semantic duplication.normalization.consistentIdentifiers: false
 INPUT_MIN_TOKENS=false .fallowrc duplication.minTokens
 INPUT_MIN_LINES=false .fallowrc duplication.minLines
 INPUT_THRESHOLD=false .fallowrc duplication.threshold
@@ -618,7 +633,10 @@ case "$1" in
     printf '%s\n' "$*" > "$PWD/args"
     printf '%s\n' "$@" > "$PWD/argv"
     printf '%s\n' "$FALLOW_CI_FINDINGS" > "$PWD/findings-gate"
+    printf '%s\n' "$FALLOW_CI_BASELINE" > "$PWD/ci-baseline"
+    printf 'coverage=%s\ncoverage-root=%s\n' "$FALLOW_COVERAGE" "$FALLOW_COVERAGE_ROOT" > "$PWD/coverage-env"
     cat "$MOCK_GATE_ENVELOPE"
+    if [ -n "${MOCK_STDERR:-}" ]; then printf '%s\n' "$MOCK_STDERR" >&2; fi
     exit 1 ;;
 esac
 SH
@@ -647,6 +665,7 @@ for code in 0 1 2 8 invalid; do
     jq --argjson code "$code" '.exit_code = $code | .gate_outcomes = {"example":{"status":"fail","enforced":true}}' "$FIXTURES/duplication.json" > "$file"
   fi
   out=$(cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$file" \
+    MOCK_STDERR="Error: failed to write SARIF file" \
     INPUT_COMMAND=architecture INPUT_REPORT_ONLY=true INPUT_FAIL_ON_FINDINGS=true INPUT_ONLY_RULES="cycles, policy-violation" INPUT_ROOT=. GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
     bash "$DIR/../scripts/analyze.sh" 2>&1)
   status=$?
@@ -657,6 +676,9 @@ for code in 0 1 2 8 invalid; do
   fi
   assert_contains "$(cat "$RUNNER_TMP/argv")" "--fail-on-findings" "request warning promotion"
   assert_contains "$(cat "$RUNNER_TMP/args")" "--report-only" "request report-only"
+  if [ "$code" = 2 ]; then
+    assert_contains "$out" "fallow: Error: failed to write SARIF file" "exit code 2 shows the reason: $(basename "$file")"
+  fi
   if [ "$code" = 0 ]; then
     assert_contains "$(cat "$RUNNER_TMP/argv")" "--only-rules=cycles, policy-violation" "pass --only-rules as one argument"
     assert_contains "$(cat "$RUNNER_TMP/output")" "findings=$(jq .summary.total_findings "$file")" "report total"
@@ -672,6 +694,27 @@ run_health_gate() {
     "$@" bash "$DIR/../scripts/analyze.sh" 2>&1)
 }
 source "$DIR/health-gates.sh" INPUT_ "$RUNNER_TMP/output" gates_failed gates_skipped
+check_inputs_per_command action "$DIR/../../action.yml"
+out=$(INPUT_COMMAND=health INPUT_FAIL_ON_REGRESSION=true INPUT_GATE=all bash "$DIR/../scripts/check-inputs.sh" 2>&1)
+assert_contains "$out" "::error::command: health does not accept fail-on-regression. Remove fail-on-regression, or use it with command: dead-code or architecture, or no command." \
+  "the error names the input, the commands and the correction"
+assert_contains "$out" "::error::command: health does not accept gate. Remove gate, or use it with command: audit." \
+  "the error lists each input"
+
+# The first step checks the inputs, so a wrong input stops the job before the
+# install and before mutation testing.
+first_step=$(awk '/^    - name:/ { steps++ } steps == 1' "$DIR/../../action.yml")
+assert_contains "$first_step" "action/scripts/check-inputs.sh" "the first step checks the inputs"
+assert_contains "$first_step" 'INPUT_ARGS: ${{ inputs.args }}' "the first step passes INPUT_ARGS"
+out=$(INPUT_ARGS="--no-cache --summary" bash "$DIR/../scripts/check-inputs.sh" 2>&1)
+assert_contains "rc=$?" "rc=2" "--summary in the args input stops the job"
+assert_contains "$out" "Remove --summary." "the error names --summary"
+INPUT_ARGS="-- --summary" bash "$DIR/../scripts/check-inputs.sh"
+assert_contains "rc=$?" "rc=0" "a path with the name --summary is valid after --"
+while read -r input _; do
+  variable="INPUT_$(printf '%s' "$input" | tr '[:lower:]-' '[:upper:]_')"
+  assert_contains "$first_step" "$variable: \${{ inputs.$input }}" "the first step passes $variable"
+done < <(source "$DIR/../scripts/input-rules.sh"; input_rules)
 
 while read -r setting flag value command; do
   rm -f "$RUNNER_TMP/argv"
@@ -1996,6 +2039,70 @@ assert_contains "$BROKER_STEP_IF" "inputs.command != 'security'" \
 assert_contains "$(grep -A3 '^  branded-token:' "$DIR/../../action.yml")" "default: 'auto'" \
   "action.yml: branded-token defaults to auto"
 
+# artifacts-dir description must not promise removed fallow-analysis-args.sh and
+# must document step outputs and unique directories on repeated invocations.
+ARTIFACTS_DIR_DESC=$(sed -n '/^  artifacts-dir:/,/^  [a-z]/p' "$DIR/../../action.yml")
+assert_not_contains "$ARTIFACTS_DIR_DESC" "fallow-analysis-args.sh" \
+  "action.yml: artifacts-dir does not promise removed fallow-analysis-args.sh"
+assert_contains "$ARTIFACTS_DIR_DESC" "current step outputs" \
+  "action.yml: artifacts-dir documents that current step outputs identify fresh reports"
+assert_contains "$ARTIFACTS_DIR_DESC" "unique directory per invocation" \
+  "action.yml: artifacts-dir advises a unique directory per invocation"
+
+# Scoped summaries must not claim health metrics cover the whole project.
+SCOPE_FOOTNOTE_WORK=$(mktemp -d)
+mkdir -p "$SCOPE_FOOTNOTE_WORK/bin"
+cat > "$SCOPE_FOOTNOTE_WORK/bin/fallow" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"--format json"*) printf '{"kind":"health"}\n' ;;
+  *"--format github-summary"*) printf '## Fallow report\n' ;;
+esac
+SH
+chmod +x "$SCOPE_FOOTNOTE_WORK/bin/fallow"
+printf '{"kind":"health"}\n' > "$SCOPE_FOOTNOTE_WORK/fallow-results.json"
+printf '["src/a.ts"]\n' > "$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json"
+for cmd in "" "health" "dead-code"; do
+  summary_out="$SCOPE_FOOTNOTE_WORK/summary-${cmd:-combined}.md"
+  (
+    cd "$SCOPE_FOOTNOTE_WORK" || exit 1
+    FALLOW_BIN="$SCOPE_FOOTNOTE_WORK/bin/fallow" \
+      FALLOW_COMMAND="$cmd" \
+      CHANGED_SINCE="abcdef1234567890" \
+      GITHUB_REPOSITORY="owner/repo" \
+      GITHUB_SERVER_URL="https://github.com" \
+      GITHUB_STEP_SUMMARY="$summary_out" \
+      FALLOW_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results.json" \
+      FALLOW_SCOPED_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results-scoped.json" \
+      FALLOW_CHANGED_FILES_FILE="$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json" \
+      bash "$SCRIPTS_DIR/summary.sh" >/dev/null 2>&1
+  )
+  FOOTNOTE_TEXT=$(cat "$summary_out")
+  assert_not_contains "$FOOTNOTE_TEXT" "Health metrics cover the whole project" \
+    "summary.sh (${cmd:-combined}): scoped footnote does not claim whole-project health metrics"
+  assert_contains "$FOOTNOTE_TEXT" "Scoped to files changed since [\`abcdef1\`](https://github.com/owner/repo/commit/abcdef1234567890)." \
+    "summary.sh (${cmd:-combined}): scoped footnote names the changed-since ref"
+done
+# Refs containing backticks or parentheses must keep valid Markdown and URLs.
+summary_special="$SCOPE_FOOTNOTE_WORK/summary-special.md"
+(
+  cd "$SCOPE_FOOTNOTE_WORK" || exit 1
+  FALLOW_BIN="$SCOPE_FOOTNOTE_WORK/bin/fallow" \
+    FALLOW_COMMAND="health" \
+    CHANGED_SINCE='v1`a)b' \
+    GITHUB_REPOSITORY="owner/repo" \
+    GITHUB_SERVER_URL="https://github.com" \
+    GITHUB_STEP_SUMMARY="$summary_special" \
+    FALLOW_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results.json" \
+    FALLOW_SCOPED_RESULTS_FILE="$SCOPE_FOOTNOTE_WORK/fallow-results-scoped.json" \
+    FALLOW_CHANGED_FILES_FILE="$SCOPE_FOOTNOTE_WORK/fallow-changed-files.json" \
+    bash "$SCRIPTS_DIR/summary.sh" >/dev/null 2>&1
+)
+SPECIAL_FOOTNOTE=$(cat "$summary_special")
+assert_contains "$SPECIAL_FOOTNOTE" 'Scoped to files changed since [``v1`a)b``](https://github.com/owner/repo/commit/v1%60a%29b).' \
+  "summary.sh: escapes backticks and encodes parentheses in scoped footnote ref"
+rm -rf "$SCOPE_FOOTNOTE_WORK"
+
 rm -rf "$BROKER_WORK"
 
 # --- Change scope step ---
@@ -2009,16 +2116,6 @@ source "$DIR/scope.sh"
 source "$DIR/mutation.sh"
 
 rm -rf "$RUN_SH_RUNNER_TEMP"
-
-# A skip entry without a counter of its own counts in `skipped`. The gate
-# counts the entry, so the summary must not call the run clean.
-FIX_NO_SAFE_EDIT='{
-  "fixes": [{"type": "remove_enum_member", "path": "src/e.ts", "line": 1, "parent": "E", "name": "B", "applied": false, "skipped": true, "skip_reason": "no_safe_edit"}],
-  "total_fixed": 0, "skipped": 1, "dry_run": true
-}'
-OUT_NO_SAFE_EDIT=$(printf '%s' "$FIX_NO_SAFE_EDIT" | jq -r -f "$DIR/../jq/summary-fix.jq" 2>&1)
-assert_not_contains "$OUT_NO_SAFE_EDIT" "No fixable findings found" "a finding without a safe edit is not reported as clean"
-assert_contains "$OUT_NO_SAFE_EDIT" "skipped 1 other fix(es)" "the summary counts the other skips"
 
 # --- Summary ---
 

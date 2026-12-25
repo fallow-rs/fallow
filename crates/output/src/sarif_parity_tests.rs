@@ -423,7 +423,12 @@ fn rules_and_results(run: &Value) -> (Vec<String>, Vec<ResultKey>) {
 }
 
 fn uri(file: &str) -> String {
-    file.replace('[', "%5B").replace(']', "%5D")
+    match file {
+        "src/a.ts" => "src/a.ts".to_owned(),
+        "src/[id]/b c.ts" => "src/%5Bid%5D/b%20c.ts".to_owned(),
+        "src/missing.ts" => "src/missing.ts".to_owned(),
+        other => panic!("unexpected test file path: {other}"),
+    }
 }
 
 /// The results that `seeds` must give, one list per rule in report order.

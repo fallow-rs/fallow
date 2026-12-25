@@ -216,6 +216,12 @@ fn push_analysis_stage_lines(lines: &mut Vec<String>, t: &PipelineTimings) {
         &format!("│  build graph:      {:>8.1}ms", t.build_graph_ms),
     );
     push_cache_rejection_line(lines, "graph cache", t.graph_cache_rejection);
+    if let Some(skip) = &t.graph_cache_skip {
+        push_dimmed(
+            lines,
+            &format!("│  graph cache not stored: {}", skip.describe()),
+        );
+    }
     push_dimmed(
         lines,
         &format!("│  analyze:          {:>8.1}ms", t.analyze_ms),
@@ -574,6 +580,7 @@ mod tests {
             cache_misses: 80,
             cache_rejection: None,
             graph_cache_rejection: None,
+            graph_cache_skip: None,
             cache_update_ms: 5.0,
             entry_points_ms: 0.5,
             entry_point_spans: EntryPointSpans::default(),
@@ -627,6 +634,7 @@ mod tests {
             cache_misses: 10,
             cache_rejection: None,
             graph_cache_rejection: None,
+            graph_cache_skip: None,
             cache_update_ms: 2.0,
             entry_points_ms: 0.3,
             entry_point_spans: EntryPointSpans::default(),
@@ -664,6 +672,7 @@ mod tests {
             cache_misses: 40,
             cache_rejection: None,
             graph_cache_rejection: None,
+            graph_cache_skip: None,
             cache_update_ms: 2.0,
             entry_points_ms: 0.3,
             entry_point_spans: EntryPointSpans::default(),
@@ -792,6 +801,7 @@ mod tests {
             text.contains("graph cache not reused: the analysed file set changed"),
             "{text}"
         );
+        assert!(!text.contains("graph cache not stored"), "{text}");
     }
 
     /// A slow discovery stage names which section paid, instead of leaving one
@@ -1094,6 +1104,7 @@ mod tests {
             cache_misses: 40,
             cache_rejection: None,
             graph_cache_rejection: None,
+            graph_cache_skip: None,
             cache_update_ms: 2.0,
             entry_points_ms: 0.3,
             entry_point_spans: EntryPointSpans::default(),

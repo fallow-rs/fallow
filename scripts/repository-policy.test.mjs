@@ -19,7 +19,7 @@ import { releasedSkillNames } from "./released-skills.mjs";
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
 /** The published release this branch evolves from. */
-const RELEASED_TAG = "v3.59.1";
+const RELEASED_TAG = "v4.0.1";
 
 const markdownFilesUnder = (root) =>
   readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
@@ -468,7 +468,11 @@ test("NAPI package pins every fallow-owned dependency to its own version", () =>
 });
 
 test("published Node packages and Action smoke tests use Node 22", () => {
-  const packagePaths = ["npm/fallow/package.json", "crates/napi/package.json"];
+  const packagePaths = [
+    "npm/fallow/package.json",
+    "crates/napi/package.json",
+    "tools/instrument/package.json",
+  ];
 
   for (const path of packagePaths) {
     assert.equal(readJson(path).engines.node, ">=22", path);

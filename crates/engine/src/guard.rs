@@ -4,9 +4,9 @@ use std::fmt;
 use std::path::{Component, Path};
 
 use fallow_config::{
-    BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ResolvedBoundaryConfig,
-    ResolvedConfig, RulePackRule, RulePackRuleKind, Severity, discover_workspaces_with_config,
-    load_dir_package_json,
+    BannedDependencyWorkspaceIndex, CompiledBannedDependencies, ConfigGlobs,
+    ResolvedBoundaryConfig, ResolvedConfig, RulePackRule, RulePackRuleKind, Severity,
+    discover_workspaces_with_config, load_dir_package_json,
 };
 use fallow_types::guard::{
     GuardBoundary, GuardFileReport, GuardPolicyRule, GuardReport, GuardSeverities, GuardZone,
@@ -125,13 +125,45 @@ fn normalize_target_path(config: &ResolvedConfig, input: &str) -> Result<String,
     if looks_windows_absolute(&normalized) && !path.is_absolute() {
         return Err(GuardError::OutsideRoot(input.to_string()));
     }
+    if path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(GuardError::OutsideRoot(input.to_string()));
+    }
+
+    let canonical_root = std::fs::canonicalize(&config.root)
+        .map_err(|_| GuardError::OutsideRoot(input.to_string()))?;
     let relative = if path.is_absolute() {
-        path.strip_prefix(&config.root)
-            .map_err(|_| GuardError::OutsideRoot(input.to_string()))?
+        strip_root_prefix(path, &config.root, &canonical_root)
+            .ok_or_else(|| GuardError::OutsideRoot(input.to_string()))?
     } else {
         path
     };
-    normalize_relative_path(relative, input)
+    let rel_path = normalize_relative_path(relative, input)?;
+
+    let candidate = canonical_root.join(&rel_path);
+    if fallow_io::path_guard::outside_link(&canonical_root, &candidate).is_some() {
+        return Err(GuardError::OutsideRoot(input.to_string()));
+    }
+
+    Ok(rel_path)
+}
+
+fn strip_root_prefix<'a>(path: &'a Path, root: &Path, canonical_root: &Path) -> Option<&'a Path> {
+    if let Ok(rel) = path.strip_prefix(root) {
+        return Some(rel);
+    }
+    if let Ok(rel) = path.strip_prefix(canonical_root) {
+        return Some(rel);
+    }
+    let ancestors: Vec<&Path> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        if std::fs::canonicalize(ancestor).ok().as_deref() == Some(canonical_root) {
+            return path.strip_prefix(ancestor).ok();
+        }
+    }
+    None
 }
 
 fn looks_windows_absolute(path: &str) -> bool {
@@ -343,12 +375,13 @@ fn guard_policy_rules(
 struct RuleScope<'a> {
     pack: &'a str,
     rule: &'a RulePackRule,
-    files: Vec<fallow_config::PathMatcher>,
-    exclude: Vec<fallow_config::PathMatcher>,
+    files: ConfigGlobs,
+    exclude: ConfigGlobs,
     zones: FxHashSet<String>,
 }
 
 fn compile_rule_scopes(config: &ResolvedConfig) -> Vec<RuleScope<'_>> {
+    let below_base = &config.path_below_config_base();
     config
         .rule_packs
         .iter()
@@ -356,31 +389,23 @@ fn compile_rule_scopes(config: &ResolvedConfig) -> Vec<RuleScope<'_>> {
             pack.rules.iter().map(move |rule| RuleScope {
                 pack: pack.name.as_str(),
                 rule,
-                files: compile_scope_globs(&rule.files),
-                exclude: compile_scope_globs(&rule.exclude),
+                files: ConfigGlobs::compile(below_base, &rule.files),
+                exclude: ConfigGlobs::compile(below_base, &rule.exclude),
                 zones: rule.zones.iter().cloned().collect(),
             })
         })
         .collect()
 }
 
-fn compile_scope_globs(patterns: &[String]) -> Vec<fallow_config::PathMatcher> {
-    patterns
-        .iter()
-        .filter_map(|pattern| fallow_config::compile_path_glob(pattern).ok())
-        .filter_map(|glob| fallow_config::try_compile_matcher(&glob).ok())
-        .collect()
-}
-
 fn compiled_scope_applies(
-    files: &[fallow_config::PathMatcher],
-    exclude: &[fallow_config::PathMatcher],
+    files: &ConfigGlobs,
+    exclude: &ConfigGlobs,
     zones: &FxHashSet<String>,
     relative: &str,
     zone: Option<&str>,
 ) -> bool {
-    (files.is_empty() || files.iter().any(|matcher| matcher.is_match(relative)))
-        && !exclude.iter().any(|matcher| matcher.is_match(relative))
+    (files.is_empty() || files.is_match(relative))
+        && !exclude.is_match(relative)
         && (zones.is_empty() || zone.is_some_and(|zone| zones.contains(zone)))
 }
 
@@ -474,10 +499,9 @@ mod tests {
 
     #[test]
     fn scope_glob_single_star_stays_within_one_segment() {
-        let matchers = compile_scope_globs(&["src/*.ts".to_string()]);
-        let matches = |path: &str| matchers.iter().any(|m| m.is_match(path));
-        assert!(matches("src/a.ts"));
-        assert!(!matches("src/nested/a.ts"));
+        let globs = ConfigGlobs::compile(Path::new(""), &["src/*.ts".to_string()]);
+        assert!(globs.is_match("src/a.ts"));
+        assert!(!globs.is_match("src/nested/a.ts"));
     }
 
     fn resolve(root: &Path, configure: impl FnOnce(&mut FallowConfig)) -> ResolvedConfig {
@@ -741,5 +765,68 @@ mod tests {
         let err = build_guard_report(&config, &["../outside.ts".to_string()]).unwrap_err();
 
         assert!(matches!(err, GuardError::OutsideRoot(_)));
+    }
+
+    #[test]
+    fn uncanonicalizable_root_fails_closed() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let missing_root = temp.path().join("does-not-exist");
+        let config = resolve(&missing_root, |_| {});
+
+        let err = build_guard_report(&config, &["src/a.ts".to_string()]).unwrap_err();
+
+        assert!(matches!(err, GuardError::OutsideRoot(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_alias_and_outward_symlinks_are_handled_safely() {
+        use std::os::unix::fs::symlink;
+
+        let outer = tempfile::tempdir().expect("tempdir");
+        let project = outer.path().join("project");
+        let alias = outer.path().join("project-link");
+        let outside = outer.path().join("outside");
+        fs::create_dir_all(project.join("src/domain")).expect("create domain dir");
+        fs::write(project.join("src/domain/user.ts"), "").expect("write user");
+        fs::create_dir_all(outside.join("src")).expect("create outside dir");
+        fs::write(outside.join("src/a.ts"), "").expect("write outside file");
+        symlink(&project, &alias).expect("symlink root alias");
+        symlink(outside.join("src"), project.join("away")).expect("symlink outward dir");
+        symlink(outside.join("src/a.ts"), project.join("src/ext.ts"))
+            .expect("symlink outward file");
+        symlink(
+            outside.join("src/missing.ts"),
+            project.join("src/dangling.ts"),
+        )
+        .expect("symlink dangling");
+
+        let canonical_project = fs::canonicalize(&project).expect("canonicalize project");
+        let config = resolve(&canonical_project, |_| {});
+
+        let existing = alias
+            .join("src/domain/user.ts")
+            .to_string_lossy()
+            .into_owned();
+        let future = alias
+            .join("src/domain/new/z.ts")
+            .to_string_lossy()
+            .into_owned();
+        let report = build_guard_report(&config, &[existing, future]).expect("alias report");
+        assert_eq!(report.files[0].path, "src/domain/user.ts");
+        assert!(report.files[0].exists);
+        assert_eq!(report.files[1].path, "src/domain/new/z.ts");
+        assert!(!report.files[1].exists);
+
+        for escaped in [
+            "away/a.ts".to_string(),
+            "away/new.ts".to_string(),
+            "src/ext.ts".to_string(),
+            "src/dangling.ts".to_string(),
+            alias.join("away/a.ts").to_string_lossy().into_owned(),
+        ] {
+            let err = build_guard_report(&config, &[escaped]).unwrap_err();
+            assert!(matches!(err, GuardError::OutsideRoot(_)));
+        }
     }
 }

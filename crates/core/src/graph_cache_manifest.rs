@@ -16,9 +16,14 @@ pub struct GraphCacheManifestInput<'a> {
 
 /// Build the current `GraphCacheManifest` from the run's discovered files and
 /// graph-affecting option hashes.
+///
+/// The second value holds the resolver input files that the manifest covers.
 pub fn build_graph_cache_manifest(
     input: &GraphCacheManifestInput<'_>,
-) -> graph_cache::GraphCacheManifest {
+) -> (
+    graph_cache::GraphCacheManifest,
+    FxHashSet<std::path::PathBuf>,
+) {
     let GraphCacheManifestInput {
         config,
         plugin_result,
@@ -29,8 +34,10 @@ pub fn build_graph_cache_manifest(
         modules,
         declaration_seeding,
     } = *input;
+    let (resolver_options, input_files) =
+        graph_cache_key::resolver_options_hash(config, workspaces, files, discovered_symlinks);
     let mode = graph_cache::GraphCacheMode::new(
-        graph_cache_key::resolver_options_hash(config, workspaces, files, discovered_symlinks),
+        resolver_options,
         graph_cache_key::entry_points_hash(
             entry_points,
             files,
@@ -41,12 +48,65 @@ pub fn build_graph_cache_manifest(
         graph_cache_key::plugin_config_hash(plugin_result, &config.root),
     );
     let hashes = graph_cache_file_hashes(plugin_result, modules, files.len());
-    graph_cache::GraphCacheManifest::from_discovered_files(&config.root, files, mode, |file| {
-        hashes
-            .get(file.id.0 as usize)
-            .copied()
-            .unwrap_or(graph_cache::GraphCacheFileHashes::NO_MODULE)
-    })
+    let manifest =
+        graph_cache::GraphCacheManifest::from_discovered_files(&config.root, files, mode, |file| {
+            hashes
+                .get(file.id.0 as usize)
+                .copied()
+                .unwrap_or(graph_cache::GraphCacheFileHashes::NO_MODULE)
+        });
+    (manifest, input_files)
+}
+
+/// The resolver payload of `project` for the graph cache, or the reason
+/// why the cache cannot hold it.
+///
+/// `input_files` are the resolver input files that the manifest covers. When
+/// the resolver read another tsconfig file, a stored graph would outlive an
+/// edit to that file. So this removes the old cache and gives no payload.
+pub fn payload(
+    config: &ResolvedConfig,
+    files: &[discover::DiscoveredFile],
+    input_files: &FxHashSet<std::path::PathBuf>,
+    project: &resolve::ResolvedProject,
+) -> Result<graph_cache::CachedResolvedProject, GraphCacheSkip> {
+    if let Some(path) = resolution_inputs::first_uncovered(input_files, &project.tsconfig_reads) {
+        tracing::debug!(
+            "Skipped graph cache write because the cache key does not cover {}",
+            path.display()
+        );
+        graph_cache::GraphCacheStore::remove(config.cache_target());
+        return Err(GraphCacheSkip::UncoveredTsconfig {
+            path: resolution_inputs::display_path(&config.root, path),
+        });
+    }
+    graph_cache::cache_resolved_project(&config.root, files, project)
+        .ok_or(GraphCacheSkip::UnkeyedPath)
+}
+
+/// Persist `graph` with the resolver payload of [`payload`]. Give the graph
+/// back, and the reason when the run stored no cache.
+pub fn store(
+    config: &ResolvedConfig,
+    manifest: graph_cache::GraphCacheManifest,
+    graph: graph::ModuleGraph,
+    payload: Result<graph_cache::CachedResolvedProject, GraphCacheSkip>,
+) -> (graph::ModuleGraph, Option<GraphCacheSkip>) {
+    let resolved_project = match payload {
+        Ok(resolved_project) => resolved_project,
+        Err(skip) => return (graph, Some(skip)),
+    };
+    let store = graph_cache::GraphCacheStore {
+        version: graph_cache::GRAPH_CACHE_VERSION,
+        manifest,
+        graph,
+        resolved_project,
+    };
+    let saved = store.save(config.cache_target());
+    // `save` borrows the store, so the built graph moves back out. The warm
+    // path loads an identical graph from the same blob (the cold-vs-warm
+    // correctness gate proves this).
+    (store.graph, (!saved).then_some(GraphCacheSkip::WriteFailed))
 }
 
 /// The manifest hashes of each file, indexed by `FileId`.

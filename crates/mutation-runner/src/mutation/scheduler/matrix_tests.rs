@@ -40,6 +40,7 @@ fn all_failed(run: &RunRequest) -> Response {
         loop_timeout: false,
         worker_mode: None,
         isolated_after_pass: false,
+        shared_process: false,
     })
 }
 

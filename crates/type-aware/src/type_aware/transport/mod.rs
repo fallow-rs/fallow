@@ -45,7 +45,6 @@ use process::{bounded_text, sanitize_search_path};
 use session::TypeAwareSessionProcess;
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
 
-#[cfg(windows)]
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
 const DEFAULT_SIDECAR_TIMEOUT_SECS: u64 = 120;
@@ -396,7 +395,8 @@ pub(in crate::type_aware) fn companion_compiler_dirs(root: &Path) -> Vec<PathBuf
     let (Ok(backend), Ok(sidecar)) = (selected_backend(), discover_type_aware_sidecar(root)) else {
         return Vec::new();
     };
-    discovery::companion_compiler_dirs(&sidecar, backend.package)
+    let module = process::sidecar_script().unwrap_or(sidecar);
+    discovery::companion_compiler_dirs(&module, backend.package)
 }
 
 /// [`discovery::companion_compiler_dirs`] for a test.
@@ -755,6 +755,59 @@ mod tests {
         }
     }
 
+    /// The root that the test process of
+    /// [`the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher`] gets.
+    const LAUNCHED_ROOT_ENV: &str = "FALLOW_TEST_LAUNCHED_ROOT";
+
+    /// The npm launcher names the companion module in `FALLOW_TYPE_AWARE_BIN`.
+    /// On Windows it names `node.exe` there and the module in
+    /// `FALLOW_TYPE_AWARE_SCRIPT`. The test starts itself again, because the
+    /// environment of a running test process cannot change.
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher() {
+        if let Some(root) = std::env::var_os(LAUNCHED_ROOT_ENV) {
+            let root = PathBuf::from(root);
+            let modules = root.with_file_name("install").join("node_modules");
+            assert_eq!(
+                companion_compiler_dirs(&root),
+                vec![modules.join("typescript"), modules]
+            );
+            return;
+        }
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dunce::canonicalize(dir.path()).expect("canonical");
+        let modules = base.join("install/node_modules");
+        let write = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("mkdir");
+            std::fs::write(&file, text).expect("write");
+            file
+        };
+        write(modules.join("typescript/package.json"), "{}");
+        let module = write(modules.join("fallow-type-aware/fallow-type-aware.mjs"), "");
+        let node = write(base.join("node/node.exe"), "");
+        std::fs::create_dir(base.join("project")).expect("mkdir");
+
+        let mut command = Command::new(std::env::current_exe().expect("test executable"));
+        command
+            .args([
+                "--exact",
+                "type_aware::transport::tests::the_compiler_dirs_belong_to_the_companion_of_the_npm_launcher",
+            ])
+            .env(LAUNCHED_ROOT_ENV, base.join("project"));
+        if cfg!(windows) {
+            command
+                .env("FALLOW_TYPE_AWARE_BIN", node)
+                .env(SIDECAR_SCRIPT_ENV, module);
+        } else {
+            command.env("FALLOW_TYPE_AWARE_BIN", module);
+        }
+        let output = command.output().expect("start the test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"), "{stdout}");
+    }
+
     #[test]
     fn install_hint_uses_the_package_manager_of_the_project() {
         let version = env!("CARGO_PKG_VERSION");
@@ -791,6 +844,27 @@ mod tests {
             )),
             "{hint}"
         );
+    }
+
+    /// With a global package store, a direct call of `node_modules/.bin/fallow`
+    /// does not find the companion, so an install command does not help
+    /// (fallow-rs/fallow#7363).
+    #[test]
+    fn a_pnpm_project_with_the_companion_gets_the_exec_command() {
+        let version = env!("CARGO_PKG_VERSION");
+        let project = tempfile::tempdir().expect("temporary project directory");
+        let modules = project.path().join("node_modules");
+        let package = modules.join(SIDECAR_BINARY);
+        std::fs::create_dir_all(&package).expect("create package directory");
+        std::fs::write(modules.join(".modules.yaml"), "").expect("write install state");
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"version":"{version}"}}"#),
+        )
+        .expect("write manifest");
+        let hint = discovery::missing_sidecar_install_hint(Some(project.path()), None);
+        assert!(hint.contains("`pnpm exec fallow`"), "{hint}");
+        assert!(!hint.contains("pnpm add"), "{hint}");
     }
 
     #[test]
@@ -1195,6 +1269,82 @@ for await (const line of lines) {
             "unexpected error: {error}"
         );
         assert_eq!(session.request_id, 2);
+    }
+
+    /// A checkout that appears above the session root moves the project
+    /// boundary. A running sidecar keeps the boundary of its environment, so
+    /// the session must start a new one (#6990).
+    #[cfg(unix)]
+    #[test]
+    fn persistent_session_restarts_when_the_scope_root_moves() {
+        #[derive(Serialize)]
+        struct Request;
+
+        #[derive(Debug, Deserialize)]
+        struct Response {
+            scope_root: std::path::PathBuf,
+            invalidate_all: bool,
+            process_id: u32,
+        }
+
+        let _lifecycle_lock = lock_sidecar_lifecycle_tests();
+        let checkout = tempfile::tempdir().expect("temporary checkout");
+        let install = tempfile::tempdir().expect("temporary sidecar install");
+        let sidecar = install.path().join("scope-sidecar.mjs");
+        fallow_engine::stub_executable::write_stub_executable(
+            &sidecar,
+            r#"#!/usr/bin/env node
+import readline from "node:readline";
+const lines = readline.createInterface({ input: process.stdin });
+for await (const line of lines) {
+  const envelope = JSON.parse(line);
+  if (envelope.type === "shutdown") process.exit(0);
+  process.stdout.write(`${JSON.stringify({
+    request_id: envelope.request_id,
+    revision: envelope.revision,
+    response: {
+      scope_root: process.env.FALLOW_TYPE_AWARE_SCOPE_ROOT,
+      invalidate_all: envelope.file_changes?.invalidate_all === true,
+      process_id: process.pid,
+    },
+  })}\n`);
+}
+"#,
+        );
+        let checkout_root = checkout.path().canonicalize().expect("canonical checkout");
+        let root = checkout_root.join("app");
+        std::fs::create_dir(&root).expect("create the session root");
+        let sidecar = sidecar.canonicalize().expect("canonical sidecar");
+        fallow_config::clear_project_scope_bases();
+        let process =
+            TypeAwareSessionProcess::spawn(&sidecar, &root).expect("spawn persistent sidecar");
+        let mut session = TypeAwareSession {
+            root: root.clone(),
+            sidecar,
+            process: Some(process),
+            request_id: 0,
+            revision: 0,
+            cancellation: None,
+        };
+
+        let first: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request before the checkout exists");
+        std::fs::create_dir(checkout_root.join(".git")).expect("create the checkout");
+        fallow_config::clear_project_scope_bases();
+        let second: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request after the checkout appears");
+        let third: Response = session
+            .run_semantic_request(&root, &Request, None)
+            .expect("request with an unchanged checkout");
+
+        assert_eq!(first.scope_root, root);
+        assert_eq!(second.scope_root, checkout_root);
+        assert_ne!(first.process_id, second.process_id);
+        assert!(second.invalidate_all);
+        assert_eq!(second.process_id, third.process_id);
+        assert!(!third.invalidate_all);
     }
 
     #[cfg(unix)]

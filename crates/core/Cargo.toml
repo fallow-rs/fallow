@@ -63,7 +63,9 @@ schema = ["fallow-types/schema"]
 [dev-dependencies]
 # Cargo resolves test dependencies when it packages this crate. The engine
 # depends on core and ships after it, so allow an engine that is already on
-# crates.io. The tests and benchmarks use the local path.
+# crates.io. The tests and benchmarks use the local path. This requirement
+# accepts no release candidate, so a release candidate names its own version
+# here: see "Release candidates" in docs/development/release-procedure.md.
 fallow-engine = { version = ">=3.58.0", path = "../engine", default-features = false, features = ["testing"] }
 fallow-config = { workspace = true, features = ["testing"] }
 fallow-graph = { workspace = true, features = ["testing"] }

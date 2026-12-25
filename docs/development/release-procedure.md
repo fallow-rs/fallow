@@ -5,6 +5,10 @@ generated contracts, companion repositories, registry publication, and
 post-release verification. The policy tests under `scripts/` assert the
 invariants in this file.
 
+The steps below publish a stable release. A release candidate
+(`vX.Y.Z-rc.N`) uses the same steps with the differences in
+[Release candidates](#release-candidates).
+
 ## Preflight
 
 1. Read `docs/development/quality-gates.md`, the release row in
@@ -165,6 +169,9 @@ invariants in this file.
    test suite and the NAPI smoke test natively on Linux arm64 and Apple
    Silicon (`arm64-verify`). The release cross-compiles the Linux arm64
    binaries and never runs them, and no other job tests on Apple Silicon.
+   The Windows checks are five jobs: `Windows tests (1/3)` to
+   `Windows tests (3/3)`, `Windows NAPI package` and
+   `Windows lint and contracts`.
 
 ## Prepare
 
@@ -506,13 +513,25 @@ invariants in this file.
     VSIX publishers wait for that approval because the VS Code extension
     downloads its binary from the GitHub Release of its own version, and that
     release is created after the approval. Before approving, prove that the
-    staged bytes are the tarball this exact run built. One command does the
-    check and the approval:
+    staged bytes are the tarball this exact run built. Two modes run the same
+    checks:
 
-    ```bash
-    node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
-      --commit "$RELEASE_COMMIT"
-    ```
+    - **Approve on npmjs.com (preferred):** run `--verify-only` (no 2FA) to
+      complete steps 1 to 3, then approve the verified stage on
+      `https://www.npmjs.com/package/fallow?activeTab=versions`:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --verify-only --version "$VERSION" \
+        --run "$RUN_ID" --commit "$RELEASE_COMMIT"
+      ```
+
+    - **Approve in the terminal:** omit `--verify-only` to also run
+      `npm stage approve` (npm asks for 2FA) and verify public provenance:
+
+      ```bash
+      node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
+        --commit "$RELEASE_COMMIT"
+      ```
 
     `$RUN_ID` is the run that the dispatch started. Run `npm login` first
     when `npm whoami` fails. Start the script when the `Publish to npm` job
@@ -522,14 +541,17 @@ invariants in this file.
     1. It requires that `$RUN_ID` is a `Release` dispatch on `main` with
        `$RELEASE_COMMIT` and `$VERSION`.
     2. It requires exactly one stage of `fallow`, at `$VERSION` and the
-       `latest` tag, staged by GitHub Actions. It waits while npm shows the
+       dist-tag of the release channel, staged by GitHub Actions. The dist-tag
+       is `latest` for a stable release and `next` for a release candidate.
+       npm fixes it at the stage, so the approval cannot change it. It waits while npm shows the
        stage as `validating`, and it requires the status `staged`.
     3. It downloads the `npm-tarballs` artifact of `$RUN_ID` and the staged
        tarball, and requires equal sha256 digests. It waits up to 15 minutes
        until each platform package that the root pins is public on npm.
     4. It runs `npm stage approve` in the terminal. npm asks for 2FA.
     5. It requires `fallow@$VERSION` on npm with SLSA provenance
-       (`https://slsa.dev/provenance/v1`).
+       (`https://slsa.dev/provenance/v1`). For a release candidate it also
+       requires that `latest` did not move.
 
     The script stops before step 4 when a check fails, and it deletes its
     downloads. It runs each npm command outside the repository, so a tool
@@ -578,6 +600,10 @@ invariants in this file.
     public until the GitHub Release exists, an extension that updates cannot
     fetch its binary.
 
+    The push of the tag starts the pre-push hook. Its `file-length` step needs
+    `target/debug/fallow`, or an installed `fallow` with the major version of
+    this release. Without one of them, the step prints a note and skips.
+
     ```bash
     ASSET_DIR="$(mktemp -d)"
     gh run download "$RUN_ID" \
@@ -597,11 +623,20 @@ invariants in this file.
     git verify-tag "$TAG"
     git push origin "$TAG"
 
+    # A release candidate is a prerelease and never the latest release.
+    CHANNEL="$(node scripts/release-channel.mjs outputs --tag "$TAG" | sed -n 's/^channel=//p')"
+    case "$CHANNEL" in
+      stable) CHANNEL_FLAGS=(--prerelease=false) ;;
+      rc) CHANNEL_FLAGS=(--prerelease --latest=false) ;;
+      *) echo "no release channel for ${TAG}" >&2; exit 1 ;;
+    esac
+
     gh release create "$TAG" "$ASSET_DIR"/* \
       --repo fallow-rs/fallow \
       --verify-tag \
       --title "$TITLE" \
-      --notes-file "$NOTES_FILE"
+      --notes-file "$NOTES_FILE" \
+      "${CHANNEL_FLAGS[@]}"
     ```
 
     GitHub CLI creates a draft internally, uploads every asset, and only then
@@ -610,7 +645,9 @@ invariants in this file.
     after tag push, keep the signed tag, remove only an incomplete draft if one
     exists, and retry release creation. Never recreate or move the signed tag.
 
-    Then move the rolling Action tag with maintainer credentials.
+    Then move the rolling Action tag with maintainer credentials. Do not do
+    this for a release candidate: the block stops when `TAG` is not a stable
+    release.
 
     - The rolling tag is `v<major>` of the released version. For `v4.0.0` it
       is `v4`. The first release of a major creates the tag.
@@ -619,7 +656,7 @@ invariants in this file.
     - A branch `v4` can exist next to the tag `v4`. Each command names the
       full ref, so that it never reads or writes the branch.
 
-    The block uses `VERSION`, `TAG` and `RELEASE_COMMIT` of this release. It
+    The block uses `TAG` and `RELEASE_COMMIT` of this release. It
     stops before the push in these cases:
 
     - the `release-published.yml` run of this tag and commit is not complete
@@ -629,7 +666,12 @@ invariants in this file.
 
     ```bash
     set -euo pipefail
-    MAJOR_REF="refs/tags/v${VERSION%%.*}"
+    CHANNEL="$(node scripts/release-channel.mjs outputs --tag "$TAG" | sed -n 's/^channel=//p')"
+    if [ "$CHANNEL" != stable ]; then
+      echo "only a stable release moves the rolling tag: ${TAG}" >&2
+      exit 1
+    fi
+    MAJOR_REF="refs/tags/${TAG%%.*}"
     OLDER_TAGS=(refs/tags/v1 refs/tags/v2 refs/tags/v3)
 
     PUBLISHED_RUN="$(gh run list --repo fallow-rs/fallow \
@@ -675,6 +717,146 @@ invariants in this file.
 
     When the block stops after the push, do not push again. First find who
     changed the tag.
+
+## Release candidates
+
+A release candidate lets users test a release before it is final. It must
+reach only the users who ask for it. `scripts/release-channel.mjs` reads the
+channel from the tag, and every job and script reads it from there.
+
+| Surface | Stable `vX.Y.Z` | Release candidate `vX.Y.Z-rc.N` |
+|---|---|---|
+| npm, all 28 packages | dist-tag `latest` | dist-tag `next` |
+| GitHub Release | latest release | prerelease, not latest |
+| crates.io | published | skipped |
+| VS Code Marketplace and Open VSX | published | skipped |
+| MCP Registry | published | skipped |
+| Rolling tag `v<major>` | moved | not moved |
+| Docker pins, `crates/napi` catch-up, `RELEASED_TAG` | updated | not changed |
+| `fallow-skills` plugin release | updated | not changed |
+
+N starts at 1. All build, signing, smoke-test and validation jobs run for both
+channels, and `release-approval` and the npm 2FA approval stay the same.
+`release-ready` requires that each skipped job is `skipped` and that every
+other job passed. On a stable release, a skipped publication job fails it.
+
+Two checks keep `latest` in place. Before the first publish, `npm-publish`
+requires the dist-tag of the channel and records the current `latest` of each
+package. After the direct publishes, and again after the approval of the root,
+the run requires that `latest` did not move.
+
+### Prepare a release candidate
+
+Do steps 1 to 9 with `VERSION=X.Y.Z-rc.N` and the branch
+`chore/release-vX.Y.Z-rc.N`. These parts differ:
+
+1. Set the version with these commands. `OLD` is the version on `main`.
+   `cargo release version` cannot do this step, because it refuses a lower
+   version, and `X.Y.Z-rc.N` is lower than `X.Y.Z`.
+
+   ```bash
+   set -euo pipefail
+   export OLD=4.0.0 NEW=4.0.0-rc.1
+   perl -pi -e 's/"\Q$ENV{OLD}\E"/"$ENV{NEW}"/ if /^version = / || /^fallow-[a-z0-9-]+ = \{ version = /' \
+     Cargo.toml crates/*/Cargo.toml
+   # No Cargo requirement accepts both a published engine and a release
+   # candidate, so this entry has one form for each channel.
+   case "$NEW" in
+     *-rc.*) export ENGINE_REQ="$NEW" ;;
+     *) export ENGINE_REQ=">=3.58.0" ;;
+   esac
+   perl -pi -e 's/^(fallow-engine = \{ version = ")[^"]+/$1$ENV{ENGINE_REQ}/' \
+     crates/core/Cargo.toml
+   bash scripts/sync-npm-versions.sh --skip-napi "$OLD" "$NEW"
+   cargo update --workspace --offline
+   npm run generate:contracts
+   npm run generate:agent-adapters
+   ```
+
+2. Write the changelog section `## [X.Y.Z-rc.N] - YYYY-MM-DD`. When `main`
+   already has a `## [X.Y.Z]` section that is not published, delete that
+   heading and its link definition first. Its entries then belong to
+   `[Unreleased]`. Run `node scripts/changelog-fragments.mjs collect`, which
+   also merges repeated `###` headings. Then add the new heading below
+   `## [Unreleased]`.
+3. Set the compare link of `[X.Y.Z-rc.N]` to the release section directly below
+   it: the previous release candidate, or the previous stable release for
+   `rc.1`. Start `[Unreleased]` at `vX.Y.Z-rc.N`.
+4. Do not change the pinned versions in the README, the Docker files or
+   `RELEASED_TAG`.
+5. Tell the testers in the release notes how to install the release candidate.
+   No default selects it:
+
+   - npm: `npm install --save-dev fallow@next`, or the exact version. Install
+     `fallow-type-aware` at the same version.
+   - GitHub Action: `uses: fallow-rs/fallow@vX.Y.Z-rc.N` with
+     `version: X.Y.Z-rc.N`. The default range `^4` never selects a release
+     candidate, so the `version` input is necessary.
+   - GitLab: the template at the tag `vX.Y.Z-rc.N` with
+     `FALLOW_VERSION: "X.Y.Z-rc.N"`.
+   - VS Code: the VSIX file from the GitHub Release.
+
+### Publish a release candidate
+
+Do steps 10 to 13 with these differences:
+
+- The commit subject is `chore: release vX.Y.Z-rc.N`, and the dispatch input is
+  `tag=vX.Y.Z-rc.N`.
+- `PREVIOUS_TAG` is the tag in the compare link of the changelog section.
+- These jobs show as skipped: `Publish Rust crates`, `Publish VS Code
+  Marketplace targets`, `Publish Open VSX targets`, `Verify public VS Code
+  registry targets` and `Publish to the MCP Registry`. The job `Verify the npm
+  dist-tags of the release candidate` runs only for a release candidate.
+- Create the signed tag and the GitHub Release with the commands of step 11.
+  They add `--prerelease --latest=false`.
+- Do not move the rolling tag, and do not do the Docker and NAPI follow-ups of
+  step 13.
+
+When a check reports that `latest` moved, restore it at once with
+`npm dist-tag add <package>@<old version> latest` for each package that the
+error names. Then find the cause before the next run.
+
+### Go from a release candidate to the final release
+
+1. Create the branch `chore/release-vX.Y.Z` from `main`. Set `OLD` to the last
+   release candidate and `NEW` to `X.Y.Z`, and run the version commands above.
+2. Delete the heading and the link definition of each `## [X.Y.Z-rc.N]`
+   section, so that their entries join `[Unreleased]`. Run
+   `node scripts/changelog-fragments.mjs collect`, and add the heading
+   `## [X.Y.Z] - YYYY-MM-DD`. The final section holds every change since the
+   previous stable release. The release metadata check fails while a section of
+   a release candidate of this version remains.
+3. Set the compare link to `vPREVIOUS...vX.Y.Z`, where `vPREVIOUS` is the
+   previous stable release. Start `[Unreleased]` at `vX.Y.Z`.
+4. Do the full stable procedure. No result of the release candidate run counts
+   for the final release, because the release commit is another commit:
+
+   | Evidence | For the final release |
+   |---|---|
+   | PGO profiles | Run again. The version is part of each symbol name, and the release accepts only a profile of the same Git tree. The pull request of `chore/release-vX.Y.Z` starts the training. |
+   | Pre-flight release validation (step 5) | Run again on `main`, before the version change. The dependency audit in it reads the advisories of that day. |
+   | `validate` in `release.yml` | Runs again without an extra step. No input skips it. |
+   | CI on the release commit | Runs again. `release-context` waits for it. |
+   | `release-approval` and the npm 2FA approval | Give both again. |
+
+   To save time, dispatch the pre-flight validation as soon as the last change
+   for the final release is on `main`. Prepare the release notes while it runs.
+5. After the final release is public, remove `next` from each package, so that
+   `fallow@next` does not install the old release candidate. No workflow job
+   does this. Run this block with an npm login and 2FA. When it stops, run it
+   again: it skips a package that has no `next`.
+
+   ```bash
+   set -euo pipefail
+   awk '/expected_names=\(/{on=1; next} on && /\)/{exit} on{gsub(/[" ]/, ""); print}' \
+     .github/workflows/release.yml |
+     while read -r name; do
+       tags="$(npm dist-tag ls "$name" </dev/null)"
+       case $'\n'"$tags" in
+         *$'\n'"next: "*) npm dist-tag rm "$name" next </dev/tty ;;
+       esac
+     done
+   ```
 
 ## Type-aware bundles
 
@@ -856,7 +1038,7 @@ The release workflow does these steps:
    musl: the mimalloc allocator, plus QuickJS in MCP and multicall.
 7. On the PGO legs, `.github/scripts/pgo-profile-match.mjs` counts the
    warnings for functions without a profile record in the log of the first
-   build. The leg fails when that count is more than 20% of the profile
+   build. The leg fails when that count is more than 1% of the profile
    functions. Do not count the log of the second build: Cargo prints the
    stored warnings of each fresh crate again. The `fallow`, `fallow-lsp`, and
    `fallow-mcp` binaries link the crates of the first build, so the guard of
@@ -1047,7 +1229,7 @@ other PGO targets need runners that run only in a release. It builds
 and compares the held-out fixtures query, vite, and astro with interleaved
 runs. The gate fails when these conditions occur:
 
-- More than 20% of the profile functions have no profile record in the PGO
+- More than 1% of the profile functions have no profile record in the PGO
   build.
 - The PGO geomean wall time on Linux x64 is not at least 5% lower than base.
 - A PGO binary is larger than its base binary.
@@ -1111,8 +1293,8 @@ runs. The gate fails when these conditions occur:
 
 ## Verify and close
 
-12. Query the GitHub Release and require a non-draft, non-prerelease release
-    marked immutable, with the expected title, a non-empty body, the exact
+12. Query the GitHub Release and require a non-draft release marked immutable,
+    with the prerelease mark only on a release candidate, with the expected title, a non-empty body, the exact
     comparison link, the signed tag at `RELEASE_COMMIT`, and uploaded assets.
     Publication also triggers `release-published.yml`, which asserts the same
     title, body, comparison link, and naming rules. Require that run green.
@@ -1138,3 +1320,190 @@ runs. The gate fails when these conditions occur:
 
 Do not report a release complete while any publication, public release-note,
 registry, companion, deployment, or post-release verification gate is pending.
+
+## Instrument package
+
+`@fallow-cli/instrument` in `tools/instrument` has its own version and its own
+workflow, `release-instrument.yml`. A Fallow release does not include it, and
+it has no GitHub Release. A release publishes nine npm packages with one
+version: the root package and eight platform packages with the native addon.
+
+The workflow accepts the version of `tools/instrument/package.json`, which
+gets the dist-tag `latest`. It also accepts a release candidate of that
+version, for example `0.1.0-rc.0`, which gets the dist-tag `next`. A release
+candidate needs no commit.
+
+`tools/instrument/scripts/pack.mjs` writes the version and the
+`optionalDependencies` into the tarballs. The tracked `package.json` keeps
+`private: true`, because the directory holds no addon and a direct
+`npm publish` would ship a broken package.
+
+### Dry run
+
+A run with `publish=false` needs no approval and no credential. It works on
+each branch. It builds the eight addons, packs the nine tarballs and runs the
+package tests against the tarballs on each platform. Use it before each release:
+
+```bash
+gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+  -f version=0.1.0-rc.0 -f publish=false
+gh run list --repo fallow-rs/fallow --workflow release-instrument.yml --limit 3
+```
+
+### First publication
+
+npm accepts a trusted publisher only for a package that exists. So a
+maintainer publishes the release candidate from a terminal, and the workflow
+publishes the release. Use npm 11.15.0 or later, and an npm account that can
+publish to the `@fallow-cli` scope.
+
+| Step | Who can do it |
+|---|---|
+| 1. Dry run and download | A person or a script with write access to the repository. No npm credential |
+| 2. Publish the release candidate | An interactive login with 2FA. A granular access token with "Bypass 2FA" and write access to the scope also works. npm plans to remove direct publication with these tokens in January 2027 |
+| 3. Add the trusted publishers | Only an interactive login with 2FA. npm refuses a token that bypasses 2FA |
+| 4. Disallow tokens | An interactive login with 2FA. A token that bypasses 2FA is not verified for this step |
+| 5. Publish the release | A person who can approve `release-approval`. No npm credential |
+
+1. Start the dry run, require a green run, and download its tarballs. Use
+   `gh` 2.108.0 or later, because an older version can omit the URL of the run:
+
+   ```bash
+   run_url="$(gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+     -f version=0.1.0-rc.0 -f publish=false)"
+   run_id="${run_url##*/}"
+   gh run view "$run_id" --repo fallow-rs/fallow --json url,headSha,displayTitle
+   gh run watch "$run_id" --repo fallow-rs/fallow --exit-status
+   gh run download "$run_id" --repo fallow-rs/fallow \
+     --name instrument-tarballs --dir /tmp/instrument-tarballs
+   ```
+
+2. Publish the nine tarballs from the root of an updated `main` checkout. The
+   script publishes the root package last. After a failure, run it again: it
+   skips each package that npm has with the same bytes.
+
+   ```bash
+   npm --version
+   npm login
+   node tools/instrument/scripts/publish.mjs \
+     --tarballs /tmp/instrument-tarballs --version 0.1.0-rc.0 --tag next
+   npm view @fallow-cli/instrument dist-tags
+   ```
+
+   Until step 5, `latest` can also name the release candidate.
+
+3. Add the trusted publisher to each package. npm asks for 2FA at the first
+   call. Select the option that skips 2FA for the next five minutes. A new
+   trusted publisher expires when no publication uses it within two days, so
+   do step 5 within two days.
+
+   ```bash
+   cd tools/instrument
+   packages="$(node -e 'import("./scripts/packages.mjs").then((m) => console.log(m.PACKAGES.join("\n")))')"
+   for name in $(echo "$packages"); do
+     npm trust github "$name" --repo fallow-rs/fallow --file release-instrument.yml \
+       --env release --allow-publish --yes
+     sleep 2
+   done
+   for name in $(echo "$packages"); do npm trust list "$name"; done
+   ```
+
+4. Require 2FA and disallow tokens for each package. A trusted publisher still
+   works with this setting. Use the shell of step 3:
+
+   ```bash
+   for name in $(echo "$packages"); do npm access set mfa=publish "$name"; done
+   ```
+
+5. Publish the release, then approve the `release-approval` review of the run:
+
+   ```bash
+   gh workflow run release-instrument.yml --repo fallow-rs/fallow --ref main \
+     -f version=0.1.0 -f publish=true
+   ```
+
+   The run publishes the packages and creates the tag `instrument-v0.1.0`.
+
+6. Check the public package in an empty directory:
+
+   ```bash
+   cd "$(mktemp -d)" && npm init -y >/dev/null
+   npm install @fallow-cli/instrument@0.1.0
+   npm audit signatures
+   node -e 'console.log(require("@fallow-cli/instrument").coreVersion())'
+   npm view @fallow-cli/instrument dist-tags
+   ```
+
+### Later releases
+
+1. Merge a pull request that sets the new version in
+   `tools/instrument/package.json`, `package-lock.json`, `Cargo.toml` and
+   `Cargo.lock`, and builds `index.js` again:
+
+   ```bash
+   cd tools/instrument
+   npm ci --ignore-scripts
+   npm version --no-git-tag-version <version>
+   # In Cargo.toml, set the same version in [workspace.package] and in the
+   # `fallow_wall_time` dependency.
+   npm run build:debug
+   npm test
+   ```
+
+2. Do step 5 and step 6 of the first publication with the new version.
+
+A new platform package needs a first publication of its own. Before step 2, do
+step 1 and step 2 of the first publication with a release candidate of the new
+version. That publishes the candidate of all packages. Then do the
+`npm trust github` and `npm access` loops of step 3 and step 4 for the new name
+only:
+
+```bash
+packages="@fallow-cli/instrument-<platform>"
+```
+
+When the run fails after a part of the packages is public, run the failed jobs
+again. The `publish` job skips each package that npm has with the same bytes.
+Do not start a new run for the same version: a new build can give other bytes,
+and the job refuses them. When the tarball artifact is older than its seven
+days of retention, release the next version.
+
+When only the `tag` job fails and a second attempt does not help, a maintainer
+creates the tag on the commit of the run:
+
+```bash
+git tag -s instrument-v0.1.0 <commit> -m "instrument-v0.1.0"
+git push origin instrument-v0.1.0
+```
+
+### New coverage core version
+
+The core is `oxc_coverage_instrument` from `fallow-rs/oxc-coverage`. One pull
+request moves these pins together, and Dependabot ignores each of them:
+
+- `oxc_coverage_instrument` and `oxc_coverage_transform` in
+  `tools/instrument/Cargo.toml`;
+- the `oxc-coverage-instrument` development dependency in
+  `tools/instrument/package.json`;
+- the `oxc_*` crates in `tools/instrument/Cargo.toml`, when the new core
+  depends on another Oxc version. All must have the version of the core.
+
+```bash
+cd tools/instrument
+npm ci --ignore-scripts
+# Set the versions in Cargo.toml before the next command.
+cargo update -p oxc_coverage_instrument -p oxc_coverage_transform
+cargo tree -i oxc_ast
+npm install --save-dev --save-exact --ignore-scripts oxc-coverage-instrument@<version>
+npm run build:debug
+npm test
+```
+
+`cargo tree` fails when the build has two versions of `oxc_ast`. Change each core
+version and the source tag in `README.md`. Set a new package version in the
+same pull request, run the dry run on its branch, and release after the merge.
+
+The parity test compares the package with `oxc-coverage-instrument`, also with
+`wallTime`. Version 0.24.0 is the last one with that option. In the pull
+request that moves past 0.24.0, remove the `wallTime` cases from the parity
+test. Keep the wall-time tests that do not need the other package.

@@ -8,7 +8,7 @@
       "id": "pure-domain",
       "kind": "banned-effect",
       "effects": ["network", "storage", "database", "process", "shell", "dom"],
-      "files": ["src/domain/**", "src/shared/**"],
+      "files": ["__BASE__src/domain/**", "__BASE__src/shared/**"],
       "message": "Domain and shared code must stay side-effect free; inject effects via ports.",
       "severity": "error"
     }

@@ -218,9 +218,7 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
         opts.output,
         opts.flags.contains(SecurityFlags::QUIET),
     );
-    if let Err(code) = maybe_write_security_sarif(opts, &output) {
-        return code;
-    }
+    write_requested_sarif(opts, &output);
     // The envelope was assembled before the SARIF write, so its
     // `request_outcomes` predates the entry that write records. Re-read it here,
     // which is the one point where the artefact's fate is known and the report
@@ -228,15 +226,21 @@ pub fn run(opts: &SecurityOptions<'_>) -> ExitCode {
     output.request_outcomes = crate::requests::request_outcomes();
     crate::json_file::write_rendered(|style| render_json_with_style(&output, style));
 
+    if matches!(
+        opts.output,
+        OutputFormat::GithubAnnotations | OutputFormat::GithubSummary
+    ) {
+        if let Err(code) = print_security_github(opts, &output) {
+            return code;
+        }
+        return ExitCode::from(exit_code);
+    }
+
     let rendered = match render_security_output(opts, &output) {
         Ok(rendered) => rendered,
         Err(code) => return code,
     };
-    // The annotation stream is legitimately empty on a clean run; other
-    // formats always render at least a headline.
-    if !rendered.is_empty() || !matches!(opts.output, OutputFormat::GithubAnnotations) {
-        outln!("{rendered}");
-    }
+    outln!("{rendered}");
     ExitCode::from(exit_code)
 }
 
@@ -482,29 +486,13 @@ pub fn validate_derived_security_output(
 
 /// Write the SARIF document `--sarif-file` asked for, and record what became of
 /// that request either way.
-///
-/// This command's writer exits 2 on failure, unlike the dead-code family's,
-/// which warns and continues. The failure is still recorded before the exit: one
-/// writer per reason token means the error document and the entry can never
-/// state different causes, and a reader of the record does not have to know
-/// which command produced it.
-fn maybe_write_security_sarif(
-    opts: &SecurityOptions<'_>,
-    output: &SecurityOutput,
-) -> Result<(), ExitCode> {
-    let Some(path) = opts.sarif_file else {
-        return Ok(());
-    };
-    match write_sarif_file(output, opts.root, path) {
-        Ok(()) => {
-            crate::requests::record_sarif_file_applied(path);
-            Ok(())
-        }
-        Err(failure) => {
-            let message = failure.message(path);
-            crate::requests::record_sarif_file_failure(path, failure.reason(), message.clone());
-            Err(emit_input_error(&message, opts.output))
-        }
+fn write_requested_sarif(opts: &SecurityOptions<'_>, output: &SecurityOutput) {
+    if let Some(path) = opts.sarif_file {
+        crate::report::sarif::write_sarif_document_to_file(
+            path,
+            opts.flags.contains(SecurityFlags::QUIET),
+            &sarif::sarif_document(output, opts.root),
+        );
     }
 }
 
@@ -534,7 +522,7 @@ fn render_security_output(
                 .map_err(|error| error.to_string())
         }
         OutputFormat::GithubAnnotations | OutputFormat::GithubSummary => {
-            Ok(render_security_github(opts, output))
+            unreachable!("GitHub formats are printed via print_security_github")
         }
         _ if opts.flags.contains(SecurityFlags::SUMMARY) => Ok(render_human_summary(output)),
         _ => Ok(render_human(output)),
@@ -546,32 +534,36 @@ fn emit_json_error(message: &str, json_style: crate::json_style::JsonStyle) -> E
     crate::error::emit_input_error_with_style(message, OutputFormat::Json, json_style)
 }
 
-/// Render security candidates in a GitHub-native format from the same JSON
-/// envelope `--format json` serializes. Annotations are a net-new surface at
-/// `::notice` level (the bundled action's jq layer has no security
-/// annotations); the summary ports `summary-security.jq`.
-fn render_security_github(opts: &SecurityOptions<'_>, output: &SecurityOutput) -> String {
-    let Ok(envelope) = fallow_output::serialize_security_json_output(
+/// Print security candidates in a GitHub format from the JSON envelope.
+/// Use the shared replay printers so direct output matches `fallow report --from`.
+fn print_security_github(
+    opts: &SecurityOptions<'_>,
+    output: &SecurityOutput,
+) -> Result<(), ExitCode> {
+    let envelope = fallow_output::serialize_security_json_output(
         output.clone(),
         crate::output_runtime::telemetry_analysis_run_id().as_deref(),
-    ) else {
-        return String::new();
-    };
-    let options = crate::report::github::resolve_render_options(opts.root);
+    )
+    .map_err(|err| {
+        emit_json_error(
+            &format!("failed to serialize security output: {err}"),
+            opts.json_style,
+        )
+    })?;
     if matches!(opts.output, OutputFormat::GithubSummary) {
-        let links = crate::report::github_summary::LinkContext::from_env(&options.rebase);
-        crate::report::github_summary::render_summary(
+        let _ = crate::report::github_summary::print_summary(
             crate::report::github_annotations::EnvelopeKind::Security,
             &envelope,
-            &links,
-        )
+            opts.root,
+        );
     } else {
-        crate::report::github_annotations::render_annotations(
+        let _ = crate::report::github_annotations::print_annotations(
             crate::report::github_annotations::EnvelopeKind::Security,
             &envelope,
-            &options,
-        )
+            opts.root,
+        );
     }
+    Ok(())
 }
 
 /// JSON: the `SecurityOutput` envelope, pretty-printed.
@@ -735,62 +727,6 @@ fn render_blind_spots_human(output: &SecurityBlindSpotsOutput) -> String {
     }
 
     out
-}
-
-/// Why a `--sarif-file` write did not happen on this command.
-///
-/// The reason tokens match the ones `check::output` records for the same two
-/// failures, so a consumer reading `request_outcomes["sarif-file"].reason` gets
-/// one vocabulary whichever command wrote the file. The prose is unchanged from
-/// what this command has always printed.
-#[derive(Debug)]
-enum SecuritySarifWriteFailure {
-    /// The target's directory could not be created, so nothing was written.
-    DirectoryCreate { error: String },
-    /// The directory exists and the document still could not be written there.
-    Write { error: String },
-}
-
-impl SecuritySarifWriteFailure {
-    const fn reason(&self) -> &'static str {
-        match self {
-            Self::DirectoryCreate { .. } => "directory-create-failed",
-            Self::Write { .. } => "write-failed",
-        }
-    }
-
-    fn message(&self, path: &Path) -> String {
-        let path = path.display();
-        match self {
-            Self::DirectoryCreate { error } => {
-                format!("Failed to create directory for SARIF file {path}: {error}")
-            }
-            Self::Write { error } => format!("Failed to write SARIF file {path}: {error}"),
-        }
-    }
-}
-
-fn write_sarif_file(
-    output: &SecurityOutput,
-    root: &Path,
-    path: &Path,
-) -> Result<(), SecuritySarifWriteFailure> {
-    fallow_engine::write_guard::write_file(
-        path,
-        render_sarif(output, root).as_bytes(),
-        fallow_engine::write_guard::WriteTarget::Path,
-    )
-    .map_err(|err| {
-        if err.is_directory() {
-            SecuritySarifWriteFailure::DirectoryCreate {
-                error: err.to_string(),
-            }
-        } else {
-            SecuritySarifWriteFailure::Write {
-                error: err.to_string(),
-            }
-        }
-    })
 }
 
 impl SecurityCheckout for BaseWorktree {

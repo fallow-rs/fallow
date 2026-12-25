@@ -46,6 +46,8 @@ pub struct CodeActionInput<'a> {
     file_lines: &'a [&'a str],
     source: &'a str,
     current_source: Option<&'a str>,
+    graph: Option<&'a fallow_engine::fix_plan::GraphFacts>,
+    only: Option<&'a [CodeActionKind]>,
 }
 
 impl<'a> CodeActionInput<'a> {
@@ -67,7 +69,16 @@ impl<'a> CodeActionInput<'a> {
             file_lines: document.lines,
             source: document.source,
             current_source: None,
+            graph: None,
+            only: None,
         }
+    }
+    /// Supply the module graph facts so single-document export removals
+    /// withhold exports that other files still import or re-export.
+    #[must_use]
+    pub const fn with_graph(mut self, graph: &'a fallow_engine::fix_plan::GraphFacts) -> Self {
+        self.graph = Some(graph);
+        self
     }
     /// Enable the actions that put a line of the last run onto the document:
     /// the suppress actions for candidates and security findings. The caller
@@ -78,6 +89,39 @@ impl<'a> CodeActionInput<'a> {
         self.current_source = Some(source);
         self
     }
+    /// Filter returned code actions against `CodeActionContext.only`.
+    #[must_use]
+    pub const fn with_only(mut self, only: Option<&'a [CodeActionKind]>) -> Self {
+        self.only = only;
+        self
+    }
+}
+
+/// Whether `only` allows a code action with `action_kind`.
+///
+/// Follows the LSP hierarchical `CodeActionKind` matching rules: `None` or an
+/// empty list accepts all kinds, an empty kind string matches all kinds, and a
+/// requested kind matches the same kind or a dotted sub-kind.
+#[must_use]
+pub fn code_action_kind_matches(
+    only: Option<&[CodeActionKind]>,
+    action_kind: &CodeActionKind,
+) -> bool {
+    let Some(only) = only else {
+        return true;
+    };
+    if only.is_empty() {
+        return true;
+    }
+    let emitted = action_kind.as_str();
+    only.iter().any(|requested| {
+        let requested = requested.as_str();
+        requested.is_empty()
+            || emitted == requested
+            || emitted
+                .strip_prefix(requested)
+                .is_some_and(|rest| rest.starts_with('.'))
+    })
 }
 
 #[must_use]
@@ -91,9 +135,17 @@ pub fn build_code_action_response(input: CodeActionInput<'_>) -> Option<CodeActi
         file_lines,
         source,
         current_source,
+        graph,
+        only,
     } = input;
+    if !code_action_kind_matches(only, &CodeActionKind::QUICKFIX) {
+        return None;
+    }
     let mut document = RemoveExportActionInput::new(results, file_path, uri, range, source);
     document.root = root.unwrap_or(file_path);
+    if let Some(graph) = graph {
+        document = document.with_graph(graph);
+    }
     let mut actions = build_remove_export_actions(document);
     actions.extend(quick_fix::delete_actions(document));
     if let Some(root) = root {
@@ -149,4 +201,96 @@ fn line_suppression_actions(
         results, &document,
     ));
     actions
+}
+
+#[cfg(test)]
+mod only_filter_tests {
+    use super::*;
+    use crate::editor::editor_results::{UnusedExport, UnusedExportFinding};
+
+    fn sample_results(file: &Path) -> AnalysisResults {
+        let mut results = AnalysisResults::default();
+        results
+            .unused_exports
+            .push(UnusedExportFinding::with_actions(UnusedExport {
+                path: file.to_path_buf(),
+                export_name: "unused".to_string(),
+                is_type_only: false,
+                line: 1,
+                col: 13,
+                span_start: 0,
+                is_re_export: false,
+                deprecated: false,
+                deprecated_reason: None,
+            }));
+        results
+    }
+
+    #[test]
+    fn code_action_kind_matching_respects_only_filter() {
+        let quickfix = CodeActionKind::QUICKFIX;
+        let refactor = CodeActionKind::REFACTOR;
+        let sub_quickfix = CodeActionKind::new("quickfix.removeExport");
+
+        assert!(code_action_kind_matches(None, &quickfix));
+        assert!(code_action_kind_matches(Some(&[]), &quickfix));
+        assert!(code_action_kind_matches(
+            Some(&[CodeActionKind::EMPTY]),
+            &quickfix
+        ));
+        assert!(code_action_kind_matches(
+            Some(std::slice::from_ref(&quickfix)),
+            &quickfix
+        ));
+        assert!(code_action_kind_matches(
+            Some(&[refactor.clone(), quickfix.clone()]),
+            &quickfix
+        ));
+        assert!(!code_action_kind_matches(
+            Some(std::slice::from_ref(&refactor)),
+            &quickfix
+        ));
+        assert!(!code_action_kind_matches(
+            Some(std::slice::from_ref(&sub_quickfix)),
+            &quickfix
+        ));
+        assert!(code_action_kind_matches(
+            Some(std::slice::from_ref(&quickfix)),
+            &sub_quickfix
+        ));
+    }
+
+    #[test]
+    fn build_code_action_response_filters_by_context_only() {
+        let file = if cfg!(windows) {
+            std::path::PathBuf::from(r"C:\project\src\mod.ts")
+        } else {
+            std::path::PathBuf::from("/project/src/mod.ts")
+        };
+        let uri = Uri::from_file_path(&file).expect("file URI");
+        let results = sample_results(&file);
+        let source = "export const unused = 1;";
+        let lines = [source];
+        let range = Range::new(Position::new(0, 0), Position::new(0, 10));
+
+        let build = |only: Option<&[CodeActionKind]>| {
+            build_code_action_response(
+                CodeActionInput::new(
+                    &results,
+                    None,
+                    &file,
+                    &uri,
+                    &range,
+                    DocumentText::new(source, &lines),
+                )
+                .with_only(only),
+            )
+        };
+
+        assert!(build(None).is_some());
+        assert!(build(Some(&[])).is_some());
+        assert!(build(Some(&[CodeActionKind::QUICKFIX])).is_some());
+        assert!(build(Some(&[CodeActionKind::REFACTOR, CodeActionKind::QUICKFIX])).is_some());
+        assert!(build(Some(&[CodeActionKind::REFACTOR])).is_none());
+    }
 }

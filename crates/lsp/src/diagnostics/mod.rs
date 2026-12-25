@@ -33,7 +33,7 @@ fn severity_or_warning(
 }
 
 /// Build a `CodeDescription` with the rule page URL of the given rule.
-fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
+pub fn doc_link_for_code(code: &str) -> Option<CodeDescription> {
     let code = finding_meta_by_code(code)?.code;
     doc_link_for_rule(&format!("fallow/{code}"))
 }
@@ -1264,6 +1264,7 @@ mod severity_gate {
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
                                 hardcoded_consumers: vec![],
+                                delegated: false,
                             },
                         ),
                     );
@@ -1279,6 +1280,7 @@ mod severity_gate {
                                 catalog_name: "ui".to_string(),
                                 path: root.join("pnpm-workspace.yaml"),
                                 line: 1,
+                                delegated: false,
                             },
                         ),
                     );

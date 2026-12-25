@@ -6,10 +6,8 @@ use fallow_config::{
     BoundIgnoreWorkspacesSnapshot, DEFAULT_IGNORE_PATTERNS, IgnorePatternSet, PermutationSite,
     ResolvedConfig, WorkspaceDiagnostic, WorkspaceDiagnosticKind, sort_permuted,
 };
-use fallow_types::discover::DiscoveredSymlinks;
-use fallow_types::discover::{DiscoveredFile, FileId};
-use fallow_types::path_util::display_relative;
-use fallow_types::workspace::glob_first_literal_segment;
+use fallow_types::discover::{DiscoveredFile, DiscoveredSymlinks, FileId};
+use fallow_types::{cmp_paths, path_util::display_relative, workspace::glob_first_literal_segment};
 use ignore::WalkBuilder;
 use rustc_hash::FxHashMap;
 
@@ -226,7 +224,7 @@ fn is_plain_js_file(path: &Path) -> bool {
 fn has_minified_line_shape(path: &Path) -> bool {
     use std::io::Read;
 
-    let Ok(mut file) = std::fs::File::open(path) else {
+    let Ok((mut file, _)) = fallow_io::read_guard::open_regular_file(path) else {
         return false;
     };
     let mut sample = vec![0; MINIFIED_SAMPLE_BYTES];
@@ -742,10 +740,9 @@ fn note_largest_files(config: &ResolvedConfig, files: &[DiscoveredFile]) {
 
 /// Per-thread file collector for the parallel walker.
 ///
-/// Source files (by extension) flow to `shared`; when `config_shared` is set,
-/// non-source files admitted by the config-candidate type group flow to it
-/// instead. The two channels are disjoint and the source channel is byte-for-byte
-/// identical to the config-capture-disabled walk.
+/// Source files (by extension) flow to `shared`. Non-source files admitted by
+/// the config-candidate type group flow to `config_shared`. The two channels
+/// are disjoint.
 type WalkCollector = Mutex<(Vec<(PathBuf, u64)>, DiscoveredSymlinks)>;
 
 struct FileVisitor<'a> {
@@ -763,7 +760,7 @@ struct FileVisitor<'a> {
     bin_scripts: &'a BinScripts,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
-    config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
+    config_shared: &'a Mutex<Vec<std::path::PathBuf>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
     local: Vec<(std::path::PathBuf, u64)>,
     local_symlinks: DiscoveredSymlinks,
@@ -797,11 +794,10 @@ impl FileVisitor<'_> {
             return false;
         };
         if first < self.user_ignore_pattern_count {
-            return self.config_shared.is_some()
-                && self
-                    .match_buf
-                    .last()
-                    .is_some_and(|&i| i < self.user_ignore_pattern_count)
+            return self
+                .match_buf
+                .last()
+                .is_some_and(|&i| i < self.user_ignore_pattern_count)
                 && super::walk_types::matches_plugin_config(relative);
         }
         let Some(pattern) = DEFAULT_IGNORE_PATTERNS.get(first - self.user_ignore_pattern_count)
@@ -824,7 +820,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         let Ok(entry) = result else {
             return ignore::WalkState::Continue;
         };
-        if super::walk_types::record_directory_entry(&entry, &mut self.local_symlinks) {
+        if super::walk_types::should_skip_walk_entry(&entry, &mut self.local_symlinks) {
             return ignore::WalkState::Continue;
         }
         let relative = entry
@@ -886,7 +882,7 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
                 &mut self.local_symlinks,
             );
             self.local.push((entry.into_path(), size_bytes));
-        } else if self.config_shared.is_some() {
+        } else {
             // Plugin config reads have their own size and containment checks.
             self.config_local.push(entry.into_path());
         }
@@ -905,10 +901,8 @@ impl Drop for FileVisitor<'_> {
             guard.0.append(&mut self.local);
             guard.1.merge(std::mem::take(&mut self.local_symlinks));
         }
-        if let Some(config_shared) = self.config_shared
-            && !self.config_local.is_empty()
-        {
-            config_shared
+        if !self.config_local.is_empty() {
+            self.config_shared
                 .lock()
                 .expect("config lock")
                 .append(&mut self.config_local);
@@ -937,7 +931,7 @@ struct FileVisitorBuilder<'a> {
     bin_scripts: &'a BinScripts,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
-    config_shared: Option<&'a Mutex<Vec<std::path::PathBuf>>>,
+    config_shared: &'a Mutex<Vec<std::path::PathBuf>>,
     excluded_shared: &'a Mutex<ExclusionTally>,
     prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
     prod_shared: &'a Mutex<Vec<SizedFile>>,
@@ -1007,7 +1001,7 @@ fn is_yarn_pnp_generated_file(name: &OsStr) -> bool {
 /// Returns `true` if the entry is not hidden or is on the allowlist.
 /// Hidden files (not directories) are allowed through since the type filter
 /// handles them, except for the generated Yarn PnP files.
-fn is_allowed_hidden_with_scopes(
+pub fn is_allowed_hidden_with_scopes(
     entry: &ignore::DirEntry,
     additional_hidden_dir_scopes: &[HiddenDirScope],
 ) -> bool {
@@ -1065,8 +1059,8 @@ pub fn has_source_extension(path: &Path) -> bool {
 }
 
 /// Construct the parallel walker, applying the appropriate hidden-dir filter.
-/// Outside production mode the walk also yields config-candidate files for
-/// the secondary collection channel.
+/// The walk also yields config-candidate files for the secondary collection
+/// channel.
 fn build_source_walk_builder(
     config: &ResolvedConfig,
     additional_hidden_dir_scopes: &[HiddenDirScope],
@@ -1084,7 +1078,7 @@ fn build_source_walk_builder(
     let root = config.root.clone();
     let ignore_patterns = config.ignore_patterns.clone();
     let ignore_workspaces = ignore_workspaces.clone();
-    let file_types = walk_file_types(!config.production());
+    let file_types = walk_file_types();
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
         let relative = entry
             .path()
@@ -1137,8 +1131,8 @@ pub fn discover_files_with_additional_hidden_dirs(
 
 /// Discover source files and plugin config candidates in one traversal.
 /// The second channel holds non-source configs and configs excluded from
-/// source analysis by `ignorePatterns`. Production probes configs on disk
-/// and leaves the second channel empty.
+/// source analysis by `ignorePatterns`. Production reads the
+/// other configs on disk and uses the second channel only for Wrangler configs.
 ///
 /// # Panics
 ///
@@ -1197,7 +1191,6 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let _span = tracing::info_span!("discover_files").entered();
     let ignore_workspaces = fallow_config::refresh_ignore_workspaces_snapshot(config);
 
-    let capture_config = !config.production();
     let skipped_dotdirs: SkippedDotdirSink = Arc::new(Mutex::new(Vec::new()));
     let walk_builder = build_source_walk_builder(
         config,
@@ -1224,7 +1217,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         bin_scripts,
         production_excludes: &production_excludes,
         shared: &collected,
-        config_shared: capture_config.then_some(&config_collected),
+        config_shared: &config_collected,
         excluded_shared: &excluded_collected,
         prod_probe: prod_probe.as_ref(),
         prod_shared: &prod_collected,
@@ -1247,7 +1240,9 @@ pub fn discover_files_config_candidates_and_diagnostics(
     // file set yields identical FileIds, so a cache hit (same paths +
     // fingerprints) can trust graph data persisted by FileId. Do not replace
     // this with insertion-order assignment.
-    sort_permuted(&mut raw, PermutationSite::Files, |a, b| a.0.cmp(&b.0));
+    sort_permuted(&mut raw, PermutationSite::Files, |a, b| {
+        cmp_paths(&a.0, &b.0)
+    });
 
     let mut config_candidates = config_collected
         .into_inner()

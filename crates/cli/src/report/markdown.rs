@@ -296,7 +296,7 @@ fn parse_saved<T: serde::de::DeserializeOwned>(
     value: &serde_json::Value,
     label: &str,
 ) -> Result<T, String> {
-    serde_json::from_value(value.clone())
+    T::deserialize(value)
         .map_err(|error| format!("saved {label} is incompatible with this Fallow version: {error}"))
 }
 

@@ -306,7 +306,7 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
                     explicit_dead_code: None,
                 },
             )?;
-            run_programmatic_health_on_engine(&resolved, options, &run, true)
+            run_programmatic_health_on_engine(&resolved, options, &run)
         })
     }
 
@@ -323,18 +323,18 @@ pub(super) fn health_config_load_error() -> ProgrammaticError {
         crate::health::HealthError::Message {
             message: "failed to load health project config".to_owned(),
             exit_code: 2,
+            code: None,
         },
     )
 }
 
-/// With `standalone`, the output also states each `health.ignore` glob that
-/// matches no project file. In an audit or combined run, the dead-code
-/// section states them.
+/// Run health on its own session. The output also states each `health.ignore`
+/// glob that matches no project file, because an audit or a combined run can
+/// have no dead-code section that states them (issue #7028).
 fn run_programmatic_health_on_engine(
     resolved: &ProgrammaticAnalysisContext,
     options: &ComplexityOptions,
     run: &ResolvedRun,
-    standalone: bool,
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let health = run::runnable(run, PlannedAnalysis::Health)?;
@@ -345,14 +345,22 @@ fn run_programmatic_health_on_engine(
         loaded.workspaces(),
         &health.config().ignore_workspaces,
     )?;
+    let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+        crate::programmatic::extensions::HostCoverageProvider {
+            analyze,
+            cancellation: options.analysis.cancellation.as_deref(),
+        }
+    });
+    let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+        Some(provider) => provider,
+        None => &crate::programmatic::extensions::ExtensionCoverageProvider,
+    };
     let mut result = loaded
-        .run(&health_options, workspace_roots)
+        .run_with_scope_and_provider(&health_options, workspace_roots, provider)
         .map_err(|error| programmatic_health_error("health", error))?;
-    if standalone {
-        // The result holds no file list, so the project walk checks each glob.
-        let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
-        result.workspace_diagnostics.extend(stale);
-    }
+    // The result holds no file list, so the project walk checks each glob.
+    let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, &[]);
+    result.workspace_diagnostics.extend(stale);
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
 
     Ok(programmatic_health_run_from_engine_result(
@@ -427,13 +435,26 @@ pub(super) fn run_health_with_session_artifacts(
     crate::programmatic::validate_complexity_options(options)?;
     let health_options = derive_programmatic_health_execution_options(resolved, options);
     let workspace_roots = workspace_roots_for_session(resolved, session)?;
-    let result = crate::health::run_ungrouped_health_with_session_artifacts(
-        &health_options,
-        workspace_roots,
-        session,
-        changed_files.map(|files| files.iter().cloned().collect()),
-        pre_computed_analysis,
-        pre_computed_duplication,
+    let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
+        crate::programmatic::extensions::HostCoverageProvider {
+            analyze,
+            cancellation: options.analysis.cancellation.as_deref(),
+        }
+    });
+    let provider: &dyn crate::health::RuntimeCoverageProvider = match host_provider.as_ref() {
+        Some(provider) => provider,
+        None => &crate::programmatic::extensions::ExtensionCoverageProvider,
+    };
+    let result = crate::health::run_ungrouped_health_with_session_artifacts_and_provider(
+        crate::health::SessionHealthInputs {
+            options: &health_options,
+            ws_roots: workspace_roots,
+            session,
+            changed_files: changed_files.map(|files| files.iter().cloned().collect()),
+            pre_computed_analysis,
+            pre_computed_duplication,
+            provider,
+        },
     )
     .map_err(|error| programmatic_health_error("health", error))?;
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
@@ -445,8 +466,7 @@ pub(super) fn run_health_with_session_artifacts(
 }
 
 /// Write the source of the loaded health baseline into
-/// `baseline_staleness.source`, and the command that saved a file of another
-/// format into `baseline_staleness.saved_by`, as `fallow health` does.
+/// `baseline_staleness.source`, as `fallow health` does.
 fn annotate_health_baseline(
     resolved: &ProgrammaticAnalysisContext,
     report: &mut fallow_output::HealthReport,
@@ -466,14 +486,22 @@ fn programmatic_health_error(
     command: &str,
     error: crate::health::HealthError,
 ) -> ProgrammaticError {
-    let (message, exit_code) = match error {
-        crate::health::HealthError::Message { message, exit_code } => (message, exit_code),
-        crate::health::HealthError::Printed(exit_code) => (format!("{command} failed"), exit_code),
+    let (message, exit_code, error_code) = match error {
+        crate::health::HealthError::Message {
+            message,
+            exit_code,
+            code,
+        } => (message, exit_code, code),
+        crate::health::HealthError::Printed(exit_code) => {
+            (format!("{command} failed"), exit_code, None)
+        }
     };
-    let code = format!(
-        "FALLOW_{}_FAILED",
-        command.replace('-', "_").to_ascii_uppercase()
-    );
+    let code = error_code.unwrap_or_else(|| {
+        format!(
+            "FALLOW_{}_FAILED",
+            command.replace('-', "_").to_ascii_uppercase()
+        )
+    });
     ProgrammaticError::new(message, exit_code)
         .with_code(code)
         .with_context(format!("fallow {command}"))
@@ -641,8 +669,7 @@ pub(super) fn run_health_in_run(
         &options.analysis,
         "health analysis",
     )?;
-    let health =
-        resolved.install(|| run_programmatic_health_on_engine(resolved, options, run, false))?;
+    let health = resolved.install(|| run_programmatic_health_on_engine(resolved, options, run))?;
     Ok(assemble_health_programmatic_output(options, health))
 }
 

@@ -20,7 +20,14 @@ path = "src/lib.rs"
 name = "fallow-mcp"
 path = "src/main.rs"
 
+[features]
+default = ["connect", "coverage"]
+connect = ["dep:fallow-connect"]
+coverage = ["connect", "dep:fallow-coverage-runner"]
+
 [dependencies]
+fallow-connect = { workspace = true, optional = true }
+fallow-coverage-runner = { workspace = true, optional = true }
 fallow-mutation-runner = { workspace = true }
 fallow-config = { workspace = true }
 fallow-engine = { workspace = true, default-features = true, features = ["release-signatures"] }

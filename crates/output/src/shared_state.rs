@@ -3,6 +3,8 @@
 use fallow_types::shared_state::{SharedStateInventory, StateSite};
 use std::fmt::Write;
 
+use serde::Deserialize;
+
 /// Render the inventory without representing observations as finding findings.
 #[must_use]
 pub fn markdown(inventory: &SharedStateInventory, root: &std::path::Path) -> String {
@@ -72,8 +74,8 @@ pub fn validate_saved(value: &serde_json::Value) -> Result<bool, String> {
         serde_json::Value::Object(map) => {
             for (key, value) in map {
                 if key == "shared_state" {
-                    let inventory: SharedStateInventory = serde_json::from_value(value.clone())
-                        .map_err(|error| {
+                    let inventory: SharedStateInventory =
+                        Deserialize::deserialize(value).map_err(|error| {
                             format!("invalid saved shared_state inventory: {error}")
                         })?;
                     validate(&inventory)?;

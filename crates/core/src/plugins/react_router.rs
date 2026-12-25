@@ -79,6 +79,8 @@ route_module_exports!(
     "shouldRevalidate",
     "middleware",
     "clientMiddleware",
+    "unstable_middleware",
+    "unstable_clientMiddleware",
 );
 
 const ROUTE_CONFIG_EXPORTS: &[&str] = &["default"];
@@ -91,7 +93,13 @@ pub const REACT_ROUTER_PLUGIN_NAME: &str = "react-router";
 /// (`SERVER_ONLY_ROUTE_EXPORTS` in `@react-router/dev`). Dead-code
 /// elimination then drops the imports that only these exports use. All other
 /// route exports ship to the browser.
-pub const SERVER_ONLY_ROUTE_EXPORTS: &[&str] = &["loader", "action", "middleware", "headers"];
+pub const SERVER_ONLY_ROUTE_EXPORTS: &[&str] = &[
+    "loader",
+    "action",
+    "middleware",
+    "unstable_middleware",
+    "headers",
+];
 
 /// Whether a used-export rule of this plugin matches route modules (the route
 /// directory, the root route, or a route file from the route config). Only

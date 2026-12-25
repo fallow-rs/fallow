@@ -15,6 +15,7 @@
 //! some of its earlier tests, or a file whose tests run concurrently, so the
 //! report order is not the run order. Such a kill stays.
 
+use super::split::files_of;
 use super::window::{loop_budget_ms, timeout_ms};
 use super::*;
 
@@ -29,17 +30,7 @@ impl DryRunFacts {
         test: &str,
         is_failed: impl Fn(&str) -> bool,
     ) -> Vec<String> {
-        let Some(order) = self
-            .passing
-            .get(test)
-            .and_then(|(file, _)| self.file_order.get(file))
-        else {
-            return Vec::new();
-        };
-        let Some(position) = order.iter().position(|earlier| earlier == test) else {
-            return Vec::new();
-        };
-        order[..position]
+        self.earlier_in_file(test)
             .iter()
             .filter(|earlier| {
                 !ran.contains(earlier.as_str())
@@ -48,6 +39,47 @@ impl DryRunFacts {
             })
             .cloned()
             .collect()
+    }
+
+    /// The tests that passed before `test` in the dry run of its file, in
+    /// dry-run order. Empty when the dry run gives no order for `test`.
+    pub(super) fn earlier_in_file(&self, test: &str) -> &[String] {
+        self.passing
+            .get(test)
+            .and_then(|(file, _)| self.file_order.get(file))
+            .and_then(|order| {
+                let position = order.iter().position(|earlier| earlier == test)?;
+                order.get(..position)
+            })
+            .unwrap_or_default()
+    }
+
+    /// The passing tests of the files of `killers`, from the first test of each
+    /// file to its last killer, in dry-run order. Each killer then runs after
+    /// the same tests as in the dry run. A file with no dry-run order gives
+    /// only its killers.
+    pub(super) fn through_killers(&self, killers: &[String]) -> Vec<String> {
+        let mut tests = Vec::new();
+        for file in files_of(self, killers) {
+            let order = self.file_order.get(&file);
+            let last =
+                order.and_then(|order| order.iter().rposition(|test| killers.contains(test)));
+            match (order, last) {
+                (Some(order), Some(last)) => tests.extend(
+                    order[..=last]
+                        .iter()
+                        .filter(|test| self.passing.contains_key(*test))
+                        .cloned(),
+                ),
+                _ => tests.extend(
+                    killers
+                        .iter()
+                        .filter(|test| self.passing.get(*test).is_some_and(|(of, _)| *of == file))
+                        .cloned(),
+                ),
+            }
+        }
+        tests
     }
 }
 

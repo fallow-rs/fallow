@@ -54,8 +54,16 @@ pub(super) fn analyze_security_runtime(
     let (result, _) =
         crate::programmatic::execute_health_pipeline(&health_opts, inputs, scope, &seams, None)
             .map_err(|error| match error {
-                HealthError::Message { message, exit_code } => {
-                    ProgrammaticError::new(message, exit_code)
+                HealthError::Message {
+                    message,
+                    exit_code,
+                    code,
+                } => {
+                    let err = ProgrammaticError::new(message, exit_code);
+                    match code {
+                        Some(code) => err.with_code(code),
+                        None => err,
+                    }
                 }
                 HealthError::Printed(code) => {
                     ProgrammaticError::new("runtime coverage failed", code)

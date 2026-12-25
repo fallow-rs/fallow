@@ -374,7 +374,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-violation/",
               "defaultConfiguration": {
-                "level": "warning"
+                "level": "error"
               }
             },
             {
@@ -387,7 +387,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-coverage/",
               "defaultConfiguration": {
-                "level": "warning"
+                "level": "error"
               }
             },
             {
@@ -400,7 +400,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/boundary-call-violation/",
               "defaultConfiguration": {
-                "level": "warning"
+                "level": "error"
               }
             },
             {

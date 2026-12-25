@@ -36,6 +36,9 @@ pub(super) struct DryRunFacts {
     /// before its killer runs the killer in another state than the dry run
     /// (issue #6253).
     pub(super) file_order: FxHashMap<String, Vec<String>>,
+    /// The ids that more than one test of a file has. Such an id does not
+    /// name the same test in each run.
+    pub(super) duplicates: FxHashSet<String>,
 }
 
 impl DryRunFacts {
@@ -50,6 +53,7 @@ impl DryRunFacts {
             file_setup: BTreeMap::new(),
             foreign_durations: FxHashSet::default(),
             file_order: FxHashMap::default(),
+            duplicates: FxHashSet::default(),
         }
     }
 
@@ -168,6 +172,7 @@ pub(super) fn read_dry_run(
         file_setup: result.file_setup_ms.clone(),
         foreign_durations: FxHashSet::default(),
         file_order: passing_order(&result.tests),
+        duplicates: result.duplicate_test_ids.iter().cloned().collect(),
     })
 }
 

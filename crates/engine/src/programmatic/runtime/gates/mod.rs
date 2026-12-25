@@ -112,9 +112,10 @@ pub fn compare_counts(
     mut baseline_counts: counts::CheckCounts,
     tolerance: Tolerance,
     embedded: bool,
-    exclude_architecture: bool,
+    architecture: ArchitectureSelection,
 ) -> Result<RegressionOutcome, &'static str> {
     use counts::CheckCounts;
+    baseline_counts.select_architecture(architecture);
     if results.misplaced_dependencies_hidden.is_some()
         && (baseline_counts.type_only_dependencies > 0
             || baseline_counts.test_only_dependencies > 0
@@ -123,9 +124,6 @@ pub fn compare_counts(
         return Err(
             "The regression baseline includes misplaced dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection or save a new baseline with --only-rules unused-deps.",
         );
-    }
-    if exclude_architecture {
-        baseline_counts.exclude_architecture();
     }
     let current_total = results.total_findings();
     let baseline_total = baseline_counts.total_findings;
@@ -292,11 +290,7 @@ pub fn regression_outcome(
 /// two can never drift. `enforced` is the opt-in flag: the verdict is published
 /// either way, and only the flag decides whether it fails the run.
 ///
-/// A run whose scope differs from the file cannot judge it and stands down, with
-/// one exception: telling a file this command never wrote from one of its own needs
-/// no whole-project run, so an unrecognised baseline is judged at any scope. That
-/// keeps this status equal to `gate_trips`, which is the identity the object
-/// exists for.
+/// A run whose scope differs from the file cannot judge it and stands down.
 pub const fn stale_baseline_outcome(
     staleness: Option<&fallow_output::BaselineStaleness>,
     fail_on_stale_baseline: bool,
@@ -304,7 +298,7 @@ pub const fn stale_baseline_outcome(
     let Some(staleness) = staleness else {
         return None;
     };
-    if staleness.change_scoped && !staleness.unrecognised_format {
+    if staleness.change_scoped {
         return Some(GateOutcome::new(GateStatus::Skipped, false));
     }
     Some(GateOutcome::new(
@@ -885,14 +879,8 @@ pub(super) fn apply_regression(
         let counts = baseline
             .dead_code
             .ok_or_else(|| invalid("regression baseline has no dead_code data".into()))?;
-        compare_counts(
-            &report.results,
-            counts,
-            request.tolerance,
-            false,
-            selection == ArchitectureSelection::Exclude,
-        )
-        .map_err(|message| invalid(message.into()))?
+        compare_counts(&report.results, counts, request.tolerance, false, selection)
+            .map_err(|message| invalid(message.into()))?
     };
     report.regression = Some(regression_output(&outcome));
     report.gate_outcomes.get_or_insert_default().insert_if(
@@ -914,14 +902,13 @@ pub const SCOPED_REGRESSION: &str = "--changed-since or --workspace is active; r
 
 /// Whether the run cannot judge the loaded baseline. An armed stale-baseline
 /// gate then fails the run with exit code 2, because the required comparison
-/// did not happen. A file of another command is judged at any scope.
+/// did not happen.
 #[must_use]
 pub const fn baseline_unjudged(
     baseline: &fallow_output::BaselineStaleness,
     less_complete: bool,
 ) -> bool {
-    !baseline.unrecognised_format
-        && (less_complete || (baseline.change_scoped && baseline.baseline_entries > 0))
+    less_complete || (baseline.change_scoped && baseline.baseline_entries > 0)
 }
 
 pub(super) fn status_with_baseline(

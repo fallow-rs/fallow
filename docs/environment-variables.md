@@ -39,7 +39,7 @@ inside each project root. An absolute `FALLOW_CACHE_DIR` outside the root is
 one directory for every project. A `cache.dir` in a config file must stay
 inside the project, because the config file can come from the analyzed
 repository: fallow ignores a value outside the root with a warning. The hosts
-use an absolute `FALLOW_CACHE_DIR` in two ways:
+use an absolute `FALLOW_CACHE_DIR` in these ways:
 
 - The CLI, the MCP server and the Node bindings write `cache.bin` and
   `graph-cache.bin` directly into the directory. The parse cache keys on paths
@@ -48,6 +48,12 @@ use an absolute `FALLOW_CACHE_DIR` in two ways:
   built again after a path change. One directory holds the cache of one
   project. When two projects use the same directory, each run replaces the
   cache of the other project.
+- The duplication detector writes its token cache into the subdirectory
+  `cache/duplication-tokens-v<N>`, where `<N>` is the version of the format.
+  `cache.bin` holds the tokens of the selected mode. `exact-copies.bin` holds
+  the tokens of the exact comparison and exists only for `structural` mode.
+  A project below `duplication.minCorpusSizeForTokenCache` files has no token
+  cache. `FALLOW_CACHE_MAX_SIZE` applies only to the parse cache.
 - The language server writes into one subdirectory for each project root. The
   subdirectory name is the folder name of the root and a hash of the full
   root path, for example `web-3f2a9c1d8e7b6a50`. Two editor windows on two
@@ -106,7 +112,7 @@ use explicit options and config. The language server uses the
 
 | Variable | Description | Default | Example |
 | --- | --- | --- | --- |
-| `FALLOW_AUDIT_BASE` | Pins the `fallow audit` comparison base ref when no `--base`/`--changed-since` is passed. The MCP `audit` and `decision_surface` tools and the audit of the Rust API read it when the call names no base, before the detected base. A malformed value is a hard error. | auto-detected | `FALLOW_AUDIT_BASE=upstream/main` |
+| `FALLOW_AUDIT_BASE` | Pins the `fallow audit` comparison base ref when no `--base`/`--changed-since` is passed. Audit compares with the merge base of this ref and `HEAD`. The MCP `audit` and `decision_surface` tools and the audit of the Rust API read it when the call names no base, before the detected base. A malformed value is a hard error. | auto-detected | `FALLOW_AUDIT_BASE=upstream/main` |
 | `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS` | GC threshold in days for reusable audit base-snapshot caches and for the base-snapshot files in the project cache directory (audit also keeps only the newest 32 of those files); `0` disables the age-based sweep. Wins over the `audit.cacheMaxAgeDays` config field; invalid values log a warning and fall back to config / default. The first audit sweep in each hour also reclaims abandoned cache entries minted under other repo identities (deleted or moved repos, other git worktrees) once they age past this threshold; entries whose recorded owner root still exists are skipped and stay governed by that repo's own setting, so its `0` (never sweep) cannot be defeated from the outside. `fallow config cache prune` applies the same policy on demand and reports per-entry decisions; its `--max-age-days` flag overrides this variable for one invocation. | `30` | `FALLOW_AUDIT_CACHE_MAX_AGE_DAYS=7` |
 | `FALLOW_AUDIT_CACHE_MAX_SIZE_MB` | Size cap in MiB for the reusable audit base-snapshot caches of one repository. After the age-based sweep, audit keeps the most recently used entries of the repository that fit the cap and removes the others with the `over-capacity` reason. The entry of the current run always stays, and entries of other repositories never count. Each entry records its size in a `.size` sidecar when audit builds it. `0` disables the size cap. Wins over the `audit.cacheMaxSizeMb` config field; invalid values log a warning and fall back to config / default. The `--max-size-mb` flag of `fallow config cache prune` overrides this variable for one invocation. | `10240` | `FALLOW_AUDIT_CACHE_MAX_SIZE_MB=2048` |
 | `FALLOW_IMPACT_STORE_MAX_AGE_DAYS` | Expiry threshold in days for per-project `fallow project impact` stores. An expired store keeps an explicit enable, disable or declined opt-in and loses its history. Unset/`0` keeps every store forever. | unset | `FALLOW_IMPACT_STORE_MAX_AGE_DAYS=90` |
@@ -153,6 +159,7 @@ use explicit options and config. The language server uses the
 | `FALLOW_CI_FINDINGS` | Private JSON analysis setting from the Action input `findings-gate` or GitLab variable `FALLOW_FINDINGS_GATE`. Use `--no-findings-gate` on the CLI to disable default gates in any format. Explicit gates stay active. | unset | `FALLOW_CI_FINDINGS=true` |
 | `FALLOW_CI_BASELINE` | With `FALLOW_CI_FINDINGS` set, a combined run or audit loads the sections of this file for the selected analyses. | unset | `FALLOW_CI_BASELINE=baseline.json` |
 | `FALLOW_CI_EMPTY_ANALYSIS` | With `FALLOW_CI_FINDINGS` set, require at least one source file in the analysis. The `empty-analysis` gate follows `--report-only`. | `false` | `FALLOW_CI_EMPTY_ANALYSIS=true` |
+| `FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE` | With `FALLOW_CI_FINDINGS` set, path to a regular file that lists absolute paths of allowlisted Action output artifacts. Fallow excludes only those exact untracked files from changed-file discovery. Tracked changes and user files stay included. | unset | `FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE=/tmp/fallow-scope/action-artifacts.XXXXXX` |
 | `FALLOW_MAX_COMMENTS` | Maximum number of inline review comments emitted by `review-github`/`review-gitlab`. CI-integration plumbing: the bundled GitHub Action sets it from its `max-comments` input and the GitLab template wires it through its job configuration, so you normally tune those surfaces instead of exporting this variable yourself. Sticky summary comments are not counted against this limit. | `50` | `FALLOW_MAX_COMMENTS=30` |
 | `FALLOW_SUMMARY_SCOPE` | Summary scope for `pr-comment-github`/`pr-comment-gitlab`: `all` keeps project-level dependency/catalog/override findings outside the diff filter; `diff` applies the diff filter to them too. | `all` | `FALLOW_SUMMARY_SCOPE=diff` |
 | `FALLOW_PR_COMMENT_LAYOUT` | Sticky PR comment layout: `default`, `compact`, `gate-only`, or `details`. Useful when teams prefer provider-native checks and want less Markdown in the PR conversation. | `default` | `FALLOW_PR_COMMENT_LAYOUT=gate-only` |

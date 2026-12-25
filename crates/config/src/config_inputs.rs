@@ -116,8 +116,24 @@ impl ConfigInputs {
             .rule_pack_paths
             .iter()
             .map(|path| (&self.rule_pack_root, self.rule_pack_root.join(path)));
-        let files = plugin_files
+        let pnpm_workspace_path = self.root.join("pnpm-workspace.yaml");
+        let pnpm_workspace_bytes = fallow_io::read_guard::read_bytes_inside(
+            &self.root,
+            &pnpm_workspace_path,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .ok();
+        let pnpm_include_paths = pnpm_workspace_bytes
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .map(crate::pnpm_workspace_include_paths_from_source)
+            .unwrap_or_default();
+        let pnpm_include_files = pnpm_include_paths
+            .into_iter()
+            .map(|relative| (&self.root, self.root.join(relative)));
+        let mut files: Vec<(PathBuf, Option<Vec<u8>>)> = plugin_files
             .chain(pack_files)
+            .chain(pnpm_include_files)
             .map(|(guard_root, path)| {
                 let content = fallow_io::read_guard::read_bytes_inside(
                     guard_root,
@@ -128,6 +144,9 @@ impl ConfigInputs {
                 (path, content)
             })
             .collect();
+        if pnpm_workspace_bytes.is_some() {
+            files.push((pnpm_workspace_path, pnpm_workspace_bytes));
+        }
         let dirs = self
             .auto_discover_dirs
             .iter()
@@ -253,6 +272,65 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("the snapshot must not wait on a pipe");
         assert!(snapshot.files.iter().all(|(_, content)| content.is_none()));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn an_edit_to_an_included_pnpm_catalog_file_changes_the_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".config/pnpm")).unwrap();
+        std::fs::write(
+            root.join("pnpm-workspace.yaml"),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./.config/pnpm/catalog.yaml: [catalogs]\n",
+        )
+        .unwrap();
+        let inputs = inputs(root, "{}");
+        let missing = inputs.snapshot();
+
+        std::fs::write(
+            root.join(".config/pnpm/catalog.yaml"),
+            "catalogs:\n  ui:\n    react: ^18.0.0\n",
+        )
+        .unwrap();
+        let created = inputs.snapshot();
+        assert_ne!(
+            missing, created,
+            "creating the included catalog file must invalidate"
+        );
+
+        std::fs::write(
+            root.join(".config/pnpm/catalog.yaml"),
+            "catalogs:\n  ui:\n    react: ^19.0.0\n",
+        )
+        .unwrap();
+        let edited = inputs.snapshot();
+        assert_ne!(
+            created, edited,
+            "editing the included catalog file must invalidate"
+        );
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn scalar_star_pnpm_include_invalidates_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("pnpm-workspace.yaml"),
+            "packages:\n  - 'packages/*'\ninclude:\n  ./deps.yaml: '*'\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("deps.yaml"), "catalog:\n  react: ^18.0.0\n").unwrap();
+        let inputs = inputs(root, "{}");
+        let before = inputs.snapshot();
+
+        std::fs::write(root.join("deps.yaml"), "catalog:\n  react: ^19.0.0\n").unwrap();
+        assert_ne!(
+            before,
+            inputs.snapshot(),
+            "scalar '*' include must be tracked in ConfigInputsSnapshot"
+        );
     }
 
     #[test]

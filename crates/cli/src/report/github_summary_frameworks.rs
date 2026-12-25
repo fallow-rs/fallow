@@ -56,7 +56,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
                         s(it, "function_name"),
                         crate::report::github::constant_parameter_label(it)
                     )),
-                    markdown_table_text(s(it, "reason")),
+                    markdown_table_prose(s(it, "reason")),
                     it.get("value")
                         .and_then(|value| value.get("text"))
                         .and_then(Value::as_str)
@@ -158,7 +158,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
                 format!(
                     "| {} | {} | {} |",
                     path_line_cell(it),
-                    code_cell(it, "route_dir"),
+                    path_cell(it, "route_dir"),
                     code_cell(it, "key_name"),
                 )
             },
@@ -188,7 +188,7 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             row: |it| {
                 format!(
                     "| {} | {} | {} |",
-                    code_cell(it, "path"),
+                    path_cell(it, "path"),
                     num(it, "line"),
                     stale_suppression_description(it),
                 )

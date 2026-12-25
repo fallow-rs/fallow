@@ -192,6 +192,7 @@ fn envelope_schema_versions_are_exact_and_independent() {
     for name in [
         "CoverageAnalyzeSchemaVersion",
         "CrossRepoImpactSchemaVersion",
+        "ImpactMutationSchemaVersion",
         "ImpactReportSchemaVersion",
         "SecuritySchemaVersion",
     ] {
@@ -265,6 +266,36 @@ const REGISTERED_VARIANTS: &[(&str, &str)] = &[
     ("MutationClaims", "MutationClaimsOutput"),
     ("MutationLaws", "MutationLawsOutput"),
     ("MutationVerifyTests", "MutationVerifyTestsOutput"),
+    ("AgentInstall", "AgentSetupOutput"),
+    ("AgentUninstall", "AgentSetupOutput"),
+    ("AgentStatus", "AgentStatusOutput"),
+    ("HooksStatus", "HooksStatusOutput"),
+    ("HooksInstall", "HooksActionOutput"),
+    ("HooksUninstall", "HooksActionOutput"),
+    ("Recommendation", "RecommendationOutput"),
+    ("CacheStatus", "CacheStatusOutput"),
+    ("AuditCacheRemove", "AuditCacheRemoveOutput"),
+    ("AuditCachePrune", "AuditCachePruneOutput"),
+    ("BaselinesPrune", "BaselinesPruneOutput"),
+    ("PluginCheck", "PluginCheckOutput"),
+    ("RulePackInit", "RulePackInitOutput"),
+    ("RulePackList", "RulePackListOutput"),
+    ("RulePackTest", "RulePackTestOutput"),
+    ("ResolvedRun", "ResolvedRunView"),
+    ("Guard", "GuardReport"),
+    ("MigrateV4", "MigrateV4Output"),
+    ("LicenseStatus", "LicenseStatusOutput"),
+    ("LicenseActivate", "LicenseStatusOutput"),
+    ("LicenseRefresh", "LicenseStatusOutput"),
+    ("LicenseDeactivate", "LicenseStatusOutput"),
+    ("CloudLogin", "CloudLoginOutput"),
+    ("CloudLogout", "CloudLogoutOutput"),
+    ("TelemetryStatus", "TelemetryStatusOutput"),
+    ("TelemetryEnable", "TelemetrySettingOutput"),
+    ("TelemetryDisable", "TelemetrySettingOutput"),
+    ("TelemetryInspect", "TelemetryInspectOutput"),
+    ("TelemetryInspectExample", "TelemetryInspectExampleOutput"),
+    ("Feedback", "FeedbackOutput"),
 ];
 
 #[expect(
@@ -319,6 +350,36 @@ fn variant_count_is_locked(value: &FallowOutput<EngineCloneMetadata>) -> &'stati
         FallowOutput::MutationClaims(_) => "MutationClaims",
         FallowOutput::MutationLaws(_) => "MutationLaws",
         FallowOutput::MutationVerifyTests(_) => "MutationVerifyTests",
+        FallowOutput::AgentInstall(_) => "AgentInstall",
+        FallowOutput::AgentUninstall(_) => "AgentUninstall",
+        FallowOutput::AgentStatus(_) => "AgentStatus",
+        FallowOutput::HooksStatus(_) => "HooksStatus",
+        FallowOutput::HooksInstall(_) => "HooksInstall",
+        FallowOutput::HooksUninstall(_) => "HooksUninstall",
+        FallowOutput::Recommendation(_) => "Recommendation",
+        FallowOutput::CacheStatus(_) => "CacheStatus",
+        FallowOutput::AuditCacheRemove(_) => "AuditCacheRemove",
+        FallowOutput::AuditCachePrune(_) => "AuditCachePrune",
+        FallowOutput::BaselinesPrune(_) => "BaselinesPrune",
+        FallowOutput::PluginCheck(_) => "PluginCheck",
+        FallowOutput::RulePackInit(_) => "RulePackInit",
+        FallowOutput::RulePackList(_) => "RulePackList",
+        FallowOutput::RulePackTest(_) => "RulePackTest",
+        FallowOutput::ResolvedRun(_) => "ResolvedRun",
+        FallowOutput::Guard(_) => "Guard",
+        FallowOutput::MigrateV4(_) => "MigrateV4",
+        FallowOutput::LicenseStatus(_) => "LicenseStatus",
+        FallowOutput::LicenseActivate(_) => "LicenseActivate",
+        FallowOutput::LicenseRefresh(_) => "LicenseRefresh",
+        FallowOutput::LicenseDeactivate(_) => "LicenseDeactivate",
+        FallowOutput::CloudLogin(_) => "CloudLogin",
+        FallowOutput::CloudLogout(_) => "CloudLogout",
+        FallowOutput::TelemetryStatus(_) => "TelemetryStatus",
+        FallowOutput::TelemetryEnable(_) => "TelemetryEnable",
+        FallowOutput::TelemetryDisable(_) => "TelemetryDisable",
+        FallowOutput::TelemetryInspect(_) => "TelemetryInspect",
+        FallowOutput::TelemetryInspectExample(_) => "TelemetryInspectExample",
+        FallowOutput::Feedback(_) => "Feedback",
     }
 }
 
@@ -445,7 +506,8 @@ fn every_command_envelope_kind_is_a_schema_kind() {
 
 /// `fallow architecture` serializes the dead-code structs, so its schema
 /// definitions must keep the dead-code body: the same properties, the same
-/// required list, and the same property schemas except `schema_version`.
+/// required list, and the same property schemas except `schema_version` and
+/// the `summary` of `ArchitectureOutput`.
 #[test]
 fn architecture_envelopes_share_the_dead_code_body() {
     let derived = derived_definitions_for_drift();
@@ -494,6 +556,16 @@ fn architecture_envelopes_share_the_dead_code_body() {
                         .and_then(Value::as_str),
                     Some("#/definitions/ArchitectureSchemaVersion"),
                     "{architecture}.schema_version must reference its own version"
+                );
+                continue;
+            }
+            if name == "summary" && *architecture == "ArchitectureOutput" {
+                assert_eq!(
+                    architecture_properties[name]
+                        .get("$ref")
+                        .and_then(Value::as_str),
+                    Some("#/definitions/ArchitectureSummary"),
+                    "{architecture}.summary must have the counts of the architecture rules"
                 );
                 continue;
             }

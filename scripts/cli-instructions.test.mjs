@@ -56,6 +56,58 @@ test("config lists one benchmark per project, command and cache state", () => {
   }
 });
 
+test("the challenge suite measures cold dead-code runs with the default thread count", () => {
+  const work = makeTempDir("fallow-cli-challenge-");
+  const options = ["--suite", "challenge", "--fallow-bin", "/opt/fallow", "--work-dir", work];
+  const result = run(["config", ...options]);
+  assert.equal(result.status, 0, result.stderr);
+
+  const entries = parseConfig(result.stdout);
+  assert.deepEqual(
+    entries.map((entry) => entry.name),
+    ["vue-core", "query", "astro", "next.js"].map((project) => `cli ${project} dead-code (cold)`),
+  );
+  for (const { name, exec } of entries) {
+    const project = name.split(" ")[1];
+    const report = join(work, "reports", `${project}-dead-code-cold.json`);
+    const config = join(work, "fallow-bench.json");
+    // The full tail of the command, so an added flag such as --threads fails.
+    const command = `sh ${report} /opt/fallow dead-code --quiet --format json --config ${config} --root ${join(work, project)} --no-cache`;
+    assert.ok(exec.endsWith(command), exec);
+    assert.match(exec, /export CI=true FALLOW_SUGGESTIONS=off;/u, name);
+  }
+
+  const unknown = run(["config", "--suite", "other", "--fallow-bin", "/opt/fallow"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /Unknown suite: other/u);
+});
+
+// An entry can skip the analysis only while it is measured. Its reports then
+// look valid but do not hold the findings of the base binary.
+test("check-reports compares the measured reports with a base binary", () => {
+  const work = makeTempDir("fallow-cli-base-");
+  mkdirSync(join(work, "reports"));
+  const base = join(work, "base");
+  const head = join(work, "head");
+  const report = (elapsed, extra) =>
+    `echo '{"kind":"dead-code","elapsed_ms":${elapsed},"_meta":{"telemetry":{"analysis_run_id":"run_${elapsed}"}},${extra}}'`;
+  writeExecutable(base, report(9, '"unused_files":["a.ts"]'));
+  const options = ["--suite", "challenge", "--fallow-bin", head, "--work-dir", work];
+  const check = (body) => {
+    writeExecutable(head, body);
+    for (const { exec } of parseConfig(run(["config", ...options]).stdout)) {
+      assert.equal(spawnSync("sh", ["-c", exec]).status, 0);
+    }
+    return run(["check-reports", ...options, "--base-bin", base]);
+  };
+
+  const same = check(report(3, '"unused_files":["a.ts"]'));
+  assert.equal(same.status, 0, same.stderr);
+  const skipped = check(report(0, '"skipped":true'));
+  assert.equal(skipped.status, 1);
+  assert.match(skipped.stderr, /'cli vue-core dead-code \(cold\)' reported other results/u);
+});
+
 // The CPU simulation rejects a measured process that starts a child process.
 // `benchmark_dead_code_run_starts_no_git_process` in
 // crates/cli/tests/integration/check_tests.rs proves that dead-code starts

@@ -2,26 +2,6 @@
 
 use super::*;
 
-/// The `baseline_staleness.format` value of a legacy baseline.
-const LEGACY_BASELINE_FORMAT: &str = "legacy";
-
-/// What a run learned when it loaded one baseline file, beyond the counts of
-/// [`BaselineStaleness`].
-#[derive(Clone, Copy, Debug)]
-pub struct LoadedBaselineFacts {
-    /// Which channels stop this run from judging the file.
-    pub scope_reasons: fallow_output::BaselineScopeReasons,
-    /// True when another command saved the file.
-    pub unrecognised_format: bool,
-    /// The known command that saved the file, when it is not the command that
-    /// read it.
-    pub saved_by: Option<BaselineKind>,
-    /// True when the file uses a legacy key form.
-    pub legacy_keys: bool,
-    /// Where the path of the file came from.
-    pub source: Option<fallow_output::BaselineSource>,
-}
-
 /// One run's view of a loaded baseline: everything needed to decide whether the
 /// baseline still describes the project.
 ///
@@ -116,25 +96,16 @@ impl BaselineStaleness {
     /// `health` can follow a file move; the commands that match entries by
     /// fingerprint pass `0`.
     ///
-    /// `scope_reasons` and `unrecognised_format` come from the caller because
-    /// only the command knows which channels it read and which format it read
-    /// the file as; this struct carries the counts the analysis needs and
-    /// nothing more. `change_scoped` and `scope_reasons` must agree, which is
-    /// why every caller derives the boolean from the same reason set it passes
-    /// here.
-    ///
-    /// `unrecognised_format` widens `gate_trips` here, at the single site that
-    /// builds it, so the opt-in gate, the exit code, every CI surface that reads
-    /// the boolean and the MCP sentences move together: a file this command
-    /// cannot read as its own suppresses nothing, which no count can express.
-    /// Unlike the count rule it is not suppressed by `change_scoped`, because
-    /// telling a foreign file from this command's own needs no project-wide run.
+    /// `scope_reasons` and `source` come from the caller because only the
+    /// command knows which channels it read and where the path came from.
+    /// `change_scoped` and `scope_reasons` must agree, which is why every
+    /// caller derives the boolean from the same reason set it passes here.
     #[must_use]
-    pub(crate) fn to_envelope(
+    pub fn to_envelope(
         self,
         moved_entries: usize,
         scope_reasons: fallow_output::BaselineScopeReasons,
-        unrecognised_format: bool,
+        source: Option<fallow_output::BaselineSource>,
     ) -> fallow_output::BaselineStaleness {
         debug_assert_eq!(
             self.change_scoped,
@@ -160,36 +131,14 @@ impl BaselineStaleness {
                     fallow_output::BaselineStalenessAdvisory::Partial
                 }
             },
-            gate_trips: self.trips_gate() || unrecognised_format,
+            gate_trips: self.trips_gate(),
             moved_entries,
-            unrecognised_format,
+            unrecognised_format: false,
             saved_by: None,
             format: None,
             scope_reasons,
-            source: None,
+            source,
         }
-    }
-
-    /// This run's view of a loaded baseline, for the JSON envelope, with the
-    /// facts of the load that the counts do not carry.
-    #[must_use]
-    pub fn to_loaded_envelope(
-        &self,
-        moved_entries: usize,
-        facts: LoadedBaselineFacts,
-    ) -> fallow_output::BaselineStaleness {
-        let mut envelope = self.to_envelope(
-            moved_entries,
-            facts.scope_reasons,
-            facts.unrecognised_format,
-        );
-        envelope.saved_by = facts
-            .saved_by
-            .filter(|_| facts.unrecognised_format)
-            .map(BaselineKind::as_str);
-        envelope.format = facts.legacy_keys.then_some(LEGACY_BASELINE_FORMAT);
-        envelope.source = facts.source;
-        envelope
     }
 }
 

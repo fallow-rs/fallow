@@ -18,11 +18,12 @@ use fallow_output::{
 };
 use fallow_types::envelope::ToolVersion;
 
-use super::mutation::{ProgrammaticResult, guard_cache_dir, plan_for, take_worktree_snapshot};
+use super::mutation::{ProgrammaticResult, plan_for};
 use super::mutation_test_sides::{
     DryRun, RunContext, Side, copy_into, create_snapshot, current_snapshot, git_output,
     run_context, stderr_line, worktree_changed_paths,
 };
+use super::mutation_worktree::{guard_cache_dir, take_worktree_snapshot};
 use crate::mutation::claims::{RUNS_PER_SIDE, run_outcome, side};
 use crate::mutation::verify_tests::{base_verdict, head_verdict, summarize, verify_tests_error};
 use crate::mutation::{MutationRunOptions, MutationRunScope, MutationVerifyTestsOptions};

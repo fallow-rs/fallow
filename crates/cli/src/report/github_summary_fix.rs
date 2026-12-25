@@ -23,7 +23,7 @@ const SKIP_CLAUSES: [(&str, &str, &str); 10] = [
     (
         "skipped_low_confidence_dependencies",
         "kept ",
-        " declared package(s) whose only import may sit in a file this run did not fully read",
+        " declared package(s) that a file this run did not fully read or a package script may still need",
     ),
     (
         "skipped_low_confidence_members",
@@ -104,7 +104,11 @@ fn push_fix_details(out: &mut String, exports: &[&Value], dependencies: &[&Value
         out.push_str(&fix_detail_block("Export removals", exports, |it| {
             format!(
                 "- {} - {}",
-                markdown_code_span(&format!("{}:{}", s(it, "path"), num(it, "line"))),
+                markdown_code_span(&format!(
+                    "{}:{}",
+                    display_summary_path(s(it, "path")),
+                    num(it, "line")
+                )),
                 markdown_code_span(s(it, "name"))
             )
         }));
@@ -119,7 +123,7 @@ fn push_fix_details(out: &mut String, exports: &[&Value], dependencies: &[&Value
                     "- {} from {} in {}",
                     markdown_code_span(s(it, "package")),
                     markdown_code_span(s(it, "location")),
-                    markdown_code_span(s(it, "file")),
+                    markdown_code_span(&display_summary_path(s(it, "file"))),
                 )
             },
         ));

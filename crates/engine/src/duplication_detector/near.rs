@@ -882,16 +882,21 @@ pub(super) fn suppress_exact_covered_near_groups(
     exact_groups: &[CloneGroup],
 ) {
     near_groups.retain(|near| {
-        !exact_groups.iter().any(|exact| {
-            near.instances.iter().all(|near_instance| {
-                exact.instances.iter().any(|exact_instance| {
-                    exact_instance.file == near_instance.file
-                        && location_starts_before(exact_instance, near_instance)
-                        && location_ends_after(exact_instance, near_instance)
-                })
-            })
-        })
+        !exact_groups
+            .iter()
+            .any(|exact| instances_cover(&exact.instances, &near.instances))
     });
+}
+
+/// Whether each instance of `inner` lies in an instance of `outer`.
+pub(super) fn instances_cover(outer: &[CloneInstance], inner: &[CloneInstance]) -> bool {
+    inner.iter().all(|inner| {
+        outer.iter().any(|outer| {
+            outer.file == inner.file
+                && location_starts_before(outer, inner)
+                && location_ends_after(outer, inner)
+        })
+    })
 }
 
 fn location_starts_before(left: &CloneInstance, right: &CloneInstance) -> bool {
@@ -922,12 +927,12 @@ mod tests {
             hashed_tokens,
             file_tokens,
             metadata: None,
-            cache_hit: false,
             suppressions: Vec::new(),
             range_problems: Vec::new(),
             file_suppressed: false,
             detail: super::super::TokenDetail::Full,
             source_digest: None,
+            parse_problem: None,
         }
     }
 

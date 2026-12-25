@@ -4,6 +4,7 @@
 //! it maps one command line, one Action input or one GitLab variable to its
 //! new form. `invocation_files.rs` applies it to project files.
 
+use super::health_gates::HealthGateOptions;
 use super::paths;
 
 /// A v3 rule flag (without `--`) and the v4 rule names that select the same
@@ -271,55 +272,12 @@ impl Quoting {
 /// a longer quoted argument is not a flag. A redirection starts a new word. A
 /// `#` at the start of a word ends the line: the rest is a comment.
 fn commands(line: &str) -> Vec<Vec<Token<'_>>> {
-    let mut out = vec![Vec::new()];
-    let mut start = None::<usize>;
-    let mut quoting = Quoting::default();
-    for (index, &byte) in line.as_bytes().iter().enumerate() {
-        if quoting.covers(byte) {
-            start.get_or_insert(index);
-            continue;
-        }
-        if byte == b'#' && start.is_none() {
-            break;
-        }
-        // A line break ends a command, as in a script with several lines.
-        let separator = matches!(byte, b';' | b'|' | b'&' | b'\n' | b'\r');
-        if byte.is_ascii_whitespace() || separator {
-            if let Some(from) = start.take() {
-                push_token(&mut out, line, from, index);
-            }
-            if separator {
-                out.push(Vec::new());
-            }
-            continue;
-        }
-        // `health>out.json` is a value and a redirection. `2>` is one word.
-        if matches!(byte, b'<' | b'>')
-            && let Some(from) = start.filter(|&from| is_value(&line[from..index]))
-        {
-            push_token(&mut out, line, from, index);
-            start = None;
-        }
-        start.get_or_insert(index);
-    }
-    if let Some(from) = start {
-        push_token(&mut out, line, from, line.len());
-    }
-    out.retain(|command| !command.is_empty());
+    let mut out = grouped_commands(line);
+    ungroup(&mut out);
     for command in &mut out {
         unquote_names(command);
     }
     out
-}
-
-/// Whether the text before a `<` or `>` is a word of its own, and not a file
-/// descriptor, the first half of `>>` or a part of a `<dir>` placeholder.
-fn is_value(text: &str) -> bool {
-    !text.contains('<')
-        && !text.ends_with('=')
-        && !text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'>')
 }
 
 /// The shell removes the quotes of `"--only"` and `"fallow"`. Remove them
@@ -392,45 +350,6 @@ fn windows_variable(text: &str) -> bool {
     false
 }
 
-fn push_token<'a>(out: &mut [Vec<Token<'a>>], line: &'a str, start: usize, end: usize) {
-    if let Some(command) = out.last_mut() {
-        command.push(Token {
-            start,
-            end,
-            text: &line[start..end],
-            quote: 0,
-        });
-    }
-}
-
-/// Whether the words before `fallow` start it as a command: nothing, a
-/// variable assignment, a shell word such as `exec` or `if`, or a package
-/// runner such as `npx`, `pnpm exec`, `yarn dlx` or `bunx`, with its options.
-fn command_position(prefix: &[Token<'_>]) -> bool {
-    let words: Vec<&str> = prefix
-        .iter()
-        .map(|token| token.text)
-        .skip_while(|word| {
-            matches!(
-                *word,
-                "exec" | "command" | "time" | "if" | "then" | "else" | "do" | "!"
-            ) || word.split_once('=').is_some_and(|(name, _)| {
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            })
-        })
-        .filter(|word| !word.starts_with('-'))
-        .collect();
-    matches!(
-        words.as_slice(),
-        [] | ["npx" | "bunx" | "pnpx" | "pnpm" | "yarn"]
-            | ["pnpm" | "yarn", "exec" | "dlx"]
-            | ["npm" | "bun", "exec" | "x"]
-    )
-}
-
 /// Whether `fallow architecture` takes an option, by its name before `=`.
 fn architecture_accepts(option: &str) -> bool {
     use clap::CommandFactory as _;
@@ -458,6 +377,19 @@ fn architecture_accepts(option: &str) -> bool {
     });
     let name = option.split('=').next().unwrap_or(option);
     options.iter().any(|known| known == name)
+}
+
+/// Whether a launcher pins a fallow v3 package spec (such as `fallow@3`,
+/// `fallow@3.59.1`, `fallow@^3`, or `@fallow-rs/fallow@3.59.1`).
+fn is_v3_pinned_launcher(token: &str) -> bool {
+    let name = token.rsplit(['/', '\\']).next().unwrap_or(token);
+    let Some(spec) = name.strip_prefix("fallow@") else {
+        return false;
+    };
+    let trimmed = spec.trim_start_matches(['^', '~', '=', 'v', 'V']);
+    trimmed
+        .strip_prefix('3')
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
 }
 
 /// Whether a token starts Fallow: `fallow`, a path that ends in `/fallow`,
@@ -643,6 +575,77 @@ pub(super) fn duplication_threshold(script: &str) -> Option<Threshold> {
     })
 }
 
+/// Valid v3 bare duplication override flags removed in v4 and their config keys.
+const BARE_DUPLICATION_OVERRIDES: &[(&str, &str)] = &[
+    ("--dupes-mode", "duplication.mode"),
+    ("--dupes-near", "duplication.near: true"),
+    ("--dupes-min-tokens", "duplication.minTokens"),
+    ("--dupes-min-lines", "duplication.minLines"),
+    ("--dupes-min-occurrences", "duplication.minOccurrences"),
+    ("--dupes-skip-local", "duplication.skipLocal: true"),
+    ("--dupes-cross-language", "duplication.crossLanguage: true"),
+    ("--dupes-ignore-imports", "duplication.ignoreImports: true"),
+    (
+        "--dupes-no-ignore-imports",
+        "duplication.ignoreImports: false",
+    ),
+    (
+        "--dupes-ignore-symlinks",
+        "duplication.ignoreSymlinks: true",
+    ),
+    (
+        "--dupes-no-ignore-symlinks",
+        "duplication.ignoreSymlinks: false",
+    ),
+];
+
+/// Return actionable config migration notes for removed v3 bare duplication
+/// override flags (`--dupes-mode`, `--dupes-min-tokens`, `--dupes-min-lines`,
+/// `--dupes-no-ignore-symlinks`, `--dupes-ignore-imports`).
+pub(super) fn bare_duplication_override_notes(script: &str) -> Vec<String> {
+    if !script.contains("--dupes-") {
+        return Vec::new();
+    }
+    let script = script.replace("\\\r\n", "").replace("\\\n", "");
+    let mut seen: Vec<(&str, &str)> = Vec::new();
+    for line in script.lines() {
+        for tokens in commands(line) {
+            let Some(start) = tokens.iter().position(|token| is_fallow(token.text)) else {
+                continue;
+            };
+            if !command_position(&tokens[..start]) {
+                continue;
+            }
+            let args = options_part(&tokens[start + 1..]);
+            if first_subcommand(args).is_some() {
+                continue;
+            }
+            for token in args {
+                let flag = token.text.split('=').next().unwrap_or(token.text);
+                if let Some(&entry) = BARE_DUPLICATION_OVERRIDES
+                    .iter()
+                    .find(|(name, _)| *name == flag)
+                    && !seen.contains(&entry)
+                {
+                    seen.push(entry);
+                }
+            }
+        }
+    }
+    seen.into_iter()
+        .map(|(flag, setting)| {
+            let near = if flag == "--dupes-near" {
+                " In v4, near matches do not count in the duplication percentage or in a gate."
+            } else {
+                ""
+            };
+            format!(
+                "V4 has no `{flag}` option on combined runs. Set `{setting}` in the config and remove `{flag}` from this command.{near}"
+            )
+        })
+        .collect()
+}
+
 /// Whether a threshold value gates the run. A variable can hold a number.
 pub(super) fn arms_threshold(value: &str) -> bool {
     value.trim_matches(['"', '\'']).parse() != Ok(0.0)
@@ -768,6 +771,11 @@ fn is_audit(tokens: &[Token<'_>]) -> bool {
     first_subcommand(tokens).is_some_and(|index| tokens[index].text == "audit")
 }
 
+fn is_dead_code(tokens: &[Token<'_>]) -> bool {
+    first_subcommand(tokens)
+        .is_some_and(|index| matches!(tokens[index].text, "dead-code" | "check"))
+}
+
 fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
     tokens.iter().find_map(|token| match token.text {
         "--fail-on-warnings" | "--fail-on-findings" => Some(true),
@@ -779,8 +787,7 @@ fn explicit_audit_policy(tokens: &[Token<'_>]) -> Option<bool> {
 /// An explicit format takes precedence over the SARIF default of `--ci`.
 fn ci_output_flags(tokens: &[Token<'_>]) -> &'static str {
     let format = tokens.iter().any(|token| {
-        token.text == "--format"
-            || token.text.starts_with("--format=")
+        matches!(token.text.split('=').next(), Some("--format" | "--output"))
             || token.text.starts_with("-f")
     });
     let quiet = tokens
@@ -936,13 +943,29 @@ pub(super) fn wrapper_args(
             command.is_empty() && expands_architecture(tokens) && !expands_architecture(inputs);
         changes.extend(analysis_option_changes(extra, expand));
         if command == "audit" {
-            changes.extend(dupes_baseline_changes(extra));
+            changes.extend(duplication_args::dupes_baseline_changes(extra));
         }
         expand
     } else {
+        if matches!(command, "dead-code" | "check") {
+            let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
+            changes.extend(include_dupes_changes(extra));
+        }
         false
     };
+    changes.extend(
+        removed_options::wrapper_changes(&line, tokens)?
+            .into_iter()
+            .filter(|change| change.0 >= prefix.len()),
+    );
     let mut notices = unread_args::check_from(&line, tokens, prefix.len(), &mut changes)?;
+    notices.extend(removed_options::wrapper_notices(tokens));
+    if matches!(command, "dupes" | "duplication") {
+        let extra = &tokens[tokens.partition_point(|token| token.start < prefix.len())..];
+        let (mode_edits, mode_notices) = duplication_args::mode_changes(extra);
+        changes.extend(mode_edits);
+        notices.extend(mode_notices);
+    }
     if expand_notice {
         notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
     }
@@ -958,42 +981,19 @@ pub(super) fn wrapper_args(
     })
 }
 
-fn dupes_baseline_changes(tokens: &[Token<'_>]) -> Vec<Change> {
+#[path = "duplication_args.rs"]
+mod duplication_args;
+
+fn include_dupes_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
+    if is_dead_code(tokens) { tokens } else { &[] }
+}
+
+fn include_dupes_changes(tokens: &[Token<'_>]) -> Vec<Change> {
     tokens
         .iter()
-        .filter_map(|token| {
-            let (flag, rest) = token
-                .text
-                .split_at(token.text.find('=').unwrap_or(token.text.len()));
-            (flag == "--dupes-baseline")
-                .then(|| token.replace(format!("--duplication-baseline{rest}")))
-        })
+        .filter(|token| token.text == "--include-dupes")
+        .map(|token| token.replace("--include-duplication".to_owned()))
         .collect()
-}
-
-/// The words in which `--dupes-baseline` belongs to `audit`, `review`,
-/// `baselines prune` or `config baselines prune`.
-fn dupes_baseline_args<'a, 'b>(tokens: &'a [Token<'b>]) -> &'a [Token<'b>] {
-    dupes_baseline_subcommand_end(tokens).map_or(&[], |index| &tokens[index + 1..])
-}
-
-fn dupes_baseline_subcommand_end(tokens: &[Token<'_>]) -> Option<usize> {
-    let index = first_subcommand(tokens)?;
-    let tail = &tokens[index + 1..];
-    match tokens[index].text {
-        "audit" | "review" => Some(index),
-        "baselines" => first_word(tail)
-            .filter(|&pos| tail[pos].text == "prune")
-            .map(|pos| index + 1 + pos),
-        "config" => {
-            let baselines = first_word(tail).filter(|&pos| tail[pos].text == "baselines")?;
-            let after_baselines = &tail[baselines + 1..];
-            first_word(after_baselines)
-                .filter(|&pos| after_baselines[pos].text == "prune")
-                .map(|pos| index + 1 + baselines + 1 + pos)
-        }
-        _ => None,
-    }
 }
 
 fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change> {
@@ -1004,7 +1004,11 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
     let drop_issues =
         audit && (preserve || policy.is_some() || tokens.iter().any(|token| token.text == "--ci"));
     let mut changes = summary_changes(line, tokens);
-    changes.extend(dupes_baseline_changes(dupes_baseline_args(tokens)));
+    changes.extend(duplication_args::dupes_baseline_changes(
+        duplication_args::dupes_baseline_args(tokens),
+    ));
+    changes.extend(include_dupes_changes(include_dupes_args(tokens)));
+    changes.extend(duplication_args::changes_for_command(tokens));
     for token in tokens {
         let (flag, rest) = token
             .text
@@ -1030,7 +1034,8 @@ fn renamed_flags(line: &str, tokens: &[Token<'_>], preserve: bool) -> Vec<Change
 /// Locate the first command before looking for section flags. A file named
 /// like a command after a different command must stay a file.
 fn renamed_names(line: &str, tokens: &[Token<'_>], preserve: bool) -> Result<Vec<Change>, String> {
-    let mut changes = renamed_flags(line, tokens, preserve);
+    let mut changes = removed_options::changes(line, tokens)?;
+    changes.extend(renamed_flags(line, tokens, preserve));
     let Some(mut index) = first_subcommand(tokens) else {
         return Ok(changes);
     };
@@ -1145,6 +1150,17 @@ fn takes_value(word: &str) -> bool {
             | "--for"
             | "--mutation-report"
             | "--dupes-baseline"
+            | "--dupes-mode"
+            | "--dupes-min-tokens"
+            | "--dupes-min-lines"
+            | "--dupes-min-occurrences"
+            | "--dupes-threshold"
+            | "--output"
+            | "--branch"
+            | "--trend-from"
+            | "--coverage"
+            | "--coverage-root"
+            | "--churn-file"
             | "--duplication-baseline"
             | "--health-baseline"
             | "--dead-code-baseline"
@@ -1188,6 +1204,23 @@ fn takes_value(word: &str) -> bool {
     }
     false
 }
+
+/// The advice for the removed options of each command of a line, also when a
+/// variable starts the command.
+pub(super) fn removed_option_hints(line: &str, has_step: bool) -> Vec<String> {
+    commands(line)
+        .iter()
+        .filter_map(|tokens| {
+            let launcher = tokens
+                .iter()
+                .position(|token| is_fallow(token.text) || token.text.starts_with('$'))?;
+            Some(removed_options::hints(&tokens[launcher + 1..], has_step))
+        })
+        .flatten()
+        .collect()
+}
+
+pub(super) use removed_options::{is_step as is_removed_option_step, wrapper_hints};
 
 /// Keep the same path advice for invocations that contain shell variables.
 pub(super) fn path_hints(line: &str) -> Vec<String> {
@@ -1382,13 +1415,13 @@ fn audit_notices(options: &[Token<'_>], preserve: bool, notices: &mut Vec<String
 
 /// Preview the default rewrite for one command.
 pub fn rewrite_command(line: &str) -> Rewrite {
-    rewrite_command_inner(line, false, false)
+    rewrite_command_inner(line, quoted_commands::Mode::default())
 }
 
 /// Rewrite each Fallow invocation for `fallow migrate v4`, including v4 health
 /// gate notes and `--preserve-v3-defaults` `--no-findings-gate` rewrites.
-pub(super) fn rewrite_command_for_migration(line: &str, preserve: bool) -> Rewrite {
-    rewrite_command_inner(line, true, preserve)
+pub(super) fn rewrite_command_for_migration(line: &str, gates: HealthGateOptions) -> Rewrite {
+    rewrite_command_inner(line, quoted_commands::Mode::gates(gates))
 }
 
 fn check_invocation(
@@ -1420,8 +1453,22 @@ fn check_invocation(
 #[path = "unread_args.rs"]
 pub mod unread_args;
 
+#[path = "command_words.rs"]
+mod command_words;
+use command_words::{command_position, grouped_commands, ungroup};
+
+#[path = "removed_options.rs"]
+mod removed_options;
+
 #[path = "command_notes.rs"]
 pub(super) mod command_notes;
+
+#[path = "gate_runs.rs"]
+pub(super) mod gate_runs;
+
+#[path = "quoted_commands.rs"]
+pub(super) mod quoted_commands;
+pub use quoted_commands::removed_command_lines;
 
 fn invocation_launcher(
     line: &str,
@@ -1451,12 +1498,56 @@ fn invocation_launcher(
     Ok(Some(launcher))
 }
 
-fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool) -> Rewrite {
+fn manual_skip_reason(invocation: &str, launcher: &str, args: &[Token<'_>]) -> Option<String> {
+    let options = options_part(args);
+    if matches!(summary_action(options), SummaryAction::Mixed) {
+        return Some(format!(
+            "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
+        ));
+    }
+    if is_v3_pinned_launcher(launcher)
+        && !include_dupes_changes(include_dupes_args(options)).is_empty()
+    {
+        return Some(format!(
+            "`{invocation}` pins fallow v3, which does not accept `--include-duplication`. Upgrade the pinned package to v4, then replace `--include-dupes` with `--include-duplication`"
+        ));
+    }
+    if is_v3_pinned_launcher(launcher) && removed_options::needs_v4(options) {
+        return Some(format!(
+            "`{invocation}` pins fallow v3, which does not accept `--production-duplication`. Upgrade the pinned package to v4, then replace `--production-dupes` with `--production-duplication`"
+        ));
+    }
+    None
+}
+
+fn rewrite_command_inner(line: &str, mode: quoted_commands::Mode) -> Rewrite {
     let mut changes: Vec<Change> = Vec::new();
-    let mut skipped = Vec::new();
-    let mut notices = Vec::new();
+    let mut out = Rewrite::default();
+    let commands = commands(line);
+    for tokens in &commands {
+        quoted_commands::check(line, tokens, mode, &mut changes, &mut out);
+    }
+    rewrite_invocations(line, commands, mode, &mut changes, &mut out);
+    if changes.is_empty() && out.skipped.is_empty() {
+        out.skipped = quoted_commands::substitutions(line, mode);
+    }
+    out.text = apply_command_changes(line, changes);
+    out
+}
+
+/// Rewrite the commands of a line that name Fallow outside quotes.
+fn rewrite_invocations(
+    line: &str,
+    commands: Vec<Vec<Token<'_>>>,
+    mode: quoted_commands::Mode,
+    changes: &mut Vec<Change>,
+    Rewrite {
+        notices, skipped, ..
+    }: &mut Rewrite,
+) {
+    let preserve = mode.preserve;
     let continued = line.trim_end().ends_with('\\');
-    for tokens in commands(line) {
+    for tokens in commands {
         let invocation = invocation_text(line, &tokens);
         let launcher = match invocation_launcher(line, &tokens, invocation, continued, preserve) {
             Ok(Some(index)) => index,
@@ -1472,13 +1563,13 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
         // Prose and comments that name Fallow have backticks too.
         let expanded = starts_command && tokens.iter().any(|token| expands(token.text));
         if starts_command {
-            audit_notices(options_part(args), preserve, &mut notices);
-        }
-        if starts_command && matches!(summary_action(options_part(args)), SummaryAction::Mixed) {
-            skipped.push(format!(
-                "`{invocation}` mixes grouped findings for dead code with counts for health in 3.59. No single v4 command keeps both. Run the analyses separately or remove `--summary` to show all findings"
-            ));
-            continue;
+            let options = options_part(args);
+            audit_notices(options, preserve, notices);
+            notices.extend(duplication_args::notices_for_command(options));
+            if let Some(reason) = manual_skip_reason(invocation, tokens[launcher].text, args) {
+                skipped.push(reason);
+                continue;
+            }
         }
         let mut edits = invocation_changes(line, args, preserve);
         let removals =
@@ -1502,18 +1593,17 @@ fn rewrite_command_inner(line: &str, include_health_gates: bool, preserve: bool)
                     notices.push(super::unread::ARCHITECTURE_NOTICE.to_owned());
                 }
                 changes.extend(found);
+                notices.extend(removed_options::notices(options_part(args)));
                 notices.extend(removals);
             }
             Err(reason) => skipped.push(reason),
         }
-        if include_health_gates && starts_command {
-            apply_health_gate_migration(args, expanded, preserve, &mut changes, &mut skipped);
+        if mode.health_gates && starts_command {
+            apply_health_gate_migration(args, expanded, preserve, changes, skipped);
         }
-    }
-    Rewrite {
-        text: apply_command_changes(line, changes),
-        notices,
-        skipped,
+        if starts_command {
+            gate_runs::add_candidates(tokens[launcher].text, args, mode.security, changes);
+        }
     }
 }
 
@@ -1615,12 +1705,39 @@ mod tests {
     }
 
     #[test]
+    fn dead_code_include_dupes_rewrites_to_include_duplication() {
+        assert_eq!(
+            rewrite("fallow check --include-dupes"),
+            "fallow dead-code --include-duplication"
+        );
+        assert_eq!(
+            rewrite("fallow dead-code --include-dupes"),
+            "fallow dead-code --include-duplication"
+        );
+        assert_eq!(
+            rewrite_command("fallow dead-code --include-duplication").text,
+            None
+        );
+        let wrapper = wrapper_args("dead-code", "", "--include-dupes").unwrap();
+        assert_eq!(wrapper.value, "--include-duplication");
+
+        let pinned = rewrite_command("npx fallow@3.59.1 check --include-dupes");
+        assert_eq!(pinned.text, None);
+        assert_eq!(pinned.skipped.len(), 1);
+        assert!(
+            pinned.skipped[0].contains("--include-duplication"),
+            "{:?}",
+            pinned.skipped
+        );
+    }
+
+    #[test]
     fn other_tools_and_other_commands_stay_unchanged() {
         for line in [
             "eslint --unused-exports && tsc",
             "fallow health --only x",
             "fallow dead-code --only-rules unused-export",
-            "fallow dead-code --include-dupes",
+            "fallow health --include-dupes",
             "echo 'fallow dead-code --unused-files'",
         ] {
             assert_eq!(rewrite_command(line).text, None, "{line}");
@@ -1697,10 +1814,10 @@ mod tests {
                 "fallow audit --format sarif --quiet --no-fail-on-findings",
             ),
         ] {
-            let first = super::rewrite_command_for_migration(old, false);
+            let first = super::rewrite_command_for_migration(old, HealthGateOptions::default());
             assert_eq!(first.text.as_deref(), Some(new));
             assert_eq!(
-                super::rewrite_command_for_migration(new, false),
+                super::rewrite_command_for_migration(new, HealthGateOptions::default()),
                 Rewrite::default()
             );
         }
@@ -1724,9 +1841,12 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                super::rewrite_command_for_migration(old, true)
-                    .text
-                    .as_deref(),
+                super::rewrite_command_for_migration(
+                    old,
+                    HealthGateOptions::from_config(true, &serde_json::Value::Null)
+                )
+                .text
+                .as_deref(),
                 Some(new)
             );
         }
@@ -1736,7 +1856,7 @@ mod tests {
     fn dupes_and_fail_on_issues_take_the_v4_names() {
         assert_eq!(
             rewrite("npx fallow dupes --mode mild"),
-            "npx fallow duplication --mode mild"
+            "npx fallow duplication --mode exact"
         );
         assert_eq!(
             rewrite("fallow health --fail-on-issues --format json"),
@@ -1803,6 +1923,35 @@ mod tests {
             rewrite("CI=1 npx -y fallow dead-code --circular-deps --format json"),
             "CI=1 npx -y fallow architecture --only-rules circular-dependency --format json"
         );
+    }
+
+    #[test]
+    fn bun_and_yarn_run_runners_rewrite_fallow_commands() {
+        for (before, after) in [
+            ("bun run fallow dupes", "bun run fallow duplication"),
+            ("bun --bun fallow dupes", "bun --bun fallow duplication"),
+            (
+                "bun run --bun fallow dupes",
+                "bun run --bun fallow duplication",
+            ),
+            ("bun fallow dupes", "bun fallow duplication"),
+            ("yarn run fallow dupes", "yarn run fallow duplication"),
+        ] {
+            let result = rewrite_command(before);
+            assert_eq!(result.text.as_deref(), Some(after), "{before}");
+            assert!(result.skipped.is_empty(), "{before}: {:?}", result.skipped);
+        }
+        for skipped in [
+            "npm run fallow dupes",
+            "pnpm run fallow dupes",
+            "bun --filter fallow check",
+            "bun run --cwd fallow check",
+            "yarn run --cwd fallow check",
+        ] {
+            let result = rewrite_command(skipped);
+            assert_eq!(result.text, None, "{skipped}");
+            assert_eq!(result.skipped.len(), 1, "{skipped}");
+        }
     }
 
     #[test]

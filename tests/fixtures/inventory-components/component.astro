@@ -1,0 +1,36 @@
+---
+import { formatOrder } from "../lib/orders";
+interface P { x: string }
+const table = {
+  alpha(input: number) {
+    return input + 1;
+  },
+  beta: (input: number) =>
+    input * 2,
+};
+export async function getStaticPaths() {
+  return [1].map((id) => ({ params: { id } }));
+}
+const chained = [1, 2]
+  .filter((n) => n > 1)
+  .map((n) => {
+    return n + 1;
+  });
+if (Astro.url.searchParams.has("x")) return Astro.redirect("/");
+if (Astro.url.searchParams.has("y")) {
+  return;
+}
+class Box {
+  open(): number { return 1; }
+}
+const cast = ((x: number) => x) as (x: number) => number;
+function never(): number { return 1; }
+const inPage = (id: string): string => formatOrder({ id });
+(() => { table.alpha(1); })();
+---
+<h1>{inPage("x")}{cast(1)}{new Box().open()}{table.beta(2)}</h1>
+<ul>{chained.map((n) => <li>{n}</li>)}</ul>
+<script>
+  const client = () => 1;
+  client();
+</script>

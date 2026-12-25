@@ -75,6 +75,14 @@ describe("binary selection at activation and restart", () => {
     },
   );
 
+  it("accepts a release candidate of the minimum version", async () => {
+    mocks.localCli.mockReturnValue("/project/node_modules/.bin/fallow");
+    mocks.localLsp.mockReturnValue({ command: "/project/fallow-lsp", args: [] });
+    mocks.version.mockResolvedValue("4.0.0-rc.1");
+    expect(await select()).toEqual({ command: "/project/fallow-lsp", args: [] });
+    expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
   it("probes a bundled multicall binary once and rechecks it on restart", async () => {
     const command = "/project/node_modules/@fallow-cli/linux-x64-gnu/fallow";
     mocks.localCli.mockReturnValue(command);

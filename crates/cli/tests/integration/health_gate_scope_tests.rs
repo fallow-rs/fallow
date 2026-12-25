@@ -301,7 +301,12 @@ fn min_score_adds_the_score_gate_without_disabling_findings() {
         true
     );
 
-    let (fail_out, fail_env) = health_json(&dir, &["--min-score", "101", "--no-findings-gate"]);
+    std::fs::write(
+        dir.path().join("src/unused.ts"),
+        "export const unused = 1;\n",
+    )
+    .expect("unused");
+    let (fail_out, fail_env) = health_json(&dir, &["--min-score", "100", "--no-findings-gate"]);
     assert_eq!(fail_out.code, 1, "{}", fail_out.stderr);
     assert_eq!(
         fail_env["gate_outcomes"]["health-min-score"]["status"],

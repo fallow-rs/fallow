@@ -111,7 +111,7 @@ fn run_inner(args: &UploadSourceMapsArgs, root: &Path) -> Result<(), UploadSourc
     if args.dry_run {
         print_dry_run(&repo, &git_sha, args.endpoint.as_deref(), &maps);
         check_maps_for_dry_run(root, &maps);
-        println!("{LOG_PREFIX}: dry run, no uploads performed");
+        fallow_output::stdoutln!("{LOG_PREFIX}: dry run, no uploads performed");
         return Ok(());
     }
 
@@ -213,7 +213,11 @@ fn resolve_repo_name(explicit: Option<&str>, root: &Path) -> Result<String, Uplo
 }
 
 fn package_json_repository_name(root: &Path) -> Option<String> {
-    let package_json = std::fs::read_to_string(root.join("package.json")).ok()?;
+    let package_json = fallow_io::read_guard::read_to_string_bounded(
+        &root.join("package.json"),
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
     let value: serde_json::Value = serde_json::from_str(&package_json).ok()?;
     let repository = value.get("repository")?;
     let url = match repository {
@@ -280,9 +284,12 @@ fn validate_repo_name(repo: &str) -> Result<&str, UploadSourceMapsError> {
 }
 
 fn resolve_git_sha(explicit: Option<&str>, root: &Path) -> Result<String, UploadSourceMapsError> {
-    let sha = if let Some(sha) = explicit {
-        sha.trim().to_owned()
-    } else if let Some(sha) = env_non_empty("GITHUB_SHA")
+    if let Some(sha) = explicit {
+        let trimmed = sha.trim();
+        validate_explicit_git_sha(trimmed)?;
+        return Ok(trimmed.to_owned());
+    }
+    let sha = if let Some(sha) = env_non_empty("GITHUB_SHA")
         .or_else(|| env_non_empty("CI_COMMIT_SHA"))
         .or_else(|| env_non_empty("COMMIT_SHA"))
     {
@@ -308,11 +315,24 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+fn is_valid_git_sha(sha: &str) -> bool {
+    (7..=40).contains(&sha.len()) && sha.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn validate_explicit_git_sha(sha: &str) -> Result<(), UploadSourceMapsError> {
+    if !is_valid_git_sha(sha) {
+        return Err(UploadSourceMapsError::Validation(format!(
+            "invalid --git-sha '{sha}': expected 7 to 40 hex digits"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_git_sha(sha: &str) -> Result<(), UploadSourceMapsError> {
-    if !(7..=40).contains(&sha.len()) || !sha.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err(UploadSourceMapsError::Validation(
-            "unable to determine git SHA; pass --git-sha or set $GITHUB_SHA".to_owned(),
-        ));
+    if !is_valid_git_sha(sha) {
+        return Err(UploadSourceMapsError::Validation(format!(
+            "invalid git SHA '{sha}': expected 7 to 40 hex digits; pass --git-sha or set $GITHUB_SHA"
+        )));
     }
     Ok(())
 }
@@ -898,13 +918,13 @@ fn print_upload_source_maps_summary(
     git_sha: &str,
     maps: &[SourceMapCandidate],
 ) {
-    println!("{LOG_PREFIX}: repo={repo} sha={git_sha}");
-    println!(
+    fallow_output::stdoutln!("{LOG_PREFIX}: repo={repo} sha={git_sha}");
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: found {} maps ({})",
         maps.len(),
         format_bytes(maps.iter().map(|map| map.bytes).sum())
     );
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: uploading to {}",
         display_endpoint_url(args.endpoint.as_deref(), repo)
     );
@@ -981,7 +1001,7 @@ fn finish_source_map_upload(outcomes: Vec<MapOutcome>) -> Result<(), UploadSourc
         return Err(UploadSourceMapsError::Partial(outcomes));
     }
 
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: {}/{} uploaded",
         success_count,
         outcomes.len()
@@ -1006,7 +1026,7 @@ fn upload_one(
     };
     match agent.upload(&url, auth, &payload) {
         Ok(bytes) => {
-            println!(
+            fallow_output::stdoutln!(
                 "  {} {} ({})",
                 "ok".green(),
                 map.candidate.file_name,
@@ -1104,8 +1124,8 @@ fn print_dry_run(
     maps: &[SourceMapCandidate],
 ) {
     let total_bytes: u64 = maps.iter().map(|map| map.bytes).sum();
-    println!("{LOG_PREFIX}: repo={repo} sha={git_sha}");
-    println!(
+    fallow_output::stdoutln!("{LOG_PREFIX}: repo={repo} sha={git_sha}");
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: would upload {} maps ({}) to {}",
         maps.len(),
         format_bytes(total_bytes),
@@ -1113,7 +1133,7 @@ fn print_dry_run(
     );
     for map in maps.iter().take(20) {
         let map_path = map.map_path.as_deref().unwrap_or("-");
-        println!(
+        fallow_output::stdoutln!(
             "  - {} ({}) -> fileName={} mapPath={}",
             map.rel_path.display(),
             format_bytes(map.bytes),
@@ -1122,7 +1142,7 @@ fn print_dry_run(
         );
     }
     if maps.len() > 20 {
-        println!("  ... and {} more", maps.len() - 20);
+        fallow_output::stdoutln!("  ... and {} more", maps.len() - 20);
     }
 }
 
@@ -1171,6 +1191,16 @@ mod tests {
         assert!(validate_git_sha("abc").is_err());
         assert!(validate_git_sha("xyz1234").is_err());
         assert!(validate_git_sha("abcdef1234567890abcdef1234567890abcdef123").is_err());
+        let dir = tempdir().expect("tempdir");
+        let err = resolve_git_sha(Some("not-a-sha"), dir.path()).expect_err("reject invalid sha");
+        let UploadSourceMapsError::Validation(message) = err else {
+            panic!("expected validation error, got: {err:?}");
+        };
+        assert!(message.contains("7 to 40 hex digits"), "{message}");
+        assert!(
+            !message.contains("unable to determine"),
+            "explicit invalid SHA should not say unable to determine: {message}"
+        );
     }
 
     #[test]

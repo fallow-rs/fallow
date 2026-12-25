@@ -210,11 +210,7 @@ pub fn run_combined(opts: &CombinedOptions<'_>) -> ExitCode {
         Err(code) => return code,
     };
     if let Some(result) = health_result.as_mut() {
-        crate::health::annotate_loaded_health_baseline(
-            result,
-            opts.health_baseline,
-            "baselines.health",
-        );
+        crate::health::annotate_loaded_health_baseline(result, opts.health_baseline);
     }
 
     let total_elapsed = start.elapsed();
@@ -392,7 +388,8 @@ fn build_combined_check_options<'a>(
         diff_index: None,
         baseline: opts.baseline,
         save_baseline: opts.save_baseline,
-        sarif_file: opts.sarif_file,
+        // Combined mode writes the multi-run SARIF file once every selected analysis finishes.
+        sarif_file: None,
         run,
         handover: crate::check::RunHandover {
             walked_files: Some(walked_files),
@@ -785,7 +782,7 @@ fn build_health_opts<'a>(opts: &'a CombinedOptions<'a>) -> HealthOptions<'a> {
             coverage: opts.coverage,
             coverage_root: opts.coverage_root,
             coverage_relocated: false,
-            crap_coverage: None,
+            crap_coverage: fallow_engine::health::CrapCoverageChoice::Config,
         },
         runtime_coverage: None,
         churn_file: None,

@@ -3,26 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use serde::Serialize;
+use fallow_output::{AgentStatusOutput, AgentSurfaceState as SurfaceState, AgentSurfaceStatus};
 
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
 use crate::setup_hooks::{find_managed_block_bounds, inspect_hooks};
 use crate::state_file::{Existing, read_optional_text};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SurfaceState {
-    Installed,
-    /// Installed by an older fallow; rerun `setup agent install` to refresh.
-    Stale,
-    /// A managed skill with local edits. Replacement requires --force.
-    Edited,
-    Absent,
-    /// Present but not written by fallow.
-    Foreign,
-}
 
 /// Why an installed gate surface still audits nothing.
 ///
@@ -45,19 +32,27 @@ enum GateBlocker {
     PathVersion(String),
 }
 
-#[derive(Serialize)]
+/// One report row with the facts that select the next actions.
 struct SurfaceStatus {
-    #[serde(skip_serializing_if = "Option::is_none")]
     harness: Option<Harness>,
     step: Step,
     state: SurfaceState,
     path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
-    #[serde(skip)]
     blocker: Option<GateBlocker>,
-    #[serde(skip)]
     user_scope: bool,
+}
+
+impl From<SurfaceStatus> for AgentSurfaceStatus {
+    fn from(row: SurfaceStatus) -> Self {
+        Self {
+            harness: row.harness,
+            step: row.step,
+            state: row.state,
+            path: row.path,
+            detail: row.detail,
+        }
+    }
 }
 
 /// Evidence available from inventorying a native gate and its launchers.
@@ -84,7 +79,9 @@ impl GateRuntime {
             jq_missing: mcp::find_on_path("jq").is_none(),
             native_gates: [&hooks.claude, &hooks.codex_gate, &hooks.grok]
                 .into_iter()
-                .filter_map(|status| native_gate_probe(root, status))
+                .filter_map(|status| {
+                    native_gate_probe(root, status, crate::setup_hooks::GateScope::Project)
+                })
                 .collect(),
             path_version: path_fallow_drift(root),
         }
@@ -112,8 +109,9 @@ impl GateRuntime {
 fn native_gate_probe(
     root: &Path,
     status: &crate::setup_hooks::HookSurfaceStatus,
+    scope: crate::setup_hooks::GateScope,
 ) -> Option<(String, NativeGateState)> {
-    if !status.installed {
+    if !(status.installed || (status.managed_block_present && status.user_edited)) {
         return None;
     }
     let script = root.join(&status.path);
@@ -123,68 +121,14 @@ fn native_gate_probe(
     if !text.contains("# Native JSON protocol: fallow-gate-json-v1") {
         return None;
     }
-    // A user-scope gate records the path of its fallow. The comparison
-    // accepts any recorded path in the exact line that the install writes.
-    let user = crate::setup_hooks::is_user_scope_gate_script(&text);
-    let trusted = crate::setup_hooks::render_event_script(
-        user,
-        None,
-        false,
+    if !crate::setup_hooks::is_unmodified_gate_script(
+        &text,
+        scope,
         status.path.starts_with(".cursor/"),
-    );
-    if !gate_matches_template(&text, &trusted, user) {
+    ) {
         return Some((status.path.clone(), NativeGateState::Modified));
     }
     Some((status.path.clone(), native_reader_inventory(root)))
-}
-
-/// Header comment that records which fallow version wrote the gate.
-const INSTALLER_VERSION_LINE: &str = "# Installer version: ";
-
-/// Compares an installed gate with the managed template line by line. The
-/// installer version comment changes with each fallow release, so it does not
-/// make a gate modified. Every other byte must match. CRLF line endings count
-/// as an edit, because bash cannot run a script with them.
-/// The start of the line of a user-scope gate that records its fallow.
-const GATE_BIN_LINE: &str = "GATE_FALLOW_BIN=";
-/// The two strict mode lines that `--strict` and `--no-strict` write. Either
-/// value matches the template.
-const GATE_STRICT_ON: &str = "GATE_STRICT='1'";
-const GATE_STRICT_OFF: &str = "GATE_STRICT=''";
-
-fn gate_matches_template(installed: &str, trusted: &str, user: bool) -> bool {
-    normalized_gate_lines(installed, user).eq(normalized_gate_lines(trusted, user))
-}
-
-/// True for the exact line that the install writes for a user-scope gate:
-/// `GATE_FALLOW_BIN='<path>'`, with an empty or absolute path (`/...` or
-/// `X:/...`) and no quote or line end in it.
-fn is_recorded_bin_line(line: &str) -> bool {
-    let Some(value) = line
-        .strip_prefix("GATE_FALLOW_BIN='")
-        .and_then(|rest| rest.strip_suffix('\''))
-    else {
-        return false;
-    };
-    let bytes = value.as_bytes();
-    let absolute = value.is_empty()
-        || value.starts_with('/')
-        || (bytes.len() > 2 && bytes[0].is_ascii_alphabetic() && &bytes[1..3] == b":/");
-    absolute && !value.contains(['\'', '\n', '\r'])
-}
-
-fn normalized_gate_lines(text: &str, user: bool) -> impl Iterator<Item = &str> {
-    text.split('\n').map(move |line| {
-        if line.starts_with(INSTALLER_VERSION_LINE) {
-            INSTALLER_VERSION_LINE
-        } else if user && is_recorded_bin_line(line) {
-            GATE_BIN_LINE
-        } else if line == GATE_STRICT_ON || line == GATE_STRICT_OFF {
-            GATE_STRICT_OFF
-        } else {
-            line
-        }
-    })
 }
 
 fn native_reader_inventory(root: &Path) -> NativeGateState {
@@ -295,17 +239,6 @@ fn parse_version_output(stdout: &str) -> Option<String> {
     (!version.is_empty()).then(|| version.to_string())
 }
 
-#[derive(Serialize)]
-struct StatusReport {
-    kind: &'static str,
-    schema_version: u32,
-    fallow_version: &'static str,
-    root: String,
-    evidence: Vec<hosts::Detection>,
-    surfaces: Vec<SurfaceStatus>,
-    next_actions: Vec<NextAction>,
-}
-
 /// Entry point for `fallow setup agent status`.
 pub fn run_agent_status(
     root: &Path,
@@ -323,29 +256,23 @@ pub fn run_agent_status(
     }
     let root_arg = root_explicit.then(|| super::root_arg(&root));
     let next_actions = status_next_actions(&surfaces, root_arg.as_deref());
-    let report = StatusReport {
-        kind: "agent-status",
+    let report = AgentStatusOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: root.display().to_string().replace('\\', "/"),
         evidence: hosts::detect(&root, home.as_deref()),
-        surfaces,
+        surfaces: surfaces.into_iter().map(Into::into).collect(),
         next_actions,
     };
     match output {
-        fallow_config::OutputFormat::Json => match json_style.serialize(&report) {
-            Ok(json) => {
-                crate::report::sink::outln!("{json}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => crate::error::emit_input_error_with_style(
-                &format!("failed to serialize agent status: {error}"),
-                output,
-                json_style,
-            ),
-        },
+        fallow_config::OutputFormat::Json => crate::report::emit_kind_json(
+            &report,
+            "agent-status",
+            json_style,
+            crate::exit_codes::EXIT_OK,
+        ),
         fallow_config::OutputFormat::Human => {
-            print!("{}", render_human(&report));
+            crate::report::sink::write_stdout_str(&render_human(&report));
             ExitCode::SUCCESS
         }
         _ => crate::error::emit_input_error(
@@ -623,40 +550,49 @@ fn runs_a_package_runner(command: &mcp::McpCommand) -> bool {
 /// the session tree, so it is stale.
 fn user_gate_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
     [
-        (Harness::Claude, ".claude"),
-        (Harness::Codex, ".codex"),
-        (Harness::Grok, ".cursor"),
+        (Harness::Claude, ".claude", false),
+        (Harness::Codex, ".codex", false),
+        (Harness::Grok, ".cursor", true),
     ]
-        .into_iter()
-        .filter_map(|(harness, dir)| {
-            let path = home.join(dir).join("hooks").join("fallow-gate.sh");
-            let text = read_optional_text(&path).ok().flatten()?;
-            if !crate::setup_hooks::is_generated_gate_script(&text) {
-                return None;
-            }
-            let (state, detail) = if harness == Harness::Grok
-                && !crate::setup_hooks::grok_status(home, true).installed
-            {
-                (SurfaceState::Stale, "missing beforeShellExecution handler")
-            } else if crate::setup_hooks::is_user_scope_gate_script(&text) {
-                (SurfaceState::Installed, "user-level gate script")
-            } else {
-                (
-                    SurfaceState::Stale,
-                    "user-level gate script from an older fallow; it runs a fallow launcher of the session directory",
-                )
-            };
-            Some(SurfaceStatus {
-                harness: Some(harness),
-                step: Step::Hooks,
-                state,
-                path: display_path(root, Some(home), &path),
-                detail: Some(detail.to_string()),
-                blocker: None,
-                user_scope: true,
-            })
+    .into_iter()
+    .filter_map(|(harness, dir, shell_event)| {
+        let path = home.join(dir).join("hooks").join("fallow-gate.sh");
+        let text = read_optional_text(&path).ok().flatten()?;
+        if !crate::setup_hooks::is_generated_gate_script(&text) {
+            return None;
+        }
+        let (state, detail) = if !crate::setup_hooks::is_user_scope_gate_script(&text) {
+            (
+                SurfaceState::Stale,
+                "user-level gate script from an older fallow; it runs a fallow launcher of the session directory",
+            )
+        } else if !crate::setup_hooks::is_unmodified_gate_script(
+            &text,
+            crate::setup_hooks::GateScope::User,
+            shell_event,
+        ) {
+            (
+                SurfaceState::Edited,
+                "user-level gate script with local edits; pass --user --force to replace",
+            )
+        } else if harness == Harness::Grok
+            && !crate::setup_hooks::grok_status(home, true).managed_block_present
+        {
+            (SurfaceState::Stale, "missing beforeShellExecution handler")
+        } else {
+            (SurfaceState::Installed, "user-level gate script")
+        };
+        Some(SurfaceStatus {
+            harness: Some(harness),
+            step: Step::Hooks,
+            state,
+            path: display_path(root, Some(home), &path),
+            detail: Some(detail.to_string()),
+            blocker: None,
+            user_scope: true,
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// Every released skill directory under `base`, harness-neutral first.
@@ -686,6 +622,10 @@ fn guide_row(
     let text = read_optional_text(path).ok().flatten();
     let (state, detail) = match text.as_deref() {
         None => (SurfaceState::Absent, None),
+        Some(text) if super::guide::is_outdated(root, text) => (
+            SurfaceState::Stale,
+            Some("the fallow task map is not current".to_string()),
+        ),
         Some(text) if find_managed_block_bounds(text).is_some() => {
             let detail = if super::guide::is_authored(text) {
                 "authored by fallow, checks block present"
@@ -858,7 +798,9 @@ fn hook_row(
     // block is managed prose and carries no script version.
     let script_version = status.script_version.as_deref();
     let blocker = match script_version {
-        Some(_) if status.installed => runtime.blocker(&status.path),
+        Some(_) if status.installed || (status.managed_block_present && status.user_edited) => {
+            runtime.blocker(&status.path)
+        }
         _ => None,
     };
     let script_stale = script_version.is_some_and(|version| version != env!("CARGO_PKG_VERSION"))
@@ -869,6 +811,8 @@ fn hook_row(
         } else {
             SurfaceState::Installed
         }
+    } else if blocker == Some(GateBlocker::ModifiedNativeGate) {
+        SurfaceState::Stale
     } else if status.user_edited {
         SurfaceState::Foreign
     } else {
@@ -1029,7 +973,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
 }
 
-fn render_human(report: &StatusReport) -> String {
+fn render_human(report: &AgentStatusOutput) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     let _ = writeln!(out, "fallow setup agent status");
@@ -1372,12 +1316,19 @@ mod tests {
     }
 
     fn probe_installed_gate(text: &str) -> NativeGateState {
+        probe_installed_gate_for_scope(text, crate::setup_hooks::GateScope::Project)
+    }
+
+    fn probe_installed_gate_for_scope(
+        text: &str,
+        scope: crate::setup_hooks::GateScope,
+    ) -> NativeGateState {
         let dir = tempfile::tempdir().unwrap();
         let status = claude_gate(Some(env!("CARGO_PKG_VERSION")));
         let script = dir.path().join(&status.path);
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, text).unwrap();
-        native_gate_probe(dir.path(), &status).unwrap().1
+        native_gate_probe(dir.path(), &status, scope).unwrap().1
     }
 
     #[test]
@@ -1423,11 +1374,18 @@ mod tests {
 
     #[test]
     fn user_scope_native_gate_matches_the_user_scope_template() {
+        let user_scope = crate::setup_hooks::GateScope::User;
         let user =
             crate::setup_hooks::render_gate_script(true, Some("/opt/tools/bin/fallow"), false);
-        assert_ne!(probe_installed_gate(&user), NativeGateState::Modified);
+        assert_ne!(
+            probe_installed_gate_for_scope(&user, user_scope),
+            NativeGateState::Modified
+        );
         let edited = user.replacen("exit 2", "exit 0", 1);
-        assert_eq!(probe_installed_gate(&edited), NativeGateState::Modified);
+        assert_eq!(
+            probe_installed_gate_for_scope(&edited, user_scope),
+            NativeGateState::Modified
+        );
         for line in [
             "GATE_FALLOW_BIN='/opt/tools/bin/fallow'; touch /tmp/x",
             "GATE_FALLOW_BIN='relative/fallow'",
@@ -1435,13 +1393,16 @@ mod tests {
         ] {
             let extra = user.replacen("GATE_FALLOW_BIN='/opt/tools/bin/fallow'", line, 1);
             assert_eq!(
-                probe_installed_gate(&extra),
+                probe_installed_gate_for_scope(&extra, user_scope),
                 NativeGateState::Modified,
                 "{line}"
             );
         }
         let windows = user.replacen("/opt/tools/bin/fallow", "C:/tools/fallow.exe", 1);
-        assert_ne!(probe_installed_gate(&windows), NativeGateState::Modified);
+        assert_ne!(
+            probe_installed_gate_for_scope(&windows, user_scope),
+            NativeGateState::Modified
+        );
         let project = crate::setup_hooks::rendered_gate_script().replacen(
             "GATE_FALLOW_BIN=''",
             "GATE_FALLOW_BIN='/opt/fallow'",
@@ -1452,11 +1413,20 @@ mod tests {
 
     #[test]
     fn strict_native_gate_matches_the_template() {
-        for user in [false, true] {
+        for (user, scope) in [
+            (false, crate::setup_hooks::GateScope::Project),
+            (true, crate::setup_hooks::GateScope::User),
+        ] {
             let strict = crate::setup_hooks::render_gate_script(user, None, true);
-            assert_ne!(probe_installed_gate(&strict), NativeGateState::Modified);
+            assert_ne!(
+                probe_installed_gate_for_scope(&strict, scope),
+                NativeGateState::Modified
+            );
             let edited = strict.replacen("GATE_STRICT='1'", "GATE_STRICT='1'; touch /tmp/x", 1);
-            assert_eq!(probe_installed_gate(&edited), NativeGateState::Modified);
+            assert_eq!(
+                probe_installed_gate_for_scope(&edited, scope),
+                NativeGateState::Modified
+            );
         }
     }
 
@@ -1695,5 +1665,52 @@ mod tests {
                 .map(|a| a.command.as_str()),
             Some("fallow setup agent install --user --dry-run --root /repo")
         );
+    }
+
+    #[test]
+    fn user_scope_gate_status_reports_edited_claude_codex_and_grok_gates() {
+        let root = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        for (agent, dir) in [
+            (crate::setup_hooks::HookAgentArg::Claude, ".claude"),
+            (crate::setup_hooks::HookAgentArg::Codex, ".codex"),
+            (crate::setup_hooks::HookAgentArg::Grok, ".cursor"),
+        ] {
+            let opts = crate::setup_hooks::SetupHooksOptions {
+                root: root.path(),
+                agent: Some(agent),
+                flags: crate::setup_hooks::SetupHooksFlags::USER,
+                home: Some(home.path()),
+                strict: None,
+            };
+            crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
+                .unwrap();
+            let script = home.path().join(dir).join("hooks/fallow-gate.sh");
+            let edited = format!(
+                "{}\n# local note\n",
+                std::fs::read_to_string(&script).unwrap()
+            );
+            std::fs::write(&script, edited).unwrap();
+        }
+
+        let rows = user_gate_rows(root.path(), home.path());
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert_eq!(
+                row.state,
+                SurfaceState::Edited,
+                "expected edited state for {}: {:?}",
+                row.path,
+                row.detail
+            );
+            assert!(
+                !row.detail
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("missing beforeShellExecution handler"),
+                "intact Grok handler must not be reported as missing: {:?}",
+                row.detail
+            );
+        }
     }
 }

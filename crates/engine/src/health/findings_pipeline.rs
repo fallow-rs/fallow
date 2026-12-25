@@ -10,7 +10,9 @@ use fallow_types::output_dead_code::EffectiveSeverity;
 
 use crate::baseline::HealthBaselineData;
 
-use super::baseline_io::{HealthBaselineSaveInput, load_health_baseline, save_health_baseline};
+use super::baseline_io::{
+    HealthBaselineFile, HealthBaselineSaveInput, load_health_baseline, save_health_baseline,
+};
 use super::component_rollup::{
     ComponentTemplateUnitScope, append_component_rollup_findings, collect_component_template_units,
 };
@@ -199,7 +201,7 @@ fn unmatched_crap_collector(input: HealthFindingsInput<'_>) -> UnmatchedCrapColl
         .opts
         .coverage_inputs
         .crap_coverage
-        .unwrap_or(input.config.health.crap_coverage)
+        .resolve(input.config.health.crap_coverage)
         == fallow_config::CrapCoverage::Measured;
     let report = measured_only
         || input
@@ -633,9 +635,10 @@ fn baseline_settings(
     config: &ResolvedConfig,
 ) -> crate::baseline::BaselineSettings {
     let mut health = config.health.clone();
-    if let Some(coverage) = opts.coverage_inputs.crap_coverage {
-        health.crap_coverage = coverage;
-    }
+    health.crap_coverage = opts
+        .coverage_inputs
+        .crap_coverage
+        .resolve(health.crap_coverage);
     crate::baseline::BaselineSettings::health(
         &health,
         opts.thresholds,
@@ -651,12 +654,19 @@ fn apply_health_baseline(
     scope_reasons: fallow_output::BaselineScopeReasons,
 ) -> Result<LoadedBaselineParts, HealthError> {
     let (loaded_baseline, baseline_staleness) = if let Some(load_path) = opts.baseline {
+        let mut settings = baseline_settings(opts, config);
+        if opts.coverage_inputs.crap_coverage == super::CrapCoverageChoice::Audit {
+            settings = settings.with_any_crap_coverage();
+        }
         let loaded = load_health_baseline(
-            load_path,
+            &HealthBaselineFile {
+                path: load_path,
+                root: &config.root,
+                config_path: opts.config_path.as_deref(),
+            },
             findings,
-            &config.root,
             opts.flags,
-            &baseline_settings(opts, config),
+            &settings,
             scope_reasons,
         )?;
         (Some(loaded.data), Some(loaded.staleness))

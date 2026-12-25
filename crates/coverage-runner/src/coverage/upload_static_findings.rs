@@ -264,7 +264,7 @@ fn upload(
     payload: &StaticFindingsRequest<'_>,
 ) -> Result<(), UploadError> {
     let url = upload_common::endpoint_url(endpoint_override, project_id, "static-findings");
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: uploading {} findings for {project_id} @ {}",
         format_count(payload.findings.len()),
         payload.git_sha,
@@ -280,13 +280,13 @@ fn upload(
     )?;
 
     let count = usize::try_from(data.data.count).unwrap_or(usize::MAX);
-    println!(
+    fallow_output::stdoutln!(
         "{LOG_PREFIX}: {} · {} findings stored @ {}",
         "ok".green().bold(),
         format_count(count),
         data.data.git_sha,
     );
-    println!(
+    fallow_output::stdoutln!(
         "  -> Static findings stored. View them on the source-evidence viewer: {}",
         upload_common::dashboard_repo_url(project_id)
     );
@@ -323,29 +323,34 @@ fn print_dry_run_summary(
         .iter()
         .filter(|f| f.kind == KIND_UNUSED_EXPORT)
         .count();
-    println!("{LOG_PREFIX} {}", "(dry run)".bright_black());
-    println!("  project-id:     {project_id}");
-    println!("  git-sha:        {git_sha}");
-    println!("  findings:       {}", format_count(findings.len()));
-    println!("    dead_file:    {}", format_count(dead_files));
-    println!("    unused_export:{}", format_count(unused_exports));
-    println!("  endpoint:       {decoded_url}");
-    println!();
+    fallow_output::stdoutln!("{LOG_PREFIX} {}", "(dry run)".bright_black());
+    fallow_output::stdoutln!("  project-id:     {project_id}");
+    fallow_output::stdoutln!("  git-sha:        {git_sha}");
+    fallow_output::stdoutln!("  findings:       {}", format_count(findings.len()));
+    fallow_output::stdoutln!("    dead_file:    {}", format_count(dead_files));
+    fallow_output::stdoutln!("    unused_export:{}", format_count(unused_exports));
+    fallow_output::stdoutln!("  endpoint:       {decoded_url}");
+    fallow_output::stdoutln!("");
     let shown = findings.len().min(5);
     let total = findings.len();
-    println!("first {shown} of {} findings:", format_count(total));
+    fallow_output::stdoutln!("first {shown} of {} findings:", format_count(total));
     for finding in findings.iter().take(shown) {
         match (&finding.export_name, finding.line_number) {
             (Some(name), Some(line)) => {
-                println!("  {} {}:{}  {name}", finding.kind, finding.file_path, line);
+                fallow_output::stdoutln!(
+                    "  {} {}:{}  {name}",
+                    finding.kind,
+                    finding.file_path,
+                    line
+                );
             }
             _ => {
-                println!("  {} {}", finding.kind, finding.file_path);
+                fallow_output::stdoutln!("  {} {}", finding.kind, finding.file_path);
             }
         }
     }
     if total > shown {
-        println!(
+        fallow_output::stdoutln!(
             "  ... and {} more",
             format_count(total.saturating_sub(shown)),
         );

@@ -20,7 +20,7 @@ A stale plan exits with code 2. Get a new preview and approval. Both `--yes` and
 
 ## Don't Create Config Unless Needed
 
-Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read `fallow schema.plugins` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
+Fallow works with zero configuration for most projects thanks to auto-detecting framework plugins. Read the `plugins` field of `fallow schema` for the current registry. Creating an unnecessary config file can mask findings or override detection behavior.
 
 ```bash
 # WRONG: creating config for a standard Next.js project
@@ -212,7 +212,7 @@ fallow dead-code --format json --quiet --save-baseline fallow-baselines/dead-cod
 fallow dead-code --format json --quiet --baseline fallow-baselines/dead-code.json --fail-on-findings
 ```
 
-Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow config baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.dead_code`, `baselines.health` and `baselines.duplication`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|duplication>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
+Commit the baseline file to your repo. When a fix removes a finding or lowers a health finding severity, its entry stays in the file until you prune it. `fallow config baselines prune` removes entries that match no current finding, tightens downgraded health severity buckets (reported in `tightened[]`), and never adds an entry, so it is safe to run after each fix. It reads the paths in `baselines.deadCode`, `baselines.health` and `baselines.duplication`. A prune runs in one mode and refuses a file saved in another mode, because the run cannot see the findings of that file. For a file saved with `--production` or `--include-entry-exports`, pass the same flag to the prune. When other configured baselines use a different mode, pass `--only-analyses <dead-code|health|duplication>` to select only the matching kinds. The refusal exits 2 and prints the command to use. Do not save the file again to clear a refusal without a review of its findings.
 
 ---
 
@@ -525,7 +525,7 @@ Fallow marks `src/fragments/user-fields.graphql` or `src/fragments/user-fields.g
 
 When `fallow health --css` reports `css_analytics.unused_theme_tokens`, treat the rows as dead-design-token candidates, not as auto-fix instructions. A Tailwind v4 `@theme` token such as `--color-brand` is considered used when fallow sees a generated utility suffix such as `bg-brand` or `text-brand`, a `var(--color-brand)` read, an `@apply` utility, a Tailwind arbitrary value such as `rounded-[--radius-card]`, or another `@theme` token that references it.
 
-The detector intentionally abstains when a Tailwind plugin or published CSS surface could consume tokens invisibly. Always run the row's `actions[].command` verification before deleting a token, and do not run `fallow fix` for these rows.
+The detector intentionally abstains when a Tailwind plugin, a Tailwind `@config` file, or a published CSS surface could consume tokens invisibly. An `@config` file with only literal values does not stop the detector, and a token that its `theme` names is in use. Always run the row's `actions[].command` verification before deleting a token, and do not run `fallow fix` for these rows.
 
 The same Tailwind v4 projects also get `css_analytics.token_consumers`, the reverse index: per `@theme` token, where it is consumed (a `consumer_count` plus a located `consumers[]` sample tagged `theme-var` / `css-var` / `utility` / `apply`), so you can read a token's blast radius before changing it. Treat `consumer_count` as a static lower bound: a computed class name such as `bg-${color}` is invisible to the scan, so a `0` here is the same "nothing fallow can see consumes this" population as `unused_theme_tokens`, not a deletion proof. `token_consumers` is descriptive context with no `actions[]`; drive any deletion off `unused_theme_tokens` and its verification command.
 
@@ -611,8 +611,8 @@ import { z } from 'zod';  // NOT flagged
 # Detect type-only dependencies (reported automatically with --production)
 fallow dead-code --format json --quiet --production
 
-# Suppress for a specific dependency
-# fallow-ignore-next-line type-only-dependency
+# Allow one dependency: add the package to `ignoreDependencies` in the config.
+# A comment cannot suppress this finding.
 ```
 
 The `type-only-dependency` rule defaults to `warn`. Suppress with `"type-only-dependency": "off"` in your rules config if you intentionally keep type-only packages in production dependencies.
@@ -637,8 +637,8 @@ import { setupServer } from 'msw/node';  // Flagged as test-only dependency
 # Detect test-only dependencies (reported automatically)
 fallow dead-code --format json --quiet
 
-# Suppress for a specific dependency
-# fallow-ignore-next-line test-only-dependency
+# Allow one dependency: add the package to `ignoreDependencies` in the config.
+# A comment cannot suppress this finding.
 ```
 
 The `test-only-dependency` rule defaults to `warn`. Suppress with `"test-only-dependency": "off"` in your rules config if you intentionally keep test-only packages in production dependencies.
@@ -703,7 +703,7 @@ Unknown codes fall back to the backend `message` field when present, otherwise t
 
 ## GitLab CI: Auto `--changed-since` in MR Pipelines
 
-The official GitLab CI template automatically sets `--changed-since origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` in merge request pipelines. You do not need to set `FALLOW_CHANGED_SINCE` manually unless you want a different ref.
+The official GitLab CI template automatically sets `--changed-since $CI_MERGE_REQUEST_DIFF_BASE_SHA` in merge request pipelines. You do not need to set `FALLOW_CHANGED_SINCE` manually unless you want a different ref.
 
 ```yaml
 # UNNECESSARY: changed-since is auto-detected in MR pipelines
@@ -711,10 +711,10 @@ variables:
   FALLOW_CHANGED_SINCE: "origin/main"
 
 # CORRECT: let the template auto-detect
-# (no FALLOW_CHANGED_SINCE needed, it reads the MR target branch)
+# (no FALLOW_CHANGED_SINCE needed, it reads the merge base of the MR)
 ```
 
-Override `FALLOW_CHANGED_SINCE` only when you need a specific ref (e.g., a release branch) or want to disable auto-detection by setting it to an empty string.
+Override `FALLOW_CHANGED_SINCE` only when you need a specific ref (e.g., a release branch). An empty value does not disable the auto-detection.
 
 ---
 

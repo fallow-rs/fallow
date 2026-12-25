@@ -2,10 +2,11 @@ use fallow_engine::programmatic::{SessionDeadCode, run_dead_code};
 use std::process::ExitCode;
 
 use fallow_config::{OutputFormat, ResolvedConfig, RulePackRule, Severity};
+use fallow_output::{RulePackTestOutput, RulePackTestRule};
 use fallow_types::output_dead_code::PolicyViolationFinding;
-use serde_json::json;
 
 use super::{RulePackContext, TestArgs};
+use crate::report::sink::outln;
 use fallow_engine::resolved_run::ResolvedRun;
 
 pub fn run(args: &TestArgs, ctx: &RulePackContext<'_>) -> ExitCode {
@@ -151,34 +152,39 @@ fn emit_json(
     findings: &[PolicyViolationFinding],
     json_style: crate::json_style::JsonStyle,
 ) -> ExitCode {
-    super::emit_json(
-        build_json_output(config, forced_severity, summaries, findings),
+    crate::report::emit_kind_json(
+        &build_json_output(config, forced_severity, summaries, findings),
         "rule-pack-test",
         json_style,
+        crate::exit_codes::EXIT_OK,
     )
 }
 
-fn build_json_output(
+fn build_json_output<'a>(
     config: &ResolvedConfig,
     forced_severity: bool,
     summaries: &[RuleSummary],
-    findings: &[PolicyViolationFinding],
-) -> serde_json::Value {
-    json!({
-        "kind": "rule-pack-test",
-        "packs": config.rule_packs.iter().map(|pack| pack.name.as_str()).collect::<Vec<_>>(),
-        "forced_severity": forced_severity,
-        "rules": summaries.iter().map(|summary| {
-            json!({
-                "pack": summary.pack,
-                "rule_id": summary.rule_id,
-                "kind": summary.kind,
-                "severity": summary.severity.to_string(),
-                "findings": summary.findings,
+    findings: &'a [PolicyViolationFinding],
+) -> RulePackTestOutput<'a> {
+    RulePackTestOutput {
+        packs: config
+            .rule_packs
+            .iter()
+            .map(|pack| pack.name.clone())
+            .collect(),
+        forced_severity,
+        rules: summaries
+            .iter()
+            .map(|summary| RulePackTestRule {
+                pack: summary.pack.clone(),
+                rule_id: summary.rule_id.clone(),
+                kind: summary.kind,
+                severity: summary.severity.to_string(),
+                findings: summary.findings,
             })
-        }).collect::<Vec<_>>(),
-        "findings": findings,
-    })
+            .collect(),
+        findings,
+    }
 }
 
 /// Benchmark hook for the production rule-pack analysis and JSON rendering
@@ -201,12 +207,14 @@ pub fn benchmark_rule_pack_test_json(
     let forced_severity = enable_policy_violations(&mut config);
     let (summaries, findings) = analyze_rule_pack(&run, &config, ctx.output)?;
     let output = build_json_output(&config, forced_severity, &summaries, &findings);
-    let rendered = ctx.json_style.serialize_report(output).map_err(|error| {
-        crate::error::emit_input_error(
-            &format!("failed to serialize rule-pack-test output: {error}"),
-            ctx.output,
-        )
-    })?;
+    let rendered = fallow_output::render_model(&output, "rule-pack-test")
+        .and_then(|value| ctx.json_style.serialize_report(value))
+        .map_err(|error| {
+            crate::error::emit_input_error(
+                &format!("failed to serialize rule-pack-test output: {error}"),
+                ctx.output,
+            )
+        })?;
     Ok((findings.len(), rendered.len()))
 }
 
@@ -217,11 +225,11 @@ fn emit_human(
     forced_severity: bool,
 ) -> ExitCode {
     if forced_severity {
-        println!("rules.policy-violation is off; testing with warn severity");
+        outln!("rules.policy-violation is off; testing with warn severity");
     }
 
     for summary in summaries.iter().filter(|summary| summary.findings > 0) {
-        println!(
+        outln!(
             "{}  {}/{}  {} finding{}",
             summary.severity,
             summary.pack,
@@ -232,7 +240,7 @@ fn emit_human(
         for finding in findings.iter().filter(|finding| {
             finding.violation.pack == summary.pack && finding.violation.rule_id == summary.rule_id
         }) {
-            println!(
+            outln!(
                 "  {}:{}:{}  matched \"{}\"",
                 fallow_types::path_util::display_relative(root, &finding.violation.path),
                 finding.violation.line,
@@ -247,11 +255,14 @@ fn emit_human(
         .filter(|summary| summary.findings == 0)
         .collect::<Vec<_>>();
     if !empty.is_empty() {
-        println!("no findings:");
+        outln!("no findings:");
         for summary in empty {
-            println!(
+            outln!(
                 "  {}  {}/{}  {}",
-                summary.severity, summary.pack, summary.rule_id, summary.kind
+                summary.severity,
+                summary.pack,
+                summary.rule_id,
+                summary.kind
             );
         }
     }

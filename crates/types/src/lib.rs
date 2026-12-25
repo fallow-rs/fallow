@@ -100,6 +100,8 @@ pub mod output_format;
 /// [`output_health::UntestedFileAction`]); the `schemars::JsonSchema`
 /// derive is gated per-struct on the `schema` feature.
 pub mod output_health;
+mod path_cmp;
+pub use path_cmp::cmp_paths;
 /// Cross-platform path classification helpers.
 pub mod path_util;
 /// The `--performance` span tree and the process-level clock.
@@ -145,6 +147,8 @@ pub mod trace_chain;
 pub mod trace_error;
 /// Per-specifier dependency usage contracts (`fallow trace --dependency`).
 pub mod trace_usage;
+/// The error text for an option that a report does not use.
+pub mod unused_option;
 /// Workspace and source-discovery diagnostic data types
 /// (`WorkspaceDiagnostic`, `WorkspaceDiagnosticKind`). Re-exported by
 /// `fallow-config` for back-compat; embedded directly by `fallow-output` so

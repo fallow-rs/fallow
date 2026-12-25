@@ -360,6 +360,10 @@ pub struct CheckResult {
     /// on the brief path; `None` otherwise. Internal (not serialized).
     pub test_reach_base_exports:
         Option<rustc_hash::FxHashMap<String, rustc_hash::FxHashSet<String>>>,
+    /// Syntactic export contract deltas of the changed files against the base
+    /// ref. Computed from the retained graph on the brief path before the graph
+    /// is dropped; `None` otherwise.
+    pub contract_deltas: Option<fallow_output::ContractDeltas>,
     /// Which configs name which files, dependencies and configuration
     /// exports. The brief reads the framework configuration exports from it.
     pub trace_provenance: fallow_engine::trace::TraceProvenance,
@@ -618,13 +622,19 @@ fn resolve_check_regression(
         regression_opts.args.production = Some(true);
     }
     regression_opts.args.syntactic_fallback = syntactic_fallback;
+    // `fallow architecture` selects its rules one by one, so its filters do
+    // not name the analysis.
+    let architecture = match opts.surface {
+        CheckSurface::Architecture(_) => ArchitectureSelection::Only,
+        CheckSurface::DeadCode => opts.filters.architecture_selection,
+    };
     regression::compare_check_regression_with_identity(
         results,
         &regression_opts,
         config_baseline,
         analysis_identity,
         opts.surface.command(),
-        opts.filters.architecture_selection == ArchitectureSelection::Exclude,
+        architecture,
     )
 }
 
@@ -753,6 +763,7 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         search_gaps: None,
         test_reach: None,
         test_reach_base_exports: None,
+        contract_deltas: None,
         trace_provenance,
         internal_consumers: None,
         test_adjacency: None,
@@ -1162,6 +1173,7 @@ fn prepare_print_check(result: &CheckResult, opts: PrintCheckOptions) -> Prepare
                 SUMMARY_HEADING: opts.flags.contains(PrintCheckFlags::SUMMARY_HEADING),
                 SHOW_EXPLAIN_TIP: opts.flags.contains(PrintCheckFlags::SHOW_EXPLAIN_TIP),
                 CONFIG_FIXABLE: result.flags.contains(CheckResultFlags::CONFIG_FIXABLE),
+                PRODUCTION: result.config.production(),
                 INCLUDE_FRAGMENTS: true,
             }),
             type_aware: result.type_aware_meta.as_ref(),
@@ -1468,7 +1480,7 @@ pub fn run_check(opts: &CheckOptions<'_>) -> ExitCode {
     let resolver = match crate::build_ownership_resolver(
         opts.group_by,
         opts.root,
-        result.config.codeowners.as_deref(),
+        crate::codeowners::CodeOwnersPath::of(&result.config),
         &result.config.workspace_patterns,
         &result.config.ignore_workspaces,
         opts.output,
@@ -1542,6 +1554,8 @@ fn check_print_flags(opts: &CheckOptions<'_>, result: &CheckResult) -> PrintChec
 struct BaselineIo<'a> {
     save_path: Option<&'a std::path::Path>,
     load_path: Option<&'a std::path::Path>,
+    /// The config that the command names, for the migration advice.
+    config_path: Option<&'a std::path::Path>,
     /// The subcommand that runs, for the `recheck-baseline` next step and the
     /// regenerate hint. The baseline file format stays `dead-code`.
     command: &'static str,

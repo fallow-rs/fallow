@@ -129,7 +129,7 @@ pub(super) fn render_identifiers(ids: &[ContributorId<'_>], mode: EmailMode) -> 
             disambiguate(ids, &mut rendered, ContributorId::hash_suffix);
             rendered
         }
-        EmailMode::Anonymized | EmailMode::Hash => ids.iter().map(|id| id.pseudonym()).collect(),
+        EmailMode::Anonymized => ids.iter().map(|id| id.pseudonym()).collect(),
     }
 }
 

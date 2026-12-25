@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::config_parser;
+use super::{PluginResult, config_parser};
 
 /// The module request a config value names, or `None` when the value names a
 /// file or a pattern over project files.
@@ -71,6 +71,15 @@ pub(super) fn has_source_extension(value: &str) -> bool {
 /// relative or absolute path, such as `./plugin.js`.
 pub(super) fn is_local_module_specifier(specifier: &str) -> bool {
     specifier.starts_with('.') || Path::new(specifier).is_absolute()
+}
+
+/// Mark the local module `specifier` as a file that the config of the tool
+/// loads from `dir`.
+pub(super) fn push_local_module(result: &mut PluginResult, dir: &Path, specifier: &str) {
+    let path = resolve_local_module(dir, specifier);
+    if !result.setup_files.contains(&path) {
+        result.setup_files.push(path);
+    }
 }
 
 /// Resolve a local module the way Node resolves a request: the file itself,

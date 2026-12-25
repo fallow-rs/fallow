@@ -235,6 +235,17 @@ fn input_errors_name_the_field() {
         })
     ));
 
+    let mut inputs = combined(&root);
+    inputs.threads = Some(given(crate::thread_pool::MAX_THREADS + 1));
+    assert!(matches!(
+        resolve_run(&inputs),
+        Err(ResolveError::Input {
+            field: InputField::Threads,
+            problem: InputProblem::InvalidValue,
+            ..
+        })
+    ));
+
     let inputs = RunInputs::new(
         Surface::Api,
         EnvSnapshot::none(),

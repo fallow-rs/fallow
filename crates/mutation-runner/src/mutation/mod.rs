@@ -73,7 +73,9 @@ pub use last_report::{
     last_mutation_report_path, remove_finished_mutation_journal, save_last_mutation_report,
 };
 pub use laws::MAX_LAWS_INPUT_BYTES;
-pub use report::{baseline_blocked_run_error, complete_file_digests};
+pub use report::{
+    baseline_blocked_run_error, complete_file_digests, gate_measurements, unreliable_gate_error,
+};
 pub use scheduler::control::split_control_run_failure;
 pub use verdicts::{MAX_VERDICT_INPUT_BYTES, apply_mutation_verdicts, validate_mutation_verdicts};
 

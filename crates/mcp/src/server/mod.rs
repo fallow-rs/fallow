@@ -40,6 +40,7 @@ use crate::tools::{
     with_request_cancellation,
 };
 
+mod rust_dispatch;
 #[cfg(test)]
 mod tests;
 
@@ -99,6 +100,12 @@ fn operation(request: &CallToolRequestParams) -> &'static str {
         .unwrap_or_default()
 }
 
+fn config_argument(
+    request: &CallToolRequestParams,
+) -> Option<crate::outside_config::ConfigArgument> {
+    crate::outside_config::ConfigArgument::of(request.arguments.as_ref()?)
+}
+
 impl FallowMcp {
     /// A server with every tool enabled.
     #[cfg(test)]
@@ -139,10 +146,12 @@ impl FallowMcp {
         let server = self.clone();
         let task = self.tasks.spawn(options, move |task, cancellation| {
             Box::pin(async move {
+                let config = config_argument(&request);
                 let call = ToolCallContext::new(&server, request, context);
                 let work =
                     with_request_cancellation(cancellation.clone(), server.tool_router.call(call));
-                let work = crate::root_scope::with_call_scope(scope, work);
+                let work = crate::root_scope::with_call_scope(scope.clone(), work);
+                let work = crate::outside_config::with_redacted_config(config, &scope, work);
                 let work = track_call(&server.binary, &tool, operation, work);
                 crate::tasks::drive_task(task, &tool, cancellation, work).await
             })
@@ -233,29 +242,17 @@ impl FallowMcp {
         if !group.key.is_empty() {
             args.remove(group.key);
         }
-        if name == "explain" {
-            match (args.contains_key("rule"), args.remove("tool")) {
-                (true, None) => {}
-                (false, Some(serde_json::Value::String(tool))) => {
-                    return Ok(match crate::tool_guides::tool_guide(&tool) {
-                        Some(guide) => {
-                            CallToolResult::structured(crate::resources::tool_guide_payload(guide))
-                        }
-                        None => invalid_for_tool(
-                            "explain",
-                            crate::routes::unknown_tool_message(&tool),
-                            "tool",
-                        ),
-                    });
-                }
-                _ => {
-                    return Ok(invalid_for_tool(
-                        "explain",
-                        "Set exactly one of rule or tool.",
-                        "rule, tool",
-                    ));
-                }
-            }
+        let root = args
+            .get("root")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if let Some(error) = rust_dispatch::unsupported_rust_dispatch(name, kind, root.as_deref()) {
+            return Ok(error);
+        }
+        if name == "explain"
+            && let Some(result) = dispatch_explain(&mut args)
+        {
+            return Ok(result);
         }
         macro_rules! invoke {
             ($handler:ident) => {{
@@ -274,7 +271,10 @@ impl FallowMcp {
         crate::tools::PRESENTATION
             .scope(presentation, async move {
                 match (name, kind) {
-                    ("analyze", "combined") => crate::tools::run_combined_tool(args).await,
+                    ("analyze", "combined") => with_mixed_root_warning(
+                        root.as_deref(),
+                        crate::tools::run_combined_tool(args).await,
+                    ),
                     ("analyze", "dead-code") => invoke!(run_analyze),
                     ("analyze", "architecture") => invoke!(check_architecture),
                     ("analyze", "duplication") => invoke!(find_duplication),
@@ -580,6 +580,29 @@ impl FallowMcp {
         run_submit_feedback(&self.binary, params.0).await
     }
 }
+fn dispatch_explain(args: &mut Arguments) -> Option<CallToolResult> {
+    match (args.contains_key("rule"), args.remove("tool")) {
+        (true, None) => None,
+        (false, Some(serde_json::Value::String(tool))) => {
+            Some(match crate::tool_guides::tool_guide(&tool) {
+                Some(guide) => {
+                    CallToolResult::structured(crate::resources::tool_guide_payload(guide))
+                }
+                None => invalid_for_tool(
+                    "explain",
+                    crate::routes::unknown_tool_message(&tool),
+                    "tool",
+                ),
+            })
+        }
+        _ => Some(invalid_for_tool(
+            "explain",
+            "Set exactly one of rule or tool.",
+            "rule, tool",
+        )),
+    }
+}
+
 pub fn invalid(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(
         crate::tools::typed_validation_error_body(
@@ -683,6 +706,11 @@ impl FallowMcp {
         )
     )]
     async fn fix_preview(&self, params: Parameters<FixParams>) -> Result<CallToolResult, McpError> {
+        if let Some(error) =
+            rust_dispatch::unsupported_rust_tool("fix_preview", params.0.root.as_deref())
+        {
+            return Ok(error);
+        }
         run_fix_preview(params.0).await
     }
     /// Apply approved fixes. The server sets `no_cache: true` automatically. Pass the entire fix_preview report as plan, including fixes and protocol_version. Match the root and scope.
@@ -698,6 +726,11 @@ impl FallowMcp {
         InputResponses(responses): InputResponses,
         RequestState(state): RequestState,
     ) -> Result<CallToolResponse, McpError> {
+        if let Some(error) =
+            rust_dispatch::unsupported_rust_tool("fix_apply", params.0.options.root.as_deref())
+        {
+            return Ok(CallToolResponse::Complete(error));
+        }
         run_fix_apply_confirmed(
             params.0,
             &context,
@@ -936,7 +969,7 @@ impl ServerHandler for FallowMcp {
     /// the typed route sets the analysis cancellation flag.
     async fn call_tool(
         &self,
-        request: CallToolRequestParams,
+        mut request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         if let Some(message) = crate::nearest::removed_tool(&request.name) {
@@ -984,6 +1017,9 @@ impl ServerHandler for FallowMcp {
             )
             .await;
         }
+        if let Some(args) = request.arguments.as_mut() {
+            crate::routes::drop_blank_scopes(args);
+        }
         let operation = operation(&request);
         let scope = match self.check_project_paths(&request, &context).await {
             Ok(scope) => scope,
@@ -1008,9 +1044,11 @@ impl ServerHandler for FallowMcp {
             context.client_capabilities().as_ref(),
         );
         let peer = context.peer.clone();
+        let config = config_argument(&request);
         let call = ToolCallContext::new(self, request, context);
         let work = with_request_cancellation(cancellation, self.tool_router.call(call));
-        let work = crate::root_scope::with_call_scope(scope, work);
+        let work = crate::root_scope::with_call_scope(scope.clone(), work);
+        let work = crate::outside_config::with_redacted_config(config, &scope, work);
         let result = track_call(&self.binary, &tool, operation, work).await;
         crate::tools::offer_telemetry_consent(&self.binary, peer, route);
         result

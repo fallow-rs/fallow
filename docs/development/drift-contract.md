@@ -603,7 +603,7 @@ on each surface, so a new command that misses one fails a test:
    `crates/cli/tests/drift/main.rs`. `every_verdict_command_row_has_an_i7_case`
    checks it.
 7. For a row with `CiIntegration::Routed`, add the command to the
-   valid-command list in `action/scripts/analyze.sh`, `ci/gitlab-ci.yml` and
+   valid-command list in `action/scripts/check-inputs.sh`, `ci/gitlab-ci.yml` and
    `crates/cli/templates/ci/gitlab-ci.yml`, and route it in
    `action/scripts/summary.sh`, `annotate.sh` and the GitLab scripts.
    `ci_command_lists_follow_the_command_table` checks the valid-command lists

@@ -591,6 +591,9 @@ pub struct AuditProgrammaticOutput<M: CloneMetadata> {
     pub workspace_changes: crate::WorkspaceChangesReport,
     /// Suggested follow-up commands for the consumer.
     pub next_steps: Vec<NextStep>,
+    /// Each analysis that the audit leaves out, with the reason, in the order
+    /// dead code, architecture, duplication, health.
+    pub skipped: Vec<crate::SkippedAnalysis>,
     /// Analysis run id stamped into telemetry metadata when present.
     pub telemetry_analysis_run_id: Option<String>,
 }

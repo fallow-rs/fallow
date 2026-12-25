@@ -4,6 +4,7 @@
 //! `unused-export` finding use this one definition.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use fallow_config::ResolvedConfig;
 use fixedbitset::FixedBitSet;
@@ -38,6 +39,7 @@ pub struct TestSideMatcher {
     root: PathBuf,
     excludes: Option<GlobSet>,
     support_reachable: Option<FixedBitSet>,
+    allow_unseeded_node_test_dir: bool,
 }
 
 impl TestSideMatcher {
@@ -53,7 +55,25 @@ impl TestSideMatcher {
             root: config.root.clone(),
             excludes: production_exclude_globs(config),
             support_reachable: None,
+            allow_unseeded_node_test_dir: false,
         }
+    }
+
+    /// Build the matcher for the production test-importer safety scan on
+    /// `graph`.
+    ///
+    /// When no test runner plugin or `scripts.test` seeded any test entry
+    /// points in `graph`, Node's default `test/` directory also counts as
+    /// unseeded test roots.
+    #[must_use]
+    pub fn for_production_safety(config: &ResolvedConfig, graph: &ModuleGraph) -> Self {
+        let mut matcher = Self::new(config);
+        let has_seeded_test_entries = graph.modules().iter().any(|module| {
+            module.is_test_reachable()
+                || (module.is_entry_point() && matcher.matches_unseeded_test_file(module))
+        });
+        matcher.allow_unseeded_node_test_dir = !has_seeded_test_entries;
+        matcher
     }
 
     /// Build the matcher for `graph`, where a file that a support entry
@@ -64,6 +84,7 @@ impl TestSideMatcher {
             root: config.root.clone(),
             excludes: test_side_globs(config),
             support_reachable: Some(graph.support_reachable()),
+            allow_unseeded_node_test_dir: false,
         }
     }
 
@@ -83,12 +104,89 @@ impl TestSideMatcher {
         self.matches_exclude(node)
     }
 
+    /// Whether `node` counts as a test-side importer root in the production
+    /// safety scan.
+    ///
+    /// Returns `true` for every file that [`Self::is_test_side`] accepts, for
+    /// unreachable files matching standalone test file patterns, and for
+    /// unreachable files under Node's default `test/` directory when no test
+    /// runner seeded any test entry points. Other analyses keep normal
+    /// reachability rules.
+    #[must_use]
+    pub fn is_production_test_importer(&self, node: &ModuleNode) -> bool {
+        self.is_test_side(node)
+            || self.matches_unseeded_test_file(node)
+            || (self.allow_unseeded_node_test_dir && self.matches_node_test_dir(node))
+    }
+
     fn matches_exclude(&self, node: &ModuleNode) -> bool {
         let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
         self.excludes
             .as_ref()
             .is_some_and(|excludes| excludes.is_match(relative))
     }
+
+    fn matches_unseeded_test_file(&self, node: &ModuleNode) -> bool {
+        let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
+        unseeded_test_file_globs().is_some_and(|globs| globs.is_match(relative))
+    }
+
+    fn matches_node_test_dir(&self, node: &ModuleNode) -> bool {
+        let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
+        node_test_dir_globs().is_some_and(|globs| globs.is_match(relative))
+    }
+}
+
+/// Standalone test file patterns that count as production test roots even when
+/// no test runner plugin seeds them as entry points.
+///
+/// Includes the default file name patterns of `node --test`, `bun test`, and
+/// `deno test`. Generic helper directories such as `tests/` are omitted so
+/// detached helper files do not keep dead exports alive.
+const UNSEEDED_TEST_FILE_PATTERNS: &[&str] = &[
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/*.e2e.*",
+    "**/*.e2e-spec.*",
+    "**/*.bench.*",
+    "**/__tests__/**",
+    "**/test-d/**",
+    "**/*-test.{js,mjs,cjs,ts,mts,cts}",
+    "**/*_test.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+    "**/*_spec.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",
+    "**/test-*.{js,mjs,cjs,ts,mts,cts}",
+    "**/test.{js,mjs,cjs,ts,mts,cts,tsx,jsx}",
+];
+
+/// Node's default `node --test` directory pattern. Applied only when no test
+/// runner seeded any test entry points in the graph.
+const NODE_TEST_DIR_PATTERNS: &[&str] = &["**/test/**/*.{js,mjs,cjs,ts,mts,cts}"];
+
+fn compile_static_globs(patterns: &[&str]) -> Option<GlobSet> {
+    let mut builder = globset::GlobSetBuilder::new();
+    for pattern in patterns {
+        if let Ok(glob) = globset::GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build()
+        {
+            builder.add(glob);
+        }
+    }
+    builder.build().ok()
+}
+
+fn unseeded_test_file_globs() -> Option<&'static GlobSet> {
+    static GLOBS: OnceLock<Option<GlobSet>> = OnceLock::new();
+    GLOBS
+        .get_or_init(|| compile_static_globs(UNSEEDED_TEST_FILE_PATTERNS))
+        .as_ref()
+}
+
+fn node_test_dir_globs() -> Option<&'static GlobSet> {
+    static GLOBS: OnceLock<Option<GlobSet>> = OnceLock::new();
+    GLOBS
+        .get_or_init(|| compile_static_globs(NODE_TEST_DIR_PATTERNS))
+        .as_ref()
 }
 
 /// The config files of test runners. Only a test run reads them, so an
@@ -145,4 +243,194 @@ pub(crate) fn test_side_files(graph: &ModuleGraph, config: &ResolvedConfig) -> F
         })
         .map(|module| module.file_id)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use fallow_config::{FallowConfig, OutputFormat};
+
+    use super::{NODE_TEST_DIR_PATTERNS, TestSideMatcher, UNSEEDED_TEST_FILE_PATTERNS};
+    use crate::discover::{DiscoveredFile, EntryPoint, EntryPointSource, FileId};
+    use crate::graph::ModuleGraph;
+    use crate::resolve::ResolvedModule;
+    use rustc_hash::FxHashSet;
+
+    fn test_config(root: PathBuf) -> fallow_config::ResolvedConfig {
+        FallowConfig::default().resolve(root, OutputFormat::Human, 1, true, true, None)
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "test file counts are small"
+    )]
+    fn build_graph(
+        root: &std::path::Path,
+        file_specs: &[(&str, Option<EntryPointSource>)],
+    ) -> ModuleGraph {
+        let files: Vec<DiscoveredFile> = file_specs
+            .iter()
+            .enumerate()
+            .map(|(i, (rel, _))| DiscoveredFile {
+                id: FileId(i as u32),
+                path: root.join(rel),
+                size_bytes: 0,
+            })
+            .collect();
+
+        let entry_points: Vec<EntryPoint> = file_specs
+            .iter()
+            .filter_map(|(rel, source)| {
+                source.as_ref().map(|source| EntryPoint {
+                    path: root.join(rel),
+                    source: source.clone(),
+                })
+            })
+            .collect();
+
+        let resolved_modules: Vec<ResolvedModule> = files
+            .iter()
+            .map(|f| ResolvedModule {
+                file_id: f.id,
+                path: f.path.clone(),
+                exports: vec![].into(),
+                re_exports: vec![],
+                resolved_imports: vec![],
+                resolved_dynamic_imports: vec![],
+                resolved_dynamic_patterns: vec![],
+                member_accesses: vec![].into(),
+                semantic_facts: std::sync::Arc::default(),
+                whole_object_uses: std::sync::Arc::default(),
+                has_cjs_exports: false,
+                has_angular_component_template_url: false,
+                unused_import_bindings: FxHashSet::default(),
+                type_referenced_import_bindings: vec![],
+                value_referenced_import_bindings: vec![],
+                namespace_object_aliases: vec![],
+                exported_factory_returns: std::sync::Arc::default(),
+                exported_factory_return_object_shapes: std::sync::Arc::default(),
+                type_member_types: std::sync::Arc::default(),
+                missing_export_targets: vec![],
+                resolved_augmentations: Vec::new(),
+                multiline_statement_spans: Box::default(),
+            })
+            .collect();
+
+        ModuleGraph::build(&resolved_modules, &entry_points, &files)
+    }
+
+    #[test]
+    fn unseeded_test_file_patterns_all_compile() {
+        for pattern in UNSEEDED_TEST_FILE_PATTERNS
+            .iter()
+            .chain(NODE_TEST_DIR_PATTERNS.iter())
+        {
+            assert!(
+                globset::GlobBuilder::new(pattern)
+                    .literal_separator(true)
+                    .build()
+                    .is_ok(),
+                "unseeded test file pattern does not compile: {pattern}"
+            );
+        }
+    }
+
+    #[test]
+    fn production_test_importer_includes_unseeded_test_files_but_not_orphan_helpers() {
+        let root = PathBuf::from("/project");
+        let config = test_config(root.clone());
+        let graph = build_graph(
+            &root,
+            &[
+                ("src/index.js", Some(EntryPointSource::PackageJsonMain)),
+                ("src/lib.test.js", None),
+                ("lib.test.js", None),
+                ("src/lib.spec.ts", None),
+                ("src/__tests__/lib.js", None),
+                ("test-d/types.test-d.ts", None),
+                ("src/lib-test.js", None),
+                ("src/test-lib.js", None),
+                ("src/lib_test.ts", None),
+                ("test/foo.js", None),
+                ("test/sub/bar.mjs", None),
+                ("tests/orphan-helper.js", None),
+                ("src/orphan-helper.js", None),
+                ("tools/unused-helper.js", None),
+            ],
+        );
+        let matcher = TestSideMatcher::for_production_safety(&config, &graph);
+
+        let node = |rel: &str| {
+            let expected = root.join(rel);
+            graph
+                .modules()
+                .iter()
+                .find(|module| module.path == expected)
+                .unwrap_or_else(|| panic!("missing module {rel}"))
+        };
+
+        // Runtime entry is neither test-side nor a production test importer.
+        assert!(!matcher.is_test_side(node("src/index.js")));
+        assert!(!matcher.is_production_test_importer(node("src/index.js")));
+
+        // Unseeded test-matching files and Node default `test/` files fail
+        // normal reachability (`is_test_side`) but count for production safety.
+        for rel in [
+            "src/lib.test.js",
+            "lib.test.js",
+            "src/lib.spec.ts",
+            "src/__tests__/lib.js",
+            "test-d/types.test-d.ts",
+            "src/lib-test.js",
+            "src/test-lib.js",
+            "src/lib_test.ts",
+            "test/foo.js",
+            "test/sub/bar.mjs",
+        ] {
+            let module = node(rel);
+            assert!(
+                !matcher.is_test_side(module),
+                "{rel} must stay non-test-side for normal reachability"
+            );
+            assert!(
+                matcher.is_production_test_importer(module),
+                "{rel} must count as a production test importer"
+            );
+        }
+
+        // Detached non-test files are rejected by both checks.
+        for rel in [
+            "tests/orphan-helper.js",
+            "src/orphan-helper.js",
+            "tools/unused-helper.js",
+        ] {
+            let module = node(rel);
+            assert!(!matcher.is_test_side(module), "{rel}");
+            assert!(!matcher.is_production_test_importer(module), "{rel}");
+        }
+    }
+
+    #[test]
+    fn seeded_test_runner_disables_unseeded_node_test_dir_fallback() {
+        let root = PathBuf::from("/project");
+        let config = test_config(root.clone());
+        let graph = build_graph(
+            &root,
+            &[
+                ("src/index.ts", Some(EntryPointSource::PackageJsonMain)),
+                ("test/a.test.ts", Some(EntryPointSource::TestFile)),
+                ("test/orphan-helper.ts", None),
+            ],
+        );
+        let matcher = TestSideMatcher::for_production_safety(&config, &graph);
+
+        let orphan = graph
+            .modules()
+            .iter()
+            .find(|module| module.path == root.join("test/orphan-helper.ts"))
+            .expect("missing orphan helper");
+        assert!(!matcher.is_test_side(orphan));
+        assert!(!matcher.is_production_test_importer(orphan));
+    }
 }

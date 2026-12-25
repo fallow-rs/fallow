@@ -28,6 +28,7 @@ fallow-types = { workspace = true }
 ls-types = { workspace = true }
 memchr = { workspace = true }
 oxc_syntax = { workspace = true }
+tower = { version = "0.5", default-features = false }
 tower-lsp-server = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }

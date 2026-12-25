@@ -79,6 +79,14 @@ pub(super) fn save_health_baseline(input: &HealthBaselineSaveInput<'_>) -> Resul
     }
 }
 
+/// The baseline file of a run.
+pub(super) struct HealthBaselineFile<'a> {
+    pub(super) path: &'a std::path::Path,
+    pub(super) root: &'a std::path::Path,
+    /// The config that the command names, for the migration advice.
+    pub(super) config_path: Option<&'a std::path::Path>,
+}
+
 pub(super) struct LoadedHealthBaseline {
     pub(super) data: HealthBaselineData,
     pub(super) staleness: fallow_output::BaselineStaleness,
@@ -92,26 +100,41 @@ pub(super) struct LoadedHealthBaseline {
 /// advice is printed: a baseline re-saved from a scoped run would carry only
 /// the scoped findings and silently gut the gate.
 pub(super) fn load_health_baseline(
-    baseline_path: &std::path::Path,
+    file: &HealthBaselineFile<'_>,
     findings: &mut Vec<fallow_output::ComplexityViolation>,
-    root: &std::path::Path,
     flags: super::HealthExecutionFlags,
     settings: &BaselineSettings,
     scope_reasons: fallow_output::BaselineScopeReasons,
 ) -> Result<LoadedHealthBaseline, HealthError> {
+    let HealthBaselineFile {
+        path: baseline_path,
+        root,
+        config_path,
+    } = *file;
     let quiet = flags.contains(super::HealthExecutionFlags::QUIET);
     let json = crate::saved_file::read_saved_file(root, baseline_path)
         .map_err(|e| HealthError::message(format!("failed to read health baseline: {e}"), 2))?;
+    let shown = display_path(baseline_path);
+    let not_applied = |error: String| {
+        HealthError::message(
+            format!("failed to apply health baseline {shown}: {error}"),
+            2,
+        )
+    };
     let baseline = BaselineFile::parse(&json)
         .map_err(|error| {
-            HealthError::message(format!("failed to parse health baseline: {error}"), 2)
+            let detail = unupgradable_legacy_health_error(&json, baseline_path, root)
+                .unwrap_or_else(|| {
+                    BaselineFile::with_migration_path(&error, baseline_path, root, config_path)
+                });
+            HealthError::message(
+                format!("failed to parse health baseline {shown}: {detail}"),
+                2,
+            )
         })?
         .health
-        .ok_or_else(|| HealthError::message(BaselineFile::missing(BaselineKind::Health), 2))?;
-    baseline
-        .settings
-        .check(settings)
-        .map_err(|error| HealthError::message(error, 2))?;
+        .ok_or_else(|| not_applied(BaselineFile::missing(BaselineKind::Health)))?;
+    baseline.settings.check(settings).map_err(not_applied)?;
     let scope_reasons = scope_reasons.without(fallow_output::ScopeReason::Production);
     let baseline_entries = baseline.finding_entry_count();
     let before = findings.len();
@@ -124,10 +147,7 @@ pub(super) fn load_health_baseline(
     let overlap = compared.overlap;
     *findings = compared.new_findings;
     if !quiet {
-        eprintln!(
-            "Comparing against health baseline: {}",
-            display_path(baseline_path)
-        );
+        eprintln!("Comparing against health baseline: {shown}");
     }
     let counts = StalenessCounts {
         baseline_entries,
@@ -135,7 +155,6 @@ pub(super) fn load_health_baseline(
         moved_entries: overlap.moved,
         tightenable_entries: overlap.tightenable,
         current_findings: before,
-        unrecognised_format: false,
         scope_reasons,
     };
     // One finding is one function above a threshold, the unit of
@@ -170,6 +189,56 @@ pub(super) fn load_health_baseline(
     })
 }
 
+/// Detect a legacy v3 health baseline that `fallow migrate v4` intentionally
+/// leaves untouched (count-only or missing `file_lines_categories`) and return
+/// direct recovery guidance instead of looping back to `fallow migrate v4`.
+fn unupgradable_legacy_health_error(
+    json: &str,
+    baseline_path: &std::path::Path,
+    root: &std::path::Path,
+) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    if !BaselineFile::is_legacy_single_analysis_baseline(&value, BaselineKind::Health) {
+        return None;
+    }
+    let fields = value.as_object()?;
+    let missing_identities = fields
+        .get("identity_finding_counts")
+        .and_then(serde_json::Value::as_object)
+        .is_none_or(serde_json::Map::is_empty);
+    let reason = if missing_identities
+        && (fields
+            .get("finding_counts")
+            .is_some_and(|v| v != &serde_json::json!({}))
+            || fields
+                .get("findings")
+                .is_some_and(|v| v != &serde_json::json!([])))
+    {
+        "v3 count health baselines lack function identities and cannot be upgraded automatically"
+    } else if !missing_identities
+        && fields.get("file_lines_categories") != Some(&serde_json::Value::Bool(true))
+    {
+        "v3 health baselines without `file_lines_categories` have ambiguous categories and cannot be upgraded automatically"
+    } else {
+        return None;
+    };
+    let from_root = baseline_path.strip_prefix(root).is_ok()
+        || dunce::canonicalize(baseline_path).is_ok_and(|path| path.starts_with(root));
+    let prefix = if from_root {
+        "From the project root, save"
+    } else {
+        "Save"
+    };
+    match crate::baseline::root_relative_arg(baseline_path, root) {
+        Some(arg) => Some(format!(
+            "{reason}. {prefix} a v4 identity baseline with `fallow health --save-baseline {arg}`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+        )),
+        None => Some(format!(
+            "{reason}. {prefix} a new v4 identity baseline with `fallow health --save-baseline <path>`, or remove `--baseline` (or pass `--no-baseline`) to run without it."
+        )),
+    }
+}
+
 /// The shared staleness decision for this run's counts.
 const fn staleness_decision(counts: &StalenessCounts) -> crate::baseline::BaselineStaleness {
     crate::baseline::BaselineStaleness {
@@ -190,10 +259,6 @@ struct StalenessCounts {
     /// found nothing to compare, either because the project is clean or the
     /// scope was empty, so staleness cannot be judged and `stale` stays false.
     current_findings: usize,
-    /// True when the file is another command's baseline rather than an empty
-    /// health one: it names another command, or it names none and carries no key
-    /// the health format writes.
-    unrecognised_format: bool,
     /// Which channels narrowed this run. `change_scoped` is derived from it, so
     /// the boolean and the published array cannot disagree.
     scope_reasons: fallow_output::BaselineScopeReasons,
@@ -202,18 +267,15 @@ struct StalenessCounts {
 /// Staleness data for a loaded baseline that matched `matched_entries` of its
 /// `baseline_entries` saved entries on this run.
 fn staleness_from_counts(counts: &StalenessCounts) -> fallow_output::BaselineStaleness {
-    let mut envelope = staleness_decision(counts).to_envelope(
-        counts.moved_entries,
-        counts.scope_reasons,
-        counts.unrecognised_format,
-    );
+    let mut envelope =
+        staleness_decision(counts).to_envelope(counts.moved_entries, counts.scope_reasons, None);
     envelope.tightenable_entries = Some(counts.tightenable_entries);
     envelope.gate_trips = crate::baseline::health_stale_baseline_gate_trips(
         counts.baseline_entries,
         counts.matched_entries,
         counts.tightenable_entries,
         !counts.scope_reasons.is_empty(),
-    ) || counts.unrecognised_format;
+    );
     envelope
 }
 
@@ -228,7 +290,6 @@ mod tests {
             moved_entries: 0,
             tightenable_entries: 0,
             current_findings: baseline_entries.max(1),
-            unrecognised_format: false,
             scope_reasons: fallow_output::BaselineScopeReasons::empty(),
         }
     }
@@ -360,9 +421,12 @@ mod tests {
         // Lower moved finding to moderate and load in identity mode.
         let mut moved_moderate = vec![make(new_path, fallow_output::FindingSeverity::Moderate)];
         let loaded = super::load_health_baseline(
-            &baseline_path,
+            &super::HealthBaselineFile {
+                path: &baseline_path,
+                root,
+                config_path: None,
+            },
             &mut moved_moderate,
-            root,
             crate::health::HealthExecutionFlags::QUIET,
             &settings,
             fallow_output::BaselineScopeReasons::empty(),

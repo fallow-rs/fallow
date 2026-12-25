@@ -883,7 +883,9 @@ pub fn extract_class_members(
                 }
             }
             ClassElement::PropertyDefinition(prop) => {
-                if let Some(mut member) = build_property_member(prop, is_angular_class) {
+                if let Some(mut member) =
+                    build_property_member(prop, class.declare, is_angular_class)
+                {
                     member.override_base = override_base(prop.r#override);
                     members.push(member);
                 }
@@ -1024,6 +1026,9 @@ fn build_method_member(
         .iter()
         .map(|d| decorator_path(&d.expression))
         .collect();
+    let is_declaration_only = class.declare
+        || method.r#type == oxc_ast::ast::MethodDefinitionType::TSAbstractMethodDefinition
+        || method.value.body.is_none();
     Some(MemberInfo {
         name: name_str,
         kind: MemberKind::ClassMethod,
@@ -1036,6 +1041,7 @@ fn build_method_member(
         is_protected: matches!(method.accessibility, Some(TSAccessibility::Protected)),
         is_static: method.r#static,
         pairs_with_symbol_dispose: false,
+        is_declaration_only,
     })
 }
 
@@ -1043,6 +1049,7 @@ fn build_method_member(
 /// `protected` property gets `is_protected`.
 fn build_property_member(
     prop: &oxc_ast::ast::PropertyDefinition<'_>,
+    class_declare: bool,
     is_angular_class: bool,
 ) -> Option<MemberInfo> {
     let name = prop.key.static_name()?;
@@ -1063,6 +1070,8 @@ fn build_property_member(
         .iter()
         .map(|d| decorator_path(&d.expression))
         .collect();
+    let is_declaration_only = class_declare
+        || prop.r#type == oxc_ast::ast::PropertyDefinitionType::TSAbstractPropertyDefinition;
     Some(MemberInfo {
         name: name.text().into_owned(),
         kind: MemberKind::ClassProperty,
@@ -1075,6 +1084,7 @@ fn build_property_member(
         is_protected: matches!(prop.accessibility, Some(TSAccessibility::Protected)),
         is_static: prop.r#static,
         pairs_with_symbol_dispose: false,
+        is_declaration_only,
     })
 }
 
@@ -1237,7 +1247,10 @@ fn statement_returns_class_instance(stmt: &Statement<'_>, class_name: Option<&st
     is_self_construction_expression(expr, class_name)
 }
 
-fn is_self_construction_expression(expr: &Expression<'_>, class_name: Option<&str>) -> bool {
+pub(super) fn is_self_construction_expression(
+    expr: &Expression<'_>,
+    class_name: Option<&str>,
+) -> bool {
     let Expression::NewExpression(new_expr) = expr else {
         return false;
     };

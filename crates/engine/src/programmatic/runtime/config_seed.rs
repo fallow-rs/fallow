@@ -52,6 +52,51 @@ pub struct ProjectDetection {
     pub dependency_names: Vec<String>,
 }
 
+pub use fallow_output::SeedAdjustment;
+
+impl ProjectInfo {
+    /// Consistent workspace tool label for monorepo summaries and recommendations.
+    #[must_use]
+    pub fn workspace_label(&self) -> Option<&str> {
+        if !self.flags.contains(ProjectInfoFlags::IS_MONOREPO) {
+            return None;
+        }
+        if self.workspace_tool.as_deref() == Some("pnpm") {
+            return Some("pnpm");
+        }
+        self.package_manager
+            .as_deref()
+            .or(self.workspace_tool.as_deref())
+    }
+}
+
+/// Return every non-default setting that `fallow init` writes for `info`.
+///
+/// Shared by `fallow init` (summary output and JSONC/TOML comments) and
+/// `fallow setup recommend` so every surface discloses the same overrides
+/// against resolved defaults.
+#[must_use]
+pub fn init_seed_adjustments(info: &ProjectInfo) -> Vec<SeedAdjustment> {
+    let mut adjustments = vec![SeedAdjustment {
+        setting: "duplication.minOccurrences",
+        seed_value: "3",
+        default_value: "2",
+        reason: "hide pair-only clones on a first run; set to 2 to report every duplicate pair"
+            .to_owned(),
+    }];
+    if let Some(framework) = &info.test_framework {
+        adjustments.push(SeedAdjustment {
+            setting: "rules.unused-dependency",
+            seed_value: "warn",
+            default_value: "error",
+            reason: format!(
+                "lowered from default error because {framework} was detected; remove to enforce error"
+            ),
+        });
+    }
+    adjustments
+}
+
 /// Detected workspace shape: monorepo flag, package patterns, and tool name.
 struct WorkspaceShape {
     is_monorepo: bool,
@@ -73,13 +118,6 @@ pub fn detect_project_with_dependencies(root: &Path) -> ProjectDetection {
 
     let pkg = PackageJson::load(&root.join("package.json")).ok();
 
-    let workspace = detect_workspace_shape(root, pkg.as_ref());
-
-    let dependency_names = collect_dependency_names(root, pkg.as_ref(), workspace.is_monorepo);
-
-    let (test_framework, test_framework_ambiguous) = detect_test_framework(&dependency_names);
-    let ui_framework = detect_ui_framework(&dependency_names);
-
     // Extract just the manager name from `packageManager` (e.g. "pnpm@9.1.0" -> "pnpm").
     let package_manager = pkg
         .as_ref()
@@ -87,6 +125,13 @@ pub fn detect_project_with_dependencies(root: &Path) -> ProjectDetection {
         .and_then(|pm| pm.split('@').next())
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+
+    let workspace = detect_workspace_shape(root, pkg.as_ref(), package_manager.as_deref());
+
+    let dependency_names = collect_dependency_names(root, pkg.as_ref(), workspace.is_monorepo);
+
+    let (test_framework, test_framework_ambiguous) = detect_test_framework(&dependency_names);
+    let ui_framework = detect_ui_framework(&dependency_names);
 
     ProjectDetection {
         info: ProjectInfo {
@@ -154,31 +199,48 @@ pub fn collect_dependency_names(
 }
 
 /// Detect the monorepo flag, workspace package patterns, and workspace tool.
-fn detect_workspace_shape(root: &Path, pkg: Option<&PackageJson>) -> WorkspaceShape {
-    let is_pnpm = root.join("pnpm-workspace.yaml").exists();
-    let pkg_workspace_patterns = pkg.map(PackageJson::workspace_patterns).unwrap_or_default();
-    let has_npm_workspaces = !pkg_workspace_patterns.is_empty();
-
-    let patterns = if is_pnpm && pkg_workspace_patterns.is_empty() {
+///
+/// A settings-only `pnpm-workspace.yaml` (no `packages` globs and no
+/// `package.json` `workspaces`) does not declare a monorepo. When
+/// `package.json` declares `workspaces`, prefer explicit package manager
+/// evidence (`packageManager`, then lockfiles in `PackageManager::detect`
+/// order: Bun, pnpm, Yarn, npm) before falling back to `npm`.
+fn detect_workspace_shape(
+    root: &Path,
+    pkg: Option<&PackageJson>,
+    package_manager: Option<&str>,
+) -> WorkspaceShape {
+    let has_pnpm_workspace_file = root.join("pnpm-workspace.yaml").exists();
+    let pnpm_patterns = if has_pnpm_workspace_file {
         read_pnpm_workspace_patterns(root)
+    } else {
+        Vec::new()
+    };
+    let pkg_workspace_patterns = pkg.map(PackageJson::workspace_patterns).unwrap_or_default();
+    let has_pnpm_workspaces = !pnpm_patterns.is_empty();
+    let has_pkg_workspaces = !pkg_workspace_patterns.is_empty();
+    let is_monorepo = has_pnpm_workspaces || has_pkg_workspaces;
+
+    let patterns = if has_pnpm_workspaces && pkg_workspace_patterns.is_empty() {
+        pnpm_patterns
     } else {
         pkg_workspace_patterns
     };
 
-    let tool = if is_pnpm {
-        Some("pnpm".to_string())
-    } else if has_npm_workspaces {
-        if root.join("yarn.lock").exists() {
-            Some("yarn".to_string())
-        } else {
-            Some("npm".to_string())
-        }
-    } else {
+    let tool = if !is_monorepo {
         None
+    } else if has_pnpm_workspaces {
+        Some("pnpm".to_string())
+    } else {
+        package_manager
+            .map(str::to_owned)
+            .or_else(|| fallow_config::PackageManager::detect(root).map(|pm| pm.name().to_owned()))
+            .or_else(|| has_pnpm_workspace_file.then(|| "pnpm".to_string()))
+            .or_else(|| Some("npm".to_string()))
     };
 
     WorkspaceShape {
-        is_monorepo: is_pnpm || has_npm_workspaces,
+        is_monorepo,
         patterns,
         tool,
     }
@@ -251,6 +313,7 @@ pub fn build_json_config(info: &ProjectInfo) -> String {
     let mut output = serde_json::to_string_pretty(&config)
         .expect("config built from json! literals is always serializable");
     insert_json_duplication_template(&mut output);
+    insert_json_rules_disclosure(&mut output, info);
     insert_json_header_comment(&mut output);
     output.push('\n');
     output
@@ -279,9 +342,19 @@ fn add_json_rules_config(config: &mut serde_json::Value, info: &ProjectInfo) {
 fn insert_json_duplication_template(output: &mut String) {
     *output = output.replacen(
         "  \"rules\":",
-        "  \"duplication\": {\n    // Hide pair-only clones; focus on widespread copy-paste\n    // worth refactoring. Lower to 2 to report every duplicate pair.\n    \"minOccurrences\": 3\n    // Common additions (uncomment to enable):\n    // \"ignore\": [\n    //   \"**/lib/**\",          // for repos that publish transpiled output to lib/\n    //   \"**/legacy/**\",       // for repos with legacy-build artifacts\n    //   \"**/__generated__/**\", // Relay, GraphQL Code Generator\n    //   \"**/generated/**\"     // OpenAPI, Protobuf codegen\n    // ]\n  },\n  \"rules\":",
+        "  \"duplication\": {\n    // Seed override: changed from default 2 to 3 to hide pair-only clones\n    // on a first run. Lower to 2 to report every duplicate pair.\n    \"minOccurrences\": 3\n    // Common additions (uncomment to enable):\n    // \"ignore\": [\n    //   \"**/lib/**\",          // for repos that publish transpiled output to lib/\n    //   \"**/legacy/**\",       // for repos with legacy-build artifacts\n    //   \"**/__generated__/**\", // Relay, GraphQL Code Generator\n    //   \"**/generated/**\"     // OpenAPI, Protobuf codegen\n    // ]\n  },\n  \"rules\":",
         1,
     );
+}
+
+fn insert_json_rules_disclosure(output: &mut String, info: &ProjectInfo) {
+    let Some(framework) = &info.test_framework else {
+        return;
+    };
+    let comment = format!(
+        "    // Seed override: lowered from default \"error\" to \"warn\" because {framework} was detected.\n    // Remove this override to restore the default \"error\" severity.\n    \"unused-dependency\":"
+    );
+    *output = output.replacen("    \"unused-dependency\":", &comment, 1);
 }
 
 /// The entry-point glob extensions for a project.
@@ -332,4 +405,84 @@ pub fn proposed_config_value(info: &ProjectInfo) -> serde_json::Value {
         config["ignorePatterns"] = serde_json::json!([".storybook/**"]);
     }
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_bun_workspaces_from_package_manager_and_lockfile() {
+        let both = tempfile::tempdir().unwrap();
+        std::fs::write(
+            both.path().join("package.json"),
+            r#"{"private":true,"packageManager":"bun@1.3.1","workspaces":["packages/*","apps/*"]}"#,
+        )
+        .unwrap();
+        std::fs::write(both.path().join("bun.lock"), "{}").unwrap();
+        let info = detect_project(both.path());
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
+        assert_eq!(info.workspace_tool.as_deref(), Some("bun"));
+        assert_eq!(info.workspace_label(), Some("bun"));
+        assert_eq!(info.workspace_patterns, ["packages/*", "apps/*"]);
+
+        let lock_only = tempfile::tempdir().unwrap();
+        std::fs::write(
+            lock_only.path().join("package.json"),
+            r#"{"private":true,"workspaces":["packages/*"]}"#,
+        )
+        .unwrap();
+        std::fs::write(lock_only.path().join("bun.lock"), "{}").unwrap();
+        let info = detect_project(lock_only.path());
+        assert!(info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
+        assert_eq!(info.workspace_tool.as_deref(), Some("bun"));
+        assert_eq!(info.workspace_label(), Some("bun"));
+    }
+
+    #[test]
+    fn settings_only_pnpm_workspace_yaml_is_not_a_monorepo() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), r#"{"name":"single-pkg"}"#).unwrap();
+        std::fs::write(
+            dir.path().join("pnpm-workspace.yaml"),
+            "minimumReleaseAge: 1440\nonlyBuiltDependencies:\n  - esbuild\n",
+        )
+        .unwrap();
+
+        let info = detect_project(dir.path());
+        assert!(!info.flags.contains(ProjectInfoFlags::IS_MONOREPO));
+        assert_eq!(info.workspace_tool, None);
+        assert_eq!(info.workspace_label(), None);
+        assert!(info.workspace_patterns.is_empty());
+    }
+
+    #[test]
+    fn seed_adjustments_and_jsonc_disclose_overrides_against_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"name":"app","devDependencies":{"vitest":"^3"}}"#,
+        )
+        .unwrap();
+
+        let info = detect_project(dir.path());
+        let adjustments = init_seed_adjustments(&info);
+        assert_eq!(adjustments.len(), 2);
+        assert_eq!(adjustments[0].setting, "duplication.minOccurrences");
+        assert_eq!(adjustments[0].seed_value, "3");
+        assert_eq!(adjustments[0].default_value, "2");
+        assert_eq!(adjustments[1].setting, "rules.unused-dependency");
+        assert_eq!(adjustments[1].seed_value, "warn");
+        assert_eq!(adjustments[1].default_value, "error");
+
+        let jsonc = build_json_config(&info);
+        assert!(
+            jsonc.contains("changed from default 2 to 3"),
+            "JSONC must disclose minOccurrences override: {jsonc}"
+        );
+        assert!(
+            jsonc.contains("lowered from default \"error\" to \"warn\" because Vitest"),
+            "JSONC must disclose unused-dependency override: {jsonc}"
+        );
+    }
 }

@@ -98,7 +98,7 @@ fn an_allowed_edge_that_the_base_forbids_relaxes_with_its_witness() {
     assert_eq!(witness["rule"], "boundary-violation", "{json}");
     assert_eq!(witness["path"], "src/ui/view.ts");
     assert_eq!(witness["line"], 1);
-    assert_eq!(witness["base_severity"], "warn");
+    assert_eq!(witness["base_severity"], "error");
     assert!(witness["head_severity"].is_null(), "{json}");
     assert_eq!(
         json["gate_outcomes"]["guardrail-weakening"]["status"],

@@ -1,6 +1,6 @@
 //! A save replaces one analysis and preserves the other analyses in the file.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fallow_types::MIGRATE_V4_HINT as MIGRATE;
 use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticAnalysisMode};
@@ -12,6 +12,11 @@ use super::{
 };
 
 const VERSION: u32 = 4;
+
+/// The advice for a baseline that no migration can read. A save does not
+/// replace such a file, so the user deletes it first.
+const RESTORE: &str =
+    "Restore the file, or delete it and save a new baseline with `--save-baseline <path>`.";
 
 /// Effective options that determine which identities a run can compare.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,10 +70,7 @@ impl BaselineSettings {
     #[must_use]
     pub fn duplication(config: &fallow_config::DuplicationConfig, production: bool) -> Self {
         Self {
-            mode: match config.mode {
-                fallow_config::DetectionMode::Weak => "exact".to_owned(),
-                mode => mode.to_string(),
-            },
+            mode: config.mode.to_string(),
             production,
             type_aware: false,
             thresholds: baseline_keys(json!({
@@ -115,7 +117,31 @@ impl BaselineSettings {
         }
     }
 
+    /// Settings of a run that applies a baseline with each `crap_coverage`.
+    pub(crate) fn with_any_crap_coverage(mut self) -> Self {
+        if let Some(thresholds) = self.thresholds.as_object_mut() {
+            thresholds.remove("crap_coverage");
+        }
+        self
+    }
+
+    /// These settings, with the saved `crap_coverage` when the run accepts each
+    /// value.
+    fn aligned_with(&self, saved: &Self) -> Self {
+        let mut run = self.clone();
+        if let (Some(thresholds), Some(coverage)) = (
+            run.thresholds.as_object_mut(),
+            saved.thresholds.get("crap_coverage"),
+        ) {
+            thresholds
+                .entry("crap_coverage")
+                .or_insert_with(|| coverage.clone());
+        }
+        run
+    }
+
     pub(crate) fn check(&self, run: &Self) -> Result<(), String> {
+        let run = &run.aligned_with(self);
         let mut fields = Vec::new();
         if self.mode != run.mode {
             fields.push("mode");
@@ -123,19 +149,53 @@ impl BaselineSettings {
         if self.production != run.production {
             fields.push("production");
         }
-        if self.type_aware != run.type_aware {
+        // Type-aware analysis changes no complexity finding, so a health baseline
+        // applies with and without it.
+        if self.type_aware != run.type_aware && self.mode != "identity" {
             fields.push("type_aware");
         }
-        if self.thresholds != run.thresholds {
+        if self.detection_thresholds() != run.detection_thresholds() {
             fields.push("thresholds");
         }
         if fields.is_empty() {
             return Ok(());
         }
+        let command = match self.mode.as_str() {
+            "dead-code" => "dead-code",
+            "identity" => "health",
+            _ => "duplication",
+        };
+        let migration = if fields.contains(&"production") || !self.migration_can_align() {
+            String::new()
+        } else {
+            format!(
+                " If Fallow 3 migrated this project, migrate it again before you save. {MIGRATE}"
+            )
+        };
         Err(format!(
-            "incompatible baseline settings ({}). Use the saved options or run --save-baseline with the intended settings. {MIGRATE}",
+            "incompatible baseline settings ({}). Use the saved options, or save the baseline again from the project root with the options of this run: `fallow {command} --save-baseline <path>`.{migration}",
             fields.join(", ")
         ))
+    }
+
+    /// The settings that change the findings. `threshold` is the gate limit of
+    /// the duplication percentage. A baseline contains it, but it selects no
+    /// clones, so a run with another limit can use the same baseline.
+    fn detection_thresholds(&self) -> Value {
+        let mut thresholds = self.thresholds.clone();
+        if let Some(fields) = thresholds.as_object_mut() {
+            fields.remove("threshold");
+        }
+        thresholds
+    }
+
+    /// True for settings that `migrate v4` can align with the config: the old
+    /// spelling of the keys, or the file set that a migration of a v3
+    /// duplication baseline records.
+    fn migration_can_align(&self) -> bool {
+        self.thresholds != baseline_keys(self.thresholds.clone())
+            || (self.thresholds["ignore_symlinks"] == false
+                && self.thresholds["tests"]["ignore"] == false)
     }
 
     pub(crate) fn production(&self) -> bool {
@@ -255,6 +315,14 @@ impl BaselineFile {
     /// Validate every section before a comparison or a rewrite.
     pub fn parse(content: &str) -> Result<Self, String> {
         let file: Self = serde_json::from_str(content).map_err(|error| {
+            // A cut-off file can fail on a field name before its end, so the
+            // class of `error` does not show that the text is incomplete.
+            if let Err(syntax) = serde_json::from_str::<serde::de::IgnoredAny>(content) {
+                return format!(
+                    "the baseline is not valid JSON ({}). {RESTORE}",
+                    crate::saved_file::json_error_position(&syntax)
+                );
+            }
             if error.to_string().starts_with("unknown field `dupes`") {
                 return format!("The baseline section `dupes` is now `duplication`. {MIGRATE}");
             }
@@ -344,7 +412,7 @@ impl BaselineFile {
                     {
                         Ok(Self::default())
                     } else {
-                        Err(error)
+                        Err(Self::with_migration_path(&error, path, root, None))
                     }
                 })
             }
@@ -353,7 +421,7 @@ impl BaselineFile {
 
     pub(crate) fn missing(kind: BaselineKind) -> String {
         format!(
-            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`. {MIGRATE}",
+            "no {} section in the baseline. Save it with `fallow {} --save-baseline <path>`.",
             kind.as_str(),
             kind.as_str()
         )
@@ -372,6 +440,63 @@ impl BaselineFile {
         Ok(value)
     }
 
+    /// Name the baseline file in the advice of a load error.
+    ///
+    /// `fallow migrate v4` reads the baselines that the config names. Only a
+    /// command can name this file, so the advice passes its path. `config` is
+    /// the config that the command names. The converted file must record the
+    /// settings of this config.
+    #[must_use]
+    pub fn with_migration_path(
+        error: &str,
+        path: &Path,
+        root: &Path,
+        config: Option<&Path>,
+    ) -> String {
+        let mut error = error.to_owned();
+        if error.contains(MIGRATE)
+            && let Some(advice) = migration_advice(path, root, config)
+        {
+            error = error.replace(MIGRATE, &advice);
+        }
+        if error.contains("<path>")
+            && let Ok(real_root) = dunce::canonicalize(root)
+            && let Some(file) = root_relative_arg(path, &real_root)
+        {
+            let option = selected_config(config, root)
+                .and_then(|config| root_relative_arg(&config, &real_root))
+                .map_or_else(String::new, |config| format!("--config {config} "));
+            error = error
+                .replace(
+                    "--save-baseline <path>",
+                    &format!("{option}--save-baseline {file}"),
+                )
+                .replace("<path>", &file);
+        }
+        error
+    }
+
+    /// The analysis of a v3 single-analysis baseline, or `None` when `value`
+    /// is not one. Early v3 files have no `kind`, so their fields decide.
+    #[must_use]
+    pub fn legacy_kind(value: &Value) -> Option<BaselineKind> {
+        if value.get("version").is_some() {
+            return None;
+        }
+        let is_dead_code = match value.get("kind").and_then(Value::as_str) {
+            Some(kind) => kind == "dead-code",
+            None => ["unused_files", "unused_exports"]
+                .iter()
+                .all(|field| value.get(*field).is_some_and(Value::is_array)),
+        };
+        if is_dead_code {
+            return Some(BaselineKind::DeadCode);
+        }
+        [BaselineKind::Health, BaselineKind::Duplication]
+            .into_iter()
+            .find(|kind| Self::is_legacy_single_analysis_baseline(value, *kind))
+    }
+
     /// True when `value` matches the strict v3 single-analysis baseline schema for `kind`.
     /// Legacy v3 files contain only one analysis, so replacing them on save cannot drop
     /// another analysis section. Unrelated JSON and cross-kind or mixed payloads return `false`.
@@ -382,8 +507,7 @@ impl BaselineFile {
         }
         match kind {
             BaselineKind::Duplication => {
-                let Ok(parsed) = serde_json::from_value::<LegacyDuplicationBaseline>(value.clone())
-                else {
+                let Ok(parsed) = LegacyDuplicationBaseline::deserialize(value) else {
                     return false;
                 };
                 if parsed
@@ -399,8 +523,7 @@ impl BaselineFile {
                     || parsed.normalized_clone_fingerprints.is_some()
             }
             BaselineKind::Health => {
-                let Ok(parsed) = serde_json::from_value::<LegacyHealthBaseline>(value.clone())
-                else {
+                let Ok(parsed) = LegacyHealthBaseline::deserialize(value) else {
                     return false;
                 };
                 if parsed.kind.as_deref().is_some_and(|k| k != "health") {
@@ -418,6 +541,76 @@ impl BaselineFile {
             BaselineKind::DeadCode => false,
         }
     }
+}
+
+/// The config when a command does not find it without `--config`.
+fn selected_config(config: Option<&Path>, root: &Path) -> Option<PathBuf> {
+    let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let config = canonical(config?);
+    let default = crate::project_config::find_config_file(root).map(|path| canonical(&path));
+    (default.as_ref() != Some(&config)).then_some(config)
+}
+
+/// The steps that convert the baseline at `path`. `None` when a shell cannot
+/// quote one of the paths.
+fn migration_advice(path: &Path, root: &Path, config: Option<&Path>) -> Option<String> {
+    let canonical = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let real_root = canonical(root);
+    // `audit --staged` analyzes a temporary copy of the project.
+    let staged = fallow_io::audit_snapshot::snapshot_root(root).is_some();
+    let mut command = "fallow migrate v4".to_owned();
+    let mut option = |name: &str, value: &str| {
+        command.push_str(name);
+        command.push_str(value);
+    };
+    let cwd = std::env::current_dir().map_or_else(|_| real_root.clone(), |cwd| canonical(&cwd));
+    if cwd != real_root && !staged {
+        option(" --root ", &root_relative_arg(&real_root, &cwd)?);
+    }
+    // The migration reads a config in the project or in a parent directory of
+    // the project.
+    let readable = config.map(canonical).filter(|config| {
+        config.starts_with(&real_root)
+            || config
+                .parent()
+                .is_some_and(|dir| real_root.starts_with(dir))
+    });
+    if let Some(config) = selected_config(readable.as_deref(), root) {
+        option(" --config ", &root_relative_arg(&config, &real_root)?);
+    }
+    // The migration refuses a path with a `..` step.
+    let file = canonical(path);
+    let inside = file.starts_with(&real_root);
+    let named = if inside {
+        file.as_path()
+    } else {
+        Path::new(path.file_name()?)
+    };
+    option(" --baseline ", &root_relative_arg(named, &real_root)?);
+    Some(if !inside {
+        format!(
+            "The migration reads only files in the project root. Move the file to the project root and run `{command} --write`. Then move the file back."
+        )
+    } else if staged {
+        format!(
+            "From the project root, run `{command}` to preview, then `{command} --write`. Then stage the file."
+        )
+    } else {
+        format!("Run `{command}` to preview, then `{command} --write`.")
+    })
+}
+
+/// The path of a file as a shell argument from the project root. An outside
+/// path stays as it is. `None` when a shell cannot quote the path.
+pub fn root_relative_arg(path: &Path, root: &Path) -> Option<String> {
+    let canonical = dunce::canonicalize(path).ok();
+    let shown = path
+        .strip_prefix(root)
+        .ok()
+        .or_else(|| canonical.as_deref()?.strip_prefix(root).ok())
+        .unwrap_or(path)
+        .to_string_lossy();
+    crate::shell_quote::shell_path_arg(&shown)
 }
 
 #[derive(serde::Deserialize)]
@@ -453,6 +646,8 @@ struct LegacyHealthBaseline {
     findings: Option<Vec<String>>,
     finding_counts: Option<LegacyHealthCountMap>,
     identity_finding_counts: Option<LegacyHealthCountMap>,
+    // The name in the baselines of early v2 releases.
+    #[serde(alias = "production_coverage_findings")]
     runtime_coverage_findings: Option<Vec<String>>,
     runtime_coverage_source_hashes: Option<Vec<String>>,
     target_keys: Option<Vec<String>>,
@@ -462,6 +657,25 @@ struct LegacyHealthBaseline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_with_valid_json_gets_the_migration_advice() {
+        for text in [
+            "",
+            "{",
+            r#"{"kind":"fallow-baseline","sche"#,
+            r#"{"dupes":{}"#,
+        ] {
+            let error = BaselineFile::parse(text).err().unwrap();
+            assert!(error.contains("not valid JSON"), "{text}: {error}");
+            assert!(error.contains("Restore the file"), "{text}: {error}");
+            assert!(!error.contains("migrate"), "{text}: {error}");
+        }
+        for text in ["{}", r#"{"dupes":{}}"#, r#"{"unused_files":["a.ts"]}"#] {
+            let error = BaselineFile::parse(text).err().unwrap();
+            assert!(error.contains(MIGRATE), "{text}: {error}");
+        }
+    }
 
     #[test]
     fn for_update_allows_overwriting_matching_legacy_health_and_duplication_baselines() {

@@ -1679,7 +1679,7 @@ fn i5_audit_sub_analysis_keys_agree_across_surfaces() {
 /// - Gate and styling keys: every surface takes its typed or CLI path and
 ///   reports the gate of the config.
 /// - Baseline key: the CLI, MCP (both paths) and `fallow_engine` all apply the
-///   configured `baselines.dead_code` and report the same split.
+///   configured `baselines.deadCode` and report the same split.
 #[test]
 #[ignore = "needs the fallow-mcp binary; run with: cargo build -p fallow-mcp && cargo test -p fallow-cli --test drift -- --include-ignored"]
 fn i5_audit_config_section_agrees_across_surfaces() {
@@ -1714,14 +1714,14 @@ fn i5_audit_config_section_agrees_across_surfaces() {
     // resolve inside the project scope base.
     let baseline = std::fs::read_to_string(&baseline).expect("read the saved baseline");
     let project = audit_config_project_with_file(
-        r#"{ "baselines": { "dead_code": "dead-code-baseline.json" } }"#,
+        r#"{ "baselines": { "deadCode": "dead-code-baseline.json" } }"#,
         ("dead-code-baseline.json", &baseline),
     );
     let cli = audit_keys(&cli_audit(&project.root));
     assert_ne!(
         cli,
         audit_keys(&cli_audit(&unbaselined.root)),
-        "the `baselines.dead_code` baseline changed no CLI audit finding"
+        "the `baselines.deadCode` baseline changed no CLI audit finding"
     );
     let results = vec![
         ("CLI".to_string(), cli),

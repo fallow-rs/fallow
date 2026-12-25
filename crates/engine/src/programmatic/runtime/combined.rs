@@ -1,5 +1,5 @@
 use crate::duplication::EngineCloneMetadata;
-use crate::programmatic::CombinedFlags;
+use crate::programmatic::{ArchitectureSelection, CombinedFlags};
 use fallow_output::CombinedNextStepsInputFlags;
 use std::{path::PathBuf, time::Instant};
 
@@ -315,6 +315,7 @@ fn run_typed_combined(
     options: &CombinedOptions,
 ) -> ProgrammaticResult<CombinedProgrammaticOutput<EngineCloneMetadata>> {
     validate_combined_selection(options)?;
+    crate::programmatic::validate_duplication_threshold(options.duplication_options.threshold)?;
     let start = Instant::now();
     let resolved = resolve_programmatic_analysis_context(&options.analysis)?;
     resolved.install(|| {
@@ -401,7 +402,7 @@ fn run_typed_combined(
             next_steps,
             telemetry_analysis_run_id: None,
             request_outcomes: resolved.request_outcomes(),
-            skipped: skipped_analyses(&run),
+            skipped: skipped_analyses(&run, options.analysis.gates.architecture),
         })
     })
 }
@@ -498,11 +499,22 @@ fn options_with_run_plan(options: &CombinedOptions, run: &ResolvedRun) -> Combin
     }
 }
 
-/// Each analysis that the run skips, with the reason.
+/// Each analysis that the run skips, with the reason. Dead code and
+/// architecture share one pass. `architecture` tells which of the two reports
+/// the run leaves out when that pass runs.
 #[must_use]
-pub fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
+pub fn skipped_analyses(
+    run: &ResolvedRun,
+    architecture: ArchitectureSelection,
+) -> Vec<SkippedAnalysis> {
+    let left_out = match architecture {
+        ArchitectureSelection::All => None,
+        ArchitectureSelection::Only => Some(SkippedAnalysisName::DeadCode),
+        ArchitectureSelection::Exclude => Some(SkippedAnalysisName::Architecture),
+    };
     [
         (PlannedAnalysis::DeadCode, SkippedAnalysisName::DeadCode),
+        (PlannedAnalysis::DeadCode, SkippedAnalysisName::Architecture),
         (
             PlannedAnalysis::Duplication,
             SkippedAnalysisName::Duplication,
@@ -511,7 +523,11 @@ pub fn skipped_analyses(run: &ResolvedRun) -> Vec<SkippedAnalysis> {
     ]
     .into_iter()
     .filter_map(|(analysis, name)| match run.analysis(analysis) {
-        AnalysisSlot::Runs(_) => None,
+        AnalysisSlot::Runs(_) => (left_out == Some(name)).then_some(SkippedAnalysis {
+            analysis: name,
+            reason: SkipReasonName::NotRequested,
+            config_key: None,
+        }),
         AnalysisSlot::Skipped { reason } => {
             let by_config = matches!(
                 reason.value(),
@@ -716,6 +732,8 @@ fn run_combined_with_project_artifacts(
             ignored_clone_groups: project.ignored_clone_groups,
             default_ignore_skips: project.default_ignore_skips,
             focused_on_changed_files: changed_files.is_some(),
+            // The dead-code section of this run states them.
+            source_problems: crate::results::DuplicationSourceProblems::default(),
         },
         start,
     )?;
@@ -782,7 +800,7 @@ fn analyze_project_artifacts_for_combined(
     let duplication_config = super::duplication::build_duplication_config(
         &run.prepared.duplication,
         &run.session.config().duplication,
-    );
+    )?;
     run_combined(SessionProject {
         session: run.session,
         duplication: Some(&duplication_config),

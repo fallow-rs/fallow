@@ -10,6 +10,7 @@ pub(super) fn run_member_detectors(input: MemberDetectorInput<'_>) -> AnalysisRe
     }
 
     let member_results = find_unused_members_with_public_api_entry_points(UnusedMemberScanInput {
+        root: &input.config.root,
         graph: input.graph,
         resolved_modules: input.resolved_modules,
         modules: input.modules,

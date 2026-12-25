@@ -34,6 +34,14 @@ impl RequiredTypeMemberIndex {
         }
     }
 
+    /// The interfaces that the interface `type_name` in `file_id` extends.
+    pub(super) fn parents(&self, file_id: FileId, type_name: &str) -> &[String] {
+        self.extends_by_file
+            .get(&file_id)
+            .and_then(|types| types.get(type_name))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// The required members of `type_name` in `file_id` and of each interface
     /// that it extends. A parent name resolves to the same module and, through
     /// the imports of the module, to the module that declares it.

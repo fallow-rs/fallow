@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
-case "${INPUT_COMMAND:-}" in
-  ""|dead-code|architecture|duplication|health|audit|security|fix) ;;
-  check) echo "::error::Fallow v4 removed command: check. Use command: dead-code. For the CLI, use \`fallow dead-code\`."; exit 2 ;;
-  dupes) echo "::error::Fallow v4 removed command: dupes. Use command: duplication. For the CLI, use \`fallow duplication\`."; exit 2 ;;
-  *) echo "::error::Invalid Fallow command."; exit 2 ;;
-esac
+# shellcheck source=check-inputs.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/check-inputs.sh"
 
 # shellcheck source=artifacts.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/artifacts.sh"
@@ -68,6 +64,11 @@ SCOPE_DIFF_FILE="$(fallow_scope_dir)/pr.diff"
 if [ -z "${FALLOW_DIFF_FILE:-}" ] && [ -n "$INPUT_CHANGED_SINCE" ] && [ -s "$SCOPE_DIFF_FILE" ]; then
   FALLOW_DIFF_FILE="$SCOPE_DIFF_FILE"
 fi
+# The analysis covers the whole project, and only the mutation run and the
+# review use the scope diff.
+if [ "${FALLOW_SCOPE_WHOLE_PROJECT:-}" = true ]; then
+  FALLOW_DIFF_FILE=""
+fi
 if [ -n "${FALLOW_DIFF_FILE:-}" ]; then
   export FALLOW_DIFF_FILE
 fi
@@ -78,6 +79,11 @@ fi
 # is validated again here.
 ARTIFACTS_DIR="${FALLOW_ARTIFACTS_DIR:-.}"
 fallow_scope_validate_artifacts_dir "$ARTIFACTS_DIR" || exit 2
+if [ -n "${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" ] && \
+   ! valid_action_artifacts_manifest "$FALLOW_ACTION_ARTIFACTS_MANIFEST"; then
+  echo "::error::Invalid FALLOW_ACTION_ARTIFACTS_MANIFEST."
+  exit 2
+fi
 prepare_artifacts "$ARTIFACTS_DIR" \
   fallow-results.json fallow-results-scoped.json fallow-results.sarif \
   fallow-stderr.log fallow-changed-files.json fallow-pr.diff || exit 2
@@ -89,18 +95,23 @@ STDERR_FILE=$(artifact_path fallow-stderr.log)
 CHANGED_FILES_FILE=$(artifact_path fallow-changed-files.json)
 PR_DIFF_ARTIFACT=$(artifact_path fallow-pr.diff)
 
-rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT" "$SARIF_FILE"
+rm -f "$CHANGED_FILES_FILE" "$PR_DIFF_ARTIFACT"
 
 # `fallow audit` counts an untracked file in the checkout as a changed file. So
 # the output of this job stays in a staging directory outside the checkout
 # while fallow runs. The exit trap publishes it also when the step fails.
 STAGING_DIR=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/fallow-output.XXXXXX") || exit 2
 publish_staged_output() {
-  local file failed=0
+  local file dest failed=0
   [ -n "$STAGING_DIR" ] || return 0
   for file in "$STAGING_DIR"/*; do
     [ -f "$file" ] || continue
-    mv -f -- "$file" "$(artifact_path "${file##*/}")" || failed=1
+    dest=$(artifact_path "${file##*/}")
+    if mv -f -- "$file" "$dest"; then
+      record_action_artifact "$dest"
+    else
+      failed=1
+    fi
   done
   rm -rf -- "$STAGING_DIR"
   STAGING_DIR=""
@@ -141,29 +152,6 @@ refuse_fix_apply() {
 if [ "${INPUT_COMMAND:-}" = fix ] && [ "${INPUT_DRY_RUN:-true}" != true ]; then
   refuse_fix_apply
 fi
-if [ "$INPUT_COMMAND" = security ]; then
-  if [ "${INPUT_PRODUCTION:-}" = true ]; then
-    echo "::error::security does not accept production."
-    exit 2
-  fi
-  if [ -n "${INPUT_BASELINE:-}" ]; then
-    echo "::error::security does not accept baseline."
-    exit 2
-  fi
-  if [ -n "${INPUT_SAVE_BASELINE:-}" ]; then
-    echo "::error::security does not accept save-baseline."
-    exit 2
-  fi
-  if [ "${INPUT_FAIL_ON_STALE_BASELINE:-}" = true ]; then
-    echo "::error::security does not accept fail-on-stale-baseline."
-    exit 2
-  fi
-fi
-if [ "$INPUT_COMMAND" != health ] && [ -n "${INPUT_MIN_SCORE:-}${INPUT_MIN_SEVERITY:-}" ]; then
-  echo "::error::Use min-score and min-severity with command: health."
-  exit 2
-fi
-
 
 ARGS=()
 [ -n "$INPUT_COMMAND" ] && ARGS+=("$INPUT_COMMAND")
@@ -216,7 +204,13 @@ case "$INPUT_COMMAND" in
   health)
     [ -n "${INPUT_MIN_SCORE:-}" ] && ARGS+=(--min-score "$INPUT_MIN_SCORE")
     [ -n "${INPUT_MIN_SEVERITY:-}" ] && ARGS+=(--min-severity "$INPUT_MIN_SEVERITY")
-    [ -n "${INPUT_PRODUCTION_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_PRODUCTION_COVERAGE")
+    [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
+    [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
+    case "${INPUT_SAVE_SNAPSHOT:-}" in
+      "") ;;
+      true) ARGS+=(--save-snapshot) ;;
+      *) ARGS+=(--save-snapshot "$INPUT_SAVE_SNAPSHOT") ;;
+    esac
     ;;
   fix)
     ARGS+=(--dry-run)
@@ -231,20 +225,22 @@ case "$INPUT_COMMAND" in
     ;;
 esac
 case "$INPUT_COMMAND" in
-  ""|health|audit)
+  health|audit)
     [ -n "${INPUT_COVERAGE:-}" ] && ARGS+=(--coverage "$INPUT_COVERAGE")
     [ -n "${INPUT_COVERAGE_ROOT:-}" ] && ARGS+=(--coverage-root "$INPUT_COVERAGE_ROOT")
     ;;
+  "")
+    # The run without a command has no coverage flags. The CLI reads these
+    # variables instead.
+    if [ -n "${INPUT_COVERAGE:-}" ]; then export FALLOW_COVERAGE="$INPUT_COVERAGE"; fi
+    if [ -n "${INPUT_COVERAGE_ROOT:-}" ]; then export FALLOW_COVERAGE_ROOT="$INPUT_COVERAGE_ROOT"; fi
+    ;;
 esac
-if [ -z "$INPUT_COMMAND" ] || [ "$INPUT_COMMAND" = health ]; then
-  [ "${INPUT_SCORE:-}" = true ] && ARGS+=(--score)
-  [ "${INPUT_TREND:-}" = true ] && ARGS+=(--trend)
-  case "${INPUT_SAVE_SNAPSHOT:-}" in
-    "") ;;
-    true) ARGS+=(--save-snapshot) ;;
-    *) ARGS+=(--save-snapshot "$INPUT_SAVE_SNAPSHOT") ;;
-  esac
-fi
+case "$INPUT_COMMAND" in
+  health|audit|security)
+    [ -n "${INPUT_RUNTIME_COVERAGE:-}" ] && ARGS+=(--runtime-coverage "$INPUT_RUNTIME_COVERAGE")
+    ;;
+esac
 
 EXTRA_ARGS=()
 if [ -n "${INPUT_ARGS:-}" ]; then
@@ -313,6 +309,7 @@ ANALYSIS_STATUS=0
 FALLOW_CI_FINDINGS="${INPUT_FINDINGS_GATE:-true}" \
   FALLOW_CI_BASELINE="$CI_BASELINE" \
   FALLOW_CI_EMPTY_ANALYSIS="${INPUT_FAIL_ON_EMPTY_ANALYSIS:-false}" \
+  FALLOW_CI_EXCLUDE_UNTRACKED_PATHS_FILE="${FALLOW_ACTION_ARTIFACTS_MANIFEST:-}" \
   fallow "${ARGS[@]}" "${EXTRA_ARGS[@]}" \
   > "$STAGING_DIR/fallow-results.json" 2> "$STAGING_DIR/fallow-stderr.log" || ANALYSIS_STATUS=$?
 if ! publish_staged_output; then
@@ -333,6 +330,9 @@ if ! jq -se 'length == 1 and (.[0] | .protocol_version == 1
   exit 2
 fi
 REPORT_EXIT=$(jq -r '.exit_code' "$RESULTS_FILE")
+# The CLI starts a line with "Error: " when it could not write a requested file.
+RUN_ERROR=false
+if grep -q '^Error: ' "$STDERR_FILE"; then RUN_ERROR=true; fi
 if jq -e '.error == true' "$RESULTS_FILE" >/dev/null; then
   MESSAGE=$(jq -r '.message // "Fallow failed"' "$RESULTS_FILE")
   echo "::error::$(escape_command_data "$MESSAGE")"
@@ -422,20 +422,36 @@ fi
 valid_sarif() {
   [ -s "$1" ] && jq -e '
     .version == "2.1.0"
-    and (.runs | type == "array")
+    and (.runs | type == "array" and length > 0)
     and all(.runs[]?; ((.results // []) | type == "array"))
   ' "$1" > /dev/null 2>&1
 }
 
+rebase_sarif_file() {
+  FALLOW_SARIF_ROOT="${INPUT_ROOT:-.}" \
+    FALLOW_SARIF_PREFIX_SET="${FALLOW_RENDER_PATH_PREFIX_SET:-0}" \
+    FALLOW_SARIF_PREFIX="${FALLOW_RENDER_PATH_PREFIX:-}" \
+    FALLOW_SARIF_RESULTS_FILE="${RESULTS_FILE:-}" \
+    node "$(dirname -- "${BASH_SOURCE[0]}")/rebase-sarif.mjs" "$1"
+}
+
+SARIF_WRITTEN=false
 if { [ "${INPUT_FORMAT:-}" = "sarif" ] || [ "${INPUT_SARIF:-}" = "true" ]; } && \
    [ "$INPUT_COMMAND" != "fix" ]; then
   # Render the saved JSON envelope instead of running semantic analysis again.
   # A valid SARIF run with zero results is required to clear stale alerts.
+  rm -f "$SARIF_FILE"
   REPORT_ARGS=(report --from "$RESULTS_FILE" --root "$INPUT_ROOT" --quiet --format sarif)
   [ -n "${INPUT_CONFIG:-}" ] && REPORT_ARGS+=(--config "$INPUT_CONFIG")
-  if ! fallow "${REPORT_ARGS[@]}" > "$SARIF_FILE" 2>> "$STDERR_FILE" || ! valid_sarif "$SARIF_FILE"; then
+  if ! fallow "${REPORT_ARGS[@]}" > "$SARIF_FILE" 2>> "$STDERR_FILE" \
+     || ! valid_sarif "$SARIF_FILE" \
+     || ! rebase_sarif_file "$SARIF_FILE" 2>> "$STDERR_FILE" \
+     || ! valid_sarif "$SARIF_FILE"; then
     echo "::warning::Fallow could not render SARIF."
     rm -f "$SARIF_FILE"
+  else
+    SARIF_WRITTEN=true
+    record_action_artifact "$SARIF_FILE"
   fi
 fi
 # --- Surface warnings from stderr ---
@@ -470,9 +486,10 @@ if [ "$INPUT_COMMAND" = "audit" ]; then
     # In a shallow clone, the CLI skips the verdict gate and exits with code 2.
     # This event cannot supply the base that the gate needs, so the skipped
     # gate alone does not fail the step. A second skipped gate does. So does a
-    # process that crashed after it wrote the report, and a shallow tag.
+    # requested file that the CLI could not write, a process that crashed after
+    # it wrote the report, and a shallow tag.
     if [ "$ANALYSIS_STATUS" = 2 ] && [ "$REPORT_EXIT" = 2 ] && [ "${GITHUB_REF_TYPE:-}" != tag ] && \
-       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ]; then
+       [ "$GATE_SKIPPED_NAMES" = audit-verdict ] && [ -z "$GATE_FAILED_NAMES" ] && [ "$RUN_ERROR" = false ]; then
       REPORT_EXIT=0
     fi
   elif [ "$AUDIT_CHANGED" = 0 ]; then
@@ -493,7 +510,7 @@ fi
     def field($name; $value): "\($name)=\($value | if . == null then "" else tostring end | gsub("[\\r\\n]"; " "))";
     field("verdict"; .verdict),
     field("gate"; if .kind == "security" then .gate.mode else .attribution.gate end),
-    (if .kind == "combined" or .kind == "audit" then .baseline_staleness.dead_code else .baseline_staleness end |
+    (if .kind == "combined" or .kind == "audit" then (.baseline_staleness | .dead_code // .architecture) else .baseline_staleness end |
       field("baseline_entries"; .baseline_entries),
       field("baseline_matched"; .matched_entries),
       field("baseline_stale_entries"; .stale_entries),
@@ -503,9 +520,14 @@ fi
       field("baseline_scope_reasons"; ((.scope_reasons // []) | join(", "))),
       field("baseline_gate_trips"; .gate_trips))
   ' "$RESULTS_FILE"
-  if [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
+  if [ "$SARIF_WRITTEN" = true ] && [ -f "$SARIF_FILE" ]; then printf 'sarif=%s\n' "$SARIF_FILE"; fi
 } >> "$GITHUB_OUTPUT"
 
+# Exit code 2 means that the run did not do all that it was asked. No gate
+# states the reason, so show the messages of the CLI.
+if [ "$REPORT_EXIT" = 2 ]; then
+  replay_without_commands "$STDERR_FILE"
+fi
 if [ "$REPORT_EXIT" != 0 ]; then
   echo "::error::Fallow exited with code $REPORT_EXIT. Failed gates: ${GATE_FAILED_NAMES:-none}."
 fi

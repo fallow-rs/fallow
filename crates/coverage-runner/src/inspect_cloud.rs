@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use fallow_cov_protocol::function_identity_id;
+use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_output::{
     InspectCloudCaller, InspectCloudErrors, InspectCloudEvidence, InspectCloudFunction,
     InspectCloudMatch, InspectCloudStatus, InspectCloudSummary, InspectCloudUnpairedFunction,
@@ -60,16 +61,16 @@ pub fn local_functions(root: &Path, file: &str) -> Vec<LocalFunction> {
         return Vec::new();
     };
     let mut seen: FxHashSet<(String, u32)> = FxHashSet::default();
-    let mut functions: Vec<LocalFunction> =
-        fallow_engine::source::inventory::walk_source(Path::new(file), &source)
-            .into_iter()
-            .filter(|entry| seen.insert((entry.name.clone(), entry.line)))
-            .map(|entry| LocalFunction {
-                stable_id: function_identity_id(file, &entry.name, entry.line),
-                name: entry.name,
-                line: entry.line,
-            })
-            .collect();
+    let mut functions: Vec<LocalFunction> = walk_instrumented_source(Path::new(file), &source)
+        .0
+        .into_iter()
+        .filter(|entry| seen.insert((entry.name.clone(), entry.line)))
+        .map(|entry| LocalFunction {
+            stable_id: function_identity_id(file, &entry.name, entry.line),
+            name: entry.name,
+            line: entry.line,
+        })
+        .collect();
     functions.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
     functions
 }

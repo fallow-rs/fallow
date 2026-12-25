@@ -52,6 +52,8 @@ const fakeRun = ({
   view = {},
   loggedIn = true,
   runView = {},
+  version = VERSION,
+  distTags = () => fail("a stable approval reads no dist-tag"),
 }) => {
   const calls = [];
   const queue = [...stages];
@@ -63,9 +65,10 @@ const fakeRun = ({
       () => JSON.stringify({ ...RUN_VIEW, ...runView }),
     ],
     [`npm stage approve ${STAGE_ID}`, () => ""],
-    [`npm view fallow@${VERSION} version`, () => `${view.version ?? VERSION}\n`],
+    ["npm dist-tag ls fallow", distTags],
+    [`npm view fallow@${version} version`, () => `${view.version ?? version}\n`],
     [
-      `npm view fallow@${VERSION} dist.attestations.provenance.predicateType`,
+      `npm view fallow@${version} dist.attestations.provenance.predicateType`,
       () => `${view.predicate ?? "https://slsa.dev/provenance/v1"}\n`,
     ],
   ]);
@@ -76,11 +79,11 @@ const fakeRun = ({
     if (key.startsWith(`gh run download ${RUN_ID} --name npm-tarballs --dir `)) {
       const dir = args.at(-1);
       mkdirSync(join(dir, "20-cli-root"), { recursive: true });
-      writeFileSync(join(dir, "20-cli-root", `fallow-${VERSION}.tgz`), built);
+      writeFileSync(join(dir, "20-cli-root", `fallow-${version}.tgz`), built);
       return "";
     }
     if (key === `npm stage download ${STAGE_ID}`) {
-      writeFileSync(join(options.cwd, `fallow-${VERSION}-${STAGE_ID}.tgz`), staged);
+      writeFileSync(join(options.cwd, `fallow-${version}-${STAGE_ID}.tgz`), staged);
       return "";
     }
     if (command === "tar" && args[0] === "-xzOf" && args[2] === "package/package.json") {
@@ -299,4 +302,72 @@ test("runs every npm command outside the repository", async () => {
       `npm ${call.args.join(" ")} runs in the repository`,
     );
   }
+});
+
+test("approves a release candidate only on next, with latest at a stable release", async () => {
+  const version = "4.0.0-rc.1";
+  const candidate = (fields = {}) => stageList(stage({ version, tag: "next", ...fields }));
+  const approveCandidate = async ({ stages = [candidate()], tags }) => {
+    const queue = [...tags];
+    const { run, calls } = fakeRun({
+      stages,
+      version,
+      runView: { displayTitle: `Release v${version} from ${COMMIT}` },
+      distTags: () => (queue.length > 1 ? queue.shift() : queue[0]),
+    });
+    const outcome = approveNpmStage({ ...options, version }, deps(run));
+    return { outcome, calls };
+  };
+  const before = "latest: 3.59.1\n";
+  const after = `latest: 3.59.1\nnext: ${version}\n`;
+
+  const good = await approveCandidate({ tags: [before, after] });
+  assert.equal((await good.outcome).stageId, STAGE_ID);
+
+  for (const { stages, tags, error, wasApproved } of [
+    {
+      stages: [candidate({ tag: "latest" })],
+      tags: [before],
+      error: /tag 'latest'; expected 'next'/u,
+    },
+    { tags: [`latest: ${version}\n`], error: /not a stable release. Do not approve/u },
+    {
+      tags: [before, `latest: ${version}\nnext: ${version}\n`],
+      error: /moved latest/u,
+      wasApproved: true,
+    },
+    { tags: [before, before], error: /dist-tag next/u, wasApproved: true },
+  ]) {
+    const { outcome, calls } = await approveCandidate({ stages, tags });
+    await assert.rejects(outcome, error);
+    assert.equal(approved(calls), wasApproved ?? false, String(error));
+  }
+});
+
+test("verify-only checks run, stage, digest and pinned packages without calling npm stage approve", async () => {
+  const workDirs = [];
+  const logs = [];
+  const { run, calls } = fakeRun({ stages: ["[]", stageList(stage())] });
+  const parsed = parseArguments([
+    "--version",
+    VERSION,
+    "--run",
+    RUN_ID,
+    "--commit",
+    COMMIT,
+    "--verify-only",
+  ]);
+  assert.equal(parsed.verifyOnly, true);
+  const result = await approveNpmStage(
+    { ...options, verifyOnly: true },
+    { ...deps(run, { workDirs }), log: (line) => logs.push(line) },
+  );
+  assert.equal(result.stageId, STAGE_ID);
+  assert.equal(result.approved, false);
+  assert.ok(!approved(calls), "verify-only must not call npm stage approve");
+  assert.ok(
+    logs.some((line) => line.includes("https://www.npmjs.com/package/fallow?activeTab=versions")),
+    `expected npmjs.com link in logs: ${logs.join("\n")}`,
+  );
+  assert.ok(workDirs.length > 0 && workDirs.every((dir) => !existsSync(dir)));
 });

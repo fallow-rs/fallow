@@ -125,6 +125,33 @@ fn a_wide_mutant_whose_stages_end_inside_the_cap_survives() {
 }
 
 #[test]
+fn a_pass_in_a_shared_process_of_one_stage_needs_a_retry_of_each_file_alone() {
+    // The last stage runs t3 alone. In the second case the runner fails
+    // outside a test first, and the scheduler runs t3 again.
+    for host_failure in [false, true] {
+        let failed = AtomicBool::new(!host_failure);
+        let spawner = FakeSpawner::new(script(
+            |_| wide_dry(),
+            move |_, run| {
+                Ok(if run.shared_pass == SharedPass::IsolatedNow {
+                    run_result(run, RunStatus::Timeout, None)
+                } else if run.test_ids != [t3()] {
+                    isolate_batch_tests::shared_pass(run)
+                } else if failed.swap(true, Ordering::SeqCst) {
+                    run_result(run, RunStatus::Survived, None)
+                } else {
+                    run_result(run, RunStatus::HostFailure, None)
+                })
+            },
+        ));
+        let outcome = run_schedule(&spawner, &plan(&["m1"]), &capped_config()).expect("run");
+        let runs = runs_of(&spawner, "m1");
+        assert_eq!(runs.last(), Some(&vec![tid("t1"), tid("t2"), t3()]));
+        assert_eq!(status(&outcome, "m1"), MutantStatus::Timeout);
+    }
+}
+
+#[test]
 fn the_cap_decision_does_not_change_with_the_dry_run_durations() {
     // A cap of 400 ms. With the dry-run durations times 1.5 the estimate of
     // m1 is 342 ms, with times 3 it is 684 ms. Each mutant run takes 20 ms.
@@ -414,6 +441,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
                 loop_timeout: false,
                 worker_mode: None,
                 isolated_after_pass: false,
+                shared_process: false,
             }))
         },
     ));
@@ -463,4 +491,44 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
     assert_eq!(journal.ids(), vec!["m2".to_owned()]);
     assert!(!outcome.cache_keys.contains_key("m1"));
     assert_eq!(cache.record(&outcome).stored, 1);
+}
+
+/// The kill of m1 ends its first stage, so t3 never runs. The `error` kill of m2
+/// does not repeat, so the kill of m1 by a test of the same file runs again.
+#[test]
+fn the_serial_repeat_of_a_capped_kill_does_not_complete_its_kill_matrix() {
+    let m2_runs = AtomicUsize::new(0);
+    let spawner = FakeSpawner::new(script(
+        |_| wide_dry(),
+        move |_, run| {
+            Ok(if run.mutant_id.as_deref() == Some("m1") {
+                let Response::Run(mut kill) =
+                    load_resilience_tests::error_kill(run, &tid("t1"), 1.0)
+                else {
+                    unreachable!("error_kill gives a run result")
+                };
+                for test in &mut kill.tests {
+                    test.failure_kind = test.failure_kind.take().map(|_| "assertion".to_owned());
+                }
+                Response::Run(kill)
+            } else if m2_runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                load_resilience_tests::error_kill(run, &tid("t1"), 1_000_000.0)
+            } else {
+                run_result(run, RunStatus::Survived, None)
+            })
+        },
+    ));
+    let mut cfg = ScheduleConfig {
+        concurrency: 2,
+        ..capped_config()
+    };
+    cfg.flags = cfg
+        .flags
+        .with(crate::mutation::scheduler::ScheduleConfigFlags::KILL_MATRIX);
+    let outcome = run_schedule(&spawner, &plan(&["m1", "m2"]), &cfg).expect("run");
+    assert_eq!(status(&outcome, "m2"), MutantStatus::Flaky);
+    assert_eq!(status(&outcome, "m1"), MutantStatus::Killed);
+    assert_eq!(runs_of(&spawner, "m1").len(), 2);
+    let flags = outcome.results["m1"].flags;
+    assert!(!flags.contains(MutantOutcomeFlags::KILL_MATRIX_COMPLETE));
 }

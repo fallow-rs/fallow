@@ -159,6 +159,12 @@ async fn a_call_without_a_root_outside_the_client_roots_is_refused() {
         .send(call(3, "project", json!({ "no_cache": true })))
         .await;
     assert_refused(&client.next(3).await, ROOT_OUTSIDE_SCOPE_CODE);
+    // A blank root is the same directory, not a folder with a blank name.
+    for (id, blank) in [(4, ""), (5, " ")] {
+        let arguments = json!({ "root": blank, "no_cache": true });
+        client.send(call(id, "project", arguments)).await;
+        assert_eq!(body(&client.next(id).await), body(&response), "{blank:?}");
+    }
 }
 
 #[tokio::test]
@@ -291,4 +297,55 @@ fn every_file_that_the_cli_saves_is_recognised() {
     assert!(!is_saved_by_fallow(
         &std::fs::read_to_string(root.join("package.json")).unwrap()
     ));
+}
+
+/// A config with a private field name and value, outside of every project.
+fn config_outside_the_project() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("credentials.json");
+    std::fs::write(&config, "{\n  \"dbPassword\": \"hunter2\"\n}").expect("config");
+    let config = config.to_string_lossy().into_owned();
+    (dir, config)
+}
+
+fn assert_hides_the_file(response: &Value) {
+    let text = response.to_string();
+    assert!(text.contains("credentials.json"), "{text}");
+    assert!(!text.contains("dbPassword"), "{text}");
+    assert!(!text.contains("hunter2"), "{text}");
+}
+
+#[tokio::test]
+async fn the_error_of_a_config_outside_the_project_hides_its_text() {
+    let (_dir, root) = project();
+    let (_config_dir, config) = config_outside_the_project();
+    let mut client = Client::start_confined();
+    client.initialize(json!({ "roots": {} })).await;
+    client
+        .send(call(
+            2,
+            "analyze",
+            json!({ "root": root, "config": config }),
+        ))
+        .await;
+    let response = answer_roots(&mut client, 2, &[&root]).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_eq!(body(&response)["code"], "FALLOW_CONFIG_LOAD_FAILED");
+    assert_hides_the_file(&response);
+
+    for (id, tool, kind) in [
+        (3, "analyze", Some("health")),
+        (4, "analyze", Some("duplication")),
+        (5, "audit", None),
+        (6, "project", None),
+    ] {
+        let mut arguments = json!({ "root": root, "config": config });
+        if let Some(kind) = kind {
+            arguments["kind"] = kind.into();
+        }
+        client.send(call(id, tool, arguments)).await;
+        let response = client.next(id).await;
+        assert_eq!(response["result"]["isError"], true, "{tool}: {response}");
+        assert_hides_the_file(&response);
+    }
 }

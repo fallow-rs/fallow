@@ -464,7 +464,7 @@ fn cloud_confidence_cap_never_raises_lower_confidence_or_changes_untracked() {
 }
 
 #[test]
-fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
+fn cloud_confidence_cap_preserves_raw_context() {
     // Explicit null stays in cloud_context and omits summary.confidence_cap.
     let null_body = json!({
         "repo": "acme/web",
@@ -521,8 +521,7 @@ fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
         42
     );
 
-    // An unrecognized future ceiling is omitted from summary.confidence_cap,
-    // keeps the raw payload in cloud_context, and is reported as unsupported in human output.
+    // An unrecognized future ceiling applies as low and keeps the raw payload in cloud_context.
     let future_body = json!({
         "repo": "acme/web",
         "window": { "period_days": 7 },
@@ -542,16 +541,217 @@ fn cloud_confidence_cap_null_absent_or_unknown_preserves_raw_context() {
     let future_snapshot: CloudRuntimeContext = serde_json::from_value(future_body).expect("parses");
     let merged = merge_cloud_snapshot(&future_snapshot, &index(), 100).report;
     let future_json = serde_json::to_value(&merged).expect("serializes");
-    assert_eq!(future_json["findings"][0]["confidence"], "high");
-    assert_eq!(future_json["summary"].get("confidence_cap"), None);
+    assert_eq!(future_json["findings"][0]["confidence"], "low");
+    assert_eq!(future_json["findings"][0]["verdict"], "review_required");
+    assert_eq!(future_json["summary"]["confidence_cap"]["max"], "low");
     assert_eq!(
         future_json["cloud_context"]["confidence_cap"]["max"],
         "future_level"
     );
-    let line = crate::coverage::partial_capture::confidence_cap_line(&merged)
-        .expect("unsupported cap line");
-    assert!(
-        line.contains("future_level") && line.contains("not supported"),
-        "{line}"
+    assert_eq!(
+        crate::coverage::partial_capture::confidence_cap_line(&merged).as_deref(),
+        Some("confidence capped at low (new_reason)")
     );
+}
+
+#[test]
+fn cloud_unknown_period_tracking_state_stays_conservative_and_preserves_history() {
+    let window = json!({ "observed_hours": 2.5, "deployments_in_period": 10 });
+    let with_history = json!({
+        "period_tracking_state": "future_period_state",
+        "previous_deployment_history": { "deployments_observed": 20, "deployments_called": 3 }
+    });
+    let report = report_json(&snapshot(&with_history, &window));
+    let finding = &report["findings"][0];
+    assert_eq!(finding["verdict"], "review_required");
+    assert_eq!(finding["confidence"], "low");
+    assert_eq!(finding["evidence"]["observation_days"], 1);
+    let action = finding["actions"][0]["description"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(action.contains("earlier deployment"), "{action}");
+
+    let without_history = json!({ "period_tracking_state": "future_period_state" });
+    let report = report_json(&snapshot(&without_history, &window));
+    let finding = &report["findings"][0];
+    assert_eq!(finding["verdict"], "review_required");
+    assert_eq!(finding["confidence"], "low");
+    assert_eq!(finding["evidence"]["observation_days"], 1);
+}
+
+#[test]
+fn cloud_positive_only_capture_uses_displayed_counts_and_suppresses_lazy_parse_warning() {
+    let body = json!({
+        "capturePolicy": "positive_only",
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "summary": {
+            "trace_count": 500, "deployments_seen": 1,
+            "functions_tracked": 10, "functions_hit": 2,
+            "functions_unhit": 8, "functions_untracked": 0,
+            "coverage_percent": 20.0
+        },
+        "functions": []
+    });
+    let snapshot: CloudRuntimeContext = serde_json::from_value(body).expect("body parses");
+    let report = report_json(&snapshot);
+
+    assert_eq!(report["verdict"], "unknown");
+    assert_eq!(report["summary"]["functions_hit"], 2);
+    assert_eq!(report["summary"]["functions_untracked"], 8);
+    assert_eq!(
+        report["summary"]["capture_quality"]["untracked_ratio_percent"],
+        80.0
+    );
+    assert_eq!(
+        report["summary"]["capture_quality"]["lazy_parse_warning"],
+        false
+    );
+    assert_eq!(report["provenance"]["untracked_ratio"], 0.8);
+}
+
+#[test]
+fn cloud_untracked_only_findings_do_not_report_cold_code_detected() {
+    let body = json!({
+        "repo": "acme/web",
+        "window": { "period_days": 7 },
+        "summary": {
+            "trace_count": 100, "deployments_seen": 1,
+            "functions_tracked": 0, "functions_hit": 0,
+            "functions_unhit": 0, "functions_untracked": 1,
+            "coverage_percent": 0.0
+        },
+        "functions": [{
+            "file_path": "src/a.ts", "function_name": "oldFlow",
+            "line_number": 10, "start_line": 10, "end_line": 20,
+            "hit_count": null, "tracking_state": "untracked",
+            "deployments_observed": 0
+        }]
+    });
+    let snapshot: CloudRuntimeContext = serde_json::from_value(body).expect("body parses");
+    let report = report_json(&snapshot);
+
+    assert_eq!(report["verdict"], "unknown");
+    assert_eq!(report["findings"][0]["verdict"], "coverage_unavailable");
+}
+
+fn unresolved_warning() -> Vec<fallow_output::RuntimeCoverageMessage> {
+    vec![fallow_output::RuntimeCoverageMessage {
+        code: "coverage_unresolved".to_owned(),
+        message: "100% of runtime functions with attempted source resolution could not be mapped to source. No source maps were uploaded for this commit.".to_owned(),
+    }]
+}
+
+#[test]
+fn upload_hint_absent_without_coverage_unresolved_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("dist")).unwrap();
+    std::fs::write(dir.path().join("dist").join("app.js.map"), "{}").unwrap();
+    let warnings = vec![fallow_output::RuntimeCoverageMessage {
+        code: "no_runtime_data".to_owned(),
+        message: "no data".to_owned(),
+    }];
+    assert!(crate::coverage::analyze::source_map_upload_hint(&warnings, dir.path()).is_none());
+}
+
+#[test]
+fn upload_hint_names_the_build_dir_holding_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    let chunks = dir.path().join(".next").join("static").join("chunks");
+    std::fs::create_dir_all(&chunks).unwrap();
+    std::fs::write(chunks.join("main.js.map"), "{}").unwrap();
+    let hint = crate::coverage::analyze::source_map_upload_hint(&unresolved_warning(), dir.path())
+        .expect("hint");
+    assert!(
+        hint.contains("fallow coverage upload-source-maps --dir .next"),
+        "{hint}"
+    );
+}
+
+#[test]
+fn upload_hint_absent_when_unresolved_but_no_local_maps() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        crate::coverage::analyze::source_map_upload_hint(&unresolved_warning(), dir.path())
+            .is_none()
+    );
+}
+
+#[test]
+fn source_map_scan_skips_node_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = dir.path().join("dist").join("node_modules").join("pkg");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("vendor.js.map"), "{}").unwrap();
+    assert!(
+        crate::coverage::analyze::source_map_upload_hint(&unresolved_warning(), dir.path())
+            .is_none()
+    );
+}
+
+#[test]
+fn cloud_observation_days_reads_the_real_evidence_span() {
+    let mut snap = snapshot(&json!({}), &Value::Null);
+    snap.window.period_days = 30;
+    let mut function = snap.functions[0].clone();
+    function.period_tracking_state = None;
+    assert_eq!(
+        crate::coverage::analyze::cloud_observation_days(&snap, &function),
+        30
+    );
+
+    snap.evidence_window = Some(crate::coverage::cloud_client::CloudEvidenceWindow {
+        observed_hours: 2.9,
+        deployments_in_period: None,
+    });
+    assert_eq!(
+        crate::coverage::analyze::cloud_observation_days(&snap, &function),
+        1
+    );
+
+    function.period_tracking_state =
+        Some(crate::coverage::cloud_client::CloudTrackingState::NeverCalled);
+    assert_eq!(
+        crate::coverage::analyze::cloud_observation_days(&snap, &function),
+        30
+    );
+
+    function.period_tracking_state =
+        Some(crate::coverage::cloud_client::CloudTrackingState::Unknown);
+    assert_eq!(
+        crate::coverage::analyze::cloud_observation_days(&snap, &function),
+        1
+    );
+}
+
+#[test]
+fn validate_output_format_uses_cli_flag_labels() {
+    let sarif_err =
+        crate::coverage::analyze::validate_output_format(fallow_config::OutputFormat::Sarif)
+            .expect_err("reject sarif");
+    assert!(sarif_err.contains("got sarif"), "{sarif_err}");
+    assert!(!sarif_err.contains("Sarif"), "{sarif_err}");
+
+    let cc_err =
+        crate::coverage::analyze::validate_output_format(fallow_config::OutputFormat::CodeClimate)
+            .expect_err("reject codeclimate");
+    assert!(cc_err.contains("got codeclimate"), "{cc_err}");
+    assert!(!cc_err.contains("CodeClimate"), "{cc_err}");
+}
+
+#[test]
+fn validate_cloud_local_only_flags_rejects_local_detection_thresholds() {
+    let mut args = crate::coverage::analyze::AnalyzeArgs::default();
+    assert!(crate::coverage::analyze::validate_cloud_local_only_flags(&args).is_ok());
+
+    args.min_observation_volume = Some(100);
+    let err = crate::coverage::analyze::validate_cloud_local_only_flags(&args)
+        .expect_err("reject min volume");
+    assert!(err.contains("--min-observation-volume"), "{err}");
+
+    args.low_traffic_threshold = Some(0.05);
+    let err =
+        crate::coverage::analyze::validate_cloud_local_only_flags(&args).expect_err("reject both");
+    assert!(err.contains("--min-observation-volume"), "{err}");
+    assert!(err.contains("--low-traffic-threshold"), "{err}");
 }

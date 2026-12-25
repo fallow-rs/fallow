@@ -6,7 +6,7 @@
 
 use std::path::{Component, Path, Prefix};
 
-use fallow_io::installed_reads::recorded_installed_reads;
+use fallow_io::installed_reads::{InstalledReads, recorded_installed_reads};
 use fallow_io::read_guard::{DEFAULT_MAX_READ_BYTES, read_bytes_bounded};
 use fallow_types::audit_cache::{
     InstalledContextRecord, InstalledFileRecord, InstalledLookupRecord,
@@ -17,14 +17,28 @@ use xxhash_rust::xxh3::xxh3_64;
 
 pub use fallow_io::installed_reads::InstalledReadRecording;
 
-/// The installed files that the run used since the open
-/// [`InstalledReadRecording`] started. `None` when no record can describe the
-/// run: no recording is open, a file changed during the run, or
+/// The installed files that the run used since the only open
+/// [`InstalledReadRecording`] started, for a process that runs one command.
+/// `None` when no recording or more than one is open, and when
+/// [`recording_context_record`] gives no record. A caller then stores no cache
+/// entry.
+#[must_use]
+pub fn installed_context_record() -> Option<InstalledContextRecord> {
+    context_record(recorded_installed_reads()?)
+}
+
+/// The installed files that `recording` collected. `None` when no record can
+/// describe the run: a file changed during the run, or
 /// [`installed_context_is_current`] would refuse a path. A caller then stores
 /// no cache entry.
 #[must_use]
-pub fn installed_context_record() -> Option<InstalledContextRecord> {
-    let reads = recorded_installed_reads()?;
+pub fn recording_context_record(
+    recording: &InstalledReadRecording,
+) -> Option<InstalledContextRecord> {
+    context_record(recording.reads())
+}
+
+fn context_record(reads: InstalledReads) -> Option<InstalledContextRecord> {
     if reads.conflict {
         return None;
     }
@@ -127,8 +141,22 @@ fn file_is_current(record: &InstalledFileRecord) -> bool {
 mod tests {
     use super::*;
 
+    /// Writes `content` and restores the modification time.
+    fn edit_and_restore_mtime(path: &Path, content: &str) {
+        let modified = std::fs::metadata(path)
+            .and_then(|metadata| metadata.modified())
+            .expect("mtime");
+        std::fs::write(path, content).expect("edit");
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(modified))
+            .expect("restore mtime");
+    }
+
     /// An edit that keeps the length and restores the modification time still
-    /// makes the record stale.
+    /// makes the record stale. The content hash shows the edit when the file
+    /// was new at the read. The change time shows it when the file was old.
     #[test]
     fn a_record_is_current_until_the_content_changes() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -137,34 +165,54 @@ mod tests {
         std::fs::write(&preset, r#"{"a":1}"#).expect("write");
         let recording = InstalledReadRecording::start();
         read_bytes_bounded(&preset, DEFAULT_MAX_READ_BYTES).expect("read");
-        // `cargo test` runs the other tests in this process, and their reads are
-        // in the same recording. So the record here has the preset only.
-        let reads = recorded_installed_reads().expect("an open recording");
+        // `cargo test` runs the other tests in this process, and their reads can
+        // be in this recording. So the record here has the preset only.
+        let mut reads = recording.reads();
         drop(recording);
-        let read = &reads.files[&preset];
-        let source = SourceFingerprint::from_metadata(&read.metadata);
-        let record = InstalledContextRecord {
-            files: vec![InstalledFileRecord {
-                path: preset.to_str().expect("UTF-8 path").to_owned(),
-                mtime_ns: source.mtime_ns,
-                ctime_ns: source.ctime_ns,
-                file_size: source.file_size,
-                content_hash: read.content_hash,
-            }],
-            lookups: Vec::new(),
+        reads.files.retain(|path, _| *path == preset);
+        reads.lookups.clear();
+        reads.conflict = false;
+        let read_at = |started: std::time::SystemTime| {
+            let mut reads = reads.clone();
+            for read in reads.files.values_mut() {
+                read.started = started;
+            }
+            context_record(reads).expect("a record")
         };
-        assert!(installed_context_is_current(&record));
-
-        let modified = std::fs::metadata(&preset)
+        let written = std::fs::metadata(&preset)
             .and_then(|metadata| metadata.modified())
             .expect("mtime");
-        std::fs::write(&preset, r#"{"a":2}"#).expect("edit");
-        std::fs::File::options()
-            .write(true)
-            .open(&preset)
-            .and_then(|file| file.set_modified(modified))
-            .expect("restore mtime");
-        assert!(!installed_context_is_current(&record));
+        let new_file = read_at(written);
+        let old_file = read_at(written + std::time::Duration::from_mins(1));
+        assert_eq!(new_file.files.len(), 1);
+        assert_eq!(new_file.files[0].ctime_ns, 0, "the hash decides");
+        assert!(installed_context_is_current(&new_file));
+        assert!(installed_context_is_current(&old_file));
+
+        edit_and_restore_mtime(&preset, r#"{"a":2}"#);
+        assert!(!installed_context_is_current(&new_file));
+
+        // The kernel clock for file times is coarse, so the edit can have the
+        // change time of the first write. A real old file cannot: a record
+        // keeps the change time only when it is seconds older than the read.
+        #[cfg(unix)]
+        {
+            let stored = old_file.files[0].ctime_ns;
+            assert_ne!(stored, 0, "the change time decides");
+            let change_time = || {
+                let metadata = std::fs::metadata(&preset).expect("metadata");
+                SourceFingerprint::from_metadata(&metadata).ctime_ns
+            };
+            for _ in 0..1_000 {
+                if change_time() != stored {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                edit_and_restore_mtime(&preset, r#"{"a":2}"#);
+            }
+            assert_ne!(change_time(), stored, "the change time does not move");
+        }
+        assert!(!installed_context_is_current(&old_file));
     }
 
     /// A cache file can name any path. A path that leaves its directory, or

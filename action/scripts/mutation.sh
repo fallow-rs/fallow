@@ -17,8 +17,8 @@ set -euo pipefail
 # FALLOW_DIFF_FILE, FALLOW_SCOPE_CHANGED_SINCE, FALLOW_ARTIFACTS_DIR through $GITHUB_ENV.
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../../ci/scripts/mutation_common.sh
-source "${SCRIPT_DIR}/../../ci/scripts/mutation_common.sh"
+# shellcheck source=artifacts.sh
+source "${SCRIPT_DIR}/artifacts.sh"
 
 # The longest error message of the CLI that the gate line repeats. The job
 # summary and the comment show the full message.
@@ -112,6 +112,10 @@ run_step() {
     select_reach_selection
   fi
   fallow_mutation_main || rc=$?
+  local artifact_name
+  for artifact_name in "${FALLOW_MUTATION_ARTIFACTS[@]}"; do
+    record_action_artifact "$out/$artifact_name"
+  done
 
   local outcome
   outcome=$(jq -r '.outcome // ""' "$status" 2> /dev/null || true)

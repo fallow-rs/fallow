@@ -745,7 +745,7 @@ fn skill_embedded_copy_resolves_every_relative_link() {
 fn mcp_command_prefers_node_modules_then_path_then_self() {
     let node = mcp::resolve_command_with(true, || None, || None).unwrap();
     assert_eq!(node.command, "npx");
-    assert_eq!(node.args, vec!["--no", "fallow-mcp"]);
+    assert_eq!(node.args, vec!["--no", "--", "fallow-mcp"]);
     let path =
         mcp::resolve_command_with(false, || Some("/usr/local/bin/fallow-mcp".into()), || None)
             .unwrap();
@@ -988,6 +988,7 @@ fn mcp_json_edit_does_not_copy_a_very_wide_indent() {
 #[test]
 fn mcp_command_shapes_are_recognized_as_fallow_owned() {
     let owned = [
+        ("npx", vec!["--no", "--", "fallow-mcp"]),
         ("npx", vec!["--no", "fallow-mcp"]),
         ("fallow-mcp", vec![]),
         ("/opt/homebrew/bin/fallow-mcp", vec![]),
@@ -1531,8 +1532,7 @@ fn display_path_uses_root_then_home_then_absolute() {
 
 #[test]
 fn human_report_groups_scopes_and_summarizes_refusals() {
-    let report = Report {
-        kind: "agent-install",
+    let report = AgentSetupOutput {
         schema_version: SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION"),
         root: "/work/app".to_string(),
@@ -1542,26 +1542,32 @@ fn human_report_groups_scopes_and_summarizes_refusals() {
         detected: true,
         evidence: Vec::new(),
         steps: vec![
-            StepReport::new(None, Step::Guide, StepStatus::Written, Scope::Shared)
-                .detail("scaffold with the fallow task map")
-                .with_path("AGENTS.md"),
-            StepReport::new(
-                Some(Harness::Claude),
-                Step::Mcp,
-                StepStatus::Skipped,
-                Scope::Local,
-            )
-            .reason(Reason::ApprovalNotRequested)
-            .detail("pass --approve to pre-approve the project MCP server for yourself")
-            .with_path(".claude/settings.local.json"),
-            StepReport::new(
-                Some(Harness::Claude),
-                Step::Skill,
-                StepStatus::Refused,
-                Scope::Shared,
-            )
-            .reason(Reason::SkillNameTaken)
-            .with_path(".claude/skills/fallow"),
+            at_path(
+                StepReport::new(None, Step::Guide, StepStatus::Written, Scope::Shared)
+                    .detail("scaffold with the fallow task map"),
+                "AGENTS.md",
+            ),
+            at_path(
+                StepReport::new(
+                    Some(Harness::Claude),
+                    Step::Mcp,
+                    StepStatus::Skipped,
+                    Scope::Local,
+                )
+                .reason(Reason::ApprovalNotRequested)
+                .detail("pass --approve to pre-approve the project MCP server for yourself"),
+                ".claude/settings.local.json",
+            ),
+            at_path(
+                StepReport::new(
+                    Some(Harness::Claude),
+                    Step::Skill,
+                    StepStatus::Refused,
+                    Scope::Shared,
+                )
+                .reason(Reason::SkillNameTaken),
+                ".claude/skills/fallow",
+            ),
         ],
         next_actions: vec![NextAction {
             id: "recommend-config",
@@ -1592,11 +1598,9 @@ Next:
     assert_eq!(text, expected);
 }
 
-impl StepReport {
-    fn with_path(mut self, path: &str) -> Self {
-        self.path = Some(path.to_string());
-        self
-    }
+fn at_path(mut row: StepReport, path: &str) -> StepReport {
+    row.path = Some(path.to_string());
+    row
 }
 
 #[test]

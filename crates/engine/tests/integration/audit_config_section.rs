@@ -234,7 +234,7 @@ fn config_baseline_on_an_empty_changeset_fails_only_for_a_missing_file() {
 
 #[test]
 fn a_missing_config_baseline_fails_with_its_key() {
-    for key in ["dead_code", "health", "duplication"] {
+    for key in ["deadCode", "health", "duplication"] {
         let (_dir, root) =
             finding_repository("baselines", &format!(r#"{{"{key}": "baseline.json"}}"#));
         let err = run_audit(&options(&root, "HEAD~1")).expect_err("a missing file must fail");
@@ -252,11 +252,11 @@ fn a_missing_config_baseline_fails_with_its_key() {
     }
 }
 
-/// The head pass applies `baselines.dead_code`, as `fallow audit` does.
+/// The head pass applies `baselines.deadCode`, as `fallow audit` does.
 #[test]
 fn an_audit_baseline_key_hides_its_findings() {
     let (_dir, root) =
-        finding_repository("baselines", r#"{"dead_code": "dead-code-baseline.json"}"#);
+        finding_repository("baselines", r#"{"deadCode": "dead-code-baseline.json"}"#);
     let unused_files =
         |report: &Value| report["dead_code"]["unused_files"].as_array().map(Vec::len);
     write(

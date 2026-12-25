@@ -922,7 +922,7 @@ fn parse_initialization_options_reads_full_payload() {
         "changedSince": "origin/main",
         "production": true,
         "duplication": {
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "minTokens": 64
         },
@@ -1046,7 +1046,7 @@ fn disabled_diagnostic_codes_union_rules_and_exact_muted_categories() {
 fn initialization_duplication_options_reads_vscode_payload() {
     let opts = json!({
         "duplication": {
-            "mode": "semantic",
+            "mode": "loose",
             "near": true,
             "threshold": 7.5,
             "minTokens": 64,
@@ -1078,7 +1078,7 @@ fn initialization_duplication_options_reads_vscode_payload() {
 #[test]
 fn lsp_duplication_options_override_project_config() {
     let project = DuplicationConfig {
-        mode: DetectionMode::Weak,
+        mode: DetectionMode::Structural,
         near: true,
         min_tokens: 50,
         min_lines: 5,
@@ -4823,7 +4823,31 @@ struct ParseWorkServer {
 
 impl ParseWorkServer {
     async fn new(capabilities: serde_json::Value) -> Self {
-        Self::with_options(capabilities, json!({}), true).await
+        let server = Self::with_options(capabilities, json!({}), true).await;
+        server.finish_init().await;
+        server
+    }
+
+    async fn finish_init(&self) {
+        self.backend().initialized(InitializedParams {}).await;
+        if self
+            .backend()
+            .client_supports_watched_files
+            .load(Ordering::SeqCst)
+        {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !self
+                    .backend()
+                    .watched_file_registration
+                    .load(Ordering::SeqCst)
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("watched-file registration must complete");
+            tokio::task::yield_now().await;
+        }
     }
 
     async fn with_options(
@@ -4866,15 +4890,17 @@ impl ParseWorkServer {
             .await
             .expect("initialize call")
             .expect("initialize response");
-        // The server waits on its client channel, so the test reads it and
-        // answers each request, such as the watched-file registration.
+        // Answer server-to-client requests such as watched-file registration.
         tokio::spawn(async move {
             use futures::{SinkExt, StreamExt};
             while let Some(message) = socket.next().await {
                 if let Some(id) = message.id() {
-                    let response =
-                        tower_lsp_server::jsonrpc::Response::from_ok(id.clone(), json!(null));
-                    let _ = socket.send(response).await;
+                    let _ = socket
+                        .send(tower_lsp_server::jsonrpc::Response::from_ok(
+                            id.clone(),
+                            json!(null),
+                        ))
+                        .await;
                 }
             }
         });
@@ -5210,7 +5236,7 @@ async fn wait_for_prewarm(server: &ParseWorkServer) {
 async fn prewarm_parses_the_project_before_the_first_open() {
     let mut server =
         ParseWorkServer::with_options(reporting_client(), prewarm_options(), true).await;
-    server.backend().initialized(InitializedParams {}).await;
+    server.finish_init().await;
 
     open_source(&server).await;
     let first = server.next_run().await;
@@ -5230,7 +5256,7 @@ async fn prewarm_parses_the_project_before_the_first_open() {
 #[tokio::test(flavor = "current_thread")]
 async fn prewarm_publishes_nothing_and_keeps_the_startup_gate() {
     let server = ParseWorkServer::with_options(reporting_client(), prewarm_options(), true).await;
-    server.backend().initialized(InitializedParams {}).await;
+    server.finish_init().await;
     wait_for_prewarm(&server).await;
 
     assert_eq!(server.backend().lock_sessions().kept_session_count(), 1);
@@ -5247,14 +5273,10 @@ async fn prewarm_publishes_nothing_and_keeps_the_startup_gate() {
 #[tokio::test(flavor = "current_thread")]
 async fn prewarm_is_off_by_default_and_needs_a_manifest() {
     let off = ParseWorkServer::new(reporting_client()).await;
-    off.backend().initialized(InitializedParams {}).await;
     wait_for_prewarm(&off).await;
     let without_manifest =
         ParseWorkServer::with_options(reporting_client(), prewarm_options(), false).await;
-    without_manifest
-        .backend()
-        .initialized(InitializedParams {})
-        .await;
+    without_manifest.finish_init().await;
     wait_for_prewarm(&without_manifest).await;
 
     assert_eq!(off.backend().lock_sessions().kept_session_count(), 0);

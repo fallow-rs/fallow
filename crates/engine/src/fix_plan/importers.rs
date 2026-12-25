@@ -24,6 +24,21 @@ use super::{ExportFixInput, FileExportPlan};
 /// keeps because a file imports it with a binding that cannot go.
 pub(super) type KeptImports = FxHashSet<(PathBuf, String)>;
 
+/// The number of planned removals and of unread imports of each importer at
+/// its last check.
+///
+/// Both numbers only go down during a run, so equal numbers mean that the
+/// importer needs no new check. Each check parses the file.
+#[derive(Default)]
+pub(super) struct CheckedImporters(FxHashMap<PathBuf, (usize, usize)>);
+
+impl CheckedImporters {
+    /// Record the check of `path`. `false` when the last check was equal.
+    fn needs_check(&mut self, path: &Path, removals: usize, unread: usize) -> bool {
+        self.0.insert(path.to_path_buf(), (removals, unread)) != Some((removals, unread))
+    }
+}
+
 /// The local names of the unread import bindings to remove, for each
 /// importer that has export removals of its own.
 type UnreadByFile<'p> = FxHashMap<&'p Path, Vec<String>>;
@@ -76,85 +91,197 @@ fn importer_removals(
 }
 
 /// The `(source path, export name)` of each planned removal that a file
-/// imports with a binding that it never reads and that the fixer cannot
-/// remove.
+/// without removals of its own imports with a binding that it never reads and
+/// that the fixer cannot remove.
 ///
-/// A binding that the file reads names a different declaration of the same
-/// name, such as a type with the name of the removed value, because the
+/// Another binding that the file reads names a different declaration of the
+/// same name, such as a type with the name of the removed value, because the
 /// analysis counts each read as a use. Such a binding stays and holds
 /// nothing back. A file that does not parse, or a Vue, Svelte or Astro file,
 /// holds back each removal that it imports.
-pub(super) fn unremovable_imports(
+pub(super) fn unremovable_imports_of_unplanned_files(
     input: &mut ExportFixInput<'_, '_, '_>,
     file_plans: &[FileExportPlan<'_>],
+    checked: &mut CheckedImporters,
 ) -> KeptImports {
     let mut kept = FxHashSet::default();
-    for (path, imports) in planned_imports_by_file(input.imports, file_plans) {
+    for (path, imports) in imports_of_unplanned_files(input.imports, file_plans) {
+        if !checked.needs_check(path, 0, imports.len()) {
+            continue;
+        }
         let Some((content, _, removals)) = importer_removals(input, path, &imports) else {
-            kept.extend(
-                imports
-                    .iter()
-                    .map(|import| (import.source_path.clone(), import.imported_name.clone())),
-            );
+            kept.extend(imports.iter().map(|import| source_export(import)));
             continue;
         };
-        let read = import_bindings(path, &content).map(|found| found.reference_counts);
-        let removed: FxHashSet<String> = removals.into_iter().flat_map(|r| r.names).collect();
+        let unread = imports
+            .iter()
+            .map(|import| (import.local_name.clone(), 0))
+            .collect();
+        let blocked = blocked_bindings(path, &content, &unread, removals);
         kept.extend(
             imports
                 .iter()
                 .filter(|import| {
-                    let is_read = read.as_ref().is_some_and(|counts| {
-                        counts
-                            .get(&import.local_name)
-                            .is_some_and(|count| *count > 0)
-                    });
-                    !is_read && !removed.contains(&import.local_name)
+                    blocked
+                        .as_ref()
+                        .is_none_or(|names| names.contains(&import.local_name))
                 })
-                .map(|import| (import.source_path.clone(), import.imported_name.clone())),
+                .map(|import| source_export(import)),
         );
     }
     kept
 }
 
-/// Queue the removal of each import binding of a planned export removal.
+/// The `(source path, export name)` of each planned removal that depends on
+/// an import binding that the fixer cannot remove from one of `file_plans`.
 ///
-/// The edits of an importer go before the edits of the exports. An importer
-/// that has export removals of its own is not queued here: its export list
-/// rewrite can remove other bindings of the same import declaration, so the
-/// caller plans both in one removal. Returns the local names of the bindings
-/// to remove for each such importer, and the `(source path, export name)` of
-/// each binding whose removal did not queue.
-pub(super) fn queue_importer_removals<'p>(
-    input: &mut ExportFixInput<'_, '_, '_>,
-    file_plans: &[FileExportPlan<'p>],
-) -> (UnreadByFile<'p>, KeptImports) {
-    let mut deferred = FxHashMap::default();
-    let mut unqueued = FxHashSet::default();
-    for (path, imports) in planned_imports_by_file(input.imports, file_plans) {
-        if let Some(file_plan) = file_plans.iter().find(|file_plan| file_plan.path == path) {
-            deferred.insert(
-                file_plan.path,
-                imports
-                    .iter()
-                    .map(|import| import.local_name.clone())
-                    .collect(),
-            );
+/// Two kinds of binding hold a removal back when they cannot go: a binding
+/// that its file never reads, and a binding that only the removed export list
+/// specifiers of its file read. Such a binding holds back the export that it
+/// names, and each of these specifiers.
+pub(super) fn unremovable_imports_of_planned_files(
+    all_imports: &[NamedImport],
+    file_plans: &mut [FileExportPlan<'_>],
+    checked: &mut CheckedImporters,
+) -> KeptImports {
+    let mut kept = FxHashSet::default();
+    let mut unread_by_file = unread_imports_of_planned_files(all_imports, file_plans);
+    let mut imports_by_importer: FxHashMap<&Path, Vec<&NamedImport>> = FxHashMap::default();
+    for import in all_imports {
+        imports_by_importer
+            .entry(import.path.as_path())
+            .or_default()
+            .push(import);
+    }
+    for file_plan in file_plans {
+        let unread = unread_by_file.get(file_plan.path).map_or(0, Vec::len);
+        if !checked.needs_check(file_plan.path, file_plan.fixes.len(), unread) {
             continue;
         }
+        let rewrites = super::rewrite_list_statements(&file_plan.lists, &mut file_plan.fixes);
+        let (mut references, _) = removed_list_references(file_plan, &rewrites);
+        for local in unread_by_file
+            .get(file_plan.path)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            references.entry(local.clone()).or_insert(0);
+        }
+        if references.is_empty() {
+            continue;
+        }
+        let removals = plan_file_import_removals(file_plan, &rewrites, &mut unread_by_file);
+        let blocked = blocked_bindings(file_plan.path, &file_plan.content, &references, removals);
+        kept.extend(
+            imports_by_importer
+                .get(file_plan.path)
+                .into_iter()
+                .flatten()
+                .filter(|import| match &blocked {
+                    Some(names) => names.contains(&import.local_name),
+                    None => references.contains_key(&import.local_name),
+                })
+                .map(|import| source_export(import)),
+        );
+        let Some(blocked) = blocked else { continue };
+        for outcome in rewrites.values() {
+            for (exported, local) in outcome.removed.iter().zip(&outcome.removed_locals) {
+                if blocked.contains(local) {
+                    kept.insert((file_plan.path.to_path_buf(), exported.clone()));
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// The `(source path, export name)` that `import` names.
+fn source_export(import: &NamedImport) -> (PathBuf, String) {
+    (import.source_path.clone(), import.imported_name.clone())
+}
+
+/// The names of `removed_references` that stay imported without a use after
+/// `removals`, or `None` when the import bindings of the file are unknown.
+///
+/// `removed_references` holds, for each local name, the number of its
+/// references that the run removes.
+fn blocked_bindings(
+    path: &Path,
+    content: &str,
+    removed_references: &FxHashMap<String, usize>,
+    removals: Vec<ImportRemoval>,
+) -> Option<FxHashSet<String>> {
+    let found = import_bindings(path, content)?;
+    let removed: FxHashSet<String> = removals.into_iter().flat_map(|r| r.names).collect();
+    Some(
+        removed_references
+            .iter()
+            .filter(|(local, count)| {
+                found.reference_counts.get(*local) == Some(*count) && !removed.contains(*local)
+            })
+            .map(|(local, _)| local.clone())
+            .collect(),
+    )
+}
+
+/// The import bindings of the planned removals in each importer that is not
+/// one of `file_plans`.
+fn imports_of_unplanned_files<'i>(
+    imports: &'i [NamedImport],
+    file_plans: &[FileExportPlan<'_>],
+) -> Vec<(&'i Path, Vec<&'i NamedImport>)> {
+    let planned_files: FxHashSet<&Path> =
+        file_plans.iter().map(|file_plan| file_plan.path).collect();
+    let mut by_file = planned_imports_by_file(imports, file_plans);
+    by_file.retain(|(path, _)| !planned_files.contains(path));
+    by_file
+}
+
+/// The local names of the import bindings of the planned removals in each
+/// importer that is one of `file_plans`.
+///
+/// Its export list rewrite can remove other bindings of the same import
+/// declaration, so the caller plans both in one removal.
+pub(super) fn unread_imports_of_planned_files<'p>(
+    imports: &[NamedImport],
+    file_plans: &[FileExportPlan<'p>],
+) -> UnreadByFile<'p> {
+    let mut by_file: FxHashMap<&Path, Vec<&NamedImport>> =
+        planned_imports_by_file(imports, file_plans)
+            .into_iter()
+            .collect();
+    file_plans
+        .iter()
+        .filter_map(|file_plan| {
+            let locals = by_file
+                .remove(file_plan.path)?
+                .iter()
+                .map(|import| import.local_name.clone())
+                .collect();
+            Some((file_plan.path, locals))
+        })
+        .collect()
+}
+
+/// Queue the removal of each import binding of a planned export removal, for
+/// each importer that is not one of `file_plans`.
+///
+/// The edits of an importer go before the edits of the exports. Returns the
+/// `(source path, export name)` of each binding whose removal did not queue.
+pub(super) fn queue_importer_removals(
+    input: &mut ExportFixInput<'_, '_, '_>,
+    file_plans: &[FileExportPlan<'_>],
+) -> KeptImports {
+    let mut unqueued = FxHashSet::default();
+    for (path, imports) in imports_of_unplanned_files(input.imports, file_plans) {
         let queued =
             importer_removals(input, path, &imports).is_some_and(|(content, meta, removals)| {
                 queue_import_removals(input, (path, &content), meta.line_ending, &removals)
             });
         if !queued {
-            unqueued.extend(
-                imports
-                    .iter()
-                    .map(|import| (import.source_path.clone(), import.imported_name.clone())),
-            );
+            unqueued.extend(imports.iter().map(|import| source_export(import)));
         }
     }
-    (deferred, unqueued)
+    unqueued
 }
 
 /// Queue the import removals of the file at `path` as one group, and print
@@ -190,31 +317,44 @@ pub(super) fn plan_file_import_removals(
     rewrites: &FxHashMap<usize, ListRewriteOutcome>,
     unread_by_file: &mut UnreadByFile<'_>,
 ) -> Vec<ImportRemoval> {
-    let mut references = removed_list_references(rewrites);
+    let (mut references, value_list_locals) = removed_list_references(file_plan, rewrites);
     for local in unread_by_file.remove(file_plan.path).unwrap_or_default() {
         references.entry(local).or_insert(0);
     }
-    plan_import_removals(
+    plan_import_removals_with_list_values(
         file_plan.path,
         &file_plan.content,
         file_plan.meta.line_ending,
         &references,
+        &value_list_locals,
     )
 }
 
 /// Count, for each local name, the removed export list specifiers that read
-/// it.
+/// it, and collect the local names that belonged to a value export list
+/// specifier (not `unused_types`).
 fn removed_list_references(
+    file_plan: &FileExportPlan<'_>,
     rewrites: &FxHashMap<usize, ListRewriteOutcome>,
-) -> FxHashMap<String, usize> {
+) -> (FxHashMap<String, usize>, FxHashSet<String>) {
     let mut counts: FxHashMap<String, usize> = FxHashMap::default();
-    for local in rewrites
-        .values()
-        .flat_map(|outcome| &outcome.removed_locals)
-    {
-        *counts.entry(local.clone()).or_default() += 1;
+    let mut value_locals: FxHashSet<String> = FxHashSet::default();
+    for (&start_line, outcome) in rewrites {
+        for (exported, local) in outcome.removed.iter().zip(&outcome.removed_locals) {
+            *counts.entry(local.clone()).or_default() += 1;
+            let is_value_export = file_plan.fixes.iter().any(|fix| {
+                matches!(fix.edit, super::ExportEdit::List(stmt) if stmt.start_line == start_line)
+                    && fix.export_name == *exported
+                    && !file_plan
+                        .type_only_fixes
+                        .contains(&(fix.line_idx, fix.export_name.clone()))
+            });
+            if is_value_export {
+                value_locals.insert(local.clone());
+            }
+        }
     }
-    counts
+    (counts, value_locals)
 }
 
 pub(super) fn preview_removals(
@@ -299,6 +439,22 @@ fn plan_import_removals(
     line_ending: &str,
     removed_references: &FxHashMap<String, usize>,
 ) -> Vec<ImportRemoval> {
+    plan_import_removals_with_list_values(
+        path,
+        content,
+        line_ending,
+        removed_references,
+        &FxHashSet::default(),
+    )
+}
+
+fn plan_import_removals_with_list_values(
+    path: &Path,
+    content: &str,
+    line_ending: &str,
+    removed_references: &FxHashMap<String, usize>,
+    value_list_locals: &FxHashSet<String>,
+) -> Vec<ImportRemoval> {
     if removed_references.is_empty() {
         return Vec::new();
     }
@@ -329,9 +485,42 @@ fn plan_import_removals(
             if !removable.contains(&true) {
                 return None;
             }
-            plan_declaration(content, line_ending, &line_starts, declaration, &removable)
+            let any_removed_value_list =
+                declaration
+                    .bindings
+                    .iter()
+                    .zip(&removable)
+                    .any(|(binding, remove)| {
+                        *remove
+                            && !binding.is_type_only
+                            && value_list_locals.contains(&binding.local)
+                    });
+            let value_policy = if !found.is_typescript || any_removed_value_list {
+                ValueImportPolicy::PreserveSideEffect
+            } else {
+                ValueImportPolicy::WithholdAmbiguousElision
+            };
+            plan_declaration(
+                content,
+                line_ending,
+                &line_starts,
+                declaration,
+                &removable,
+                value_policy,
+            )
         })
         .collect()
+}
+
+/// How to handle a non-`import type` declaration when removing its bindings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueImportPolicy {
+    /// JavaScript import or TypeScript import referenced by a removed value
+    /// export list: keep a bare side-effect import when all bindings go.
+    PreserveSideEffect,
+    /// Unread or inline-type TypeScript import: withhold edits that can change
+    /// module loading under `verbatimModuleSyntax`.
+    WithholdAmbiguousElision,
 }
 
 fn plan_declaration(
@@ -340,6 +529,7 @@ fn plan_declaration(
     line_starts: &[usize],
     declaration: &ImportDeclarationBindings,
     removable: &[bool],
+    value_policy: ValueImportPolicy,
 ) -> Option<ImportRemoval> {
     let start = declaration.start as usize;
     let end = declaration.end as usize;
@@ -362,12 +552,49 @@ fn plan_declaration(
         .map(|(binding, _)| binding.local.clone())
         .collect();
     if removable.iter().all(|remove| *remove) {
-        return Some(ImportRemoval {
-            start_line,
-            end_line,
-            names,
-            replacement: None,
-        });
+        // Only declaration-level `import type` is guaranteed free of runtime
+        // side effects; `import { type X }` emits `import {}` under
+        // `verbatimModuleSyntax: true`.
+        if declaration.is_type_only {
+            return Some(ImportRemoval {
+                start_line,
+                end_line,
+                names,
+                replacement: None,
+            });
+        }
+        return match value_policy {
+            ValueImportPolicy::PreserveSideEffect => {
+                let replacement = bare_import_replacement(
+                    content,
+                    line_ending,
+                    block_start,
+                    end_line - start_line + 1,
+                    declaration,
+                )?;
+                Some(ImportRemoval {
+                    start_line,
+                    end_line,
+                    names,
+                    replacement: Some(replacement),
+                })
+            }
+            ValueImportPolicy::WithholdAmbiguousElision => None,
+        };
+    }
+    let had_value = !declaration.is_type_only
+        && declaration
+            .bindings
+            .iter()
+            .any(|binding| !binding.is_type_only);
+    let keeps_value = !declaration.is_type_only
+        && declaration
+            .bindings
+            .iter()
+            .zip(removable)
+            .any(|(binding, remove)| !*remove && !binding.is_type_only);
+    if had_value && !keeps_value {
+        return None;
     }
     let text = &content[block_start..block_end];
     let ranges = binding_removal_ranges(text, &declaration.bindings, removable, block_start)?;
@@ -384,6 +611,33 @@ fn plan_declaration(
         names,
         replacement: Some(new_text.split(line_ending).map(str::to_owned).collect()),
     })
+}
+
+/// Build the bare side-effect import that replaces a JavaScript value import
+/// declaration, preserving indentation, quote style, import attributes, and
+/// semicolon.
+fn bare_import_replacement(
+    content: &str,
+    line_ending: &str,
+    block_start: usize,
+    max_lines: usize,
+    declaration: &ImportDeclarationBindings,
+) -> Option<Vec<String>> {
+    let start = declaration.start as usize;
+    let end = declaration.end as usize;
+    let indent = content.get(block_start..start)?;
+    let tail_end = declaration
+        .with_clause_end
+        .unwrap_or(declaration.source_end) as usize;
+    let specifier = content.get(declaration.source_start as usize..tail_end)?;
+    let semicolon = if content.get(start..end)?.trim_end().ends_with(';') {
+        ";"
+    } else {
+        ""
+    };
+    let rewritten = format!("{indent}import {specifier}{semicolon}");
+    let lines: Vec<String> = rewritten.split(line_ending).map(str::to_owned).collect();
+    (lines.len() <= max_lines).then_some(lines)
 }
 
 /// Whether `text`, the rest of the last line of a declaration, holds no code:
@@ -498,15 +752,30 @@ mod tests {
 
     /// Apply the planned removals for `removed` to `source`.
     fn fix(source: &str, removed: &[(&str, usize)]) -> String {
-        fix_with_ending(source, "\n", removed)
+        fix_path("barrel.ts", source, "\n", removed)
     }
 
     fn fix_with_ending(source: &str, line_ending: &str, removed: &[(&str, usize)]) -> String {
+        fix_path("barrel.ts", source, line_ending, removed)
+    }
+
+    fn fix_path(path: &str, source: &str, line_ending: &str, removed: &[(&str, usize)]) -> String {
+        let value_list_locals: FxHashSet<String> = removed
+            .iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
         let removed: FxHashMap<String, usize> = removed
             .iter()
             .map(|(name, count)| ((*name).to_owned(), *count))
             .collect();
-        let removals = plan_import_removals(Path::new("barrel.ts"), source, line_ending, &removed);
+        let removals = plan_import_removals_with_list_values(
+            Path::new(path),
+            source,
+            line_ending,
+            &removed,
+            &value_list_locals,
+        );
         let mut lines: Vec<Option<String>> = source
             .split(line_ending)
             .map(|line| Some(line.to_owned()))
@@ -534,12 +803,12 @@ mod tests {
     // removes, because the plan reads the file before any edit.
 
     #[test]
-    fn removes_a_declaration_without_other_bindings() {
+    fn preserves_bare_import_for_removed_value_export_list_declaration() {
         let source =
             "import { a } from './a';\nimport { used } from './used';\n\nexport { a, used };\n";
         assert_eq!(
             fix(source, &[("a", 1)]),
-            "import { used } from './used';\n\nexport { a, used };\n"
+            "import './a';\nimport { used } from './used';\n\nexport { a, used };\n"
         );
     }
 
@@ -589,7 +858,7 @@ mod tests {
 
     #[test]
     fn removes_unread_bindings_of_a_declaration_with_a_trailing_comment() {
-        let source = "import { a } from './a'; // eslint-disable-line\nconst x = 1;\n";
+        let source = "import type { a } from './a'; // eslint-disable-line\nconst x = 1;\n";
         assert_eq!(fix(source, &[("a", 0)]), "const x = 1;\n");
         let source = "import { a, b } from './a'; /* keep */\nb();\n";
         assert_eq!(
@@ -598,6 +867,52 @@ mod tests {
         );
         let source = "import { a } from './a'; /* x */ b();\n";
         assert_eq!(fix(source, &[("a", 0)]), source);
+    }
+
+    #[test]
+    fn rewrites_javascript_value_import_to_bare_import() {
+        let source = "import { ghost } from './lib.js';\nconsole.log('INDEX');\n";
+        assert_eq!(
+            fix_path("index.js", source, "\n", &[("ghost", 0)]),
+            "import './lib.js';\nconsole.log('INDEX');\n"
+        );
+        let double_quoted = "  import ghost from \"./lib.js\"\nconsole.log('INDEX')\n";
+        assert_eq!(
+            fix_path("index.mjs", double_quoted, "\n", &[("ghost", 0)]),
+            "  import \"./lib.js\"\nconsole.log('INDEX')\n"
+        );
+        let with_attr =
+            "import data from './data.json' with { type: 'json' };\nconsole.log('INDEX');\n";
+        assert_eq!(
+            fix_path("index.js", with_attr, "\n", &[("data", 0)]),
+            "import './data.json' with { type: 'json' };\nconsole.log('INDEX');\n"
+        );
+    }
+
+    #[test]
+    fn deletes_declaration_type_import_and_withholds_inline_type_import() {
+        let source = "import type { Ghost } from './lib';\nimport { type AlsoGhost } from './lib';\nconsole.log('INDEX');\n";
+        assert_eq!(
+            fix(source, &[("Ghost", 0), ("AlsoGhost", 0)]),
+            "import { type AlsoGhost } from './lib';\nconsole.log('INDEX');\n"
+        );
+    }
+
+    #[test]
+    fn withholds_unread_typescript_value_imports() {
+        let source = "import { ghost } from './lib';\nconsole.log('INDEX');\n";
+        assert_eq!(fix(source, &[("ghost", 0)]), source);
+
+        let mixed =
+            "import { type Used, ghost } from './lib';\nconst x: Used = 1;\nconsole.log(x);\n";
+        assert_eq!(fix(mixed, &[("ghost", 0)]), mixed);
+
+        let remove_type_keep_value =
+            "import { type Ghost, used } from './lib';\nconsole.log(used);\n";
+        assert_eq!(
+            fix(remove_type_keep_value, &[("Ghost", 0)]),
+            "import { used } from './lib';\nconsole.log(used);\n"
+        );
     }
 
     #[test]

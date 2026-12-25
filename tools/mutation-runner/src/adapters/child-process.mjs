@@ -195,9 +195,22 @@ const LONE_SURROGATE = /[\uD800-\uDFFF]/gu;
 const escapeSurrogate = (surrogate) =>
   `\\u${surrogate.charCodeAt(0).toString(16).padStart(4, "0")}`;
 
-/** The source of the name pattern that selects the tests of `entries`. */
-const namePatternSource = (entries) =>
-  `^(?:${[...new Set(entries.map((entry) => namePatternText(entry.parts)))].join("|")})$`;
+/**
+ * The source of the name pattern that selects the tests of `entries`. A parent
+ * test registers its subtests when its body runs, so the pattern selects each
+ * parent test too.
+ */
+export const namePatternSource = (entries) => {
+  const texts = entries.flatMap(({ parts, parents }) => [...parents, parts].map(namePatternText));
+  return `^(?:${[...new Set(texts)].join("|")})$`;
+};
+
+/**
+ * Gives the index entry of each test of a file: its id, its name parts and the
+ * name parts of each parent test. An adapter without subtests gives no parents.
+ */
+const indexEntries = (tests) =>
+  tests.map(({ testId, parts, parents = [] }) => ({ testId, parts, parents }));
 
 /**
  * The failure fields of a failed test: its failure kind, and its first error
@@ -304,6 +317,28 @@ const readFileChildHits = (path) => {
   }
 };
 
+/**
+ * Runs one file with no active mutant and adds the hits outside its tests to
+ * the result. `run()` runs the file. The Node children outside each test (for
+ * example in a `before` hook) and the children that exit after their test give
+ * their hits to the file. `lost` is true when a child left no hits, so the
+ * record of the file is not complete.
+ */
+export const collectFileResult = async (overlayPath, run) => {
+  const tail = tailProbesPath(overlayPath);
+  const childFile = fileChildHitsPath(overlayPath);
+  rmSync(tail, { force: true });
+  rmSync(childFile, { force: true });
+  const result = await run();
+  if (existsSync(tail)) {
+    addAll(result.staticHits, readFileSync(tail, "utf8").trimEnd().split("\n"));
+  }
+  const children = readFileChildHits(childFile);
+  addAll(result.staticHits, children.hits);
+  addAll(result.loaded, children.loaded);
+  return { result, lost: children.lost };
+};
+
 const emptySummary = () => ({
   tests: [],
   hits: {},
@@ -328,7 +363,15 @@ const emptySummary = () => ({
  * requested test with no result timed out. `signalled` is true when a signal
  * ended the file process, so the run is a runtime error. The options are
  * `mutantId` (null in a dry run), `timeoutMs`, `loopBudgetMs`, `pattern` (the
- * source of a name pattern) and `bail`.
+ * source of a name pattern), `wanted` (the requested test ids) and `bail`.
+ *
+ * `planBatches(groups, { wanted, fileTests, shareProcess })` gives the batches
+ * as an iterable, which can be async. A run that stops asks for no further
+ * batch. The time to get a batch is not in the duration of the run. `shareProcess` is true when the
+ * request allows a process that does not run its files as the dry run did. A
+ * result of `runBatch` with `inProcess` comes from such a process. A result
+ * with `needsIsolation` does not decide the run: each file then runs again
+ * alone, the file `suspect` of the result first. `onDryRunFile(file, result)` gets each dry-run result.
  */
 const createChildProcessRunner = ({
   runnerName,
@@ -337,6 +380,7 @@ const createChildProcessRunner = ({
   runFile,
   planBatches,
   runBatch,
+  onDryRunFile,
   workDir,
 }) => {
   const testIndex = new Map();
@@ -348,32 +392,18 @@ const createChildProcessRunner = ({
     const files = selectTestFiles(request.test_files, testFiles, runnerName);
     const started = performance.now();
     const summary = emptySummary();
-    const tail = tailProbesPath(workDir.overlayPath);
-    const childFile = fileChildHitsPath(workDir.overlayPath);
     let completed = 0;
     const total = files.length;
     for (const file of files) {
-      rmSync(tail, { force: true });
-      rmSync(childFile, { force: true });
-      const result = await runFile(file, {
-        mutantId: null,
-      });
-      if (existsSync(tail)) {
-        addAll(result.staticHits, readFileSync(tail, "utf8").trimEnd().split("\n"));
-      }
-      // The Node children outside each test (for example in a `before` hook)
-      // and the children that exit after their test give their hits to the
-      // file. A child that left no hits makes the record of the file
-      // incomplete.
-      const children = readFileChildHits(childFile);
-      addAll(result.staticHits, children.hits);
-      addAll(result.loaded, children.loaded);
-      if (children.lost) summary.incomplete.add(file);
-      fileTests.set(
-        file,
-        result.tests.map((test) => ({ testId: test.testId, parts: test.parts })),
+      const { result, lost } = await collectFileResult(workDir.overlayPath, () =>
+        runFile(file, { mutantId: null }),
       );
-      for (const test of result.tests) testIndex.set(test.testId, { file, parts: test.parts });
+      if (lost) summary.incomplete.add(file);
+      onDryRunFile?.(file, result);
+      const entries = indexEntries(result.tests);
+      fileTests.set(file, entries);
+      for (const { testId, parts, parents } of entries)
+        testIndex.set(testId, { file, parts, parents });
       recordDryRunFile(file, result, summary, directories);
       completed += 1;
       await reportProgress?.({ file, completed, total });
@@ -421,6 +451,9 @@ const createChildProcessRunner = ({
     }
   };
 
+  // True when a run of each file alone can differ from the result.
+  const canIsolate = (batch, result) => batch.length > 1 || result.inProcess === true;
+
   // True when each test of a multi-file batch passed and the process gave
   // no error.
   const passedBatch = (batch, result, entries, wanted) => {
@@ -439,12 +472,18 @@ const createChildProcessRunner = ({
         timeoutMs: request.timeout_ms,
         loopBudgetMs: request.loop_budget_ms ?? null,
         pattern: namePatternSource(group.entries),
+        wanted,
         bail: request.bail,
       });
       recordRunResult(result, group.entries, state, wanted);
       if (shouldBail(request, state)) return;
     }
   };
+
+  // The groups with the group of the file `suspect` first. With `bail`, its
+  // failure then ends the run before the other files start.
+  const suspectFirst = (groups, suspect) =>
+    groups.toSorted((a, b) => Number(b.file === suspect) - Number(a.file === suspect));
 
   // A signal, load error, or outside-test error in a multi-file process can
   // drop earlier results or blur which file failed, so each file runs again
@@ -453,7 +492,8 @@ const createChildProcessRunner = ({
     const beforeTests = state.tests.length;
     const beforeErrors = state.errors.length;
     const beforeSignals = state.signalErrors.length;
-    await runGroupsIndividually(batch, request, state, wanted, runSingle);
+    const groups = suspectFirst(batch, result.suspect);
+    await runGroupsIndividually(groups, request, state, wanted, runSingle);
     const retrySignalled = state.signalErrors.length > beforeSignals;
     const retryFailed = hasFailure(
       state.tests.slice(beforeTests),
@@ -486,7 +526,6 @@ const createChildProcessRunner = ({
     validateRun(request);
     const requested = [...new Set(request.test_ids)];
     const wanted = new Set(requested);
-    const started = performance.now();
     const state = {
       tests: [],
       errors: [],
@@ -495,24 +534,38 @@ const createChildProcessRunner = ({
       hasFailure: false,
       loopTimeout: false,
       isolatedAfterPass: false,
+      sharedProcess: false,
     };
     const groups = groupRequestedTests(requested, testIndex);
-    if (runBatch === undefined) {
+    const batches = planBatches?.(groups, {
+      wanted,
+      fileTests,
+      shareProcess: request.share_process === true && request.isolate_passing_batches !== true,
+    });
+    const started = performance.now();
+    let planMs = 0;
+    if (batches === undefined) {
       const runSingle = (group, options) => runFile(group.file, options);
       await runGroupsIndividually(groups, request, state, wanted, runSingle);
     } else {
       const runSingle = (group, options) => runBatch([group], options);
-      for (const batch of planBatches(groups, { wanted, fileTests })) {
+      let asked = started;
+      for await (const batch of batches) {
+        planMs += performance.now() - asked;
         const entries = batch.flatMap((group) => group.entries);
         const result = await runBatch(batch, {
           mutantId: request.mutant_id,
           timeoutMs: request.timeout_ms,
           loopBudgetMs: request.loop_budget_ms ?? null,
           pattern: namePatternSource(entries),
+          wanted,
           bail: request.bail,
         });
         const context = { request, state, wanted, runSingle };
-        if (batch.length > 1 && (result.signalled === true || result.needsIsolation === true)) {
+        if (
+          canIsolate(batch, result) &&
+          (result.signalled === true || result.needsIsolation === true)
+        ) {
           await isolateFaultedBatch(batch, result, context);
         } else if (
           request.isolate_passing_batches === true &&
@@ -520,20 +573,24 @@ const createChildProcessRunner = ({
         ) {
           await isolatePassingBatch(batch, context);
         } else {
+          state.sharedProcess ||= result.inProcess === true;
           recordRunResult(result, entries, state, wanted);
         }
+        asked = performance.now();
         if (shouldBail(request, state)) break;
       }
+      planMs += performance.now() - asked;
     }
     return runResult({
       mutantId: request.mutant_id,
       tests: state.tests,
       errors: [...state.signalErrors, ...state.errors],
       requestedCount: requested.length,
-      durationMs: performance.now() - started,
+      durationMs: performance.now() - started - planMs,
       loopTimeout: state.loopTimeout,
       runtimeError: state.runtimeError,
       isolatedAfterPass: state.isolatedAfterPass,
+      sharedProcess: state.sharedProcess,
     });
   };
 
@@ -544,7 +601,8 @@ const createChildProcessRunner = ({
  * Creates an adapter that starts one test process for each test file, or for
  * each batch of files when `planBatches` and `runBatch` are given. Each run
  * starts new test processes, so no module state remains and a reload needs
- * no action. A run stops the test process at the first failure.
+ * no action. A run stops the test process at the first failure. `close` ends
+ * the processes that the adapter keeps between runs.
  */
 export const childProcessAdapter = ({
   runnerName,
@@ -555,6 +613,8 @@ export const childProcessAdapter = ({
   runFile,
   planBatches,
   runBatch,
+  onDryRunFile,
+  close = async () => {},
   records = false,
 }) => {
   const { dryRun, run, record } = createChildProcessRunner({
@@ -564,6 +624,7 @@ export const childProcessAdapter = ({
     runFile,
     planBatches,
     runBatch,
+    onDryRunFile,
     workDir,
   });
   return {
@@ -582,6 +643,9 @@ export const childProcessAdapter = ({
     run,
     ...(records ? { record } : {}),
     reload: async () => ({ method: "noop" }),
-    close: async () => workDir.remove(),
+    close: async () => {
+      await close();
+      workDir.remove();
+    },
   };
 };

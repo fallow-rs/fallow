@@ -558,6 +558,7 @@ fn config_with_boundary_override(pattern: &str, severity: Severity) -> ResolvedC
     fallow_config::FallowConfig {
         rules: RulesConfig {
             boundary_violation: Severity::Error,
+            boundary_coverage: Severity::Warn,
             ..RulesConfig::default()
         },
         overrides: vec![fallow_config::ConfigOverride {
@@ -1445,6 +1446,7 @@ fn override_drops_empty_catalog_groups_for_matching_file() {
             catalog_name: "legacy".to_string(),
             path: PathBuf::from("/project/pnpm-workspace.yaml"),
             line: 20,
+            delegated: false,
         }));
     let config = config_with_override_for_rule("pnpm-workspace.yaml", |p| {
         p.empty_catalog_groups = Some(Severity::Off);

@@ -232,42 +232,53 @@ impl ResponseBodyReader for http::Response<ureq::Body> {
 /// logs. Route every `format!("{err}")` against a ureq error through this
 /// helper to mask the secret before it reaches the user.
 ///
-/// Token charset matches the JWT + fallow API-key alphabets
-/// (`A-Za-z0-9_.\-=`); the scan stops at the first byte outside that set so
+/// Token charset matches the `b64token` alphabet of RFC 6750
+/// (`A-Za-z0-9_.\-=+/~`); the scan stops at the first byte outside that set so
 /// punctuation following the secret (e.g. `Bearer abc123.\n`) is preserved.
 pub(crate) fn sanitize_network_error(detail: &str) -> String {
-    let detail = redact_bearer_tokens(detail);
+    let detail = redact_bearer_values(detail, |_| true);
     redact_header_token(&detail, "PRIVATE-TOKEN")
 }
 
-fn redact_bearer_tokens(detail: &str) -> String {
-    const BEARER: &str = "Bearer ";
-    const REDACTED: &str = "Bearer ***";
+/// Replace the value after each `Bearer` with `***` when `is_credential`
+/// accepts the value. The scheme name matches in any case.
+pub(crate) fn redact_bearer_values(text: &str, is_credential: impl Fn(&str) -> bool) -> String {
+    const BEARER: &[u8] = b"bearer";
 
-    let bytes = detail.as_bytes();
-    let mut out = String::with_capacity(detail.len());
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
     let mut cursor = 0;
-    while let Some(rel) = detail[cursor..].find(BEARER) {
-        let start = cursor + rel;
-        out.push_str(&detail[cursor..start]);
-        let token_start = start + BEARER.len();
-        let mut token_end = token_start;
-        while token_end < bytes.len() && is_token_byte(bytes[token_end]) {
-            token_end += 1;
+    while let Some(start) = find_ascii_case_insensitive(bytes, cursor, BEARER) {
+        let separator_start = start + BEARER.len();
+        let mut value_start = separator_start;
+        loop {
+            value_start += match &bytes[value_start..] {
+                [b' ' | b'\t' | b'+', ..] => 1,
+                [b'%', b'2', b'0', ..] => 3,
+                _ => break,
+            };
         }
-        if token_end == token_start {
-            out.push_str(BEARER);
-            cursor = token_end;
-            continue;
+        let value_len = bytes[value_start..]
+            .iter()
+            .take_while(|byte| is_token_byte(**byte))
+            .count();
+        let value_end = value_start + value_len;
+        out.push_str(&text[cursor..value_start]);
+        if value_start > separator_start
+            && value_len > 0
+            && is_credential(&text[value_start..value_end])
+        {
+            out.push_str("***");
+            cursor = value_end;
+        } else {
+            cursor = value_start;
         }
-        out.push_str(REDACTED);
-        cursor = token_end;
     }
-    out.push_str(&detail[cursor..]);
+    out.push_str(&text[cursor..]);
     out
 }
 
-fn redact_header_token(detail: &str, header_name: &str) -> String {
+pub(crate) fn redact_header_token(detail: &str, header_name: &str) -> String {
     let bytes = detail.as_bytes();
     let header = header_name.as_bytes();
     let mut out = String::with_capacity(detail.len());
@@ -321,7 +332,7 @@ fn find_ascii_case_insensitive(haystack: &[u8], from: usize, needle: &[u8]) -> O
 }
 
 const fn is_token_byte(byte: u8) -> bool {
-    matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'=')
+    matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'=' | b'+' | b'/' | b'~')
 }
 
 /// URL-encode a single URL path segment (RFC 3986 unreserved set).
@@ -666,7 +677,7 @@ mod tests {
         );
         assert_contains(
             CI,
-            "return Err(sanitize_network_error(&format!(",
+            r#"sanitize_network_error(&format!("{provider} request failed: {e}"))"#,
             "CI reconciliation retry wrapper must sanitize transport errors",
         );
     }

@@ -353,6 +353,7 @@ fn collect_store_member_keys(obj: &ObjectExpression<'_>, members: &mut Vec<Membe
             is_protected: false,
             is_static: false,
             pairs_with_symbol_dispose: false,
+            is_declaration_only: false,
         });
     }
 }

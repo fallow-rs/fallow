@@ -75,45 +75,58 @@ const E2E_DIR_NAMES: &[&str] = &["e2e", "cypress", "playwright"];
 
 /// The modules whose change can affect any test, with the reason of each.
 pub(super) struct RunnerSupport {
-    /// The reason of each module that a runner config or a setup file
-    /// loads, the config or the setup file included.
+    /// The reason of each module that a runner config, a setup file or a test
+    /// alias loads, the config, the setup file or the alias target included.
     reasons: FxHashMap<FileId, FullRunReason>,
     /// The setup and preload files that a test runner loads, as absolute
     /// paths. A path can be in this list without being a module of the
     /// graph.
     setup_paths: Vec<PathBuf>,
+    /// The source files that a test runner alias names, in the same form.
+    alias_paths: Vec<PathBuf>,
+}
+
+/// The runner-named `files` as absolute paths.
+fn runner_paths(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    files
+        .iter()
+        .map(|file| {
+            normalize(&if file.is_absolute() {
+                file.clone()
+            } else {
+                root.join(file)
+            })
+        })
+        .collect()
 }
 
 impl RunnerSupport {
-    /// Collect the runner configs and setup files of the project and every
-    /// module that they import.
-    pub(super) fn collect(
-        graph: &ModuleGraph,
-        root: &Path,
-        entry_points: &[EntryPoint],
-        setup_files: &[PathBuf],
-    ) -> Self {
-        let setup_paths: Vec<PathBuf> = setup_files
-            .iter()
-            .map(|setup| {
-                normalize(&if setup.is_absolute() {
-                    setup.clone()
-                } else {
-                    root.join(setup)
-                })
-            })
-            .collect();
+    /// Collect the runner configs, setup files and test alias files of the
+    /// project and every module that they import.
+    pub(super) fn collect(input: &super::AffectedTestsInput<'_>) -> Self {
+        let graph = input.graph;
+        let root = input.root;
+        let setup_paths = runner_paths(root, input.setup_files);
+        let alias_paths = runner_paths(root, input.test_alias_files);
         let mut setup_seeds = Vec::new();
+        let mut alias_seeds = Vec::new();
         let mut config_seeds = Vec::new();
         for module in graph.modules() {
             if matches_setup_path(&setup_paths, &module.path) {
                 setup_seeds.push(module.file_id);
+            } else if matches_setup_path(&alias_paths, &module.path) {
+                alias_seeds.push(module.file_id);
             }
         }
-        for entry in entry_points {
+        for entry in input.entry_points {
             let Some(id) = support_entry(graph, entry) else {
                 continue;
             };
+            // The runner config names an alias target itself. That is better
+            // evidence than a path such as `test/mock-config.ts`.
+            if alias_seeds.contains(&id) {
+                continue;
+            }
             if is_config_path(entry.path.strip_prefix(root).unwrap_or(&entry.path)) {
                 config_seeds.push(id);
             } else {
@@ -124,6 +137,7 @@ impl RunnerSupport {
         for (seeds, reason) in [
             (config_seeds, FullRunReason::RunnerConfig),
             (setup_seeds, FullRunReason::SetupFile),
+            (alias_seeds, FullRunReason::TestAlias),
         ] {
             for id in import_closure(graph, &seeds) {
                 reasons.entry(id).or_insert(reason);
@@ -132,11 +146,12 @@ impl RunnerSupport {
         Self {
             reasons,
             setup_paths,
+            alias_paths,
         }
     }
 
-    /// True when `id` is a config or a setup file of a test runner, or a
-    /// module that one of them imports.
+    /// True when `id` is a config, a setup file or an alias target of a test
+    /// runner, or a module that one of them imports.
     pub(super) fn covers(&self, id: FileId) -> bool {
         self.reasons.contains_key(&id)
     }
@@ -205,6 +220,7 @@ pub(super) struct ChangedFile<'a> {
 
 /// Why a changed file requires the full suite, if it does.
 pub(super) fn full_run_reason(
+    input: &super::AffectedTestsInput<'_>,
     support: &RunnerSupport,
     changed: &ChangedFile<'_>,
 ) -> Option<FullRunReason> {
@@ -229,10 +245,15 @@ pub(super) fn full_run_reason(
     if matches_setup_path(&support.setup_paths, path) {
         return Some(FullRunReason::SetupFile);
     }
+    if matches_setup_path(&support.alias_paths, path) {
+        return Some(FullRunReason::TestAlias);
+    }
     if is_source_path(path) && !path.exists() {
         return Some(FullRunReason::DeletedSource);
     }
-    if changed.unresolved_import || has_computed_module_load(path) {
+    if changed.unresolved_import
+        || has_computed_module_load(input.root, path, input.max_file_size_bytes)
+    {
         return Some(FullRunReason::UnresolvedImport);
     }
     None
@@ -325,12 +346,13 @@ pub(super) fn is_e2e_spec(
 /// `require()` with a computed specifier, such as `import(name)`. The graph
 /// cannot follow such a load. A template literal and a string concatenation
 /// are glob patterns of the graph, so they do not count.
-fn has_computed_module_load(path: &Path) -> bool {
+fn has_computed_module_load(root: &Path, path: &Path, max_bytes: Option<u64>) -> bool {
     let Ok(source_type) = oxc_span::SourceType::from_path(path) else {
         return false;
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
+    // A refused file can hold any load, so the listing asks for a full run.
+    let Ok(text) = crate::project_text::read_project_text(root, path, max_bytes) else {
+        return true;
     };
     // A source that is too deep to parse safely, or that does not parse,
     // counts as computed, so the listing asks for a full run.
@@ -430,7 +452,28 @@ mod tests {
         for (name, text, expected) in cases {
             let path = dir.path().join(name);
             std::fs::write(&path, text).unwrap();
-            assert_eq!(has_computed_module_load(&path), expected, "{name}");
+            assert_eq!(
+                has_computed_module_load(dir.path(), &path, None),
+                expected,
+                "{name}"
+            );
+        }
+        // A file over the size limit is not read, so it asks for a full run.
+        let plain = dir.path().join("limit.js");
+        std::fs::write(&plain, "export {};").unwrap();
+        for (limit, expected) in [(None, false), (Some(10), false), (Some(9), true)] {
+            assert_eq!(
+                has_computed_module_load(dir.path(), &plain, limit),
+                expected,
+                "{limit:?}"
+            );
+        }
+        // A committed link can name a file that the listing does not read.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.js");
+            std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+            assert!(has_computed_module_load(dir.path(), &link, None));
         }
     }
 }

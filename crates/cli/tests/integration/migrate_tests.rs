@@ -4,8 +4,11 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{fallow_bin, parse_json, run_fallow_raw};
+use crate::common::{
+    CommandOutput, fallow_bin, git, parse_json, run_fallow_raw, run_fallow_raw_in_dir,
+};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 /// Create a temp dir with a knip config for migration testing.
@@ -873,7 +876,7 @@ fn migrate_v4_previews_then_applies_config_and_all_baselines() {
     assert_eq!(config["audit"], serde_json::json!({"duplication":true}));
     assert_eq!(
         config["baselines"],
-        serde_json::json!({"dead_code":"dead.json","health":"health.json","duplication":"dup.json"})
+        serde_json::json!({"deadCode":"dead.json","health":"health.json","duplication":"dup.json"})
     );
     assert_eq!(config["duplication"]["mode"], "exact");
     assert_eq!(config["rules"]["unused-export"], "off");
@@ -1771,7 +1774,8 @@ fn migrate_v4_handles_shared_and_inherited_inputs() {
     // The migration upgrades local extended parents before children.
     for base in [
         r#"{"workspaces":{"packages":["packages/*"]}}"#,
-        r#"{"baselines":{"deadCode":"dead.json"}}"#,
+        r#"{"baselines":{"dead_code":"dead.json"}}"#,
+        r#"{"duplication":{"mode":"weak"}}"#,
         r#"{"rules":{"unused-exports":"off"}}"#,
     ] {
         let dir = tempfile::tempdir().unwrap();
@@ -1810,6 +1814,75 @@ fn run_migrate_v4_write(root: &std::path::Path) -> crate::common::CommandOutput 
         "json",
         "--quiet",
     ])
+}
+
+#[test]
+fn migrate_v4_notes_old_function_names_of_decorated_members() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"name":"app","main":"a.ts"}"#).unwrap();
+    fs::write(
+        root.join("a.ts"),
+        "export class A { @Query(() => A) load() {} @Query() save() {} }\n",
+    )
+    .unwrap();
+    fs::write(root.join("b.ts"), "export default [() => 1];\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"health":"health.json"}}"#,
+    )
+    .unwrap();
+    let baseline = |path: &str, name: &str| {
+        serde_json::json!({
+            "kind": "health",
+            "file_lines_categories": true,
+            "finding_counts": {path: {"complexity_high": {"count": 1}}},
+            "identity_finding_counts": {
+                format!("{path}\0{name}"): {"complexity_high": {"count": 1}}
+            }
+        })
+        .to_string()
+    };
+    let is_noted = |root: &Path| {
+        let output = run_migrate_v4_write(root);
+        assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+        let notes = parse_json(&output)["notes"].to_string();
+        notes.contains("health.json can have old function names in 1 file")
+            && notes.contains("run `fallow health --save-baseline health.json`")
+    };
+    for (path, name, noted) in [
+        ("a.ts", "<anonymous>", true),
+        ("a.ts", "<arrow>", false),
+        ("a.ts", "load", true),
+        ("a.ts", "save", false),
+        ("b.ts", "<arrow>", false),
+    ] {
+        fs::write(root.join("health.json"), baseline(path, name)).unwrap();
+        assert_eq!(is_noted(root), noted, "{path} {name}");
+    }
+
+    // The migration of 3.59 writes the version 4 format with the old names.
+    fs::write(root.join("health.json"), baseline("a.ts", "<anonymous>")).unwrap();
+    assert!(is_noted(root));
+    assert!(is_noted(root), "the second run reads the converted file");
+
+    let both = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--baseline",
+        "health.json",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    let notes = parse_json(&both)["notes"].to_string();
+    assert_eq!(
+        notes.matches("can have old function names").count(),
+        1,
+        "the config and `--baseline` name one file: {notes}"
+    );
 }
 
 #[test]
@@ -2009,6 +2082,669 @@ fn migrate_v4_drops_drifted_duplication_baseline_keys_and_allows_resave() {
         serde_json::from_str(&fs::read_to_string(&dupes_path).unwrap()).unwrap();
     assert_eq!(resaved["version"], 4);
     assert!(resaved["duplication"].is_object());
+}
+
+/// Write two files with one clone group. Return its full v4 key.
+pub fn write_clone_pair(root: &std::path::Path) -> String {
+    let body = |name: &str| {
+        let lines: Vec<String> = (0..14)
+            .map(|i| format!("  const v{i} = items.filter((x) => x.id === {i}).length;\n"))
+            .collect();
+        format!(
+            "export function {name}(items) {{\n{}  return v0 + v13;\n}}\n",
+            lines.concat()
+        )
+    };
+    fs::create_dir_all(root).unwrap();
+    fs::write(root.join("package.json"), r#"{"name":"app","main":"a.js"}"#).unwrap();
+    fs::write(
+        root.join("a.js"),
+        format!("import {{ two }} from './b.js';\ntwo([]);\n{}", body("one")),
+    )
+    .unwrap();
+    fs::write(root.join("b.js"), body("two")).unwrap();
+    let report = parse_json(&run_fallow_raw(&[
+        "duplication",
+        "--root",
+        root.to_str().unwrap(),
+        "--format",
+        "json",
+        "--quiet",
+    ]));
+    assert_eq!(report["findings"].as_array().unwrap().len(), 1);
+    let fingerprint = report["findings"][0]["details"]["fingerprint"].as_str();
+    format!("{}:2", fingerprint.unwrap())
+}
+
+#[test]
+fn migrate_v4_omits_unmatched_ignored_clones_and_keeps_the_comments() {
+    let extends = "{\n  \"extends\": \"./base.jsonc\"\n}\n";
+    let jsonc = "{\n  \"duplicates\": {\n    // Why mild\n    \"mode\": \"mild\",\n    \"ignoredClones\": [\n      // Collision handle\n      \"HANDLE\", // same handle\n      // Deleted code\n      \"dup:deadbeef:2\",\n      // Shared body\n      \"SHORT\"\n    ]\n  }\n}\n";
+    let toml = "[duplicates]\n# Why mild\nmode = \"mild\" # same line\n# About the list\nignoredClones = [\n  # Collision handle\n  \"HANDLE\", # same handle\n  # Shared body\n  \"SHORT\",\n  # Deleted code\n  \"dup:deadbeef:2\",\n]\n";
+    for (files, edited, root) in [
+        (vec![(".fallowrc.jsonc", jsonc)], ".fallowrc.jsonc", "."),
+        (vec![("fallow.toml", toml)], "fallow.toml", "."),
+        (
+            vec![(".fallowrc.json", extends), ("base.jsonc", jsonc)],
+            "base.jsonc",
+            ".",
+        ),
+        (
+            vec![("packages/app/.fallowrc.jsonc", jsonc)],
+            "packages/app/.fallowrc.jsonc",
+            "packages/app",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(root);
+        let full = write_clone_pair(&root);
+        let short = format!("dup:{}", &full["dup:".len() + 8..]);
+        // V3.59 accepts this handle, but it reports the clone of the handle.
+        let handle = full.replace(":2", "-2:2");
+        for (name, text) in &files {
+            let text = text.replace("SHORT", &short).replace("HANDLE", &handle);
+            fs::write(dir.path().join(name), text).unwrap();
+        }
+        let path = root.to_str().unwrap();
+        let shown = edited.rsplit('/').next().unwrap();
+        let migrate = |options: &[&str]| {
+            let args = [&["migrate", "v4", "--root", path, "--quiet"], options].concat();
+            let run = run_fallow_raw(&args);
+            assert_eq!(run.code, 0, "{edited}: {} {}", run.stdout, run.stderr);
+            run
+        };
+        let prefix = format!("{shown}: omits 2 keys from duplication.ignoredClones (");
+        let omitted = |text: &str| {
+            text.split_once(&prefix)
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .is_some_and(|(keys, rest)| {
+                    keys == format!("{handle}, dup:deadbeef:2")
+                        && rest.contains("fallow duplication --format json --quiet")
+                })
+        };
+        let before = fs::read_to_string(dir.path().join(edited)).unwrap();
+        for (options, unchanged) in [
+            (&["--format", "human"][..], true),
+            (&["--format", "json"], true),
+            (&["--write", "--format", "json"], false),
+        ] {
+            let run = migrate(options);
+            assert!(omitted(&run.stdout), "{options:?}: {}", run.stdout);
+            let now = fs::read_to_string(dir.path().join(edited)).unwrap();
+            assert_eq!(now == before, unchanged, "{options:?}: {now}");
+        }
+
+        let migrated = fs::read_to_string(dir.path().join(edited)).unwrap();
+        assert!(!migrated.contains("dup:deadbeef"), "{migrated}");
+        assert!(!migrated.contains(&handle), "{migrated}");
+        let lines: Vec<&str> = migrated.lines().map(str::trim).collect();
+        let shared = lines.iter().position(|line| line.ends_with(" Shared body"));
+        assert!(
+            lines[shared.unwrap() + 1].starts_with(&format!("\"{full}\"")),
+            "{migrated}"
+        );
+        for line in before.lines() {
+            if let Some(start) = line.find("# ").or_else(|| line.find("// ")) {
+                assert!(
+                    migrated.contains(&line[start..]),
+                    "lost {line} in {migrated}"
+                );
+            }
+        }
+
+        let run = run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
+        assert_eq!(run.code, 0, "{edited}: {} {}", run.stdout, run.stderr);
+        assert_eq!(parse_json(&run)["findings"], serde_json::json!([]));
+        let again = migrate(&["--write", "--format", "json"]);
+        assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+        assert!(!again.stdout.contains("omits"), "{}", again.stdout);
+    }
+}
+
+#[test]
+fn migrate_v4_package_baseline_agrees_with_the_shared_config() {
+    let keys = r#""duplicates":{"ignoredClones":["SHORT","dup:deadbeef:2"]}"#;
+    let baseline = r#""baselines":{"dupes":"dupes.json"}"#;
+    // V3 also reads the mode name `exact`, so a v3 parent can have it.
+    let exact = r#"{"duplication":{"mode":"exact"}}"#;
+    for (base, config) in [
+        (None, format!("{{{keys},{baseline}}}")),
+        (
+            Some(exact),
+            format!(r#"{{"extends":"./base.json",{keys},{baseline}}}"#),
+        ),
+        (
+            Some(exact),
+            format!(r#"{{"extends":"./base.json",{baseline}}}"#),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // The clone is in the shared root only, so the package run cannot see it.
+        let short = format!("dup:{}", &write_clone_pair(root)["dup:".len() + 8..]);
+        let app = root.join("packages/app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#).unwrap();
+        fs::write(app.join("i.js"), "export const answer = 42;\n").unwrap();
+        let saved = r#"{"normalized_clone_fingerprints":[]}"#;
+        fs::write(app.join("dupes.json"), saved).unwrap();
+        fs::write(root.join(".fallowrc.json"), config.replace("SHORT", &short)).unwrap();
+        if let Some(base) = base {
+            fs::write(root.join("base.json"), base).unwrap();
+        }
+
+        for path in [app.as_path(), root] {
+            let path = path.to_str().unwrap();
+            let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+        let run = run_fallow_raw(&["duplication", "--root", app.to_str().unwrap(), "--quiet"]);
+        assert_eq!(run.code, 0, "{config}: {} {}", run.stdout, run.stderr);
+    }
+}
+
+/// A shared config with the v3 mode name `exact` in its parent. The v4
+/// baseline of the shared root records the file set, so the shared migration
+/// keeps that file set. A package run can come before or after it.
+#[test]
+fn migrate_v4_package_baseline_agrees_with_the_recorded_files_of_the_shared_root() {
+    for package_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let app = root.join("packages/app");
+        fs::create_dir_all(&app).unwrap();
+        for package in [root, app.as_path()] {
+            fs::write(
+                package.join("package.json"),
+                r#"{"name":"lib","main":"i.js"}"#,
+            )
+            .unwrap();
+            fs::write(package.join("i.js"), "export const answer = 42;\n").unwrap();
+        }
+        fs::write(
+            app.join("dupes.json"),
+            r#"{"normalized_clone_fingerprints":[]}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("base.json"),
+            r#"{"duplication":{"mode":"exact"}}"#,
+        )
+        .unwrap();
+        let config = root.join(".fallowrc.json");
+        fs::write(&config, r#"{"extends":"./base.json"}"#).unwrap();
+        let shared = root.to_str().unwrap();
+        let file = root.join("dupes.json");
+        let save = [
+            "duplication",
+            "--root",
+            shared,
+            "--quiet",
+            "--save-baseline",
+            file.to_str().unwrap(),
+        ];
+        let run = run_fallow_raw(&save);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        let named = r#"{"extends":"./base.json","baselines":{"duplication":"dupes.json"}}"#;
+        fs::write(&config, named).unwrap();
+
+        let app = app.to_str().unwrap();
+        let order = if package_first {
+            [app, shared]
+        } else {
+            [shared, app]
+        };
+        for path in order {
+            let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+        for path in order {
+            let run = run_fallow_raw(&["duplication", "--root", path, "--quiet"]);
+            assert_eq!(run.code, 0, "{path}: {} {}", run.stdout, run.stderr);
+        }
+    }
+}
+
+#[test]
+fn migrate_v4_package_run_does_not_stop_on_a_rule_conflict_of_the_shared_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let app = root.join("packages/app");
+    fs::create_dir_all(&app).unwrap();
+    let regression = r#"{"schema_version":1,"fallow_version":"2.0.0","timestamp":"2026-01-01T00:00:00Z","check":{"total_issues":4,"unused_files":4}}"#;
+    for (path, text) in [
+        (
+            root.join("base.json"),
+            r#"{"rules":{"test-only-export":"warn"}}"#,
+        ),
+        (
+            root.join(".fallowrc.json"),
+            r#"{"extends":"./base.json","baselines":{"dupes":"dupes.json"},"rules":{"test-only-export":"off"}}"#,
+        ),
+        (app.join("package.json"), r#"{"name":"lib","main":"i.js"}"#),
+        (app.join("i.js"), "export const answer = 42;\n"),
+        (app.join("fallow-regression.json"), regression),
+        (
+            app.join("dupes.json"),
+            r#"{"normalized_clone_fingerprints":[]}"#,
+        ),
+    ] {
+        fs::write(path, text).unwrap();
+    }
+
+    let path = app.to_str().unwrap();
+    let args = ["migrate", "v4", "--root", path, "--format", "json"];
+    let run = run_fallow_raw(&args);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+    let changes = &parse_json(&run)["changes"];
+    for (index, file) in ["fallow-regression.json", "dupes.json"].iter().enumerate() {
+        assert_eq!(changes[index]["path"], *file, "{changes}");
+    }
+}
+
+/// The config of the run is the last one. A key can also be valid only with
+/// the settings of a config between the run and the config that has the key.
+#[test]
+fn migrate_v4_finds_the_clone_of_an_inherited_key_with_the_settings_of_a_child() {
+    let child = r#"{"extends":"./base.json","duplicates":{"minTokens":50}}"#;
+    let last = r#"{"extends":"./.fallowrc.json","duplicates":{"minTokens":1000}}"#;
+    for (name, last) in [(".fallowrc.json", None), ("ci.json", Some(last))] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.to_str().unwrap();
+        let full = write_clone_pair(root);
+        let short = format!("dup:{}", &full["dup:".len() + 8..]);
+        let base = format!(
+            r#"{{"duplicates":{{"minTokens":1000,"ignoredClones":["dup:deadbeef:2","{short}"]}}}}"#
+        );
+        fs::write(root.join("base.json"), base).unwrap();
+        fs::write(root.join(".fallowrc.json"), child).unwrap();
+        if let Some(last) = last {
+            fs::write(root.join(name), last).unwrap();
+        }
+
+        let config = root.join(name);
+        let run = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--write",
+            "--root",
+            path,
+            "--config",
+            config.to_str().unwrap(),
+            "--quiet",
+        ]);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .contains("base.json: omits 1 key from duplication.ignoredClones (dup:deadbeef:2)"),
+            "{}",
+            run.stdout
+        );
+        let report =
+            run_fallow_raw(&["duplication", "--root", path, "--format", "json", "--quiet"]);
+        assert_eq!(parse_json(&report)["findings"], serde_json::json!([]));
+    }
+}
+
+/// V3 analyzes test files also with the mode name `exact`.
+#[test]
+fn migrate_v4_keeps_the_clone_key_of_test_files_for_each_mode_name() {
+    for (base, config) in [
+        ("{}", r#"{"extends":"./base.json","duplicates":{KEYS}}"#),
+        (r#"{"duplicates":{KEYS}}"#, r#"{"extends":"./base.json"}"#),
+        ("{}", r#"{"duplication":{KEYS}}"#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.to_str().unwrap();
+        let full = write_clone_pair(root);
+        let keys = format!(
+            r#""mode":"exact","ignoredClones":["dup:{}"]"#,
+            &full["dup:".len() + 8..]
+        );
+        fs::create_dir(root.join("tests")).unwrap();
+        for file in ["a.js", "b.js"] {
+            fs::rename(root.join(file), root.join("tests").join(file)).unwrap();
+        }
+        fs::write(root.join("base.json"), base.replace("KEYS", &keys)).unwrap();
+        let entry = root.join(".fallowrc.json");
+        fs::write(&entry, config.replace("KEYS", &keys)).unwrap();
+
+        let run = run_fallow_raw(&["migrate", "v4", "--write", "--root", path, "--quiet"]);
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains(": omits "), "{config}: {}", run.stdout);
+        let written = [entry, root.join("base.json")].map(|file| fs::read_to_string(file).unwrap());
+        assert!(written.concat().contains(&full), "{written:?}");
+    }
+}
+
+#[test]
+fn migrate_v4_leaves_a_dead_code_baseline_without_source_files_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.to_str().unwrap();
+    write_clone_pair(root);
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"baselines":{"deadCode":"base.json"},"rules":{"unused-exports":"error"}}"#,
+    )
+    .unwrap();
+    let baseline = r#"{"unused_files":["old.js"],"unused_exports":["b.js:x"],"unused_types":[],"unused_dependencies":["left-pad","isbot"],"unused_dev_dependencies":["react-dom"],"identity":null}"#;
+    fs::write(root.join("base.json"), baseline).unwrap();
+
+    let args = ["migrate", "v4", "--root", path, "--format", "json"];
+    for options in [&[][..], &["--write"]] {
+        let run = run_fallow_raw(&[&args, options].concat());
+        assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+        for text in [
+            "base.json is a v3 dead-code baseline",
+            "2 in unused_dependencies, 1 in unused_dev_dependencies",
+            "fallow dead-code --save-baseline base.json",
+        ] {
+            assert!(run.stdout.contains(text), "{}", run.stdout);
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("base.json")).unwrap(),
+        baseline
+    );
+
+    // The documented step must work on the migrated project.
+    fs::remove_file(root.join("base.json")).unwrap();
+    let save = run_fallow_raw(&[
+        "dead-code",
+        "--root",
+        path,
+        "--save-baseline",
+        root.join("base.json").to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert!(
+        root.join("base.json").exists(),
+        "{} {}",
+        save.stdout,
+        save.stderr
+    );
+    let run = run_fallow_raw(&["dead-code", "--root", path, "--quiet"]);
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+}
+
+/// The arguments of the last migration command in a load error.
+fn printed_migration(message: &str) -> Vec<String> {
+    let command = message
+        .split('`')
+        .rfind(|part| part.starts_with("fallow migrate v4") && part.contains("--baseline"))
+        .unwrap_or_else(|| panic!("no migration command: {message}"));
+    let mut args = Vec::new();
+    let quote = if cfg!(windows) { '"' } else { '\'' };
+    for (index, part) in command.split(quote).enumerate() {
+        if index % 2 == 1 {
+            args.push(part.to_owned());
+        } else {
+            args.extend(part.split_whitespace().map(str::to_owned));
+        }
+    }
+    args.split_off(1)
+}
+
+/// Run `args` with a v3 baseline and follow the printed command in the same
+/// directory. The analysis must then read the converted file.
+fn follow_printed_migration(cwd: &Path, args: &[&str]) -> CommandOutput {
+    let run = |args: &[&str]| {
+        run_fallow_raw_in_dir(cwd, &[args, &["--format", "json", "--quiet"]].concat())
+    };
+    let failed = run(args);
+    assert_eq!(failed.code, 2, "{args:?}: {}", failed.stdout);
+    let message = parse_json(&failed)["message"].as_str().unwrap().to_owned();
+    let printed = printed_migration(&message);
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let first = run(&printed);
+    assert_eq!(first.code, 0, "{message}: {}", first.stdout);
+    let again = run(&printed);
+    assert_eq!(parse_json(&again)["changes"], serde_json::json!([]));
+    let passed = run(args);
+    assert_ne!(passed.code, 2, "{args:?}: {message}: {}", passed.stdout);
+    passed
+}
+
+/// A command option can name a v3 baseline that the config does not name. The
+/// load error must print a command that converts this file.
+#[test]
+fn a_v3_baseline_error_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    let root = cwd.join("pkg");
+    fs::create_dir(&root).unwrap();
+    let full = write_clone_pair(&root);
+    let short = format!("dup:{}", &full["dup:".len() + 8..]);
+    fs::write(root.join("dead.js"), "export const dead = 1;\n").unwrap();
+    for config in [root.join("ci.json"), cwd.join("shared.json")] {
+        let settings = r#"{"health":{"maxCyclomatic":9},"duplication":{"minTokens":18}}"#;
+        fs::write(config, settings).unwrap();
+    }
+    let health = r#"{"file_lines_categories":true,"identity_finding_counts":{}}"#;
+    let empty_health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
+    let duplication = format!(r#"{{"normalized_clone_fingerprints":["{short}"]}}"#);
+    let dead_code = r#"{"unused_files":["dead.js"],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+    for (command, content) in [
+        ("dead-code", dead_code),
+        ("architecture", dead_code),
+        ("health", health),
+        ("health", empty_health),
+        ("duplication", duplication.as_str()),
+        ("", dead_code),
+    ] {
+        for (dir, prefix) in [(cwd, "pkg/"), (root.as_path(), "")] {
+            let parent = dir.join("shared.json");
+            let configs = [
+                None,
+                Some(format!("{prefix}ci.json")),
+                (dir == cwd).then(|| parent.to_str().unwrap().to_owned()),
+            ];
+            for config in configs {
+                // The migration must not select a file of this name in the
+                // working directory.
+                fs::write(cwd.join("old base.json"), dead_code).unwrap();
+                fs::write(root.join("old base.json"), content).unwrap();
+                let file = format!("{prefix}old base.json");
+                let mut args = vec!["--baseline", file.as_str()];
+                if !command.is_empty() {
+                    args.insert(0, command);
+                }
+                if !prefix.is_empty() {
+                    args.extend(["--root", "pkg"]);
+                }
+                if let Some(config) = &config {
+                    args.extend(["--config", config]);
+                }
+                let passed = follow_printed_migration(dir, &args);
+                let other = fs::read_to_string(cwd.join("old base.json")).unwrap();
+                assert_eq!(other, dead_code, "{args:?}");
+                if matches!(command, "dead-code" | "duplication") {
+                    let findings = &parse_json(&passed)["findings"];
+                    assert_eq!(findings, &serde_json::json!([]), "{args:?}");
+                }
+            }
+        }
+    }
+}
+
+/// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
+/// does not write it to the config, so v4 refuses the baseline. The settings
+/// error must name the second migration, and the migration must repair it.
+#[test]
+fn a_project_that_fallow_3_migrated_gets_the_command_that_repairs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = |tests: &str| {
+        let text = format!(
+            r#"{{"baselines":{{"duplication":"base.json"}},"duplication":{{"mode":"exact","ignoreSymlinks":false{tests}}}}}"#
+        );
+        fs::write(root.join(".fallowrc.json"), text).unwrap();
+    };
+    config(r#","tests":{"ignore":false}"#);
+    let save = ["duplication", "--save-baseline", "base.json", "--quiet"];
+    let saved = run_fallow_raw_in_dir(root, &save);
+    assert_ne!(saved.code, 2, "{}", saved.stderr);
+    let before = fs::read_to_string(root.join("base.json")).unwrap();
+    config("");
+    follow_printed_migration(root, &["duplication"]);
+
+    // The kind of the file comes from the section that has data.
+    let null = before.replacen('{', r#"{"dead_code":null,"#, 1);
+    fs::write(root.join("base.json"), null).unwrap();
+    config("");
+    follow_printed_migration(root, &["duplication"]);
+}
+
+/// A save keeps the other sections of the file, so it must read a v3 dead-code
+/// baseline before it writes. Its error needs the same command.
+#[test]
+fn a_save_over_a_v3_baseline_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    for command in ["dead-code", "health"] {
+        fs::write(
+            root.join("base.json"),
+            r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+        )
+        .unwrap();
+        follow_printed_migration(root, &[command, "--save-baseline", "base.json"]);
+        let saved = fs::read_to_string(root.join("base.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert!(saved["dead_code"].is_object(), "{command}: {saved}");
+    }
+}
+
+/// The migration refuses a path with a `..` step, so the advice resolves it.
+/// The second file is in the format that `fallow@3 migrate v4` writes.
+#[test]
+fn a_prune_of_a_v3_baseline_prints_the_command_that_converts_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    fs::create_dir(root.join("ci")).unwrap();
+    let v3 = r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#;
+    let early = r#"{"version":4,"deadCode":{"settings":{"mode":"dead-code","production":false,"typeAware":false,"thresholds":{"includeEntryExports":false}},"identity":"dc1","unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}}"#;
+    let file = root.join("ci/../base.json");
+    let prune = [
+        "config",
+        "baselines",
+        "prune",
+        "--dead-code-baseline",
+        "base.json",
+    ];
+    for content in [v3, early] {
+        fs::write(root.join("base.json"), content).unwrap();
+        let refused = run_fallow_raw_in_dir(root, &prune);
+        assert_eq!(refused.code, 2, "{}", refused.stdout);
+        let text = format!("{}{}", refused.stdout, refused.stderr);
+        let expected = ["migrate", "v4", "--baseline", "base.json", "--write"];
+        assert_eq!(printed_migration(&text), expected, "{text}");
+        follow_printed_migration(root, &["dead-code", "--baseline", file.to_str().unwrap()]);
+        let pruned = run_fallow_raw_in_dir(root, &prune);
+        assert_ne!(pruned.code, 2, "{}{}", pruned.stdout, pruned.stderr);
+    }
+}
+
+/// `audit --staged` reads a temporary copy of the index. The advice must name
+/// the file in the checkout.
+#[test]
+fn a_staged_audit_with_a_v3_baseline_prints_a_command_for_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let health = r#"{"file_lines_categories":true,"identity_finding_counts":{}}"#;
+    fs::write(root.join("base.json"), health).unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", "first"]);
+    fs::write(root.join("new.js"), "console.log(2);\n").unwrap();
+    git(root, &["add", "-A"]);
+    let args = ["audit", "--staged", "--health-baseline", "base.json"];
+    let failed = run_fallow_raw_in_dir(root, &args);
+    assert_eq!(failed.code, 2, "{}", failed.stdout);
+    assert!(
+        failed.stderr.contains("Then stage the file."),
+        "{}",
+        failed.stderr
+    );
+    let printed = printed_migration(&failed.stderr);
+    assert_eq!(
+        printed,
+        ["migrate", "v4", "--baseline", "base.json", "--write"]
+    );
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    assert_eq!(run_fallow_raw_in_dir(root, &printed).code, 0);
+    git(root, &["add", "base.json"]);
+    let passed = run_fallow_raw_in_dir(root, &args);
+    assert_ne!(passed.code, 2, "{}", passed.stderr);
+}
+
+/// The migration reads only files in the project root, so the advice for
+/// another file starts with a move.
+#[test]
+fn a_v3_baseline_outside_the_root_gets_advice_that_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("pkg");
+    fs::create_dir(&root).unwrap();
+    write_clone_pair(&root);
+    let outside = dir.path().join("base.json");
+    fs::write(
+        &outside,
+        r#"{"unused_files":[],"unused_exports":[],"unused_types":[],"unused_dependencies":[],"unused_dev_dependencies":[]}"#,
+    )
+    .unwrap();
+    let args = [
+        "dead-code",
+        "--baseline",
+        "../base.json",
+        "--format",
+        "json",
+        "--quiet",
+    ];
+    let failed = run_fallow_raw_in_dir(&root, &args);
+    assert_eq!(failed.code, 2, "{}", failed.stdout);
+    let message = parse_json(&failed)["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("Move the file to the project root"),
+        "{message}"
+    );
+    fs::rename(&outside, root.join("base.json")).unwrap();
+    let printed = printed_migration(&message);
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let migrated = run_fallow_raw_in_dir(&root, &printed);
+    assert_eq!(migrated.code, 0, "{}", migrated.stderr);
+    fs::rename(root.join("base.json"), &outside).unwrap();
+    let passed = run_fallow_raw_in_dir(&root, &args);
+    assert_ne!(passed.code, 2, "{}", passed.stdout);
+}
+
+#[test]
+fn migrate_v4_refuses_a_named_file_that_is_no_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    fs::write(root.join("data.json"), r#"{"unused_files":["a.js"]}"#).unwrap();
+    let run = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--root",
+        root.to_str().unwrap(),
+        "--baseline",
+        "data.json",
+        "--quiet",
+    ]);
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    assert!(
+        run.stderr.contains("data.json: Expected a Fallow baseline"),
+        "{}",
+        run.stderr
+    );
 }
 
 #[test]
@@ -2698,9 +3434,9 @@ fn migrate_v4_extends_containment_normalization_and_overrides() {
             serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap())
                 .unwrap();
         assert_eq!(base["rules"]["unused-export"], "warn");
-        assert_eq!(base["baselines"]["dead_code"], "base.json");
+        assert_eq!(base["baselines"]["deadCode"], "base.json");
         assert_eq!(child["rules"]["unused-export"], "error");
-        assert_eq!(child["baselines"]["dead_code"], "child.json");
+        assert_eq!(child["baselines"]["deadCode"], "child.json");
     }
 }
 
@@ -2779,6 +3515,392 @@ fn migrate_v4_extends_extensionless_toml_version_floor_and_regression_collision(
                 && out.stdout.contains("fallow-regression.json"),
             "{}",
             out.stdout
+        );
+    }
+}
+
+#[test]
+fn migrate_dry_run_format_json_emits_strict_json_without_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("knip.json"), r#"{"entry":["src/index.ts"]}"#).unwrap();
+
+    let json_out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        json_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        json_out.stdout, json_out.stderr
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&json_out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit strict JSON ({err}):\n{}",
+            json_out.stdout
+        )
+    });
+    assert_eq!(parsed["entry"], serde_json::json!(["src/index.ts"]));
+    assert!(parsed.get("$schema").is_some(), "{parsed}");
+    assert!(!json_out.stdout.contains("// Migrated from"));
+
+    let jsonc_out = run_fallow_raw(&["migrate", "--dry-run", "--root", root.to_str().unwrap()]);
+    assert_eq!(
+        jsonc_out.code, 0,
+        "stdout: {}\nstderr: {}",
+        jsonc_out.stdout, jsonc_out.stderr
+    );
+    assert!(
+        jsonc_out.stdout.contains("// Migrated from knip.json"),
+        "default preview must preserve JSONC comment:\n{}",
+        jsonc_out.stdout
+    );
+}
+
+#[test]
+fn migrate_dry_run_format_json_empty_root_emits_json_error_envelope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let out = run_fallow_raw(&[
+        "migrate",
+        "--dry-run",
+        "--format",
+        "json",
+        "--root",
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        out.code, 2,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    let json: serde_json::Value = serde_json::from_str(&out.stdout).unwrap_or_else(|err| {
+        panic!(
+            "migrate --dry-run --format json must emit a JSON error envelope on stdout ({err}):\nstdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        )
+    });
+    assert_eq!(json["error"], true, "{json}");
+    assert_eq!(json["exit_code"], 2, "{json}");
+    assert!(
+        json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("No knip, jscpd, or stylelint configuration found")),
+        "{json}"
+    );
+}
+
+fn write_production_baseline_fixture(
+    root: &std::path::Path,
+    config_json: &str,
+    scope_reasons: Option<&[&str]>,
+) {
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","type":"module","main":"src/index.js"}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/index.js"),
+        "export function run() { return 1; }\n",
+    )
+    .unwrap();
+    fs::write(root.join(".fallowrc.json"), config_json).unwrap();
+
+    let mut dead_code = serde_json::json!({
+        "unused_files": [],
+        "unused_exports": [],
+        "unused_types": [],
+        "unused_dependencies": [],
+        "unused_dev_dependencies": []
+    });
+    let mut dupes = serde_json::json!({
+        "kind": "dupes",
+        "normalized_clone_fingerprints": []
+    });
+    let mut health = serde_json::json!({
+        "kind": "health",
+        "identity_finding_counts": {}
+    });
+    if let Some(reasons) = scope_reasons {
+        dead_code["scope_reasons"] = serde_json::json!(reasons);
+        dupes["scope_reasons"] = serde_json::json!(reasons);
+        health["scope_reasons"] = serde_json::json!(reasons);
+    }
+    fs::write(root.join("dead.json"), dead_code.to_string()).unwrap();
+    fs::write(root.join("dupes.json"), dupes.to_string()).unwrap();
+    fs::write(root.join("health.json"), health.to_string()).unwrap();
+}
+
+#[test]
+fn migrate_v4_rejects_mismatched_production_baselines_without_writing() {
+    // Global production: true with unmarked baselines fails atomically.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let original_config = r#"{"production":true,"duplicates":{"mode":"semantic"},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#;
+        write_production_baseline_fixture(root, original_config, None);
+        let original_dead = fs::read_to_string(root.join("dead.json")).unwrap();
+        let original_dupes = fs::read_to_string(root.join("dupes.json")).unwrap();
+        let original_health = fs::read_to_string(root.join("health.json")).unwrap();
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let err = parse_json(&out);
+        let message = err["message"].as_str().unwrap_or_default();
+        assert!(message.contains("dead.json"), "{message}");
+        assert!(message.contains("non-production"), "{message}");
+        assert!(message.contains("production"), "{message}");
+        assert!(
+            message.contains("move or remove dead.json"),
+            "recovery message should instruct removing the legacy file first: {message}"
+        );
+        assert!(
+            message.contains("fallow migrate v4 --write"),
+            "recovery message should instruct migrating config before saving: {message}"
+        );
+        assert!(
+            message.contains("fallow dead-code --save-baseline dead.json"),
+            "{message}"
+        );
+        // Planning error prevents all writes atomically.
+        assert_eq!(
+            fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
+            original_config
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("dead.json")).unwrap(),
+            original_dead
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("dupes.json")).unwrap(),
+            original_dupes
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("health.json")).unwrap(),
+            original_health
+        );
+    }
+
+    // Per-analysis production settings reject unmarked baselines atomically.
+    for (original_config, expected_path, expected_save) in [
+        (
+            r#"{"production":{"deadCode":true},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#,
+            "dead.json",
+            "fallow dead-code --save-baseline dead.json",
+        ),
+        (
+            r#"{"production":{"dupes":true},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#,
+            "dupes.json",
+            "fallow duplication --save-baseline dupes.json",
+        ),
+        (
+            r#"{"production":{"health":true},"baselines":{"health":"health.json"}}"#,
+            "health.json",
+            "fallow health --save-baseline health.json",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_production_baseline_fixture(root, original_config, None);
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let message = parse_json(&out)["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(message.contains(expected_path), "{message}");
+        assert!(message.contains(expected_save), "{message}");
+        assert_eq!(
+            fs::read_to_string(root.join(".fallowrc.json")).unwrap(),
+            original_config
+        );
+    }
+}
+
+/// An early v3 health baseline has no `kind` and records no mode.
+#[test]
+fn migrate_v4_rejects_an_early_health_baseline_in_production_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = r#"{"production":true,"baselines":{"health":"health.json"}}"#;
+    let health = r#"{"runtime_coverage_findings":[],"target_keys":[]}"#;
+    fs::write(root.join(".fallowrc.json"), config).unwrap();
+    fs::write(root.join("health.json"), health).unwrap();
+    let out = run_migrate_v4_write(root);
+    assert_eq!(out.code, 2, "{}{}", out.stdout, out.stderr);
+    let message = parse_json(&out)["message"].to_string();
+    assert!(message.contains("non-production"), "{message}");
+    let after = fs::read_to_string(root.join("health.json")).unwrap();
+    assert_eq!(after, health);
+}
+
+#[test]
+fn migrate_v4_accepts_matching_production_baselines_and_loads_in_subsequent_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = r#"{"production":true,"duplicates":{"mode":"semantic"},"baselines":{"deadCode":"dead.json","dupes":"dupes.json","health":"health.json"}}"#;
+    write_production_baseline_fixture(root, config, Some(&["production"]));
+
+    let out = run_migrate_v4_write(root);
+    assert_eq!(
+        out.code, 0,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+
+    for subcommand in ["dead-code", "duplication", "health"] {
+        let run = run_fallow_raw(&[
+            subcommand,
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(
+            run.code, 0,
+            "{subcommand} should load migrated production baseline cleanly; stdout: {}\nstderr: {}",
+            run.stdout, run.stderr
+        );
+    }
+
+    // Standalone `migrate --from` stays independent of project config production mode.
+    let standalone_path = root.join("standalone.json");
+    fs::write(
+        &standalone_path,
+        r#"{"kind":"health","identity_finding_counts":{}}"#,
+    )
+    .unwrap();
+    let standalone = run_fallow_raw(&[
+        "migrate",
+        "--from",
+        standalone_path.to_str().unwrap(),
+        "--root",
+        root.to_str().unwrap(),
+        "--quiet",
+    ]);
+    assert_eq!(
+        standalone.code, 0,
+        "standalone migrate --from must stay independent; stdout: {}\nstderr: {}",
+        standalone.stdout, standalone.stderr
+    );
+}
+
+#[test]
+fn migrate_v4_reports_invalid_baseline_not_production_mismatch_for_malformed_payloads() {
+    for payload in ["{}", "null"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(
+            root.join(".fallowrc.json"),
+            r#"{"production":true,"baselines":{"deadCode":"dead.json"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join("dead.json"), payload).unwrap();
+
+        let out = run_migrate_v4_write(root);
+        assert_eq!(
+            out.code, 2,
+            "payload {payload}: stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+        let message = parse_json(&out)["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            !message.contains("does not match configured production mode"),
+            "malformed payload {payload} must not report production mismatch: {message}"
+        );
+    }
+}
+
+#[test]
+fn migrate_v4_upgrades_extended_json_and_toml_parents_with_only_email_mode_hash() {
+    for (parent_name, parent_body) in [
+        (
+            "base.json",
+            "{\"health\":{\"ownership\":{\"emailMode\":\"hash\"}}}\n",
+        ),
+        ("base.toml", "[health.ownership]\nemailMode = \"hash\"\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join(parent_name), parent_body).unwrap();
+        fs::write(
+            root.join(".fallowrc.json"),
+            format!("{{\"extends\":\"./{parent_name}\"}}\n"),
+        )
+        .unwrap();
+
+        let first = run_migrate_v4_write(root);
+        assert_eq!(
+            first.code, 0,
+            "{parent_name}: stdout: {}\nstderr: {}",
+            first.stdout, first.stderr
+        );
+        let first_json = parse_json(&first);
+        let changed: Vec<&str> = first_json["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|c| c["path"].as_str())
+            .collect();
+        assert_eq!(changed, vec![parent_name], "{parent_name}");
+
+        let rewritten = fs::read_to_string(root.join(parent_name)).unwrap();
+        assert!(
+            rewritten.contains("anonymized") && !rewritten.contains("hash"),
+            "{parent_name}: {rewritten}"
+        );
+
+        let loaded = fallow_config::FallowConfig::load_for_root(
+            &root.join(".fallowrc.json"),
+            root,
+            fallow_config::ConfigLoadOptions::new(false),
+        )
+        .unwrap_or_else(|e| panic!("{parent_name}: failed to load after migration: {e}"));
+        assert_eq!(
+            loaded.health.ownership.email_mode,
+            fallow_config::EmailMode::Anonymized,
+            "{parent_name}"
+        );
+
+        let second = run_fallow_raw(&[
+            "migrate",
+            "v4",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+        ]);
+        assert_eq!(
+            second.code, 0,
+            "{parent_name} second preview: stdout: {}\nstderr: {}",
+            second.stdout, second.stderr
+        );
+        assert_eq!(
+            parse_json(&second)["changes"],
+            serde_json::json!([]),
+            "{parent_name}"
         );
     }
 }

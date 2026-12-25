@@ -80,6 +80,25 @@ impl WorkerModeTally {
             .fetch_add(whole_ms(duration_ms), Ordering::Relaxed);
     }
 
+    /// Adds the counts of `other`.
+    pub(super) fn add(&self, other: &Self) {
+        for (own, more) in [
+            (&self.isolated, &other.isolated),
+            (&self.shared, &other.shared),
+            (&self.reused, &other.reused),
+            (&self.checks, &other.checks),
+        ] {
+            let more = more.read();
+            own.runs.fetch_add(more.runs, Ordering::Relaxed);
+            own.duration_ms
+                .fetch_add(more.duration_ms, Ordering::Relaxed);
+        }
+        self.check_timeouts.fetch_add(
+            other.check_timeouts.load(Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
+    }
+
     /// Counts the worker mode of a mutant run, also when the scheduler then
     /// rejects its result, and classifies the result.
     pub(super) fn classified(

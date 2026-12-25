@@ -25,7 +25,7 @@ pub struct HealthArgs {
     ///
     /// Without coverage data, fallow estimates the coverage of each
     /// function from the test reachability in the module graph.
-    #[arg(long, help_heading = "Detection")]
+    #[arg(long, value_parser = parse_max_crap, help_heading = "Detection")]
     pub max_crap: Option<f64>,
 
     /// Maximum physical lines per file (overrides `health.maxFileLines`;
@@ -91,9 +91,7 @@ pub struct HealthArgs {
     /// Privacy mode for author emails with `--ownership` (default:
     /// `handle`, local part only). Use `raw` for full addresses or
     /// `anonymized` for non-reversible pseudonyms. Implies `--ownership`.
-    ///
-    /// `hash` is an older name for `anonymized` and still works. Set the
-    /// default in `health.ownership.emailMode`.
+    /// Set the default in `health.ownership.emailMode`.
     #[arg(long, value_name = "MODE", value_enum, help_heading = "Sections")]
     pub ownership_emails: Option<EmailModeArg>,
 
@@ -142,7 +140,12 @@ pub struct HealthArgs {
     ///
     /// Pass `--report-only` to report without failing, or use
     /// `fallow audit --gate new-only` to gate only newly introduced complexity.
-    #[arg(long, value_name = "N", help_heading = "Gates")]
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = parse_min_score,
+        help_heading = "Gates"
+    )]
     pub min_score: Option<f64>,
 
     /// Fail only on findings at or above this severity (for example
@@ -190,7 +193,12 @@ pub struct HealthArgs {
     /// durations (`6m`, `90d`, `1y`, `2w`) or ISO dates (`2025-06-01`).
     ///
     /// Has no effect with `--churn-file`.
-    #[arg(long, value_name = "DURATION", help_heading = "Detection")]
+    #[arg(
+        long,
+        value_name = "DURATION",
+        value_parser = parse_since,
+        help_heading = "Detection"
+    )]
     pub since: Option<String>,
 
     /// Minimum number of commits for a file to appear in hotspot rankings (default: 3).
@@ -390,7 +398,7 @@ pub struct AuditArgs {
     /// Maximum CRAP score threshold (overrides the config file; default:
     /// 30.0). Functions at or above this score fail the audit; pair with
     /// `--coverage` for measured scores.
-    #[arg(long, help_heading = "Coverage")]
+    #[arg(long, value_parser = parse_max_crap, help_heading = "Coverage")]
     pub max_crap: Option<f64>,
 
     /// Path to Istanbul (`coverage-final.json`) or raw V8 coverage
@@ -411,8 +419,9 @@ pub struct AuditArgs {
 
     /// Run only these analyses (comma-separated: `dead-code`,
     /// `architecture`, `duplication`, `health`), replacing `audit.deadCode`,
-    /// `audit.health`, and `audit.duplication`. Review briefs (`--brief`)
-    /// and walkthroughs always run every analysis, so they reject this option.
+    /// `audit.health`, and `audit.duplication`. `dead-code` also selects the
+    /// architecture report. Review briefs (`--brief`) and walkthroughs always
+    /// run every analysis, so they reject this option.
     #[arg(
         long = "only-analyses",
         value_delimiter = ',',
@@ -424,7 +433,8 @@ pub struct AuditArgs {
 
     /// Skip these analyses (comma-separated: `dead-code`, `architecture`,
     /// `duplication`, `health`) in addition to the `audit.*` config settings.
-    /// Review briefs (`--brief`) and walkthroughs reject this option.
+    /// `dead-code` also skips the architecture report. Review briefs
+    /// (`--brief`) and walkthroughs reject this option.
     #[arg(
         long = "skip-analyses",
         value_delimiter = ',',
@@ -649,4 +659,26 @@ impl AuditArgs {
         (!self.critical_entry.is_empty())
             .then_some("--critical-entry needs the review brief: add --brief")
     }
+}
+
+/// Parse `--min-score` and reject non-finite values or values outside `0..=100`.
+fn parse_min_score(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+        return Err(format!(
+            "must be a finite number between 0 and 100 (got `{s}`)"
+        ));
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
+}
+
+/// Parse `--max-crap` and reject a value that is negative or not finite.
+fn parse_max_crap(s: &str) -> Result<f64, String> {
+    let value: f64 = s.parse().map_err(|_| format!("`{s}` is not a number"))?;
+    fallow_engine::resolved_run::validate_max_crap(value)
+}
+
+/// Check `--since` and keep the text, which the health run parses again.
+fn parse_since(s: &str) -> Result<String, String> {
+    fallow_engine::churn::parse_since(s).map(|_| s.to_owned())
 }

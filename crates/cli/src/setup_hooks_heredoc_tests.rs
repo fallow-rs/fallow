@@ -199,3 +199,98 @@ fn gate_audits_real_writes_around_or_disguised_as_heredocs() {
         "2>/dev/null bash <<'EOF'\ngit push\nEOF",
     ]);
 }
+
+/// Quoted arguments or globs that contain `commit` or `push` must not trigger
+/// an audit when the program or git subcommand is not a write (issue #7579),
+/// while quoted git options, shell wrappers, and dynamic program words must
+/// still audit.
+#[test]
+fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
+    assert_gate_skips(&[
+        // Exact repros from issue #7579.
+        "git log --grep \"commit\"",
+        "grep -rn \"push(\" app/*.vue",
+        "git log --grep=commit",
+        // Backticks, non--c shell invocations, and unquoted heredocs with apostrophes.
+        "cat .gitignore `x`",
+        "git status `pwd`",
+        "curl \"https://github.com/x/`uname`\"",
+        "bash scripts/check.sh \"commit\"",
+        "bash -n \"scripts/push.sh\"",
+        "cat > a.md <<EOF\ndon't push\nEOF",
+        // Other quoted or globbed non-write commands.
+        "git log --grep='commit'",
+        "git -C \"/tmp/a dir\" log --grep \"commit\"",
+        "git -c color.ui=always log --grep \"push\"",
+        "git grep -n \"push(\" app/*.vue",
+        "git diff -- \"src/commit.ts\"",
+        "git show HEAD:\"src/push.ts\"",
+        "rg \"commit\" src/**/*.ts",
+        "grep -rn \"push(\" app/{a,b}.vue",
+        "xargs -I{} grep \"push(\" {}",
+        "git log --format=\"%s\" | grep \"push(\"",
+        "echo \"push to $BRANCH\"",
+        "cat \"${dir}/push.ts\"",
+        "echo \"commit\" && bash scripts/check.sh",
+    ]);
+
+    assert_gate_audits(&[
+        // Quoted and escaped git writes and global options.
+        "git -C \"/tmp/a dir\" commit -m x",
+        "git -C \"\" commit -m x",
+        "git -C \"$(pwd)\" commit",
+        "git -c user.name=\"a b\" commit",
+        "git -c \"alias.x=!git push\" x",
+        "g''it commit -m x",
+        "\\git \\push",
+        "git \"commit\" -m x",
+        // Dynamic git subcommands and dynamic program words.
+        "git $cmd",
+        "git -C \"a b\" $sub",
+        "git c{o,}mmit",
+        "git {commit,status}",
+        "git \"$(echo commit)\"",
+        "git `echo push`",
+        "echo `git push`",
+        "$G commit",
+        "g?t push",
+        "{git,push}",
+        "{git,echo} commit",
+        "$'\\x67it' commit",
+        "VAR=\"git commit\"; $VAR",
+        // Wrappers, shell invocations, redirections, and substitutions.
+        "time -p \"git\" push",
+        "function f { \"git\" push; }; f",
+        "coproc X { \"git\" push; }",
+        "FOO+=\"a\" \"git\" push",
+        "env \"FOO\"=x \"git\" push",
+        "env -u FOO BAR=1 git commit",
+        "env -vS \"git commit -m x\"",
+        "env -S \"git $x\"",
+        "doas -u bob \"git\" push",
+        "sudo --user bob \"git\" push",
+        "sudo -iu bob \"git\" push",
+        "find . -name \"x\" -exec \"git\" push \\;",
+        "timeout 10 git push",
+        "gtimeout 10 \"git\" push",
+        "mise exec -- \"git\" push",
+        "xargs --max-args 1 \"git\" push",
+        "bash -c 'git push'",
+        "bash -c \"git $x\"",
+        "echo \"git push\" | bash",
+        "bash <<< \"git push\"",
+        "eval \"git commit\"",
+        "eval \"git $x\"",
+        "ssh host \"git push\"",
+        "su -c \"git push\"",
+        "S=\"git commit\"; bash -c \"$S\"",
+        "echo \"$(git commit -m x)\"",
+        "echo $(case x in x) \"git\" push;; esac)",
+        "git log -S \"$(git push)\"",
+        "cat <(git push)",
+        "cat <<EOF\nit's $(\"git\" push) it's\nEOF",
+        ">& \"x\" \"git\" push",
+        "2>/dev/null git -C \"a b\" commit",
+        "git \\\ncommit -m x",
+    ]);
+}

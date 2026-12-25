@@ -80,7 +80,7 @@ packages:
       { "files": ["**/*.test.ts"], "maxCognitive": 40, "maxUnitSize": 500 }
     ]
   },
-  "duplication": { "mode": "mild", "minTokens": 40, "minLines": 5 }
+  "duplication": { "mode": "exact", "minTokens": 40, "minLines": 5 }
 }"#,
     )
     .unwrap();
