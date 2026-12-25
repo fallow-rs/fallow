@@ -18,7 +18,7 @@ use globset::GlobMatcher;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
 
-use crate::core_backend::{is_builtin_module, is_virtual_module};
+use crate::core_backend::is_builtin_module;
 
 /// All read-only query operations supported by [`QueryIndex`].
 pub const SUPPORTED_QUERY_OPS: &[&str] = &[
@@ -993,11 +993,11 @@ fn resolve_target_path(
 }
 
 fn package_name_for_target(specifier: &str, target: Option<&ResolveResult>) -> Option<String> {
-    if is_virtual_module(specifier) {
+    if specifier.starts_with("virtual:") {
         return None;
     }
     let pkg = target?.package_usage_name()?;
-    if is_builtin_module(pkg) || is_virtual_module(pkg) || pkg.contains(':') {
+    if is_builtin_module(pkg) || pkg.contains(':') {
         return None;
     }
     Some(pkg.to_owned())
