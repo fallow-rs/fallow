@@ -228,6 +228,94 @@ fn e2e_code_execute_batches_real_analyses_and_reuses_the_memo() {
 }
 
 #[test]
+fn e2e_code_execute_joins_batched_graph_queries_with_dead_code() {
+    let bin = fallow_binary();
+    let root = fixture_path("basic-project");
+    let output = execute_code_mode(
+        bin,
+        crate::params::CodeExecuteParams {
+            code: r#"
+            const [query, dc, badItem] = fallow.all([
+                {
+                    tool: "inspect",
+                    params: {
+                        kind: "query",
+                        queries: [
+                            { op: "graph.modules", params: { reachable: true } },
+                            { op: "facts.exports", params: { includeReExports: true } },
+                            { op: "facts.imports", params: {} },
+                            { op: "graph.affectedWorkspaces", params: { files: ["src/missing.ts"] } }
+                        ]
+                    }
+                },
+                {
+                    tool: "analyze",
+                    params: { kind: "dead-code", only_rules: ["unused-export"] }
+                },
+                {
+                    tool: "inspect",
+                    params: {
+                        kind: "query",
+                        queries: [{ op: "graph.modules", filter: { minFanIn: 1 } }]
+                    }
+                }
+            ]);
+            const modules = query.value.results[0].data;
+            const exports = query.value.results[1].data;
+            const affectedWs = query.value.results[3].data;
+            const unused = new Set(dc.value.findings.map((f) => f.details.export_name));
+            return {
+                kind: query.value.kind,
+                protocolVersion: query.value.protocol_version,
+                schemaVersion: query.value.schema_version,
+                moduleCount: modules.length,
+                hasFanIn: modules.every((m) => typeof m.fanIn === "number"),
+                exportCount: exports.length,
+                unresolvedSeed: affectedWs.unresolved,
+                rejectedUnknownItemKey: !badItem.ok,
+                unusedMatchingExports: exports
+                    .filter((e) => unused.has(e.name))
+                    .map((e) => e.name)
+            };
+            "#
+            .to_string(),
+            root: Some(root.to_string_lossy().to_string()),
+            timeout_ms: Some(30_000),
+            max_output_bytes: Some(4_000_000),
+        },
+        None,
+    )
+    .unwrap_or_else(|err| panic!("code mode graph query join should succeed: {err}"));
+
+    let json: serde_json::Value = serde_json::from_str(&output)
+        .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {output}"));
+    assert_eq!(json["ok"].as_bool(), Some(true), "{output}");
+    assert_eq!(json["result"]["kind"], "graph-query", "{output}");
+    assert_eq!(json["result"]["protocolVersion"], 1, "{output}");
+    assert_eq!(json["result"]["schemaVersion"], 1, "{output}");
+    assert!(
+        json["result"]["moduleCount"].as_u64().unwrap_or(0) > 0,
+        "{output}"
+    );
+    assert_eq!(json["result"]["hasFanIn"], true, "{output}");
+    assert_eq!(
+        json["result"]["unresolvedSeed"],
+        serde_json::json!(["src/missing.ts"]),
+        "{output}"
+    );
+    assert_eq!(json["result"]["rejectedUnknownItemKey"], true, "{output}");
+    assert!(
+        json["result"]["exportCount"].as_u64().unwrap_or(0) > 0,
+        "{output}"
+    );
+    let matched = json["result"]["unusedMatchingExports"].as_array().unwrap();
+    assert!(
+        matched.iter().any(|name| name == "unusedFunction"),
+        "expected unusedFunction in joined result: {output}"
+    );
+}
+
+#[test]
 fn e2e_code_execute_enforces_host_output_limit() {
     let bin = fallow_binary();
     let root = fixture_path("basic-project");

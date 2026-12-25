@@ -19,6 +19,7 @@ fn required(tool: &str, kind: &str) -> Value {
     match (tool, kind) {
         ("inspect", "target") => json!({ "target": { "type": "file", "file": "src/lib.ts" } }),
         ("inspect", "file" | "impact-closure") => json!({ "file": "src/lib.ts" }),
+        ("inspect", "query") => json!({ "queries": [{ "op": "graph.modules" }] }),
         ("inspect", "export") | ("trace", "symbol" | "symbol-impact") => {
             json!({ "file": "src/lib.ts", "export_name": "used" })
         }

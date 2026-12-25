@@ -66,6 +66,7 @@ const NARROW_PARAMS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     ("audit", "", &["workspace"]),
+    ("inspect", "query", &["queries"]),
     (
         "similar_code",
         "",

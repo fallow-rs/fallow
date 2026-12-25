@@ -19,7 +19,7 @@ Set `findings_gate: false` to keep explicit gates active and report default verd
 |---|---|---|---|---|---|
 | `analyze` | analysis | free | `fallow --format json --quiet` | `kind`, `summary`, `files`, `only_rules`, `skip_rules`, `only_analyses`, `skip_analyses`, `changed_since`, `findings_gate`, `fail_on_findings`, `report_only` | Find unused exports, duplicate code, import cycles, complexity hotspots or feature flags. |
 | `audit` | analysis | free | `fallow audit --format json --quiet` | `kind`, `summary`, `base`, `only_analyses`, `skip_analyses`, `findings_gate`, `fail_on_findings`, `report_only` | Review a diff and check gates against a Git base. |
-| `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file` | Inspect a file or exported symbol and its consumers. |
+| `inspect` | trace | free | `fallow inspect --format json --quiet` | `kind`, `target`, `file`, `queries` | Inspect a file or exported symbol and its consumers. |
 | `trace` | trace | free | `fallow dead-code --type-aware --trace <file:export> --format json --quiet` | `kind`, `file` | Trace type-aware symbols, import paths, dependencies, clones or errors. For syntactic file or export traces, use `inspect`. |
 | `guard` | analysis | free | `fallow guard --format json --quiet` | `files` | Check architecture rules before you edit files. |
 | `fix_preview` | fix | free | `fallow fix --dry-run --format json --quiet` | `root` | Preview safe fixes for unused code without changing files. |
@@ -163,6 +163,7 @@ For `project` with `kind: "info"`, `"boundaries"` or `"suppressions"`, set `prod
 | Find file consumers | `{"kind":"file","file":"src/lib.ts"}` |
 | Find export consumers | `{"kind":"export","file":"src/lib.ts","export_name":"parse"}` |
 | Trace transitive impact | `{"kind":"impact-closure","file":"src/lib.ts"}` |
+| Run batched graph and fact queries | `{"kind":"query","queries":[{"op":"graph.modules","params":{"minFanIn":3}}]}` |
 
 For `inspect`, only `kind: "target"` accepts `workspace`. It scopes analysis evidence such as complexity. Consumer traces and impact closure follow references across the project. All `trace` kinds run across the project.
 

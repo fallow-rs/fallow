@@ -15,7 +15,7 @@ use fallow_config::CodeConfigTrust;
 use fallow_engine::programmatic::{
     AnalysisOptions, AuditOptions, ComplexityOptions, DeadCodeOptions, GraphQueryItem,
     GraphQueryOptions, run_audit, run_dead_code, run_graph_query, run_health,
-    serialize_dead_code_programmatic_json,
+    serialize_dead_code_programmatic_json, serialize_graph_query_programmatic_json,
 };
 use fallow_engine::project_config::eval_count;
 
@@ -617,6 +617,52 @@ fn graph_queries_normalize_paths_report_unresolved_and_filter_non_packages() {
         output.results[3].data["unresolved"],
         serde_json::json!(["src/does-not-exist.ts"])
     );
+
+    // Serialized report includes standard Fallow report header.
+    let report = serialize_graph_query_programmatic_json(output).expect("serialize report");
+    assert_eq!(report["kind"], "graph-query");
+    assert_eq!(report["protocol_version"], 1);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["exit_code"], 0);
+
+    assert_invalid_graph_queries(root);
+}
+
+fn assert_invalid_graph_queries(root: &Path) {
+    for bad in [
+        GraphQueryItem {
+            op: "graph.importers".to_owned(),
+            params: serde_json::json!({ "path": "src/typo.ts" }),
+        },
+        GraphQueryItem {
+            op: "graph.imports".to_owned(),
+            params: serde_json::json!({ "path": "src/typo.ts" }),
+        },
+        GraphQueryItem {
+            op: "facts.imports".to_owned(),
+            params: serde_json::json!({ "kind": ["Dynamic"] }),
+        },
+        GraphQueryItem {
+            op: "graph.impactClosure".to_owned(),
+            params: serde_json::json!([["src/index.ts"]]),
+        },
+    ] {
+        let err = run_graph_query(&GraphQueryOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                threads: Some(1),
+                ..AnalysisOptions::default()
+            },
+            queries: vec![bad.clone()],
+        })
+        .expect_err("invalid query must fail");
+        assert_eq!(
+            err.code.as_deref(),
+            Some("FALLOW_INVALID_QUERY"),
+            "expected FALLOW_INVALID_QUERY for {bad:?}, got {err:?}"
+        );
+    }
 }
 
 #[test]

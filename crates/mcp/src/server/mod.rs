@@ -16,12 +16,12 @@ use crate::params::{
     AnalyzeParams, ArchitectureParams, AuditParams, CheckRuntimeCoverageParams,
     CloudDeploymentChangesParams, CloudReviewPacketParams, CloudRuntimeContextParams,
     CodeExecuteParams, DecisionSurfaceParams, ExplainParams, FeatureFlagsParams,
-    FindDuplicationParams, FindSimilarCodeParams, FixParams, GuardParams, HealthParams,
-    ImpactClosureParams, InspectSimilarCodeParams, InspectTargetParams, ListBoundariesParams,
-    ListSuppressionsParams, MutationInspectParams, MutationPlanParams, MutationTasksParams,
-    ProjectInfoParams, SecurityCandidatesParams, SemanticImpactParams, SemanticSymbolParams,
-    TraceCloneParams, TraceDependencyParams, TraceErrorParams, TraceExportParams, TraceFileParams,
-    TraceImportPathParams,
+    FindDuplicationParams, FindSimilarCodeParams, FixParams, GraphQueryParams, GuardParams,
+    HealthParams, ImpactClosureParams, InspectSimilarCodeParams, InspectTargetParams,
+    ListBoundariesParams, ListSuppressionsParams, MutationInspectParams, MutationPlanParams,
+    MutationTasksParams, ProjectInfoParams, SecurityCandidatesParams, SemanticImpactParams,
+    SemanticSymbolParams, TraceCloneParams, TraceDependencyParams, TraceErrorParams,
+    TraceExportParams, TraceFileParams, TraceImportPathParams,
 };
 use crate::routes::{Arguments, GROUPS, group};
 use crate::tools::{
@@ -31,13 +31,13 @@ use crate::tools::{
     run_decision_surface, run_explain, run_feature_flags, run_find_duplication,
     run_find_similar_code, run_fix_apply_confirmed, run_fix_preview,
     run_get_cloud_deployment_changes, run_get_cloud_review_packet, run_get_cloud_runtime_context,
-    run_guard, run_health, run_impact_closure, run_inspect_similar_code, run_list_boundaries,
-    run_list_suppressions, run_mutation_inspect, run_mutation_plan, run_mutation_tasks,
-    run_project_info, run_rust_call, run_security_candidates, run_submit_feedback,
-    run_symbol_impact, run_symbol_trace, run_trace_clone_tool, run_trace_dependency_tool,
-    run_trace_error_tool, run_trace_export_tool, run_trace_file_tool, run_trace_import_path_tool,
-    rust_manifest, track_call, unsupported_tool_body, with_mixed_root_warning,
-    with_request_cancellation,
+    run_graph_query, run_guard, run_health, run_impact_closure, run_inspect_similar_code,
+    run_list_boundaries, run_list_suppressions, run_mutation_inspect, run_mutation_plan,
+    run_mutation_tasks, run_project_info, run_rust_call, run_security_candidates,
+    run_submit_feedback, run_symbol_impact, run_symbol_trace, run_trace_clone_tool,
+    run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool, run_trace_file_tool,
+    run_trace_import_path_tool, rust_manifest, track_call, unsupported_tool_body,
+    with_mixed_root_warning, with_request_cancellation,
 };
 
 mod rust_dispatch;
@@ -287,6 +287,7 @@ impl FallowMcp {
                     ("inspect", "file") => invoke!(trace_file),
                     ("inspect", "export") => invoke!(trace_export),
                     ("inspect", "impact-closure") => invoke!(impact_closure),
+                    ("inspect", "query") => invoke!(graph_query),
                     ("trace", "symbol") => invoke!(trace_symbol),
                     ("trace", "import-path") => invoke!(trace_import_path),
                     ("trace", "dependency") => invoke!(trace_dependency),
@@ -404,6 +405,12 @@ impl FallowMcp {
         params: Parameters<ImpactClosureParams>,
     ) -> Result<CallToolResult, McpError> {
         run_impact_closure(params.0).await
+    }
+    async fn graph_query(
+        &self,
+        params: Parameters<GraphQueryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        run_graph_query(params.0).await
     }
     async fn trace_symbol(
         &self,
@@ -664,7 +671,7 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers before deletion without the TypeScript companion. Use kind file or export for consumers, impact-closure for transitive impact or target (default) for a report. For type-aware symbols, use trace.
+    /// Trace file or export consumers before deletion, impact-closure, graph/fact queries (kind query) or target report (default). For type-aware symbols, use trace.
     #[tool(
         meta = large_result_meta(),
         annotations(

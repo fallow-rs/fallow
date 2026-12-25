@@ -214,7 +214,10 @@ impl<'a> QueryIndex<'a> {
         let filter: TargetPathFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
         let Some(file_id) = self.resolve_query_file_id(&filter.path) else {
-            return Ok(serde_json::Value::Array(Vec::new()));
+            return Err(format!(
+                "unknown module path '{}' in graph.importers",
+                filter.path
+            ));
         };
         let mut out: Vec<String> = self
             .graph
@@ -233,7 +236,10 @@ impl<'a> QueryIndex<'a> {
         let filter: TargetPathFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
         let Some(file_id) = self.resolve_query_file_id(&filter.path) else {
-            return Ok(serde_json::Value::Array(Vec::new()));
+            return Err(format!(
+                "unknown module path '{}' in graph.imports",
+                filter.path
+            ));
         };
         let mut out: Vec<String> = self
             .graph
@@ -417,7 +423,18 @@ impl<'a> QueryIndex<'a> {
         let filter: ImportsFilter = parse_params(params)?;
         let path_filter = PathFilter::compile(&filter.files, &filter.exclude)?;
         let source_matchers = compile_source_globs(&filter.source)?;
-        let want_kinds: FxHashSet<&str> = filter.kind.iter().map(String::as_str).collect();
+        let mut want_kinds: FxHashSet<&str> = FxHashSet::default();
+        for kind in &filter.kind {
+            if !matches!(
+                kind.as_str(),
+                "static" | "re-export" | "require" | "dynamic"
+            ) {
+                return Err(format!(
+                    "invalid import kind '{kind}'; expected one of: static, re-export, require, dynamic"
+                ));
+            }
+            want_kinds.insert(kind.as_str());
+        }
         let mut out = Vec::new();
 
         for node in self.graph.modules() {
@@ -1106,10 +1123,10 @@ fn compile_source_globs(patterns: &[String]) -> Result<Vec<GlobMatcher>, String>
 }
 
 fn parse_params<T: for<'de> Deserialize<'de>>(params: &serde_json::Value) -> Result<T, String> {
-    let value = if params.is_null() {
-        serde_json::Value::Object(serde_json::Map::new())
-    } else {
-        params.clone()
+    let value = match params {
+        serde_json::Value::Null => serde_json::Value::Object(serde_json::Map::new()),
+        serde_json::Value::Object(_) => params.clone(),
+        _ => return Err("query params must be a JSON object or null".to_owned()),
     };
     serde_json::from_value(value).map_err(|err| format!("invalid query parameters: {err}"))
 }

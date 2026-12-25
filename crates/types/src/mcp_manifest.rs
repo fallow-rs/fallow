@@ -297,8 +297,9 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "impact-closure",
                 "fallow dead-code --impact-closure <path> --format json --quiet",
             ),
+            ("query", "none"),
         ],
-        key_params: &["kind", "target", "file"],
+        key_params: &["kind", "target", "file", "queries"],
         license: McpToolLicense::Free,
         license_note: None,
         read_only: true,
@@ -919,9 +920,9 @@ pub const CAPABILITY_PARITY: &[CapabilityParityRow] = &[
         capability: "batched graph and fact queries",
         api_runner: Some("run_graph_query"),
         napi_export: None,
-        mcp_tool: None,
+        mcp_tool: Some("inspect"),
         omission_note: Some(
-            "Programmatic Rust API query runner; JavaScript projects query the same index through fallow.config.ts customRules.",
+            "Programmatic Rust API and MCP inspect kind = query; JavaScript projects query the same index through fallow.config.ts customRules.",
         ),
     },
     CapabilityParityRow {
