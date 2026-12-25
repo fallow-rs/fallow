@@ -2275,10 +2275,11 @@ jobs:
       - name: Run Miri tests in parallel
         run: |
           set -u
-          graph_shard_1=(graph::cycles graph::reachability)
+          graph_shard_1=(graph::cycles graph::reachability graph::effective_exports graph::narrowing)
           graph_shard_2=(graph::re_exports graph::namespace_re_exports resolve::specifier)
-          graph_shard_3=()
-          for filter in "${graph_shard_1[@]}" "${graph_shard_2[@]}"; do graph_shard_3+=(--skip "$filter"); done
+          graph_shard_3=(resolve::fallbacks resolve::tests resolve::tsconfig_scope)
+          graph_shard_4=()
+          for filter in "${graph_shard_1[@]}" "${graph_shard_2[@]}" "${graph_shard_3[@]}"; do graph_shard_4+=(--skip "$filter"); done
           run_crate() {
             local crate="$1"
             local start="$SECONDS"
@@ -2299,6 +2300,9 @@ jobs:
               fallow-graph-3)
                 cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-graph --lib --tests -- "${graph_shard_3[@]}" --skip proptests || status=1
                 ;;
+              fallow-graph-4)
+                cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-graph --lib --tests -- "${graph_shard_4[@]}" --skip proptests || status=1
+                ;;
               fallow-extract)
                 export MIRIFLAGS=-Zmiri-tree-borrows
                 cargo +"$MIRI_TOOLCHAIN" miri test -p fallow-extract --lib --tests css:: -- --skip sfc_css:: || status=1
@@ -2313,7 +2317,7 @@ jobs:
           }
           logs="$RUNNER_TEMP/miri"
           mkdir -p "$logs"
-          crates=(fallow-types fallow-io fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-extract)
+          crates=(fallow-types fallow-io fallow-graph-1 fallow-graph-2 fallow-graph-3 fallow-graph-4 fallow-extract)
           pids=()
           # Stream each crate live with a prefix, so a run that hits the job
           # timeout still shows which test hung. The exit status goes to a file,
