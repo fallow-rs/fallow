@@ -175,6 +175,7 @@ pub fn decision_value_option(name: &str) -> bool {
         "--max-decisions"
             | "--root"
             | "--config"
+            | "--code-config"
             | "--format"
             | "--changed-since"
             | "--base"

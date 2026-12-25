@@ -179,7 +179,18 @@
         "allow",
         "deny"
       ],
-      "command_support": null
+      "command_support": {
+        "default": {
+          "status": "supported"
+        },
+        "commands": [
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          }
+        ]
+      }
     },
     {
       "name": "--format",

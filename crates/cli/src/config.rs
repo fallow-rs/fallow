@@ -256,13 +256,13 @@ pub fn run_config_with_options(input: &RunConfigInput<'_>) -> ExitCode {
                 "error": true,
                 "code": error.kind.error_code(),
                 "message": error.message,
-                "exit_code": 2,
+                "exit_code": crate::exit_codes::EXIT_INVALID_INPUT,
             });
             if let Some(hint) = &error.hint {
                 body["help"] = serde_json::Value::String(hint.clone());
             }
             crate::report::sink::stdoutln!("{body}");
-            ExitCode::from(2)
+            crate::exit_codes::exit_invalid_input()
         }
         Err(err) => emit_input_error(&err.command_line_message(input.root, None), output),
     }
