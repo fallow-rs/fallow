@@ -182,4 +182,63 @@ mod tests {
                 .any(|e| matches!(&e.name, ExportName::Named(name) if name == "untested"))
         );
     }
+
+    #[test]
+    fn production_test_reach_preserves_cross_workspace_test_imports() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/lib/src")).expect("create lib");
+        std::fs::create_dir_all(root.join("packages/app/src")).expect("create app");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"mono","private":true,"workspaces":["packages/*"],"devDependencies":{"vitest":"^3.0.0"}}"#,
+        )
+        .expect("write root pkg");
+        std::fs::write(
+            root.join("packages/lib/package.json"),
+            r#"{"name":"@m/lib","main":"src/index.ts"}"#,
+        )
+        .expect("write lib pkg");
+        std::fs::write(
+            root.join("packages/lib/src/index.ts"),
+            "export function shared() { return 42; }\n",
+        )
+        .expect("write lib index");
+        std::fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"@m/app","dependencies":{"@m/lib":"*"}}"#,
+        )
+        .expect("write app pkg");
+        std::fs::write(
+            root.join("packages/app/src/app.test.ts"),
+            "import { shared } from '@m/lib';\nconsole.log(shared());\n",
+        )
+        .expect("write app test");
+
+        let mut config = FallowConfig::default().resolve(
+            root.to_path_buf(),
+            OutputFormat::Json,
+            1,
+            true,
+            false,
+            None,
+        );
+        config.runtime = config.runtime.with(ResolvedConfigFlags::PRODUCTION);
+        let (workspaces, _, _) =
+            crate::project_config::collect_workspace_metadata(&config).expect("workspaces");
+        assert_eq!(workspaces.len(), 2);
+
+        let lib_path = root.join("packages/lib/src/index.ts");
+        let mut file_paths: FxHashMap<FileId, &std::path::PathBuf> = FxHashMap::default();
+        file_paths.insert(FileId(0), &lib_path);
+
+        let reach = TestReachGraph::for_production(&config, &workspaces, &file_paths)
+            .expect("monorepo test reach graph");
+        let full_id = reach.file_map[&FileId(0)];
+        let node = &reach.graph.as_graph().modules()[full_id.0 as usize];
+        assert!(node.is_test_reachable());
+        let referenced =
+            build_test_referenced_exports(FileId(0), &node.exports, reach.static_test_coverage());
+        assert!(referenced.contains("shared"));
+    }
 }
