@@ -39,7 +39,7 @@ struct Detail {
     text: u32,
 }
 
-/// The part of the normalization that a [`Detail`] follows.
+/// The part of the normalization that a detail follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailKind {
     /// Compared in every mode.

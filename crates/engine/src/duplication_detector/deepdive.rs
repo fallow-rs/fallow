@@ -63,7 +63,7 @@ impl CloneFingerprintKey {
 /// Report-scoped clone fingerprint assignment.
 ///
 /// Each handle has 16 hex digits. The hash leaves out the syntax that has no
-/// token of its own ([`TokenStream::details`]), so that a saved key stays valid
+/// token of its own (`TokenStream::details`), so that a saved key stays valid
 /// when the tokenizer learns to compare more syntax. When groups with one full
 /// hash differ in that syntax, each gets a `-d<8hex>` suffix from it. The suffix
 /// depends on the code only, so an `ignoredClones` entry cannot start to hide
