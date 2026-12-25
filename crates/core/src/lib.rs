@@ -396,34 +396,10 @@ pub struct DeadCodeDetectorOptions<'a> {
     pub custom_findings: &'a [RawCustomPolicyFinding],
 }
 
-/// Run the dead-code detectors for an engine-owned pipeline.
+/// Run the dead-code detectors for an engine-owned pipeline. Raw `customRules`
+/// findings in `options` get the severity, overrides and suppression of core.
 #[must_use]
 pub fn run_dead_code_detectors(
-    prelude: &DeadCodeBackendPrelude<'_>,
-    graph: &graph::ModuleGraph,
-    resolved: &[resolve::ResolvedModule],
-    modules: &[extract::ModuleInfo],
-    collect_usages: bool,
-    entry_points: &DeadCodeEntryPoints,
-) -> DeadCodeDetectorRun {
-    run_dead_code_detectors_with_options(
-        prelude,
-        graph,
-        resolved,
-        modules,
-        entry_points,
-        DeadCodeDetectorOptions {
-            collect_usages,
-            custom_findings: &[],
-        },
-    )
-}
-
-/// Run the dead-code detectors with explicit [`DeadCodeDetectorOptions`],
-/// folding raw findings from code-config `customRules` through core's severity,
-/// override, and suppression pipeline.
-#[must_use]
-pub fn run_dead_code_detectors_with_options(
     prelude: &DeadCodeBackendPrelude<'_>,
     graph: &graph::ModuleGraph,
     resolved: &[resolve::ResolvedModule],

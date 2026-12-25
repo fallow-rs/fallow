@@ -579,7 +579,7 @@ pub fn run_dead_code_detectors(
         modules,
         prelude.inner.workspaces(),
     )?;
-    let detector = fallow_core::run_dead_code_detectors_with_options(
+    let detector = fallow_core::run_dead_code_detectors(
         &prelude.inner,
         graph.as_graph(),
         resolved,
