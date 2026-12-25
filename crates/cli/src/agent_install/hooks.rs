@@ -230,20 +230,14 @@ fn gate_steps(
     let handler = StepReport::new(Some(harness), Step::Hooks, settings_status, ctx.scope())
         .path(ctx, &gate.settings_path)
         .detail(handler_detail);
-    let (script_status, reason) = match gate.script_outcome {
-        ScriptOutcome::Created | ScriptOutcome::Updated => (StepStatus::Written, None),
-        ScriptOutcome::Removed => (StepStatus::Removed, None),
-        ScriptOutcome::Unchanged | ScriptOutcome::NotPresent => (StepStatus::Unchanged, None),
-        ScriptOutcome::UserEditedPreserved => (StepStatus::Refused, Some(Reason::UserEdited)),
+    let script_status = match gate.script_outcome {
+        ScriptOutcome::Created | ScriptOutcome::Updated => StepStatus::Written,
+        ScriptOutcome::Removed => StepStatus::Removed,
+        ScriptOutcome::Unchanged | ScriptOutcome::NotPresent => StepStatus::Unchanged,
     };
-    let mut script = StepReport::new(Some(harness), Step::Hooks, script_status, ctx.scope())
+    let script = StepReport::new(Some(harness), Step::Hooks, script_status, ctx.scope())
         .path(ctx, &gate.script_path)
         .detail("gate script");
-    if matches!(gate.script_outcome, ScriptOutcome::UserEditedPreserved) {
-        script.detail =
-            Some("modified or not fallow-generated; pass --force to replace it".to_string());
-    }
-    script.reason = reason;
     vec![handler, script]
 }
 

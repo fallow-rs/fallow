@@ -239,15 +239,6 @@ impl ConfigLoadError {
         }
     }
 
-    /// Structured code-config error details, if this error came from a code config.
-    #[must_use]
-    pub fn code_error(&self) -> Option<&CodeConfigError> {
-        match self {
-            Self::Code { error, .. } => Some(error),
-            Self::Parse { .. } => None,
-        }
-    }
-
     /// Whether this error originated from a code config (untrusted or failed evaluation).
     #[must_use]
     pub const fn is_code_error(&self) -> bool {

@@ -213,7 +213,6 @@ fn push_gate_entries(
         ScriptOutcome::Updated => HookActionOutcome::Updated,
         ScriptOutcome::Unchanged => HookActionOutcome::Unchanged,
         ScriptOutcome::Removed => HookActionOutcome::Removed,
-        ScriptOutcome::UserEditedPreserved => HookActionOutcome::UserEditedPreserved,
         ScriptOutcome::NotPresent => HookActionOutcome::NotPresent,
     };
     entries.push(HookActionEntry {

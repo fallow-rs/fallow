@@ -540,8 +540,6 @@ pub enum ScriptOutcome {
     Updated,
     Unchanged,
     Removed,
-    #[expect(dead_code, reason = "kept for hooks JSON compatibility")]
-    UserEditedPreserved,
     NotPresent,
 }
 
@@ -1273,10 +1271,6 @@ pub fn describe_script(outcome: &ScriptOutcome, dry_run: bool, mode: Mode) -> St
         (ScriptOutcome::Unchanged, _, _) => "unchanged".to_string(),
         (ScriptOutcome::Removed, _, false) => "removed".to_string(),
         (ScriptOutcome::Removed, _, true) => "would remove".to_string(),
-        (ScriptOutcome::UserEditedPreserved, _, _) => {
-            "preserved (modified or not fallow-generated; re-run with --force to remove)"
-                .to_string()
-        }
         (ScriptOutcome::NotPresent, _, _) => "not present".to_string(),
     }
 }
