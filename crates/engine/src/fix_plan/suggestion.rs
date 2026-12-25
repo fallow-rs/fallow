@@ -4,12 +4,22 @@ use crate::post_edit::SourceFacts;
 use crate::source_edits::{SourceEditIndex, SpanEdit};
 
 use super::SourceEdit;
+use super::directives::Comments;
 
 /// A review comment can replace only the line that contains the finding.
 pub(super) fn edit(rule_id: &str, path: &Path, source: &str, line: u32) -> Option<SourceEdit> {
     let line_text = source.lines().nth(line.checked_sub(1)? as usize)?;
     let start = line_start(source, line)?;
     let fixed = replacement(rule_id, path, source, line, line_text)?;
+    // A suggestion changes one line, so it cannot remove a directive comment
+    // above the line. That comment would then apply to the next line.
+    if fixed.is_empty()
+        && !Comments::parse(path, source)
+            .directives_above(source, start)
+            .is_empty()
+    {
+        return None;
+    }
     let end = if fixed.is_empty() {
         source[start..]
             .find('\n')

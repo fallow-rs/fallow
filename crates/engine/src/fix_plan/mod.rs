@@ -12,6 +12,7 @@ mod class_members;
 pub mod confidence;
 mod config;
 mod deps;
+mod directives;
 mod document;
 mod enum_members;
 mod erased_imports;

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rustc_hash::FxHashMap;
 
+use super::directives::remove_orphaned_directives;
 use super::{EncodingMetadata, bytes_with_optional_bom};
 use crate::source_edits::SpanEdit;
 
@@ -35,8 +36,18 @@ impl From<SpanEdit> for SourceEdit {
 }
 
 impl SourceEdit {
-    fn is_deletion(&self) -> bool {
+    pub(super) fn is_deletion(&self) -> bool {
         self.replacement.is_empty()
+    }
+
+    /// True when the edit removes the code of its range. The class member
+    /// fixer can write an empty `;` class element in place of a removed
+    /// member, so a replacement of only `;` and whitespace adds no member or
+    /// declaration.
+    pub(super) fn removes_its_range(&self) -> bool {
+        self.replacement
+            .bytes()
+            .all(|byte| byte == b';' || byte.is_ascii_whitespace())
     }
 
     pub(super) fn overlaps(&self, other: &Self) -> bool {
@@ -255,8 +266,10 @@ fn apply_edits(path: &Path, content: &str, line_ending: &str, edits: Vec<SourceE
 }
 
 /// The edits that the plan writes for the queued `edits`, sorted by start:
-/// joined deletions, and a `;` where a deletion would join two statements.
-fn ordered_edits(path: &Path, content: &str, edits: Vec<SourceEdit>) -> Vec<SourceEdit> {
+/// joined deletions, the deletion of each directive comment that would apply
+/// to other code, and a `;` where a deletion would join two statements.
+fn ordered_edits(path: &Path, content: &str, mut edits: Vec<SourceEdit>) -> Vec<SourceEdit> {
+    remove_orphaned_directives(path, content, &mut edits);
     statement_boundary::separate_statements(path, content, merge_shared_line_endings(edits))
 }
 
