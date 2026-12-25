@@ -19,6 +19,7 @@ pub use crate::mutation_cache::{
 use crate::mutation_cause::{MutantCause, MutationSurvivorCausesOutput};
 pub use crate::mutation_plan_runner::MutationPlanRunner;
 use crate::mutation_replay::{MutantWitness, MutationRecordingOutput, MutationReplayOutput};
+use crate::mutation_skipped::{MutationPlanSkipped, MutationSkippedByReason};
 pub use crate::mutation_tasks::{
     MutationTask, MutationTasksOutput, MutationTasksSchemaVersion, MutationTasksScope,
     MutationTasksSummary, serialize_mutation_tasks_json_output,
@@ -1683,6 +1684,10 @@ pub struct MutationPlanCountsOutput {
     /// Mutants in files that only tool config files reach. Absent when 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pruned_build_tool_only: usize,
+    /// The equivalent mutants of `skipped` for each reason. They are not in
+    /// `total`. Present only with `--skipped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_by_reason: Option<MutationSkippedByReason>,
 }
 
 /// The envelope of `fallow mutation --plan`. It runs no user code.
@@ -1703,6 +1708,11 @@ pub struct MutationPlanOutput {
     pub counts: MutationPlanCountsOutput,
     /// Each mutant, ranked mutants first.
     pub mutants: Vec<MutationPlanMutant>,
+    /// The mutants that a syntactic rule proves equivalent, by file and
+    /// position. The plan and a run leave them out. Present only with
+    /// `--skipped`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped: Option<Vec<MutationPlanSkipped>>,
     /// The instrumented files.
     pub files: Vec<MutationPlanFile>,
     /// The union of the static test files, sorted.

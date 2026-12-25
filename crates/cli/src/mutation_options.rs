@@ -207,6 +207,10 @@ pub struct MutationArgs {
     /// Build the plan only: select, map and rank mutants. Runs no code.
     #[arg(long, help_heading = "Run")]
     pub plan: bool,
+    /// With `--plan`: also list the mutants that Fallow leaves out because a
+    /// syntactic rule proves them equivalent, and count them by reason.
+    #[arg(long, requires = "plan", help_heading = "Run")]
+    pub skipped: bool,
     /// Run at most N covered mutants, in rank order. Uncovered mutants do not
     /// count. The others are `pending`.
     #[arg(long, value_name = "N", help_heading = "Scope")]
@@ -724,11 +728,7 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
         reach_selection_source,
         retry_scope: retry_scope(input),
         mutant_time_cap,
-        dry_run_scope: if input.args.reach_audit {
-            DryRunScope::AllListed
-        } else {
-            DryRunScope::StaticReach
-        },
+        dry_run_scope: dry_run_scope(&input.args),
         repeat_dry_run: input.args.repeat_dry_run,
         #[cfg(not(feature = "mutation"))]
         authored: Vec::new(),
@@ -738,7 +738,17 @@ pub fn run_options(input: &MutationCliInput<'_>) -> Result<MutationRunOptions, P
             input.args.ignore_static,
             input.args.no_ignore_static,
         ),
+        skipped: input.args.skipped,
     })
+}
+
+/// `--reach-audit` runs each listed test file in the dry run.
+const fn dry_run_scope(args: &MutationArgs) -> DryRunScope {
+    if args.reach_audit {
+        DryRunScope::AllListed
+    } else {
+        DryRunScope::StaticReach
+    }
 }
 
 /// The `--output-file` path as the report writer opens it: a relative path

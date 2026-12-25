@@ -186,6 +186,7 @@ pub const fn plan_counts(plan: &MutationPlan) -> MutationPlanCountsOutput {
         pruned_side_effect_sink: plan.counts.pruned.side_effect_sink,
         pruned_framework_config: plan.counts.pruned.framework_config,
         pruned_build_tool_only: plan.counts.pruned.build_tool_only,
+        skipped_by_reason: None,
     }
 }
 
@@ -844,6 +845,7 @@ mod tests {
                 ..MutationPlanCounts::default()
             },
             mutants,
+            equivalents: Vec::new(),
             test_files: vec!["test/a.test.ts".to_owned()],
             reach_files: Vec::new(),
             test_file_reach: BTreeMap::new(),

@@ -246,6 +246,7 @@ mod mutation_explicit_diff_tests;
 mod mutation_extension_tests;
 mod mutation_laws_cli_tests;
 mod mutation_runner_check_tests;
+mod mutation_skipped_tests;
 #[cfg(unix)]
 mod mutation_test_run_tests;
 mod mutation_tests;

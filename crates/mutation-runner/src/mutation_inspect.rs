@@ -7,7 +7,7 @@
 //! current text must give the same mutant id. Otherwise the packet is stale
 //! and has no code, so a changed file never gives a wrong answer.
 
-use fallow_engine::mutation::{MutationOptions, Operator};
+use fallow_engine::mutation::{MutantId, MutationOptions, Operator};
 pub use fallow_engine::programmatic::mutation_report::*;
 use fallow_output::{
     MutantLocation, MutationInspectCode, MutationInspectOutput, MutationInspectSchemaVersion,
@@ -30,7 +30,9 @@ pub struct Reproduced {
 /// `span`.
 ///
 /// Select the requested operator to include opt-in mutations and avoid
-/// deduplication against another operator. Selection preserves IDs.
+/// deduplication against another operator. Selection preserves IDs. The
+/// request for `mutant_id` also gives a mutant that a plan leaves out as
+/// equivalent.
 pub fn reproduce(
     source: &str,
     file: &str,
@@ -43,6 +45,7 @@ pub fn reproduce(
     let options = MutationOptions {
         operators,
         ranges: Some(vec![span]),
+        requested: std::iter::once(MutantId(mutant_id.to_owned())).collect(),
         ..MutationOptions::default()
     };
     fallow_engine::mutation::instrument_source(source, file, &options)?

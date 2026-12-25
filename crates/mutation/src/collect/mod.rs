@@ -11,6 +11,8 @@
 //! the equivalent mutant of a zero comparison on the length of a known
 //! array (see `ArrayBindings`), and the `true` mutant of a conditional
 //! lookup in an array before `.filter(Boolean)` (see `FilteredLookups`).
+//! A candidate that `equivalent` proves equivalent stays in its site with a
+//! mark, and the selection drops it after the ids are assigned.
 //!
 //! The logging rule is broad: a `console.*` or `debug(...)` call gives no
 //! mutant at all. This covers each expression in its arguments (strings,
@@ -62,10 +64,12 @@ mod compile_time;
 mod edit;
 #[cfg(test)]
 mod edit_tests;
+mod equivalent;
 mod filtered_lookups;
 mod opt_in;
 
 use compile_time::CompileTimeCalls;
+pub use equivalent::{SkipReason, TruthFlip};
 use filtered_lookups::{FILTER_BOOLEAN, FilteredLookups};
 
 /// One part of a mutation before token padding and statement guards.
@@ -89,6 +93,11 @@ pub struct Candidate {
     /// True for a string literal inside a structured logger call or a pure
     /// structured logger call removal.
     pub in_logger_call: bool,
+    /// Why the candidate gives no mutant. See `equivalent`.
+    pub skip: Option<SkipReason>,
+    /// The `negate-condition` mutant that gives the same program. When the
+    /// selection keeps that mutant, this candidate gives no mutant.
+    pub repeats: Option<TruthFlip>,
 }
 
 /// One expression or statement range that the instrumentation wraps.
@@ -211,6 +220,7 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
     // A statement site goes outside an expression site with the same span:
     // a statement can hold an expression, not the reverse.
     sites.sort_by_key(|site| (site.span.0, std::cmp::Reverse(site.span.1), !site.statement));
+    equivalent::mark(program, &mut sites);
     Collected {
         owners: collector.owners,
         sites,

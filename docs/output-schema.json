@@ -36815,6 +36815,16 @@
           },
           "description": "Each mutant, ranked mutants first."
         },
+        "skipped": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/definitions/MutationPlanSkipped"
+          },
+          "description": "The mutants that a syntactic rule proves equivalent, by file and\nposition. The plan and a run leave them out. Present only with\n`--skipped`."
+        },
         "files": {
           "type": "array",
           "items": {
@@ -38465,6 +38475,17 @@
         "pruned_build_tool_only": {
           "type": "integer",
           "description": "Mutants in files that only tool config files reach. Absent when 0."
+        },
+        "skipped_by_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationSkippedByReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The equivalent mutants of `skipped` for each reason. They are not in\n`total`. Present only with `--skipped`."
         }
       },
       "required": [
@@ -54663,6 +54684,150 @@
         }
       ],
       "description": "Why an export's shape could not be decided syntactically."
+    },
+    "MutationPlanSkipped": {
+      "type": "object",
+      "properties": {
+        "mutant_id": {
+          "type": "string",
+          "description": "The mutant id. `mutants` never has this id."
+        },
+        "operator": {
+          "type": "string",
+          "description": "The operator name, kebab-case."
+        },
+        "reason": {
+          "description": "The rule that proves the mutant equivalent.",
+          "$ref": "#/definitions/MutationSkipReason"
+        },
+        "location": {
+          "description": "The source position.",
+          "$ref": "#/definitions/MutationSkippedLocation"
+        },
+        "change": {
+          "description": "The edit, without project text.",
+          "$ref": "#/definitions/MutantChange"
+        }
+      },
+      "required": [
+        "mutant_id",
+        "operator",
+        "reason",
+        "location",
+        "change"
+      ],
+      "description": "One mutant that the plan leaves out, because a syntactic rule proves it\nequivalent. It is in no other list and no other count of the plan."
+    },
+    "MutationSkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "identity-operand",
+          "description": "`*` and `/` swap before a right operand `1` or `-1`, or `<<=` and\n`>>=` swap before `0`."
+        },
+        {
+          "type": "string",
+          "const": "literal-truth",
+          "description": "The edit keeps the truth of a constant test, or repeats the flip of a\nkept `negate-condition` mutant."
+        },
+        {
+          "type": "string",
+          "const": "void-operand",
+          "description": "The edit changes only the literal operand of `void`."
+        },
+        {
+          "type": "string",
+          "const": "bare-string",
+          "description": "The edit changes a string statement whose value nothing reads."
+        },
+        {
+          "type": "string",
+          "const": "proven-comparison",
+          "description": "Both operands of a comparison are primitive literals of one type, and\nthe edit keeps the result."
+        },
+        {
+          "type": "string",
+          "const": "never-nullish",
+          "description": "The left operand of `??` is never `null` or `undefined`, so its\nfallback never runs."
+        }
+      ],
+      "description": "The syntactic rule that proves a mutant equivalent. No test can detect\nsuch a mutant, or another mutant of the plan gives the same program."
+    },
+    "MutationSkippedByReason": {
+      "type": "object",
+      "properties": {
+        "identity-operand": {
+          "type": "integer",
+          "description": "Records with the reason `identity-operand`."
+        },
+        "literal-truth": {
+          "type": "integer",
+          "description": "Records with the reason `literal-truth`."
+        },
+        "void-operand": {
+          "type": "integer",
+          "description": "Records with the reason `void-operand`."
+        },
+        "bare-string": {
+          "type": "integer",
+          "description": "Records with the reason `bare-string`."
+        },
+        "proven-comparison": {
+          "type": "integer",
+          "description": "Records with the reason `proven-comparison`."
+        },
+        "never-nullish": {
+          "type": "integer",
+          "description": "Records with the reason `never-nullish`."
+        }
+      },
+      "required": [
+        "identity-operand",
+        "literal-truth",
+        "void-operand",
+        "bare-string",
+        "proven-comparison",
+        "never-nullish"
+      ],
+      "description": "The number of equivalent mutants for each reason. Each key is the\n`reason` value of the records."
+    },
+    "MutationSkippedLocation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The root-relative path, with forward slashes."
+        },
+        "line": {
+          "type": "integer",
+          "description": "The 1-based line."
+        },
+        "column": {
+          "type": "integer",
+          "description": "The 1-based column."
+        },
+        "span": {
+          "type": "array",
+          "description": "The byte span in the original file.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "column",
+        "span"
+      ],
+      "description": "The source position of a skipped mutant. No source text."
     },
     "FindingLocation": {
       "type": "object",

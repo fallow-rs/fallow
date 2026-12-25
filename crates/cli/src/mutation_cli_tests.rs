@@ -1131,6 +1131,7 @@ fn empty_plan() -> MutationPlanOutput {
         },
         counts: MutationPlanCountsOutput::default(),
         mutants: Vec::new(),
+        skipped: None,
         files: Vec::new(),
         test_files: Vec::new(),
         no_test_files: false,
@@ -1989,8 +1990,6 @@ fn human_plan_lists_planned_mutants_and_prune_reasons() {
         counts: MutationPlanCountsOutput {
             total: 4,
             planned: 2,
-            no_coverage: 0,
-            pending: 0,
             pruned_side_effect_sink: 1,
             pruned_generated: 1,
             ..MutationPlanCountsOutput::default()

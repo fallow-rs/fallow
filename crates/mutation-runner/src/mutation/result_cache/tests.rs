@@ -1058,6 +1058,8 @@ fn each_run_option_has_a_result_key_decision() {
         mutants_per_line: _,
         function_scope: _,
         mutant_ids: _,
+        // Not keyed: only a plan reads it.
+        skipped: _,
         // Not keyed: they add mutants to the plan. `key` hashes the mutant
         // id, which hashes the text of the authored edit.
         authored: _,

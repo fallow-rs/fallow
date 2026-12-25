@@ -88,6 +88,7 @@ mod mutation_cli;
 mod mutation_human;
 #[cfg(feature = "mutation")]
 mod mutation_human_revert;
+mod mutation_human_skipped;
 mod mutation_inspect;
 #[cfg(feature = "mutation")]
 mod mutation_progress;

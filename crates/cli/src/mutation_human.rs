@@ -1653,6 +1653,9 @@ pub fn render_plan(plan: &MutationPlanOutput) -> String {
             let _ = writeln!(out, "{}", more_line(hidden, "mutant", "mutants"));
         }
     }
+    if let Some(skipped) = &plan.skipped {
+        crate::mutation_human_skipped::write_skipped(&mut out, skipped);
+    }
     out
 }
 

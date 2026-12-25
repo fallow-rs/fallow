@@ -15,6 +15,10 @@
 //! of `a === b` as an operand of `&&`. The site keeps the first candidate
 //! that the selected operators allow, so each mutated text is one mutant.
 //!
+//! A candidate that a syntactic rule proves equivalent gives no mutant. The
+//! ids are assigned before the rule applies, so it changes no other id. See
+//! [`SkipReason`] and [`Instrumented::skipped`].
+//!
 //! User documentation is on [`fallow mutation`](https://fallow.tools/docs/cli/mutation/).
 
 mod authored;
@@ -42,6 +46,7 @@ use serde::Serialize;
 
 pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
+pub use collect::SkipReason;
 pub use exports::export_containing;
 pub use id::IdEpoch;
 pub use operator::{MutantPolicy, Operator, OperatorTier};
@@ -111,6 +116,10 @@ pub struct MutationOptions {
     /// mutant stays as in the original, and the ids of the other mutants do
     /// not change.
     pub excluded: std::collections::BTreeSet<MutantId>,
+    /// The ids of mutants that the caller names. No [`SkipReason`] leaves out
+    /// such a mutant, so a mutant of a saved report can run again whatever the
+    /// operators of the run that found it.
+    pub requested: std::collections::BTreeSet<MutantId>,
     /// The text of the file at the base ref. With [`Operator::RevertedChange`],
     /// each changed function of a whole file gets a mutant that replaces its
     /// body with the base body. `None`, a script block of a component and a
@@ -131,6 +140,7 @@ impl Default for MutationOptions {
             record_exports: false,
             observe: false,
             excluded: std::collections::BTreeSet::new(),
+            requested: std::collections::BTreeSet::new(),
             base_source: None,
             authored: Vec::new(),
         }
@@ -205,6 +215,16 @@ impl Mutant {
             self.operator.priority_tier()
         }
     }
+}
+
+/// A mutant that the output leaves out, because a syntactic rule proves
+/// that no test can detect it or that another mutant gives the same program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkippedMutant {
+    /// The mutant, with the id that it has without the rule.
+    pub mutant: Mutant,
+    /// The rule.
+    pub reason: SkipReason,
 }
 
 /// The edit of a mutant without project text.
@@ -299,6 +319,9 @@ impl SpliceMap {
 pub struct Instrumented {
     /// The mutants, in source order.
     pub mutants: Vec<Mutant>,
+    /// The mutants that a syntactic rule proves equivalent, in source order.
+    /// The instrumented text has no switch for them.
+    pub skipped: Vec<SkippedMutant>,
     /// The instrumented source text.
     pub code: String,
     /// The map from output offsets to original offsets.
@@ -539,7 +562,11 @@ fn instrument_text(
         options,
         line_starts: &line_starts,
     };
-    let (mut mutants, mut emit_sites) = select_sites(
+    let Selected {
+        mut mutants,
+        skipped,
+        mut emit_sites,
+    } = select_sites(
         &selection,
         collected.sites,
         &collected.statement_starts,
@@ -587,6 +614,7 @@ fn instrument_text(
     let instrumented = Instrumented {
         revert_bases: reverts.bases_of(&mutants),
         mutants,
+        skipped,
         code,
         map,
         reverts_skipped: reverts.skipped,
@@ -594,12 +622,20 @@ fn instrument_text(
     Ok((instrumented, outline))
 }
 
+/// The candidates of one text after the selection.
+#[derive(Default)]
+struct Selected {
+    mutants: Vec<Mutant>,
+    skipped: Vec<SkippedMutant>,
+    emit_sites: Vec<emit::EmitSite>,
+}
+
 fn select_sites(
     input: &SelectionInput<'_, '_>,
     sites: Vec<collect::Site>,
     statement_starts: &std::collections::BTreeSet<u32>,
     mut ids: &[u64],
-) -> (Vec<Mutant>, Vec<emit::EmitSite>) {
+) -> Selected {
     let source = input.text.source;
     let options = input.options;
     let observers = observe::observers(input.program, options.observe);
@@ -608,8 +644,8 @@ fn select_sites(
         .role
         .map(|role| blocks::protected_spans(input.program, role))
         .unwrap_or_default();
-    let mut mutants = Vec::new();
-    let mut emit_sites = Vec::new();
+    let mut selected = Selected::default();
+    let mut kept_flips = rustc_hash::FxHashSet::default();
     let mut last_unary_deletion = None;
     for mut site in sites {
         let (site_ids, rest) = ids.split_at(site.candidates.len());
@@ -618,23 +654,38 @@ fn select_sites(
             continue;
         }
         let kept = select_candidates(source, &mut site, site_ids, statement_starts, options);
+        // The sites are in source order, outer first, so the test of a
+        // constant is here before the literal inside it.
+        kept_flips.extend(
+            kept.iter()
+                .filter(|(candidate, _)| candidate.operator == Operator::NegateCondition)
+                .map(|(candidate, _)| collect::TruthFlip {
+                    region: candidate.region,
+                    value: candidate.change.to,
+                }),
+        );
         let mut emit_mutants = Vec::with_capacity(kept.len());
         for (candidate, hash) in kept {
-            let id = MutantId(format!("{hash:016x}"));
-            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion)
-                || options.excluded.contains(&id)
-            {
+            if duplicate_unary_deletion(source, &candidate, &mut last_unary_deletion) {
                 continue;
             }
+            let id = MutantId(format!("{hash:016x}"));
+            let reason = skip_reason(&candidate, &kept_flips, options)
+                .filter(|_| !options.requested.contains(&id));
+            let excluded = options.excluded.contains(&id);
             let (emit_mutant, mutant) =
                 site_mutant(source, input.line_starts, &site, candidate, id);
-            emit_mutants.push(emit_mutant);
-            mutants.push(mutant);
+            if let Some(reason) = reason {
+                selected.skipped.push(SkippedMutant { mutant, reason });
+            } else if !excluded {
+                emit_mutants.push(emit_mutant);
+                selected.mutants.push(mutant);
+            }
         }
         if emit_mutants.is_empty() {
             continue;
         }
-        emit_sites.push(emit::EmitSite {
+        selected.emit_sites.push(emit::EmitSite {
             span: site.span,
             statement: site.statement,
             mutants: emit_mutants,
@@ -644,7 +695,32 @@ fn select_sites(
                 .copied(),
         });
     }
-    (mutants, emit_sites)
+    selected.skipped.sort_by_key(|entry| entry.mutant.span);
+    selected
+}
+
+/// Why the selection drops `candidate` as equivalent, or `None` to keep it.
+///
+/// `kept_flips` also holds the mutants of [`MutationOptions::excluded`], so an
+/// exclusion never brings back a mutant that repeats an excluded one. A run
+/// with one operator keeps each [`SkipReason::LiteralTruth`] mutant, so that
+/// the operator reports each of its edits.
+fn skip_reason(
+    candidate: &collect::Candidate,
+    kept_flips: &rustc_hash::FxHashSet<collect::TruthFlip>,
+    options: &MutationOptions,
+) -> Option<SkipReason> {
+    let repeated = candidate
+        .repeats
+        .is_some_and(|flip| kept_flips.contains(&flip));
+    let reason = candidate
+        .skip
+        .or_else(|| repeated.then_some(SkipReason::LiteralTruth))?;
+    let alone = options
+        .operators
+        .iter()
+        .all(|&operator| operator == candidate.operator);
+    (reason != SkipReason::LiteralTruth || !alone).then_some(reason)
 }
 
 /// The emitted form and the reported form of one kept candidate of `site`.

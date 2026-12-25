@@ -49,7 +49,6 @@ pub use fallow_output::strip_root_prefix;
 pub use grouping::OwnershipResolver;
 pub(crate) use human::duplication::MAX_CLONE_GROUPS;
 pub(crate) use human::health::{render_health_score, render_health_trend};
-#[cfg(feature = "mutation")]
 pub(crate) use human::{build_section_header, format_path};
 pub(crate) use markdown::{print_saved_markdown, saved_markdown_unsupported};
 pub(crate) use status::{

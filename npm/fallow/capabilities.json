@@ -4676,6 +4676,16 @@
           ]
         },
         {
+          "name": "--skipped",
+          "type": "bool",
+          "required": false,
+          "description": "With `--plan`: also list the mutants that Fallow leaves out because a syntactic rule proves them equivalent, and count them by reason",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--max-mutants",
           "type": "string",
           "required": false,
