@@ -162,7 +162,7 @@ pub(super) use visit_factory_returns::{
 use visit_helpers::*;
 use visit_object_helpers::*;
 use visit_package_resolution::*;
-use visit_scope_bindings::loop_head_declaration;
+use visit_scope_bindings::{lexical_head_names, loop_head_declaration};
 use visit_security_classifiers::*;
 pub(super) use visit_security_routes::function_body_has_use_server;
 use visit_security_routes::*;
@@ -1217,24 +1217,12 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
-        let mut roots = FxHashSet::default();
-        if let Some(ForStatementInit::VariableDeclaration(declaration)) = &stmt.init
-            && declaration.kind.is_lexical()
-        {
-            roots.extend(
-                declaration
-                    .declarations
-                    .iter()
-                    .flat_map(|declarator| declarator.id.get_binding_identifiers())
-                    .map(|id| id.name.to_string()),
-            );
-        }
-        self.push_direct_object_binding_scope(roots);
         let param_object_pushed = self.enter_param_object_block();
         let init_declaration = match &stmt.init {
             Some(ForStatementInit::VariableDeclaration(declaration)) => Some(&**declaration),
             _ => None,
         };
+        self.push_direct_object_binding_scope(lexical_head_names(init_declaration));
         let loop_scope = self.push_loop_head_scope(init_declaration);
         if let Some(declaration) = init_declaration {
             self.preseed_direct_object_binding_declaration(declaration);
@@ -1279,19 +1267,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.loop_object_property_values.push(objects);
         }
 
-        let mut roots = FxHashSet::default();
-        if let ForStatementLeft::VariableDeclaration(declaration) = &stmt.left
-            && declaration.kind.is_lexical()
-        {
-            roots.extend(
-                declaration
-                    .declarations
-                    .iter()
-                    .flat_map(|declarator| declarator.id.get_binding_identifiers())
-                    .map(|id| id.name.to_string()),
-            );
-        }
-        self.push_direct_object_binding_scope(roots);
+        self.push_direct_object_binding_scope(lexical_head_names(loop_head_declaration(
+            &stmt.left,
+        )));
         let param_object_pushed = self.enter_param_object_block();
         let loop_scope = self.push_loop_head_scope(loop_head_declaration(&stmt.left));
         self.visit_for_statement_left(&stmt.left);
@@ -1708,19 +1686,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.visit_for_statement_left(&stmt.left);
         self.visit_expression(&stmt.right);
 
-        let mut roots = FxHashSet::default();
-        if let ForStatementLeft::VariableDeclaration(declaration) = &stmt.left
-            && declaration.kind.is_lexical()
-        {
-            roots.extend(
-                declaration
-                    .declarations
-                    .iter()
-                    .flat_map(|declarator| declarator.id.get_binding_identifiers())
-                    .map(|id| id.name.to_string()),
-            );
-        }
-        self.push_direct_object_binding_scope(roots);
+        self.push_direct_object_binding_scope(lexical_head_names(loop_head_declaration(
+            &stmt.left,
+        )));
         let loop_scope = self.push_loop_head_scope(loop_head_declaration(&stmt.left));
         let values = self.push_conditional_binding_scope(&[]);
         if let Some(target) = stmt.left.as_assignment_target() {
