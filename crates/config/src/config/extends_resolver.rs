@@ -347,7 +347,7 @@ impl ExtendsResolver {
         self.production_sources = sources;
         Ok(merged)
     }
-    pub(super) fn resolve_remote(
+    fn resolve_remote(
         &mut self,
         url: &str,
         depth: usize,
