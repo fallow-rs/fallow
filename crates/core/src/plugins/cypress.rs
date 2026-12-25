@@ -1,7 +1,7 @@
 //! Cypress test runner plugin.
 //!
 //! Detects Cypress projects and marks test files and support files as entry points.
-//! Parses `cypress.config.{ts,js}` to extract referenced dependencies and to seed
+//! Parses `cypress.config.*` to extract referenced dependencies and to seed
 //! `e2e.specPattern`, `component.specPattern`, `e2e.supportFile`, and
 //! `component.supportFile` as entry points. Cypress's default component spec
 //! pattern is also seeded so `*.cy.*` files outside the default `cypress/**`
@@ -20,9 +20,9 @@ const ENTRY_PATTERNS: &[&str] = &[
     "cypress/support/**/*.{ts,js}",
 ];
 
-const CONFIG_PATTERNS: &[&str] = &["cypress.config.{ts,js,mjs,cjs}"];
+const CONFIG_PATTERNS: &[&str] = &["cypress.config.{ts,js,mjs,cjs,mts,cts}"];
 
-const ALWAYS_USED: &[&str] = &["cypress.config.{ts,js,mjs,cjs}"];
+const ALWAYS_USED: &[&str] = &["cypress.config.{ts,js,mjs,cjs,mts,cts}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["cypress", "@cypress/react", "@cypress/vue"];
 

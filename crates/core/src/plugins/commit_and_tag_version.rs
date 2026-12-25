@@ -16,9 +16,9 @@ use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["commit-and-tag-version", "standard-version"];
 
-const CONFIG_PATTERNS: &[&str] = &[".versionrc", ".versionrc.{json,js,cjs}"];
+const CONFIG_PATTERNS: &[&str] = &[".versionrc", ".versionrc.{json,js,cjs,mjs}"];
 
-const ALWAYS_USED: &[&str] = &[".versionrc", ".versionrc.{json,js,cjs}"];
+const ALWAYS_USED: &[&str] = &[".versionrc", ".versionrc.{json,js,cjs,mjs}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["commit-and-tag-version", "standard-version"];
 

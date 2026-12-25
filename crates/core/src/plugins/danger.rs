@@ -6,7 +6,7 @@
 //! Danger is frequently run straight from CI (`npx danger ci`, an Earthfile, a
 //! GitHub Action) without `danger` ever being declared in package.json, so the
 //! dependency enabler alone is not enough. The plugin also activates when a
-//! `dangerfile.{js,ts,mjs,cjs}` is discovered at the repo root or in a
+//! Dangerfile with a default name is discovered at the repo root or in a
 //! workspace, mirroring the convention-only activation used by `k6`.
 
 use std::path::{Path, PathBuf};
@@ -16,8 +16,10 @@ use super::Plugin;
 const ENABLERS: &[&str] = &["danger"];
 
 const ALWAYS_USED: &[&str] = &[
-    "dangerfile.{js,ts,mjs,cjs}",
-    "**/dangerfile.{js,ts,mjs,cjs}",
+    "dangerfile.{js,ts,mjs,cjs,mts}",
+    "**/dangerfile.{js,ts,mjs,cjs,mts}",
+    "Dangerfile.{js,ts,mjs,mts}",
+    "**/Dangerfile.{js,ts,mjs,mts}",
 ];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["danger"];
@@ -29,6 +31,11 @@ const DANGERFILE_NAMES: &[&str] = &[
     "dangerfile.ts",
     "dangerfile.mjs",
     "dangerfile.cjs",
+    "dangerfile.mts",
+    "Dangerfile.js",
+    "Dangerfile.ts",
+    "Dangerfile.mjs",
+    "Dangerfile.mts",
 ];
 
 pub struct DangerPlugin;

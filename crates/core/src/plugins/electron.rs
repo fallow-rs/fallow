@@ -36,17 +36,17 @@ const ENTRY_PATTERNS: &[&str] = &[
 const ALWAYS_USED: &[&str] = &[
     // electron-builder reads these names without `--config`; it skips `.mjs`.
     "electron-builder.{yml,yaml,json,json5,toml,js,cjs,ts}",
-    "forge.config.{ts,js,cjs}",
-    "electron.vite.config.{ts,js,mjs}",
+    "forge.config.{ts,js,cjs,mjs,mts,cts}",
+    "electron.vite.config.{ts,js,mjs,cjs,mts,cts}",
 ];
 
 const CONFIG_PATTERNS: &[&str] = &[
-    "electron.vite.config.{ts,js,mjs}",
-    "forge.config.{ts,js,cjs}",
+    "electron.vite.config.{ts,js,mjs,cjs,mts,cts}",
+    "forge.config.{ts,js,cjs,mjs,mts,cts}",
 ];
 
 const CONFIG_FILE_EXPORTS: &[(&str, &[&str])] = &[
-    ("forge.config.{ts,js,cjs}", &["default"]),
+    ("forge.config.{ts,js,cjs,mjs,mts,cts}", &["default"]),
     ("electron-builder.{js,cjs,ts}", &["default"]),
 ];
 

@@ -8,13 +8,13 @@ use super::{Plugin, PluginResult};
 const ENABLERS: &[&str] = &["@commitlint/cli"];
 
 const CONFIG_PATTERNS: &[&str] = &[
-    "commitlint.config.{js,cjs,mjs,ts}",
-    ".commitlintrc.{js,cjs}",
+    "commitlint.config.{js,cjs,mjs,ts,mts,cts}",
+    ".commitlintrc.{js,cjs,mjs,ts,mts,cts}",
 ];
 
 const ALWAYS_USED: &[&str] = &[
-    "commitlint.config.{js,cjs,mjs,ts}",
-    ".commitlintrc.{json,yaml,yml,js,cjs}",
+    "commitlint.config.{js,cjs,mjs,ts,mts,cts}",
+    ".commitlintrc.{json,yaml,yml,js,cjs,mjs,ts,mts,cts}",
 ];
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
