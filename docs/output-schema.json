@@ -26663,6 +26663,17 @@
           },
           "description": "Bounded sample of structural diagnostics that blocked scanning."
         },
+        "unresolved_requests": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TypeAwareUnresolvedRequests"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Unresolved module requests observed in project-local source files."
+        },
         "source_file_count": {
           "type": "integer",
           "description": "Source files loaded into this TypeScript program."
@@ -55040,6 +55051,57 @@
         "severity"
       ],
       "description": "A condition under which a finding of a rule gets another severity."
+    },
+    "TypeAwareUnresolvedRequests": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "description": "Total unresolved non-side-effect module requests in project-local files."
+        },
+        "causes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Counts grouped by cause (`not-installed`, `not-built`, `no-declarations`,\n`not-a-module`, `not-found`, `virtual-module`, `out-of-scope`, `too-large`)."
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TypeAwareUnresolvedRequestSample"
+          },
+          "description": "Bounded sample of up to 5 sorted unresolved requests."
+        }
+      },
+      "required": [
+        "count",
+        "causes"
+      ],
+      "description": "Bounded summary of unresolved module requests in one TypeScript project."
+    },
+    "TypeAwareUnresolvedRequestSample": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Importing source file path relative to the analysis root."
+        },
+        "specifier": {
+          "type": "string",
+          "description": "Module specifier that failed to resolve."
+        },
+        "cause": {
+          "type": "string",
+          "description": "Classified cause of the unresolved request."
+        }
+      },
+      "required": [
+        "file",
+        "specifier",
+        "cause"
+      ],
+      "description": "One sampled unresolved module request in a TypeScript project."
     },
     "FindingLocation": {
       "type": "object",
