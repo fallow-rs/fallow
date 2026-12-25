@@ -79,15 +79,22 @@ function connect(server, cargoFallow, root) {
   });
   failed.catch(() => {});
   const timer = setTimeout(() => fail(`no answer after ${TIMEOUT_MS / 1000} seconds`), TIMEOUT_MS);
-  const closed = new Promise((done) => child.on("close", done));
+  const stopped = new Promise((done) => {
+    child.on("exit", done);
+    child.on("error", done);
+  });
   child.on("error", (error) => fail(error.message));
   child.on("exit", (code, signal) => fail(`the server ended with ${signal ?? `code ${code}`}`));
   child.stdin.on("error", (error) => fail(`the server does not read: ${error.message}`));
   const lines = createInterface({ input: child.stdout });
-  lines.on("close", () => fail("the server closed its output"));
+  // The output of a server that ends can close before the event with its code.
+  lines.on("close", () => {
+    setTimeout(() => fail("the server closed its output"), 1_000).unref();
+  });
   lines.on("line", (line) => {
     try {
       const message = JSON.parse(line);
+      if (message.jsonrpc !== "2.0") throw new Error("not a message");
       waiting.get(message.id)?.(message);
     } catch {
       fail(`the server printed a line that is not a message: ${line}`);
@@ -109,8 +116,10 @@ function connect(server, cargoFallow, root) {
       clearTimeout(timer);
       const kill = setTimeout(() => child.kill("SIGKILL"), CLOSE_MS);
       child.stdin.end();
-      await closed;
+      await stopped;
       clearTimeout(kill);
+      // A process that the server started can keep the output open.
+      child.stdout.destroy();
     },
   };
 }
