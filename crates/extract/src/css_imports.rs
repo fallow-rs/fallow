@@ -23,10 +23,15 @@ static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
 static SCSS_USE_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+["']([^"']+)["']"#));
 
-/// Regex to extract Tailwind CSS @plugin sources.
-/// Matches: @plugin "package"; @plugin 'package'; @plugin "./local-plugin.js";
+/// Regex to extract Tailwind CSS `@plugin` and `@config` script sources.
+/// Matches: `@plugin "package";` `@plugin "./local-plugin.js";` `@config "../my.config.js";`
 static CSS_PLUGIN_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@plugin\s+["']([^"']+)["']"#));
+    LazyLock::new(|| crate::static_regex(r#"@(?:plugin|config)\s+["']([^"']+)["']"#));
+
+/// Regex to extract Tailwind CSS `@reference` stylesheet sources.
+/// Matches: `@reference "tailwindcss";` `@reference "./styles/ref.css";`
+static CSS_REFERENCE_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@reference\s+["']([^"']+)["']"#));
 
 /// The syntax of a stylesheet or of a `<style>` block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +223,20 @@ pub fn import_sources_from_masked(stripped: &str, syntax: StyleSyntax) -> Vec<Cs
                     normalized: normalize_css_plugin_path(raw.clone()),
                     raw,
                     style: StyleImport::Plugin,
+                    span,
+                });
+            }
+        }
+    }
+
+    for cap in CSS_REFERENCE_RE.captures_iter(stripped) {
+        if let Some(m) = cap.get(1) {
+            let (raw, span) = trimmed_match_with_span(m);
+            if !raw.is_empty() && !is_css_url_import(&raw) {
+                out.push(CssImportSource {
+                    normalized: normalize_css_import_path(raw.clone(), false),
+                    raw,
+                    style: StyleImport::None,
                     span,
                 });
             }
