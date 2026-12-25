@@ -145,6 +145,7 @@ origin="$work/origin"
 git init -q -b main "$origin"
 mkdir "$origin/src"
 echo '{"name":"event","main":"src/index.ts"}' > "$origin/package.json"
+echo '{"rules":{"unused-file":"error"}}' > "$origin/.fallowrc.json"
 echo 'console.log(1);' > "$origin/src/index.ts"
 git -C "$origin" add .
 git -C "$origin" -c user.name=t -c user.email=t@example.test -c commit.gpgsign=false commit -qm first
@@ -299,7 +300,7 @@ git -C "$repeat_real" -c user.name=t -c user.email=t@example.test -c commit.gpgs
 for step in 1 2 3; do
   run_action_audit_step "$repeat_real" "$repeat_real_tmp/env" "$repeat_real_tmp" "$repeat_real_tmp/step${step}.log" \
     INPUT_CHANGED_SINCE="HEAD~1" INPUT_FORMAT=sarif INPUT_ARTIFACTS_DIR=".reports/step${step}"
-  jq -e '.changed_files_count == 1 and .verdict == "fail" and .summary.by_rule["unused-file"] == 1' \
+  jq -e '.changed_files_count == 1 and .verdict == "warn" and .summary.by_rule["unused-file"] == 1' \
     "$repeat_real/.reports/step${step}/fallow-results.json" >/dev/null
   test -f "$repeat_real/.reports/step${step}/fallow-results.sarif"
 done

@@ -95,7 +95,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
     {
       "rule": "unused-file",
       "finding_id": "f1:unused-file:2c1e6aafed5377fd",
-      "severity": "error",
+      "severity": "warn",
       "location": {
         "path": "src/dead.ts"
       },

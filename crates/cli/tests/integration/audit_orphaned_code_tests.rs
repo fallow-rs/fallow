@@ -170,8 +170,8 @@ fn a_config_only_change_reports_the_file_it_made_unreachable() {
 
     assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
     assert!(result.exports.is_empty(), "{:?}", result.exports);
-    assert_eq!(result.verdict, "fail");
-    assert_eq!(result.code, 1);
+    assert_eq!(result.verdict, "warn");
+    assert_eq!(result.code, 0);
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn a_cached_base_snapshot_still_reports_the_file_a_config_change_made_unreachabl
 
     for result in [cold, warm] {
         assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
-        assert_eq!(result.verdict, "fail");
+        assert_eq!(result.verdict, "warn");
     }
 }
 
@@ -273,7 +273,7 @@ fn a_relative_config_path_still_reports_the_file_a_config_change_made_unreachabl
     let result = audit_with_root(tmp.path(), ".", &["--no-cache", "-c", ".fallowrc.json"]);
 
     assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
-    assert_eq!(result.verdict, "fail");
+    assert_eq!(result.verdict, "warn");
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_config_path_through_a_symlink_still_reports_the_file_a_config_change_made_u
     );
 
     assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
-    assert_eq!(result.verdict, "fail");
+    assert_eq!(result.verdict, "warn");
 }
 
 /// A config change that only stops ignoring code shows unused code that the
@@ -347,7 +347,7 @@ fn a_config_change_that_stops_ignoring_code_and_drops_an_entry_reports_only_the_
         .map(|(path, _)| path.as_str())
         .collect();
     assert_eq!(introduced, ["scripts/extra.ts"]);
-    assert_eq!(result.verdict, "fail");
+    assert_eq!(result.verdict, "warn");
 }
 
 /// A base config that ignores the only importer of `src/legacy.ts` leaves
@@ -406,5 +406,5 @@ fn an_explicit_config_change_reports_the_file_it_made_unreachable() {
     let result = audit(dir, &["--no-cache", "--config", "ci/fallow.json"]);
 
     assert_eq!(result.files, owned(&[("scripts/extra.ts", true)]));
-    assert_eq!(result.verdict, "fail");
+    assert_eq!(result.verdict, "warn");
 }

@@ -997,7 +997,7 @@ fn both_channels_report_together_on_a_comparison_error() {
         "json",
         "--quiet",
     ]);
-    assert_eq!(baseline.code, 1);
+    assert_eq!(baseline.code, 0);
     assert_eq!(both.code, 2);
     let envelope = parse_json(&both);
     assert_eq!(request(&envelope, "changed-since")["status"], "not-applied");

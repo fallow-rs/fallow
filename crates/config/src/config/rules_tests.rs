@@ -20,7 +20,7 @@ fn severity_for_kind_maps_configured_fields_and_default() {
         rules.severity_for_kind(Rule::BoundaryViolation),
         Severity::Off
     );
-    assert_eq!(rules.severity_for_kind(Rule::UnusedFile), Severity::Error);
+    assert_eq!(rules.severity_for_kind(Rule::UnusedFile), Severity::Warn);
     assert_eq!(
         rules.severity_for_kind(Rule::PrivateTypeLeak),
         Severity::Off
@@ -38,7 +38,7 @@ fn severity_for_kind_maps_configured_fields_and_default() {
 #[test]
 fn rules_default_severities() {
     let rules = RulesConfig::default();
-    assert_eq!(rules.unused_files, Severity::Error);
+    assert_eq!(rules.unused_files, Severity::Warn);
     assert_eq!(rules.unused_exports, Severity::Error);
     assert_eq!(rules.unused_types, Severity::Error);
     assert_eq!(rules.private_type_leaks, Severity::Off);

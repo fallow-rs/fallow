@@ -130,8 +130,8 @@ fn a_staged_file_deleted_from_the_working_tree_is_audited() {
     let output = audit_staged(dir, &[]);
     let json = parse_analysis(&output);
 
-    assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
-    assert_eq!(json["verdict"], "fail", "{json}");
+    assert_eq!(output.code, 0, "stderr: {}\njson: {json}", output.stderr);
+    assert_eq!(json["verdict"], "warn", "{json}");
     assert_eq!(
         unused_file_paths(&json),
         vec!["src/staged-orphan.ts".to_owned()],
@@ -161,7 +161,8 @@ fn the_index_file_that_git_gives_the_hook_is_audited() {
 
     let output = audit_staged_with_index(dir, &[], Some(&index_file));
     let json = parse_analysis(&output);
-    assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
+    assert_eq!(output.code, 0, "stderr: {}\njson: {json}", output.stderr);
+    assert_eq!(json["verdict"], "warn", "{json}");
     assert_eq!(
         unused_file_paths(&json),
         vec!["src/staged-orphan.ts".to_owned()],
@@ -184,7 +185,8 @@ fn a_relative_index_file_resolves_against_the_top_level() {
         .env("GIT_INDEX_FILE", ".git/index"));
     let json = parse_analysis(&output);
 
-    assert_eq!(output.code, 1, "stderr: {}\njson: {json}", output.stderr);
+    assert_eq!(output.code, 0, "stderr: {}\njson: {json}", output.stderr);
+    assert_eq!(json["verdict"], "warn", "{json}");
     assert_eq!(
         unused_file_paths(&json),
         vec!["src/staged-orphan.ts".to_owned()],
@@ -276,6 +278,12 @@ fn the_generated_hook_audits_the_staged_index() {
     );
 
     fs::remove_file(dir.join("src/untracked-orphan.ts")).unwrap();
+    fs::write(
+        dir.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"error"}}"#,
+    )
+    .unwrap();
+    git(dir, &["add", ".fallowrc.json"]);
     fs::write(dir.join("src/staged-orphan.ts"), "export const q = 9;\n").unwrap();
     git(dir, &["add", "src/staged-orphan.ts"]);
     fs::remove_file(dir.join("src/staged-orphan.ts")).unwrap();

@@ -124,11 +124,20 @@ fn code_config_three_state_trust_unset_deny_and_allow() {
         &[],
     );
     assert_eq!(
-        unset.code, 1,
-        "orphan.ts should still be reported: {}",
+        unset.code, 0,
+        "unused-file defaults to warn: {}",
         unset.stdout
     );
     let unset_json = parse_json(&unset);
+    assert!(
+        unset_json["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .any(|f| f["rule"] == "unused-file" && f["location"]["path"] == "src/orphan.ts"),
+        "orphan.ts should still be reported: {}",
+        unset.stdout
+    );
     let notices = unset_json["workspace_diagnostics"]
         .as_array()
         .expect("workspace_diagnostics");

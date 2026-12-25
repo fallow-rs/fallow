@@ -23,7 +23,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unused-file/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {
@@ -799,7 +799,7 @@ expression: redact_sarif_version(&json_str)
       "results": [
         {
           "ruleId": "fallow/unused-file",
-          "level": "error",
+          "level": "warning",
           "message": {
             "text": "File is not reachable from any entry point"
           },

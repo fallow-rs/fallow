@@ -133,7 +133,7 @@ expression: json_str
       "path": "src/dead.ts",
       "line": 1,
       "side": "RIGHT",
-      "body": "**error** [`fallow/unused-file`](https://fallow.tools/docs/rules/unused-file/): File is not reachable from any entry point\n\n**Fix:** Delete the file, or import it from an entry point.\n\n> No automatic fix: `fallow fix` never deletes files. Delete it by hand once you have confirmed nothing loads it at runtime, or keep it and add `// fallow-ignore-file unused-file` at the top.\n\n<!-- fallow-fingerprint:v4: e3912cb6bb9b0212 -->",
+      "body": "**warning** [`fallow/unused-file`](https://fallow.tools/docs/rules/unused-file/): File is not reachable from any entry point\n\n**Fix:** Delete the file, or import it from an entry point.\n\n> No automatic fix: `fallow fix` never deletes files. Delete it by hand once you have confirmed nothing loads it at runtime, or keep it and add `// fallow-ignore-file unused-file` at the top.\n\n<!-- fallow-fingerprint:v4: e3912cb6bb9b0212 -->",
       "fingerprint": "e3912cb6bb9b0212"
     },
     {

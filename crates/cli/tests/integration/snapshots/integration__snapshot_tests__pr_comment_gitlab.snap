@@ -5,19 +5,19 @@ expression: output
 <!-- fallow-id: fallow-results -->
 ### Quality gate failed
 
-Fallow codebase report, 29 findings: 6 errors, 23 warnings.
+Fallow codebase report, 29 findings: 5 errors, 24 warnings.
 
 <details>
 <summary>Dead code (13)</summary>
 
 | Severity | Rule | Location | Description |
 | --- | --- | --- | --- |
-| error | [`fallow/unused-file`](https://fallow.tools/docs/rules/unused-file/) | `src/dead.ts:1` | File is not reachable from any entry point |
 | error | [`fallow/unused-type`](https://fallow.tools/docs/rules/unused-type/) | `src/types.ts:5` | Type export `OldType` is never imported by other modules |
 | error | [`fallow/unused-export`](https://fallow.tools/docs/rules/unused-export/) | `src/utils.ts:10` | Export `helperFn` is never imported by other modules |
 | warning | [`fallow/unused-svelte-event`](https://fallow.tools/docs/rules/unused-svelte-event/) | `src/Child.svelte:6` | event `dead` is dispatched by component `Child` but listened to nowhere in the project (remove it or listen for it) |
 | warning | [`fallow/unresolved-import`](https://fallow.tools/docs/rules/unresolved-import/) | `src/app.ts:3` | Import `./missing-module` could not be resolved |
 | warning | [`fallow/duplicate-export`](https://fallow.tools/docs/rules/duplicate-export/) | `src/config.ts:15` | Export `Config` appears in multiple modules |
+| warning | [`fallow/unused-file`](https://fallow.tools/docs/rules/unused-file/) | `src/dead.ts:1` | File is not reachable from any entry point |
 | warning | [`fallow/unused-enum-member`](https://fallow.tools/docs/rules/unused-enum-member/) | `src/enums.ts:8` | Enum member `Status.Deprecated` is never referenced |
 | warning | [`fallow/unused-class-member`](https://fallow.tools/docs/rules/unused-class-member/) | `src/service.ts:42` | Class member `UserService.legacyMethod` is never referenced |
 | warning | [`fallow/unused-store-member`](https://fallow.tools/docs/rules/unused-store-member/) | `src/stores/counter.ts:24` | Store member `useCounterStore.legacyAction` is never referenced |

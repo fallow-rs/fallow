@@ -23,7 +23,7 @@ expression: redact_sarif_version(&json_str)
               },
               "helpUri": "https://fallow.tools/docs/rules/unused-file/",
               "defaultConfiguration": {
-                "level": "error"
+                "level": "warning"
               }
             },
             {

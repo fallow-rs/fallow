@@ -397,7 +397,7 @@ fn the_scan_finishes_when_it_starts_on_every_pool_worker() {
     let combined = [&["--threads", "1"][..], &common].concat();
     assert_eq!(
         exit_code_within_a_minute(root, &combined),
-        Some(1),
+        Some(0),
         "the combined run with one thread must finish and report the unused files"
     );
 }

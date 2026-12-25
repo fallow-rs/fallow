@@ -40,4 +40,4 @@ Exported symbols with no known consumers.
 > Intentionally public? Add [`/** @public */`](https://fallow.tools/docs/configuration/suppression/) above exports to preserve them.
 > Add [`// fallow-ignore-next-line`](https://fallow.tools/docs/configuration/suppression/) above a line to suppress a specific finding.
 
-Gates: failed error-severity-findings (2 at or above error).
+Gates: failed error-severity-findings (1 at or above error).

@@ -211,7 +211,7 @@ fn linked_worktrees_share_cache_isolate_fallow_dir_and_stub_binaries_with_resolu
     .unwrap();
     let (_code_missing, json_missing, _stderr_missing) =
         run_fallow_in_tmp(&linked_wt, scan_tmp.path(), &["audit", "--base", "HEAD"]);
-    assert_eq!(json_missing["verdict"], "fail", "{json_missing}");
+    assert_eq!(json_missing["verdict"], "warn", "{json_missing}");
 }
 
 /// `fallow audit --staged` must keep full binary bytes in the staged worktree

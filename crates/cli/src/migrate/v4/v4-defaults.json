@@ -113,7 +113,7 @@
   "unused-effect-layer": "warn",
   "unused-enum-member": "warn",
   "unused-export": "error",
-  "unused-file": "error",
+  "unused-file": "warn",
   "unused-load-data-key": "warn",
   "unused-namespace-member": "warn",
   "unused-optional-dependency": "warn",

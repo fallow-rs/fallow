@@ -16,8 +16,8 @@ fn unused_files(root: &Path) -> Vec<String> {
         ],
     );
     assert_eq!(
-        output.code, 1,
-        "dead sibling must report: {}",
+        output.code, 0,
+        "unused-file defaults to warn: {}",
         output.stderr
     );
     let report = crate::common::parse_analysis(&output);

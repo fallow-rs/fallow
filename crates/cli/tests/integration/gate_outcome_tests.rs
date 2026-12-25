@@ -26,11 +26,10 @@ fn orphan_project(count: usize) -> TempDir {
     let dir = TempDir::new().expect("temp project");
     let root = dir.path();
     std::fs::create_dir_all(root.join("src")).expect("src dir");
-    std::fs::write(
-        root.join("package.json"),
-        r#"{"name":"gate-fx","version":"1.0.0","private":true,"main":"src/index.js"}"#,
-    )
-    .expect("package.json");
+    let pkg = r#"{"name":"gate-fx","version":"1.0.0","private":true,"main":"src/index.js"}"#;
+    std::fs::write(root.join("package.json"), pkg).expect("package.json");
+    let cfg = r#"{"rules":{"unused-file":"error"}}"#;
+    std::fs::write(root.join(".fallowrc.json"), cfg).expect("rules");
     std::fs::write(
         root.join("src/index.ts"),
         "export const main = (): number => 1;\n",
@@ -78,7 +77,7 @@ fn complex_project() -> TempDir {
     let root = dir.path();
     std::fs::write(
         root.join(".fallowrc.json"),
-        r#"{"rules":{"high-cyclomatic-complexity":"error","high-cognitive-complexity":"error","high-crap-score":"error"}}"#,
+        r#"{"rules":{"unused-file":"error","high-cyclomatic-complexity":"error","high-cognitive-complexity":"error","high-crap-score":"error"}}"#,
     )
     .expect("rules");
     let mut body =

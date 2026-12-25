@@ -261,7 +261,7 @@
       "description": "Use the report code for each severity setting: `error` reports findings and fails CI (exit code 1), `warn` reports without failing, and `off` disables detection and reporting (for example, `{ \"unused-file\": \"error\", \"unused-export\": \"warn\", \"private-type-leak\": \"off\" }`).\n\nMost rules default to `warn`. The rule descriptions give the defaults. Use only report codes such as `unused-file`. Set each member of a selection group separately.",
       "$ref": "#/$defs/RulesConfig",
       "default": {
-        "unused-file": "error",
+        "unused-file": "warn",
         "unused-export": "error",
         "unused-type": "error",
         "private-type-leak": "off",
@@ -2142,9 +2142,9 @@
       "type": "object",
       "properties": {
         "unused-file": {
-          "description": "Files not reachable from any entry point. Defaults to `error`.",
+          "description": "Files not reachable from any entry point. Defaults to `warn`.",
           "$ref": "#/$defs/Severity",
-          "default": "error"
+          "default": "warn"
         },
         "unused-export": {
           "description": "Exports in reachable files that no other reachable file imports.\nDefaults to `error`.",

@@ -10,7 +10,7 @@ expression: body
     "categories": [
       "Bug Risk"
     ],
-    "severity": "major",
+    "severity": "minor",
     "fingerprint": "344469b851861760",
     "location": {
       "path": "src/unused.ts",

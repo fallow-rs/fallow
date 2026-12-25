@@ -15,6 +15,13 @@ fn audit(args: &[&str], mut params: Value) -> Value {
 
 fn inherited_finding(gate: &str) -> Value {
     let run = fixture();
+    std::fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"error"}}"#,
+    )
+    .unwrap();
+    super::super::project::git(&run.root, &["add", ".fallowrc.json"]);
+    super::super::project::git(&run.root, &["commit", "-q", "--no-gpg-sign", "-m", "rules"]);
     // A blank line changes the file but keeps the unused file finding from HEAD.
     std::fs::write(run.root.join("src/tiny.ts"), "export const tiny = 1;\n\n").unwrap();
     let report = compare(

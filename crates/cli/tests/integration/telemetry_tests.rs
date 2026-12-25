@@ -528,7 +528,7 @@ fn file_scoped_custom_rules_file_output_are_coarse_context_dimensions() {
     let output_path = dir.path().join("report.json");
     fs::write(
         &config_path,
-        "{\n  \"rules\": {\n    \"unused-file\": \"warn\"\n  }\n}\n",
+        "{\n  \"rules\": {\n    \"unused-file\": \"error\"\n  }\n}\n",
     )
     .expect("write config");
     let config_arg = config_path.to_string_lossy().to_string();
@@ -790,7 +790,15 @@ fn audit_with_findings_sets_findings_present_true() {
 
     let (event, output) = inspect_event_output(
         dir.path(),
-        &["audit", "--base", "HEAD~1", "--format", "json", "--quiet"],
+        &[
+            "audit",
+            "--base",
+            "HEAD~1",
+            "--fail-on-findings",
+            "--format",
+            "json",
+            "--quiet",
+        ],
         &[],
     );
 
@@ -1141,7 +1149,13 @@ fn review_output_reports_comment_limit_truncation() {
 
     let (event, output) = inspect_event_output(
         dir.path(),
-        &["dead-code", "--format", "review-github", "--quiet"],
+        &[
+            "dead-code",
+            "--fail-on-findings",
+            "--format",
+            "review-github",
+            "--quiet",
+        ],
         &[("FALLOW_MAX_COMMENTS", "1")],
     );
 

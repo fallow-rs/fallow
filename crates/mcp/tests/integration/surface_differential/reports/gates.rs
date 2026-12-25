@@ -15,6 +15,11 @@ fn failed(report: &Value, gate: &str) {
 #[test]
 fn baseline() {
     let run = fixture();
+    fs::write(
+        run.root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-file":"error"}}"#,
+    )
+    .unwrap();
     let path = run.root.join("saved.json");
     let file = path.to_str().unwrap();
     let before = cli(&run.root, &["dead-code", "--save-baseline", file]);

@@ -1823,7 +1823,7 @@ export interface TypeAwareConfig {
  */
 export interface RulesConfig {
   /**
-   * Files not reachable from any entry point. Defaults to `error`.
+   * Files not reachable from any entry point. Defaults to `warn`.
    */
   "unused-file"?: "error" | "warn" | "off";
   /**
@@ -4959,7 +4959,7 @@ export interface TypeAwareConfig1 {
  */
 export interface RulesConfig1 {
   /**
-   * Files not reachable from any entry point. Defaults to `error`.
+   * Files not reachable from any entry point. Defaults to `warn`.
    */
   "unused-file"?: "error" | "warn" | "off";
   /**

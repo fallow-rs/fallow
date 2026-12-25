@@ -224,6 +224,7 @@ fn bare_failed_line_omits_health_when_the_baseline_hides_every_finding() {
     write(dir.path(), "src/unused.js", "export const unused = 1;\n");
     let mut config: serde_json::Value = serde_json::from_str(CONFIG).expect("config");
     config["baselines"] = serde_json::json!({"health":"health-baseline.json"});
+    config["rules"]["unused-file"] = serde_json::json!("error");
     write(dir.path(), ".fallowrc.json", &config.to_string());
 
     let output = run_fallow_raw(&[

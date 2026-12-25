@@ -59,7 +59,9 @@ fn finding_repository(section: &str, audit: &str) -> (tempfile::TempDir, PathBuf
     write(
         &root,
         ".fallowrc.json",
-        &format!(r#"{{"{section}": {audit}, "entry": ["src/index.js"]}}"#),
+        &format!(
+            r#"{{"{section}": {audit}, "entry": ["src/index.js"], "rules": {{"unused-file": "error"}}}}"#
+        ),
     );
     write(&root, "src/index.js", "export const ready = true;\n");
     write(&root, "src/orphan.js", "export const orphan = 1;\n");

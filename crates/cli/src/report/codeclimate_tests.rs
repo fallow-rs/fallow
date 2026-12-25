@@ -658,16 +658,16 @@ fn codeclimate_unused_file_severity_follows_rules() {
     let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
         &results, &root, &rules,
     ));
-    assert_eq!(output[0]["severity"], "major");
+    assert_eq!(output[0]["severity"], "minor");
 
     let rules = RulesConfig {
-        unused_files: Severity::Warn,
+        unused_files: Severity::Error,
         ..RulesConfig::default()
     };
     let output = codeclimate_findings_to_value(&fallow_output::build_dead_code_codeclimate(
         &results, &root, &rules,
     ));
-    assert_eq!(output[0]["severity"], "minor");
+    assert_eq!(output[0]["severity"], "major");
 }
 
 #[test]

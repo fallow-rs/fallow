@@ -64,7 +64,7 @@ fn repository(audit: &str) -> tempfile::TempDir {
         &format!(
             r#"{{"audit": {audit}, "entry": ["src/index.js"],
   "health": {{"maxCyclomatic": 15, "maxCognitive": 15, "maxCrap": 999999999}},
-  "rules": {{"high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn", "high-crap-score": "warn"}}}}"#
+  "rules": {{"unused-file": "error", "high-cyclomatic-complexity": "warn", "high-cognitive-complexity": "warn", "high-crap-score": "warn"}}}}"#
         ),
     );
     write(&root, "src/index.js", "export const ready = true;\n");

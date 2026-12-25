@@ -6,10 +6,10 @@ expression: body
   "kind": "review-envelope",
   "protocol_version": 1,
   "schema_version": 1,
-  "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: eb166478f71b48c1 -->",
+  "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (1 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: d8b6eb3100831ece -->",
   "summary": {
-    "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (2 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: eb166478f71b48c1 -->",
-    "fingerprint": "eb166478f71b48c1"
+    "body": "### Fallow codebase report\n\n> Gates: failed error-severity-findings (1 at or above error).\n\n1 inline comment on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: d8b6eb3100831ece -->",
+    "fingerprint": "d8b6eb3100831ece"
   },
   "comments": [
     {
