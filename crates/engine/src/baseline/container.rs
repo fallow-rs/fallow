@@ -127,11 +127,11 @@ impl BaselineSettings {
 
     /// These settings, with the saved `crap_coverage` when the run accepts each
     /// value.
-    fn aligned_with(&self, saved: &Self) -> Self {
+    fn aligned_with(&self, saved_thresholds: &Value) -> Self {
         let mut run = self.clone();
         if let (Some(thresholds), Some(coverage)) = (
             run.thresholds.as_object_mut(),
-            saved.thresholds.get("crap_coverage"),
+            saved_thresholds.get("crap_coverage"),
         ) {
             thresholds
                 .entry("crap_coverage")
@@ -141,7 +141,8 @@ impl BaselineSettings {
     }
 
     pub(crate) fn check(&self, run: &Self) -> Result<(), String> {
-        let run = &run.aligned_with(self);
+        let saved_thresholds = self.detection_thresholds_with_defaults();
+        let run = &run.aligned_with(&saved_thresholds);
         let mut fields = Vec::new();
         if self.mode != run.mode {
             fields.push("mode");
@@ -154,7 +155,7 @@ impl BaselineSettings {
         if self.type_aware != run.type_aware && self.mode != "identity" {
             fields.push("type_aware");
         }
-        if self.detection_thresholds() != run.detection_thresholds() {
+        if saved_thresholds != run.detection_thresholds() {
             fields.push("thresholds");
         }
         if fields.is_empty() {
@@ -189,6 +190,43 @@ impl BaselineSettings {
         thresholds
     }
 
+    /// Saved detection thresholds with any key omitted by an older 4.x release
+    /// filled from the default value for this analysis mode.
+    fn detection_thresholds_with_defaults(&self) -> Value {
+        let mut thresholds = self.detection_thresholds();
+        let defaults = Self::default_thresholds_for_mode(&self.mode);
+        fill_missing_defaults(&mut thresholds, &defaults);
+        if let Some(fields) = thresholds.as_object_mut() {
+            fields.remove("threshold");
+        }
+        thresholds
+    }
+
+    fn default_thresholds_for_mode(mode: &str) -> Value {
+        let identity = SemanticAnalysisIdentity::syntactic();
+        match mode {
+            "dead-code" => {
+                Self::dead_code(&identity, fallow_output::BaselineMode::default()).thresholds
+            }
+            "identity" => {
+                Self::health(
+                    &fallow_config::HealthConfig::default(),
+                    crate::health::HealthThresholdOverrides::default(),
+                    false,
+                    &identity,
+                )
+                .thresholds
+            }
+            other => {
+                let mut config = fallow_config::DuplicationConfig::default();
+                if let Ok(parsed) = other.parse() {
+                    config.mode = parsed;
+                }
+                Self::duplication(&config, false).thresholds
+            }
+        }
+    }
+
     /// True for settings that `migrate v4` can align with the config: the old
     /// spelling of the keys, or the file set that a migration of a v3
     /// duplication baseline records.
@@ -200,6 +238,20 @@ impl BaselineSettings {
 
     pub(crate) fn production(&self) -> bool {
         self.production
+    }
+}
+
+fn fill_missing_defaults(target: &mut Value, defaults: &Value) {
+    let (Some(target), Some(defaults)) = (target.as_object_mut(), defaults.as_object()) else {
+        return;
+    };
+    for (key, default_value) in defaults {
+        match target.get_mut(key) {
+            Some(existing) => fill_missing_defaults(existing, default_value),
+            None => {
+                target.insert(key.clone(), default_value.clone());
+            }
+        }
     }
 }
 
@@ -724,5 +776,61 @@ mod tests {
             );
             assert_eq!(std::fs::read_to_string(&file).unwrap(), payload);
         }
+    }
+
+    #[test]
+    fn missing_threshold_key_uses_default_and_rejects_non_default_run() {
+        let identity = SemanticAnalysisIdentity::syntactic();
+        let default_health = BaselineSettings::health(
+            &fallow_config::HealthConfig::default(),
+            crate::health::HealthThresholdOverrides::default(),
+            false,
+            &identity,
+        );
+        let mut saved_health = default_health.clone();
+        saved_health
+            .thresholds
+            .as_object_mut()
+            .unwrap()
+            .remove("max_file_lines");
+        assert!(
+            saved_health.check(&default_health).is_ok(),
+            "missing max_file_lines must match default run"
+        );
+
+        let custom_health = BaselineSettings::health(
+            &fallow_config::HealthConfig::default(),
+            crate::health::HealthThresholdOverrides {
+                max_file_lines: Some(300),
+                ..Default::default()
+            },
+            false,
+            &identity,
+        );
+        let err = saved_health.check(&custom_health).unwrap_err();
+        assert!(err.contains("thresholds"), "unexpected error: {err}");
+
+        let default_dupes =
+            BaselineSettings::duplication(&fallow_config::DuplicationConfig::default(), false);
+        let mut saved_dupes = default_dupes.clone();
+        saved_dupes
+            .thresholds
+            .as_object_mut()
+            .unwrap()
+            .remove("min_lines");
+        assert!(
+            saved_dupes.check(&default_dupes).is_ok(),
+            "missing min_lines must match default run"
+        );
+
+        let custom_dupes = BaselineSettings::duplication(
+            &fallow_config::DuplicationConfig {
+                min_lines: 12,
+                ..Default::default()
+            },
+            false,
+        );
+        let err = saved_dupes.check(&custom_dupes).unwrap_err();
+        assert!(err.contains("thresholds"), "unexpected error: {err}");
     }
 }
