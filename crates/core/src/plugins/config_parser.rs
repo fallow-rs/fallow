@@ -23,6 +23,7 @@ use multi_config::find_default_export_array;
 #[path = "config_parser_string_values.rs"]
 mod string_values;
 pub(crate) use multi_config::{DeclaredBase, find_config_objects};
+pub(crate) use string_values::{collect_shallow_path_values, collect_shallow_string_values};
 use string_values::{join_path_segments, path_argument, string_or_array_in};
 #[path = "config_parser_alias_constant.rs"]
 mod alias_constant;
@@ -1421,88 +1422,6 @@ fn expression_to_string_array(expr: &Expression) -> Vec<String> {
             })
             .collect(),
         _ => vec![],
-    }
-}
-
-/// Collect only top-level string values from an expression.
-///
-/// For arrays, extracts direct string elements and the first string element of sub-arrays
-/// (to handle `["pkg-name", { options }]` tuples). Does NOT recurse into objects.
-pub(crate) fn collect_shallow_string_values(expr: &Expression) -> Vec<String> {
-    let mut values = Vec::new();
-    match expr {
-        Expression::StringLiteral(s) => {
-            values.push(s.value.text().into_owned());
-        }
-        Expression::ArrayExpression(arr) => collect_shallow_array_values(arr, &mut values),
-        Expression::ObjectExpression(obj) => {
-            for prop in &obj.properties {
-                if let ObjectPropertyKind::ObjectProperty(p) = prop {
-                    match &p.value {
-                        Expression::StringLiteral(s) => {
-                            values.push(s.value.text().into_owned());
-                        }
-                        Expression::ArrayExpression(sub_arr) => {
-                            if let Some(first) = sub_arr.elements.first()
-                                && let Some(first_expr) = first.as_expression()
-                                && let Some(s) = expression_to_string(first_expr)
-                            {
-                                values.push(s);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-    values
-}
-
-/// Collect the strings and the first string of each tuple in an array. A
-/// spread of an array literal, also behind a condition such as
-/// `...(isCI ? ['a'] : [])`, adds the values of each branch.
-fn collect_shallow_array_values(arr: &ArrayExpression<'_>, values: &mut Vec<String>) {
-    for element in &arr.elements {
-        let inner = match element {
-            ArrayExpressionElement::SpreadElement(spread) => {
-                collect_spread_array_values(&spread.argument, values);
-                continue;
-            }
-            element => match element.as_expression() {
-                Some(expr) => expr.get_inner_expression(),
-                None => continue,
-            },
-        };
-        match inner {
-            Expression::StringLiteral(s) => values.push(s.value.text().into_owned()),
-            Expression::ArrayExpression(sub_arr) => {
-                if let Some(first) = sub_arr.elements.first()
-                    && let Some(first_expr) = first.as_expression()
-                    && let Some(s) = expression_to_string(first_expr)
-                {
-                    values.push(s);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Collect the values of a spread argument that is an array literal or a
-/// condition with array literal branches.
-fn collect_spread_array_values(expr: &Expression<'_>, values: &mut Vec<String>) {
-    match expr.get_inner_expression() {
-        Expression::ArrayExpression(arr) => collect_shallow_array_values(arr, values),
-        Expression::ConditionalExpression(conditional) => {
-            collect_spread_array_values(&conditional.consequent, values);
-            collect_spread_array_values(&conditional.alternate, values);
-        }
-        Expression::LogicalExpression(logical) => {
-            collect_spread_array_values(&logical.right, values);
-        }
-        _ => {}
     }
 }
 

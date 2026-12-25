@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::super::config_parser::{self, collect_shallow_string_values, property_expr};
+use super::super::config_parser::{self, collect_shallow_path_values, property_expr};
 use super::super::module_request::{is_local_module_specifier, push_local_module};
 use super::super::{PluginResult, canonical_test_environment, credit_environment_optional_peers};
 use super::inline_project_root_dir;
@@ -52,7 +52,12 @@ pub(super) fn credit_config_modules(
     result: &mut PluginResult,
 ) {
     for option in MODULE_OPTIONS {
-        let mut values = ast.shallow_strings(option.key);
+        let mut values = Vec::new();
+        ast.visit_config_objects(|config, program| {
+            if let Some(value) = property_expr(config, option.key) {
+                values.extend(collect_shallow_path_values(value, program, ast.path));
+            }
+        });
         if values.is_empty() {
             values.extend(ast.string(&[option.key]));
         }
@@ -69,7 +74,7 @@ pub(super) fn credit_inline_project_modules(
     config_dir: &Path,
     result: &mut PluginResult,
 ) {
-    ast.visit_config_array_objects(&["projects"], |project, _| {
+    ast.visit_config_array_objects(&["projects"], |project, program| {
         for object in project {
             let raw_root_dir = config_parser::property_string(object, "rootDir");
             let root_dir = inline_project_root_dir(raw_root_dir.as_ref(), config_dir);
@@ -77,7 +82,7 @@ pub(super) fn credit_inline_project_modules(
                 let Some(value) = property_expr(object, option.key) else {
                     continue;
                 };
-                for value in collect_shallow_string_values(value) {
+                for value in collect_shallow_path_values(value, program, ast.path) {
                     credit_module(option, &value, &root_dir, result);
                 }
             }
@@ -185,5 +190,84 @@ mod tests {
             [project.join("transform.js"), project.join("environment.js")]
         );
         assert_eq!(result.referenced_dependencies, ["jest-runner-eslint"]);
+    }
+
+    #[test]
+    fn path_expressions_resolve_to_local_setup_files() {
+        let (root, result) = resolve(
+            r#"const path = require("node:path");
+            module.exports = {
+                transform: { "\\.ts$": path.resolve(__dirname, "jest/ts.js") },
+                snapshotSerializers: [path.join(__dirname, "jest/serializer.js")],
+                resolver: path.resolve(__dirname, "jest/resolver.js"),
+            };"#,
+        );
+        assert_eq!(
+            result.setup_files,
+            ["ts", "serializer", "resolver"]
+                .map(|name| root.join("jest").join(format!("{name}.js")))
+        );
+        assert!(
+            !result.referenced_dependencies.iter().any(|dependency| {
+                dependency.contains("ts.js")
+                    || dependency.contains("serializer.js")
+                    || dependency.contains("resolver.js")
+            }),
+            "path expressions must not become dependencies: {:?}",
+            result.referenced_dependencies
+        );
+    }
+
+    #[test]
+    fn unanchored_path_calls_resolve_as_local_files_not_packages() {
+        let (root, result) = resolve(
+            r#"const path = require("node:path");
+            module.exports = {
+                snapshotSerializers: [
+                    path.join(process.cwd(), "config/serializer.js"),
+                    path.resolve("config/other-serializer.js"),
+                ],
+            };"#,
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("config/serializer.js"),
+                root.join("config/other-serializer.js"),
+            ]
+        );
+        assert!(
+            !result
+                .referenced_dependencies
+                .iter()
+                .any(|dependency| dependency == "config"),
+            "path calls must not credit 'config' as a package: {:?}",
+            result.referenced_dependencies
+        );
+    }
+
+    #[test]
+    fn require_resolve_anchors_relative_paths_at_config_dir_and_keeps_packages() {
+        let root = std::env::temp_dir().join("fallow-jest-nested-require-resolve");
+        let config_path = root.join("config/jest/jest.config.js");
+        let result = JestPlugin.resolve_fixture(
+            &config_path,
+            r#"module.exports = {
+                rootDir: "../..",
+                transform: {
+                    "\\.ts$": require.resolve("./transform.js"),
+                    "\\.js$": require.resolve("some-pkg"),
+                },
+            };"#,
+            &root,
+        );
+        assert_eq!(result.setup_files, [root.join("config/jest/transform.js")]);
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"some-pkg".to_string()),
+            "bare require.resolve must still credit package: {:?}",
+            result.referenced_dependencies
+        );
     }
 }
