@@ -1,12 +1,13 @@
 //! PM2 plugin.
 //!
-//! Detects PM2 projects and marks config files as always used.
+//! Detects PM2 projects and marks config files as always used. The script
+//! analysis reads the command of each app, as it reads a `package.json` script.
 
 use super::Plugin;
 
 const ENABLERS: &[&str] = &["pm2"];
 
-const ALWAYS_USED: &[&str] = &["ecosystem.config.{js,cjs}", "pm2.config.{js,cjs}"];
+const ALWAYS_USED: &[&str] = &["ecosystem.config.{js,cjs,mjs}", "pm2.config.{js,cjs,mjs}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &["pm2"];
 

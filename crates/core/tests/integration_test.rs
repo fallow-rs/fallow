@@ -294,6 +294,8 @@ mod release_it_plugin;
 mod rspress_theme;
 #[path = "integration_test/rules_config.rs"]
 mod rules_config;
+#[path = "integration_test/runner_config_commands.rs"]
+mod runner_config_commands;
 #[path = "integration_test/runtime_loaded_folders.rs"]
 mod runtime_loaded_folders;
 #[path = "integration_test/safe_analysis.rs"]

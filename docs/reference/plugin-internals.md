@@ -1372,6 +1372,49 @@ them as `package.json` scripts. Production mode leaves out `devCommand`,
 because only `vercel dev` runs it. A config that `ignorePatterns` excludes gives
 no commands.
 
+## nodemon and PM2 commands
+
+`crates/core/src/scripts/nodemon_commands.rs` reads `nodemon.json`, or `nodemonConfig` in
+`package.json` when there is no `nodemon.json`:
+
+- It reads `exec`, else the `execMap` entry for the extension of the file that a
+  `nodemon` script starts, else `node`. `main` is the file without an argument.
+- A program in a list replaces `execArgs`. Only `node` gets `nodeArgs`.
+- It reads `events`.
+- A `nodemon` script with `--exec` replaces the program. A script with another
+  `--config` or with `--cwd` does not load the config, so it does not count.
+- Without a file, nodemon starts `main`, else `index.js`, else the `start` script.
+- It does not read `script`, because nodemon ignores that key in a config.
+- Production mode reads none of them, because nodemon runs in development only.
+
+`crates/core/src/scripts/pm2_commands.rs` reads each app in an ecosystem file:
+
+- PM2 resolves `script` from `cwd`. A path outside the package gives no command.
+- An app with a spread, a computed key, a duplicate key, or a dynamic `script` or
+  `cwd` gives no command. The same rule applies to the root object, and a call as
+  the export gives no command.
+- The interpreter arguments count only when the interpreter is known. PM2 ignores
+  them for `interpreter: "none"`.
+- The `args` of a script file are data for the app, so they give no credit.
+- PM2 reads the named export `apps` of an ES module, not its default export.
+- A YAML file, an array at the root of a JSON file, and a shell command with a
+  `cwd` below the config are not read.
+
+## mise hooks and file tasks
+
+The mise plugin reads the commands of `[hooks]` and `[[watch_files]]` as task
+commands in the project root. It does not read a `cd` hook, or the `script` of
+an `enter` or `leave` hook with a `shell`, because these run in the directory of
+the shell. The `file` of a task resolves from the config root and replaces `run`.
+
+An executable source file in a task directory is a used file. On Windows, a
+shebang marks it, as in mise. `task_config.includes` replaces the default
+directories, and `task_config.excludes` removes paths and all
+paths below them. The first config file with
+the key sets each value, in the precedence order of mise. The plugin reads these
+directories once for each package with a `package.json`. It does not read
+a remote source, a glob in `includes` or an included TOML file.
+
 ## dotenv CLI
 
 The `dotenv` plugin registers dotenv CLI usage for plugin discovery and Knip

@@ -8,6 +8,9 @@
 //! `PATH`. Explicit forms always count: a package manager runner
 //! (`npx eslint`, `pnpm exec vitest`), a `node_modules/.bin/` path, a relative
 //! script path, and `node <file>`.
+//!
+//! The plugin also reads the commands of `[hooks]` and `[[watch_files]]`, the
+//! `file` of a task, and the scripts in the task directories.
 
 use crate::plugins::config_parser::ParsedConfigAst;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::config_parser::lexical_normalize;
 use super::{Plugin, PluginResult};
+use crate::discover::project_read::{
+    is_inside_scope, is_probed_dir, is_probed_file, read_project_dir, read_project_file,
+};
 use crate::scripts;
 
 const CONFIG_PATTERNS: &[&str] = &[
@@ -73,6 +79,26 @@ const END_OF_OPTIONS_WRAPPERS: &[&str] = &["dotenvx", "env-cmd", "mise", "op"];
 /// The limit for nested wrappers and substitutions in one command.
 const MAX_DEPTH: usize = 8;
 
+/// The task directories of a config that sets no `task_config.includes`.
+const DEFAULT_TASK_DIRS: &[&str] = &[
+    "mise-tasks",
+    ".mise-tasks",
+    ".mise/tasks",
+    ".config/mise/tasks",
+    "mise/tasks",
+];
+
+/// The hooks that mise runs in the project root. A `cd` hook runs in the
+/// directory of the shell, so its paths name no fixed file.
+const ROOT_HOOKS: &[&str] = &[
+    "enter",
+    "leave",
+    "preinstall",
+    "postinstall",
+    "preuninstall",
+    "postuninstall",
+];
+
 const LOCAL_BIN_DIR: &str = "node_modules/.bin";
 
 pub struct MisePlugin;
@@ -89,7 +115,27 @@ impl Plugin for MisePlugin {
     fn is_enabled_with_deps(&self, _deps: &[String], root: &Path) -> bool {
         ACTIVATION_FILES
             .iter()
-            .any(|file| crate::discover::project_read::is_probed_file(&root.join(file)))
+            .any(|file| is_probed_file(&root.join(file)))
+            || DEFAULT_TASK_DIRS
+                .iter()
+                .any(|dir| is_probed_dir(&root.join(dir)))
+    }
+
+    /// The task directories come from all the config files of a package
+    /// together, and mise finds the default ones without a config file.
+    fn resolve_package_json(&self, _pkg: &fallow_config::PackageJson, root: &Path) -> PluginResult {
+        let mut result = PluginResult::default();
+        let (dirs, excludes) = task_directories(root);
+        let mut walk = TaskWalk {
+            root,
+            excludes: &excludes,
+            entries_left: MAX_TASK_ENTRIES,
+            files: &mut result.setup_files,
+        };
+        for dir in dirs {
+            walk.collect(&dir, 0);
+        }
+        result
     }
 
     fn config_patterns(&self) -> &'static [&'static str] {
@@ -106,7 +152,15 @@ impl Plugin for MisePlugin {
         let Ok(config) = fallow_config::toml_input::from_str::<toml::Table>(source) else {
             return PluginResult::default();
         };
-        let credits = collect_task_credits(&config, config_path);
+        let mut credits = collect_task_credits(&config, config_path);
+        // mise runs exactly this file, so a file with another extension does
+        // not count.
+        let task_files = std::mem::take(&mut credits.task_files);
+        credits.files.extend(
+            task_files
+                .into_iter()
+                .filter(|file| is_inside_scope(root, file) && file.is_file()),
+        );
         let mut packages: Vec<String> = credits.packages.into_iter().collect();
         packages.sort_unstable();
         let mut result = PluginResult {
@@ -128,6 +182,8 @@ impl Plugin for MisePlugin {
 struct TaskCredits {
     packages: FxHashSet<String>,
     files: Vec<PathBuf>,
+    /// The `file` of each task.
+    task_files: Vec<PathBuf>,
     /// Absolute globs of the files that a task command reads, such as the
     /// template folder of `email dev`.
     patterns: Vec<PathBuf>,
@@ -135,17 +191,9 @@ struct TaskCredits {
 
 fn collect_task_credits(config: &toml::Table, config_path: &Path) -> TaskCredits {
     let mut credits = TaskCredits::default();
-    let Some(config_dir) = config_path.parent() else {
+    let Some(config_root) = config_root_of(config_path) else {
         return credits;
     };
-    let Some(tasks) = config.get("tasks").and_then(toml::Value::as_table) else {
-        return credits;
-    };
-    let file_name = config_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    let config_root = config_root(config_dir, file_name);
     let default_dir = config
         .get("task_config")
         .and_then(|value| value.get("dir"))
@@ -154,12 +202,40 @@ fn collect_task_credits(config: &toml::Table, config_path: &Path) -> TaskCredits
     let global_env = env_tables(config.get("env"));
     let task_templates = config.get("task_templates").and_then(toml::Value::as_table);
 
-    for task in tasks.values() {
-        let (runs, task_dir, task_env) = match task {
-            toml::Value::String(_) | toml::Value::Array(_) => (vec![task], None, Vec::new()),
+    let root_has_local_bin = has_local_bin_path(global_env.iter(), &config_root, &config_root);
+    let mut root_collector = CommandCollector {
+        dir: &config_root,
+        credits: &mut credits,
+    };
+    for script in root_commands(config) {
+        if !has_template(script) {
+            root_collector.collect_script(script, root_has_local_bin, 0);
+        }
+    }
+
+    let tasks = config.get("tasks").and_then(toml::Value::as_table);
+    for task in tasks.into_iter().flat_map(toml::Table::values) {
+        let ResolvedTask {
+            runs,
+            file,
+            dir: task_dir,
+            env: task_env,
+        } = match task {
+            toml::Value::String(_) | toml::Value::Array(_) => ResolvedTask {
+                runs: vec![task],
+                ..ResolvedTask::default()
+            },
             toml::Value::Table(table) => resolve_task_inheritance(table, task_templates),
             _ => continue,
         };
+        // mise resolves `file` from the config root, not from `dir`.
+        // A task with `file` does not run its `run` commands.
+        if let Some(file) = file {
+            credits
+                .task_files
+                .extend(local_task_path(file, &config_root));
+            continue;
+        }
         let Some(dir) = resolve_task_path(task_dir.unwrap_or(default_dir), &config_root) else {
             continue;
         };
@@ -178,16 +254,282 @@ fn collect_task_credits(config: &toml::Table, config_path: &Path) -> TaskCredits
     credits
 }
 
-/// Resolve `run`, `run_windows`, `dir`, and `env` for a task table, following
+/// The commands of `[hooks]` and `[[watch_files]]` that run in the project
+/// root. An entry with `task` runs that task and no command.
+fn root_commands(config: &toml::Table) -> Vec<&str> {
+    let mut commands = Vec::new();
+    for name in ROOT_HOOKS {
+        let hook = config.get("hooks").and_then(|hooks| hooks.get(*name));
+        for item in hook.into_iter().flat_map(list_items) {
+            commands.extend(hook_commands(name, item));
+        }
+    }
+    let watch_files = config.get("watch_files").and_then(toml::Value::as_array);
+    for item in watch_files.into_iter().flatten() {
+        if item.get("task").is_none() {
+            commands.extend(item.get("run").and_then(toml::Value::as_str));
+        }
+    }
+    commands
+}
+
+/// The commands of one hook: a string, or a table with `run` and
+/// `run_windows` strings, a `script`, or a `scripts` list.
+fn hook_commands<'a>(name: &str, item: &'a toml::Value) -> Vec<&'a str> {
+    let text = |key: &str| item.get(key).and_then(toml::Value::as_str);
+    let mut commands: Vec<&str> = item
+        .as_str()
+        .into_iter()
+        .chain(text("run"))
+        .chain(text("run_windows"))
+        .collect();
+    // The script of an `enter` or `leave` hook with a `shell` runs in the
+    // active shell.
+    let in_active_shell = matches!(name, "enter" | "leave") && item.get("shell").is_some();
+    if !in_active_shell {
+        commands.extend(item.get("script").into_iter().flat_map(run_scripts));
+        let scripts = item.get("scripts").filter(|scripts| scripts.is_array());
+        commands.extend(scripts.into_iter().flat_map(run_scripts));
+    }
+    commands
+}
+
+/// The items of a list, or the value itself.
+fn list_items(value: &toml::Value) -> &[toml::Value] {
+    value
+        .as_array()
+        .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
+}
+
+/// A path of `task_config.excludes`. mise skips the path and all paths below
+/// it.
+enum Exclude {
+    Path(PathBuf),
+    /// A glob relative to the config root.
+    Glob(globset::GlobMatcher),
+}
+
+impl Exclude {
+    fn new(pattern: &str, root: &Path) -> Option<Self> {
+        let path = resolve_task_path(pattern, root)?;
+        if !scripts::is_glob(pattern) {
+            return Some(Self::Path(path));
+        }
+        let relative = path.strip_prefix(root).ok()?;
+        globset::GlobBuilder::new(&relative.to_string_lossy().replace('\\', "/"))
+            .literal_separator(true)
+            .build()
+            .ok()
+            .map(|glob| Self::Glob(glob.compile_matcher()))
+    }
+
+    fn contains(&self, path: &Path, root: &Path) -> bool {
+        match self {
+            Self::Path(exclude) => path.starts_with(exclude),
+            Self::Glob(glob) => path.strip_prefix(root).is_ok_and(|relative| {
+                relative
+                    .ancestors()
+                    .any(|part| !part.as_os_str().is_empty() && glob.is_match(part))
+            }),
+        }
+    }
+}
+
+/// The task directories of the package in `root`, and the paths that task
+/// discovery skips. The first config file with `task_config.includes` replaces
+/// the default directories. `task_config.excludes` has its own first file.
+fn task_directories(root: &Path) -> (Vec<PathBuf>, Vec<Exclude>) {
+    let configs = configs_by_precedence(root);
+    let first = |key: &str| -> Option<Vec<&str>> {
+        configs.iter().find_map(|config| {
+            let items = config.get("task_config")?.get(key)?.as_array()?;
+            Some(items.iter().filter_map(toml::Value::as_str).collect())
+        })
+    };
+    let dirs = first("includes")
+        .unwrap_or_else(|| DEFAULT_TASK_DIRS.to_vec())
+        .into_iter()
+        .filter_map(|dir| local_task_path(dir, root))
+        .collect();
+    let excludes = first("excludes")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|pattern| Exclude::new(pattern, root))
+        .collect();
+    (dirs, excludes)
+}
+
+/// The config files of the package in `root`, the strongest first: each
+/// `.local` file and then each shared file. A config for one `MISE_ENV` value
+/// does not count, because the value is not known. `.config/mise/mise.toml` has
+/// its own directory as the config root, so it does not count too.
+fn configs_by_precedence(root: &Path) -> Vec<toml::Table> {
+    const NAMES: &[&str] = &[
+        ".mise{}.toml",
+        "mise{}.toml",
+        "mise/config{}.toml",
+        "mise/conf.d",
+        ".mise/config{}.toml",
+        ".mise/conf.d",
+        ".config/mise{}.toml",
+        ".config/mise/config{}.toml",
+        ".config/mise/conf.d",
+    ];
+    let mut paths = Vec::new();
+    for suffix in [".local", ""] {
+        for name in NAMES {
+            if name.contains("{}") {
+                paths.push(root.join(name.replace("{}", suffix)));
+            } else if suffix.is_empty() {
+                paths.extend(config_fragments(root, &root.join(name)));
+            }
+        }
+    }
+    paths
+        .iter()
+        .filter(|path| is_probed_file(path))
+        .filter_map(|path| read_project_file(root, path))
+        .filter_map(|source| fallow_config::toml_input::from_str(&source).ok())
+        .collect()
+}
+
+/// The TOML files of a `conf.d` directory, the strongest first. mise ignores a
+/// hidden file.
+fn config_fragments(root: &Path, dir: &Path) -> Vec<PathBuf> {
+    if !is_probed_dir(dir) {
+        return Vec::new();
+    }
+    let mut fragments: Vec<PathBuf> = read_project_dir(root, dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "toml")
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        })
+        .collect();
+    fragments.sort_unstable_by(|left, right| right.cmp(left));
+    fragments
+}
+
+/// The most entries that Fallow visits in the task directories of a package.
+const MAX_TASK_ENTRIES: usize = 10_000;
+
+/// The walk through the task directories of the package in `root`.
+struct TaskWalk<'a> {
+    root: &'a Path,
+    excludes: &'a [Exclude],
+    entries_left: usize,
+    files: &'a mut Vec<PathBuf>,
+}
+
+impl TaskWalk<'_> {
+    /// Add each script of a task directory. mise runs an executable file, and
+    /// skips a hidden or an excluded entry.
+    #[expect(
+        clippy::filetype_is_file,
+        reason = "only a regular file is a task here, and a link can leave the project"
+    )]
+    fn collect(&mut self, dir: &Path, depth: usize) {
+        // A config can name a directory outside the project. The scope check
+        // comes first, because the probe lists the parent directory.
+        if depth > MAX_DEPTH
+            || !is_inside_scope(self.root, dir)
+            || !is_probed_dir(dir)
+            || self.is_excluded(dir)
+        {
+            return;
+        }
+        let Some(entries) = read_project_dir(self.root, dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if self.entries_left == 0 {
+                return;
+            }
+            self.entries_left -= 1;
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.')
+                || name == "node_modules"
+                || self.is_excluded(&path)
+            {
+                continue;
+            }
+            if kind.is_dir() {
+                self.collect(&path, depth + 1);
+            } else if kind.is_file()
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| {
+                        crate::discover::SOURCE_EXTENSIONS.contains(&extension)
+                    })
+                && is_executable_script(self.root, &path)
+            {
+                self.files.push(path);
+            }
+        }
+    }
+
+    fn is_excluded(&self, path: &Path) -> bool {
+        self.excludes
+            .iter()
+            .any(|exclude| exclude.contains(path, self.root))
+    }
+}
+
+/// Whether mise runs the script at `path`, a file inside `root`.
+#[cfg(unix)]
+fn is_executable_script(_root: &Path, path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether mise runs the script at `path`, a file inside `root`. Windows has no
+/// execute bit, so mise reads the shebang there.
+#[cfg(not(unix))]
+fn is_executable_script(root: &Path, path: &Path) -> bool {
+    read_project_file(root, path)
+        .is_some_and(|source| source.trim_start_matches('\u{feff}').starts_with("#!"))
+}
+
+/// Resolve a path that can also be a remote source, such as
+/// `git::https://example.com/tasks.git`. A remote source gives `None`.
+fn local_task_path(value: &str, config_root: &Path) -> Option<PathBuf> {
+    if value.contains("::") || value.contains("://") || scripts::is_glob(value) {
+        return None;
+    }
+    resolve_task_path(value, config_root)
+}
+
+/// The fields of a task after `extends`.
+#[derive(Default)]
+struct ResolvedTask<'a> {
+    runs: Vec<&'a toml::Value>,
+    file: Option<&'a str>,
+    dir: Option<&'a str>,
+    env: Vec<&'a toml::Table>,
+}
+
+/// Resolve `run`, `run_windows`, `file`, `dir`, and `env` for a task table, following
 /// any `extends` chain into `[task_templates]` with cycle protection.
 ///
-/// Child values override ancestor values for `run`, `run_windows`, and `dir`.
+/// Child values override ancestor values for `run`, `run_windows`, `file`, and `dir`.
 /// `env` tables are ordered from oldest ancestor to child so later entries
 /// override earlier ones.
 fn resolve_task_inheritance<'a>(
     task: &'a toml::Table,
     templates: Option<&'a toml::Table>,
-) -> (Vec<&'a toml::Value>, Option<&'a str>, Vec<&'a toml::Table>) {
+) -> ResolvedTask<'a> {
     let mut chain = vec![task];
     if let Some(templates) = templates {
         let mut visited: FxHashSet<&str> = FxHashSet::default();
@@ -208,15 +550,27 @@ fn resolve_task_inheritance<'a>(
         .iter()
         .filter_map(|key| chain.iter().find_map(|table| table.get(*key)))
         .collect();
-    let task_dir = chain
-        .iter()
-        .find_map(|table| table.get("dir").and_then(toml::Value::as_str));
+    let text = |key: &str| {
+        chain
+            .iter()
+            .find_map(|table| table.get(key).and_then(toml::Value::as_str))
+    };
     let mut task_env = Vec::new();
     for table in chain.iter().rev() {
         task_env.extend(env_tables(table.get("env")));
     }
 
-    (runs, task_dir, task_env)
+    ResolvedTask {
+        runs,
+        file: text("file"),
+        dir: text("dir"),
+        env: task_env,
+    }
+}
+
+fn config_root_of(config_path: &Path) -> Option<PathBuf> {
+    let file_name = config_path.file_name()?.to_str()?;
+    Some(config_root(config_path.parent()?, file_name))
 }
 
 /// Return the directory that mise uses for `{{ config_root }}` and for
@@ -935,5 +1289,156 @@ run = "pnpm exec vitest"
 "#;
         let (packages, _) = resolve("/project/mise.toml", source);
         assert_eq!(packages, ["vitest"]);
+    }
+
+    #[test]
+    fn reads_hooks_watch_files_and_file_tasks() {
+        let project = tempfile::tempdir().expect("temp dir");
+        let root = project.path();
+        for (file, source) in [
+            ("mise-tasks/deploy.js", "#!/usr/bin/env node\n"),
+            ("mise-tasks/db/seed.ts", "#!/usr/bin/env tsx\n"),
+            ("mise-tasks/helper.js", "export {};\n"),
+            ("mise-tasks/old/dead.js", "#!/usr/bin/env node\n"),
+            ("mise-tasks/.hidden.js", "#!/usr/bin/env node\n"),
+            ("ci/check.js", "#!/usr/bin/env node\n"),
+            ("tools/build.js", ""),
+            ("tools/other.js", ""),
+        ] {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+            std::fs::write(&path, source).expect("write file");
+            #[cfg(unix)]
+            if source.starts_with("#!") {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::Permissions::from_mode(0o755);
+                std::fs::set_permissions(&path, mode).expect("set the execute bit");
+            }
+        }
+        let relative = |files: Vec<PathBuf>| {
+            let mut files: Vec<String> = files
+                .iter()
+                .map(|path| {
+                    let relative = path.strip_prefix(root).expect("in the project");
+                    relative.to_string_lossy().replace('\\', "/")
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let files = |source: &str| {
+            let result = MisePlugin.resolve_fixture(&root.join("mise.toml"), source, root);
+            relative(result.setup_files)
+        };
+        let task_files = || {
+            let package = fallow_config::PackageJson::default();
+            relative(MisePlugin.resolve_package_json(&package, root).setup_files)
+        };
+        assert_eq!(
+            files(
+                r#"
+                [hooks]
+                enter = "node tools/enter.js"
+                cd = "node tools/cd.js"
+                postinstall = [{ run = "node tools/post.js" }, { task = "build" }]
+                leave = { script = "node tools/active.js", shell = "bash" }
+                preinstall = { script = "node tools/pre.js", shell = "bash" }
+                [[watch_files]]
+                patterns = ["src/**"]
+                run = "node tools/watch.js"
+                run_windows = "node tools/dead.js"
+                script = "node tools/dead.js"
+                [[watch_files]]
+                patterns = ["lib/**"]
+                task = "build"
+                run = "node tools/dead.js"
+                [tasks.absent]
+                file = "tools/other.sh"
+                [tasks.build]
+                file = "tools/build.js"
+                run = "node tools/dead.js"
+                dir = "packages/a"
+                [tasks.remote]
+                file = "git::https://example.com/tasks.git//build.js"
+                "#
+            ),
+            [
+                "tools/build.js",
+                "tools/enter.js",
+                "tools/post.js",
+                "tools/pre.js",
+                "tools/watch.js",
+            ]
+        );
+        // The default directories count without a config file.
+        assert!(MisePlugin.is_enabled_with_deps(&[], root));
+        assert_eq!(
+            task_files(),
+            [
+                "mise-tasks/db/seed.ts",
+                "mise-tasks/deploy.js",
+                "mise-tasks/old/dead.js"
+            ]
+        );
+        let write = |file: &str, source: &str| {
+            std::fs::write(root.join(file), source).expect("write config");
+        };
+        write(
+            "mise.toml",
+            "[task_config]\nexcludes = [\"mise-tasks/old\"]\n",
+        );
+        assert_eq!(
+            task_files(),
+            ["mise-tasks/db/seed.ts", "mise-tasks/deploy.js"]
+        );
+        // A stronger config without the key keeps the value of `mise.toml`.
+        write("mise.local.toml", "[tasks]\n");
+        write("mise.toml", "[task_config]\nincludes = [\"ci\"]\n");
+        assert_eq!(task_files(), ["ci/check.js"]);
+        // An exclude also removes a deeper task directory. A glob matches one
+        // directory level.
+        for exclude in ["mise-tasks/old", "mise-tasks/o*", "*-tasks"] {
+            let source = format!(
+                "[task_config]\nincludes = [\"mise-tasks/old\"]\nexcludes = [\"{exclude}\"]\n"
+            );
+            write("mise.toml", &source);
+            assert!(task_files().is_empty(), "{exclude}");
+        }
+        write("mise.local.toml", "[task_config]\nincludes = []\n");
+        assert!(task_files().is_empty());
+        std::fs::remove_file(root.join("mise.local.toml")).expect("remove config");
+        std::fs::remove_file(root.join("mise.toml")).expect("remove config");
+        // mise ignores a hidden fragment. `.config/mise/mise.toml` configures
+        // its own directory, not the project root.
+        for file in [".mise/conf.d/.off.toml", ".config/mise/mise.toml"] {
+            let dir = root.join(file);
+            std::fs::create_dir_all(dir.parent().expect("parent")).expect("create dir");
+            write(file, "[task_config]\nincludes = [\"ci\"]\n");
+        }
+        assert!(!task_files().contains(&"ci/check.js".to_owned()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_task_directory_outside_the_project_gives_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let parent = tempfile::tempdir().expect("temp dir");
+        let root = parent.path().join("[app]");
+        let task = parent.path().join("shared/task.js");
+        std::fs::create_dir_all(root.join("tasks/old")).expect("create dir");
+        std::fs::create_dir_all(parent.path().join("shared")).expect("create dir");
+        for path in [&task, &root.join("tasks/old/dead.js")] {
+            std::fs::write(path, "#!/usr/bin/env node\n").expect("write file");
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                .expect("set the execute bit");
+        }
+        std::fs::write(
+            root.join("mise.toml"),
+            "[task_config]\nincludes = [\"../shared\", \"tasks\"]\nexcludes = [\"tasks/old\"]\n",
+        )
+        .expect("write config");
+        let package = fallow_config::PackageJson::default();
+        let result = MisePlugin.resolve_package_json(&package, &root);
+        assert!(result.setup_files.is_empty(), "{:?}", result.setup_files);
     }
 }
