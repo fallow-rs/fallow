@@ -337,7 +337,13 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_method_definition(&mut self, method: &MethodDefinition<'a>) {
         let previous = self.enter_method_definition(method);
+        if method.r#static {
+            self.static_class_member_depth += 1;
+        }
         walk::walk_method_definition(self, method);
+        if method.r#static {
+            self.static_class_member_depth -= 1;
+        }
         self.exit_method_definition(previous);
     }
 
@@ -384,14 +390,15 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 self.record_binding_class_proof(&this_key, callee.name.as_str(), Some(callee.span));
             }
 
+            if let Some(value) = prop.value.as_ref() {
+                self.record_property_static_factory_candidate(&this_key, value);
+                self.record_value_alias(this_key.clone(), value);
+            }
+
             if let Some(Expression::CallExpression(call)) = &prop.value
                 && let Some(type_name) = self.extract_angular_inject_target(call)
             {
                 self.insert_class_binding_target(this_key.clone(), type_name);
-            }
-
-            if let Some(value) = prop.value.as_ref() {
-                self.record_value_alias(this_key.clone(), value);
             }
 
             if let Some(value) = prop.value.as_ref()
@@ -416,7 +423,10 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.record_this_bound_function(prop.value.as_ref());
 
+        let delta = usize::from(prop.r#static);
+        self.static_class_member_depth += delta;
         walk::walk_property_definition(self, prop);
+        self.static_class_member_depth -= delta;
     }
 
     fn visit_block_statement(&mut self, stmt: &BlockStatement<'a>) {
@@ -509,7 +519,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         }
         self.preseed_direct_object_binding_targets(&block.body);
         let param_object_pushed = self.enter_param_object_static_block();
+        self.static_class_member_depth += 1;
         walk::walk_static_block(self, block);
+        self.static_class_member_depth -= 1;
         self.exit_param_object_scope(param_object_pushed);
         if nested_scope {
             self.pop_nested_scope_frames();
@@ -1373,6 +1385,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.record_template_model_ref_write(target.name.as_str());
         }
         self.record_assignment_expression_facts(expr);
+        self.record_factory_return_assignment(expr);
         walk::walk_assignment_expression(self, expr);
         self.invalidate_babel_core_assignment(&expr.left);
         self.invalidate_esbuild_assignment(&expr.left);
@@ -1534,26 +1547,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
                 expr.property.name.as_str(),
             );
         }
-        if matches!(expr.object, Expression::Super(_))
-            && let Some(Some((super_local, origin))) = self.class_super_stack.last().cloned()
-        {
-            self.member_accesses.push(MemberAccess {
-                object: super_local.clone(),
-                member: expr.property.name.to_string(),
-            });
-            if let Some(target_reference_span) = origin {
-                self.pending_subclass_member_accesses
-                    .push(super::PendingSubclassMemberAccess {
-                        proof: super::SubclassAccessProof::Known(super::BindingClassProof {
-                            builtin_containers: std::sync::Arc::default(),
-                            target_name: super_local,
-                            target_reference_span,
-                            requirements: super::BindingRequirements::Empty,
-                        }),
-                        member: expr.property.name.to_string(),
-                    });
-            }
-        }
+        self.record_superclass_member_access(&expr.object, expr.property.name.as_str());
         if let Expression::Identifier(object) = &expr.object {
             self.mark_structured_namespace_reference(object);
         }
@@ -1795,15 +1789,20 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.record_angular_template_members(&meta);
         }
         self.class_super_stack
-            .push(super::helpers::extract_super_class_name(class).map(|name| {
-                (
-                    name,
-                    class
-                        .heritage
-                        .as_ref()
-                        .and_then(|base| iteration_source_reference(&base.expression)),
-                )
-            }));
+            .push(
+                super::helpers::extract_super_class_name(class).map(|super_local| {
+                    super::ClassSuperEntry {
+                        super_local,
+                        origin: class
+                            .heritage
+                            .as_ref()
+                            .and_then(|base| iteration_source_reference(&base.expression)),
+                        own_instance_members: super::this_scope::collect_class_own_instance_members(
+                            class,
+                        ),
+                    }
+                }),
+            );
         self.class_type_param_constraints.push(
             super::helpers::collect_class_type_param_constraint_origins(class),
         );
@@ -1826,7 +1825,9 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         // `this` in the class body is the instance of this class, also when
         // the class is declared in a function with its own `this`.
         let outer_independent_this_depth = std::mem::replace(&mut self.independent_this_depth, 0);
+        let outer_static_member_depth = std::mem::replace(&mut self.static_class_member_depth, 0);
         walk::walk_class(self, class);
+        self.static_class_member_depth = outer_static_member_depth;
         self.independent_this_depth = outer_independent_this_depth;
         self.pop_direct_object_binding_scope();
         self.record_class_this_facts(

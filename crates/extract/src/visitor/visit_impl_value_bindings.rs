@@ -124,7 +124,7 @@ impl ModuleInfoExtractor {
             self.prepare_factory_property_observations(input.binding_span, input.params, body);
             self.prepare_factory_result_observation(name, input.binding_span, body);
         }
-        let properties = function_body_returns_object_shape(body);
+        let properties = function_body_returns_object_shape(body, input.params, returns_promise);
         if let Some(properties) = &properties {
             if !returned_object_literal_is_final(body) {
                 self.changeable_factory_object_shapes
@@ -139,14 +139,11 @@ impl ModuleInfoExtractor {
                 },
             );
         }
-        if strict_eligible
+        if (strict_eligible || returns_promise)
             && properties.is_none()
             && function_body_is_terminal(body)
-            && let Some(callee) = function_body_returns_call_of(body, input.params)
-            && callee != name
         {
-            self.factory_pass_through_functions
-                .insert(name.to_string(), callee);
+            self.record_factory_pass_through(name, body, input.params);
         }
         self.record_factory_binding_producer(name, input, body, properties, returns_promise);
         if strict_eligible
@@ -156,6 +153,55 @@ impl ModuleInfoExtractor {
                 self.callback_body_proof(body, input.params.span, input.return_type)
         {
             self.retain_callback_result(name, input.binding_span, callback);
+        }
+    }
+
+    fn record_factory_pass_through(
+        &mut self,
+        name: &str,
+        body: BodyRef<'_, '_>,
+        params: &FormalParameters<'_>,
+    ) {
+        let pass_through = visit_factory_returns::function_body_returned_call(body)
+            .and_then(|(call, awaited)| {
+                let reader_root = match call.callee.get_inner_expression() {
+                    Expression::Identifier(id) => Some(id.name.as_str()),
+                    Expression::StaticMemberExpression(member) => {
+                        match member.object.get_inner_expression() {
+                            Expression::Identifier(obj) => Some(obj.name.as_str()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                if reader_root.is_some_and(|root| {
+                    visit_factory_returns::is_call_root_shadowed_in_body(
+                        root,
+                        body.statements(),
+                        params,
+                    )
+                }) {
+                    return None;
+                }
+                self.typed_context_key_callee(call)
+                    .filter(|callee| {
+                        !visit_factory_returns::is_call_root_shadowed_in_body(
+                            callee,
+                            body.statements(),
+                            params,
+                        )
+                    })
+                    .map(|callee| (callee, awaited))
+            })
+            .or_else(|| function_body_returns_call_of(body, params));
+        if let Some((callee, awaited)) = pass_through
+            && callee != name
+        {
+            self.factory_pass_through_functions
+                .insert(name.to_string(), callee);
+            if awaited {
+                self.factory_pass_through_awaits.insert(name.to_string());
+            }
         }
     }
 
@@ -341,9 +387,7 @@ impl ModuleInfoExtractor {
                 } else {
                     None
                 };
-                if !awaited {
-                    self.record_destructured_property_candidates(pattern, &callee_name);
-                }
+                self.record_destructured_property_candidates(pattern, &callee_name, awaited);
                 for key in keys {
                     if let Some(id) = captured {
                         self.pending_subclass_member_accesses.push(
@@ -371,6 +415,7 @@ impl ModuleInfoExtractor {
         &mut self,
         pattern: &ObjectPattern<'_>,
         callee_name: &str,
+        awaited: bool,
     ) {
         let is_context_read = self.is_context_read_name(callee_name);
         for property in &pattern.properties {
@@ -391,7 +436,7 @@ impl ModuleInfoExtractor {
                 .push(crate::visitor::FactoryReturnCandidate {
                     local_name: local.name.to_string(),
                     callee_name: callee_name.to_string(),
-                    awaited: false,
+                    awaited,
                     property_path: Some(key.text().into_owned()),
                     is_passed_on: false,
                 });
@@ -399,9 +444,11 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// The callee of `init` when it is `callee()` or `await callee()`, and whether
-    /// the call is awaited.
+    /// The callee of `init` when it is `callee()`, `await callee()`, or a
+    /// Svelte `$derived(...)` / `$derived.by(() => ...)` wrapping one, and
+    /// whether the call is awaited.
     pub(super) fn factory_call(&self, init: &Expression<'_>) -> Option<(String, bool)> {
+        let init = Self::unwrap_svelte_derived_expr(init);
         let (call, awaited) = match init {
             Expression::AwaitExpression(await_expr) => (&await_expr.argument, true),
             _ => (init, false),
@@ -410,15 +457,75 @@ impl ModuleInfoExtractor {
         Some((callee_name, awaited))
     }
 
-    /// The callee of a bare `identifier(...)` call or an unshadowed
+    /// Unwrap `$derived(expr)` and `$derived.by(() => expr)` to the inner value
+    /// expression. Returns `expr` unchanged for all other shapes.
+    pub(super) fn unwrap_svelte_derived_expr<'b, 'a>(
+        expr: &'b Expression<'a>,
+    ) -> &'b Expression<'a> {
+        let unwrapped = unwrap_static_expr(expr);
+        let Expression::CallExpression(call) = unwrapped else {
+            return expr;
+        };
+        match &call.callee {
+            Expression::Identifier(id) if id.name == "$derived" => call
+                .arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .map_or(expr, unwrap_static_expr),
+            Expression::StaticMemberExpression(member)
+                if member.property.name == "by"
+                    && matches!(&member.object, Expression::Identifier(id) if id.name == "$derived") =>
+            {
+                let Some(arg) = call.arguments.first().and_then(Argument::as_expression) else {
+                    return expr;
+                };
+                match unwrap_static_expr(arg) {
+                    Expression::ArrowFunctionExpression(arrow) => {
+                        if let Some(concise) = arrow.get_expression() {
+                            unwrap_static_expr(concise)
+                        } else if let ArrowFunctionBody::FunctionBody(block) = &arrow.body
+                            && count_returns_in_statements(&block.statements) == 1
+                            && let Some(ret) = visit_factory_returns::first_return_arg_in_statements(
+                                &block.statements,
+                            )
+                        {
+                            unwrap_static_expr(ret)
+                        } else {
+                            expr
+                        }
+                    }
+                    Expression::FunctionExpression(func) => {
+                        if let Some(body) = func.body.as_deref()
+                            && count_returns_in_statements(&body.statements) == 1
+                            && let Some(ret) = visit_factory_returns::first_return_arg_in_statements(
+                                &body.statements,
+                            )
+                        {
+                            unwrap_static_expr(ret)
+                        } else {
+                            expr
+                        }
+                    }
+                    _ => expr,
+                }
+            }
+            _ => expr,
+        }
+    }
+
+    /// The callee of a bare `identifier(...)` call, a typed framework context
+    /// reader (`useContext(Key)`, `inject(Key)`), or an unshadowed
     /// `namespace.exportName(...)` call where `namespace` is a proven
-    /// namespace import (`import * as ns from '...'`). The read of a runed
-    /// context (`Ctx.get()`) also matches. Other object method calls and
+    /// namespace import or dynamic-import namespace binding. The read of a
+    /// runed context (`Ctx.get()`) also matches. Other object method calls and
     /// call-of-a-call (`f()()`) are never matched.
     pub(super) fn factory_call_callee_name(&self, expression: &Expression<'_>) -> Option<String> {
         let Expression::CallExpression(call) = expression.get_inner_expression() else {
             return None;
         };
+        if let Some(key_callee) = self.typed_context_key_callee(call) {
+            return Some(key_callee);
+        }
         match call.callee.get_inner_expression() {
             Expression::Identifier(callee) => {
                 let name = callee.name.as_str();
@@ -429,7 +536,7 @@ impl ModuleInfoExtractor {
                     return None;
                 };
                 let object_name = object.name.as_str();
-                if !self.namespace_import_locals.contains(object_name)
+                if !self.is_active_namespace_binding(object_name)
                     || self.namespace_like_binding_is_shadowed(object_name)
                 {
                     return super::visit_di::context_read_callee(call).filter(|_| {
@@ -448,7 +555,7 @@ impl ModuleInfoExtractor {
     /// import has no value to hide: next to `import type { Store }`, the local
     /// `const { Store } = await import('./store')` is the class. A nested
     /// binding that loads the export again does not hide it.
-    fn factory_import_is_shadowed(&self, name: &str) -> bool {
+    pub(super) fn factory_import_is_shadowed(&self, name: &str) -> bool {
         self.nested_binding_replaces_import(name)
             && (self
                 .imports_for_local(name)
@@ -531,6 +638,52 @@ impl ModuleInfoExtractor {
     /// declaration scope, so it has its own check.
     pub(super) fn nested_binding_shadows(&self, name: &str) -> bool {
         self.nested_scope_shadows(name) || self.is_catch_param_name(name)
+    }
+
+    /// Record a class field initialized by a static factory call
+    /// (`field = Manager.getInstance()`, `#priv = Manager.getInstance()`).
+    pub(super) fn record_property_static_factory_candidate(
+        &mut self,
+        this_key: &str,
+        value: &Expression<'_>,
+    ) {
+        if let Expression::CallExpression(call) = unwrap_static_expr(value)
+            && let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression()
+            && let Expression::Identifier(callee_object) = member.object.get_inner_expression()
+            && !self.static_call_root_is_shadowed(callee_object.name.as_str())
+        {
+            self.factory_call_candidates
+                .push(crate::visitor::FactoryCallCandidate {
+                    local_name: this_key.to_string(),
+                    callee_object: callee_object.name.to_string(),
+                    callee_method: member.property.name.to_string(),
+                });
+        }
+    }
+
+    /// Record `target = [await] callee(...)` as a factory return candidate so a
+    /// module `let` assigned in a setup hook credits the factory's class.
+    pub(super) fn record_factory_return_assignment(&mut self, expr: &AssignmentExpression<'_>) {
+        if expr.operator != AssignmentOperator::Assign {
+            return;
+        }
+        let AssignmentTarget::AssignmentTargetIdentifier(target) = &expr.left else {
+            return;
+        };
+        if self.factory_return_candidates.len() >= self.factory_candidate_limit() {
+            return;
+        }
+        let Some((callee_name, awaited)) = self.factory_candidate_call(&expr.right) else {
+            return;
+        };
+        self.factory_return_candidates
+            .push(crate::visitor::FactoryReturnCandidate {
+                local_name: target.name.to_string(),
+                callee_name,
+                awaited,
+                property_path: None,
+                is_passed_on: false,
+            });
     }
 
     /// The [`Self::factory_call`] of an initializer. Counts a possible context

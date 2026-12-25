@@ -342,47 +342,96 @@ impl ModuleInfoExtractor {
     /// Rewrite the callee of each factory call on a pass-through wrapper to the
     /// callee that the wrapper returns, so `const { ctx } = setup()` with
     /// `const setup = () => newService()` resolves as `newService()` (issue
-    /// #5366). A name that is a factory itself keeps its own proof.
+    /// #5366). A name that is a factory itself keeps its own proof. An `async`
+    /// wrapper rewrites only awaited calls.
     pub(super) fn resolve_factory_pass_through_callees(&mut self) {
         if self.factory_pass_through_functions.is_empty() {
             return;
         }
-        let targets: FxHashMap<String, String> = self
+        let targets: FxHashMap<String, (String, bool, bool)> = self
             .factory_pass_through_functions
             .keys()
             .filter_map(|wrapper| {
-                self.pass_through_target(wrapper)
-                    .map(|target| (wrapper.clone(), target))
+                self.pass_through_chain_target(wrapper)
+                    .map(|chain| (wrapper.clone(), chain))
             })
             .collect();
-        let target_of = |callee: &mut String| {
-            if let Some(target) = targets.get(callee.as_str()) {
+        let rewrite = |callee: &mut String, awaited: &mut bool| {
+            if let Some((target, is_async, awaits_target)) = targets.get(callee.as_str()) {
+                if *is_async && !*awaited {
+                    return;
+                }
                 callee.clone_from(target);
+                *awaited |= *awaits_target;
             }
         };
         for candidate in &mut self.factory_return_candidates {
-            target_of(&mut candidate.callee_name);
+            rewrite(&mut candidate.callee_name, &mut candidate.awaited);
         }
-        for (callee, _, _) in &mut self.factory_unnamed_result_accesses {
-            target_of(callee);
+        for (callee, _, awaited) in &mut self.factory_unnamed_result_accesses {
+            rewrite(callee, awaited);
         }
-        for (callee, _, _, _) in &mut self.factory_scoped_object_property_accesses {
-            target_of(callee);
+        for (callee, _, _, awaited) in &mut self.factory_scoped_object_property_accesses {
+            rewrite(callee, awaited);
         }
         for callee in &mut self.factory_whole_object_candidates {
-            target_of(callee);
+            let mut awaited = false;
+            rewrite(callee, &mut awaited);
         }
-        for (callee, _, _) in &mut self.factory_scoped_whole_object_uses {
-            target_of(callee);
+        for (callee, _, awaited) in &mut self.factory_scoped_whole_object_uses {
+            rewrite(callee, awaited);
         }
     }
 
+    /// Emit `ExportedFactoryPassThrough` facts for exported functions that
+    /// forward an imported factory or context read across modules.
+    pub(super) fn record_exported_factory_pass_throughs(&mut self) {
+        if self.factory_pass_through_functions.is_empty() {
+            return;
+        }
+        let mut facts = Vec::new();
+        for export in &self.exports {
+            if export.is_type_only() {
+                continue;
+            }
+            let local_name = match (export.local_name(), &export.name) {
+                (Some(local), _) => local,
+                (None, ExportName::Named(name)) => name.as_str(),
+                (None, ExportName::Default) => continue,
+            };
+            if self
+                .strict_factory_return_functions
+                .contains_key(local_name)
+                || self
+                    .strict_async_factory_return_functions
+                    .contains_key(local_name)
+            {
+                continue;
+            }
+            if let Some((target_callee, is_async, awaits_target)) =
+                self.pass_through_chain_target(local_name)
+                && self.is_imported_factory_callee(&target_callee)
+            {
+                facts.push(SemanticFact::ExportedFactoryPassThrough(
+                    fallow_types::extract::ExportedFactoryPassThroughFact {
+                        export_name: export.name.to_string(),
+                        target_callee,
+                        is_async,
+                        awaits_target,
+                    },
+                ));
+            }
+        }
+        self.semantic_facts.extend(facts);
+    }
+
     /// Count a function that returns a typed context value, such as
-    /// `const useConfig = () => ConfigContext.get()`, as a factory of the value
-    /// type.
+    /// `const useConfig = () => ConfigContext.get()` or
+    /// `export function useStore() { return useContext(StoreCtx); }`, as a
+    /// factory of the value type.
     pub(super) fn promote_context_read_functions(&mut self) {
         for (function, callee) in &self.factory_pass_through_functions {
-            if callee.contains('.')
+            if (callee.contains('.') || self.typed_context_keys.contains(callee))
                 && self.name_has_one_fixed_binding(function)
                 && !self.factory_return_functions.contains_key(function)
                 && let Some(value_type) = self.strict_factory_return_functions.get(callee).cloned()
@@ -399,25 +448,36 @@ impl ModuleInfoExtractor {
     /// chain has a cycle, passes the hop limit, or starts at a name that is a
     /// factory itself.
     fn pass_through_target(&self, wrapper: &str) -> Option<String> {
+        self.pass_through_chain_target(wrapper)
+            .map(|(target, _, _)| target)
+    }
+
+    /// Follow a pass-through wrapper chain, returning `(target_callee,
+    /// any_async_wrapper, awaits_final_target)`.
+    fn pass_through_chain_target(&self, wrapper: &str) -> Option<(String, bool, bool)> {
         const MAX_PASS_THROUGH_HOPS: usize = 8;
         let is_factory = |name: &str| {
             self.factory_return_functions.contains_key(name)
                 || self.factory_return_object_shapes.contains_key(name)
+                || self.factory_return_object_call_shapes.contains_key(name)
         };
         if is_factory(wrapper) {
             return None;
         }
         let mut current = wrapper;
+        let mut any_async = false;
         for _ in 0..MAX_PASS_THROUGH_HOPS {
             if !self.name_has_one_fixed_binding(current) {
                 return None;
             }
+            any_async |= self.promise_factory_functions.contains(current);
+            let awaits_next = self.factory_pass_through_awaits.contains(current);
             let next = self.factory_pass_through_functions.get(current)?;
             if next == wrapper {
                 return None;
             }
             if is_factory(next) || !self.factory_pass_through_functions.contains_key(next) {
-                return Some(next.clone());
+                return Some((next.clone(), any_async, awaits_next));
             }
             current = next;
         }
@@ -597,31 +657,56 @@ impl ModuleInfoExtractor {
             return;
         }
         let shape = self.factory_return_object_shapes.get(callee_name);
-        if shape.is_none() && !self.is_imported_factory_callee(callee_name) {
+        let call_shape = self.factory_return_object_call_shapes.get(callee_name);
+        if shape.is_some() || call_shape.is_some() {
+            if self.call_result_is_returned_value(callee_name, candidate.awaited) {
+                Self::credit_same_file_object_reads(shape, call_shape, reads, credits);
+            }
+            return;
+        }
+        if !self.is_imported_factory_callee(callee_name) {
             return;
         }
         for access in reads {
-            let path = access.object.split_once('.').map(|(_, path)| path);
-            match (shape, path) {
-                (Some(shape), Some(path)) => {
-                    if let Some(property) = shape.iter().find(|p| p.property_path == path) {
-                        credits.member_accesses.push(MemberAccess {
-                            object: property.class_local_name.clone(),
-                            member: access.member.clone(),
-                        });
-                    }
-                }
-                (Some(_), None) => {}
-                (None, Some(path)) => credits.object_property_facts.push((
+            match access.object.split_once('.') {
+                Some((_, path)) => credits.object_property_facts.push((
                     callee_name.clone(),
                     path.to_string(),
                     access.member.clone(),
                 )),
-                (None, None) => credits.factory_facts.push((
+                None => credits.factory_facts.push((
                     callee_name.clone(),
                     access.member.clone(),
                     candidate.awaited,
                 )),
+            }
+        }
+    }
+
+    fn credit_same_file_object_reads(
+        shape: Option<&Vec<fallow_types::extract::FactoryReturnObjectProperty>>,
+        call_shape: Option<&Vec<(String, String, bool)>>,
+        reads: &[&MemberAccess],
+        credits: &mut FactoryCandidateCredits,
+    ) {
+        for access in reads {
+            let Some((_, path)) = access.object.split_once('.') else {
+                continue;
+            };
+            if let Some(property) = shape.and_then(|s| s.iter().find(|p| p.property_path == path)) {
+                credits.member_accesses.push(MemberAccess {
+                    object: property.class_local_name.clone(),
+                    member: access.member.clone(),
+                });
+            }
+            if let Some((_, target_callee, target_awaited)) =
+                call_shape.and_then(|s| s.iter().find(|(p, _, _)| p == path))
+            {
+                credits.factory_facts.push((
+                    target_callee.clone(),
+                    access.member.clone(),
+                    *target_awaited,
+                ));
             }
         }
     }
@@ -709,29 +794,15 @@ impl ModuleInfoExtractor {
         let same_file_shape = self
             .factory_return_object_shapes
             .get(&candidate.callee_name);
-        if let Some(shape) = same_file_shape {
-            if !self.call_result_is_returned_value(&candidate.callee_name, false) {
-                return;
-            }
-            let index = member_access_index
-                .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
-            let Some(indices) = index.get(candidate.local_name.as_str()) else {
-                return;
-            };
-            for &idx in indices {
-                let access = &self.member_accesses[idx];
-                let path = if access.object == candidate.local_name {
-                    std::borrow::Cow::Borrowed(property)
-                } else if let Some((_, rest)) = access.object.split_once('.') {
-                    std::borrow::Cow::Owned(join_dot(property, rest))
-                } else {
-                    continue;
-                };
-                if let Some(entry) = shape.iter().find(|entry| entry.property_path == path) {
-                    credits.member_accesses.push(MemberAccess {
-                        object: entry.class_local_name.clone(),
-                        member: access.member.clone(),
-                    });
+        let same_file_call_shape = self
+            .factory_return_object_call_shapes
+            .get(&candidate.callee_name);
+        if same_file_shape.is_some() || same_file_call_shape.is_some() {
+            if self.call_result_is_returned_value(&candidate.callee_name, candidate.awaited) {
+                let index = member_access_index
+                    .get_or_insert_with(|| index_member_accesses_by_root(&self.member_accesses));
+                if let Some(indices) = index.get(candidate.local_name.as_str()) {
+                    self.credit_same_file_destructured_reads(candidate, property, indices, credits);
                 }
             }
             return;
@@ -758,6 +829,48 @@ impl ModuleInfoExtractor {
                 path,
                 access.member.clone(),
             ));
+        }
+    }
+
+    fn credit_same_file_destructured_reads(
+        &self,
+        candidate: &FactoryReturnCandidate,
+        property: &str,
+        indices: &[usize],
+        credits: &mut FactoryCandidateCredits,
+    ) {
+        let same_file_shape = self
+            .factory_return_object_shapes
+            .get(&candidate.callee_name);
+        let same_file_call_shape = self
+            .factory_return_object_call_shapes
+            .get(&candidate.callee_name);
+        for &idx in indices {
+            let access = &self.member_accesses[idx];
+            let path = if access.object == candidate.local_name {
+                std::borrow::Cow::Borrowed(property)
+            } else if let Some((_, rest)) = access.object.split_once('.') {
+                std::borrow::Cow::Owned(join_dot(property, rest))
+            } else {
+                continue;
+            };
+            if let Some(entry) =
+                same_file_shape.and_then(|s| s.iter().find(|entry| entry.property_path == path))
+            {
+                credits.member_accesses.push(MemberAccess {
+                    object: entry.class_local_name.clone(),
+                    member: access.member.clone(),
+                });
+            }
+            if let Some((_, target_callee, target_awaited)) =
+                same_file_call_shape.and_then(|s| s.iter().find(|(p, _, _)| p == path.as_ref()))
+            {
+                credits.factory_facts.push((
+                    target_callee.clone(),
+                    access.member.clone(),
+                    *target_awaited,
+                ));
+            }
         }
     }
 
@@ -806,6 +919,7 @@ impl ModuleInfoExtractor {
         scoped_object_accesses.retain(|access| seen.insert(access.clone()));
         let mut deferred_object_members = Vec::new();
         let mut deferred_object_facts = Vec::new();
+        let mut deferred_call_facts = Vec::new();
         for (callee_name, property_path, member, awaited) in scoped_object_accesses {
             if self.is_same_file_factory(&callee_name) {
                 if self.call_result_is_returned_value(&callee_name, awaited) {
@@ -816,6 +930,13 @@ impl ModuleInfoExtractor {
                             member: member.clone(),
                         }
                     }));
+                    if let Some((_, target_callee, target_awaited)) = self
+                        .factory_return_object_call_shapes
+                        .get(&callee_name)
+                        .and_then(|entries| entries.iter().find(|(p, _, _)| p == &property_path))
+                    {
+                        deferred_call_facts.push((target_callee.clone(), member, *target_awaited));
+                    }
                 }
             } else if self.is_imported_factory_callee(&callee_name) {
                 deferred_object_facts.push((callee_name, property_path, member));
@@ -823,6 +944,9 @@ impl ModuleInfoExtractor {
         }
         for access in deferred_object_members {
             self.credit_class_path_member(access.object, access.member);
+        }
+        for (callee_name, member, awaited) in deferred_call_facts {
+            self.record_factory_fn_member_fact(callee_name, member, awaited);
         }
         for (callee_name, property_path, member) in deferred_object_facts {
             self.semantic_facts
@@ -839,6 +963,9 @@ impl ModuleInfoExtractor {
     fn is_same_file_factory(&self, callee_name: &str) -> bool {
         self.factory_return_functions.contains_key(callee_name)
             || self.factory_return_object_shapes.contains_key(callee_name)
+            || self
+                .factory_return_object_call_shapes
+                .contains_key(callee_name)
     }
 
     /// The classes that the property `path` of a same-file factory result can
@@ -921,6 +1048,10 @@ impl ModuleInfoExtractor {
         if let Some((namespace_local, export_name)) = callee_name.split_once('.') {
             !export_name.contains('.')
                 && (self.has_namespace_import_local(namespace_local)
+                    || self
+                        .namespace_binding_names
+                        .iter()
+                        .any(|n| n == namespace_local)
                     || (super::visit_impl::visit_di::is_context_read(export_name)
                         && self.imports_factory_local(namespace_local)))
         } else {
@@ -962,14 +1093,18 @@ impl ModuleInfoExtractor {
         let candidates = std::mem::take(&mut self.factory_return_object_candidates);
         for candidate in candidates {
             let mut resolved: Vec<fallow_types::extract::FactoryReturnObjectProperty> = Vec::new();
+            let mut call_entries: Vec<(String, String, bool)> = Vec::new();
             for (property_path, value) in &candidate.properties {
-                let Some(class_local_name) = self.resolve_object_property_value_class(value) else {
-                    continue;
-                };
-                resolved.push(fallow_types::extract::FactoryReturnObjectProperty {
-                    property_path: property_path.clone(),
-                    class_local_name,
-                });
+                self.resolve_object_shape_property(
+                    property_path,
+                    value,
+                    &mut resolved,
+                    &mut call_entries,
+                );
+            }
+            if !call_entries.is_empty() && self.name_has_one_fixed_binding(&candidate.fn_name) {
+                self.factory_return_object_call_shapes
+                    .insert(candidate.fn_name.clone(), call_entries);
             }
             if resolved.is_empty() {
                 continue;
@@ -980,6 +1115,71 @@ impl ModuleInfoExtractor {
             }
             self.factory_return_object_shapes
                 .insert(candidate.fn_name, resolved);
+        }
+    }
+
+    fn resolve_object_shape_property(
+        &self,
+        property_path: &str,
+        value: &ObjectPropValueRef,
+        resolved: &mut Vec<fallow_types::extract::FactoryReturnObjectProperty>,
+        call_entries: &mut Vec<(String, String, bool)>,
+    ) {
+        if let ObjectPropValueRef::FactoryCall {
+            callee_name,
+            awaited,
+            fallback_path,
+        } = value
+        {
+            if let Some((target_callee, target_awaited)) =
+                self.resolve_object_prop_call_target(callee_name, *awaited)
+            {
+                if let Some(class_name) = self.factory_return_functions.get(&target_callee) {
+                    if self.call_result_is_returned_value(&target_callee, target_awaited) {
+                        resolved.push(fallow_types::extract::FactoryReturnObjectProperty {
+                            property_path: property_path.to_string(),
+                            class_local_name: class_name.clone(),
+                        });
+                    }
+                    return;
+                }
+                if self.is_imported_factory_callee(&target_callee) {
+                    call_entries.push((property_path.to_string(), target_callee, target_awaited));
+                    return;
+                }
+            }
+            if let Some(path) = fallback_path
+                && let Some(class_local_name) = self
+                    .resolve_object_property_value_class(&ObjectPropValueRef::Path(path.clone()))
+            {
+                resolved.push(fallow_types::extract::FactoryReturnObjectProperty {
+                    property_path: property_path.to_string(),
+                    class_local_name,
+                });
+            }
+            return;
+        }
+        if let Some(class_local_name) = self.resolve_object_property_value_class(value) {
+            resolved.push(fallow_types::extract::FactoryReturnObjectProperty {
+                property_path: property_path.to_string(),
+                class_local_name,
+            });
+        }
+    }
+
+    fn resolve_object_prop_call_target(
+        &self,
+        callee_name: &str,
+        awaited: bool,
+    ) -> Option<(String, bool)> {
+        match self.pass_through_chain_target(callee_name) {
+            Some((target, is_async, awaits_target)) => {
+                if is_async && !awaited {
+                    return None;
+                }
+                Some((target, awaited || awaits_target))
+            }
+            None => Some((callee_name.to_string(), awaited)),
         }
     }
 
@@ -1011,6 +1211,7 @@ impl ModuleInfoExtractor {
                 }
                 BindingTarget::FactoryCall { .. } | BindingTarget::Ambiguous => None,
             },
+            ObjectPropValueRef::FactoryCall { .. } => None,
         }
     }
 

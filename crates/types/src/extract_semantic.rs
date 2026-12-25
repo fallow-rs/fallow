@@ -176,6 +176,9 @@ pub enum SemanticFact {
     /// The bytes of a Svelte instance script that has an `export`.
     /// Appended because bitcode encodes enum variants by ordinal.
     SvelteInstanceScript(SvelteInstanceScriptFact),
+    /// An exported function that returns the result of an imported factory call.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    ExportedFactoryPassThrough(ExportedFactoryPassThroughFact),
 }
 
 /// The byte range of the instance script of a Svelte component.
@@ -267,4 +270,19 @@ pub struct AsyncStaticFactoryFact {
 pub struct ForwardOnlyImportBindingFact {
     /// Local binding name in the importing module.
     pub local_name: String,
+}
+
+/// An exported function that forwards the return value of an imported factory
+/// or context read (`export const useStore = () => makeStore()`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ExportedFactoryPassThroughFact {
+    /// Exported name of the wrapper function.
+    pub export_name: String,
+    /// Callee name inside the wrapper module (`fn`, `ns.fn`, or `Ctx.get`).
+    pub target_callee: String,
+    /// Whether the wrapper itself is `async` and returns a promise.
+    pub is_async: bool,
+    /// Whether the wrapper awaits the inner call before returning.
+    pub awaits_target: bool,
 }

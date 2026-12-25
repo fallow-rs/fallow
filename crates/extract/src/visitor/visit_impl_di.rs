@@ -503,12 +503,27 @@ impl ModuleInfoExtractor {
     ///   `Ctx.get()`, `Ctx.getOr(fallback)` and `Ctx.set(value)`.
     /// - `const [getT, setT] = createContext<T>()` from `svelte` gives `getT()`
     ///   and `setT(value)`.
+    /// - `const Ctx = createContext<T>(...)` from `react` gives `useContext(Ctx)`
+    ///   and `use(Ctx)`.
+    /// - `const Key: InjectionKey<T> = Symbol()` with `InjectionKey` from `vue`
+    ///   or `@vue/runtime-core` gives `inject(Key)`.
     pub(super) fn record_typed_context(
         &mut self,
         declarator: &VariableDeclarator<'_>,
         init: &Expression<'_>,
     ) {
         if !self.is_module_scope() {
+            return;
+        }
+        let init = super::unwrap_static_expr(init);
+        if let BindingPattern::BindingIdentifier(id) = &declarator.id
+            && let Some(value_type) = self.vue_injection_key_type(declarator)
+        {
+            self.typed_context_keys.insert(id.name.to_string());
+            self.strict_factory_return_functions
+                .insert(id.name.to_string(), value_type.clone());
+            self.factory_return_functions
+                .insert(id.name.to_string(), value_type);
             return;
         }
         let readers: Vec<String> = match (&declarator.id, init) {
@@ -533,6 +548,12 @@ impl ModuleInfoExtractor {
                     .map(|name| name.to_string())
                     .collect()
             }
+            (BindingPattern::BindingIdentifier(id), Expression::CallExpression(call))
+                if self.is_react_api_callee(&call.callee, "createContext") =>
+            {
+                self.typed_context_keys.insert(id.name.to_string());
+                vec![id.name.to_string()]
+            }
             _ => return,
         };
         let type_arguments = match init {
@@ -551,6 +572,120 @@ impl ModuleInfoExtractor {
                 .insert(reader.clone(), value_type.clone());
             self.factory_return_functions
                 .insert(reader, value_type.clone());
+        }
+    }
+
+    /// The class name from `const Key: InjectionKey<T> = ...` where `InjectionKey`
+    /// is imported from `vue` or `@vue/runtime-core`.
+    fn vue_injection_key_type(&self, declarator: &VariableDeclarator<'_>) -> Option<String> {
+        let annotation = declarator.type_annotation.as_deref()?;
+        let TSType::TSTypeReference(type_ref) = &annotation.type_annotation else {
+            return None;
+        };
+        let is_vue_key = match &type_ref.type_name {
+            TSTypeName::IdentifierReference(ident) => {
+                let name = ident.name.as_str();
+                self.imports_for_local(name).any(|import| {
+                    matches!(import.source.as_str(), "vue" | "@vue/runtime-core")
+                        && matches!(import.imported_name(), super::ImportedName::Named(n) if n == "InjectionKey")
+                })
+            }
+            TSTypeName::QualifiedName(qualified) if qualified.right.name == "InjectionKey" => {
+                matches!(&qualified.left, TSTypeName::IdentifierReference(ns)
+                if self.imports_for_local(ns.name.as_str()).any(|import| {
+                    matches!(import.source.as_str(), "vue" | "@vue/runtime-core")
+                        && matches!(import.imported_name(), super::ImportedName::Namespace)
+                }))
+            }
+            _ => false,
+        };
+        if !is_vue_key {
+            return None;
+        }
+        type_ref
+            .type_arguments
+            .as_deref()?
+            .params
+            .first()
+            .and_then(super::extract_type_reference_name)
+    }
+
+    /// Whether `callee` is `<api>` or `React.<api>` imported from `react`.
+    fn is_react_api_callee(&self, callee: &Expression<'_>, api: &str) -> bool {
+        match callee.get_inner_expression() {
+            Expression::Identifier(ident) => {
+                let name = ident.name.as_str();
+                !self.nested_scope_shadows(name) && self.is_named_import_from(name, "react", api)
+            }
+            Expression::StaticMemberExpression(member) if member.property.name == api => {
+                let Expression::Identifier(obj) = member.object.get_inner_expression() else {
+                    return false;
+                };
+                let name = obj.name.as_str();
+                !self.nested_scope_shadows(name)
+                    && self.imports_for_local(name).any(|import| {
+                        !import.is_type_only
+                            && import.source == "react"
+                            && matches!(
+                                import.imported_name(),
+                                super::ImportedName::Default | super::ImportedName::Namespace
+                            )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `callee` is `inject` imported from `vue` or `@vue/runtime-core`.
+    fn is_vue_inject_callee(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(ident) = callee.get_inner_expression() else {
+            return false;
+        };
+        let name = ident.name.as_str();
+        !self.nested_scope_shadows(name)
+            && (self.is_named_import_from(name, "vue", "inject")
+                || self.is_named_import_from(name, "@vue/runtime-core", "inject"))
+    }
+
+    /// The context key binding read by React `useContext(Key)` / `use(Key)` or
+    /// Vue `inject(Key)`. Returns the key name (`Key` or `ns.Key`) so the call
+    /// flows through the same factory-return credit path as direct factory calls.
+    pub(in crate::visitor) fn typed_context_key_callee(
+        &self,
+        call: &CallExpression<'_>,
+    ) -> Option<String> {
+        let is_reader = if call.arguments.len() == 1 {
+            self.is_react_api_callee(&call.callee, "useContext")
+                || self.is_react_api_callee(&call.callee, "use")
+                || self.is_vue_inject_callee(&call.callee)
+        } else if matches!(call.arguments.len(), 2 | 3) {
+            self.is_vue_inject_callee(&call.callee)
+        } else {
+            false
+        };
+        if !is_reader {
+            return None;
+        }
+        let key_expr = call
+            .arguments
+            .first()?
+            .as_expression()?
+            .get_inner_expression();
+        match key_expr {
+            Expression::Identifier(ident) => {
+                let name = ident.name.as_str();
+                (!self.factory_import_is_shadowed(name)).then(|| name.to_string())
+            }
+            Expression::StaticMemberExpression(member) => {
+                let Expression::Identifier(obj) = member.object.get_inner_expression() else {
+                    return None;
+                };
+                let obj_name = obj.name.as_str();
+                (self.is_active_namespace_binding(obj_name)
+                    && !self.namespace_like_binding_is_shadowed(obj_name))
+                .then(|| join_dot(obj_name, member.property.name.as_str()))
+            }
+            _ => None,
         }
     }
 

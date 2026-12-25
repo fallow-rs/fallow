@@ -1,9 +1,90 @@
 //! Class scope qualifiers and class facts of `this` receivers (issue #1821).
 
 use super::ModuleInfoExtractor;
+use crate::js_text::JsText;
 use crate::{ClassThisMemberAccessFact, ClassThisWholeObjectUseFact, SemanticFact};
+use oxc_ast::ast::{BindingPattern, Class, ClassElement};
+use rustc_hash::FxHashSet;
+
+/// Collect the non-static member names declared directly by `class` (methods,
+/// getters, setters, fields, accessor properties, and constructor parameter
+/// properties) so `this.<member>` in a subclass does not credit a superclass
+/// member with the same name.
+pub(super) fn collect_class_own_instance_members(class: &Class<'_>) -> FxHashSet<String> {
+    let mut members = FxHashSet::default();
+    for element in &class.body.body {
+        match element {
+            ClassElement::MethodDefinition(method) if !method.r#static => {
+                if method.kind == oxc_ast::ast::MethodDefinitionKind::Constructor {
+                    for param in &method.value.params.items {
+                        if (param.accessibility.is_some() || param.readonly)
+                            && let BindingPattern::BindingIdentifier(id) = &param.pattern
+                        {
+                            members.insert(id.name.to_string());
+                        }
+                    }
+                } else if let Some(name) = method.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            ClassElement::PropertyDefinition(prop) if !prop.r#static => {
+                if let Some(name) = prop.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            ClassElement::AccessorProperty(prop) if !prop.r#static => {
+                if let Some(name) = prop.key.static_name() {
+                    members.insert(name.text().into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    members
+}
 
 impl ModuleInfoExtractor {
+    /// Credit a `super.<member>` or inherited `this.<member>` read against the
+    /// enclosing class's `extends` target. Skips `this.<member>` in static
+    /// contexts and for members declared directly by the subclass so overrides
+    /// and own fields do not credit dead superclass members.
+    pub(super) fn record_superclass_member_access(
+        &mut self,
+        object: &oxc_ast::ast::Expression<'_>,
+        member: &str,
+    ) {
+        if matches!(object, oxc_ast::ast::Expression::Super(_))
+            && let Some(Some(entry)) = self.class_super_stack.last().cloned()
+        {
+            self.member_accesses.push(crate::MemberAccess {
+                object: entry.super_local.clone(),
+                member: member.to_string(),
+            });
+            if let Some(target_reference_span) = entry.origin {
+                self.pending_subclass_member_accesses
+                    .push(super::PendingSubclassMemberAccess {
+                        proof: super::SubclassAccessProof::Known(super::BindingClassProof {
+                            builtin_containers: std::sync::Arc::default(),
+                            target_name: entry.super_local,
+                            target_reference_span,
+                            requirements: super::BindingRequirements::Empty,
+                        }),
+                        member: member.to_string(),
+                    });
+            }
+        } else if matches!(object, oxc_ast::ast::Expression::ThisExpression(_))
+            && self.independent_this_depth == 0
+            && self.static_class_member_depth == 0
+            && let Some(Some(entry)) = self.class_super_stack.last()
+            && !entry.own_instance_members.contains(member)
+        {
+            self.member_accesses.push(crate::MemberAccess {
+                object: entry.super_local.clone(),
+                member: member.to_string(),
+            });
+        }
+    }
+
     /// Build the class-scoped `binding_target_names` key for a `this.<suffix>`
     /// member. Inside a class body the key is qualified with the enclosing
     /// class's scope id (`this@<id>.<suffix>`) so two classes in one module that
