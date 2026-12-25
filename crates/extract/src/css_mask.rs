@@ -68,6 +68,95 @@ pub fn mask_with_whitespace(src: &str, re: &regex::Regex) -> String {
     out
 }
 
+/// Mask each block comment, and each `// ...` comment when `line_comments` is
+/// set. A comment marker in a string or in an unquoted `url(...)` is text, so
+/// `@import "https://example.com/a.css"` stays as it is.
+pub fn mask_comments(src: &str, line_comments: bool) -> String {
+    let bytes = src.as_bytes();
+    let find =
+        |from: usize, end: &[u8]| memchr::memmem::find(&bytes[from..], end).map(|at| from + at);
+    let mut out = String::with_capacity(src.len());
+    let mut copied = 0;
+    let mut at = 0;
+    // A failed search is not repeated for a later opener that it also covers,
+    // so many unclosed openers do not make the scan quadratic.
+    let mut has_comment_end = true;
+    let mut unclosed_url_until = 0;
+    while let Some(next) = bytes[at..]
+        .iter()
+        .position(|byte| matches!(byte, b'"' | b'\'' | b'/' | b'('))
+    {
+        at += next;
+        let comment_end = match (bytes[at], bytes.get(at + 1)) {
+            (b'/', Some(b'*')) if has_comment_end => {
+                let end = find(at + 2, b"*/");
+                has_comment_end = end.is_some();
+                end.map(|end| end + 2)
+            }
+            (b'/', Some(b'/')) if line_comments => Some(find(at, b"\n").unwrap_or(bytes.len())),
+            _ => None,
+        };
+        if let Some(end) = comment_end {
+            out.push_str(&src[copied..at]);
+            out.extend(std::iter::repeat_n(' ', end - at));
+            copied = end;
+            at = end;
+            continue;
+        }
+        at = match bytes[at] {
+            quote @ (b'"' | b'\'') => string_end(bytes, at + 1, quote),
+            b'(' if at >= unclosed_url_until && opens_unquoted_url(bytes, at) => {
+                match unquoted_url_end(bytes, at + 1) {
+                    Ok(end) => end,
+                    Err(line_end) => {
+                        unclosed_url_until = line_end;
+                        at + 1
+                    }
+                }
+            }
+            _ => at + 1,
+        };
+    }
+    out.push_str(&src[copied..]);
+    out
+}
+
+/// The position after the string that starts at `start`. A string also ends at
+/// the end of the line, so an apostrophe in plain text hides one line at most.
+fn string_end(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut at = start;
+    while let Some(&byte) = bytes.get(at) {
+        at += 1;
+        match byte {
+            b'\\' => at += 1,
+            b'\n' => break,
+            _ if byte == quote => break,
+            _ => {}
+        }
+    }
+    at.min(bytes.len())
+}
+
+/// Whether the `(` at `open` starts a `url(` value without quotes.
+fn opens_unquoted_url(bytes: &[u8], open: usize) -> bool {
+    open >= 3
+        && bytes[open - 3..open].eq_ignore_ascii_case(b"url")
+        && bytes[open + 1..]
+            .iter()
+            .find(|byte| !byte.is_ascii_whitespace())
+            .is_some_and(|byte| !matches!(byte, b'"' | b'\''))
+}
+
+/// The position after an unquoted `url(...)` value, or the end of the line as
+/// the error when the line does not close it.
+fn unquoted_url_end(bytes: &[u8], start: usize) -> Result<usize, usize> {
+    let end = memchr::memchr2(b')', b'\n', &bytes[start..]).map(|at| start + at);
+    match end {
+        Some(end) if bytes[end] == b')' => Ok(end + 1),
+        _ => Err(end.unwrap_or(bytes.len())),
+    }
+}
+
 /// Mask capture group 1 of every match of `re` in `src` with ASCII spaces of
 /// equal byte length. The rest of each match stays, so byte offsets and
 /// parentheses are kept.
@@ -126,6 +215,36 @@ mod tests {
         let masked = mask_with_whitespace(src, &COMMENT_RE);
         assert_eq!(masked.len(), src.len());
         assert!(masked.is_char_boundary(src.len()));
+    }
+
+    #[test]
+    fn a_comment_marker_in_a_string_or_a_url_is_text() {
+        let src = r#"@import "https://a.test/x.css"; // it's a "note
+@import url(https://a.test/y.css); /* "off */ .a{content:'/*'} @use '../b'; .c{content:"\"//"} /* open"#;
+        let masked = mask_comments(src, true);
+        assert_eq!(masked.len(), src.len());
+        for kept in [
+            r#"@import "https://a.test/x.css";"#,
+            "@import url(https://a.test/y.css);",
+            ".a{content:'/*'} @use '../b';",
+            r#".c{content:"\"//"} /* open"#,
+        ] {
+            assert_eq!(masked.find(kept), src.find(kept), "{kept}");
+        }
+        assert!(!masked.contains("note") && !masked.contains("off"));
+        assert!(mask_comments("a // b", false).contains("// b"));
+    }
+
+    /// A scan that searches again for each unclosed opener needs minutes here.
+    #[test]
+    #[cfg_attr(miri, ignore = "a large input is slow under Miri")]
+    fn many_unclosed_openers_take_linear_time() {
+        for opener in ["/* ", "url(a "] {
+            let src = opener.repeat(1_000_000);
+            let started = std::time::Instant::now();
+            assert_eq!(mask_comments(&src, true), src);
+            assert!(started.elapsed().as_secs() < 10, "{opener}");
+        }
     }
 
     #[test]

@@ -32,6 +32,8 @@ mod angular_ng_package;
 mod angular_unrendered_component;
 #[path = "integration_test/astro_integration_entrypoints.rs"]
 mod astro_integration_entrypoints;
+#[path = "integration_test/astro_script_style_imports.rs"]
+mod astro_script_style_imports;
 #[path = "integration_test/astro_starlight_config.rs"]
 mod astro_starlight_config;
 #[path = "integration_test/astro_unrendered_component.rs"]

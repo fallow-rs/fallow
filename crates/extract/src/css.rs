@@ -38,14 +38,6 @@ pub(crate) static CSS_APPLY_RE: LazyLock<regex::Regex> =
 pub(crate) static CSS_TAILWIND_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"@tailwind\s+\w+"));
 
-/// Regex to match CSS block comments (`/* ... */`) for stripping before extraction.
-static CSS_COMMENT_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"(?s)/\*.*?\*/"));
-
-/// Regex to match SCSS single-line comments (`// ...`) for stripping before extraction.
-static SCSS_LINE_COMMENT_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r"//[^\n]*"));
-
 /// Regex to extract CSS class names from selectors.
 /// Matches `.className` in selectors. Applied after stripping comments, strings, and URLs.
 static CSS_CLASS_RE: LazyLock<regex::Regex> =
@@ -102,11 +94,7 @@ pub(crate) fn mask_css_comments(source: &str, is_scss: bool) -> String {
     #[cfg(test)]
     COMMENT_MASK_PASSES.with(|passes| passes.set(passes.get() + 1));
     crate::css_masked_bytes::add(source.len() as u64);
-    let mut masked = mask_with_whitespace(source, &CSS_COMMENT_RE);
-    if is_scss {
-        masked = mask_with_whitespace(&masked, &SCSS_LINE_COMMENT_RE);
-    }
-    masked
+    crate::css_mask::mask_comments(source, is_scss)
 }
 
 /// Opening of a Tailwind v4 `@theme` block: `@theme`, optional modifier keywords

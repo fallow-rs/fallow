@@ -9,7 +9,9 @@ use fallow_types::extract::ModuleFlags;
 impl ModuleInfoExtractor {
     /// Run every finalize/resolve pass shared by `into_module_info` and
     /// `merge_into`, returning the collected namespace object aliases.
-    fn finalize_resolution_phase(&mut self) -> Vec<fallow_types::extract::NamespaceObjectAlias> {
+    pub(super) fn finalize_resolution_phase(
+        &mut self,
+    ) -> Vec<fallow_types::extract::NamespaceObjectAlias> {
         self.begin_resolution_phase();
         self.resolve_pending_local_export_specifiers();
         self.resolve_native_html_element_aliases();
@@ -75,7 +77,7 @@ impl ModuleInfoExtractor {
     /// Drop each worker script URL whose global (`Worker`, `navigator`) is a
     /// module-level binding of this file. Such a `new Worker("x.js")` call can run any code,
     /// so the URL names no worker script.
-    fn finalize_worker_script_urls(&mut self) {
+    pub(super) fn finalize_worker_script_urls(&mut self) {
         let is_bound = |name: &str| {
             self.local_declaration_names.contains(name)
                 || self.shadowed_reads.module_vars.contains(name)
