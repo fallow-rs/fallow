@@ -1069,7 +1069,8 @@ These interfaces are covered by semver. Breaking changes require a major version
 - The paths in a rule pack (`files`, `exclude`, `allowedFiles` and the
   `module` of a factory or a proof type) and the patterns of the `codeowners`
   file are relative to the directory of the config file. A rule for `packages/app/src/**` checks the same
-  files from either root.
+  files from either root. Fallow warns when a `files`, `exclude` or
+  `allowedFiles` glob matches only relative to the package.
 - Each run stores its own state. The paths in `baselines.deadCode`,
   `baselines.health`, `baselines.duplication` and `cache.dir` stay relative
   to the analysis root. A package and its repository use separate files.

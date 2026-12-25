@@ -19,3 +19,8 @@
   `docs.json` as a script of the site. Now this applies only to a site folder
   without a `package.json`, and not to a workspace package below it. A run with
   `--root` on the package gives the same result.
+- **A package run warns when an `exclude` or `allowedFiles` glob of a rule pack
+  has no effect.** Since 4.0.1, these globs are relative to the directory of the
+  config file, like `files`. A glob relative to the package matched nothing, and
+  only `files` had a warning. Add the package path to the globs that the warning
+  names. Findings and exit codes do not change.
