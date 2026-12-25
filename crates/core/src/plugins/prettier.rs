@@ -3,6 +3,7 @@
 //! Detects Prettier projects and marks config files as always used.
 //! Parses prettier config to extract plugins as referenced dependencies.
 
+use super::config_modules::{config_dir, credit_module};
 use super::{Plugin, PluginResult};
 
 const ENABLERS: &[&str] = &["prettier"];
@@ -80,26 +81,23 @@ define_plugin! {
     tooling_dependencies: TOOLING_DEPENDENCIES,
     package_json_config_key: "prettier",
     script_config_binaries: &["prettier"],
-    resolve_config(ast, _root) {
+    resolve_config(ast, root) {
         let config_path = ast.path;
         let source = ast.source;
+        let dir = config_dir(ast, root);
         let mut result = PluginResult::default();
 
         if let Some(ext) = config_path.extension().and_then(|e| e.to_str()) {
             match ext {
                 "yml" | "yaml" => {
                     for plugin in extract_data_format_plugins(DataFormat::Yaml, source) {
-                        result
-                            .referenced_dependencies
-                            .push(crate::resolve::extract_package_name(&plugin));
+                        credit_module(&mut result, dir, &plugin);
                     }
                     return result;
                 }
                 "toml" => {
                     for plugin in extract_data_format_plugins(DataFormat::Toml, source) {
-                        result
-                            .referenced_dependencies
-                            .push(crate::resolve::extract_package_name(&plugin));
+                        credit_module(&mut result, dir, &plugin);
                     }
                     return result;
                 }
@@ -114,15 +112,11 @@ define_plugin! {
                 .ok()
                 .and_then(|document| document.root().as_str().map(str::to_owned))
             {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&config_package));
+                credit_module(&mut result, dir, &config_package);
                 return result;
             }
             for plugin in extract_data_format_plugins(DataFormat::Yaml, source) {
-                result
-                    .referenced_dependencies
-                    .push(crate::resolve::extract_package_name(&plugin));
+                credit_module(&mut result, dir, &plugin);
             }
             return result;
         }
@@ -132,9 +126,7 @@ define_plugin! {
             && let Ok(serde_json::Value::String(config_package)) =
                 serde_json::from_str::<serde_json::Value>(source)
         {
-            result
-                .referenced_dependencies
-                .push(crate::resolve::extract_package_name(&config_package));
+            credit_module(&mut result, dir, &config_package);
             return result;
         }
 
@@ -149,9 +141,7 @@ define_plugin! {
             .into_iter()
             .chain(ast.array_nested_string_or_array(&["overrides"], &["options", "plugins"]));
         for plugin in plugins {
-
-            let dep = crate::resolve::extract_package_name(&plugin);
-            result.referenced_dependencies.push(dep);
+            credit_module(&mut result, dir, &plugin);
         }
 
         result

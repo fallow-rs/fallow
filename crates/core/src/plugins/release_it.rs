@@ -2,19 +2,24 @@
 //!
 //! Detects release-it projects and marks config files as always used.
 //! release-it loads each key of the `plugins` object at runtime, as a package
-//! or as a local module, and it loads an `extends` value as a shared config.
-//! These references have no import in the project, so the plugin credits them.
+//! or as a local module, loads an `extends` value as a shared config, and runs
+//! the shell commands in `hooks`. These references have no import in the
+//! project, so the plugin credits them across JSON, JS/TS, YAML, and TOML
+//! configs.
 
 use std::path::Path;
 
-use super::config_parser;
+use rustc_hash::FxHashMap;
+
+use super::config_modules::{config_dir, read_data_config};
+use super::config_parser::{self, ParsedConfigAst, lexical_normalize};
 use super::{Plugin, PluginResult};
+use crate::scripts;
 
 const ENABLERS: &[&str] = &["release-it"];
 
-// The YAML and TOML forms stay activation-only: the extractor is a JS/JSON
-// parser. JSON5 is also not parsed, because the parser reads it as a script.
-const CONFIG_PATTERNS: &[&str] = &[".release-it.{json,jsonc,js,cjs,mjs,ts,cts,mts}"];
+// JSON5 stays activation-only because the parser reads it as a script.
+const CONFIG_PATTERNS: &[&str] = &[".release-it.{json,jsonc,js,cjs,mjs,ts,cts,mts,yaml,yml,toml}"];
 
 const ALWAYS_USED: &[&str] =
     &[".release-it.{json,jsonc,json5,js,cjs,mjs,ts,cts,mts,yaml,yml,toml}"];
@@ -30,17 +35,97 @@ define_plugin! {
     package_json_config_key: "release-it",
     resolve_config(ast, root) {
         let config_path = ast.path;
+        let dir = config_dir(ast, root);
         let mut result = PluginResult::default();
         super::add_import_referenced_dependencies(&mut result, ast);
 
-        let plugins = ast.object_keys(&["plugins"]);
-        let extends =
-            ast.string_or_array(&["extends"]);
-        for specifier in plugins.iter().chain(&extends) {
+        let parsed = if config_path.extension().and_then(|ext| ext.to_str()) == Some("toml") {
+            extract_toml_config(ast.source)
+        } else {
+            read_data_config(ast, extract_ast_config)
+        };
+
+        for specifier in parsed.plugins.iter().chain(&parsed.extends) {
             credit_specifier(specifier, config_path, root, &mut result);
+        }
+        for command in &parsed.hooks {
+            credit_hook_command(command, dir, &mut result);
         }
 
         result
+    }
+}
+
+#[derive(Default)]
+struct ReleaseItConfig {
+    plugins: Vec<String>,
+    extends: Vec<String>,
+    hooks: Vec<String>,
+}
+
+fn extract_ast_config(ast: &ParsedConfigAst<'_, '_>) -> ReleaseItConfig {
+    let hooks = ast
+        .object_keys(&["hooks"])
+        .into_iter()
+        .flat_map(|key| ast.string_or_array(&["hooks", &key]))
+        .collect();
+    ReleaseItConfig {
+        plugins: ast.object_keys(&["plugins"]),
+        extends: ast.string_or_array(&["extends"]),
+        hooks,
+    }
+}
+
+fn extract_toml_config(source: &str) -> ReleaseItConfig {
+    let Ok(root) = fallow_config::toml_input::from_str::<toml::Value>(source) else {
+        return ReleaseItConfig::default();
+    };
+    let plugins = root
+        .get("plugins")
+        .and_then(toml::Value::as_table)
+        .map(|table| table.keys().cloned().collect())
+        .unwrap_or_default();
+    let extends = toml_string_or_array(root.get("extends"));
+    let hooks = root
+        .get("hooks")
+        .and_then(toml::Value::as_table)
+        .map(|table| {
+            table
+                .values()
+                .flat_map(|value| toml_string_or_array(Some(value)))
+                .collect()
+        })
+        .unwrap_or_default();
+    ReleaseItConfig {
+        plugins,
+        extends,
+        hooks,
+    }
+}
+
+fn toml_string_or_array(value: Option<&toml::Value>) -> Vec<String> {
+    match value {
+        Some(toml::Value::String(s)) => vec![s.clone()],
+        Some(toml::Value::Array(items)) => items
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Credit packages and local script files invoked by one release-it hook command.
+fn credit_hook_command(command: &str, cwd: &Path, result: &mut PluginResult) {
+    let analysis = scripts::analyze_command(command, cwd, &FxHashMap::default());
+    result
+        .referenced_dependencies
+        .extend(analysis.used_packages);
+    for file in analysis.config_files.iter().chain(&analysis.entry_files) {
+        let path = lexical_normalize(&cwd.join(file));
+        if !result.setup_files.contains(&path) {
+            result.setup_files.push(path);
+        }
     }
 }
 
@@ -182,5 +267,45 @@ mod tests {
         let result = resolve("/project/.release-it.json", r#"{ "git": { "tag": true } }"#);
         assert!(result.referenced_dependencies.is_empty());
         assert!(result.setup_files.is_empty());
+    }
+
+    #[test]
+    fn yaml_config_credits_plugins_and_hooks() {
+        let source = "\
+plugins:
+  release-it-pnpm: {}
+  ./release/plugin.js: {}
+hooks:
+  after:bump: node release/after-bump.js
+";
+        let result = resolve("/project/.release-it.yaml", source);
+        assert_eq!(result.referenced_dependencies, ["release-it-pnpm"]);
+        assert!(
+            result
+                .setup_files
+                .contains(&abs("/project/release/plugin.js"))
+        );
+        assert!(
+            result
+                .setup_files
+                .contains(&abs("/project/release/after-bump.js"))
+        );
+    }
+
+    #[test]
+    fn toml_config_credits_plugins_and_hooks() {
+        let source = "\
+[plugins.\"release-it-pnpm\"]
+
+[hooks]
+\"after:bump\" = \"node release/after-bump.js\"
+";
+        let result = resolve("/project/.release-it.toml", source);
+        assert_eq!(result.referenced_dependencies, ["release-it-pnpm"]);
+        assert!(
+            result
+                .setup_files
+                .contains(&abs("/project/release/after-bump.js"))
+        );
     }
 }

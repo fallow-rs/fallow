@@ -1014,6 +1014,8 @@ mod issue_7388_tool_config_names;
 mod issue_739_script_auto_imports;
 #[path = "integration_test/issue_740_pinia_store_auto_imports.rs"]
 mod issue_740_pinia_store_auto_imports;
+#[path = "integration_test/issue_7433_build_tool_configs.rs"]
+mod issue_7433_build_tool_configs;
 #[path = "integration_test/issue_744_tsdown_config.rs"]
 mod issue_744_tsdown_config;
 #[path = "integration_test/jasmine_plugin.rs"]
