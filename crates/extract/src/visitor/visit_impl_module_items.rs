@@ -829,7 +829,11 @@ impl<'a> ModuleInfoExtractor {
 
         self.record_initialized_variable_bindings(decl, declarator, init);
         self.record_playwright_variable_helpers(declarator, init);
-        if decl.kind == VariableDeclarationKind::Const
+        if let BindingPattern::BindingIdentifier(id) = &declarator.id
+            && let Some(class) = self.svelte_store_type(declarator, init)
+        {
+            self.insert_class_binding_target(id.name.to_string(), class);
+        } else if decl.kind == VariableDeclarationKind::Const
             && let BindingPattern::BindingIdentifier(id) = &declarator.id
             && let Some(class) = self.svelte_context_type(init)
         {

@@ -87,6 +87,122 @@ impl ModuleInfoExtractor {
         super::extract_type_reference_name(ty)
     }
 
+    /// Extract the class type held by a Svelte store (`svelte/store`):
+    /// `Writable<Queue | null>`, `Readable<Queue | null>`,
+    /// `writable<Queue | null>(null)`, `readable<Queue | null>(...)`,
+    /// `derived<..., Queue | null>(...)`, or `writable(new Queue())`.
+    pub(super) fn svelte_store_type(
+        &self,
+        declarator: &VariableDeclarator<'_>,
+        init: &Expression<'_>,
+    ) -> Option<String> {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_SVELTE_STORE) {
+            return None;
+        }
+        if let Some(type_annotation) = declarator.type_annotation.as_deref()
+            && let Some(class) = self.svelte_store_annotation_type(&type_annotation.type_annotation)
+        {
+            return Some(class);
+        }
+        let Expression::CallExpression(call) = super::unwrap_static_expr(init) else {
+            return None;
+        };
+        let store_fn = self.svelte_store_callee_name(&call.callee)?;
+        if let Some(type_args) = call.type_arguments.as_deref() {
+            let ty = if store_fn == "derived" {
+                type_args.params.last()
+            } else {
+                type_args.params.first()
+            };
+            if let Some(class) = ty.and_then(super::extract_type_reference_name) {
+                return Some(class);
+            }
+        }
+        if matches!(store_fn, "writable" | "readable")
+            && let Some(first_arg) = call.arguments.first().and_then(Argument::as_expression)
+            && let Some(class) = super::constructed_class_name(first_arg)
+        {
+            return Some(class.to_string());
+        }
+        None
+    }
+
+    pub(super) fn svelte_store_annotation_type(&self, ty: &TSType<'_>) -> Option<String> {
+        if !self.has_import_flag(ImportPresenceFlags::HAS_SVELTE_STORE) {
+            return None;
+        }
+        let ty = match ty {
+            TSType::TSParenthesizedType(paren) => &paren.type_annotation,
+            other => other,
+        };
+        let TSType::TSTypeReference(type_ref) = ty else {
+            return None;
+        };
+        let is_store_type = match &type_ref.type_name {
+            TSTypeName::IdentifierReference(id) => {
+                self.imports_for_local(id.name.as_str()).any(|import| {
+                    import.source == "svelte/store"
+                        && matches!(
+                            import.imported_name(),
+                            super::ImportedName::Named(name) if matches!(name, "Writable" | "Readable")
+                        )
+                })
+            }
+            TSTypeName::QualifiedName(qualified) => {
+                let TSTypeName::IdentifierReference(ns) = &qualified.left else {
+                    return None;
+                };
+                matches!(qualified.right.name.as_str(), "Writable" | "Readable")
+                    && self.imports_for_local(ns.name.as_str()).any(|import| {
+                        import.source == "svelte/store"
+                            && matches!(import.imported_name(), super::ImportedName::Namespace)
+                    })
+            }
+            TSTypeName::ThisExpression(_) => false,
+        };
+        if !is_store_type {
+            return None;
+        }
+        let inner = type_ref.type_arguments.as_deref()?.params.first()?;
+        super::extract_type_reference_name(inner)
+    }
+
+    fn svelte_store_callee_name(&self, callee: &Expression<'_>) -> Option<&'static str> {
+        match callee {
+            Expression::Identifier(id) => {
+                self.imports_for_local(id.name.as_str()).find_map(|import| {
+                    if import.is_type_only || import.source != "svelte/store" {
+                        return None;
+                    }
+                    match import.imported_name() {
+                        super::ImportedName::Named("writable") => Some("writable"),
+                        super::ImportedName::Named("readable") => Some("readable"),
+                        super::ImportedName::Named("derived") => Some("derived"),
+                        _ => None,
+                    }
+                })
+            }
+            Expression::StaticMemberExpression(member) => {
+                let Expression::Identifier(ns) = &member.object else {
+                    return None;
+                };
+                let api = match member.property.name.as_str() {
+                    "writable" => "writable",
+                    "readable" => "readable",
+                    "derived" => "derived",
+                    _ => return None,
+                };
+                let is_store_ns = self.imports_for_local(ns.name.as_str()).any(|import| {
+                    !import.is_type_only
+                        && import.source == "svelte/store"
+                        && matches!(import.imported_name(), super::ImportedName::Namespace)
+                });
+                is_store_ns.then_some(api)
+            }
+            _ => None,
+        }
+    }
+
     /// Collect the top-level locals that hold `new Context()` from `runed`. A
     /// class can use a context that the module declares after it.
     pub(super) fn record_program_runed_contexts(&mut self, program: &Program<'_>) {

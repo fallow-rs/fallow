@@ -736,3 +736,75 @@ fn a_static_directory_no_framework_serves_is_not_a_document_root() {
          {unresolved_specs:?}"
     );
 }
+
+#[test]
+fn svelte_store_dollar_reads_credit_class_members() {
+    let cases = [
+        (
+            "annotated-writable",
+            r#"import { writable, type Writable } from "svelte/store";
+import { Queue } from "./queue";
+export const queue: Writable<Queue | null> = writable(null);
+export const init = () => queue.set(new Queue());
+"#,
+        ),
+        (
+            "generic-writable",
+            r#"import { writable } from "svelte/store";
+import { Queue } from "./queue";
+export const queue = writable<Queue | null>(null);
+export const init = () => queue.set(new Queue());
+"#,
+        ),
+        (
+            "constructed-writable",
+            r#"import { writable } from "svelte/store";
+import { Queue } from "./queue";
+export const queue = writable(new Queue());
+export const init = () => {};
+"#,
+        ),
+    ];
+
+    for (label, store_source) in cases {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).expect("src dir");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"svelte-store-repro","main":"src/main.ts","dependencies":{"svelte":"^4.0.0"}}"#,
+        )
+        .expect("package.json");
+        std::fs::write(root.join("src/main.ts"), "import './App.svelte';\n").expect("main.ts");
+        std::fs::write(
+            root.join("src/queue.ts"),
+            "export class Queue { play() {} stop() {} dead() {} }\n",
+        )
+        .expect("queue.ts");
+        std::fs::write(root.join("src/store.ts"), store_source).expect("store.ts");
+        std::fs::write(
+            root.join("src/App.svelte"),
+            r#"<script lang="ts">
+  import { queue, init } from "./store";
+  init();
+  $queue?.play();
+</script>
+<button on:click={() => $queue.stop()}>x</button>
+"#,
+        )
+        .expect("App.svelte");
+
+        let config = create_config(root.to_path_buf());
+        let results = crate::run(&config).expect("analysis should succeed");
+        let unused_members: Vec<&str> = results
+            .unused_class_members
+            .iter()
+            .map(|m| m.member.member_name.as_str())
+            .collect();
+        assert_eq!(
+            unused_members,
+            vec!["dead"],
+            "{label}: expected only `dead` to be unused, got {unused_members:?}"
+        );
+    }
+}
