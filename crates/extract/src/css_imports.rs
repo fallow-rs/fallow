@@ -23,10 +23,15 @@ static CSS_IMPORT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
 static SCSS_USE_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r#"@(?:use|forward)\s+["']([^"']+)["']"#));
 
-/// Regex to extract Tailwind CSS `@plugin` and `@config` script sources.
-/// Matches: `@plugin "package";` `@plugin "./local-plugin.js";` `@config "../my.config.js";`
+/// Regex to extract Tailwind CSS `@plugin` script sources.
+/// Matches: `@plugin "package";` `@plugin "./local-plugin.js";`
 static CSS_PLUGIN_RE: LazyLock<regex::Regex> =
-    LazyLock::new(|| crate::static_regex(r#"@(?:plugin|config)\s+["']([^"']+)["']"#));
+    LazyLock::new(|| crate::static_regex(r#"@plugin\s+["']([^"']+)["']"#));
+
+/// Regex to extract Tailwind CSS `@config` script sources.
+/// Matches: `@config "../my.config.js";` `@config "tailwind.config.js";`
+static CSS_CONFIG_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| crate::static_regex(r#"@config\s+["']([^"']+)["']"#));
 
 /// Regex to extract Tailwind CSS `@reference` stylesheet sources.
 /// Matches: `@reference "tailwindcss";` `@reference "./styles/ref.css";`
@@ -64,11 +69,12 @@ impl StyleSyntax {
 /// A CSS import source with both the literal source and fallow's resolver-normalized form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CssImportSource {
-    /// The import source exactly as it appeared in `@import` / `@use` / `@forward` / `@plugin`.
+    /// The import source exactly as it appeared in `@import`, `@use`, `@forward`,
+    /// `@plugin`, `@config`, or `@reference`.
     pub raw: String,
     /// The source normalized for fallow's resolver (`variables` -> `./variables` in SCSS).
     pub normalized: String,
-    /// [`StyleImport::Plugin`] for a Tailwind CSS `@plugin`,
+    /// [`StyleImport::Plugin`] for a Tailwind CSS `@plugin` or `@config`,
     /// [`StyleImport::CssFromSass`] for an `@import` that Sass does not load, and
     /// else [`StyleImport::None`].
     pub style: StyleImport,
@@ -160,7 +166,64 @@ fn normalize_css_plugin_path(path: String) -> String {
     path
 }
 
-/// Extract `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+/// Normalize a Tailwind CSS `@config` target.
+///
+/// Bare script filenames without a path separator (such as `tailwind.config.js`)
+/// resolve relative to the stylesheet in Tailwind v3 and v4, so prefix them
+/// with `./` to avoid reporting them as unlisted packages. Keep explicit paths,
+/// scoped packages, and extensionless package specifiers unchanged.
+fn normalize_css_config_path(path: String) -> String {
+    if path.starts_with('.') || path.starts_with('/') || path.contains("://") {
+        return path;
+    }
+    if path.starts_with('@') || path.contains('/') {
+        return path;
+    }
+    let ext = std::path::Path::new(&path)
+        .extension()
+        .and_then(|e| e.to_str());
+    if ext.is_some_and(is_script_extension) {
+        format!("./{path}")
+    } else {
+        path
+    }
+}
+
+fn is_script_extension(ext: &str) -> bool {
+    ext.eq_ignore_ascii_case("js")
+        || ext.eq_ignore_ascii_case("cjs")
+        || ext.eq_ignore_ascii_case("mjs")
+        || ext.eq_ignore_ascii_case("ts")
+        || ext.eq_ignore_ascii_case("cts")
+        || ext.eq_ignore_ascii_case("mts")
+}
+
+fn push_directive_sources(
+    out: &mut Vec<CssImportSource>,
+    stripped: &str,
+    regex: &regex::Regex,
+    style: StyleImport,
+    normalize: impl Fn(String) -> String,
+) {
+    for cap in regex.captures_iter(stripped) {
+        let Some(m) = cap.get(1) else {
+            continue;
+        };
+        let (raw, span) = trimmed_match_with_span(m);
+        if raw.is_empty() || is_css_url_import(&raw) {
+            continue;
+        }
+        out.push(CssImportSource {
+            normalized: normalize(raw.clone()),
+            raw,
+            style,
+            span,
+        });
+    }
+}
+
+/// Extract `@import`, `@use`, `@forward`, `@plugin`, `@config`, and `@reference`
+/// source paths from a CSS/SCSS string.
 ///
 /// Returns both the raw source and the normalized source. URL imports
 /// (`http://`, `https://`, `data:`) are skipped. Use [`extract_css_imports`]
@@ -187,61 +250,47 @@ pub fn import_sources_from_masked(stripped: &str, syntax: StyleSyntax) -> Vec<Cs
 
     for cap in CSS_IMPORT_RE.captures_iter(stripped) {
         let is_url = cap.get(3).is_none();
-        let raw = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3));
-        if let Some(m) = raw {
-            let (src, span) = trimmed_match_with_span(m);
-            if !src.is_empty() && !is_css_url_import(&src) {
-                out.push(CssImportSource {
-                    normalized: normalize_css_import_path(src.clone(), is_scss),
-                    raw: src,
-                    style: import_style(syntax, is_url, &stripped[cap.get_match().end()..]),
-                    span,
-                });
-            }
+        let Some(m) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
+            continue;
+        };
+        let (src, span) = trimmed_match_with_span(m);
+        if src.is_empty() || is_css_url_import(&src) {
+            continue;
         }
+        out.push(CssImportSource {
+            normalized: normalize_css_import_path(src.clone(), is_scss),
+            raw: src,
+            style: import_style(syntax, is_url, &stripped[cap.get_match().end()..]),
+            span,
+        });
     }
 
     if is_scss {
-        for cap in SCSS_USE_RE.captures_iter(stripped) {
-            if let Some(m) = cap.get(1).filter(|m| !m.as_str().trim().is_empty()) {
-                let (raw, span) = trimmed_match_with_span(m);
-                out.push(CssImportSource {
-                    normalized: normalize_css_import_path(raw.clone(), true),
-                    raw,
-                    style: StyleImport::None,
-                    span,
-                });
-            }
-        }
+        push_directive_sources(&mut out, stripped, &SCSS_USE_RE, StyleImport::None, |raw| {
+            normalize_css_import_path(raw, true)
+        });
     }
-
-    for cap in CSS_PLUGIN_RE.captures_iter(stripped) {
-        if let Some(m) = cap.get(1) {
-            let (raw, span) = trimmed_match_with_span(m);
-            if !raw.is_empty() && !is_css_url_import(&raw) {
-                out.push(CssImportSource {
-                    normalized: normalize_css_plugin_path(raw.clone()),
-                    raw,
-                    style: StyleImport::Plugin,
-                    span,
-                });
-            }
-        }
-    }
-
-    for cap in CSS_REFERENCE_RE.captures_iter(stripped) {
-        if let Some(m) = cap.get(1) {
-            let (raw, span) = trimmed_match_with_span(m);
-            if !raw.is_empty() && !is_css_url_import(&raw) {
-                out.push(CssImportSource {
-                    normalized: normalize_css_import_path(raw.clone(), false),
-                    raw,
-                    style: StyleImport::None,
-                    span,
-                });
-            }
-        }
-    }
+    push_directive_sources(
+        &mut out,
+        stripped,
+        &CSS_PLUGIN_RE,
+        StyleImport::Plugin,
+        normalize_css_plugin_path,
+    );
+    push_directive_sources(
+        &mut out,
+        stripped,
+        &CSS_CONFIG_RE,
+        StyleImport::Plugin,
+        normalize_css_config_path,
+    );
+    push_directive_sources(
+        &mut out,
+        stripped,
+        &CSS_REFERENCE_RE,
+        StyleImport::None,
+        |raw| normalize_css_import_path(raw, false),
+    );
 
     out
 }
@@ -274,7 +323,8 @@ pub fn trimmed_match_with_span(m: regex::Match<'_>) -> (String, Span) {
     (raw.trim().to_string(), Span::new(start as u32, end as u32))
 }
 
-/// Extract normalized `@import` / `@use` / `@forward` / `@plugin` source paths from a CSS/SCSS string.
+/// Extract normalized `@import`, `@use`, `@forward`, `@plugin`, `@config`, and
+/// `@reference` source paths from a CSS/SCSS string.
 ///
 /// Returns specifiers normalized via `normalize_css_import_path`. URL imports
 /// (`http://`, `https://`, `data:`) are skipped. Used by callers that only need
@@ -289,12 +339,13 @@ pub fn extract_css_imports(source: &str, is_scss: bool) -> Vec<String> {
 }
 
 /// Build the import edges and load-kind overrides for a CSS/SCSS source: every
-/// `@import`/`@use`/`@forward`/`@plugin` directive plus a synthetic
-/// `tailwindcss` side-effect import when `@apply` or `@tailwind` is present.
+/// `@import`, `@use`, `@forward`, `@plugin`, `@config`, and `@reference`
+/// directive plus a synthetic `tailwindcss` side-effect import when `@apply` or
+/// `@tailwind` is present.
 ///
-/// Each `@plugin` directive runs at build time inside the CSS compiler, so it
-/// records an [`ImportLoadKind::BuildTime`] override keyed by its specifier
-/// span start.
+/// Each `@plugin` and `@config` directive runs at build time inside the CSS
+/// compiler, so it records an [`ImportLoadKind::BuildTime`] override keyed by
+/// its specifier span start.
 pub fn build_css_imports(
     stripped: &str,
     syntax: StyleSyntax,

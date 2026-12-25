@@ -332,6 +332,28 @@ fn css_config_and_reference_directives_create_imports() {
 }
 
 #[test]
+fn css_config_bare_script_filename_normalizes_to_relative() {
+    let info = parse_css(
+        r#"
+@config "tailwind.config.js";
+@config "tailwind.config.ts";
+@config "@org/tailwind-config";
+"#,
+        "styles.css",
+    );
+
+    let sources: Vec<&str> = info.imports.iter().map(|i| i.source.as_str()).collect();
+    assert_eq!(
+        sources,
+        vec![
+            "./tailwind.config.js",
+            "./tailwind.config.ts",
+            "@org/tailwind-config"
+        ]
+    );
+}
+
+#[test]
 fn css_without_apply_no_tailwind_dependency() {
     let info = parse_css(
         r"
