@@ -470,6 +470,8 @@ struct StructuralClassCallCandidate {
 #[derive(Debug, Clone)]
 struct FactoryCallCandidate {
     local_name: String,
+    /// The span start of the local, which identifies its declarator.
+    local_start: u32,
     callee_object: String,
     callee_method: String,
 }
@@ -480,6 +482,8 @@ struct FactoryCallCandidate {
 #[derive(Debug, Clone)]
 struct FactoryReturnCandidate {
     local_name: String,
+    /// The span start of the local, which identifies its declarator.
+    local_start: u32,
     callee_name: String,
     /// `const local = await callee()`: the local holds the awaited result.
     awaited: bool,

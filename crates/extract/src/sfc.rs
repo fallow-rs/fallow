@@ -442,7 +442,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
         .any(|script| script.flags.contains(SfcScriptFlags::IS_SETUP));
     let mut html_template_assets = Vec::new();
 
-    for script in &scripts {
+    for script in order_sfc_scripts(kind, &scripts) {
         merge_script_into_module(&mut SfcScriptMergeInput {
             kind,
             script,
@@ -626,7 +626,7 @@ use component_contracts_apply::apply_component_contracts;
 pub(crate) use script_merge::translate_script_complexity;
 use script_merge::{
     SfcScriptMergeInput, SharedScopeReferences, credit_shared_scope_references,
-    merge_script_into_module,
+    merge_script_into_module, order_sfc_scripts,
 };
 use template_asset_imports::append_template_asset_imports;
 use template_usage_apply::{TemplateUsageInput, apply_template_usage};

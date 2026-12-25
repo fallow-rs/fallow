@@ -24,6 +24,7 @@ mod sfc_complexity;
 mod sfc_load_data;
 mod store_aliases;
 mod suppress_literals;
+mod svelte_module_script_factories;
 mod worker_script_urls;
 
 use std::path::Path;
