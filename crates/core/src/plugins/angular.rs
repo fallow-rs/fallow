@@ -1,13 +1,13 @@
 //! Angular framework plugin.
 //!
-//! Detects Angular projects and marks component, module, service, guard,
-//! pipe, directive, resolver, and interceptor files as entry points.
-//! Parses `angular.json` to extract styles, scripts, main, and polyfills
-//! from build targets as additional entry points, and the server, test setup
-//! and replacement files of each target. For ng-packagr library
-//! packages, parses `ng-package.json` / `ng-package.prod.json` and treats
-//! `lib.entryFile` (default `src/public_api.ts`) as the package public API
-//! entry point so the library surface stays reachable.
+//! Detects Angular projects. `angular.json`, `src/main.ts`, and imports
+//! decide which files are used. Parses `angular.json` to extract styles,
+//! scripts, main, and polyfills from build targets as additional entry
+//! points, and the server, test setup and replacement files of each target.
+//! For ng-packagr library packages, parses `ng-package.json` /
+//! `ng-package.prod.json` and treats `lib.entryFile` (default
+//! `src/public_api.ts`) as the package public API entry point so the library
+//! surface stays reachable.
 
 /// ng-packagr's documented default `lib.entryFile` when the field is omitted.
 /// Matches ng-packagr's `ng-package.schema.json` (`"default": "src/public_api.ts"`,
@@ -25,26 +25,7 @@ use super::{Plugin, PluginResult};
 define_plugin!(
     struct AngularPlugin => "angular",
     enablers: &["@angular/core", "ng-packagr"],
-    entry_patterns: &[
-        "src/main.ts",
-        "src/app/**/*.component.ts",
-        "src/app/**/*.module.ts",
-        "src/app/**/*.service.ts",
-        "src/app/**/*.guard.ts",
-        "src/app/**/*.pipe.ts",
-        "src/app/**/*.directive.ts",
-        "src/app/**/*.resolver.ts",
-        "src/app/**/*.interceptor.ts",
-        "**/src/main.ts",
-        "**/src/app/**/*.component.ts",
-        "**/src/app/**/*.module.ts",
-        "**/src/app/**/*.service.ts",
-        "**/src/app/**/*.guard.ts",
-        "**/src/app/**/*.pipe.ts",
-        "**/src/app/**/*.directive.ts",
-        "**/src/app/**/*.resolver.ts",
-        "**/src/app/**/*.interceptor.ts",
-    ],
+    entry_patterns: &["src/main.ts", "**/src/main.ts"],
     config_patterns: &[
         "angular.json",
         ".angular.json",

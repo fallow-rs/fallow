@@ -1,0 +1,13 @@
+{
+  "projects": {
+    "ng-app": {
+      "architect": {
+        "build": {
+          "options": {
+            "browser": "src/main.ts"
+          }
+        }
+      }
+    }
+  }
+}
