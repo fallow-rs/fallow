@@ -854,22 +854,11 @@ jobs:
       # The aarch64-musl leg gets no PGO profile. Every binary on this leg
       # compiles C: the mimalloc allocator (all four binaries) and rquickjs
       # (QuickJS, in MCP and multicall). The glibc cross-gcc cannot link C into
-      # a musl binary, so all four builds use cargo-zigbuild.
-      - name: Build CLI release binary (aarch64-musl, mimalloc C via zig)
+      # a musl binary, so all four binaries build in one cargo-zigbuild
+      # invocation so shared workspace crates compile once.
+      - name: Build Rust release binaries (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli --config target/pgo-profile/pgo.toml
-
-      - name: Build LSP release binary (aarch64-musl, mimalloc C via zig)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-lsp --config target/pgo-profile/pgo.toml
-
-      - name: Build MCP release binary (aarch64-musl, QuickJS C via zig)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-mcp --config target/pgo-profile/pgo.toml
-
-      - name: Build multicall release binary (aarch64-musl, QuickJS C via zig)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-multicall --config target/pgo-profile/pgo.toml
+        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --config target/pgo-profile/pgo.toml
 
       # `${{ matrix.target }}` rather than a `$FALLOW_TARGET` env var: the
       # Windows matrix entries run under pwsh, where `$FALLOW_TARGET` expands
@@ -883,22 +872,6 @@ jobs:
       - name: Build local similar-code provider (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: cargo zigbuild --locked --manifest-path tools/similar-code-sidecar/Cargo.toml --target-dir target --release --target ${{ matrix.target }}
-
-      - name: Install NAPI package dependencies
-        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
-
-      # fallow-node transitively compiles aws-lc-sys (C) through fallow-config.
-      # On aarch64-musl, glibc cross-gcc cannot compile C against musl headers,
-      # so this target uses napi --cross-compile (cargo-zigbuild + zig cc).
-      - name: Build NAPI addon
-        if: matrix.target != 'aarch64-unknown-linux-musl'
-        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }}
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-
-      - name: Build NAPI addon (aarch64-musl via zig)
-        if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }} --cross-compile
 
       # An instrumented binary links the LLVM profiler runtime, which holds
       # the LLVM_PROFILE_FILE string. No release binary may contain it.
@@ -969,7 +942,6 @@ jobs:
           check_glibc_floor "target/${FALLOW_TARGET}/release/${FALLOW_LSP_BINARY}"
           check_glibc_floor "target/${FALLOW_TARGET}/release/${FALLOW_MCP_BINARY}"
           check_glibc_floor "target/${FALLOW_TARGET}/release/fallow-similar-code"
-          check_glibc_floor "crates/napi/fallow-node.${FALLOW_NPM_DIR}.node"
 
       - name: Package binaries (unix)
         if: runner.os != 'Windows'
@@ -1050,6 +1022,149 @@ jobs:
             fallow-mcp-${{ matrix.npm_dir }}${{ runner.os == 'Windows' && '.exe' || '' }}
             fallow-similar-code-${{ matrix.npm_dir }}${{ runner.os == 'Windows' && '.exe' || '' }}
 
+  # The NAPI addon does not use PGO profiles, so it builds in parallel with
+  # PGO training and the Rust binary matrix instead of serially after them.
+  build-napi:
+    name: Build NAPI (${{ matrix.target }})
+    if: ${{ !inputs.auth_check }}
+    needs: [release-context]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            npm_dir: darwin-x64
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            npm_dir: darwin-arm64
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-26.04
+            container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+            npm_dir: linux-x64-gnu
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-26.04
+            container: rust:1.97.1-bullseye@sha256:33e0cd779c556a248ac05acabb695c1da0cffaccc1796da507451482ac94d277
+            npm_dir: linux-arm64-gnu
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-26.04
+            npm_dir: linux-x64-musl
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-26.04
+            npm_dir: linux-arm64-musl
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            npm_dir: win32-x64-msvc
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+            npm_dir: win32-arm64-msvc
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-rust
+        with:
+          targets: ${{ matrix.target }}
+          cache-key: napi-${{ matrix.target }}-${{ matrix.container || 'host' }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: |
+          apt_get="apt-get"
+          if command -v sudo >/dev/null 2>&1; then
+            apt_get="sudo apt-get"
+          fi
+          $apt_get update || echo "apt-get update reported errors on at least one source"
+          $apt_get install -y musl-tools
+
+      - name: Install aarch64 cross-compilation tools
+        if: contains(matrix.target, 'aarch64-unknown-linux')
+        run: |
+          apt_get="apt-get"
+          sed_i="sed -i"
+          if command -v sudo >/dev/null 2>&1; then
+            apt_get="sudo apt-get"
+            sed_i="sudo sed -i"
+          fi
+          if [ -f /etc/apt/sources.list ] && grep -q 'deb.debian.org/debian-security' /etc/apt/sources.list; then
+            $sed_i 's|^deb http://deb.debian.org/debian-security|deb [check-valid-until=no] http://deb.debian.org/debian-security|' /etc/apt/sources.list
+            grep -q 'check-valid-until=no' /etc/apt/sources.list \
+              || { echo "could not scope the freshness exemption to bullseye-security"; exit 1; }
+          fi
+          $apt_get update || echo "apt-get update reported errors on at least one source"
+          $apt_get install -y gcc-aarch64-linux-gnu
+
+      - name: Install cargo-zigbuild for aarch64-musl C cross-compile
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          python3 -m pip install --user --break-system-packages --require-hashes --only-binary=:all: -r .github/requirements/cargo-zigbuild.txt
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/cargo-zigbuild" --version
+          python3 -m ziglang version
+
+      - name: Limit GNU ARM64 build concurrency
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        shell: bash
+        run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
+
+      - name: Install NAPI package dependencies
+        run: cd crates/napi && npm ci --omit=optional --ignore-scripts
+
+      # fallow-node transitively compiles aws-lc-sys (C) through fallow-config.
+      # On aarch64-musl, glibc cross-gcc cannot compile C against musl headers,
+      # so this target uses napi --cross-compile (cargo-zigbuild + zig cc).
+      - name: Build NAPI addon
+        if: matrix.target != 'aarch64-unknown-linux-musl'
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }}
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+
+      - name: Build NAPI addon (aarch64-musl via zig)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: cd crates/napi && npx napi build --platform --profile napi-release --no-js --target ${{ matrix.target }} --cross-compile
+
+      - name: Verify GNU glibc compatibility
+        if: contains(matrix.target, 'unknown-linux-gnu')
+        env:
+          FALLOW_NPM_DIR: ${{ matrix.npm_dir }}
+        run: |
+          ldd --version | head -n1
+          max_allowed="2.31"
+          if ! command -v readelf >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y binutils
+          fi
+          artifact="crates/napi/fallow-node.${FALLOW_NPM_DIR}.node"
+          if [ ! -f "$artifact" ]; then
+            echo "::error::$artifact missing"
+            exit 1
+          fi
+          max_required=$(
+            readelf --version-info "$artifact" |
+              sed -n 's/.*Name: GLIBC_\([0-9.]*\).*/\1/p' |
+              sort -Vu |
+              tail -n1
+          )
+          if [ -n "$max_required" ]; then
+            echo "$artifact: requires GLIBC_$max_required"
+            highest=$(printf '%s\n%s\n' "$max_required" "$max_allowed" | sort -V | tail -n1)
+            if [ "$highest" != "$max_allowed" ]; then
+              echo "::error::$artifact requires GLIBC_$max_required; maximum allowed is GLIBC_$max_allowed"
+              exit 1
+            fi
+          fi
+
       - name: Upload NAPI addon
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -1068,7 +1183,7 @@ jobs:
   authenticode:
     name: Authenticode (${{ matrix.npm_dir }})
     if: ${{ !inputs.auth_check }}
-    needs: [build, release-approval]
+    needs: [build, build-napi, release-approval]
     environment: windows-signing
     runs-on: windows-latest
     timeout-minutes: 20
@@ -1934,7 +2049,7 @@ jobs:
   release-verified:
     name: Release verified
     if: ${{ !inputs.auth_check }}
-    needs: [build, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
+    needs: [build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions: {}
@@ -1949,7 +2064,7 @@ jobs:
   npm-prep:
     name: Pack npm tarballs
     if: ${{ !inputs.auth_check }}
-    needs: [build, sign]
+    needs: [build, build-napi, sign]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

@@ -1608,7 +1608,7 @@ test("release publication waits for the aggregate verification gate", () => {
   assert.match(similarCodeConformance, /semantic-clone-candle-conformance\.mjs/);
   assert.match(
     gate,
-    /needs: \[build, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
+    /needs: \[build, build-napi, sign, validate, similar-code-conformance, musl-smoke, type-aware-bundle-sign\]/,
   );
   assert.match(gate, /permissions: \{\}/);
   assert.match(
@@ -3131,11 +3131,13 @@ test("each release SBOM runs on a host of the same family as the build of its ta
 });
 
 test("release builds every Rust binary with the PGO config and nothing else", () => {
-  const build = indentedBlock(readWorkflow(".github/workflows/release.yml"), "build", 2);
+  const workflow = readWorkflow(".github/workflows/release.yml");
+  const build = indentedBlock(workflow, "build", 2);
+  const buildNapi = indentedBlock(workflow, "build-napi", 2);
   const runs = cargoRunLines(build);
   const binaryRuns = runs.filter((run) => /-p fallow-(?:cli|lsp|mcp|multicall)\b/u.test(run));
   const otherRuns = runs.filter((run) => !binaryRuns.includes(run));
-  const napiSteps = workflowSteps(build).filter((step) => /napi build/u.test(step));
+  const napiSteps = workflowSteps(buildNapi).filter((step) => /napi build/u.test(step));
   // Every binary compiles C on musl (mimalloc, plus QuickJS in MCP and
   // multicall). The glibc cross-gcc cannot link C into an aarch64 musl binary.
   const aarch64MuslSteps = workflowSteps(build).filter(
@@ -3143,22 +3145,22 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
       /if: matrix\.target == 'aarch64-unknown-linux-musl'/u.test(step) &&
       /-p fallow-(?:cli|lsp|mcp|multicall)\b/u.test(step),
   );
-  assert.equal(aarch64MuslSteps.length, 4);
+  assert.equal(aarch64MuslSteps.length, 1);
   for (const step of aarch64MuslSteps) {
     assert.match(step, /run: cargo zigbuild\b/u, "aarch64-musl C code needs zig");
     assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
   }
+  const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
   assert.deepEqual(
-    aarch64MuslSteps.map((step) => step.match(/-p (fallow-[a-z]+)/u)[1]).toSorted(),
+    packagesOf(aarch64MuslSteps[0]).toSorted(),
     PGO_RUST_BINARY_PACKAGES,
   );
-  const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
   const [multicallRun, linkRun] = binaryRuns.filter((run) => /^cargo build\b/u.test(run));
 
-  // Two builds per leg, plus four separate builds on aarch64-musl. The first
+  // Two builds per leg, plus one unified build on aarch64-musl. The first
   // build has the package set of the training build, so the profile matches.
   // The second build adds the other three binaries to the same package set.
-  assert.equal(binaryRuns.length, 6);
+  assert.equal(binaryRuns.length, 3);
   assert.deepEqual(packagesOf(multicallRun), ["fallow-multicall"]);
   assert.match(multicallRun, /pgo-build-log\.mjs target\/pgo-profile\/build\.log$/u);
   assert.deepEqual(packagesOf(linkRun), PGO_RUST_BINARY_PACKAGES);
@@ -4756,20 +4758,23 @@ test("release build dependencies never receive the binary signing credential", (
     buildPlatforms.toSorted(),
     "every built platform must be signed exactly once",
   );
-  for (const consumer of ["npm-prep", "similar-code-conformance"]) {
-    assert.match(
-      indentedBlock(workflow, consumer, 2),
-      /needs: \[build, sign\]/u,
-      `${consumer} must wait for signed artifacts`,
-    );
-  }
+  assert.match(
+    indentedBlock(workflow, "npm-prep", 2),
+    /needs: \[build, build-napi, sign\]/u,
+    "npm-prep must wait for signed artifacts and NAPI addons",
+  );
+  assert.match(
+    indentedBlock(workflow, "similar-code-conformance", 2),
+    /needs: \[build, sign\]/u,
+    "similar-code-conformance must wait for signed artifacts",
+  );
 });
 
 test("Windows binaries get an Authenticode signature before packaging", () => {
   const workflow = readWorkflow(".github/workflows/release.yml");
   const build = indentedBlock(workflow, "build", 2);
   const authenticode = indentedBlock(workflow, "authenticode", 2);
-  assert.match(authenticode, /needs: \[build, release-approval\]/u);
+  assert.match(authenticode, /needs: \[build, build-napi, release-approval\]/u);
   assert.match(authenticode, /^ {4}environment: windows-signing$/mu);
   assert.equal(
     workflow.match(/environment: windows-signing/gu)?.length,
