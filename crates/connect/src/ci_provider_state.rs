@@ -32,7 +32,8 @@ fn github_api_url_from(explicit: Option<&str>, env: impl Fn(&str) -> Option<Stri
 /// The runner can name a separate GraphQL endpoint. An explicit REST override
 /// for a different server must keep the requests on that server.
 pub(super) fn github_graphql_url(api: &str) -> String {
-    if std::env::var("GITHUB_API_URL").is_ok_and(|runner| runner.trim_end_matches('/') == api)
+    if std::env::var("GITHUB_API_URL")
+        .is_ok_and(|runner| runner.trim().trim_end_matches('/') == api)
         && let Ok(url) = std::env::var("GITHUB_GRAPHQL_URL")
         && !url.is_empty()
     {

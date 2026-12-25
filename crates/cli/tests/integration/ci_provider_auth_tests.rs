@@ -324,6 +324,7 @@ fn run_github_runner_ci(api_url: &str, args: &[&str]) -> Output {
         .env("RUST_LOG", "")
         .env("FALLOW_API_RETRIES", "1")
         .env_remove("FALLOW_BOT_LOGIN")
+        .env_remove("GITHUB_GRAPHQL_URL")
         .env("GH_TOKEN", GITHUB_TOKEN)
         .env("GITHUB_API_URL", api_url)
         .env("ALL_PROXY", "http://127.0.0.1:9")
@@ -333,32 +334,35 @@ fn run_github_runner_ci(api_url: &str, args: &[&str]) -> Output {
         .expect("run fallow ci command")
 }
 
+fn write_github_runner_fixtures(dir: &std::path::Path) -> (String, String, String) {
+    let body = dir.join("comment.md");
+    std::fs::write(&body, "<!-- fallow-id: summary -->\nnew body").expect("write body");
+    let envelope = dir.join("envelope.json");
+    std::fs::write(
+        &envelope,
+        r#"{"event":"COMMENT","body":"Review body","comments":[]}"#,
+    )
+    .expect("write envelope");
+    let decision = dir.join("decision.json");
+    std::fs::write(
+        &decision,
+        r#"{"schema":"fallow.pr-decision.v1","title":"Fallow","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"All clear."}}"#,
+    )
+    .expect("write decision");
+    (
+        body.to_str().unwrap().to_owned(),
+        envelope.to_str().unwrap().to_owned(),
+        decision.to_str().unwrap().to_owned(),
+    )
+}
+
 #[test]
 fn github_commands_use_the_api_address_of_the_runner() {
     let head_sha = "0123456789abcdef0123456789abcdef01234567";
     let stub = github_runner_stub(head_sha);
     let api_url = format!("http://127.0.0.1:{}", stub.port);
     let dir = tempfile::tempdir().expect("tempdir");
-    let body = dir.path().join("comment.md");
-    std::fs::write(&body, "<!-- fallow-id: summary -->\nnew body").expect("write body");
-    let envelope = dir.path().join("envelope.json");
-    std::fs::write(
-        &envelope,
-        r#"{"event":"COMMENT","body":"Review body","comments":[]}"#,
-    )
-    .expect("write envelope");
-    let decision = dir.path().join("decision.json");
-    std::fs::write(
-        &decision,
-        r#"{"schema":"fallow.pr-decision.v1","title":"Fallow","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"All clear."}}"#,
-    )
-    .expect("write decision");
-
-    let (body_str, env_str, decision_str) = (
-        body.to_str().unwrap(),
-        envelope.to_str().unwrap(),
-        decision.to_str().unwrap(),
-    );
+    let (body_str, env_str, decision_str) = write_github_runner_fixtures(dir.path());
     let commands: [(&str, &[&str]); 4] = [
         (
             "post-pr-comment",
@@ -374,7 +378,7 @@ fn github_commands_use_the_api_address_of_the_runner() {
                 "summary",
                 "--dry-run",
                 "--body",
-                body_str,
+                &body_str,
             ],
         ),
         (
@@ -388,7 +392,7 @@ fn github_commands_use_the_api_address_of_the_runner() {
                 "--repo",
                 "owner/repo",
                 "--envelope",
-                env_str,
+                &env_str,
             ],
         ),
         (
@@ -402,7 +406,7 @@ fn github_commands_use_the_api_address_of_the_runner() {
                 "--repo",
                 "owner/repo",
                 "--envelope",
-                env_str,
+                &env_str,
             ],
         ),
         (
@@ -412,7 +416,7 @@ fn github_commands_use_the_api_address_of_the_runner() {
                 "--provider",
                 "github",
                 "--decision",
-                decision_str,
+                &decision_str,
                 "--repo",
                 "owner/repo",
                 "--head-sha",
@@ -432,9 +436,18 @@ fn github_commands_use_the_api_address_of_the_runner() {
     }
 
     let requests = stub.requests();
-    assert!(
-        requests.len() >= 4,
-        "expected all 4 GitHub commands to hit GITHUB_API_URL, got {} requests",
-        requests.len()
-    );
+    for expected_path in [
+        "/issues/7/comments",
+        "/pulls/7/comments",
+        "/graphql",
+        "/check-runs",
+    ] {
+        assert!(
+            requests
+                .iter()
+                .any(|req| request_path(req).contains(expected_path)),
+            "expected a request matching {expected_path}, got:\n{}",
+            requests.join("\n---\n")
+        );
+    }
 }
