@@ -1158,7 +1158,7 @@ pub struct ImpactClosureParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GraphQueryParamItem {
-    /// Query op (`graph.*` or `facts.*`).
+    /// Query op.
     pub op: String,
 
     /// Filter object.
@@ -1171,29 +1171,26 @@ pub struct GraphQueryParams {
     /// 1 to 32 graph or fact queries.
     pub queries: Vec<GraphQueryParamItem>,
 
-    /// Project root; defaults to the working directory.
+    /// Project root; defaults to cwd.
     pub root: Option<String>,
 
     /// Path to a fallow config file.
     pub config: Option<String>,
 
-    /// Allow trusted HTTPS config `extends` for this request. Defaults to false
-    /// and never grants process-global trust.
+    /// Allow HTTPS config `extends` for this request.
     pub allow_remote_extends: Option<bool>,
 
-    /// Production mode: exclude test, story, and dev files, only start/build
-    /// scripts, and report type-only dependencies.
+    /// Production mode: exclude tests, dev files, and dev scripts.
     pub production: Option<bool>,
 
-    /// Disable the incremental parse cache.
+    /// Disable incremental parse cache.
     pub no_cache: Option<bool>,
 
-    /// Parser thread count (1 to 256); defaults to CPU cores.
+    /// Parser threads (1 to 256).
     #[schemars(range(min = 1, max = 256))]
     pub threads: Option<usize>,
 
-    /// Byte cap for this call's response. Lowers the server cap (default
-    /// 1000000); over it the call is REFUSED (`isError`, `exit_code: 2`).
+    /// Response byte cap (lowers the server cap).
     pub max_output_bytes: Option<usize>,
 }
 

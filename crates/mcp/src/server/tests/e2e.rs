@@ -265,6 +265,9 @@ fn e2e_code_execute_joins_batched_graph_queries_with_dead_code() {
             const affectedWs = query.value.results[3].data;
             const unused = new Set(dc.value.findings.map((f) => f.details.export_name));
             return {
+                kind: query.value.kind,
+                protocolVersion: query.value.protocol_version,
+                schemaVersion: query.value.schema_version,
                 moduleCount: modules.length,
                 hasFanIn: modules.every((m) => typeof m.fanIn === "number"),
                 exportCount: exports.length,
@@ -287,6 +290,9 @@ fn e2e_code_execute_joins_batched_graph_queries_with_dead_code() {
     let json: serde_json::Value = serde_json::from_str(&output)
         .unwrap_or_else(|e| panic!("should parse as JSON: {e}\ntext: {output}"));
     assert_eq!(json["ok"].as_bool(), Some(true), "{output}");
+    assert_eq!(json["result"]["kind"], "graph-query", "{output}");
+    assert_eq!(json["result"]["protocolVersion"], 1, "{output}");
+    assert_eq!(json["result"]["schemaVersion"], 1, "{output}");
     assert!(
         json["result"]["moduleCount"].as_u64().unwrap_or(0) > 0,
         "{output}"

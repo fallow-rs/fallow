@@ -671,7 +671,7 @@ impl FallowMcp {
         self.dispatch("audit", params.0).await
     }
 
-    /// Trace file or export consumers without the TypeScript companion, run impact-closure, run batched graph/fact queries (kind query), or get a target report (default).
+    /// Trace file or export consumers before deletion, impact-closure, graph/fact queries (kind query) or target report (default). For type-aware symbols, use trace.
     #[tool(
         meta = large_result_meta(),
         annotations(

@@ -297,7 +297,7 @@ pub const MCP_TOOLS: &[McpToolInfo] = &[
                 "impact-closure",
                 "fallow dead-code --impact-closure <path> --format json --quiet",
             ),
-            ("query", "fallow inspect --format json --quiet"),
+            ("query", "none"),
         ],
         key_params: &["kind", "target", "file", "queries"],
         license: McpToolLicense::Free,

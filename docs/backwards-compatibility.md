@@ -1172,6 +1172,12 @@ versions describe those releases.
   other two fields were absent. This applies to a result and to a
   failed snippet. A call with invalid arguments or a refused root returns the
   error body that all MCP tools share.
+- The response of `inspect` with `kind: "query"` (and
+  `serialize_graph_query_programmatic_json`) carries the same report header:
+  `kind: "graph-query"`, `protocol_version: 1`, `schema_version: 1`, `exit_code: 0`,
+  and `results: [{ op, data }]`. Invalid operations, unknown filter keys,
+  non-object parameters, and unknown target paths for `graph.importers` or
+  `graph.imports` fail with `FALLOW_INVALID_QUERY`.
 - Analysis sections use `dead_code`, `architecture`, `duplication` and `health`.
   Each `findings` entry has a singular `rule`, a `finding_id`, a `severity`,
   a `location`, an `actions` array and rule-specific `details`. The optional

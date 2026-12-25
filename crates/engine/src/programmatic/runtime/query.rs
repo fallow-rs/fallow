@@ -17,6 +17,9 @@ use super::{ProgrammaticResult, resolve_programmatic_analysis_context};
 /// Maximum number of queries accepted in a single [`run_graph_query`] batch.
 pub const MAX_GRAPH_QUERIES: usize = 32;
 
+/// Current schema version for the `graph-query` report envelope.
+pub const GRAPH_QUERY_SCHEMA_VERSION: u32 = 1;
+
 /// All read-only query operations supported by [`run_graph_query`].
 pub const SUPPORTED_GRAPH_QUERY_OPS: &[&str] = SUPPORTED_QUERY_OPS;
 
@@ -193,7 +196,8 @@ pub fn run_graph_query(
     })
 }
 
-/// Serialize a [`GraphQueryProgrammaticOutput`] as JSON.
+/// Serialize a [`GraphQueryProgrammaticOutput`] as a Fallow JSON report with
+/// `kind: "graph-query"`, `protocol_version`, and `schema_version`.
 ///
 /// # Errors
 ///
@@ -201,7 +205,7 @@ pub fn run_graph_query(
 pub fn serialize_graph_query_programmatic_json(
     output: GraphQueryProgrammaticOutput,
 ) -> ProgrammaticResult<serde_json::Value> {
-    serde_json::to_value(output).map_err(|err| {
+    fallow_output::serialize_named_json_output(output, "graph-query").map_err(|err| {
         ProgrammaticError::new(format!("failed to serialize graph query output: {err}"), 2)
             .with_code("FALLOW_GRAPH_QUERY_FAILED")
             .with_context("graph_query")

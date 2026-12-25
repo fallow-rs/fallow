@@ -3,8 +3,6 @@ use crate::params::GraphQueryParams;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 
-use super::validation_error_body;
-
 pub async fn run_graph_query(params: GraphQueryParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
     super::embedded::call("query", params, limit, run_graph_query_report).await
@@ -14,10 +12,8 @@ pub(super) fn run_graph_query_report(
     params: &GraphQueryParams,
     token: super::embedded::Token,
 ) -> super::embedded::Report {
-    use super::embedded::*;
     use fallow_engine::programmatic as api;
 
-    validate_graph_query(params).map_err(invalid)?;
     let analysis = analysis_from_params(params, token, api::run::EnvSnapshot::capture());
     let queries = params
         .queries
@@ -45,26 +41,6 @@ pub(super) fn analysis_from_params(
         token,
     )
     .analysis
-}
-
-pub(super) fn validate_graph_query(params: &GraphQueryParams) -> Result<(), String> {
-    if params.queries.is_empty() {
-        return Err(validation_error_body(
-            "queries must contain at least one query item",
-        ));
-    }
-    if params.queries.len() > fallow_engine::programmatic::MAX_GRAPH_QUERIES {
-        return Err(validation_error_body(format!(
-            "queries must contain at most {} items",
-            fallow_engine::programmatic::MAX_GRAPH_QUERIES
-        )));
-    }
-    for item in &params.queries {
-        if item.op.trim().is_empty() {
-            return Err(validation_error_body("query op must not be empty"));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

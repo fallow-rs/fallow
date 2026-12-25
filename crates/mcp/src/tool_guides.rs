@@ -403,7 +403,7 @@ pub fn validation_hint(tool: &str) -> &'static str {
     match tool {
         "trace" => TRACE_HINT,
         "inspect" => {
-            r#"Use {kind:"export",file,export_name} or {kind:"file",file} to trace consumers. Put type inside target for kind "target"."#
+            r#"Use {kind:"export",file,export_name}, {kind:"file",file}, or {kind:"query",queries:[...]} to trace consumers or run graph queries. Put type inside target for kind "target"."#
         }
         "mutation" => MUTATION_HINT,
         "fix_preview" | "fix_apply" => FIX_HINT,

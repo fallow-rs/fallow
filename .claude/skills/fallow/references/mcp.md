@@ -163,6 +163,7 @@ For `project` with `kind: "info"`, `"boundaries"` or `"suppressions"`, set `prod
 | Find file consumers | `{"kind":"file","file":"src/lib.ts"}` |
 | Find export consumers | `{"kind":"export","file":"src/lib.ts","export_name":"parse"}` |
 | Trace transitive impact | `{"kind":"impact-closure","file":"src/lib.ts"}` |
+| Run batched graph and fact queries | `{"kind":"query","queries":[{"op":"graph.modules","params":{"minFanIn":3}}]}` |
 
 For `inspect`, only `kind: "target"` accepts `workspace`. It scopes analysis evidence such as complexity. Consumer traces and impact closure follow references across the project. All `trace` kinds run across the project.
 

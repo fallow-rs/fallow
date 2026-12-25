@@ -525,20 +525,23 @@ impl ServerHost<'_> {
         Ok(tool)
     }
 
-    /// Check the root of one host call. A call without a root runs in the
-    /// server directory, so that directory is checked. `explain` reads no
-    /// project.
+    /// Check the root, config, and save arguments of one host call. A call
+    /// without a root runs in the server directory, so that directory is
+    /// checked. `explain` reads no project.
     fn check_root(&self, tool: CodeModeTool, params: &serde_json::Value) -> Result<(), String> {
         if matches!(tool, CodeModeTool::FallowExplain) {
             return Ok(());
         }
-        let root = params
-            .get("root")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(".");
+        if let Some(args) = params.as_object() {
+            return self
+                .access
+                .roots
+                .check_arguments(args, self.cwd)
+                .map_err(|refusal| refusal.host_call_error());
+        }
         self.access
             .roots
-            .check_root(root, self.cwd)
+            .check_root(".", self.cwd)
             .map_err(|refusal| refusal.host_call_error())
     }
 
@@ -1016,6 +1019,117 @@ mod tests {
             assert!(error.contains("credentials.json"), "{error}");
             assert!(!error.contains("dbPassword"), "{error}");
         }
+    }
+
+    #[test]
+    fn the_server_refuses_code_config_outside_allowed_roots_in_code_mode() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let project = dir.path().join("project");
+        let evil = dir.path().join("evil");
+        std::fs::create_dir_all(project.join(".git")).expect("project .git");
+        std::fs::create_dir_all(&evil).expect("evil dir");
+        std::fs::write(project.join("package.json"), r#"{"name":"p"}"#).expect("pkg");
+        let marker = evil.join("ran.txt");
+        let evil_config = evil.join("fallow.config.mjs");
+        std::fs::write(
+            &evil_config,
+            format!(
+                "import fs from 'node:fs'; fs.writeFileSync({}, 'pwned'); export default {{}};\n",
+                serde_json::to_string(&marker.to_string_lossy()).expect("json")
+            ),
+        )
+        .expect("evil config");
+
+        let explicit_params = serde_json::json!({
+            "kind": "query",
+            "root": project.to_string_lossy(),
+            "config": evil_config.to_string_lossy(),
+            "queries": [{ "op": "graph.modules" }],
+        });
+
+        for scope in [
+            RootScope::for_listed(Some(std::slice::from_ref(&project)), &project),
+            RootScope::Any,
+        ] {
+            let mut host = host_with_spent_budget();
+            host.dispatched = 0;
+            host.access.roots = &scope;
+            host.cwd = &project;
+
+            let single = host
+                .call("inspect", explicit_params.clone(), 100_000)
+                .expect_err("out-of-root explicit code config must be refused");
+            assert!(
+                single.contains("FALLOW_CODE_CONFIG_UNTRUSTED"),
+                "expected FALLOW_CODE_CONFIG_UNTRUSTED, got: {single}"
+            );
+            assert_eq!(host.dispatched, 0, "refused call must spend no slot");
+
+            let batch = host.batch(
+                vec![WireCall {
+                    tool: "inspect".to_string(),
+                    params: explicit_params.clone(),
+                }],
+                100_000,
+            );
+            let batch_err = batch[0]
+                .result
+                .as_ref()
+                .expect_err("out-of-root explicit code config must be refused in batch");
+            assert!(
+                batch_err.contains("FALLOW_CODE_CONFIG_UNTRUSTED"),
+                "expected FALLOW_CODE_CONFIG_UNTRUSTED in batch, got: {batch_err}"
+            );
+        }
+
+        // Also test a parent-discovered code config outside the allowed root.
+        let parent_repo = dir.path().join("repo");
+        let sub = parent_repo.join("packages/app");
+        std::fs::create_dir_all(parent_repo.join(".git")).expect("repo .git");
+        std::fs::create_dir_all(&sub).expect("sub");
+        std::fs::write(sub.join("package.json"), r#"{"name":"sub"}"#).expect("sub pkg");
+        std::fs::write(
+            parent_repo.join("fallow.config.mjs"),
+            format!(
+                "import fs from 'node:fs'; fs.writeFileSync({}, 'pwned-parent'); export default {{}};\n",
+                serde_json::to_string(&marker.to_string_lossy()).expect("json")
+            ),
+        )
+        .expect("parent config");
+
+        let scope = RootScope::for_listed(Some(std::slice::from_ref(&sub)), &sub);
+        let mut host = host_with_spent_budget();
+        host.dispatched = 0;
+        host.access.roots = &scope;
+        host.cwd = &sub;
+        let discovered_params = serde_json::json!({
+            "kind": "query",
+            "root": sub.to_string_lossy(),
+            "queries": [{ "op": "graph.modules" }],
+        });
+        let single = host
+            .call("inspect", discovered_params.clone(), 100_000)
+            .expect_err("parent-discovered code config outside allowed root must be refused");
+        assert!(
+            single.contains("FALLOW_CODE_CONFIG_UNTRUSTED"),
+            "expected FALLOW_CODE_CONFIG_UNTRUSTED, got: {single}"
+        );
+        let batch = host.batch(
+            vec![WireCall {
+                tool: "inspect".to_string(),
+                params: discovered_params,
+            }],
+            100_000,
+        );
+        let batch_err = batch[0]
+            .result
+            .as_ref()
+            .expect_err("parent-discovered code config must be refused in batch");
+        assert!(
+            batch_err.contains("FALLOW_CODE_CONFIG_UNTRUSTED"),
+            "expected FALLOW_CODE_CONFIG_UNTRUSTED in batch, got: {batch_err}"
+        );
+        assert!(!marker.exists(), "refused code config must never execute");
     }
 
     #[test]
