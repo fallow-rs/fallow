@@ -6,9 +6,9 @@
 //! resolves the set of export symbols reachable through that public surface and
 //! returns one stable `"<rel_path>::<name>"` key per public export.
 //!
-//! A name is public when it resolves to one unique value binding on a public-API
-//! entry point. Candidates come from the entry's own exports and its `export *`
-//! closure. Shadowed and ambiguous star names are not public bindings.
+//! A name is public when it resolves to one unique binding in
+//! `EffectiveExportIndex` on a public-API entry point. Shadowed and ambiguous
+//! star names are not public bindings.
 //!
 //! Keying on the surface AS EXPOSED (the entry's own name, e.g. `index.js::pub`),
 //! not the origin's internal name (`src/impl.ts::pub`), is what makes the delta
@@ -64,20 +64,29 @@ impl ModuleGraph {
         public_api_entry_points: &FxHashSet<FileId>,
         root: &Path,
     ) -> FxHashSet<String> {
-        let candidate_names = self.public_value_export_names(public_api_entry_points);
         let mut keys: FxHashSet<String> = FxHashSet::default();
+        let mut name_table: Option<Vec<&str>> = None;
 
-        for entry_id in public_api_entry_points {
+        for &entry_id in public_api_entry_points {
             let Some(entry) = self.modules.get(entry_id.0 as usize) else {
                 continue;
             };
+            let names = self.effective_exports.names_on(entry_id);
+            if names.is_empty() {
+                continue;
+            }
             let rel = relativize(&entry.path, root);
-            for name in &candidate_names {
+            for &name_id in names {
                 if matches!(
-                    self.resolve_export(*entry_id, name, ExportNamespace::Value),
+                    self.effective_exports
+                        .resolve_id(entry_id, name_id, ExportNamespace::Value),
                     EffectiveExportResolution::Unique(_)
                 ) {
-                    keys.insert(format!("{rel}::{name}"));
+                    let table =
+                        name_table.get_or_insert_with(|| self.effective_exports.name_table());
+                    if let Some(&name) = table.get(name_id.index()) {
+                        keys.insert(format!("{rel}::{name}"));
+                    }
                 }
             }
         }
@@ -130,19 +139,12 @@ impl ModuleGraph {
         public_api_entry_points: &FxHashSet<FileId>,
         namespace: ExportNamespace,
     ) -> FxHashSet<EffectiveExportBinding> {
-        let candidate_names = self.public_export_names(public_api_entry_points, namespace);
-        public_api_entry_points
-            .iter()
-            .flat_map(|entry| {
-                candidate_names.iter().filter_map(|name| {
-                    match self.resolve_export(*entry, name, namespace) {
-                        EffectiveExportResolution::Unique(binding) => Some(binding),
-                        EffectiveExportResolution::Missing
-                        | EffectiveExportResolution::Ambiguous => None,
-                    }
-                })
-            })
-            .collect()
+        let mut bindings = FxHashSet::default();
+        for &entry in public_api_entry_points {
+            self.effective_exports
+                .extend_unique_bindings(entry, namespace, &mut bindings);
+        }
+        bindings
     }
 
     /// Direct declaration bindings exposed through public entries, including
@@ -169,65 +171,6 @@ impl ModuleGraph {
             }
         }
         declarations
-    }
-
-    fn public_value_export_names(
-        &self,
-        public_api_entry_points: &FxHashSet<FileId>,
-    ) -> FxHashSet<String> {
-        self.public_export_names(public_api_entry_points, ExportNamespace::Value)
-    }
-
-    fn public_export_names(
-        &self,
-        public_api_entry_points: &FxHashSet<FileId>,
-        namespace: ExportNamespace,
-    ) -> FxHashSet<String> {
-        let star_targets = self.public_star_re_export_targets(public_api_entry_points);
-        let mut names: FxHashSet<String> = public_api_entry_points
-            .iter()
-            .chain(star_targets.iter())
-            .filter_map(|id| self.modules.get(id.0 as usize))
-            .flat_map(|module| &module.exports)
-            .filter(|export| namespace == ExportNamespace::Type || !export.is_type_only)
-            .map(|export| export.name.to_string())
-            .collect();
-        names.insert("default".to_string());
-        names
-    }
-
-    /// The `export *` closure rooted at the public-API entry points: every module
-    /// reachable through a chain of `export * from './x'` edges starting from a
-    /// public entry. Their exported names are candidates for effective
-    /// resolution on each public entry.
-    fn public_star_re_export_targets(
-        &self,
-        public_api_entry_points: &FxHashSet<FileId>,
-    ) -> FxHashSet<FileId> {
-        let mut targets: FxHashSet<FileId> = public_api_entry_points
-            .iter()
-            .filter_map(|id| self.modules.get(id.0 as usize))
-            .flat_map(|module| {
-                module
-                    .re_exports
-                    .iter()
-                    .filter(|re| re.exports_star())
-                    .map(|re| re.source_file)
-            })
-            .collect();
-
-        let mut stack: Vec<FileId> = targets.iter().copied().collect();
-        while let Some(id) = stack.pop() {
-            let Some(module) = self.modules.get(id.0 as usize) else {
-                continue;
-            };
-            for re in module.re_exports.iter().filter(|re| re.exports_star()) {
-                if targets.insert(re.source_file) {
-                    stack.push(re.source_file);
-                }
-            }
-        }
-        targets
     }
 }
 
@@ -643,5 +586,126 @@ mod tests {
                 "index.ts::Widget".to_string(),
             ])
         );
+    }
+
+    #[test]
+    fn public_surface_across_multiple_entries_includes_implicit_sfc_default() {
+        let mut explicit_default = named_export("main");
+        explicit_default.name = ExportName::Default;
+        let mut type_export = named_export("OnlyType");
+        type_export.set_type_only(true);
+
+        let files = vec![
+            file(0, "/p/a.ts"),
+            file(1, "/p/b.vue"),
+            file(2, "/p/barrel.ts"),
+            file(3, "/p/star-a.ts"),
+            file(4, "/p/star-b.ts"),
+        ];
+        let entry_points = vec![
+            EntryPoint {
+                path: PathBuf::from("/p/a.ts"),
+                source: EntryPointSource::PackageJsonExports,
+            },
+            EntryPoint {
+                path: PathBuf::from("/p/b.vue"),
+                source: EntryPointSource::PackageJsonExports,
+            },
+            EntryPoint {
+                path: PathBuf::from("/p/barrel.ts"),
+                source: EntryPointSource::PackageJsonExports,
+            },
+        ];
+        let resolved = vec![
+            ResolvedModule {
+                file_id: FileId(0),
+                path: PathBuf::from("/p/a.ts"),
+                exports: vec![named_export("alpha"), explicit_default, type_export].into(),
+                ..Default::default()
+            },
+            ResolvedModule {
+                file_id: FileId(1),
+                path: PathBuf::from("/p/b.vue"),
+                exports: vec![named_export("vueHelper")].into(),
+                ..Default::default()
+            },
+            ResolvedModule {
+                file_id: FileId(2),
+                path: PathBuf::from("/p/barrel.ts"),
+                re_exports: vec![
+                    re_export("*", "*", FileId(3)),
+                    re_export("*", "*", FileId(4)),
+                ],
+                ..Default::default()
+            },
+            ResolvedModule {
+                file_id: FileId(3),
+                path: PathBuf::from("/p/star-a.ts"),
+                exports: vec![named_export("shared"), named_export("onlyA")].into(),
+                ..Default::default()
+            },
+            ResolvedModule {
+                file_id: FileId(4),
+                path: PathBuf::from("/p/star-b.ts"),
+                exports: vec![named_export("shared"), named_export("onlyB")].into(),
+                ..Default::default()
+            },
+        ];
+        let graph = ModuleGraph::build(&resolved, &entry_points, &files);
+        let public_entries: FxHashSet<FileId> =
+            [FileId(0), FileId(1), FileId(2)].into_iter().collect();
+
+        let keys = graph.public_export_keys(&public_entries, Path::new("/p"));
+        assert_eq!(
+            keys,
+            FxHashSet::from_iter([
+                "a.ts::alpha".to_string(),
+                "a.ts::default".to_string(),
+                "b.vue::default".to_string(),
+                "b.vue::vueHelper".to_string(),
+                "barrel.ts::onlyA".to_string(),
+                "barrel.ts::onlyB".to_string(),
+            ])
+        );
+
+        let value_bindings = graph.public_export_bindings(&public_entries);
+        assert_eq!(value_bindings.len(), 6);
+        assert!(
+            value_bindings
+                .iter()
+                .any(|b| b.origin_file() == FileId(1) && b.is_implicit_default()),
+            "implicit SFC default binding must be included"
+        );
+
+        let type_origins =
+            graph.public_export_origins_in_namespace(&public_entries, ExportNamespace::Type);
+        assert!(
+            type_origins
+                .iter()
+                .any(|o| o.file_id() == FileId(0) && o.export_name() == "OnlyType"),
+            "type namespace must include OnlyType"
+        );
+    }
+
+    #[test]
+    fn loader_star_re_export_does_not_publish_resource_exports() {
+        let mut loader_star = re_export("*", "*", FileId(1));
+        loader_star.info.source = "!!raw-loader!./x".to_string();
+        let (graph, public_entries) = build_star_surface_graph(
+            vec![loader_star],
+            vec![ResolvedModule {
+                file_id: FileId(1),
+                path: PathBuf::from("/p/x.ts"),
+                exports: vec![named_export("Widget")].into(),
+                ..Default::default()
+            }],
+        );
+
+        let keys = graph.public_export_keys(&public_entries, Path::new("/p"));
+        assert!(
+            keys.is_empty(),
+            "inline loader star re-export must not publish resource exports: {keys:?}"
+        );
+        assert!(graph.public_export_bindings(&public_entries).is_empty());
     }
 }
