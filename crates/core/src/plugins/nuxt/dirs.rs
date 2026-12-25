@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::layers::compatibility_version;
 use super::{
-    PluginResult, add_default_used_export, add_prefixed_default_used_exports, config_parser,
-    extend_prefixed_patterns, normalize_nuxt_path, prefix_with_src_dir,
+    ConfigDirs, PluginResult, add_default_used_export, add_prefixed_default_used_exports,
+    config_parser, extend_prefixed_patterns, prefix_with_src_dir,
 };
 use crate::discover::project_read;
 use crate::plugins::package_major::package_major;
@@ -119,7 +119,11 @@ fn normalize_nuxt_src_dir(raw: &Path, config_path: &Path, root: &Path) -> Option
     let raw_string = config_parser::path_to_config_string(raw);
     let trimmed = raw_string.trim().trim_end_matches('/');
     if trimmed.is_empty() || trimmed == "." {
-        return Some(PathBuf::new());
+        // The config directory is the source directory.
+        return config_path
+            .parent()
+            .and_then(|dir| dir.strip_prefix(root).ok())
+            .map(Path::to_path_buf);
     }
     config_parser::normalize_config_path_buf(
         config_parser::path_from_config_string(trimmed),
@@ -129,12 +133,6 @@ fn normalize_nuxt_src_dir(raw: &Path, config_path: &Path, root: &Path) -> Option
 }
 
 pub(super) fn add_src_dir_support(result: &mut PluginResult, src_dir: &Path) {
-    let src_dir_string = config_parser::path_to_config_string(src_dir);
-    result
-        .path_aliases
-        .push(("~/".to_string(), src_dir_string.clone()));
-    result.path_aliases.push(("@/".to_string(), src_dir_string));
-
     if src_dir.as_os_str().is_empty() {
         return;
     }
@@ -161,29 +159,23 @@ pub(super) fn add_nuxt_dir_entries(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
-    src_dir: &Path,
+    dirs: &ConfigDirs<'_>,
 ) {
-    let config_path = ast.path;
-    let root_dir = config_path
-        .parent()
-        .and_then(|dir| dir.strip_prefix(root).ok())
-        .unwrap_or_else(|| Path::new(""));
     for (key, layout) in NUXT_DIR_KEYS {
         let Some(raw) = ast.string(&["dir", key]) else {
             continue;
         };
         let base = if matches!(layout, NuxtDirLayout::Modules) {
-            root_dir
+            &dirs.own.app_dir
         } else {
-            src_dir
+            &dirs.own.src_dir
         };
-        let Some(dir) = normalize_nuxt_dir(&raw, config_path, root, src_dir, base) else {
-            continue;
-        };
-        for suffix in layout.suffixes() {
-            let pattern = format!("{dir}/{suffix}");
-            add_default_used_export(result, &pattern);
-            result.push_entry_pattern(pattern);
+        if let Some(dir) = normalize_nuxt_dir(&raw, root, dirs, base) {
+            for suffix in layout.suffixes() {
+                let pattern = format!("{dir}/{suffix}");
+                add_default_used_export(result, &pattern);
+                result.push_entry_pattern(pattern);
+            }
         }
     }
 }
@@ -231,9 +223,8 @@ const NUXT_DIR_KEYS: &[(&str, NuxtDirLayout)] = &[
 /// resolves against `base`, as `path.resolve(base, value)` does.
 fn normalize_nuxt_dir(
     raw: &str,
-    config_path: &Path,
     root: &Path,
-    src_dir: &Path,
+    dirs: &ConfigDirs<'_>,
     base: &Path,
 ) -> Option<String> {
     let raw = raw.trim().trim_end_matches('/');
@@ -244,13 +235,12 @@ fn normalize_nuxt_dir(
         .iter()
         .any(|alias| raw.starts_with(alias))
     {
-        normalize_nuxt_path(raw, config_path, root, src_dir)?
+        dirs.path(raw)
     } else {
         let base_config = root.join(base).join("nuxt.config.ts");
-        config_parser::normalize_filesystem_config_path(raw, &base_config, root)?
+        config_parser::normalize_filesystem_config_path(raw, &base_config, root)
     };
-    let dir = dir.trim_end_matches('/');
-    (!dir.is_empty()).then(|| dir.to_string())
+    dir.filter(|dir| !dir.is_empty())
 }
 
 #[cfg(test)]

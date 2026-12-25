@@ -22,11 +22,13 @@ pub(crate) mod default_test_files;
 use config_files::{ConfigMode, matching_files, resolve_files};
 mod helpers;
 mod merge;
+mod nested_aliases;
 mod plugin_diagnostics;
 mod tooling_evidence;
 mod virtual_module;
 
 pub(crate) use config_scope::{credit_config_package, scope_tsconfig_import_helpers};
+use nested_aliases::NestedConfigAliases;
 #[cfg(test)]
 use plugin_diagnostics::PluginDiagnostic;
 use plugin_diagnostics::{
@@ -1064,7 +1066,7 @@ impl PluginRegistry {
                     results: resolved,
                 },
                 candidate_index,
-                root,
+                (root, root),
                 &mut result,
                 &mut regex_errors,
             );
@@ -1672,7 +1674,7 @@ fn resolve_configs<'a>(
             results,
         },
         candidate_index,
-        project_root,
+        (root, project_root),
         result,
         regex_errors,
     );
@@ -1687,10 +1689,11 @@ struct ResolvedConfigBatch<'a> {
 fn merge_resolved_configs(
     batch: ResolvedConfigBatch<'_>,
     candidate_index: Option<&ConfigCandidateIndex>,
-    project_root: &Path,
+    (root, project_root): (&Path, &Path),
     result: &mut AggregatedPluginResult,
     regex_errors: &mut Vec<PluginRegexValidationError>,
 ) {
+    let mut nested_aliases = NestedConfigAliases::default();
     let mut matched = batch.matched;
     let discovered = matched.len();
     matched.extend(
@@ -1702,12 +1705,13 @@ fn merge_resolved_configs(
     for (index, ((abs_path, plugin), resolved)) in
         matched.into_iter().zip(batch.results).enumerate()
     {
-        let Some(plugin_result) = resolved
+        let Some(mut plugin_result) = resolved
             .map(|result| result.for_discovered_config(abs_path, candidate_index))
             .filter(|result| !result.is_empty())
         else {
             continue;
         };
+        nested_aliases.take(&mut plugin_result, abs_path, root);
         let (message, display) = if index < discovered {
             ("resolved config", abs_path)
         } else {
@@ -1726,6 +1730,7 @@ fn merge_resolved_configs(
             config_display: display.display(),
         });
     }
+    nested_aliases.merge_into(result);
 }
 
 struct ResolvedPluginConfigInput<'a, D> {

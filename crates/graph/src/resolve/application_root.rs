@@ -111,6 +111,10 @@ impl DirectoryMarks {
 /// The alias that Nuxt gives to the source directory of a project.
 const NUXT_SOURCE_ALIAS: &str = "~/";
 
+/// An alias that the Nuxt plugin gives to each app and to no layer. A layer
+/// can have a `~/` alias of its own, but the app around it is what Vite serves.
+const NUXT_APP_ALIAS: &str = "#shared/";
+
 /// The directories that Nuxt can read `/...` from for the project in `dir`.
 ///
 /// The `~/` alias of the Nuxt plugin names the source directory. Without an
@@ -121,13 +125,22 @@ fn nuxt_source_dirs<'p>(ctx: &'p ResolveContext<'_>, dir: &'p Path) -> Vec<Cow<'
         .path_aliases
         .iter()
         .map(|(prefix, target)| (Cow::Borrowed(ctx.root), prefix, target));
-    let scoped = ctx.scoped_path_aliases.iter().map(|alias| {
-        (
-            Cow::Owned(ctx.root.join(&alias.scope)),
-            &alias.prefix,
-            &alias.replacement,
-        )
-    });
+    let is_app_scope = |scope: &str| {
+        ctx.scoped_path_aliases
+            .iter()
+            .any(|alias| alias.prefix == NUXT_APP_ALIAS && alias.scope == scope)
+    };
+    let scoped = ctx
+        .scoped_path_aliases
+        .iter()
+        .filter(|alias| alias.prefix == NUXT_SOURCE_ALIAS && is_app_scope(&alias.scope))
+        .map(|alias| {
+            (
+                Cow::Owned(ctx.root.join(&alias.scope)),
+                &alias.prefix,
+                &alias.replacement,
+            )
+        });
     let nearest = project_wide
         .chain(scoped)
         .filter(|(scope, prefix, _)| *prefix == NUXT_SOURCE_ALIAS && dir.starts_with(scope))

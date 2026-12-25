@@ -73,7 +73,9 @@ pub struct PluginResult {
     always_used_files: Vec<String>,
     /// Path alias mappings discovered from config (prefix -> replacement directory).
     path_aliases: Vec<(String, String)>,
-    /// Path aliases that apply only to the files of one folder of the project.
+    /// Path aliases that apply only to the files of one directory. The scope
+    /// and the replacement are relative to the root of the plugin run. The
+    /// `path_aliases` apply to the files of the package that owns the config.
     scoped_path_aliases: Vec<fallow_graph::resolve::ScopedPathAlias>,
     /// Wildcard alias rules discovered from config (e.g. `"foo/*": "./stubs/*"`).
     wildcard_aliases: Vec<fallow_graph::resolve::WildcardAlias>,

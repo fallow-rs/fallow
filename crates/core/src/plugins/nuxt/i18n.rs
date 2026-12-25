@@ -15,11 +15,12 @@ const I18N_MODULE: &str = "@nuxtjs/i18n";
 const DEFAULT_I18N_DIR: &str = "i18n";
 const DEFAULT_LOCALES_DIR: &str = "locales";
 
-/// Add the i18n files of the project and of each local layer.
+/// Add the i18n files of the app in `app_dir` and of each local layer.
 pub(super) fn add_i18n_entries(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     modules: &[String],
+    app_dir: &Path,
     layers: &[&str],
 ) {
     if !modules.iter().any(|module| module == I18N_MODULE) {
@@ -42,8 +43,7 @@ pub(super) fn add_i18n_entries(
         script_entry_pattern(&detector),
     ];
 
-    for layer in std::iter::once("").chain(layers.iter().copied()) {
-        let layer = Path::new(layer);
+    for layer in std::iter::once(app_dir).chain(layers.iter().map(Path::new)) {
         // Version 8 of the module resolves the same options against the
         // project directory.
         for base in [layer.join(&i18n_dir), layer.to_path_buf()] {

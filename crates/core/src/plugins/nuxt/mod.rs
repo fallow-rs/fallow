@@ -28,6 +28,7 @@ use super::production_output::{NUXT_CONFIG_FILES, nuxt_package_bundling};
 use super::{Plugin, PluginResult, config_parser, has_glob_syntax};
 use crate::discover::project_read;
 
+mod config_dirs;
 mod dirs;
 mod hub;
 mod i18n;
@@ -41,6 +42,7 @@ mod module_runtime;
 mod pwa;
 mod server;
 
+use config_dirs::ConfigDirs;
 use layer_names::{LayerConfig, add_root_layer_alias};
 pub use layers::extended_layers;
 use layers::has_layer_config;
@@ -369,9 +371,23 @@ fn resolve_nuxt_module_file(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root: &Path,
 ) {
-    add_module_runtime_patterns(result, root);
-
     let imports = ast.imports();
+    let module_dir = ast
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .and_then(|dir| dir.strip_prefix(root).ok())
+        .unwrap_or_else(|| Path::new(""));
+    // The config pattern also matches `src/module.ts` in a package that does
+    // not author a Nuxt module.
+    if module_dir.as_os_str().is_empty()
+        || imports
+            .iter()
+            .any(|import| matches!(import.as_str(), MODULE_AUTHORING_ENABLER | "nuxt/kit"))
+    {
+        add_module_runtime_patterns(result, root, module_dir);
+    }
+
     for imp in &imports {
         let dep = crate::resolve::extract_package_name(imp);
         result.referenced_dependencies.push(dep);
@@ -386,17 +402,11 @@ fn resolve_nuxt_main_config(
     root: &Path,
 ) {
     let config_path = ast.path;
-    let default_src_dir = default_nuxt_src_dir(root);
-    let configured_src_dir = extract_nuxt_src_dir(ast, root);
-    let src_dir = configured_src_dir
-        .clone()
-        .unwrap_or_else(|| default_src_dir.clone());
-
-    if let Some(configured_src_dir) = configured_src_dir.as_deref()
-        && configured_src_dir != default_src_dir.as_path()
-    {
-        add_src_dir_support(result, configured_src_dir);
+    let dirs = ConfigDirs::read(ast, root);
+    if let Some(src_dir) = dirs.src_dir_with_entries() {
+        add_src_dir_support(result, src_dir);
     }
+    dirs.add_directory_aliases(result);
 
     add_referenced_packages(result, &ast.imports());
     ImportDirs::read(ast, &["nitro", "imports"], root).push_to(result);
@@ -407,7 +417,7 @@ fn resolve_nuxt_main_config(
     let content_module_registered = add_nuxt_module_dependencies(result, &modules);
 
     let css = ast.string_array(&["css"]);
-    add_nuxt_css_entries(result, &css, config_path, root, &src_dir);
+    add_nuxt_css_entries(result, &css, &dirs);
 
     add_referenced_packages(result, &ast.object_keys(&["postcss", "plugins"]));
     pwa::add_pwa_entry(result, ast, root, &modules);
@@ -415,26 +425,33 @@ fn resolve_nuxt_main_config(
     let mut plugins = ast.string_array(&["plugins"]);
     plugins.extend(ast.array_object_strings(&["plugins"], "src"));
     plugins.extend(server::handler_modules(ast));
-    add_nuxt_plugin_entries(result, plugins, config_path, root, &src_dir);
+    add_nuxt_plugin_entries(result, plugins, &dirs);
 
-    add_nuxt_dir_entries(result, ast, root, &src_dir);
-    add_nuxt_aliases(result, ast, root, &src_dir);
-    add_nuxt_import_dirs(result, ast, root, &src_dir);
+    add_nuxt_dir_entries(result, ast, root, &dirs);
+    add_nuxt_aliases(result, ast, &dirs);
+    add_nuxt_import_dirs(result, ast, &dirs);
 
     let component_dirs = collect_nuxt_component_dirs(ast);
-    add_nuxt_component_dirs(result, component_dirs, config_path, root, &src_dir);
+    add_nuxt_component_dirs(result, component_dirs, &dirs);
 
     let extends = ast.string_array(&["extends"]);
     let (local_extends, package_extends): (Vec<String>, Vec<String>) =
         extends.into_iter().partition(|entry| is_local_path(entry));
     add_referenced_packages(result, &package_extends);
 
-    let auto_registered = if config_path.parent() == Some(root) {
-        auto_registered_layer_dirs(root)
-    } else {
+    let app_dir = dirs.own.app_dir.as_path();
+    let auto_registered: Vec<String> = if dirs.is_layer() {
         Vec::new()
+    } else {
+        auto_registered_layer_dirs(&root.join(app_dir))
+            .iter()
+            .map(|layer| prefix_with_src_dir(app_dir, layer))
+            .collect()
     };
-    let extended = local_layer_dirs(&local_extends, config_path, root, &src_dir);
+    let extended = existing_layer_dirs(
+        local_extends.iter().filter_map(|entry| dirs.path(entry)),
+        root,
+    );
     let mut layers = Vec::new();
     let mut content_module_active = content_module_registered;
     for layer in auto_registered
@@ -447,8 +464,8 @@ fn resolve_nuxt_main_config(
         add_local_layer_support(result, layer, name);
         layers.push(layer.as_str());
     }
-    if config_path.parent() == Some(root) {
-        add_root_layer_alias(result, ast);
+    if !dirs.is_layer() {
+        add_root_layer_alias(result, ast, app_dir);
     }
 
     let content_module_active = content_module_active
@@ -461,13 +478,10 @@ fn resolve_nuxt_main_config(
         result.push_entry_pattern(pattern);
     }
     if content_module_active {
-        let config_dir = config_path
-            .parent()
-            .and_then(|dir| dir.strip_prefix(root).ok())
-            .unwrap_or_else(|| Path::new(""));
-        add_content_component_entries(result, config_dir, configured_src_dir.as_deref(), &layers);
+        add_content_component_entries(result, app_dir, dirs.custom_src_dir.as_deref(), &layers);
     }
-    i18n::add_i18n_entries(result, ast, &modules, &layers);
+    i18n::add_i18n_entries(result, ast, &modules, app_dir, &layers);
+    dirs.scope_app_aliases(result);
 }
 
 /// The module names in `modules` of a Nuxt config: each plain string entry and
@@ -533,11 +547,16 @@ fn local_layer_dirs(
     root: &Path,
     src_dir: &Path,
 ) -> Vec<String> {
+    let paths = entries
+        .iter()
+        .filter_map(|entry| normalize_nuxt_path(entry, config_path, root, src_dir));
+    existing_layer_dirs(paths, root)
+}
+
+/// The root-relative `paths` that hold a Nuxt config, each one time.
+fn existing_layer_dirs(paths: impl Iterator<Item = String>, root: &Path) -> Vec<String> {
     let mut dirs: Vec<String> = Vec::new();
-    for entry in entries {
-        let Some(dir) = normalize_nuxt_path(entry, config_path, root, src_dir) else {
-            continue;
-        };
+    for dir in paths {
         let dir = dir.trim_end_matches('/').to_string();
         if !dir.is_empty() && !dirs.contains(&dir) && has_layer_config(root, &root.join(&dir)) {
             dirs.push(dir);
@@ -616,18 +635,10 @@ fn add_nuxt_module_dependencies(result: &mut PluginResult, modules: &[String]) -
     content_module_registered
 }
 
-fn add_nuxt_css_entries(
-    result: &mut PluginResult,
-    css: &[String],
-    config_path: &Path,
-    root: &Path,
-    src_dir: &Path,
-) {
+fn add_nuxt_css_entries(result: &mut PluginResult, css: &[String], dirs: &ConfigDirs<'_>) {
     for entry in css {
         if is_local_path(entry) {
-            if let Some(normalized) = normalize_nuxt_path(entry, config_path, root, src_dir) {
-                result.always_used_files.push(normalized);
-            }
+            result.always_used_files.extend(dirs.path(entry));
         } else {
             result
                 .referenced_dependencies
@@ -636,15 +647,9 @@ fn add_nuxt_css_entries(
     }
 }
 
-fn add_nuxt_plugin_entries(
-    result: &mut PluginResult,
-    plugins: Vec<String>,
-    config_path: &Path,
-    root: &Path,
-    src_dir: &Path,
-) {
+fn add_nuxt_plugin_entries(result: &mut PluginResult, plugins: Vec<String>, dirs: &ConfigDirs<'_>) {
     for plugin in plugins {
-        if let Some(normalized) = normalize_nuxt_path(&plugin, config_path, root, src_dir) {
+        if let Some(normalized) = dirs.path(&plugin) {
             let pattern = script_entry_pattern(&normalized);
             add_default_used_export(result, &pattern);
             result.push_entry_pattern(pattern);
@@ -655,13 +660,11 @@ fn add_nuxt_plugin_entries(
 fn add_nuxt_aliases(
     result: &mut PluginResult,
     ast: &config_parser::ParsedConfigAst<'_, '_>,
-    root: &Path,
-    src_dir: &Path,
+    dirs: &ConfigDirs<'_>,
 ) {
-    let config_path = ast.path;
     for (find, replacement) in ast.path_aliases(&["alias"]) {
         let replacement = config_parser::path_to_config_string(&replacement);
-        if let Some(normalized) = normalize_nuxt_path(&replacement, config_path, root, src_dir) {
+        if let Some(normalized) = dirs.path(&replacement) {
             result.path_aliases.push((find, normalized));
         }
     }
@@ -670,12 +673,10 @@ fn add_nuxt_aliases(
 fn add_nuxt_component_dirs(
     result: &mut PluginResult,
     component_dirs: Vec<String>,
-    config_path: &Path,
-    root: &Path,
-    src_dir: &Path,
+    dirs: &ConfigDirs<'_>,
 ) {
     for dir in component_dirs {
-        if let Some(normalized) = normalize_nuxt_path(&dir, config_path, root, src_dir) {
+        if let Some(normalized) = dirs.path(&dir) {
             let pattern = component_dir_pattern(&normalized);
             add_default_used_export(result, &pattern);
             result.push_entry_pattern(pattern);
@@ -759,13 +760,7 @@ fn normalize_nuxt_path(
 }
 
 fn prefix_with_src_dir(src_dir: &Path, path: &str) -> String {
-    let path = config_parser::path_from_config_string(path);
-    if src_dir.as_os_str().is_empty() {
-        config_parser::path_to_config_string(&path)
-    } else {
-        let normalized = config_parser::lexical_normalize(&src_dir.join(path));
-        config_parser::path_to_config_string(&normalized)
-    }
+    config_dirs::join_config_path(src_dir, path)
 }
 
 /// Collect the component and script auto-import rules of the Nuxt convention
@@ -2419,7 +2414,7 @@ mod tests {
             export default defineNuxtConfig({
                 srcDir: "src/",
                 imports: {
-                    dirs: ["~/custom/composables"]
+                    dirs: ["~/custom/composables", "stores"]
                 },
                 components: [
                     { path: "@/feature-components" }
@@ -2453,6 +2448,9 @@ mod tests {
             &result,
             "src/feature-components/**/*.{vue,ts,tsx,js,jsx}"
         ));
+        let ext = "{ts,tsx,js,jsx,mts,cts,mjs,cjs}";
+        assert!(has_entry_pattern(&result, &format!("src/stores/*.{ext}")));
+        assert!(!has_entry_pattern(&result, &format!("stores/*.{ext}")));
         for expected in [
             "src/middleware/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
             "src/middleware/*/index.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",

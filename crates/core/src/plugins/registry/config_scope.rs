@@ -375,7 +375,10 @@ pub(super) fn scope_package_dependencies(
 
 /// The nearest directory above `config_path` with a `package.json`, below
 /// `project_root`. `None` when the nearest manifest is the root manifest.
-fn nearest_package_dir<'a>(config_path: &'a Path, project_root: &Path) -> Option<&'a Path> {
+pub(super) fn nearest_package_dir<'a>(
+    config_path: &'a Path,
+    project_root: &Path,
+) -> Option<&'a Path> {
     config_path
         .parent()?
         .ancestors()
