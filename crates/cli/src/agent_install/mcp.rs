@@ -247,6 +247,10 @@ fn self_supports_mcp_server() -> Option<PathBuf> {
 /// hang the install; `crates/multicall/tests/integration/server_dispatch.rs`
 /// pins that `--version` returns before the stdio handshake.
 fn serves_mcp(exe: &Path) -> bool {
+    serves_mcp_with_timeout(exe, SELF_PROBE_TIMEOUT)
+}
+
+fn serves_mcp_with_timeout(exe: &Path, timeout: Duration) -> bool {
     let Ok(mut child) = Command::new(exe)
         .args(["mcp-server", "--version"])
         .stdin(Stdio::null())
@@ -276,12 +280,12 @@ fn serves_mcp(exe: &Path) -> bool {
                 if !status.success() {
                     return false;
                 }
-                let remaining = SELF_PROBE_TIMEOUT.saturating_sub(started.elapsed());
+                let remaining = timeout.saturating_sub(started.elapsed());
                 return rx
                     .recv_timeout(remaining)
                     .is_ok_and(|text| text.starts_with(MCP_VERSION_PREFIX));
             }
-            Ok(None) if started.elapsed() < SELF_PROBE_TIMEOUT => {
+            Ok(None) if started.elapsed() < timeout => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             Ok(None) | Err(_) => {
@@ -1747,10 +1751,16 @@ mod serves_mcp_tests {
 
     #[test]
     fn a_probe_that_does_not_exit_is_not_the_mcp_server() {
+        const {
+            assert!(super::SELF_PROBE_TIMEOUT.as_secs() == 5);
+        }
         let dir = tempfile::tempdir().expect("temporary directory");
         let started = std::time::Instant::now();
-        assert!(!serves_mcp(&script(&dir, "exec sleep 30")));
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        assert!(!super::serves_mcp_with_timeout(
+            &script(&dir, "exec sleep 30"),
+            std::time::Duration::from_millis(200),
+        ));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     /// clap of the plain CLI answers `mcp-server --version` with its own

@@ -752,6 +752,32 @@ mod tests {
         fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o644)).expect("restore mode");
     }
 
+    #[cfg(unix)]
+    fn spawn_fifo_fallback_reader(
+        fifo: PathBuf,
+    ) -> (
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<Option<fs::File>>,
+    ) {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            if done_rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .is_ok()
+            {
+                return None;
+            }
+            Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(fifo)
+                    .expect("open fallback FIFO reader"),
+            )
+        });
+        (done_tx, handle)
+    }
+
     #[test]
     fn worktree_registration_refuses_to_mutate_when_admin_lock_fails() {
         let temp = tempfile::tempdir().expect("temp dir");
@@ -812,15 +838,7 @@ mod tests {
                 .status()
                 .expect("run mkfifo");
             assert!(status.success(), "mkfifo must create the test pipe");
-            let fallback_fifo = lock_path.clone();
-            let fallback_reader = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(1));
-                fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(fallback_fifo)
-                    .expect("open fallback FIFO reader")
-            });
+            let (done_tx, fallback_reader) = spawn_fifo_fallback_reader(lock_path.clone());
             let started = std::time::Instant::now();
             assert!(create_detached_base_worktree(&repo, &blocked_new, "HEAD").is_err());
             assert!(deregister_base_worktree(&repo, &existing).is_err());
@@ -829,6 +847,7 @@ mod tests {
                 "FIFO lock open must fail without waiting for a reader",
             );
             assert_eq!(registered_worktrees(&repo), before_block);
+            let _ = done_tx.send(());
             drop(fallback_reader.join().expect("fallback reader"));
             fs::remove_file(&lock_path).expect("remove lock fifo");
         }

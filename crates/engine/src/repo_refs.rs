@@ -2355,13 +2355,21 @@ mod tests {
         assert!(status.success(), "mkfifo must create the test pipe");
 
         let fallback_fifo = fifo.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
         let fallback_writer = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(fallback_fifo)
-                .expect("open fallback FIFO writer")
+            if done_rx
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .is_ok()
+            {
+                return None;
+            }
+            Some(
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(fallback_fifo)
+                    .expect("open fallback FIFO writer"),
+            )
         });
         let started = std::time::Instant::now();
         let fingerprint = fingerprint_context_file_at(&fifo, "pnpm-lock.yaml");
@@ -2376,6 +2384,7 @@ mod tests {
             AuditContextPathState::Unreadable(CONTEXT_SPECIAL_FILE_STATE.to_string())
         );
         assert!(fingerprint.content_hash.is_none());
+        let _ = done_tx.send(());
         drop(fallback_writer.join().expect("fallback writer"));
     }
 
