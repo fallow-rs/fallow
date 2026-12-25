@@ -121,6 +121,7 @@ jobs:
               - 'scripts/select-miri-runner.test.mjs'
               - 'scripts/workflow-policy.test.mjs'
               - 'scripts/hostile-host.sh'
+              - 'scripts/cargo-fallow-mcp-smoke.mjs'
               - 'benchmarks/rule-precision.json'
               - 'crates/**'
               - 'tests/**'
@@ -903,6 +904,12 @@ jobs:
         env:
           FALLOW_DRIFT_CASES: '12'
         run: cargo test -p fallow-cli --test drift -- --include-ignored
+
+      # The Rust tests of fallow-mcp use a stub, so only this step finds a
+      # published cargo-fallow whose reports the server refuses. It uses the
+      # fallow-mcp binary that this job builds.
+      - name: Run the Rust routes with the published cargo-fallow
+        run: node scripts/cargo-fallow-mcp-smoke.mjs target/debug/fallow-mcp
 
   windows-rust:
     name: Windows path and subprocess handling
