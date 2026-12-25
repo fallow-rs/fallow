@@ -46,7 +46,10 @@ impl ModuleInfoExtractor {
     fn resolve_ambiguous_walk_order_member_accesses(&mut self) {
         for (binding, object, member) in std::mem::take(&mut self.walk_order_member_accesses) {
             if let Some(binding) = binding {
-                if !self.binding_is_ambiguous(&binding) {
+                if !self.binding_is_ambiguous(&binding)
+                    || (self.svelte_store_bindings.contains(&binding)
+                        && crate::sfc_store::is_svelte_store_protocol_method(&member))
+                {
                     continue;
                 }
                 self.member_accesses.push(MemberAccess { object, member });

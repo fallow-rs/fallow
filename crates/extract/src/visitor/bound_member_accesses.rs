@@ -16,7 +16,9 @@ impl ModuleInfoExtractor {
         let mut additional_facts = Vec::new();
         let mut additional_typed_property_facts = Vec::new();
         for (index, access) in self.member_accesses.iter().enumerate() {
-            if self.shadowed_reads.skips(index, &access.object) {
+            if self.shadowed_reads.skips(index, &access.object)
+                || self.is_svelte_store_protocol_access(access)
+            {
                 continue;
             }
             let alternatives = self
@@ -99,6 +101,7 @@ impl ModuleInfoExtractor {
                     std::iter::once(name).chain(expanded)
                 })
                 .collect();
+        self.drop_svelte_store_protocol_accesses();
         self.member_accesses.extend(additional_accesses);
         for (callee_object, callee_method, member) in additional_facts {
             self.semantic_facts
@@ -114,5 +117,20 @@ impl ModuleInfoExtractor {
             self.record_typed_property_member_fact(type_name, property_path, member);
         }
         self.whole_object_uses.extend(additional_whole);
+    }
+
+    fn is_svelte_store_protocol_access(&self, access: &MemberAccess) -> bool {
+        self.svelte_store_bindings.contains(&access.object)
+            && crate::sfc_store::is_svelte_store_protocol_method(&access.member)
+    }
+
+    fn drop_svelte_store_protocol_accesses(&mut self) {
+        if self.svelte_store_bindings.is_empty() {
+            return;
+        }
+        self.member_accesses.retain(|access| {
+            !(self.svelte_store_bindings.contains(&access.object)
+                && crate::sfc_store::is_svelte_store_protocol_method(&access.member))
+        });
     }
 }

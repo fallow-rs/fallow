@@ -829,14 +829,7 @@ impl<'a> ModuleInfoExtractor {
 
         self.record_initialized_variable_bindings(decl, declarator, init);
         self.record_playwright_variable_helpers(declarator, init);
-        if decl.kind == VariableDeclarationKind::Const
-            && let BindingPattern::BindingIdentifier(id) = &declarator.id
-            && let Some(class) = self.svelte_context_type(init)
-        {
-            self.insert_class_binding_target_if_absent(id.name.to_string(), class);
-        } else {
-            self.record_pinia_store(declarator, init);
-        }
+        self.record_svelte_and_store_bindings(decl, declarator, init);
         self.record_typed_context(declarator, init);
         self.record_route_loader_data_declarator(declarator, init);
 

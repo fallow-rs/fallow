@@ -563,7 +563,12 @@ impl ModuleInfoExtractor {
         if let BindingPattern::BindingIdentifier(id) = &declarator.id
             && let Some(type_annotation) = declarator.type_annotation.as_deref()
         {
-            self.record_typed_binding(id.name.as_str(), type_annotation);
+            if let Some(class) = self.svelte_store_annotation_type(&type_annotation.type_annotation)
+            {
+                self.insert_svelte_store_binding(id.name.to_string(), class);
+            } else {
+                self.record_typed_binding(id.name.as_str(), type_annotation);
+            }
         }
 
         if let BindingPattern::ObjectPattern(obj_pat) = &declarator.id
