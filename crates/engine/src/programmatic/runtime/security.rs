@@ -750,7 +750,9 @@ fn apply_security_gate(
 /// request chains behind `?.` (#7334).
 /// Version 4005 tracks tRPC parameter-object input sources (#7315). A snapshot
 /// from an earlier version can miss those candidates and report them as new.
-const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4005;
+/// Version 4006 adds `@orpc/server` procedure input sources and validation
+/// controls (#6751). A snapshot without them misses oRPC tainted sinks.
+const SECURITY_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4006;
 
 #[derive(Debug, Clone, Default)]
 struct SecurityKeySnapshot {

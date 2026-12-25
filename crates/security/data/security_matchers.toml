@@ -1847,6 +1847,12 @@ enabler = "@trpc/server"
 path_patterns = ["trpc.input"]
 
 [[source]]
+id = "orpc-procedure-input"
+title = "oRPC procedure input"
+enabler = "@orpc/server"
+path_patterns = ["orpc.input"]
+
+[[source]]
 id = "webhook-raw-body"
 title = "Webhook raw body"
 # `*.body` is already covered by HTTP request input. Raw-body middleware and

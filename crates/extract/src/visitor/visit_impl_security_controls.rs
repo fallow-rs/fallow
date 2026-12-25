@@ -185,6 +185,11 @@ impl ModuleInfoExtractor {
             return;
         }
 
+        if self.is_orpc_input_call(expr) {
+            self.record_validation_control_site("orpc.procedure.input", expr.span);
+            return;
+        }
+
         if self.is_trpc_input_control(&callee_path, expr) {
             self.record_validation_control_site("trpc.procedure.input", expr.span);
             return;

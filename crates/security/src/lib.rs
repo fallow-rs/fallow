@@ -1943,6 +1943,17 @@ receiver_allowlist = ["req", "  "]
             source_for(cat, "trpc.input", &trpc_deps),
             Some(("trpc-procedure-input", "tRPC procedure input"))
         );
+
+        assert!(
+            source_for(cat, "orpc.input", &trpc_deps).is_none(),
+            "oRPC procedure input requires a matching package"
+        );
+        let mut orpc_deps = FxHashSet::default();
+        orpc_deps.insert("@orpc/server".to_string());
+        assert_eq!(
+            source_for(cat, "orpc.input", &orpc_deps),
+            Some(("orpc-procedure-input", "oRPC procedure input"))
+        );
     }
 
     #[test]

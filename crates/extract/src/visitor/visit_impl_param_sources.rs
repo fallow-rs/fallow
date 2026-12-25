@@ -20,6 +20,19 @@ pub(super) fn trpc_named_handler<'b>(call: &'b CallExpression<'_>) -> Option<&'b
         .then_some(handler.name.as_str())
 }
 
+/// The parameters and the span start of the last inline function argument.
+pub(super) fn last_inline_handler<'b, 'a>(
+    args: &'b [Argument<'a>],
+) -> Option<(&'b FormalParameters<'a>, u32)> {
+    args.iter()
+        .rev()
+        .find_map(|arg| match unwrap_parens(arg.as_expression()?) {
+            Expression::ArrowFunctionExpression(arrow) => Some((&*arrow.params, arrow.span.start)),
+            Expression::FunctionExpression(func) => Some((&*func.params, func.span.start)),
+            _ => None,
+        })
+}
+
 impl ModuleInfoExtractor {
     /// Reset the parameter-object source state of the previous program.
     pub(super) fn reset_param_object_sources(&mut self) {
@@ -28,10 +41,13 @@ impl ModuleInfoExtractor {
         self.trpc_named_handlers.clear();
     }
 
-    pub(super) fn register_trpc_handler_params(
+    /// Record the `input` of an RPC handler as `source_path`, for a destructured
+    /// parameter and for a parameter object such as `opts.input`.
+    pub(super) fn register_input_handler_params(
         &mut self,
         params: &FormalParameters<'_>,
         fn_span_start: u32,
+        source_path: &'static str,
     ) {
         if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
@@ -41,13 +57,11 @@ impl ModuleInfoExtractor {
         };
         match &first.pattern {
             BindingPattern::ObjectPattern(_) => {
-                self.record_named_param_source(params, &["input"], TRPC_INPUT_SOURCE);
+                self.record_named_param_source(params, &["input"], source_path);
             }
             BindingPattern::BindingIdentifier(id) => {
-                self.pending_param_object_sources.insert(
-                    fn_span_start,
-                    (id.name.to_string(), "input", TRPC_INPUT_SOURCE),
-                );
+                self.pending_param_object_sources
+                    .insert(fn_span_start, (id.name.to_string(), "input", source_path));
             }
             _ => {}
         }
@@ -63,10 +77,18 @@ impl ModuleInfoExtractor {
         }
         match unwrap_parens(init) {
             Expression::ArrowFunctionExpression(arrow) => {
-                self.register_trpc_handler_params(&arrow.params, arrow.span.start);
+                self.register_input_handler_params(
+                    &arrow.params,
+                    arrow.span.start,
+                    TRPC_INPUT_SOURCE,
+                );
             }
             Expression::FunctionExpression(func) => {
-                self.register_trpc_handler_params(&func.params, func.span.start);
+                self.register_input_handler_params(
+                    &func.params,
+                    func.span.start,
+                    TRPC_INPUT_SOURCE,
+                );
             }
             _ => {}
         }
@@ -77,7 +99,7 @@ impl ModuleInfoExtractor {
             && let Some(id) = func.id.as_ref()
             && self.trpc_named_handlers.contains(id.name.as_str())
         {
-            self.register_trpc_handler_params(&func.params, func.span.start);
+            self.register_input_handler_params(&func.params, func.span.start, TRPC_INPUT_SOURCE);
         }
         self.enter_param_object_scope(func.span.start, &func.params)
     }

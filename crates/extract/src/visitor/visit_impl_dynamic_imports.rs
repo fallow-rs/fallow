@@ -213,6 +213,11 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     /// of scoped entries aligned with `nested_declaration_stack`.
     pub(in crate::visitor) kit_resolver_bindings:
         FxHashMap<String, Vec<super::ScopedApiBinding<super::KitResolverBindingKind>>>,
+    /// Bindings of `@orpc/server` procedure builders or namespaces, stored per
+    /// local name as a stack of scoped entries aligned with
+    /// `nested_declaration_stack`.
+    pub(in crate::visitor) orpc_bindings:
+        FxHashMap<String, Vec<super::ScopedApiBinding<super::visit_node_runtime::OrpcBindingKind>>>,
     /// The calls whose value an enclosing call reads as a directory or as the
     /// path of a file, by span.
     pub(in crate::visitor) kit_resolver_argument_uses:
@@ -251,6 +256,12 @@ impl ConstSpecifierScopes {
         }
         if !self.kit_resolver_bindings.is_empty() {
             self.kit_resolver_bindings.retain(|_, entries| {
+                entries.retain(|entry| entry.depth <= open_frames);
+                !entries.is_empty()
+            });
+        }
+        if !self.orpc_bindings.is_empty() {
+            self.orpc_bindings.retain(|_, entries| {
                 entries.retain(|entry| entry.depth <= open_frames);
                 !entries.is_empty()
             });
