@@ -449,7 +449,7 @@ fn hooks_namespace_validation_respects_json_format() {
         json["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("--agent, --user, --gitignore-claude, --strict, and --no-strict"),
+            .contains("--agent, --user, --gitignore-claude, --strict, --no-strict, --local-only, and --no-local-only"),
         "unexpected error payload: {json}"
     );
 }

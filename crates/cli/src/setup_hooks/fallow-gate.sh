@@ -13,6 +13,11 @@ set -euo pipefail
 # gate cannot run the audit. The values 0, false, no and off keep the default.
 # An install with --strict turns on strict mode in this script (GATE_STRICT
 # below). A non-empty FALLOW_GATE_STRICT overrides the value of the script.
+# Set FALLOW_GATE_LOCAL_ONLY=1 on a project-scope gate to run only the project's
+# own fallow (node_modules/.bin/fallow or Yarn PnP) and block (exit 2) when it
+# is missing instead of falling back to PATH or npx. An install with
+# --local-only turns on local-only mode in this script (GATE_LOCAL_ONLY below).
+# A non-empty FALLOW_GATE_LOCAL_ONLY overrides the value of the script.
 # Set FALLOW_GATE_DEBUG=1 to also log when a command is skipped because it is
 # not classified as a git commit or push.
 #
@@ -77,6 +82,10 @@ GIT_WRITE=0
 # 1 when `fallow setup agent install --strict` wrote this script. A team commits
 # the script, so strict mode applies to each user of the repository.
 GATE_STRICT='@@FALLOW_GATE_STRICT@@'
+# 1 when `fallow setup agent install --local-only` or
+# `fallow setup hooks install --target agent --local-only` wrote this script.
+# Restricts a project-scope gate to the project's own fallow install.
+GATE_LOCAL_ONLY='@@FALLOW_GATE_LOCAL_ONLY@@'
 
 GATE_EVENT='@@FALLOW_GATE_EVENT@@'
 # Grok Build blocks malformed responses. Cover every early exit, even
@@ -149,6 +158,56 @@ gate_split_lines() {
   # Intentional word splitting at new lines.
   # shellcheck disable=SC2206
   GATE_LINES=($1)
+}
+
+# Returns 0 when this project-scope gate runs only the project's own fallow
+# install (installed with --local-only or FALLOW_GATE_LOCAL_ONLY=1).
+gate_local_only() {
+  [ "$GATE_SCOPE" = project ] || return 1
+  local local_only="${FALLOW_GATE_LOCAL_ONLY:-}"
+  # Only the exact value of an install counts, so a script with an unfilled
+  # placeholder keeps the default.
+  if [ -z "$local_only" ] && [ "$GATE_LOCAL_ONLY" = 1 ]; then
+    local_only=1
+  fi
+  shopt -s nocasematch
+  case "$local_only" in
+    "" | 0 | false | no | off) local_only="" ;;
+  esac
+  shopt -u nocasematch
+  [ -n "$local_only" ]
+}
+
+# Sets VERSION_RAW when the command after the description prints a fallow
+# version. A launcher that cannot start (for example an npm shim whose package
+# is gone) fails here, so the caller tries the next install. The first failed
+# launcher and its first error line stay in BROKEN_DESC and BROKEN_ERR.
+BROKEN_DESC=""
+BROKEN_ERR=""
+fallow_runs() {
+  local desc="$1"
+  shift
+  if VERSION_RAW="$("$@" --version 2>/dev/null)" && [[ "$VERSION_RAW" == fallow* ]]; then
+    return 0
+  fi
+  if [ -z "$BROKEN_DESC" ]; then
+    BROKEN_DESC="$desc"
+    BROKEN_ERR="$({ "$@" --version 2>&1 >/dev/null || true; } | { IFS= read -r line || true; printf '%s' "$line"; })"
+  fi
+  return 1
+}
+
+# Blocks a git write when a local-only project gate cannot find the project's
+# fallow install.
+gate_block_missing_local_fallow() {
+  local local_path="${GATE_INSTALL_ROOT:+$GATE_INSTALL_ROOT/}node_modules/.bin/fallow"
+  local source="FALLOW_GATE_LOCAL_ONLY is set"
+  if [ -z "${FALLOW_GATE_LOCAL_ONLY:-}" ] && [ "$GATE_LOCAL_ONLY" = 1 ]; then
+    source="this gate was installed with --local-only"
+  fi
+  gate_block "fallow-gate: blocked: the project's fallow is not installed at $local_path ($source)." \
+    "fallow-gate: run your package manager's install (for example npm install, pnpm install, yarn install, or bun install)." \
+    "fallow-gate: set FALLOW_GATE_LOCAL_ONLY=0 to allow falling back to fallow on PATH."
 }
 
 # Ends the gate when it cannot run the audit of a git write. $1 names the
@@ -664,8 +723,11 @@ gate_check_targets() {
   GATE_TARGET_EXCLUDED=(${saved[@]+"${saved[@]}"})
   gate_filter_path
   for tool in "$@"; do
-    # The recorded fallow runs before the fallow on PATH.
-    [ "$tool" != fallow ] || [ -z "$GATE_LOCAL_FALLOW" ] || continue
+    # The recorded fallow runs before the fallow on PATH, and a local-only gate
+    # never runs fallow from PATH.
+    if [ "$tool" = fallow ] && { [ -n "$GATE_LOCAL_FALLOW" ] || gate_local_only; }; then
+      continue
+    fi
     before="$(gate_find_tool "$tool" "$wide" || true)"
     after="$(gate_find_tool "$tool" "$PATH" || true)"
     if [ -n "$before" ] && [ "$after" != "$before" ]; then
@@ -875,20 +937,59 @@ gate_try_json_runner() {
   GATE_JSON_RUNNER=("$@")
 }
 
+# Returns 0 when $1 or an ancestor up to the git root holds a Yarn Plug'n'Play
+# manifest (.pnp.cjs, .pnp.js, or .pnp.mjs).
+gate_has_yarn_pnp() {
+  local dir="$1" parent
+  [ -n "$dir" ] || return 1
+  while :; do
+    if [ -f "$dir/.pnp.cjs" ] || [ -f "$dir/.pnp.js" ] || [ -f "$dir/.pnp.mjs" ]; then
+      return 0
+    fi
+    [ ! -e "$dir/.git" ] || return 1
+    case "$dir" in
+      / | [A-Za-z]:/ | [A-Za-z]: | "") return 1 ;;
+    esac
+    parent="${dir%/*}"
+    [ -n "$parent" ] || parent=/
+    [ "$parent" != "$dir" ] || return 1
+    dir="$parent"
+  done
+}
+
+gate_try_yarn_json_runner() {
+  local anchor="$1" yarn_bin
+  [ -n "$anchor" ] && [ -f "$anchor/package.json" ] &&
+    command -v yarn >/dev/null 2>&1 && ! gate_runner_excluded yarn || return 1
+  GATE_RAN_TOOLS+=(yarn)
+  yarn_bin="$(CDPATH='' cd -P "$anchor" && yarn bin fallow 2>/dev/null)" &&
+    [ -n "$yarn_bin" ] &&
+    gate_try_json_runner report "$anchor" yarn exec fallow --
+}
+
 # The reader uses the order of the audit runner below: the trusted fallow of
-# the install, then the fallow on PATH, then the package manager of the
-# install root (project scope only).
+# the install, then Yarn Plug'n'Play when a .pnp.* manifest exists (project
+# scope only), then (unless local-only) the fallow on PATH, then non-PnP yarn
+# and npx --no-install in the install root.
 gate_find_json_runner() {
-  local anchor
+  local anchor="$GATE_INSTALL_ROOT" has_pnp=0
   if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_LOCAL_FALLOW"; then
     return 0
+  fi
+  if [ -n "$anchor" ] && gate_has_yarn_pnp "$anchor"; then
+    has_pnp=1
+    if gate_try_yarn_json_runner "$anchor"; then
+      return 0
+    fi
+  fi
+  if gate_local_only; then
+    return 1
   fi
   if [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner report "$PWD" "$GATE_PATH_FALLOW"; then
     return 0
   fi
-  anchor="$GATE_INSTALL_ROOT"
   [ -n "$anchor" ] && [ -f "$anchor/package.json" ] || return 1
-  if command -v yarn >/dev/null 2>&1 && gate_try_json_runner report "$anchor" yarn exec fallow --; then
+  if [ "$has_pnp" -eq 0 ] && gate_try_yarn_json_runner "$anchor"; then
     return 0
   fi
   command -v npx >/dev/null 2>&1 && gate_try_json_runner report "$anchor" npx --no-install fallow
@@ -3034,17 +3135,24 @@ else
     fi
     GATE_REST="${GATE_REST#*"$GATE_MATCH"}"
   done
-  GATE_PATH_FALLOW="$(gate_find_fallow || true)"
-  GATE_RAN_TOOLS+=(readlink)
+  if ! gate_local_only; then
+    GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+    GATE_RAN_TOOLS+=(readlink)
+  fi
   if [ -n "$GATE_LOCAL_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_LOCAL_FALLOW"; then
     GATE_INPUT_READER="$GATE_LOCAL_FALLOW"
   elif GATE_INPUT_READER="$(gate_which jq)"; then
     GATE_RAN_TOOLS+=(jq)
-  elif [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_PATH_FALLOW"; then
+  elif ! gate_local_only && [ -n "$GATE_PATH_FALLOW" ] && gate_try_json_runner input "$PWD" "$GATE_PATH_FALLOW"; then
     GATE_INPUT_READER="$GATE_PATH_FALLOW"
   else
     GATE_INPUT_READER=""
     if gate_input_can_write "$INPUT"; then
+      if gate_local_only; then
+        local_path="${GATE_INSTALL_ROOT:+$GATE_INSTALL_ROOT/}node_modules/.bin/fallow"
+        gate_block "fallow-gate: blocked: the hook input needs jq or the project's fallow at $local_path to read it, and the command can be a git commit or push." \
+          "fallow-gate: install jq, or run your package manager's install (for example npm install, pnpm install, yarn install, or bun install)."
+      fi
       gate_block "fallow-gate: blocked: the hook input needs jq or a fallow outside the project to read it, and the command can be a git commit or push." \
         "fallow-gate: install jq, or install fallow outside the project."
     fi
@@ -3147,7 +3255,9 @@ done
 gate_check_targets fallow git ${GATE_RAN_TOOLS[@]+"${GATE_RAN_TOOLS[@]}"}
 # A later audit root can add a tree after the programs below ran.
 GATE_RAN_TOOLS+=(readlink dirname basename)
-GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+if ! gate_local_only; then
+  GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+fi
 if [ "${#GATE_JSON_RUNNER[@]}" -gt 0 ] && gate_runner_excluded "${GATE_JSON_RUNNER[0]}"; then
   GATE_JSON_RUNNER=()
   GATE_JSON_DIR=""
@@ -3164,6 +3274,22 @@ if [ "${#GATE_JSON_RUNNER[@]}" -eq 0 ]; then
 fi
 GATE_CHECKED_COUNT="$GATE_TARGET_COUNT"
 if [ "${#GATE_JSON_RUNNER[@]}" -eq 0 ] && ! command -v jq >/dev/null 2>&1; then
+  if gate_local_only; then
+    if [ -n "$GATE_LOCAL_FALLOW" ]; then
+      if ! fallow_runs "$GATE_LOCAL_FALLOW" "$GATE_LOCAL_FALLOW"; then
+        gate_block "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})." \
+          "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
+      fi
+    elif [ -n "$GATE_INSTALL_ROOT" ] && gate_has_yarn_pnp "$GATE_INSTALL_ROOT" &&
+      command -v yarn >/dev/null 2>&1 && ! gate_runner_excluded yarn &&
+      YARN_BIN="$(CDPATH='' cd -P "$GATE_INSTALL_ROOT" && yarn bin fallow 2>/dev/null)" &&
+      [ -n "$YARN_BIN" ] &&
+      (CDPATH='' cd -P "$GATE_INSTALL_ROOT" && fallow_runs "yarn exec fallow" yarn exec fallow --); then
+      :
+    else
+      gate_block_missing_local_fallow
+    fi
+  fi
   gate_skip_audit "no native JSON reader or jq found" "upgrade fallow on PATH or install it in the project, for example with the install command of the project package manager."
 fi
 
@@ -3582,14 +3708,18 @@ if [ "$GATE_TARGET_COUNT" -gt "$GATE_CHECKED_COUNT" ]; then
   if [ "${#GATE_JSON_RUNNER[@]}" -gt 0 ] && gate_runner_excluded "${GATE_JSON_RUNNER[0]}"; then
     GATE_JSON_RUNNER=()
     GATE_JSON_DIR=""
-    GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+    if ! gate_local_only; then
+      GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+    fi
     gate_find_json_runner || true
   fi
   GATE_CHECK_TOOLS=(fallow git "${GATE_RAN_TOOLS[@]}")
   [ "${#GATE_JSON_RUNNER[@]}" -gt 0 ] || GATE_CHECK_TOOLS+=(jq)
   gate_check_targets "${GATE_CHECK_TOOLS[@]}"
 fi
-GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+if ! gate_local_only; then
+  GATE_PATH_FALLOW="$(gate_find_fallow || true)"
+fi
 
 # Lists the findings that caused a fail verdict, one line each, from the
 # `fallow audit --format json` report on stdin. A finding is an object with an
@@ -3735,41 +3865,29 @@ print_block_message() {
   } >&2
 }
 
-# Sets VERSION_RAW when the command after the description prints a fallow
-# version. A launcher that cannot start (for example an npm shim whose package
-# is gone) fails here, so the caller tries the next install. The first failed
-# launcher and its first error line stay in BROKEN_DESC and BROKEN_ERR.
-BROKEN_DESC=""
-BROKEN_ERR=""
-fallow_runs() {
-  local desc="$1"
-  shift
-  if VERSION_RAW="$("$@" --version 2>/dev/null)" && [[ "$VERSION_RAW" == fallow* ]]; then
-    return 0
-  fi
-  if [ -z "$BROKEN_DESC" ]; then
-    BROKEN_DESC="$desc"
-    BROKEN_ERR="$({ "$@" --version 2>&1 >/dev/null || true; } | { IFS= read -r line || true; printf '%s' "$line"; })"
-  fi
-  return 1
-}
-
 run_audit() {
   # The gate runs only a fallow that the install trusts, in this order:
   #   1. The trusted fallow of the install (GATE_LOCAL_FALLOW): the fallow that
   #      wrote a user-scope gate, or the launcher in the node_modules of the
   #      install root of a project-scope gate.
-  #   2. The fallow on PATH.
-  #   3. Project scope only, when the audit root is the install root: Yarn
-  #      Plug'n'Play and `npx --no-install`, which resolve the install of the
-  #      project.
+  #   2. Project scope only, when the audit root is the install root and a
+  #      Yarn Plug'n'Play manifest (.pnp.cjs, .pnp.js, or .pnp.mjs) exists at
+  #      or above it up to the git root: `yarn bin fallow` + `yarn exec fallow --`.
+  #   3. Unless local-only mode is active: the fallow on PATH.
+  #   4. Unless local-only mode is active, project scope only, when the audit
+  #      root is the install root: non-PnP `yarn exec fallow --` and
+  #      `npx --no-install fallow` (skipped in local-only mode because `npx`
+  #      falls back to PATH when node_modules/.bin/fallow is missing).
   # The gate does not run a launcher of the audited tree or of its parents.
   # Keep this order in step with `agent status` and with the plugin gate of
   # fallow-skills.
-  local package_runner=0
+  local package_runner=0 has_pnp=0
   if [ "$GATE_SCOPE" = project ] && [ -n "$GATE_INSTALL_ROOT" ] &&
     [ "$(pwd -P)" = "$GATE_INSTALL_ROOT" ]; then
     package_runner=1
+    if gate_has_yarn_pnp "$GATE_INSTALL_ROOT"; then
+      has_pnp=1
+    fi
   fi
   if [ "$GATE_SCOPE" = project ]; then
     BIN_FIX="update the fallow devDependency of the project (for example npm install -D fallow@latest)"
@@ -3779,23 +3897,30 @@ run_audit() {
   if [ -n "$GATE_LOCAL_FALLOW" ] && fallow_runs "$GATE_LOCAL_FALLOW" "$GATE_LOCAL_FALLOW"; then
     RUNNER=("$GATE_LOCAL_FALLOW")
     BIN_DESC="$GATE_LOCAL_FALLOW"
-  elif [ -n "$GATE_PATH_FALLOW" ] && fallow_runs "$GATE_PATH_FALLOW" "$GATE_PATH_FALLOW"; then
+  elif [ "$package_runner" -eq 1 ] && [ "$has_pnp" -eq 1 ] && command -v yarn >/dev/null 2>&1 && ! gate_runner_excluded yarn && YARN_BIN="$(yarn bin fallow 2>/dev/null)" && [ -n "$YARN_BIN" ] && fallow_runs "yarn exec fallow" yarn exec fallow --; then
+    # Yarn Plug'n'Play has no node_modules/.bin at all, so neither the launcher
+    # check above nor npx can see the install. Checked before PATH only when a
+    # .pnp.* manifest exists so non-PnP repos never invoke yarn/corepack first.
+    RUNNER=(yarn exec fallow --)
+    BIN_DESC="yarn exec fallow"
+  elif ! gate_local_only && [ -n "$GATE_PATH_FALLOW" ] && fallow_runs "$GATE_PATH_FALLOW" "$GATE_PATH_FALLOW"; then
     RUNNER=("$GATE_PATH_FALLOW")
     BIN_DESC="$GATE_PATH_FALLOW"
     BIN_FIX="upgrade the fallow on PATH (for example npm install -g fallow@latest or cargo install fallow-cli)"
-  elif [ "$package_runner" -eq 1 ] && command -v yarn >/dev/null 2>&1 && YARN_BIN="$(yarn bin fallow 2>/dev/null)" && [ -n "$YARN_BIN" ] && fallow_runs "yarn exec fallow" yarn exec fallow --; then
-    # Yarn Plug'n'Play has no node_modules/.bin at all, so neither the launcher
-    # check above nor npx can see the install.
+  elif ! gate_local_only && [ "$package_runner" -eq 1 ] && [ "$has_pnp" -eq 0 ] && command -v yarn >/dev/null 2>&1 && ! gate_runner_excluded yarn && YARN_BIN="$(yarn bin fallow 2>/dev/null)" && [ -n "$YARN_BIN" ] && fallow_runs "yarn exec fallow" yarn exec fallow --; then
     RUNNER=(yarn exec fallow --)
     BIN_DESC="yarn exec fallow"
-  elif [ "$package_runner" -eq 1 ] && command -v npx >/dev/null 2>&1 && VERSION_RAW="$(npx --no-install fallow --version 2>/dev/null || true)" && [[ "$VERSION_RAW" == fallow* ]]; then
+  elif ! gate_local_only && [ "$package_runner" -eq 1 ] && command -v npx >/dev/null 2>&1 && VERSION_RAW="$(npx --no-install fallow --version 2>/dev/null || true)" && [[ "$VERSION_RAW" == fallow* ]]; then
     # npx also fails when no install exists, so a failed probe here does not
-    # count as a broken launcher.
+    # count as a broken launcher. Skipped in local-only mode because npx
+    # searches PATH when node_modules/.bin/fallow is missing.
     RUNNER=(npx --no-install fallow)
     BIN_DESC="npx --no-install fallow"
   elif [ -n "$BROKEN_DESC" ]; then
     gate_block "fallow-gate: blocked: $BROKEN_DESC cannot print its fallow version (${BROKEN_ERR:-no error output})." \
       "fallow-gate: the audit cannot run. Reinstall fallow, for example with the install command of the project package manager."
+  elif gate_local_only; then
+    gate_block_missing_local_fallow
   else
     if [ "$GATE_SCOPE" = project ]; then
       gate_skip_audit "fallow binary not found (tried the node_modules/.bin of the install root, PATH, yarn and npx --no-install)" \

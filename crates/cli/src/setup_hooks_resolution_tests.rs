@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
-use super::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
+use super::{
+    FALLOW_GATE_SCRIPT, render_gate_script, render_local_only_gate_script, rendered_gate_script,
+};
 
 /// Runs the rendered project-scope gate from inside `project`, installed at
 /// `project/.claude/hooks/fallow-gate.sh`, with `PATH` reduced to
@@ -1845,3 +1847,6 @@ fn gate_strict_mode_blocks_on_an_unexpected_audit_exit() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("fallow audit exited 3"), "{stderr}");
 }
+
+#[path = "setup_hooks_local_only_tests.rs"]
+mod local_only_tests;

@@ -189,6 +189,7 @@ fn multi_harness_agent_install_and_uninstall_refuse_atomically_on_edited_gate() 
         flags: AgentInstallFlags::ROOT_EXPLICIT,
         without: &[],
         strict: None,
+        local_only: None,
     };
     assert_eq!(
         run_agent_install(
@@ -248,6 +249,7 @@ fn multi_harness_agent_install_and_uninstall_refuse_atomically_on_edited_gate() 
         flags: AgentInstallFlags::ROOT_EXPLICIT,
         without: &[],
         strict: None,
+        local_only: None,
     };
     assert_eq!(
         run_agent_install(
@@ -377,6 +379,7 @@ fn render_historical_template(template: &str, user: bool, shell_event: bool) -> 
             if user { "/usr/local/bin/fallow" } else { "" },
         )
         .replace("@@FALLOW_GATE_STRICT@@", "")
+        .replace("@@FALLOW_GATE_LOCAL_ONLY@@", "")
 }
 
 fn assert_historical_template_round_trip(rev: &str, template: &str, has_event: bool) {

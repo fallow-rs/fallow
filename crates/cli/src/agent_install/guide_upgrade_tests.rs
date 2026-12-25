@@ -13,6 +13,7 @@ fn ctx(root: &Path, flags: CtxFlags) -> Ctx {
         home: None,
         flags,
         strict: None,
+        local_only: None,
         mode: Mode::Install,
     }
 }

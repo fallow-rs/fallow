@@ -80,6 +80,14 @@ pub enum HooksCli {
         #[arg(long, help_heading = "Gates")]
         no_strict: bool,
 
+        /// With `--target agent` (project scope), restrict the commit gate script to the project's own fallow install (`node_modules/.bin/fallow` or Yarn PnP) and block if it is missing instead of falling back to `PATH`. Reinstalling without this flag keeps the script's current setting.
+        #[arg(long, help_heading = "Gates", conflicts_with = "no_local_only")]
+        local_only: bool,
+
+        /// With `--target agent`, allow the commit gate script to fall back to `fallow` on `PATH`.
+        #[arg(long, help_heading = "Gates")]
+        no_local_only: bool,
+
         /// With `--target git`, run `fallow config baselines prune` before the audit and stage any updated baseline files. A failed prune never blocks the commit, though pruning runs a full-project analysis on each commit.
         ///
         /// Skipped if the working tree has unstaged or untracked changes, or for partial commits with explicit paths.
@@ -381,6 +389,8 @@ fn run_hooks_install(
         gitignore_claude,
         strict,
         no_strict,
+        local_only,
+        no_local_only,
         prune_baselines,
     } = *install
     else {
@@ -389,9 +399,16 @@ fn run_hooks_install(
 
     match target {
         HooksTargetArg::Git => {
-            if agent.is_some() || user || gitignore_claude || strict || no_strict {
+            if agent.is_some()
+                || user
+                || gitignore_claude
+                || strict
+                || no_strict
+                || local_only
+                || no_local_only
+            {
                 return emit_input_error_with_style(
-                    "--agent, --user, --gitignore-claude, --strict, and --no-strict are only valid with `fallow setup hooks install --target agent`",
+                    "--agent, --user, --gitignore-claude, --strict, --no-strict, --local-only, and --no-local-only are only valid with `fallow setup hooks install --target agent`",
                     output,
                     json_style,
                 );
@@ -422,6 +439,13 @@ fn run_hooks_install(
                     json_style,
                 );
             }
+            if user && (local_only || no_local_only) {
+                return emit_input_error_with_style(
+                    "--local-only and --no-local-only only apply to project-scope gates; remove --user",
+                    output,
+                    json_style,
+                );
+            }
             let opts = setup_hooks::SetupHooksOptions {
                 root,
                 agent,
@@ -433,6 +457,7 @@ fn run_hooks_install(
                 }),
                 home: None,
                 strict: setup_hooks::strict_choice(strict, no_strict),
+                local_only: setup_hooks::local_only_choice(local_only, no_local_only),
             };
             run_agent_hooks(
                 &opts,
@@ -504,6 +529,7 @@ fn run_hooks_uninstall(
                 }),
                 home: None,
                 strict: None,
+                local_only: None,
             };
             run_agent_hooks(
                 &opts,

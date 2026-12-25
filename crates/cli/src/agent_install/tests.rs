@@ -9,6 +9,7 @@ pub(super) fn ctx(root: &Path, mode: Mode) -> Ctx {
         home: None,
         flags: CtxFlags::empty(),
         strict: None,
+        local_only: None,
         mode,
     }
 }
@@ -800,11 +801,9 @@ fn user_mcp_entries_use_an_absolute_launcher_outside_the_project() {
     );
 
     let ctx = Ctx {
-        root: project,
         home: Some(home.clone()),
         flags: CtxFlags::USER,
-        strict: None,
-        mode: Mode::Install,
+        ..ctx(&project, Mode::Install)
     };
     let steps = mcp::install(
         &ctx,

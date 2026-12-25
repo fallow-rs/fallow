@@ -35,12 +35,14 @@ mod script;
 pub mod user_launcher;
 use render::posix_single_quote;
 #[cfg(test)]
-pub use render::{FALLOW_GATE_SCRIPT, render_gate_script, rendered_gate_script};
 pub use render::{
-    GateScope, is_generated_gate_script, is_strict_gate_script, is_unmodified_gate_script,
-    is_user_scope_gate_script, render_event_script,
+    FALLOW_GATE_SCRIPT, render_gate_script, render_local_only_gate_script, rendered_gate_script,
 };
-pub use script::strict_choice;
+pub use render::{
+    GateScope, is_generated_gate_script, is_local_only_gate_script, is_strict_gate_script,
+    is_unmodified_gate_script, is_user_scope_gate_script, render_event_script,
+};
+pub use script::{local_only_choice, strict_choice};
 
 /// Static content of `.claude/settings.json` when no prior file exists.
 pub const CLAUDE_SETTINGS_DEFAULT: &str = include_str!("setup_hooks/settings.json");
@@ -1331,6 +1333,7 @@ mod tests {
             flags: SetupHooksFlags::empty(),
             home: None,
             strict: None,
+            local_only: None,
         }
     }
 
@@ -2257,32 +2260,6 @@ mod tests {
 
         assert!(tmp.path().join(".claude/settings.json").is_file());
         assert!(tmp.path().join(".claude/hooks/fallow-gate.sh").is_file());
-    }
-
-    #[test]
-    fn strict_flag_writes_strict_mode_and_a_reinstall_keeps_it() {
-        let tmp = tempdir().unwrap();
-        let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
-        let install = |strict: Option<bool>| {
-            let mut o = opts(tmp.path());
-            o.agent = Some(HookAgentArg::Claude);
-            o.strict = strict;
-            assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
-            is_strict_gate_script(&std::fs::read_to_string(&script).unwrap())
-        };
-
-        assert!(!install(None), "a new script is not strict");
-        assert!(install(Some(true)));
-        assert!(
-            install(None),
-            "a reinstall without a flag keeps strict mode"
-        );
-        assert!(!install(Some(false)));
-        assert!(!install(None));
-        assert_eq!(
-            std::fs::read_to_string(&script).unwrap(),
-            rendered_gate_script()
-        );
     }
 
     fn read_json(path: &Path) -> serde_json::Value {

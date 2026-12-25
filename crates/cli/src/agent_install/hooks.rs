@@ -103,6 +103,7 @@ fn hook_options(ctx: &Ctx, agent: HookAgentArg, dry_run: bool) -> SetupHooksOpti
         }),
         home: ctx.home.as_deref(),
         strict: ctx.strict,
+        local_only: ctx.local_only,
     }
 }
 

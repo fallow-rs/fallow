@@ -488,6 +488,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         None,
         "Commit gate (installed by fallow setup agent install): set to 1 to block git commit or push if the commit gate cannot run the audit (for example, if fallow is missing). Values 0, false, no, or off keep the fail-open default. Any non-empty value overrides the strict setting written by fallow setup agent install --strict. Not read by the fallow binary.",
     ),
+    var(
+        "FALLOW_GATE_LOCAL_ONLY",
+        COMMIT_GATE,
+        None,
+        "Commit gate (installed by fallow setup agent install): set to 1 on a project-scope gate to run only the project's own fallow install (node_modules/.bin/fallow or Yarn PnP) and block if it is missing instead of falling back to PATH or npx. Values 0, false, no, or off allow falling back to PATH. Any non-empty value overrides the local-only setting written by fallow setup agent install --local-only. Not read by the fallow binary.",
+    ),
 ];
 
 #[cfg(test)]

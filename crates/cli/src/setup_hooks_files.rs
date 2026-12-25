@@ -6,7 +6,10 @@ use super::{
     merge_settings_value, read_optional_text,
     render::user_fallow_bin,
     render_event_script,
-    script::{existing_gate_is_strict, remove_gate_script, write_executable_script},
+    script::{
+        existing_gate_is_local_only, existing_gate_is_strict, remove_gate_script,
+        write_executable_script,
+    },
     serialize_settings, uninstall_hook_settings,
 };
 use std::io::Write;
@@ -344,7 +347,14 @@ impl GateTargets {
                 let strict = opts
                     .strict
                     .unwrap_or_else(|| existing_gate_is_strict(&self.script_path));
-                let script = render_event_script(user, bin.as_deref(), strict, shell_event);
+                let local_only = if user {
+                    false
+                } else {
+                    opts.local_only
+                        .unwrap_or_else(|| existing_gate_is_local_only(&self.script_path))
+                };
+                let script =
+                    render_event_script(scope, bin.as_deref(), strict, local_only, shell_event);
                 write_executable_script(
                     &self.script_path,
                     &script,

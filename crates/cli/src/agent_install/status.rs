@@ -67,22 +67,32 @@ enum NativeGateState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct GateRuntime {
     jq_missing: bool,
-    /// Native script identity and the reader evidence available without execution.
+    /// Native script identity, local-only flag, and reader evidence available without execution.
     native_gates: Vec<(String, NativeGateState)>,
+    /// Installed project-scope gate scripts that restrict execution to the project's own fallow.
+    local_only_gates: Vec<String>,
     /// Version reported by the `fallow` on PATH when it is not this build.
     path_version: Option<String>,
 }
 
 impl GateRuntime {
     fn probe(root: &Path, hooks: &crate::setup_hooks::HooksStatusReport) -> Self {
+        let mut native_gates = Vec::new();
+        let mut local_only_gates = Vec::new();
+        for status in [&hooks.claude, &hooks.codex_gate, &hooks.grok] {
+            if let Some((path, state, local_only)) =
+                native_gate_probe(root, status, crate::setup_hooks::GateScope::Project)
+            {
+                if local_only {
+                    local_only_gates.push(path.clone());
+                }
+                native_gates.push((path, state));
+            }
+        }
         Self {
             jq_missing: mcp::find_on_path("jq").is_none(),
-            native_gates: [&hooks.claude, &hooks.codex_gate, &hooks.grok]
-                .into_iter()
-                .filter_map(|status| {
-                    native_gate_probe(root, status, crate::setup_hooks::GateScope::Project)
-                })
-                .collect(),
+            native_gates,
+            local_only_gates,
             path_version: path_fallow_drift(root),
         }
     }
@@ -102,6 +112,9 @@ impl GateRuntime {
                 _ => return Some(GateBlocker::JqMissing),
             }
         }
+        if self.local_only_gates.iter().any(|gate| gate == path) {
+            return None;
+        }
         self.path_version.clone().map(GateBlocker::PathVersion)
     }
 }
@@ -110,7 +123,7 @@ fn native_gate_probe(
     root: &Path,
     status: &crate::setup_hooks::HookSurfaceStatus,
     scope: crate::setup_hooks::GateScope,
-) -> Option<(String, NativeGateState)> {
+) -> Option<(String, NativeGateState, bool)> {
     if !(status.installed || (status.managed_block_present && status.user_edited)) {
         return None;
     }
@@ -126,12 +139,35 @@ fn native_gate_probe(
         scope,
         status.path.starts_with(".cursor/"),
     ) {
-        return Some((status.path.clone(), NativeGateState::Modified));
+        return Some((status.path.clone(), NativeGateState::Modified, false));
     }
-    Some((status.path.clone(), native_reader_inventory(root)))
+    let local_only = scope == crate::setup_hooks::GateScope::Project
+        && crate::setup_hooks::is_local_only_gate_script(&text);
+    Some((
+        status.path.clone(),
+        native_reader_inventory(root, local_only),
+        local_only,
+    ))
 }
 
-fn native_reader_inventory(root: &Path) -> NativeGateState {
+fn has_yarn_pnp(root: &Path) -> bool {
+    let mut dir = Some(root);
+    while let Some(current) = dir {
+        if current.join(".pnp.cjs").is_file()
+            || current.join(".pnp.js").is_file()
+            || current.join(".pnp.mjs").is_file()
+        {
+            return true;
+        }
+        if current.join(".git").exists() {
+            return false;
+        }
+        dir = current.parent();
+    }
+    false
+}
+
+fn native_reader_inventory(root: &Path, local_only: bool) -> NativeGateState {
     let current = std::env::current_exe()
         .ok()
         .and_then(|path| dunce::canonicalize(path).ok());
@@ -144,12 +180,22 @@ fn native_reader_inventory(root: &Path) -> NativeGateState {
             NativeGateState::Unverified
         }
     };
-    // The gate tries the launcher of its install root, then the fallow on
-    // PATH, then the package manager of the install root. It never uses a
-    // launcher of a parent directory.
+    // The gate tries the launcher of its install root, then Yarn PnP when a
+    // `.pnp.*` manifest exists, then (unless local-only) the fallow on PATH,
+    // then non-PnP yarn and npx --no-install. It never uses a launcher of a
+    // parent directory.
     let local = root.join("node_modules/.bin/fallow");
     if is_executable_file(&local) {
         return candidate_state(&local);
+    }
+    if has_yarn_pnp(root)
+        && mcp::find_on_path("yarn").is_some()
+        && root.join("package.json").is_file()
+    {
+        return NativeGateState::Unverified;
+    }
+    if local_only {
+        return NativeGateState::Missing;
     }
     if let Some(path) = mcp::find_on_path("fallow") {
         return candidate_state(&path);
@@ -1104,6 +1150,7 @@ mod tests {
             flags: crate::setup_hooks::SetupHooksFlags::empty(),
             home: None,
             strict: None,
+            local_only: None,
         };
         crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
             .unwrap()
@@ -1174,6 +1221,7 @@ mod tests {
         let runtime = GateRuntime {
             jq_missing: true,
             native_gates: Vec::new(),
+            local_only_gates: Vec::new(),
             path_version: None,
         };
         let row = hook_row(
@@ -1214,6 +1262,7 @@ mod tests {
                         NativeGateState::Missing
                     },
                 )],
+                local_only_gates: Vec::new(),
                 path_version: None,
             };
             let row = hook_row(
@@ -1242,6 +1291,7 @@ mod tests {
         let runtime = GateRuntime {
             jq_missing: false,
             native_gates: Vec::new(),
+            local_only_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
         let row = hook_row(
@@ -1272,6 +1322,7 @@ mod tests {
         let runtime = GateRuntime {
             jq_missing: true,
             native_gates: Vec::new(),
+            local_only_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
         let row = hook_row(Some(Harness::Claude), &status, false, &runtime);
@@ -1297,6 +1348,7 @@ mod tests {
         let runtime = GateRuntime {
             jq_missing: true,
             native_gates: Vec::new(),
+            local_only_gates: Vec::new(),
             path_version: Some("3.17.0".to_string()),
         };
         let row = hook_row(Some(Harness::Codex), &status, false, &runtime);
@@ -1428,6 +1480,43 @@ mod tests {
                 NativeGateState::Modified
             );
         }
+    }
+
+    #[test]
+    fn local_only_native_gate_matches_the_template_and_ignores_path_drift() {
+        for strict in [false, true] {
+            let local_only = crate::setup_hooks::render_local_only_gate_script(strict, true);
+            assert_ne!(
+                probe_installed_gate_for_scope(&local_only, crate::setup_hooks::GateScope::Project),
+                NativeGateState::Modified
+            );
+            let edited = local_only.replacen(
+                "GATE_LOCAL_ONLY='1'",
+                "GATE_LOCAL_ONLY='1'; touch /tmp/x",
+                1,
+            );
+            assert_eq!(
+                probe_installed_gate_for_scope(&edited, crate::setup_hooks::GateScope::Project),
+                NativeGateState::Modified
+            );
+        }
+        let runtime = GateRuntime {
+            jq_missing: false,
+            native_gates: vec![(
+                ".claude/hooks/fallow-gate.sh".to_string(),
+                NativeGateState::Missing,
+            )],
+            local_only_gates: vec![".claude/hooks/fallow-gate.sh".to_string()],
+            path_version: Some("3.17.0".to_string()),
+        };
+        let row = hook_row(
+            Some(Harness::Claude),
+            &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
+            &runtime,
+        );
+        assert_eq!(row.state, SurfaceState::Installed);
+        assert_eq!(row.blocker, None);
     }
 
     #[test]
@@ -1682,6 +1771,7 @@ mod tests {
                 flags: crate::setup_hooks::SetupHooksFlags::USER,
                 home: Some(home.path()),
                 strict: None,
+                local_only: None,
             };
             crate::setup_hooks::execute_agent_hooks(&opts, crate::setup_hooks::Mode::Install)
                 .unwrap();

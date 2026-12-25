@@ -266,6 +266,121 @@ fn install_strict_writes_strict_mode_into_the_gate() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `--local-only` writes local-only mode into a project-scope gate script, is
+/// repeated by the dry-run apply command, works alongside `--strict`, and is
+/// rejected with `--without hooks` or `--user`.
+#[test]
+fn install_local_only_writes_local_only_mode_into_the_gate() {
+    let dir = agent_temp_dir("local-only");
+    let home = dir.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let args = [
+        "install",
+        "--harness",
+        "codex",
+        "--without",
+        "mcp",
+        "--strict",
+        "--local-only",
+    ];
+
+    let dry = run_agent(&dir, &home, &[&args[..], &["--dry-run"]].concat());
+    assert_eq!(dry.code, 0, "stderr: {}", dry.stderr);
+    let json = crate::common::parse_json(&dry);
+    let command = json["next_actions"][0]["command"].as_str().unwrap();
+    assert!(
+        command.starts_with(
+            "fallow setup agent install --harness codex --without mcp --strict --local-only "
+        ),
+        "{command}"
+    );
+
+    let install = run_agent(&dir, &home, &args);
+    assert_eq!(install.code, 0, "stderr: {}", install.stderr);
+    let script = fs::read_to_string(dir.join(".codex/hooks/fallow-gate.sh")).unwrap();
+    assert!(script.lines().any(|line| line == "GATE_STRICT='1'"));
+    assert!(script.lines().any(|line| line == "GATE_LOCAL_ONLY='1'"));
+
+    let status = crate::common::run_fallow_raw(&[
+        "setup",
+        "hooks",
+        "status",
+        "--root",
+        dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    assert_eq!(status.code, 0, "stderr: {}", status.stderr);
+    let status_json = crate::common::parse_json(&status);
+    assert_eq!(status_json["hooks"]["codex_gate"]["installed"], true);
+    assert_eq!(status_json["hooks"]["codex_gate"]["user_edited"], false);
+
+    let refused_hooks = run_agent(
+        &dir,
+        &home,
+        &["install", "--without", "hooks", "--local-only"],
+    );
+    assert_eq!(refused_hooks.code, 2, "stdout: {}", refused_hooks.stdout);
+    assert!(
+        refused_hooks.stdout.contains("remove --without hooks"),
+        "{}",
+        refused_hooks.stdout
+    );
+
+    let refused_user = run_agent(&dir, &home, &["install", "--user", "--local-only"]);
+    assert_eq!(refused_user.code, 2, "stdout: {}", refused_user.stdout);
+    assert!(
+        refused_user.stdout.contains("remove --user"),
+        "{}",
+        refused_user.stdout
+    );
+
+    let refused_hooks_user = crate::common::run_fallow_raw(&[
+        "setup",
+        "hooks",
+        "install",
+        "--target",
+        "agent",
+        "--user",
+        "--local-only",
+        "--root",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        refused_hooks_user.code, 2,
+        "stderr: {}",
+        refused_hooks_user.stderr
+    );
+    assert!(
+        refused_hooks_user.stderr.contains("remove --user"),
+        "{}",
+        refused_hooks_user.stderr
+    );
+
+    let refused_hooks_git = crate::common::run_fallow_raw(&[
+        "setup",
+        "hooks",
+        "install",
+        "--target",
+        "git",
+        "--local-only",
+        "--root",
+        dir.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        refused_hooks_git.code, 2,
+        "stderr: {}",
+        refused_hooks_git.stderr
+    );
+    assert!(
+        refused_hooks_git.stderr.contains("--local-only"),
+        "{}",
+        refused_hooks_git.stderr
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A harness that only the session environment detects is repeated as
 /// `--harness`. The person who runs the command in a plain shell must get the
 /// same plan as the dry run.
