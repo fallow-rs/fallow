@@ -1221,7 +1221,11 @@ impl FallowConfig {
         validate_user_finding_ignore_globs(&self.ignore_findings, "ignoreFindings", errors);
         validate_user_globs(&self.dynamically_loaded, "dynamicallyLoaded", errors);
         for consumer in &self.contract_consumers {
-            validate_user_globs(&consumer.clients, "contractConsumers[].clients", errors);
+            validate_user_finding_ignore_globs(
+                &consumer.clients,
+                "contractConsumers[].clients",
+                errors,
+            );
             validate_user_globs(&consumer.handlers, "contractConsumers[].handlers", errors);
         }
         super::glob_validation::validate_user_plain_globs(

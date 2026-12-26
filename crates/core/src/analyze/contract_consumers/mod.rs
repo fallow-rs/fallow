@@ -20,7 +20,7 @@ use fallow_types::extract::{ExportName, ModuleInfo};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use client_walk::{expand_client_files, is_safe_relative_path};
-use scanner::{LexProfile, scan_client_source};
+use scanner::scan_client_file_source;
 
 /// Maximum OpenAPI specification file size read from disk (8 MiB).
 const MAX_SPEC_BYTES: u64 = 8 * 1024 * 1024;
@@ -46,12 +46,6 @@ impl ContractConsumerCredits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.credited_files.is_empty()
-    }
-
-    /// Handler files credited by at least one client operation reference.
-    #[must_use]
-    pub const fn credited_files(&self) -> &FxHashSet<FileId> {
-        &self.credited_files
     }
 
     /// Returns `true` when `export_name` in `file_id` is credited by a
@@ -84,7 +78,7 @@ pub fn seed_contract_consumer_entries(
         .map(|ep| ep.path.as_path())
         .collect();
     let mut contract_entries = Vec::new();
-    for &file_id in contract_credits.credited_files() {
+    for &file_id in &contract_credits.credited_files {
         if let Some(file) = files.get(file_id.0 as usize) {
             if !existing_paths.contains(file.path.as_path()) {
                 contract_consumer_only_files.insert(file_id);
@@ -104,7 +98,7 @@ pub fn seed_contract_consumer_entries(
 /// Returns an empty [`ContractConsumerCredits`] with no disk I/O when
 /// `config.contract_consumers` is empty.
 #[must_use]
-pub fn collect_contract_consumer_credits(
+fn collect_contract_consumer_credits(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
     modules: &[ModuleInfo],
@@ -152,27 +146,41 @@ fn apply_consumer_credits(
         return;
     }
 
-    let client_files = expand_client_files(root, canonical_root, &consumer.clients);
-    if client_files.is_empty() {
+    let referenced_ops = scan_consumer_clients(root, canonical_root, &consumer.clients, &spec_ops);
+    if referenced_ops.is_empty() {
         return;
     }
 
+    credit_matching_exports(consumer, modules, relative_paths, &referenced_ops, credits);
+}
+
+fn scan_consumer_clients(
+    root: &Path,
+    canonical_root: &Path,
+    client_patterns: &[String],
+    spec_ops: &FxHashSet<String>,
+) -> FxHashSet<String> {
+    let client_files = expand_client_files(root, canonical_root, client_patterns);
     let mut referenced_ops = FxHashSet::default();
     for client_path in &client_files {
         let Ok(source) = read_to_string_inside(root, client_path, MAX_CLIENT_FILE_BYTES) else {
             continue;
         };
-        let profile = LexProfile::for_path(client_path);
-        scan_client_source(&source, profile, &spec_ops, &mut referenced_ops);
+        scan_client_file_source(client_path, &source, spec_ops, &mut referenced_ops);
         if referenced_ops.len() == spec_ops.len() {
             break;
         }
     }
+    referenced_ops
+}
 
-    if referenced_ops.is_empty() {
-        return;
-    }
-
+fn credit_matching_exports(
+    consumer: &ResolvedContractConsumer,
+    modules: &[ModuleInfo],
+    relative_paths: &FxHashMap<FileId, String>,
+    referenced_ops: &FxHashSet<String>,
+    credits: &mut ContractConsumerCredits,
+) {
     for module in modules {
         let Some(relative_path) = relative_paths.get(&module.file_id) else {
             continue;
@@ -180,22 +188,30 @@ fn apply_consumer_credits(
         if !consumer.matches_handler(relative_path) {
             continue;
         }
-        for export in module.exports.iter() {
-            if export.is_type_only() {
-                continue;
-            }
-            let ExportName::Named(name) = &export.name else {
-                continue;
-            };
-            let normalized = normalize_operation_key(name);
-            if !normalized.is_empty() && referenced_ops.contains(&normalized) {
-                credits.credited_files.insert(module.file_id);
-                credits
-                    .credited_exports
-                    .entry(module.file_id)
-                    .or_default()
-                    .insert(name.clone());
-            }
+        credit_module_exports(module, referenced_ops, credits);
+    }
+}
+
+fn credit_module_exports(
+    module: &ModuleInfo,
+    referenced_ops: &FxHashSet<String>,
+    credits: &mut ContractConsumerCredits,
+) {
+    for export in module.exports.iter() {
+        if export.is_type_only() {
+            continue;
+        }
+        let ExportName::Named(name) = &export.name else {
+            continue;
+        };
+        let normalized = normalize_operation_key(name);
+        if !normalized.is_empty() && referenced_ops.contains(&normalized) {
+            credits.credited_files.insert(module.file_id);
+            credits
+                .credited_exports
+                .entry(module.file_id)
+                .or_default()
+                .insert(name.clone());
         }
     }
 }
@@ -306,7 +322,7 @@ fn is_http_method(method: &str) -> bool {
 /// acronyms (`getUserIDs` / `get_user_ids`, `getOAuthToken` / `get_oauth_token`),
 /// and digits (`getUser2FA` / `get_user_2fa`) map to the same canonical key.
 #[must_use]
-pub(super) fn normalize_operation_key(input: &str) -> String {
+fn normalize_operation_key(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
         if ch.is_alphanumeric() {

@@ -15,6 +15,8 @@ pub struct ContractConsumerConfig {
     pub spec: String,
     /// Project-root-relative globs matching non-JS client files to scan for
     /// operation references (for example `["ios/**/*.swift", "crates/**/*.rs"]`).
+    /// Prefix a pattern with `!` to exclude generated SDK files (for example
+    /// `"!ios/Generated/**"`).
     pub clients: Vec<String>,
     /// Optional project-root-relative globs restricting which TS/JS files can
     /// receive export credits (for example `["src/routes/**/*.ts"]`). When
@@ -68,5 +70,44 @@ impl ResolvedContractConsumer {
                 .handlers
                 .iter()
                 .any(|matcher| matcher.is_match(relative_path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::FallowConfig;
+
+    #[test]
+    fn clients_negation_validation_rejects_empty_and_outside_patterns() {
+        let invalid_cases = ["!", "!../outside/**", "!/etc/passwd"];
+        for pattern in invalid_cases {
+            let config = FallowConfig {
+                contract_consumers: vec![ContractConsumerConfig {
+                    spec: "openapi.json".to_owned(),
+                    clients: vec!["ios/**/*.swift".to_owned(), pattern.to_owned()],
+                    handlers: vec![],
+                }],
+                ..FallowConfig::default()
+            };
+            let result = config.validate_user_globs();
+            assert!(
+                result.is_err(),
+                "expected invalid clients pattern {pattern:?} to fail validation"
+            );
+        }
+
+        let valid = FallowConfig {
+            contract_consumers: vec![ContractConsumerConfig {
+                spec: "openapi.json".to_owned(),
+                clients: vec!["ios/**/*.swift".to_owned(), "!ios/Generated/**".to_owned()],
+                handlers: vec![],
+            }],
+            ..FallowConfig::default()
+        };
+        assert!(
+            valid.validate_user_globs().is_ok(),
+            "valid negation glob should pass validation"
+        );
     }
 }

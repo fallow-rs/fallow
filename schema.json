@@ -4215,7 +4215,7 @@
           "type": "string"
         },
         "clients": {
-          "description": "Project-root-relative globs matching non-JS client files to scan for\noperation references (for example `[\"ios/**/*.swift\", \"crates/**/*.rs\"]`).",
+          "description": "Project-root-relative globs matching non-JS client files to scan for\noperation references (for example `[\"ios/**/*.swift\", \"crates/**/*.rs\"]`).\nPrefix a pattern with `!` to exclude generated SDK files (for example\n`\"!ios/Generated/**\"`).",
           "type": "array",
           "items": {
             "type": "string"

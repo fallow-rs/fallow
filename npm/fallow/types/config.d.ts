@@ -3355,6 +3355,8 @@ export interface ContractConsumerConfig {
   /**
    * Project-root-relative globs matching non-JS client files to scan for
    * operation references (for example `["ios/** /*.swift", "crates/** /*.rs"]`).
+   * Prefix a pattern with `!` to exclude generated SDK files (for example
+   * `"!ios/Generated/**"`).
    */
   clients: readonly string[];
   /**

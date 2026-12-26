@@ -906,6 +906,7 @@ fn unused_export_candidate_is_skipped(
         let used_outside_tests = match ctx.test_side {
             Some(test_side) => {
                 sibling_credit
+                    || contract_credit
                     || side_effect_use
                     || export_has_reachable_reference(
                         ctx.graph,
