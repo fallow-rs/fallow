@@ -391,3 +391,45 @@ fn jest_test_match_uses_the_command_root_and_grouped_patterns() {
         ]
     );
 }
+
+#[test]
+fn jest_test_regex_selects_module_tests_only_in_the_configured_paths() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"app","devDependencies":{"jest":"30.5.2"}}"#,
+    );
+    write(
+        root,
+        "jest.config.cjs",
+        r#"module.exports = {
+        testRegex: ["test/.*\\.test.m?ts$", "unit/(.*?/)?.*test.mts$", ".*\\.(spec|test)\\.m?js$"]
+    };"#,
+    );
+    for path in [
+        "test/prepare.test.mts",
+        "test/nested/plain.test.ts",
+        "unit/api/object.test.mts",
+        "unit/direct.test.mts",
+        "lib/index.test.mjs",
+        "lib/index.spec.js",
+        "lib/other.test.mts",
+        "test/helper.mts",
+        "test/wrong.test.cts",
+    ] {
+        write(root, path, "export const value = 1;");
+    }
+    let result = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+    let mut unused = unused_file_paths(&result, root);
+    unused.sort();
+    assert_eq!(
+        unused,
+        [
+            "lib/other.test.mts",
+            "test/helper.mts",
+            "test/wrong.test.cts"
+        ]
+    );
+}
