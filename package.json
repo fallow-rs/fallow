@@ -63,6 +63,7 @@
     "@resvg/resvg-js": "2.6.2",
     "@tanstack/intent": "0.5.7",
     "@types/node": "26.6.12",
+    "js-yaml": "4.3.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "rolldown": "1.5.1",

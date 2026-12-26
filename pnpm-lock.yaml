@@ -30,6 +30,9 @@ importers:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
+      js-yaml:
+        specifier: 4.3.2
+        version: 4.3.2
       oxfmt:
         specifier: 0.83.0
         version: 0.83.0
