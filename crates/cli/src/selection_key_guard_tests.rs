@@ -22,9 +22,13 @@
 //! Known limit: the visitor cannot see the return type of a method, so
 //! `let audit = config.audit_section(); audit.duplication` passes the guard.
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use syn::visit::{self, Visit};
 
+use super::{config_load_guard_tests, env_read_guard_tests, runs_by_default_owner_tests};
 use crate::architecture_boundaries::rust_sources_under;
 
 /// A production file outside `fallow-config` that may read a selection key.
@@ -44,61 +48,247 @@ const TEST_OWNERS: &[SelectionKeyOwner] = &[SelectionKeyOwner {
     fact: "a read for the self-tests of the guard",
 }];
 
-#[test]
-fn only_the_config_crate_reads_the_duplication_enabled_field() {
-    let needle = concat!(".duplication", ".enabled");
-    let root = workspace_root();
-    let offenders: Vec<String> = rust_sources_under(["crates"])
-        .into_iter()
-        .filter(|source_path| !source_path.starts_with("crates/config/"))
-        .filter(|source_path| {
-            let source = std::fs::read_to_string(root.join(source_path))
-                .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
-            if !source.contains("duplication") || !source.contains("enabled") {
-                return false;
-            }
-            source
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .flat_map(str::split_whitespace)
-                .collect::<String>()
-                .contains(needle)
-        })
-        .collect();
-    assert!(
-        offenders.is_empty(),
-        "decide the duplication analysis with fallow_config::plan_run, not with the enabled field: {offenders:?}"
-    );
+#[derive(Default)]
+struct WorkspaceGuardScan {
+    dup_enabled_offenders: Vec<String>,
+    selection_offenders: Vec<String>,
+    selection_reads_by_owner: FxHashMap<String, Vec<String>>,
+    runs_by_default_found: FxHashMap<String, usize>,
+    config_load_found: FxHashMap<String, usize>,
+    env_read_found: FxHashMap<String, usize>,
+}
+
+#[derive(Clone, Copy)]
+struct GuardMask(u8);
+
+impl GuardMask {
+    const SELECTION: u8 = 1 << 0;
+    const RUNS_BY_DEFAULT: u8 = 1 << 1;
+    const CONFIG_LOAD: u8 = 1 << 2;
+    const ENV_READ: u8 = 1 << 3;
+
+    fn for_file(
+        source_path: &str,
+        outside_config: bool,
+        prod_source: &str,
+        quoted_env_variables: &[String],
+    ) -> Self {
+        let is_src = source_path.split('/').nth(2) == Some("src");
+        let mut bits = 0u8;
+        if outside_config && may_read_selection_key(prod_source) {
+            bits |= Self::SELECTION;
+        }
+        if outside_config && is_src && runs_by_default_owner_tests::may_match(prod_source) {
+            bits |= Self::RUNS_BY_DEFAULT;
+        }
+        if source_path.starts_with("crates/cli/src/")
+            && config_load_guard_tests::may_match(prod_source)
+        {
+            bits |= Self::CONFIG_LOAD;
+        }
+        if is_src && env_read_guard_tests::may_match(prod_source, quoted_env_variables) {
+            bits |= Self::ENV_READ;
+        }
+        Self(bits)
+    }
+
+    const fn has(self, flag: u8) -> bool {
+        (self.0 & flag) != 0
+    }
+
+    const fn any(self) -> bool {
+        self.0 != 0
+    }
+}
+
+fn scan_production_ast(
+    scan: &mut WorkspaceGuardScan,
+    source_path: &str,
+    parsed: &syn::File,
+    mask: GuardMask,
+    env_variables: &[&'static str],
+) {
+    if mask.has(GuardMask::SELECTION) {
+        let reads = selection_key_reads_in_ast(parsed);
+        if SELECTION_KEY_OWNERS
+            .iter()
+            .any(|owner| owner.path == source_path)
+        {
+            scan.selection_reads_by_owner
+                .insert(source_path.to_owned(), reads.clone());
+        }
+        scan.selection_offenders
+            .extend(unowned_reads(source_path, reads, SELECTION_KEY_OWNERS));
+    }
+
+    if mask.has(GuardMask::RUNS_BY_DEFAULT) {
+        let calls = runs_by_default_owner_tests::calls_in_file(parsed);
+        if calls > 0 {
+            scan.runs_by_default_found
+                .insert(source_path.to_owned(), calls);
+        }
+    }
+
+    if mask.has(GuardMask::CONFIG_LOAD) {
+        let calls = config_load_guard_tests::load_calls_in_file(parsed);
+        if calls > 0 {
+            scan.config_load_found.insert(source_path.to_owned(), calls);
+        }
+    }
+
+    if mask.has(GuardMask::ENV_READ) {
+        let names = env_read_guard_tests::variable_names_in_file(parsed, env_variables);
+        if names > 0 {
+            scan.env_read_found.insert(source_path.to_owned(), names);
+        }
+    }
+}
+
+fn scan_workspace_guards(
+    root: &std::path::Path,
+    all_sources: &[String],
+    test_sources: &FxHashSet<String>,
+) -> WorkspaceGuardScan {
+    let duplication_needle = concat!(".duplication", ".enabled");
+    let env_variables = env_read_guard_tests::run_variable_names();
+    let quoted_env_variables = env_read_guard_tests::quoted_variable_names(&env_variables);
+    let mut scan = WorkspaceGuardScan::default();
+
+    for source_path in all_sources {
+        let source = std::fs::read_to_string(root.join(source_path))
+            .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
+        let outside_config = !source_path.starts_with("crates/config/");
+
+        if outside_config && has_duplication_enabled_needle(&source, duplication_needle) {
+            scan.dup_enabled_offenders.push(source_path.clone());
+        }
+        if test_sources.contains(source_path) {
+            continue;
+        }
+
+        let prod_source = strip_cfg_test_modules(&source);
+        let mask = GuardMask::for_file(
+            source_path,
+            outside_config,
+            &prod_source,
+            &quoted_env_variables,
+        );
+        if !mask.any() {
+            continue;
+        }
+
+        let parsed = syn::parse_file(&prod_source)
+            .unwrap_or_else(|error| panic!("parse {source_path}: {error}"));
+        scan_production_ast(&mut scan, source_path, &parsed, mask, &env_variables);
+    }
+
+    scan
 }
 
 #[test]
-fn only_the_config_crate_reads_a_selection_key() {
-    let test_sources = test_sources();
-    let mut offenders = Vec::new();
-    for source_path in rust_sources_under(["crates"]) {
-        if source_path.starts_with("crates/config/") || test_sources.contains(&source_path) {
-            continue;
-        }
-        let reads = selection_key_reads_in_file(&source_path);
-        offenders.extend(unowned_reads(&source_path, reads, SELECTION_KEY_OWNERS));
+fn workspace_source_guards_hold() {
+    let root = workspace_root();
+    let all_sources = rust_sources_under(["crates"]);
+    let test_sources = collect_test_sources(&root, &all_sources);
+    let mut failures = Vec::new();
+
+    verify_test_sources_classification(&test_sources, &mut failures);
+    let scan = scan_workspace_guards(&root, &all_sources, &test_sources);
+
+    if !scan.dup_enabled_offenders.is_empty() {
+        failures.push(format!(
+            "duplication.enabled text guard: decide the duplication analysis with fallow_config::plan_run, not with the enabled field: {:?}",
+            scan.dup_enabled_offenders
+        ));
     }
-    assert!(
-        offenders.is_empty(),
-        "decide the analyses of a run with fallow_config::plan_run, not with a selection key, or name the read and the fact the file owns in SELECTION_KEY_OWNERS: {offenders:#?}"
-    );
+
+    if !scan.selection_offenders.is_empty() {
+        failures.push(format!(
+            "selection_key guard: decide the analyses of a run with fallow_config::plan_run, not with a selection key, or name the read and the fact the file owns in SELECTION_KEY_OWNERS: {:#?}",
+            scan.selection_offenders
+        ));
+    }
 
     for owner in SELECTION_KEY_OWNERS {
-        assert!(
-            !owner.fact.is_empty(),
-            "{} must state the fact it owns",
-            owner.path
-        );
-        let missing = missing_owned_reads(owner, &selection_key_reads_in_file(owner.path));
-        assert!(
-            missing.is_empty(),
-            "{} no longer reads {missing:?}; remove the read from its SELECTION_KEY_OWNERS entry",
-            owner.path
-        );
+        if owner.fact.is_empty() {
+            failures.push(format!(
+                "selection_key guard: {} must state the fact it owns",
+                owner.path
+            ));
+        }
+        let reads = scan
+            .selection_reads_by_owner
+            .get(owner.path)
+            .map_or(&[][..], Vec::as_slice);
+        let missing = missing_owned_reads(owner, reads);
+        if !missing.is_empty() {
+            failures.push(format!(
+                "selection_key guard: {} no longer reads {missing:?}; remove the read from its SELECTION_KEY_OWNERS entry",
+                owner.path
+            ));
+        }
+    }
+
+    let runs_by_default_mismatches =
+        runs_by_default_owner_tests::verify_callers(&scan.runs_by_default_found);
+    if !runs_by_default_mismatches.is_empty() {
+        failures.push(format!(
+            "runs_by_default guard: {runs_by_default_mismatches:#?}"
+        ));
+    }
+
+    let config_load_mismatches =
+        config_load_guard_tests::verify_open_sites(&scan.config_load_found);
+    if !config_load_mismatches.is_empty() {
+        failures.push(format!("config_load guard: {config_load_mismatches:#?}"));
+    }
+
+    let env_read_mismatches = env_read_guard_tests::verify_name_owners(&scan.env_read_found);
+    if !env_read_mismatches.is_empty() {
+        failures.push(format!("env_read guard: {env_read_mismatches:#?}"));
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn has_duplication_enabled_needle(source: &str, needle: &str) -> bool {
+    if !source.contains("duplication") || !source.contains("enabled") {
+        return false;
+    }
+    source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(str::split_whitespace)
+        .collect::<String>()
+        .contains(needle)
+}
+
+fn verify_test_sources_classification(
+    test_sources: &FxHashSet<String>,
+    failures: &mut Vec<String>,
+) {
+    for path in [
+        "crates/lsp/src/tests.rs",
+        "crates/lsp/src/tests_clone_columns.rs",
+        "crates/graph/src/graph/re_exports/tests_name_search.rs",
+        "crates/core/src/analyze/unused_deps_tests/mod.rs",
+        "crates/core/src/analyze/unused_deps_tests/helpers.rs",
+        "crates/cli/src/selection_key_guard_tests.rs",
+        "crates/cli/tests/integration/main.rs",
+        "crates/extract/src/cache/tests.rs",
+    ] {
+        if !test_sources.contains(path) {
+            failures.push(format!("test_sources guard: {path} is a test source"));
+        }
+    }
+    for path in [
+        "crates/cli/src/dispatch_audit_inputs.rs",
+        "crates/lsp/src/initialization.rs",
+        "crates/graph/src/graph/re_exports/propagate.rs",
+    ] {
+        if test_sources.contains(path) {
+            failures.push(format!("test_sources guard: {path} is production code"));
+        }
     }
 }
 
@@ -153,22 +343,16 @@ fn read_key(read: &str) -> &str {
 /// Each Rust file under `crates` that holds tests only: a file in a `tests`
 /// folder, a file with `#![cfg(test)]`, and each file that a `#[cfg(test)]`
 /// module declaration pulls in, with the files that it declares in turn.
-pub(super) fn test_sources() -> &'static FxHashSet<String> {
-    static TEST_SOURCES: std::sync::OnceLock<FxHashSet<String>> = std::sync::OnceLock::new();
-    TEST_SOURCES.get_or_init(collect_test_sources)
-}
-
-fn collect_test_sources() -> FxHashSet<String> {
-    let root = workspace_root();
+fn collect_test_sources(root: &std::path::Path, all_sources: &[String]) -> FxHashSet<String> {
     let mut test_sources = FxHashSet::default();
     let mut pending = Vec::new();
     let mut parsed_files: FxHashMap<String, Vec<ModDecl>> = FxHashMap::default();
-    for source_path in rust_sources_under(["crates"]) {
-        if is_test_source(&source_path) {
-            pending.push(source_path);
+    for source_path in all_sources {
+        if is_test_source(source_path) {
+            pending.push(source_path.clone());
             continue;
         }
-        let Ok(source) = std::fs::read_to_string(root.join(&source_path)) else {
+        let Ok(source) = std::fs::read_to_string(root.join(source_path)) else {
             continue;
         };
         if !source.contains("cfg")
@@ -177,15 +361,13 @@ fn collect_test_sources() -> FxHashSet<String> {
         {
             continue;
         }
-        let Ok(outline) = syn::parse_str::<ModuleOutline>(&source) else {
-            continue;
-        };
+        let outline = parse_module_outline(&source);
         if is_cfg_test(&outline.attrs) {
             parsed_files.insert(source_path.clone(), outline.modules);
-            pending.push(source_path);
+            pending.push(source_path.clone());
             continue;
         }
-        pending.extend(declared_module_files(&source_path, &outline.modules, false));
+        pending.extend(declared_module_files(source_path, &outline.modules, false));
     }
     while let Some(source_path) = pending.pop() {
         if !test_sources.insert(source_path.clone()) {
@@ -201,9 +383,8 @@ fn collect_test_sources() -> FxHashSet<String> {
         if !has_external_mod_decl(&source) {
             continue;
         }
-        if let Ok(outline) = syn::parse_str::<ModuleOutline>(&source) {
-            pending.extend(declared_module_files(&source_path, &outline.modules, true));
-        }
+        let outline = parse_module_outline(&source);
+        pending.extend(declared_module_files(&source_path, &outline.modules, true));
     }
     test_sources
 }
@@ -215,60 +396,392 @@ struct ModuleOutline {
 
 struct ModDecl {
     attrs: Vec<syn::Attribute>,
-    ident: syn::Ident,
+    ident: String,
     content: Option<Vec<ModDecl>>,
 }
 
-impl syn::parse::Parse for ModuleOutline {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        let attrs = input.call(syn::Attribute::parse_inner)?;
-        let modules = parse_mod_decls(input)?;
-        Ok(Self { attrs, modules })
+/// Extract inner `cfg` attributes and `mod` declarations by scanning Rust
+/// lexical structure directly, avoiding full-file `proc_macro2` tokenization.
+fn parse_module_outline(source: &str) -> ModuleOutline {
+    let bytes = source.as_bytes();
+    let (start, attrs) = parse_inner_attrs(source, bytes, 0, bytes.len(), true);
+    let modules = parse_mod_decls_fast(source, bytes, start, bytes.len(), None);
+    ModuleOutline { attrs, modules }
+}
+
+/// Blank top-level `#[cfg(test)] mod <name> { ... }` blocks with spaces while
+/// preserving every newline so AST line numbers remain unchanged.
+fn strip_cfg_test_modules(source: &str) -> Cow<'_, str> {
+    if !source.contains("cfg") || !source.contains("mod") {
+        return Cow::Borrowed(source);
+    }
+    let bytes = source.as_bytes();
+    let (start, _) = parse_inner_attrs(source, bytes, 0, bytes.len(), true);
+    let mut ranges = Vec::new();
+    let _ = parse_mod_decls_fast(source, bytes, start, bytes.len(), Some(&mut ranges));
+    if ranges.is_empty() {
+        return Cow::Borrowed(source);
+    }
+    let mut out = source.as_bytes().to_vec();
+    for range in ranges {
+        for byte in &mut out[range] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    Cow::Owned(String::from_utf8(out).expect("blanked ASCII ranges keep valid UTF-8"))
+}
+
+fn skip_shebang(bytes: &[u8], end: usize) -> usize {
+    if !bytes.starts_with(b"#!") {
+        return 0;
+    }
+    let after = skip_ws_and_comments(bytes, 2);
+    if after < end && bytes[after] == b'[' {
+        return 0;
+    }
+    bytes[..end]
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .unwrap_or(end)
+}
+
+fn next_inner_attr_end(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    if index >= end || bytes[index] != b'#' {
+        return None;
+    }
+    let bang = skip_ws_and_comments(bytes, index + 1);
+    if bang >= end || bytes[bang] != b'!' {
+        return None;
+    }
+    let bracket = skip_ws_and_comments(bytes, bang + 1);
+    if bracket >= end || bytes[bracket] != b'[' {
+        return None;
+    }
+    skip_balanced(bytes, bracket, end, b'[', b']')
+}
+
+fn parse_inner_attrs(
+    source: &str,
+    bytes: &[u8],
+    mut index: usize,
+    end: usize,
+    allow_shebang: bool,
+) -> (usize, Vec<syn::Attribute>) {
+    if allow_shebang && index == 0 {
+        index = skip_shebang(bytes, end);
+    }
+    let mut attrs = Vec::new();
+    loop {
+        index = skip_ws_and_comments(bytes, index);
+        let Some(attr_end) = next_inner_attr_end(bytes, index, end) else {
+            break;
+        };
+        let slice = &source[index..attr_end];
+        if slice.contains("cfg")
+            && let Ok(parsed) = syn::parse::Parser::parse_str(syn::Attribute::parse_inner, slice)
+        {
+            attrs.extend(parsed);
+        }
+        index = attr_end;
+    }
+    (index, attrs)
+}
+
+fn parse_outer_attrs(
+    source: &str,
+    bytes: &[u8],
+    mut index: usize,
+    end: usize,
+) -> (usize, Vec<syn::Attribute>) {
+    let mut attrs = Vec::new();
+    loop {
+        index = skip_ws_and_comments(bytes, index);
+        if index >= end || bytes[index] != b'#' {
+            break;
+        }
+        let bracket = skip_ws_and_comments(bytes, index + 1);
+        if bracket >= end || bytes[bracket] != b'[' {
+            break;
+        }
+        let Some(attr_end) = skip_balanced(bytes, bracket, end, b'[', b']') else {
+            break;
+        };
+        let slice = &source[index..attr_end];
+        if (slice.contains("cfg") || slice.contains("path"))
+            && let Ok(parsed) = syn::parse::Parser::parse_str(syn::Attribute::parse_outer, slice)
+        {
+            attrs.extend(parsed);
+        }
+        index = attr_end;
+    }
+    (index, attrs)
+}
+
+fn is_keyword(bytes: &[u8], index: usize, end: usize, keyword: &[u8]) -> bool {
+    let kw_end = index + keyword.len();
+    kw_end <= end
+        && &bytes[index..kw_end] == keyword
+        && (kw_end == end || !is_ident_byte(bytes[kw_end]))
+}
+
+fn skip_visibility(bytes: &[u8], mut index: usize, end: usize) -> usize {
+    index = skip_ws_and_comments(bytes, index);
+    if is_keyword(bytes, index, end, b"pub") {
+        index = skip_ws_and_comments(bytes, index + 3);
+        if index < end
+            && bytes[index] == b'('
+            && let Some(after) = skip_balanced(bytes, index, end, b'(', b')')
+        {
+            index = after;
+        }
+    }
+    index
+}
+
+fn read_ident(source: &str, bytes: &[u8], index: usize, end: usize) -> Option<(String, usize)> {
+    let mut cursor = skip_ws_and_comments(bytes, index);
+    if cursor + 1 < end && bytes[cursor] == b'r' && bytes[cursor + 1] == b'#' {
+        cursor += 2;
+    }
+    let start = cursor;
+    while cursor < end && is_ident_byte(bytes[cursor]) {
+        cursor += 1;
+    }
+    (cursor > start).then(|| (source[start..cursor].to_owned(), cursor))
+}
+
+fn parse_mod_item(
+    source: &str,
+    cursor: usize,
+    end: usize,
+    trivia_start: usize,
+    mut attrs: Vec<syn::Attribute>,
+    cfg_test_ranges: Option<&mut Vec<Range<usize>>>,
+) -> Option<(usize, Option<ModDecl>)> {
+    let bytes = source.as_bytes();
+    if !is_keyword(bytes, cursor, end, b"mod") {
+        return None;
+    }
+    let (ident, name_end) = read_ident(source, bytes, cursor + 3, end)?;
+    let after_ident = skip_ws_and_comments(bytes, name_end);
+    if after_ident < end && bytes[after_ident] == b';' {
+        return Some((
+            after_ident + 1,
+            Some(ModDecl {
+                attrs,
+                ident,
+                content: None,
+            }),
+        ));
+    }
+    if after_ident >= end || bytes[after_ident] != b'{' {
+        return None;
+    }
+    let brace_end = skip_balanced(bytes, after_ident, end, b'{', b'}')?;
+    if let Some(ranges) = cfg_test_ranges
+        && is_cfg_test(&attrs)
+    {
+        ranges.push(trivia_start..brace_end);
+        return Some((brace_end, None));
+    }
+    let (inner_start, inner_attrs) =
+        parse_inner_attrs(source, bytes, after_ident + 1, brace_end - 1, false);
+    attrs.extend(inner_attrs);
+    let inner_mods = parse_mod_decls_fast(source, bytes, inner_start, brace_end - 1, None);
+    Some((
+        brace_end,
+        Some(ModDecl {
+            attrs,
+            ident,
+            content: Some(inner_mods),
+        }),
+    ))
+}
+
+fn skip_trivia_or_literal(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    let next = skip_ws_and_comments(bytes, index);
+    if next != index {
+        return Some(next);
+    }
+    skip_string_or_char(bytes, index, end)
+}
+
+fn skip_non_mod_item(bytes: &[u8], mut cursor: usize, end: usize) -> usize {
+    while cursor < end {
+        if let Some(next) = skip_trivia_or_literal(bytes, cursor, end) {
+            cursor = next;
+            continue;
+        }
+        match bytes[cursor] {
+            b';' => return cursor + 1,
+            b'{' => return skip_balanced(bytes, cursor, end, b'{', b'}').unwrap_or(end),
+            b'(' => cursor = skip_balanced(bytes, cursor, end, b'(', b')').unwrap_or(end),
+            b'[' => cursor = skip_balanced(bytes, cursor, end, b'[', b']').unwrap_or(end),
+            _ => cursor += 1,
+        }
+    }
+    cursor
+}
+
+fn parse_mod_decls_fast(
+    source: &str,
+    bytes: &[u8],
+    mut index: usize,
+    end: usize,
+    mut cfg_test_ranges: Option<&mut Vec<Range<usize>>>,
+) -> Vec<ModDecl> {
+    let mut modules = Vec::new();
+    while index < end {
+        let trivia_start = index;
+        index = skip_ws_and_comments(bytes, index);
+        if index >= end {
+            break;
+        }
+        if bytes[index] == b';' {
+            index += 1;
+            continue;
+        }
+        let (after_attrs, attrs) = parse_outer_attrs(source, bytes, index, end);
+        let cursor = skip_ws_and_comments(bytes, skip_visibility(bytes, after_attrs, end));
+        if let Some((next_index, decl)) = parse_mod_item(
+            source,
+            cursor,
+            end,
+            trivia_start,
+            attrs,
+            cfg_test_ranges.as_deref_mut(),
+        ) {
+            if let Some(decl) = decl {
+                modules.push(decl);
+            }
+            index = next_index;
+            continue;
+        }
+        index = skip_non_mod_item(bytes, cursor, end);
+    }
+    modules
+}
+
+fn skip_balanced(bytes: &[u8], open_idx: usize, end: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut index = open_idx + 1;
+    while index < end && depth > 0 {
+        if let Some(next) = skip_trivia_or_literal(bytes, index, end) {
+            index = next;
+            continue;
+        }
+        if bytes[index] == open {
+            depth += 1;
+        } else if bytes[index] == close {
+            depth -= 1;
+        }
+        index += 1;
+    }
+    (depth == 0).then_some(index)
+}
+
+fn skip_prefixed_literal(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    let next = *bytes.get(index + 1)?;
+    let byte = bytes[index];
+    if matches!(byte, b'b' | b'c') && next == b'"' {
+        return Some(skip_quoted(bytes, index + 2, end, b'"'));
+    }
+    if byte == b'b' && next == b'\'' {
+        return Some(skip_quoted(bytes, index + 2, end, b'\''));
+    }
+    None
+}
+
+fn skip_raw_string_start(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    let byte = bytes[index];
+    let r_pos = if byte == b'r' {
+        index
+    } else if matches!(byte, b'b' | b'c') && bytes.get(index + 1) == Some(&b'r') {
+        index + 1
+    } else {
+        return None;
+    };
+    let mut hashes = 0usize;
+    let mut cursor = r_pos + 1;
+    while cursor < end && bytes[cursor] == b'#' {
+        hashes += 1;
+        cursor += 1;
+    }
+    (cursor < end && bytes[cursor] == b'"').then(|| skip_raw_string(bytes, cursor + 1, end, hashes))
+}
+
+fn skip_char_literal(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    let next = *bytes.get(index + 1)?;
+    if next == b'\\' {
+        return Some(skip_quoted(bytes, index + 1, end, b'\''));
+    }
+    if next == b'\'' {
+        return None;
+    }
+    let close = index + 1 + utf8_char_len(next);
+    (close < end && bytes[close] == b'\'').then_some(close + 1)
+}
+
+fn skip_string_or_char(bytes: &[u8], index: usize, end: usize) -> Option<usize> {
+    let byte = bytes[index];
+    if byte == b'"' {
+        return Some(skip_quoted(bytes, index + 1, end, b'"'));
+    }
+    if byte == b'\'' {
+        return skip_char_literal(bytes, index, end);
+    }
+    let prev_ident = index > 0 && is_ident_byte(bytes[index - 1]);
+    if prev_ident {
+        return None;
+    }
+    skip_prefixed_literal(bytes, index, end).or_else(|| skip_raw_string_start(bytes, index, end))
+}
+
+const fn utf8_char_len(first_byte: u8) -> usize {
+    if first_byte < 0x80 {
+        1
+    } else if first_byte < 0xE0 {
+        2
+    } else if first_byte < 0xF0 {
+        3
+    } else {
+        4
     }
 }
 
-/// Parse only `mod` items from a module body, skipping other item bodies as
-/// opaque token trees so `collect_test_sources` does not parse every function
-/// and expression in the workspace.
-fn parse_mod_decls(input: syn::parse::ParseStream<'_>) -> syn::Result<Vec<ModDecl>> {
-    let mut modules = Vec::new();
-    while !input.is_empty() {
-        let attrs = input.call(syn::Attribute::parse_outer)?;
-        let _vis: syn::Visibility = input.parse()?;
-        if input.peek(syn::Token![mod]) {
-            let _: syn::Token![mod] = input.parse()?;
-            let ident: syn::Ident = input.parse()?;
-            let content = if input.peek(syn::Token![;]) {
-                let _: syn::Token![;] = input.parse()?;
-                None
-            } else if input.peek(syn::token::Brace) {
-                let inner;
-                syn::braced!(inner in input);
-                let _ = inner.call(syn::Attribute::parse_inner)?;
-                Some(parse_mod_decls(&inner)?)
-            } else {
-                return Err(input.error("expected `;` or `{` after module name"));
-            };
-            modules.push(ModDecl {
-                attrs,
-                ident,
-                content,
-            });
+fn skip_quoted(bytes: &[u8], mut index: usize, end: usize, quote: u8) -> usize {
+    while index < end {
+        if bytes[index] == b'\\' {
+            index = (index + 2).min(end);
             continue;
         }
-        while !input.is_empty() {
-            if input.peek(syn::Token![;]) {
-                let _: syn::Token![;] = input.parse()?;
-                break;
-            }
-            if input.peek(syn::token::Brace) {
-                let _group: proc_macro2::Group = input.parse()?;
-                break;
-            }
-            let _tt: proc_macro2::TokenTree = input.parse()?;
+        if bytes[index] == quote {
+            return index + 1;
         }
+        index += 1;
     }
-    Ok(modules)
+    end
+}
+
+fn skip_raw_string(bytes: &[u8], mut index: usize, end: usize, hashes: usize) -> usize {
+    while index < end {
+        if bytes[index] == b'"' && index + hashes < end {
+            let mut matched = true;
+            for offset in 1..=hashes {
+                if bytes[index + offset] != b'#' {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return index + hashes + 1;
+            }
+        }
+        index += 1;
+    }
+    end
 }
 
 /// Skip whitespace and Rust comments starting at byte offset `index`.
@@ -393,7 +906,7 @@ fn collect_declared_module_files(
 ) {
     for module in modules {
         let counts = all || is_cfg_test(&module.attrs);
-        let name = module.ident.to_string();
+        let name = module.ident.as_str();
         if let Some(inner) = &module.content {
             let inner_dir = format!("{module_dir}/{name}");
             collect_declared_module_files(&inner_dir, &inner_dir, inner, counts, out);
@@ -456,20 +969,43 @@ fn normalize_path(path: &str) -> String {
     parts.join("/")
 }
 
-fn selection_key_reads_in_file(source_path: &str) -> Vec<String> {
-    let source = std::fs::read_to_string(workspace_root().join(source_path))
-        .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
-    let may_read_audit = (source.contains("audit") || source.contains("AuditConfig"))
+fn may_read_selection_key(source: &str) -> bool {
+    let may_read_audit = (source.contains("AuditConfig")
         && (source.contains("dead_code")
             || source.contains("health")
-            || source.contains("duplication"));
-    let may_read_duplication = (source.contains("duplication")
-        || source.contains("DuplicationConfig"))
-        && source.contains("enabled");
-    if !may_read_audit && !may_read_duplication {
-        return Vec::new();
+            || source.contains("duplication")))
+        || (source.contains("audit")
+            && has_dot_field(source, &["dead_code", "health", "duplication"]));
+    let may_read_duplication = (source.contains("DuplicationConfig") && source.contains("enabled"))
+        || (source.contains("duplication") && has_dot_field(source, &["enabled"]));
+    may_read_audit || may_read_duplication
+}
+
+fn has_dot_field(source: &str, fields: &[&str]) -> bool {
+    let bytes = source.as_bytes();
+    let mut search = 0;
+    while let Some(offset) = source[search..].find('.') {
+        let dot = search + offset;
+        search = dot + 1;
+        let mut cursor = skip_ws_and_comments(bytes, dot + 1);
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'r' && bytes[cursor + 1] == b'#' {
+            cursor += 2;
+        }
+        let ident_start = cursor;
+        while cursor < bytes.len() && is_ident_byte(bytes[cursor]) {
+            cursor += 1;
+        }
+        if cursor > ident_start && fields.contains(&&source[ident_start..cursor]) {
+            return true;
+        }
     }
-    selection_key_reads(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"))
+    false
+}
+
+fn selection_key_reads_in_ast(file: &syn::File) -> Vec<String> {
+    let mut visitor = SelectionKeyVisitor::default();
+    visitor.visit_file(file);
+    visitor.reads
 }
 
 fn workspace_root() -> std::path::PathBuf {
@@ -488,9 +1024,7 @@ fn is_test_source(source_path: &str) -> bool {
 /// Each read of a selection key in `source`, as `<line>: <base>.<field>`.
 fn selection_key_reads(source: &str) -> syn::Result<Vec<String>> {
     let file = syn::parse_file(source)?;
-    let mut visitor = SelectionKeyVisitor::default();
-    visitor.visit_file(&file);
-    Ok(visitor.reads)
+    Ok(selection_key_reads_in_ast(&file))
 }
 
 /// A config section that holds selection keys.
@@ -963,12 +1497,11 @@ fn guard_skips_test_code() {
 
 #[test]
 fn guard_resolves_the_file_of_a_module_declaration() {
-    let outline: ModuleOutline = syn::parse_str(concat!(
+    let outline = parse_module_outline(concat!(
         "mod production;\n",
         "#[cfg(test)]\n#[path = \"run_plan_tests.rs\"]\nmod tests;\n",
         "#[cfg(test)]\nmod inline { mod nested; }\n",
-    ))
-    .expect("inline source parses");
+    ));
     let source_path = "crates/config/src/config/run_plan.rs";
     assert_eq!(
         declared_module_files(source_path, &outline.modules, false),
@@ -1045,27 +1578,73 @@ fn guard_reports_an_owned_read_that_the_file_no_longer_has() {
 }
 
 #[test]
-fn guard_skips_each_file_that_a_cfg_test_module_declares() {
-    let test_sources = test_sources();
-    for path in [
-        "crates/lsp/src/tests.rs",
-        "crates/lsp/src/tests_clone_columns.rs",
-        "crates/graph/src/graph/re_exports/tests_name_search.rs",
-        "crates/core/src/analyze/unused_deps_tests/mod.rs",
-        "crates/core/src/analyze/unused_deps_tests/helpers.rs",
-        "crates/cli/src/selection_key_guard_tests.rs",
-        "crates/cli/tests/integration/main.rs",
-        "crates/extract/src/cache/tests.rs",
-    ] {
-        assert!(test_sources.contains(path), "{path} is a test source");
-    }
-    for path in [
-        "crates/cli/src/dispatch_audit_inputs.rs",
-        "crates/lsp/src/initialization.rs",
-        "crates/graph/src/graph/re_exports/propagate.rs",
-    ] {
-        assert!(!test_sources.contains(path), "{path} is production code");
-    }
+fn fast_scanner_handles_strings_comments_and_cfg_test_stripping() {
+    let source = concat!(
+        "#![cfg(test)]\n",
+        "const FAKE: &str = r#\"#[cfg(test)] mod not_a_mod;\"#;\n",
+        "/* nested /* #[cfg(test)] mod commented; */ */\n",
+        "#[cfg(test)]\n",
+        "pub(crate) mod real_tests;\n",
+    );
+    let outline = parse_module_outline(source);
+    assert!(is_cfg_test(&outline.attrs));
+    assert_eq!(outline.modules.len(), 1);
+    assert_eq!(outline.modules[0].ident, "real_tests");
+
+    let with_inline = concat!(
+        "fn prod(cfg: &AuditConfig) -> bool {\n",
+        "    cfg.health.is_some()\n",
+        "}\n",
+        "#[allow(dead_code)]\n",
+        "#[cfg(test)]\n",
+        "mod tests {\n",
+        "    fn t(cfg: &AuditConfig) -> bool { cfg.duplication.is_some() }\n",
+        "}\n",
+        "fn after(cfg: &AuditConfig) -> bool {\n",
+        "    cfg.dead_code.is_some()\n",
+        "}\n",
+    );
+    let stripped = strip_cfg_test_modules(with_inline);
+    assert_eq!(
+        reads(&stripped),
+        ["2: cfg.health", "10: cfg.dead_code"],
+        "stripping #[cfg(test)] preserves line numbers and production reads"
+    );
+
+    assert!(may_read_selection_key(concat!(
+        "fn f(c: &C) { c.audit\n /* ok */ .r#",
+        "health }"
+    )));
+    assert!(may_read_selection_key(
+        "fn f(c: &AuditConfig) { let AuditConfig { duplication, .. } = c; }"
+    ));
+    assert!(!may_read_selection_key(
+        "fn f() { let audit_health = true; let duplication_enabled = false; }"
+    ));
+
+    let documented_eof = concat!(
+        "fn prod(cfg: &AuditConfig) -> bool {\n",
+        "    cfg.health.is_some()\n",
+        "}\n",
+        "\n",
+        "/// Unit tests at the end of the file.\n",
+        "#[cfg(test)]\n",
+        "mod tests {\n",
+        "    fn t(cfg: &AuditConfig) -> bool { cfg.duplication.is_some() }\n",
+        "}\n",
+        "/** Block doc on trailing test module. */\n",
+        "#[cfg(test)]\n",
+        "mod more_tests {\n",
+        "    fn t2(cfg: &AuditConfig) -> bool { cfg.dead_code.is_some() }\n",
+        "}\n",
+    );
+    let stripped_eof = strip_cfg_test_modules(documented_eof);
+    let parsed = syn::parse_file(&stripped_eof).expect("blanked trailing doc comments parse");
+    assert_eq!(
+        selection_key_reads_in_ast(&parsed),
+        ["2: cfg.health"],
+        "trailing documented #[cfg(test)] modules blank cleanly and keep earlier line numbers"
+    );
 }
 
 /// The attributes of an empty module that has `attrs` above it.

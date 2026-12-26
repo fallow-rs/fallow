@@ -14,8 +14,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use rustc_hash::FxHashMap;
 use syn::visit::{self, Visit};
 
-use super::selection_key_guard_tests::{is_cfg_test, test_sources};
-use crate::architecture_boundaries::rust_sources_under;
+use super::selection_key_guard_tests::is_cfg_test;
 
 struct Caller {
     path: &'static str,
@@ -120,64 +119,25 @@ impl CallVisitor {
     }
 }
 
-fn calls_in(source_path: &str) -> usize {
-    let root = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .join("../..");
-    let source = std::fs::read_to_string(root.join(source_path))
-        .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
-    if !source.contains(METHOD) {
-        return 0;
-    }
-    calls_in_source(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"))
+pub(super) fn may_match(source: &str) -> bool {
+    source.contains(METHOD)
+}
+
+pub(super) fn calls_in_file(file: &syn::File) -> usize {
+    let mut visitor = CallVisitor::default();
+    visitor.visit_file(file);
+    visitor.calls
 }
 
 /// The number of `runs_by_default` calls in the production code of `source`.
 fn calls_in_source(source: &str) -> syn::Result<usize> {
     let file = syn::parse_file(source)?;
-    let mut visitor = CallVisitor::default();
-    visitor.visit_file(&file);
-    Ok(visitor.calls)
+    Ok(calls_in_file(&file))
 }
 
-#[test]
-fn the_visitor_counts_calls_in_code_and_macros_but_not_in_tests() {
-    let source = r#"
-        fn decide(config: &DuplicationConfig) -> bool {
-            assert!(config.runs_by_default(), "duplication runs");
-            let _ = matches!(config.runs_by_default(), true);
-            let _ = format!("{}", DuplicationConfig::runs_by_default(config));
-            let _ = vec![config.runs_by_default(); 2];
-            let _ = matches!(config.runs_by_default(), on if on);
-            config.runs_by_default()
-        }
-        #[cfg(test)]
-        fn in_test(config: &DuplicationConfig) -> bool {
-            config.runs_by_default()
-        }
-    "#;
-    assert_eq!(calls_in_source(source).expect("parse"), 6);
-}
-
-#[test]
-fn runs_by_default_has_one_owner_outside_config() {
-    let test_sources = test_sources();
-    let mut found = FxHashMap::default();
-    for source_path in rust_sources_under(["crates"]) {
-        if source_path.starts_with("crates/config/")
-            || source_path.split('/').nth(2) != Some("src")
-            || test_sources.contains(&source_path)
-        {
-            continue;
-        }
-        let calls = calls_in(&source_path);
-        if calls > 0 {
-            found.insert(source_path, calls);
-        }
-    }
+pub(super) fn verify_callers(found: &FxHashMap<String, usize>) -> Vec<String> {
     let mut mismatches = Vec::new();
-    for (path, calls) in &found {
+    for (path, calls) in found {
         match CALLERS.iter().find(|caller| caller.path == path) {
             Some(caller) if caller.calls == *calls => {}
             Some(caller) => mismatches.push(format!(
@@ -198,5 +158,24 @@ fn runs_by_default_has_one_owner_outside_config() {
         }
     }
     mismatches.sort();
-    assert!(mismatches.is_empty(), "{mismatches:#?}");
+    mismatches
+}
+
+#[test]
+fn the_visitor_counts_calls_in_code_and_macros_but_not_in_tests() {
+    let source = r#"
+        fn decide(config: &DuplicationConfig) -> bool {
+            assert!(config.runs_by_default(), "duplication runs");
+            let _ = matches!(config.runs_by_default(), true);
+            let _ = format!("{}", DuplicationConfig::runs_by_default(config));
+            let _ = vec![config.runs_by_default(); 2];
+            let _ = matches!(config.runs_by_default(), on if on);
+            config.runs_by_default()
+        }
+        #[cfg(test)]
+        fn in_test(config: &DuplicationConfig) -> bool {
+            config.runs_by_default()
+        }
+    "#;
+    assert_eq!(calls_in_source(source).expect("parse"), 6);
 }
