@@ -66,12 +66,17 @@ pub(super) struct TypeAwareSessionProcess {
 }
 
 impl TypeAwareSessionProcess {
-    pub(super) fn spawn(sidecar: &Path, root: &Path) -> Result<Self, TypeAwareError> {
+    pub(super) fn spawn(
+        sidecar: &Path,
+        root: &Path,
+        run_external_code: bool,
+    ) -> Result<Self, TypeAwareError> {
         let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
         // Read before the command reads it. A checkout that appears between
         // the two reads then costs one more restart, not a stale process.
         let scope_root = fallow_config::project_scope_base(root);
-        let mut command = sidecar_command(sidecar, root).map_err(TypeAwareError::from)?;
+        let mut command =
+            sidecar_command(sidecar, root, run_external_code).map_err(TypeAwareError::from)?;
         command.arg("--session");
         let mut child =
             fallow_process::ScopedChild::spawn_process_tree(&mut command).map_err(|error| {
@@ -139,6 +144,7 @@ impl TypeAwareSessionProcess {
 pub struct TypeAwareSession {
     pub(super) root: PathBuf,
     pub(super) sidecar: PathBuf,
+    pub(super) run_external_code: bool,
     pub(super) process: Option<TypeAwareSessionProcess>,
     pub(super) request_id: u64,
     pub(super) revision: u64,
@@ -148,12 +154,17 @@ pub struct TypeAwareSession {
 impl TypeAwareSession {
     /// Start a root-bound persistent semantic session.
     pub fn new(root: &Path) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, None, None)
+        let run_external_code = effective_run_external_code().map_err(TypeAwareError::from)?;
+        Self::new_inner(root, None, run_external_code, None)
     }
 
     /// Start a root-bound persistent session using an already-resolved sidecar path.
-    pub(super) fn new_with_sidecar(root: &Path, sidecar: &Path) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, Some(sidecar.to_path_buf()), None)
+    pub(super) fn new_with_sidecar(
+        root: &Path,
+        sidecar: &Path,
+        run_external_code: bool,
+    ) -> Result<Self, TypeAwareError> {
+        Self::new_inner(root, Some(sidecar.to_path_buf()), run_external_code, None)
     }
 
     /// Start a root-bound session that cannot restart after its owner cancels.
@@ -161,12 +172,14 @@ impl TypeAwareSession {
         root: &Path,
         cancellation: Arc<AtomicBool>,
     ) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, None, Some(cancellation))
+        let run_external_code = effective_run_external_code().map_err(TypeAwareError::from)?;
+        Self::new_inner(root, None, run_external_code, Some(cancellation))
     }
 
     fn new_inner(
         root: &Path,
         explicit_sidecar: Option<PathBuf>,
+        run_external_code: bool,
         cancellation: Option<Arc<AtomicBool>>,
     ) -> Result<Self, TypeAwareError> {
         if cancellation
@@ -182,7 +195,7 @@ impl TypeAwareSession {
             Some(path) => path,
             None => discover_type_aware_sidecar(&root)?,
         };
-        let process = TypeAwareSessionProcess::spawn(&sidecar, &root)?;
+        let process = TypeAwareSessionProcess::spawn(&sidecar, &root, run_external_code)?;
         if cancellation
             .as_ref()
             .is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
@@ -195,6 +208,7 @@ impl TypeAwareSession {
         Ok(Self {
             root,
             sidecar,
+            run_external_code,
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -382,7 +396,11 @@ impl TypeAwareSession {
         if let Some(mut process) = self.process.take() {
             process.terminate();
         }
-        self.process = Some(TypeAwareSessionProcess::spawn(&self.sidecar, &self.root)?);
+        self.process = Some(TypeAwareSessionProcess::spawn(
+            &self.sidecar,
+            &self.root,
+            self.run_external_code,
+        )?);
         self.ensure_owner_open()?;
         Ok(())
     }

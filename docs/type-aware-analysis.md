@@ -253,6 +253,14 @@ npm install --save-dev tsrs@7.1.0-rc.1
 FALLOW_TYPE_AWARE_BACKEND=tsrs npx fallow setup type-aware status
 ```
 
+Projects whose `tsconfig.json` declares `contentMappers` (for example `@vue/content-mapper`) report `TS18068` by default on `tsrs` because external code execution stays off by default. For a trusted repository, opt in through `--type-aware-run-external-code` or `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE=1`:
+
+```bash
+FALLOW_TYPE_AWARE_BACKEND=tsrs fallow dead-code --type-aware --type-aware-run-external-code
+```
+
+Fallow forwards `runExternalCode: true` only to the `tsrs` backend API and ignores the opt-in on `typescript-go`. Repository config files (`.fallowrc.json`, `fallow.toml`, `fallow.config.ts`, `package.json`) and MCP tool parameters cannot enable it, so an untrusted checkout cannot authorize its own content mapper. MCP, LSP, Node, and Rust API hosts inherit `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE` from their process environment for every trusted root they analyze; VS Code strips it in Restricted Mode and restarts the language server when Workspace Trust is granted. `fallow mutation --typecheck` honors the environment variable (there is no mutation CLI flag). Opted-in CLI one-shot and MCP runs bypass the warm session pool and run a fresh sidecar so custom mappers and non-standard extensions never serve stale evidence, while LSP holds a persistent session (restart the Fallow language server after editing a custom content mapper or a non-standard mapped extension). Audit base-snapshot cache keys isolate opted-in runs from default runs.
+
 tsrs follows TypeScript 7.1, and the 7.1 API differs from 7.0. The sidecar
 module `src/backend.mjs` keeps the 7.0 contract for the semantic code:
 

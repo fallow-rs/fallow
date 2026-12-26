@@ -122,6 +122,18 @@ pub fn validate_inputs(
         crate::ext_dispatch::validate_coverage(output)?;
     }
     validate_input_flags(cli, output, json_style)?;
+    fallow_type_aware::set_run_external_code(cli.type_aware_run_external_code);
+    if (cli.type_aware_run_external_code || run_reads_type_aware(cli))
+        && let Err(message) = fallow_type_aware::effective_run_external_code()
+    {
+        return Err(emit_known_failure_with_style(
+            &message,
+            INVALID_INPUT,
+            output,
+            json_style,
+            telemetry::FailureReason::Validation,
+        ));
+    }
     let root = resolve_validated_root(cli, output, json_style)?;
     validate_input_git_refs(cli, output, json_style)?;
     if let Some(message) = missing_type_aware_project(cli, &root) {
@@ -1428,6 +1440,30 @@ fn flag_scope_error(cli: &Cli, root: &Path) -> Option<String> {
         .or_else(|| crate::write_scope::write_path_error(cli, root))
 }
 
+fn run_reads_type_aware(cli: &Cli) -> bool {
+    match &cli.command {
+        None => {
+            let (run_check, _, run_health) =
+                crate::combined::resolve_analyses(&cli.only, &cli.skip);
+            fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
+        }
+        Some(
+            Command::Check(_)
+            | Command::Architecture(_)
+            | Command::Health(_)
+            | Command::Audit(_)
+            | Command::Fix(_)
+            | Command::Inspect(_)
+            | Command::Watch { .. }
+            | Command::Mutation { .. }
+            | Command::Config(crate::cli_args::ConfigCli::Baselines { .. })
+            | Command::Project(crate::cli_args::ProjectCli::Suppressions { .. }),
+        ) => true,
+        Some(Command::Config(crate::cli_args::ConfigCli::Show(args))) => args.resolved,
+        _ => false,
+    }
+}
+
 fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
     if cli.command.is_some() {
         return None;
@@ -1445,12 +1481,17 @@ fn analysis_flag_without_analysis_error(cli: &Cli) -> Option<String> {
             );
         }
     }
-    if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health)
-        && !cli.type_aware_project.is_empty()
-    {
-        return Some(
-            "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
-        );
+    if !fallow_config::RunCommand::Combined.reads_type_aware(run_check, run_health) {
+        if !cli.type_aware_project.is_empty() {
+            return Some(
+                "This run does not include dead code, architecture or health, which read `--type-aware-project`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-project`.".to_owned(),
+            );
+        }
+        if cli.type_aware_run_external_code {
+            return Some(
+                "This run does not include dead code, architecture or health, which read `--type-aware-run-external-code`, so the option has no effect. Include dead-code, architecture or health in the run, or remove `--type-aware-run-external-code`.".to_owned(),
+            );
+        }
     }
     None
 }

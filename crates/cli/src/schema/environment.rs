@@ -225,6 +225,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "Experimental. Type-checker backend for type-aware analysis: typescript-go (default) or tsrs. The tsrs backend requires a tsrs npm package within the supported version range that fallow-type-aware can resolve. Unknown values make type-aware analysis unavailable.",
     ),
     var(
+        "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE",
+        TYPE_AWARE,
+        Some("false"),
+        "Set to true, 1, yes, or on to allow trusted type-aware runs on tsrs to execute TypeScript content mappers (runExternalCode). Disabled by default, never configurable from repository config files, and ignored by non-tsrs backends. Overridden by --type-aware-run-external-code.",
+    ),
+    var(
         "FALLOW_TYPE_AWARE_BIN",
         TYPE_AWARE,
         None,

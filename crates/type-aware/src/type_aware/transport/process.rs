@@ -8,6 +8,7 @@ pub(super) fn run_sidecar_json<Request, Response>(
     request: &Request,
     timeout: Duration,
     max_response_bytes: usize,
+    run_external_code: bool,
 ) -> Result<Response, String>
 where
     Request: Serialize + ?Sized,
@@ -23,7 +24,7 @@ where
     request_bytes.push(b'\n');
 
     let termination_epoch = SIDECAR_TERMINATION_EPOCH.load(Ordering::SeqCst);
-    let mut command = sidecar_command(sidecar, root)?;
+    let mut command = sidecar_command(sidecar, root, run_external_code)?;
     let mut child = fallow_process::ScopedChild::spawn_process_tree(&mut command)
         .map_err(|err| format!("failed to spawn {}: {err}", sidecar.display()))?;
     let Some(terminator) = child.process_tree_terminator() else {
@@ -83,9 +84,18 @@ where
         .map_err(|err| format!("failed to parse type-aware sidecar response: {err}"))
 }
 
-pub(super) fn sidecar_command(sidecar: &Path, root: &Path) -> Result<Command, String> {
+pub(super) fn sidecar_command(
+    sidecar: &Path,
+    root: &Path,
+    run_external_code: bool,
+) -> Result<Command, String> {
     selected_backend()?;
-    sidecar_command_with_script(sidecar, root, sidecar_script().as_deref())
+    sidecar_command_with_script(
+        sidecar,
+        root,
+        sidecar_script().as_deref(),
+        run_external_code,
+    )
 }
 
 /// The companion module that the Node.js executable in
@@ -103,6 +113,7 @@ pub(super) fn sidecar_command_with_script(
     sidecar: &Path,
     root: &Path,
     script: Option<&Path>,
+    run_external_code: bool,
 ) -> Result<Command, String> {
     let install_dir = sidecar.parent().ok_or_else(|| {
         format!(
@@ -127,7 +138,7 @@ pub(super) fn sidecar_command_with_script(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     fallow_process::close_inherited_descriptors(&mut command);
-    restrict_sidecar_environment(&mut command, root);
+    restrict_sidecar_environment(&mut command, root, run_external_code);
     #[cfg(windows)]
     if launch_via_script {
         // VS Code supplies its Electron executable as `process.execPath`.
@@ -165,7 +176,7 @@ fn base_snapshot_env(root: &Path) -> Option<String> {
     serde_json::to_string(&serde_json::json!({ "links": links, "tree": tree })).ok()
 }
 
-fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
+fn restrict_sidecar_environment(command: &mut Command, root: &Path, run_external_code: bool) {
     const ALLOWED_ENV: &[&str] = &[
         "HOME",
         "PATHEXT",
@@ -194,6 +205,9 @@ fn restrict_sidecar_environment(command: &mut Command, root: &Path) {
     }
     if let Ok(backend) = selected_backend() {
         command.env(BACKEND_ENV, backend.family);
+    }
+    if run_external_code {
+        command.env(RUN_EXTERNAL_CODE_ENV, "1");
     }
     if let Some(path) = path {
         command.env("PATH", path);
@@ -350,7 +364,7 @@ mod scope_root_tests {
         std::fs::create_dir_all(&root).expect("mkdir");
         let sidecar = top.join("install/fallow-type-aware.mjs");
 
-        let command = sidecar_command(&sidecar, &root).expect("configure sidecar command");
+        let command = sidecar_command(&sidecar, &root, false).expect("configure sidecar command");
         let scope_root = command
             .get_envs()
             .find(|(key, _)| *key == std::ffi::OsStr::new(SCOPE_ROOT_ENV))
@@ -364,5 +378,25 @@ mod scope_root_tests {
                 .all(|(key, _)| key != std::ffi::OsStr::new(BASE_SNAPSHOT_ENV)),
             "a root outside a base snapshot gets no checkout relation",
         );
+        assert!(
+            command
+                .get_envs()
+                .all(|(key, _)| key != std::ffi::OsStr::new(RUN_EXTERNAL_CODE_ENV)),
+            "external code execution stays off by default",
+        );
+    }
+
+    #[test]
+    fn sidecar_command_forwards_run_external_code_only_when_opted_in() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let sidecar = root.join("install/fallow-type-aware.mjs");
+
+        let command = sidecar_command(&sidecar, &root, true).expect("configure sidecar command");
+        let value = command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new(RUN_EXTERNAL_CODE_ENV))
+            .and_then(|(_, value)| value);
+        assert_eq!(value, Some(std::ffi::OsStr::new("1")));
     }
 }

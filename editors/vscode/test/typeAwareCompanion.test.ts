@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   configureBundledTypeAwareCompanion,
   fallowChildEnvironment,
+  hasRunExternalCodeEnv,
   typeAwareCommand,
   typeAwareEnvironment,
 } from "../src/typeAwareCompanion.js";
@@ -210,6 +211,44 @@ describe("fallowChildEnvironment", () => {
     });
 
     expect(env.FALLOW_TYPE_AWARE_BIN).toBe("/custom/fallow-type-aware");
+  });
+
+  it("strips FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE in Restricted Mode and keeps it when trusted", () => {
+    const hostEnv = {
+      PATH: "/usr/bin",
+      FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE: "1",
+    };
+
+    const untrusted = fallowChildEnvironment("/storage/fallow-lsp", null, hostEnv, false);
+    expect(untrusted.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE).toBeUndefined();
+
+    const defaultUntrusted = fallowChildEnvironment("/storage/fallow-lsp", null, hostEnv);
+    expect(defaultUntrusted.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE).toBeUndefined();
+
+    const trusted = fallowChildEnvironment("/storage/fallow-lsp", null, hostEnv, true);
+    expect(trusted.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE).toBe("1");
+
+    const mixedCaseHostEnv = {
+      PATH: "/usr/bin",
+      Fallow_Type_Aware_Run_External_Code: "1",
+    };
+    const untrustedMixed = fallowChildEnvironment(
+      "/storage/fallow-lsp",
+      null,
+      mixedCaseHostEnv,
+      false,
+    );
+    expect(untrustedMixed.Fallow_Type_Aware_Run_External_Code).toBeUndefined();
+    expect(hasRunExternalCodeEnv(untrustedMixed)).toBe(false);
+
+    const trustedMixed = fallowChildEnvironment(
+      "/storage/fallow-lsp",
+      null,
+      mixedCaseHostEnv,
+      true,
+    );
+    expect(trustedMixed.Fallow_Type_Aware_Run_External_Code).toBe("1");
+    expect(hasRunExternalCodeEnv(trustedMixed)).toBe(true);
   });
 });
 

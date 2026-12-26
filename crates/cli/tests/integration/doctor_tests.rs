@@ -385,6 +385,11 @@ fn doctor_reports_an_unknown_type_aware_value_as_a_check() {
             "sometimes",
             "FALLOW_TYPE_AWARE_REQUIRE must be best-effort or complete.",
         ),
+        (
+            "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE",
+            "maybe",
+            "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE must contain a supported boolean value.",
+        ),
     ] {
         let output = run_fallow_raw_with_env(&args, &[(name, value)]);
         let json = parse_json(&output);

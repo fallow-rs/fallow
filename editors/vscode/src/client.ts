@@ -214,7 +214,12 @@ export const startClient = async (
     // sidebar does, so a semantic pass that needs more time finishes on both.
     options: {
       env: {
-        ...fallowChildEnvironment(resolved.command, getWorkspaceRoot()),
+        ...fallowChildEnvironment(
+          resolved.command,
+          getWorkspaceRoot(),
+          process.env,
+          vscode.workspace.isTrusted === true,
+        ),
         ...typeAwareTimeoutEnv(getTypeAwareTimeoutSeconds()),
       },
     },

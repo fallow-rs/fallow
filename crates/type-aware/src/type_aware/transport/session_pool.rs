@@ -151,6 +151,7 @@ pub struct WarmTypeAwarePool {
 struct PooledSession {
     root: PathBuf,
     sidecar: PathBuf,
+    run_external_code: bool,
     session: TypeAwareSession,
     snapshot: WorkspaceSnapshot,
 }
@@ -234,6 +235,7 @@ impl WarmTypeAwarePool {
         &self,
         root: &Path,
         sidecar: &Path,
+        run_external_code: bool,
         request: &Request,
     ) -> Result<Response, TypeAwareError>
     where
@@ -245,7 +247,7 @@ impl WarmTypeAwarePool {
 
         // Take any pooled entry BEFORE snapshotting so `fresh_snapshot` is
         // always strictly newer than `entry.snapshot` under concurrent calls.
-        let taken = self.take(root, sidecar);
+        let taken = self.take(root, sidecar, run_external_code);
         let fresh_snapshot = snapshot_workspace(root);
 
         let (mut entry, changes) = match taken {
@@ -270,13 +272,19 @@ impl WarmTypeAwarePool {
                         self.invalidations.fetch_add(1, Ordering::Relaxed);
                         self.session_spawns.fetch_add(1, Ordering::Relaxed);
                     }
-                    (spawn_entry(root, sidecar, fresh_snapshot.clone())?, None)
+                    (
+                        spawn_entry(root, sidecar, run_external_code, fresh_snapshot.clone())?,
+                        None,
+                    )
                 }
             },
             None => {
                 #[cfg(all(test, unix))]
                 self.session_spawns.fetch_add(1, Ordering::Relaxed);
-                (spawn_entry(root, sidecar, fresh_snapshot.clone())?, None)
+                (
+                    spawn_entry(root, sidecar, run_external_code, fresh_snapshot.clone())?,
+                    None,
+                )
             }
         };
 
@@ -288,14 +296,16 @@ impl WarmTypeAwarePool {
         Ok(response)
     }
 
-    fn take(&self, root: &Path, sidecar: &Path) -> Option<PooledSession> {
+    fn take(&self, root: &Path, sidecar: &Path, run_external_code: bool) -> Option<PooledSession> {
         let mut stale = None;
         let found = {
             let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
             if self.closed.load(Ordering::SeqCst) {
                 return None;
             }
-            let index = entries.iter().position(|entry| entry.root == root)?;
+            let index = entries.iter().position(|entry| {
+                entry.root == root && entry.run_external_code == run_external_code
+            })?;
             let entry = entries.remove(index);
             drop(entries);
             if entry.sidecar == sidecar {
@@ -322,7 +332,9 @@ impl WarmTypeAwarePool {
                 return;
             }
             let mut evicted = Vec::new();
-            if let Some(existing) = entries.iter().position(|item| item.root == entry.root) {
+            if let Some(existing) = entries.iter().position(|item| {
+                item.root == entry.root && item.run_external_code == entry.run_external_code
+            }) {
                 evicted.push(entries.remove(existing));
             }
             while entries.len() >= self.limits.max_entries {
@@ -344,12 +356,14 @@ impl Drop for WarmTypeAwarePool {
 fn spawn_entry(
     root: &Path,
     sidecar: &Path,
+    run_external_code: bool,
     snapshot: WorkspaceSnapshot,
 ) -> Result<PooledSession, TypeAwareError> {
-    let session = TypeAwareSession::new_with_sidecar(root, sidecar)?;
+    let session = TypeAwareSession::new_with_sidecar(root, sidecar, run_external_code)?;
     Ok(PooledSession {
         root: root.to_path_buf(),
         sidecar: sidecar.to_path_buf(),
+        run_external_code,
         session,
         snapshot,
     })
@@ -1368,10 +1382,10 @@ rl.on("line", (line) => {
         let pool = WarmTypeAwarePool::new(WarmTypeAwarePoolLimits { max_entries: 2 });
 
         let r1: Resp = pool
-            .run_semantic_request(&root1, &sidecar, &Req { tag: 1 })
+            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 1 })
             .expect("req 1");
         let r2: Resp = pool
-            .run_semantic_request(&root1, &sidecar, &Req { tag: 2 })
+            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 2 })
             .expect("req 2");
         assert_eq!(
             r1.pid, r2.pid,
@@ -1387,7 +1401,7 @@ rl.on("line", (line) => {
         )
         .expect("edit a.ts");
         let r3: Resp = pool
-            .run_semantic_request(&root1, &sidecar, &Req { tag: 3 })
+            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 3 })
             .expect("req 3");
         assert_eq!(r3.pid, r1.pid);
         let changes = r3.file_changes.expect("edit must send file_changes");
@@ -1404,7 +1418,7 @@ rl.on("line", (line) => {
         )
         .expect("edit tsconfig");
         let r4: Resp = pool
-            .run_semantic_request(&root1, &sidecar, &Req { tag: 4 })
+            .run_semantic_request(&root1, &sidecar, false, &Req { tag: 4 })
             .expect("req 4");
         assert_ne!(
             r4.pid, r1.pid,
@@ -1414,10 +1428,10 @@ rl.on("line", (line) => {
         assert!(r4.file_changes.is_none());
 
         let _: Resp = pool
-            .run_semantic_request(&root2, &sidecar, &Req { tag: 5 })
+            .run_semantic_request(&root2, &sidecar, false, &Req { tag: 5 })
             .expect("req root2");
         let _: Resp = pool
-            .run_semantic_request(&root3, &sidecar, &Req { tag: 6 })
+            .run_semantic_request(&root3, &sidecar, false, &Req { tag: 6 })
             .expect("req root3");
         assert_eq!(pool.len(), 2);
 
@@ -1426,9 +1440,16 @@ rl.on("line", (line) => {
     }
 
     #[cfg(unix)]
+    static INSTALLED_POOL_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    #[cfg(unix)]
     #[test]
     fn run_semantic_request_bypasses_installed_pool_for_call_evidence() {
         use std::os::unix::fs::PermissionsExt;
+
+        let _guard = INSTALLED_POOL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
 
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dunce::canonicalize(dir.path()).expect("canonical");
@@ -1468,6 +1489,7 @@ process.stdin.on("end", () => {
         let resp: Resp = super::super::run_semantic_request_with_sidecar(
             &sidecar,
             &root,
+            false,
             &CallEvidenceReq {
                 operation: "call-evidence",
             },
@@ -1482,6 +1504,7 @@ process.stdin.on("end", () => {
             super::super::run_pooled_semantic_request_with_sidecar(
                 &session_sidecar,
                 &root,
+                false,
                 &CallEvidenceReq {
                     operation: "semantic-queries",
                 },
@@ -1489,6 +1512,128 @@ process.stdin.on("end", () => {
             .expect("pooled semantic-queries succeeds");
         assert!(from_pool);
         assert_eq!(pool.counts().requests, 1);
+        install_session_pool(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn warm_pool_isolates_sessions_by_run_external_code() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        std::fs::write(root.join("tsconfig.json"), "{}").expect("tsconfig");
+        let sidecar_dir = tempfile::tempdir().expect("sidecar dir");
+        let sidecar = sidecar_dir.path().join("ext-code-session.mjs");
+        std::fs::write(
+            &sidecar,
+            r#"#!/usr/bin/env node
+import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+for await (const line of rl) {
+  if (!line.trim()) continue;
+  const env = JSON.parse(line);
+  if (env.type === "shutdown") process.exit(0);
+  process.stdout.write(JSON.stringify({
+    request_id: env.request_id,
+    revision: env.revision,
+    response: {
+      pid: process.pid,
+      external_code: process.env.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE ?? null,
+    },
+  }) + "\n");
+}
+"#,
+        )
+        .expect("write sidecar");
+        let mut perms = std::fs::metadata(&sidecar).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&sidecar, perms).expect("chmod");
+
+        #[derive(Serialize)]
+        struct Req;
+        #[derive(Deserialize, Debug)]
+        struct Resp {
+            pid: u32,
+            external_code: Option<String>,
+        }
+
+        let pool = WarmTypeAwarePool::new(WarmTypeAwarePoolLimits { max_entries: 4 });
+        let off_1: Resp = pool
+            .run_semantic_request(&root, &sidecar, false, &Req)
+            .expect("off 1");
+        let on_1: Resp = pool
+            .run_semantic_request(&root, &sidecar, true, &Req)
+            .expect("on 1");
+        let off_2: Resp = pool
+            .run_semantic_request(&root, &sidecar, false, &Req)
+            .expect("off 2");
+        let on_2: Resp = pool
+            .run_semantic_request(&root, &sidecar, true, &Req)
+            .expect("on 2");
+
+        assert_eq!(off_1.external_code, None);
+        assert_eq!(on_1.external_code.as_deref(), Some("1"));
+        assert_ne!(
+            off_1.pid, on_1.pid,
+            "sessions with different run_external_code flags must not collide"
+        );
+        assert_eq!(off_1.pid, off_2.pid);
+        assert_eq!(on_1.pid, on_2.pid);
+        assert_eq!(pool.len(), 2);
+        pool.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_external_code_bypasses_installed_warm_pool() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let _guard = INSTALLED_POOL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical");
+        let sidecar = root.join("oneshot-ext-code.mjs");
+        std::fs::write(
+            &sidecar,
+            r#"#!/usr/bin/env node
+if (process.argv.includes("--session")) {
+  process.stderr.write("run_external_code must bypass warm session pool\n");
+  process.exit(2);
+}
+let body = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => { body += c; });
+process.stdin.on("end", () => {
+  process.stdout.write(JSON.stringify({
+    external_code: process.env.FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE ?? null,
+  }) + "\n");
+});
+"#,
+        )
+        .expect("write sidecar");
+        let mut perms = std::fs::metadata(&sidecar).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&sidecar, perms).expect("chmod");
+
+        #[derive(Serialize)]
+        struct Req;
+        #[derive(Deserialize, Debug)]
+        struct Resp {
+            external_code: Option<String>,
+        }
+
+        let pool = Arc::new(WarmTypeAwarePool::new(WarmTypeAwarePoolLimits::default()));
+        install_session_pool(Some(Arc::clone(&pool)));
+        let (resp, from_pool): (Resp, bool) =
+            super::super::run_pooled_semantic_request_with_sidecar(&sidecar, &root, true, &Req)
+                .expect("one-shot request with run_external_code succeeds");
+        assert!(!from_pool, "run_external_code must not use warm pool");
+        assert_eq!(resp.external_code.as_deref(), Some("1"));
+        assert_eq!(pool.counts().requests, 0);
+        assert_eq!(pool.len(), 0);
         install_session_pool(None);
     }
 }

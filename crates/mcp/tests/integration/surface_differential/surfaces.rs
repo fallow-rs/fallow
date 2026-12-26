@@ -28,7 +28,7 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 /// Environment controls that change the result of an in-process
 /// `fallow_engine` call. The test process must not set them, because only a
 /// child process can start without them.
-const RESULT_ENV: [&str; 16] = [
+const RESULT_ENV: [&str; 17] = [
     "FALLOW_CACHE_DIR",
     "FALLOW_CACHE_MAX_SIZE",
     "FALLOW_CHANGED_SINCE",
@@ -44,6 +44,7 @@ const RESULT_ENV: [&str; 16] = [
     "FALLOW_ROOT",
     "FALLOW_TYPE_AWARE",
     "FALLOW_TYPE_AWARE_BACKEND",
+    "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE",
     "FALLOW_RUNTIME_COVERAGE_SOURCE",
 ];
 
