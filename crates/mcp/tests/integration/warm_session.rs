@@ -149,7 +149,7 @@ import fs from "node:fs";
 import readline from "node:readline";
 const logPath = __LOG_PATH__;
 const isSession = process.argv.includes("--session");
-function buildResponse(req) {
+function buildResponse(req, revision) {
   const results = (req.queries || []).map((q) => {
     if (q.operation === "symbol_use" || q.operation === "symbol-use") {
       return {
@@ -170,15 +170,21 @@ function buildResponse(req) {
       truncated: false, omissions: [], data: {},
     };
   });
+  const project = {
+    config: "tsconfig.json", effective_config_hash: "fake-hash", source: "auto",
+    status: "complete", reason_code: null, blocking_diagnostic_count: 0,
+    source_file_count: 5, program_reused: (req.queries || []).length > 1,
+  };
+  if (isSession) {
+    project.program_reused_from_previous_snapshot = revision > 1;
+    project.snapshot_revision = revision;
+    project.invalidation_kind = revision === 1 ? "full" : "none";
+  }
   return {
     protocol_version: req.protocol_version, operation: req.operation,
     sidecar_version: __PKG_VERSION__, backend: "typescript", backend_version: "5.9.3",
     selected_tsconfigs: ["tsconfig.json"],
-    projects: [{
-      config: "tsconfig.json", effective_config_hash: "fake-hash", source: "auto",
-      status: "complete", reason_code: null, blocking_diagnostic_count: 0,
-      source_file_count: 5, program_reused: isSession,
-    }],
+    projects: [project],
     results, phase_timings_ms: { project_setup: 1, diagnostics: 1, semantic_queries: 1 },
     warnings: [], elapsed_ms: 1,
   };
@@ -189,7 +195,7 @@ if (isSession) {
     if (!line.trim()) return;
     const msg = JSON.parse(line);
     fs.appendFileSync(logPath, JSON.stringify({ pid: process.pid, mode: "session", file_changes: msg.file_changes ?? null }) + "\n");
-    process.stdout.write(JSON.stringify({ request_id: msg.request_id, revision: msg.revision, response: buildResponse(msg.request) }) + "\n");
+    process.stdout.write(JSON.stringify({ request_id: msg.request_id, revision: msg.revision, response: buildResponse(msg.request, msg.revision) }) + "\n");
   });
 } else {
   let body = "";
@@ -198,7 +204,7 @@ if (isSession) {
   process.stdin.on("end", () => {
     const req = JSON.parse(body);
     fs.appendFileSync(logPath, JSON.stringify({ pid: process.pid, mode: "oneshot", file_changes: null }) + "\n");
-    process.stdout.write(JSON.stringify(buildResponse(req)) + "\n");
+    process.stdout.write(JSON.stringify(buildResponse(req, 1)) + "\n");
   });
 }
 "#;
@@ -216,6 +222,16 @@ fn write_fake_type_aware_sidecar(script_path: &Path, log_path: &Path) {
     let mut perms = std::fs::metadata(script_path).expect("meta").permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(script_path, perms).expect("chmod");
+}
+
+#[cfg(unix)]
+fn parse_sidecar_log(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .expect("read sidecar log")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("log line JSON"))
+        .collect()
 }
 
 #[cfg(unix)]
@@ -270,58 +286,63 @@ fn warm_type_aware_session_reuses_sidecar_and_invalidates_on_edit() {
     );
 
     // Two calls on unchanged project, then edit source, then edit tsconfig.json.
+    // Assert exact byte-for-byte parity between warm and cold on every call.
     let w1 = without_wall_clock(&warm.call_text("analyze", &analyze_ta));
     let c1 = without_wall_clock(&cold.call_text("analyze", &analyze_ta));
-    assert!(w1.contains("\"unused\"") && c1.contains("\"unused\""));
+    assert_eq!(w1, c1, "first warm vs cold type-aware answer must match");
+    assert!(w1.contains("\"unused\""));
 
-    let _w2 = warm.call_text("analyze", &analyze_ta);
-    let _c2 = cold.call_text("analyze", &analyze_ta);
+    let w2 = without_wall_clock(&warm.call_text("analyze", &analyze_ta));
+    let c2 = without_wall_clock(&cold.call_text("analyze", &analyze_ta));
+    assert_eq!(w2, c2, "repeated warm vs cold type-aware answer must match");
 
     std::fs::write(
         root.join("src/utils.ts"),
         "export const used = () => 42;\nexport const editedExport = 7;\n",
     )
     .expect("edit utils");
-    let w3 = warm.call_text("analyze", &analyze_ta);
-    let c3 = cold.call_text("analyze", &analyze_ta);
+    let w3 = without_wall_clock(&warm.call_text("analyze", &analyze_ta));
+    let c3 = without_wall_clock(&cold.call_text("analyze", &analyze_ta));
+    assert_eq!(
+        w3, c3,
+        "post-edit warm vs cold type-aware answer must match"
+    );
     assert!(w3.contains("\"editedExport\"") && !w3.contains("\"unused\""));
-    assert!(c3.contains("\"editedExport\"") && !c3.contains("\"unused\""));
 
     std::fs::write(
         root.join("tsconfig.json"),
         r#"{"compilerOptions":{"target":"ES2022","module":"ESNext","strict":true}}"#,
     )
     .expect("edit tsconfig");
-    let _w4 = warm.call_text("analyze", &analyze_ta);
-    let _c4 = cold.call_text("analyze", &analyze_ta);
+    let w4 = without_wall_clock(&warm.call_text("analyze", &analyze_ta));
+    let c4 = without_wall_clock(&cold.call_text("analyze", &analyze_ta));
+    assert_eq!(
+        w4, c4,
+        "post-tsconfig-edit warm vs cold type-aware answer must match"
+    );
 
-    let parse_log = |path: &Path| -> Vec<serde_json::Value> {
-        std::fs::read_to_string(path)
-            .expect("read sidecar log")
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).expect("log line JSON"))
-            .collect()
-    };
-
-    let warm_entries = parse_log(&warm_log);
-    let cold_entries = parse_log(&cold_log);
+    let warm_entries = parse_sidecar_log(&warm_log);
+    let cold_entries = parse_sidecar_log(&cold_log);
     assert_eq!(warm_entries.len(), 4, "warm log: {warm_entries:#?}");
     assert_eq!(cold_entries.len(), 4, "cold log: {cold_entries:#?}");
 
-    let warm_pids: std::collections::BTreeSet<u64> = warm_entries
-        .iter()
-        .map(|e| e["pid"].as_u64().expect("pid"))
-        .collect();
+    let p0 = warm_entries[0]["pid"].as_u64().expect("pid 0");
+    let p1 = warm_entries[1]["pid"].as_u64().expect("pid 1");
+    let p2 = warm_entries[2]["pid"].as_u64().expect("pid 2");
+    let p3 = warm_entries[3]["pid"].as_u64().expect("pid 3");
+    assert_eq!(
+        (p0, p1, p2),
+        (p0, p0, p0),
+        "warm MCP server must reuse one persistent sidecar PID across unchanged and source-edited calls: {warm_entries:#?}"
+    );
+    assert_ne!(
+        p3, p0,
+        "editing tsconfig.json must respawn a fresh sidecar process: {warm_entries:#?}"
+    );
     let cold_pids: std::collections::BTreeSet<u64> = cold_entries
         .iter()
         .map(|e| e["pid"].as_u64().expect("pid"))
         .collect();
-    assert_eq!(
-        warm_pids.len(),
-        1,
-        "warm MCP server must reuse a single persistent sidecar PID across calls: {warm_entries:#?}"
-    );
     assert_eq!(
         cold_pids.len(),
         4,
@@ -334,17 +355,15 @@ fn warm_type_aware_session_reuses_sidecar_and_invalidates_on_edit() {
         "editing src/utils.ts must send incremental changed path: {:#?}",
         warm_entries[2]
     );
-    assert_eq!(
-        warm_entries[3]["file_changes"]["invalidate_all"],
-        serde_json::json!(true),
-        "editing tsconfig.json must send invalidate_all: {:#?}",
+    assert!(
+        warm_entries[3]["file_changes"].is_null(),
+        "respawned sidecar after tsconfig edit starts fresh with null file_changes: {:#?}",
         warm_entries[3]
     );
 
-    // Clean EOF shutdown of the MCP server terminates its pooled sidecar process.
-    let sidecar_pid = *warm_pids.iter().next().expect("sidecar pid");
+    // Clean EOF shutdown of the MCP server terminates its active pooled sidecar process.
     warm.shutdown_cleanly();
-    assert_process_exits(sidecar_pid);
+    assert_process_exits(p3);
 }
 
 /// `text` with the digits of each `"elapsed_ms":` value replaced by `0`.

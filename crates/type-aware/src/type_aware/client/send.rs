@@ -18,6 +18,25 @@ pub(super) enum SemanticRequestTransport<'a> {
     ),
 }
 
+fn normalize_pooled_response(response: &mut SemanticResponse) {
+    for project in &mut response.projects {
+        project.program_reused_from_previous_snapshot = None;
+        project.snapshot_revision = None;
+        project.invalidation_kind = None;
+    }
+}
+
+pub(super) fn send_one_shot_or_pooled(
+    root: &Path,
+    request: &SemanticRequest,
+) -> Result<SemanticResponse, TypeAwareError> {
+    let (mut response, from_pool) = transport::run_pooled_semantic_request(root, request)?;
+    if from_pool {
+        normalize_pooled_response(&mut response);
+    }
+    Ok(response)
+}
+
 impl SemanticRequestTransport<'_> {
     pub(super) fn serialized_byte_len(
         &self,
@@ -42,7 +61,7 @@ impl SemanticRequestTransport<'_> {
         unresolved_types: TypeAwareUnresolvedTypes,
     ) -> Result<SemanticResponse, TypeAwareError> {
         let response: SemanticResponse = match self {
-            Self::OneShot => transport::run_semantic_request(root, request)?,
+            Self::OneShot => send_one_shot_or_pooled(root, request)?,
             Self::Session(session, changes) => {
                 session.run_semantic_request(root, request, *changes)?
             }
@@ -77,7 +96,7 @@ pub(super) fn run_single_query(
     };
     let response = accept_response(
         &request,
-        transport::run_semantic_request(&canonical_root, &request)?,
+        send_one_shot_or_pooled(&canonical_root, &request)?,
         unresolved_types,
     )?;
     Ok((request, response))

@@ -45,9 +45,7 @@ use process::{bounded_text, sanitize_search_path};
 #[cfg(all(test, unix))]
 use session::TypeAwareSessionProcess;
 pub use session::{TypeAwareFileChanges, TypeAwareSession};
-pub use session_pool::{
-    WarmTypeAwareCounts, WarmTypeAwarePool, WarmTypeAwarePoolLimits, install_session_pool,
-};
+pub use session_pool::{WarmTypeAwarePool, WarmTypeAwarePoolLimits, install_session_pool};
 
 const SIDECAR_SCRIPT_ENV: &str = "FALLOW_TYPE_AWARE_SCRIPT";
 const SIDECAR_TIMEOUT_ENV: &str = "FALLOW_TYPE_AWARE_TIMEOUT_SECS";
@@ -420,9 +418,6 @@ where
     selected_backend()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    if let Some(pool) = session_pool::installed() {
-        return pool.run_semantic_request(&root, &sidecar, request);
-    }
     run_sidecar_json(
         &sidecar,
         &root,
@@ -431,6 +426,38 @@ where
         MAX_SEMANTIC_RESPONSE_BYTES,
     )
     .map_err(TypeAwareError::from)
+}
+
+/// Execute a `semantic-queries` request through the installed warm session pool
+/// when available and not targeting an ephemeral audit base snapshot worktree.
+/// Returns `(response, from_pool)` so callers can normalize session-only fields
+/// for one-shot parity.
+pub(in crate::type_aware) fn run_pooled_semantic_request<Request, Response>(
+    root: &Path,
+    request: &Request,
+) -> Result<(Response, bool), TypeAwareError>
+where
+    Request: Serialize + ?Sized,
+    Response: DeserializeOwned,
+{
+    selected_backend()?;
+    let root = canonicalize_root(root)?;
+    let sidecar = discover_type_aware_sidecar(&root)?;
+    if fallow_config::snapshot_checkout(&root).is_none()
+        && let Some(pool) = session_pool::installed()
+    {
+        let response = pool.run_semantic_request(&root, &sidecar, request)?;
+        return Ok((response, true));
+    }
+    let response = run_sidecar_json(
+        &sidecar,
+        &root,
+        request,
+        sidecar_timeout(),
+        MAX_SEMANTIC_RESPONSE_BYTES,
+    )
+    .map_err(TypeAwareError::from)?;
+    Ok((response, false))
 }
 
 #[cfg(test)]

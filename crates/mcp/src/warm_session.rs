@@ -32,7 +32,7 @@ pub fn install_from_env() -> WarmSessionGuard {
 }
 
 /// Clear both warm stores and terminate every pooled type-aware sidecar process.
-pub fn shutdown() {
+fn shutdown() {
     install_session_pool(None);
     warm_parse::install(None);
 }

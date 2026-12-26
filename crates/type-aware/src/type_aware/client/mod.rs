@@ -983,7 +983,7 @@ pub fn inspect_symbol(
     };
     let response = accept_response(
         &request,
-        super::transport::run_semantic_request(&canonical_root, &request)?,
+        send::send_one_shot_or_pooled(&canonical_root, &request)?,
         unresolved_types,
     )?;
     let trace_result = response
