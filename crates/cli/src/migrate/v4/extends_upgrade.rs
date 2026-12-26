@@ -25,6 +25,7 @@ pub(super) struct LocalExtendsState {
 pub(super) struct ConfigChain {
     /// The v3 values of each config with the values of its parents.
     merged: Vec<Value>,
+    live: config::V3TestPatterns,
 }
 
 impl ConfigChain {
@@ -45,7 +46,7 @@ impl ConfigChain {
             .skip(1)
             .filter(names_baseline)
             .map(|merged| {
-                let settings = clone_search_settings(root, merged)?;
+                let settings = clone_search_settings(root, self.live, merged)?;
                 Ok(OwnerSettings::from_config(&settings.duplication))
             })
             .collect()
@@ -70,7 +71,7 @@ impl ConfigChain {
             if self.merged[..index].contains(merged) {
                 continue;
             }
-            let mut search = clone_search_settings(root, merged)?;
+            let mut search = clone_search_settings(root, self.live, merged)?;
             let mut clones = support::CloneKeys::new(root);
             let omitted = std::mem::take(&mut recovered.omitted);
             let found = support::recover_ignored(&mut clones, &mut search, &omitted)?;
@@ -103,6 +104,7 @@ pub(super) fn upgrade_local_extends(
             pre_upgrade_merged: FxHashMap::default(),
             chain: ConfigChain {
                 merged: vec![before.clone()],
+                live: plan.v3_test_patterns,
             },
         });
     }
@@ -111,7 +113,10 @@ pub(super) fn upgrade_local_extends(
         .chain(ancestors.iter().rev())
         .filter_map(|config| pre_upgrade_merged.get(config).cloned())
         .collect();
-    let chain = ConfigChain { merged };
+    let chain = ConfigChain {
+        merged,
+        live: plan.v3_test_patterns,
+    };
     for ancestor in &ancestors {
         handled.insert(ancestor.clone());
         upgrade_ancestor(plan, ancestor, &chain, &pre_upgrade_merged, &mut overrides)?;
@@ -126,8 +131,11 @@ pub(super) fn upgrade_local_extends(
 
 /// The settings of one config of the chain, for a clone search in the v3 file
 /// set. `merged` has the values of its parents.
-fn clone_search_settings(root: &Path, merged: &Value) -> Result<support::FallowConfig, String> {
-    let live = config::V3TestPatterns::matching_in(root);
+fn clone_search_settings(
+    root: &Path,
+    live: config::V3TestPatterns,
+    merged: &Value,
+) -> Result<support::FallowConfig, String> {
     let mut value = merged.clone();
     config_names::to_v4(&mut value)?;
     take_ignored_clones(&mut value)?;

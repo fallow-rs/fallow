@@ -135,7 +135,10 @@ pub fn run_migrate(
         return code;
     }
 
-    let result = from.map_or_else(|| migrate_auto_detect(root), migrate_from_file);
+    let result = from.map_or_else(
+        || migrate_auto_detect(root),
+        |path| migrate_from_file(root, path),
+    );
 
     let mut result = match result {
         Ok(r) => r,
@@ -535,7 +538,7 @@ fn migrate_package_json_keys(
     clippy::case_sensitive_file_extension_comparisons,
     reason = "JS/TS extensions are always lowercase"
 )]
-fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
+fn migrate_from_file(root: &Path, path: &Path) -> Result<MigrationResult, String> {
     if !path.exists() {
         return Err(format!("config file not found: {}", path.display()));
     }
@@ -567,13 +570,7 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         sources.push(path.display().to_string());
     } else if filename.contains("jscpd") {
         let jscpd_value = load_json_or_jsonc(None, path)?;
-        let live = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .map_or_else(
-                v4::config::V3TestPatterns::all,
-                v4::config::V3TestPatterns::matching_in,
-            );
+        let live = v4::config::V3TestPatterns::matching_in(root);
         migrate_jscpd_with_patterns(&jscpd_value, &mut config, &mut warnings, live);
         sources.push(path.display().to_string());
     } else if filename.contains("stylelint") || filename.starts_with(".stylelintrc") {
@@ -581,9 +578,9 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         migrate_stylelint(&stylelint_value, &mut config, &mut warnings);
         sources.push(path.display().to_string());
     } else if filename == "package.json" {
-        migrate_package_json_file(path, &mut config, &mut warnings, &mut sources)?;
+        migrate_package_json_file(root, path, &mut config, &mut warnings, &mut sources)?;
     } else {
-        migrate_unnamed_config_file(path, &mut config, &mut warnings, &mut sources)?;
+        migrate_unnamed_config_file(root, path, &mut config, &mut warnings, &mut sources)?;
     }
 
     Ok(MigrationResult {
@@ -595,6 +592,7 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
 
 /// Migrate the `knip` / `jscpd` / `stylelint` keys from an explicitly named `package.json`.
 fn migrate_package_json_file(
+    root: &Path,
     path: &Path,
     config: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
@@ -608,13 +606,7 @@ fn migrate_package_json_file(
         sources.push(format!("{} (knip key)", path.display()));
     }
     if let Some(jscpd_config) = pkg_value.get("jscpd") {
-        let live = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .map_or_else(
-                v4::config::V3TestPatterns::all,
-                v4::config::V3TestPatterns::matching_in,
-            );
+        let live = v4::config::V3TestPatterns::matching_in(root);
         migrate_jscpd_with_patterns(jscpd_config, config, warnings, live);
         sources.push(format!("{} (jscpd key)", path.display()));
     }
@@ -634,6 +626,7 @@ fn migrate_package_json_file(
 /// Migrate a config file whose name does not reveal its tool by sniffing
 /// distinctive knip / jscpd / stylelint keys in its contents.
 fn migrate_unnamed_config_file(
+    root: &Path,
     path: &Path,
     config: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
@@ -645,13 +638,7 @@ fn migrate_unnamed_config_file(
         || value.get("threshold").is_some()
         || value.get("mode").is_some()
     {
-        let live = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .map_or_else(
-                v4::config::V3TestPatterns::all,
-                v4::config::V3TestPatterns::matching_in,
-            );
+        let live = v4::config::V3TestPatterns::matching_in(root);
         migrate_jscpd_with_patterns(&value, config, warnings, live);
         sources.push(format!("{} (jscpd config)", path.display()));
     } else if stylelint::recognizes_config(&value) {

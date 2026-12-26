@@ -18,7 +18,10 @@ use std::path::{Path, PathBuf};
 enum Source {
     /// The config of this migration.
     Own,
-    Other(PathBuf),
+    Other {
+        config: PathBuf,
+        scan_root: PathBuf,
+    },
     /// A variable has the path.
     Unknown,
 }
@@ -145,24 +148,26 @@ const MAX_CONFIG_BYTES: u64 = 256 * 1024;
 
 fn source_of(root: &Path, own: Option<&Path>, run: &FallowRun) -> Source {
     let is_known = |text: &str| !text.contains(['$', '`']);
+    let Some(dir) = run.dir() else {
+        return Source::Unknown;
+    };
+    let cwd = root.join(dir);
+    let base = run
+        .value(ROOT)
+        .filter(|base| is_known(base))
+        .map_or_else(|| cwd.clone(), |base| cwd.join(base));
+    let base = lexically_normalized(&base);
+    let scan_root = if base.starts_with(root) && outside_link(root, &base).is_none() {
+        base.clone()
+    } else {
+        root.to_path_buf()
+    };
     let path = if let Some(config) = run.value(CONFIG) {
         if !is_known(config) {
             return Source::Unknown;
         }
-        let Some(dir) = run.dir() else {
-            return Source::Unknown;
-        };
-        Some(root.join(dir).join(config))
+        Some(cwd.join(config))
     } else {
-        let Some(dir) = run.dir() else {
-            return Source::Unknown;
-        };
-        let cwd = root.join(dir);
-        let base = run
-            .value(ROOT)
-            .filter(|base| is_known(base))
-            .map_or_else(|| cwd.clone(), |base| cwd.join(base));
-        let base = lexically_normalized(&base);
         // The run of this directory reads the config of this migration.
         (base != root && base.starts_with(root))
             .then(|| support::find_config_file(&base))
@@ -174,7 +179,10 @@ fn source_of(root: &Path, own: Option<&Path>, run: &FallowRun) -> Source {
     if Some(&*path) == own || !path.starts_with(root) || outside_link(root, &path).is_some() {
         return Source::Own;
     }
-    Source::Other(path)
+    Source::Other {
+        config: path,
+        scan_root,
+    }
 }
 
 /// The settings of a config that this run does not change.
@@ -183,7 +191,11 @@ fn load(
     source: &Source,
     live: V3TestPatterns,
 ) -> Result<(GateSettings, DuplicationFiles), String> {
-    let Source::Other(path) = source else {
+    let Source::Other {
+        config: path,
+        scan_root,
+    } = source
+    else {
         let mut settings = GateSettings::new(&Value::Null, None, ConfigFormat::Json)?;
         settings.place = Some("the config that the command reads".to_owned());
         return Ok((settings, DuplicationFiles::from_config(&Value::Null, live)));
@@ -197,5 +209,13 @@ fn load(
     let _ = config_names::to_v4(&mut config);
     let mut settings = GateSettings::new(&config, Some(shown), config_format(path))?;
     settings.unpinned = !duplication_gates(&config).is_empty();
-    Ok((settings, DuplicationFiles::from_config(&config, live)))
+    let live_for_source = if scan_root == root {
+        live
+    } else {
+        V3TestPatterns::matching_in(scan_root)
+    };
+    Ok((
+        settings,
+        DuplicationFiles::from_config(&config, live_for_source),
+    ))
 }

@@ -430,7 +430,7 @@ fn plan_below_config(
     let health_gates = health_gates::HealthGateOptions::from_config(
         preserve,
         &shared.effective.values,
-        plan.v3_test_patterns,
+        dropped.v3_test_patterns,
     );
     let settings = shared_gates(&shared.effective.values, &plan.root, &path)?;
     if !preserve {

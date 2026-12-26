@@ -148,7 +148,9 @@ pub(super) fn pin_test_files(
             return Ok(());
         }
     }
-    if !has_test_patterns(&merged["duplication"]["ignore"], live) {
+    if merged.pointer("/duplication/tests/ignore") != Some(&false.into())
+        || !has_test_patterns(&merged["duplication"]["ignore"], live)
+    {
         let mut current = merged["duplication"].clone();
         if let Some(tests) = current.get_mut("tests").and_then(Value::as_object_mut) {
             tests.remove("ignore");
@@ -273,13 +275,19 @@ pub(in crate::migrate) fn adopt_settings(
     if duplication.tests.ignore || same_detection(settings, duplication) {
         return Ok(Adoption::NotNeeded);
     }
+    let missing_test_patterns = if live.is_empty() {
+        has_test_patterns(&json!(duplication.ignore), V3TestPatterns::all())
+            && !has_test_patterns(&settings["thresholds"]["ignore"], V3TestPatterns::all())
+    } else {
+        has_test_patterns(&json!(duplication.ignore), live)
+            && !has_test_patterns(&settings["thresholds"]["ignore"], live)
+    };
     if owners.contains(&OwnerSettings::from_baseline(settings)) {
         if same_file_set(settings, duplication) {
             return Ok(Adoption::Uncertain);
         }
     } else if !duplication.ignore_defaults
-        || !has_test_patterns(&json!(duplication.ignore), live)
-        || (!live.is_empty() && has_test_patterns(&settings["thresholds"]["ignore"], live))
+        || !missing_test_patterns
         || !has_bridge_shape(
             settings,
             &duplication.mode.to_string(),

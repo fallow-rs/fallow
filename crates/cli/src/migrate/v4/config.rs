@@ -233,6 +233,7 @@ pub(super) enum TestOptInReason {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct PinnedTestFiles {
     pub added: Vec<&'static str>,
+    pub dropped: Vec<&'static str>,
     pub set_tests_ignore_false: bool,
     pub opt_in_reason: TestOptInReason,
     pub live_patterns: V3TestPatterns,
@@ -321,22 +322,35 @@ fn v3_file_set(
     ))
 }
 
+fn dropped_patterns_note(dropped: &[&str]) -> String {
+    match dropped {
+        [] => String::new(),
+        [one] => format!(" No file matches {one}, so the migration did not add it."),
+        many => format!(
+            " No file matches {}, so the migration did not add them.",
+            many.join(", ")
+        ),
+    }
+}
+
 pub(super) fn test_patterns_note(pinned: &PinnedTestFiles) -> Option<String> {
+    let dropped_note = dropped_patterns_note(&pinned.dropped);
     if pinned.opt_in_reason == TestOptInReason::SavedByFallow3 && !pinned.added.is_empty() {
         let added = pinned.added.join(", ");
+        let noun = if pinned.added.len() == 1 {
+            "this pattern"
+        } else {
+            "these patterns"
+        };
+        let remove = if pinned.added.len() == 1 {
+            "the pattern"
+        } else {
+            "the patterns"
+        };
         return Some(format!(
-            "The saved duplication baseline has duplication.tests.ignore set to false, and the config does not have this key. Fallow 3.59 writes this state, and it did not analyze {added}. The migration set duplication.tests.ignore to false and added these patterns to duplication.ignore. To analyze these test files, remove the patterns from duplication.ignore and save the baseline again."
+            "The saved duplication baseline has duplication.tests.ignore set to false, and the config does not have this key. Fallow 3.59 writes this state, and it did not analyze {added}. The migration set duplication.tests.ignore to false and added {noun} to duplication.ignore.{dropped_note} To analyze these test files, remove {remove} from duplication.ignore and save the baseline again."
         ));
     }
-    let dropped: Vec<&str> = pinned.live_patterns.dropped().collect();
-    let dropped_note = if dropped.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " No file matches {}, so the migration did not add them.",
-            dropped.join(", ")
-        )
-    };
     match (!pinned.added.is_empty(), pinned.set_tests_ignore_false) {
         (true, true) => Some(format!(
             "Set duplication.tests.ignore to false and added {} to duplication.ignore to keep the v3 duplication file set.{dropped_note} V4 excludes all detected test files by default; remove these settings to use the v4 default.",
@@ -800,11 +814,14 @@ pub(super) fn pin_v3_duplication_files(
     let mut ignore = current["ignore"].as_array().cloned().unwrap_or_default();
     let mut added: Vec<&'static str> = live.iter().collect();
     added.retain(|pattern| !ignore.iter().any(|known| known == pattern));
+    let mut dropped: Vec<&'static str> = live.dropped().collect();
+    dropped.retain(|pattern| !ignore.iter().any(|known| known == pattern));
     if !added.is_empty() {
         ignore.extend(added.iter().map(|pattern| json!(pattern)));
         section.insert("ignore".into(), ignore.into());
     }
     pinned.added = added;
+    pinned.dropped = dropped;
     Ok(())
 }
 
@@ -1066,8 +1083,30 @@ mod tests {
         let subset_note = test_patterns_note(&subset_pinned).unwrap();
         assert!(subset_note.contains("added **/*.spec.*"), "{subset_note}");
         assert!(
-            subset_note.contains("No file matches **/*.test.*, **/__tests__/**, **/__mocks__/**"),
+            subset_note.contains("No file matches **/*.test.*, **/__tests__/**, **/__mocks__/**, so the migration did not add them."),
             "{subset_note}"
+        );
+        // Singular dropped pattern uses singular pronoun and excludes patterns already in user's ignore list.
+        let two_live = V3TestPatterns::from_slice(&["**/*.test.*", "**/*.spec.*"]);
+        let mut partial = json!({"duplication":{"threshold":5,"ignore":["**/__tests__/**"]}});
+        let partial_effective = partial.clone();
+        let partial_pinned = upgrade(
+            &mut partial,
+            &partial_effective,
+            false,
+            two_live,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let partial_note = test_patterns_note(&partial_pinned).unwrap();
+        assert!(
+            partial_note
+                .contains("No file matches **/__mocks__/**, so the migration did not add it."),
+            "{partial_note}"
+        );
+        assert!(
+            !partial_note.contains("**/__tests__/**"),
+            "user-present pattern must not be listed as omitted: {partial_note}"
         );
         // When no v3 test pattern matches a file, no ignore entry is added.
         let mut none = json!({"duplication":{"threshold":5}});

@@ -6,12 +6,7 @@ use serde_json::{Value, json};
 use std::fs;
 use tempfile::TempDir;
 
-const V3_FILES: [&str; 4] = [
-    "**/*.test.*",
-    "**/*.spec.*",
-    "**/__tests__/**",
-    "**/__mocks__/**",
-];
+const V3_TEST_PATTERN: [&str; 1] = ["**/*.test.*"];
 
 fn project(config: Option<&Value>, script: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -63,10 +58,11 @@ fn each_duplication_gate_of_a_config_keeps_the_v3_file_set() {
     ];
     for gate in gates {
         let dir = project(Some(&gate), "fallow audit");
+        fs::write(dir.path().join("sample.test.ts"), "export const t = 1;\n").unwrap();
         migrate(&dir);
         let section = &read(&dir, ".fallowrc.json")["duplication"];
         assert_eq!(section["tests"]["ignore"], false, "{gate}");
-        assert_eq!(section["ignore"], json!(V3_FILES), "{gate}");
+        assert_eq!(section["ignore"], json!(V3_TEST_PATTERN), "{gate}");
         let again = parse_json(&migrate(&dir));
         assert_eq!(again["changes"], json!([]), "{gate}");
     }
@@ -74,6 +70,109 @@ fn each_duplication_gate_of_a_config_keeps_the_v3_file_set() {
     let dir = project(Some(&config), "fallow audit");
     migrate(&dir);
     assert!(read(&dir, ".fallowrc.json").get("duplication").is_none());
+}
+
+#[test]
+fn gate_steps_use_the_live_patterns_of_the_governed_root() {
+    // Direction 1: root script runs `--root packages/a` and `--root packages/b`.
+    // Root has `*.test.ts`, both packages have only `*.spec.ts`. After migrating
+    // `packages/a`, root migration must not ask `packages/a` to add `**/*.test.*`,
+    // and for unsettled `packages/b` it must name only `**/*.spec.*`.
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let pkg_a = root.join("packages/a");
+    let pkg_b = root.join("packages/b");
+    fs::create_dir_all(&pkg_a).unwrap();
+    fs::create_dir_all(&pkg_b).unwrap();
+    fs::write(root.join("r.test.ts"), "export const r = 1;\n").unwrap();
+    fs::write(pkg_a.join("a.spec.ts"), "export const a = 1;\n").unwrap();
+    fs::write(pkg_b.join("b.spec.ts"), "export const b = 1;\n").unwrap();
+    fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"duplication":{"tests":{"ignore":true}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"mono","scripts":{"gate-a":"fallow dupes --fail-on-issues --root packages/a","gate-b":"fallow duplication --fail-on-findings --root packages/b"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        pkg_a.join(".fallowrc.json"),
+        r#"{"duplicates":{"threshold":5}}"#,
+    )
+    .unwrap();
+    fs::write(
+        pkg_b.join(".fallowrc.json"),
+        r#"{"duplication":{"mode":"exact","threshold":5}}"#,
+    )
+    .unwrap();
+
+    let pkg_mig = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--write",
+        "--quiet",
+        "--format",
+        "json",
+        "--root",
+        pkg_a.to_str().unwrap(),
+    ]);
+    assert_eq!(pkg_mig.code, 0, "{}", pkg_mig.stdout);
+    let pkg_cfg: Value =
+        serde_json::from_str(&fs::read_to_string(pkg_a.join(".fallowrc.json")).unwrap()).unwrap();
+    assert_eq!(pkg_cfg["duplication"]["ignore"], json!(["**/*.spec.*"]));
+
+    let root_mig = migrate(&dir);
+    let root_notes = notes(&root_mig);
+    assert!(
+        !root_notes
+            .iter()
+            .any(|note| note.contains("packages/a/.fallowrc.json")),
+        "settled packages/a must not get a step: {root_notes:?}"
+    );
+    let pkg_b_note = root_notes
+        .iter()
+        .find(|note| note.contains("packages/b/.fallowrc.json"))
+        .unwrap_or_else(|| panic!("unsettled packages/b must get a step: {root_notes:?}"));
+    assert!(
+        pkg_b_note.contains("**/*.spec.*") && !pkg_b_note.contains("**/*.test.*"),
+        "packages/b step must use packages/b live patterns only: {pkg_b_note}"
+    );
+
+    // Direction 2: running migrate inside `packages/a` below a shared root
+    // config with a script-only threshold must advise the root's live patterns.
+    let dir2 = TempDir::new().unwrap();
+    let root2 = dir2.path();
+    let pkg2 = root2.join("packages/a");
+    fs::create_dir_all(&pkg2).unwrap();
+    fs::write(root2.join("r.test.ts"), "export const r = 1;\n").unwrap();
+    fs::write(pkg2.join("a.spec.ts"), "export const a = 1;\n").unwrap();
+    fs::write(
+        root2.join(".fallowrc.json"),
+        r#"{"duplication":{"mode":"exact"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        pkg2.join("package.json"),
+        r#"{"name":"a","scripts":{"gate":"fallow duplication --threshold 5"}}"#,
+    )
+    .unwrap();
+    let pkg2_mig = run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--quiet",
+        "--format",
+        "json",
+        "--root",
+        pkg2.to_str().unwrap(),
+    ]);
+    assert_eq!(pkg2_mig.code, 0, "{}", pkg2_mig.stdout);
+    let pkg2_notes = notes(&pkg2_mig).join("\n");
+    assert!(
+        pkg2_notes.contains("**/*.test.*") && pkg2_notes.contains("**/*.spec.*"),
+        "shared config advice must include both root live patterns: {pkg2_notes}"
+    );
 }
 
 #[test]

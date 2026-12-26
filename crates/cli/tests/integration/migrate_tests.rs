@@ -3031,6 +3031,41 @@ fn migrate_v4_preserves_duplication_test_file_matrix_for_gates_and_baselines() {
 }
 
 #[test]
+fn migrate_from_jscpd_scans_project_root_not_config_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("configs")).unwrap();
+    fs::write(root.join("src/a.spec.ts"), "export const x = 1;\n").unwrap();
+    fs::write(root.join(".jscpd.json"), r#"{"threshold": 5}"#).unwrap();
+    fs::write(root.join("configs/jscpd.json"), r#"{"threshold": 5}"#).unwrap();
+
+    for from_arg in [".jscpd.json", "configs/jscpd.json"] {
+        let out = run_fallow_raw_in_dir(
+            root,
+            &[
+                "migrate",
+                "--dry-run",
+                "--from",
+                from_arg,
+                "--format",
+                "json",
+            ],
+        );
+        assert_eq!(out.code, 0, "{from_arg}: {} {}", out.stdout, out.stderr);
+        let warning_text = format!("{}{}", out.stdout, out.stderr);
+        assert!(
+            warning_text.contains("**/*.spec.*"),
+            "{from_arg} should suggest matching **/*.spec.*: {warning_text}"
+        );
+        assert!(
+            !warning_text.contains("**/*.test.*") && !warning_text.contains("**/__mocks__/**"),
+            "{from_arg} must not suggest unmatched patterns: {warning_text}"
+        );
+    }
+}
+
+#[test]
 fn migrate_v4_inherited_exact_mode_keeps_child_tests_ignore_false_in_converted_baseline() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
