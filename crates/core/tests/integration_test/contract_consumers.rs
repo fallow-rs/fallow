@@ -601,3 +601,184 @@ protocol OpenApiClient {
         "generated SDK declarations excluded via negation glob must not credit unreferenced operations"
     );
 }
+
+#[test]
+fn re_exported_handlers_and_pure_barrels_stay_live() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"reexport-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            ("src/index.ts", "export const boot = true;\n"),
+            ("openapi.json", OPENAPI_JSON),
+            (
+                "src/routes/handlers.ts",
+                r#"
+export { getUserProfile } from "./profile";
+export { createOrderImpl as createOrder } from "./orders";
+export { deleteLegacyAccount } from "./legacy";
+"#,
+            ),
+            (
+                "src/routes/profile.ts",
+                r"
+export async function getUserProfile() { return {}; }
+export function unusedProfileHelper() { return 1; }
+",
+            ),
+            (
+                "src/routes/orders.ts",
+                "export async function createOrderImpl() { return {}; }\n",
+            ),
+            (
+                "src/routes/legacy.ts",
+                "export async function deleteLegacyAccount() { return {}; }\n",
+            ),
+            (
+                "ios/App.swift",
+                "let a = api.getUserProfile()\nlet b = api.createOrder()\n",
+            ),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec!["ios/**/*.swift".to_string()],
+            handlers: vec!["src/routes/handlers.ts".to_string()],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert!(
+        rel_unused_files(root, &results).is_empty(),
+        "re-export barrel and targets must stay reachable, got {:?}",
+        rel_unused_files(root, &results)
+    );
+    assert_eq!(
+        unused_export_pairs(root, &results),
+        vec![
+            (
+                "src/routes/handlers.ts".to_string(),
+                "deleteLegacyAccount".to_string()
+            ),
+            (
+                "src/routes/profile.ts".to_string(),
+                "unusedProfileHelper".to_string()
+            ),
+        ],
+        "re-exported live operations and their implementations must stay credited"
+    );
+}
+
+#[test]
+fn star_re_export_handler_barrel_credits_target_operations() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"star-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            ("src/index.ts", "export const boot = true;\n"),
+            ("openapi.json", OPENAPI_JSON),
+            ("src/routes/handlers.ts", r#"export * from "./impl";"#),
+            (
+                "src/routes/impl.ts",
+                r"
+export async function getUserProfile() { return {}; }
+export async function deleteLegacyAccount() { return {}; }
+",
+            ),
+            ("ios/App.swift", "let a = api.getUserProfile()\n"),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec!["ios/**/*.swift".to_string()],
+            handlers: vec!["src/routes/handlers.ts".to_string()],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert!(rel_unused_files(root, &results).is_empty());
+    assert_eq!(
+        unused_export_pairs(root, &results),
+        vec![(
+            "src/routes/impl.ts".to_string(),
+            "deleteLegacyAccount".to_string()
+        )],
+    );
+}
+
+#[test]
+fn star_re_export_preserves_dotted_stems_and_respects_shadowing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"dotted-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            ("src/index.ts", "export const boot = true;\n"),
+            ("openapi.json", OPENAPI_JSON),
+            (
+                "src/routes/handlers.ts",
+                r#"
+export * from "./users.handlers.js";
+export { getUserProfile } from "./override.js";
+"#,
+            ),
+            (
+                "src/routes/users.handlers.ts",
+                r"
+export async function getUserProfile() { return {}; }
+export async function createOrder() { return {}; }
+",
+            ),
+            (
+                "src/routes/override.ts",
+                "export async function getUserProfile() { return {}; }\n",
+            ),
+            (
+                "ios/App.swift",
+                "let a = api.getUserProfile()\nlet b = api.createOrder()\n",
+            ),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec!["ios/**/*.swift".to_string()],
+            handlers: vec!["src/routes/handlers.ts".to_string()],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert!(rel_unused_files(root, &results).is_empty());
+    assert_eq!(
+        unused_export_pairs(root, &results),
+        vec![(
+            "src/routes/users.handlers.ts".to_string(),
+            "getUserProfile".to_string()
+        )],
+        "dotted stem export * must credit createOrder while shadowed getUserProfile stays uncredited"
+    );
+}

@@ -1239,3 +1239,124 @@ it('flags fixture parameter with same name as another test render variable', ({ 
         assert_eq!(finding.category, LowSignalTestCategory::Smoke);
     }
 }
+
+#[test]
+fn unguarded_assertion_loop_handles_static_tables_throw_guards_and_inner_has_assertions() {
+    let src = r"
+import { it, expect } from 'vitest';
+import { read } from './index.js';
+it('fixed', () => { for (const n of [1] as const) expect(n).toBe(1); });
+it('table', () => { const ns = [1]; for (const n of ns) expect(n).toBe(1); });
+it('for-count', () => { for (let i = 0; i < 3; i++) expect(i).toBeGreaterThanOrEqual(0); });
+it('throw', () => {
+  const ns = read();
+  if (!ns.length) throw Error('empty');
+  for (const n of ns) expect(n).toBe(1);
+});
+it('inner', () => {
+  for (const n of read()) {
+    expect.hasAssertions();
+    expect(n).toBe(1);
+  }
+});
+";
+    let findings = run(src);
+    let titles: Vec<(&str, LowSignalTestCategory)> = findings
+        .iter()
+        .map(|f| (f.title_path[0].as_deref().unwrap_or(""), f.category))
+        .collect();
+    assert_eq!(
+        titles,
+        vec![("inner", LowSignalTestCategory::UnguardedAssertionLoop)],
+        "only inner loop with hasAssertions inside the loop body should warn: {findings:?}"
+    );
+}
+
+#[test]
+fn discarded_result_and_empty_body_edge_cases() {
+    let src = r"
+import { it, expect } from 'vitest';
+import { rejects as check } from 'node:assert/strict';
+it('alias', async () => { check(Promise.reject(Error('bad'))); });
+it('property', () => { expect(1).toBeTruthy; });
+it('unmatched', async () => { await expect(Promise.resolve(1)).resolves; });
+it('return', () => { return expect(1); });
+it('local', () => {
+  function expect(n: number) { if (n !== 1) throw Error('bad'); }
+  expect(1);
+});
+it('semicolon', () => { ; });
+";
+    let findings = run(src);
+    let pairs: Vec<(&str, LowSignalTestCategory)> = findings
+        .iter()
+        .map(|f| (f.title_path[0].as_deref().unwrap_or(""), f.category))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("alias", LowSignalTestCategory::DiscardedTestResult),
+            ("property", LowSignalTestCategory::DiscardedTestResult),
+            ("unmatched", LowSignalTestCategory::DiscardedTestResult),
+            ("return", LowSignalTestCategory::DiscardedTestResult),
+            ("semicolon", LowSignalTestCategory::EmptyTestBody),
+        ],
+        "discarded assertions and semicolon-only body must match while shadowed expect passes: {findings:?}"
+    );
+}
+
+#[test]
+fn nested_helper_returning_expect_and_mutated_or_conditional_arrays() {
+    let src = r"
+import { it, expect } from 'vitest';
+it('helper', () => {
+  function check(x: number) { return expect(x); }
+  check(1).toBe(1);
+  expect(2).toBe(2);
+});
+it('mutated', () => {
+  const ns = [1];
+  ns.pop();
+  for (const n of ns) expect(n).toBe(1);
+});
+it('conditional', () => {
+  let ns: number[] = [];
+  if (Math.random() > 0.5) { ns = [1]; }
+  for (const n of ns) expect(n).toBe(1);
+});
+it('logical-assign', () => {
+  let ns: number[] = [];
+  ns ||= [1];
+  for (const n of ns) expect(n).toBe(1);
+});
+it('logical-rhs', () => {
+  let ns: number[] = [];
+  Math.random() > 0.5 && (ns = [1]);
+  for (const n of ns) expect(n).toBe(1);
+});
+it('loop-assign', () => {
+  let ns: number[] = [];
+  for (const _ of getItems()) { ns = [1]; }
+  for (const n of ns) expect(n).toBe(1);
+});
+";
+    let findings = run(src);
+    let pairs: Vec<(&str, LowSignalTestCategory)> = findings
+        .iter()
+        .map(|f| (f.title_path[0].as_deref().unwrap_or(""), f.category))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("mutated", LowSignalTestCategory::UnguardedAssertionLoop),
+            ("conditional", LowSignalTestCategory::UnguardedAssertionLoop),
+            (
+                "logical-assign",
+                LowSignalTestCategory::UnguardedAssertionLoop
+            ),
+            ("logical-rhs", LowSignalTestCategory::UnguardedAssertionLoop),
+            ("loop-assign", LowSignalTestCategory::UnguardedAssertionLoop),
+        ],
+        "nested helper return must pass while mutated and conditional arrays must warn: {findings:?}"
+    );
+}

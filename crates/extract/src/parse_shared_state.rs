@@ -253,7 +253,7 @@ pub(super) fn collect_binding_reference_usage<'a>(
         };
         flags.insert(BindingReferenceFlags::FOUND);
         for reference in scoping.get_resolved_references(symbol_id) {
-            record_binding_reference(nodes, reference, flags);
+            record_binding_reference(scoping, nodes, reference, flags);
         }
     }
     let unresolved = scoping.root_unresolved_references();
@@ -277,6 +277,7 @@ pub(super) fn collect_binding_reference_usage<'a>(
 }
 
 fn record_binding_reference(
+    scoping: &oxc_semantic::Scoping,
     nodes: &oxc_semantic::AstNodes<'_>,
     reference: &oxc_semantic::Reference,
     flags: &mut BindingReferenceFlags,
@@ -293,8 +294,115 @@ fn record_binding_reference(
     }
     if is_jsx_tag_reference(nodes, reference.node_id()) {
         flags.insert(BindingReferenceFlags::HAS_JSX_TAG_REFERENCES);
+        if jsx_element_props_are_inspected(scoping, nodes, reference.node_id()) {
+            flags.insert(BindingReferenceFlags::HAS_NON_JSX_TAG_REFERENCES);
+        }
     } else {
         flags.insert(BindingReferenceFlags::HAS_NON_JSX_TAG_REFERENCES);
+    }
+}
+
+/// Whether a JSX tag reference constructs an element whose `.props` are
+/// inspected by the caller (for example `const el = <Card />; el.props.tone`
+/// or `cloneElement(el, ...)`).
+fn jsx_element_props_are_inspected(
+    scoping: &oxc_semantic::Scoping,
+    nodes: &oxc_semantic::AstNodes<'_>,
+    reference: oxc_semantic::NodeId,
+) -> bool {
+    let mut opening_id = None;
+    for ancestor in nodes.ancestors(reference) {
+        match ancestor.kind() {
+            AstKind::JSXMemberExpression(_) => {}
+            AstKind::JSXOpeningElement(_) => {
+                opening_id = Some(ancestor.id());
+                break;
+            }
+            _ => return false,
+        }
+    }
+    let Some(opening_id) = opening_id else {
+        return false;
+    };
+    let jsx_element_id = nodes.parent_id(opening_id);
+    if !matches!(nodes.kind(jsx_element_id), AstKind::JSXElement(_)) {
+        return false;
+    }
+    if expr_props_or_clone_used(nodes, jsx_element_id) {
+        return true;
+    }
+    let parent_id = unwrap_transparent_parent(nodes, jsx_element_id);
+    if let AstKind::VariableDeclarator(decl) = nodes.kind(parent_id)
+        && let oxc_ast::ast::BindingPattern::BindingIdentifier(ident) = &decl.id
+        && let Some(symbol_id) = ident.symbol_id.get()
+    {
+        return scoping
+            .get_resolved_references(symbol_id)
+            .any(|el_ref| expr_props_or_clone_used(nodes, el_ref.node_id()));
+    }
+    false
+}
+
+/// Walk past parentheses and TypeScript type-assertion wrappers around `node_id`
+/// and return the first enclosing non-wrapper node id.
+fn unwrap_transparent_parent(
+    nodes: &oxc_semantic::AstNodes<'_>,
+    mut node_id: oxc_semantic::NodeId,
+) -> oxc_semantic::NodeId {
+    loop {
+        let parent_id = nodes.parent_id(node_id);
+        if parent_id == node_id {
+            return node_id;
+        }
+        match nodes.kind(parent_id) {
+            AstKind::ParenthesizedExpression(_)
+            | AstKind::TSAsExpression(_)
+            | AstKind::TSSatisfiesExpression(_)
+            | AstKind::TSNonNullExpression(_)
+            | AstKind::TSTypeAssertion(_) => {
+                node_id = parent_id;
+            }
+            _ => return parent_id,
+        }
+    }
+}
+
+/// Whether `expr_id` is read via `.props` / `["props"]`, destructured for
+/// `props`, or passed to `cloneElement(...)` / `React.cloneElement(...)`.
+fn expr_props_or_clone_used(
+    nodes: &oxc_semantic::AstNodes<'_>,
+    expr_id: oxc_semantic::NodeId,
+) -> bool {
+    let parent_id = unwrap_transparent_parent(nodes, expr_id);
+    match nodes.kind(parent_id) {
+        AstKind::StaticMemberExpression(member) => member.property.name == "props",
+        AstKind::ComputedMemberExpression(member) => {
+            matches!(
+                &member.expression,
+                oxc_ast::ast::Expression::StringLiteral(lit) if lit.value == "props"
+            )
+        }
+        AstKind::CallExpression(call) => is_clone_element_callee(&call.callee),
+        AstKind::VariableDeclarator(decl) => {
+            if let oxc_ast::ast::BindingPattern::ObjectPattern(obj) = &decl.id {
+                obj.properties
+                    .iter()
+                    .any(|prop| prop.key.is_specific_static_name("props"))
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_clone_element_callee(callee: &oxc_ast::ast::Expression<'_>) -> bool {
+    match callee.without_parentheses() {
+        oxc_ast::ast::Expression::Identifier(id) => id.name == "cloneElement",
+        oxc_ast::ast::Expression::StaticMemberExpression(member) => {
+            member.property.name == "cloneElement"
+        }
+        _ => false,
     }
 }
 

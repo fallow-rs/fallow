@@ -15,7 +15,8 @@ use crate::MemberKind;
 ///
 /// 4064: track lexical shadowing for named tRPC and oRPC callbacks, including
 /// local function declarations and separate parameter/switch-discriminant scopes.
-pub(super) const CACHE_VERSION: u32 = 4064;
+/// 4065: exclude React JSX elements inspected via `.props` or `cloneElement` from `jsx_tag_only_import_bindings`.
+pub(super) const CACHE_VERSION: u32 = 4065;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

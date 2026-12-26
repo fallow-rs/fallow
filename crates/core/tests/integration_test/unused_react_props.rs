@@ -157,3 +157,32 @@ fn react_arm_is_dep_gated() {
         );
     }
 }
+
+#[test]
+fn react_element_props_read_and_clone_element_abstain_component() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","private":true,"type":"module","main":"index.tsx","dependencies":{"react":"19"}}"#,
+    )
+    .expect("write package.json");
+    std::fs::write(
+        root.join("Card.tsx"),
+        "type Props = { label: string; tone?: string };\nexport const Card = ({ label }: Props) => <span>{label}</span>;\n",
+    )
+    .expect("write Card.tsx");
+    std::fs::write(
+        root.join("index.tsx"),
+        "import { cloneElement } from 'react';\nimport { Card } from './Card';\nconst el = <Card label='x' tone='red' />;\nconsole.log(cloneElement(el, { label: el.props.tone }));\n",
+    )
+    .expect("write index.tsx");
+
+    let config = create_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results.unused_component_props.is_empty(),
+        "props inspected via el.props / cloneElement must not be flagged: {:?}",
+        results.unused_component_props
+    );
+}
