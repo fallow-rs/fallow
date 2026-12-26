@@ -35,7 +35,7 @@ use fallow_output::runtime_output::CombinedProgrammaticOutput;
 use fallow_types::finding_filter_set::Selection;
 
 use super::{
-    ProgrammaticResult, health_may_consume_dead_code_artifacts,
+    HealthInputs, ProgrammaticResult, health_may_consume_dead_code_artifacts,
     health_may_consume_duplication_report, run_health_in_run, run_health_with_session_artifacts,
 };
 use crate::project_config::ProductionModes;
@@ -325,7 +325,7 @@ fn run_typed_combined(
         // health from config. The shared-session paths below do not pass
         // through the checks of `run_dead_code` and `run_health`, so the
         // check runs here.
-        let run = if !super::type_aware_config::resolves_refinement(&options.analysis)
+        let run = if !super::type_aware_config::resolves_combined_type_aware(options)
             && (options.flags.contains(CombinedFlags::DEAD_CODE)
                 || options.flags.contains(CombinedFlags::HEALTH))
         {
@@ -339,7 +339,7 @@ fn run_typed_combined(
             resolve()?
         };
         let mut effective = options_with_run_plan(options, &run);
-        super::type_aware_config::resolve_for_host(&mut effective.analysis, &run)?;
+        super::type_aware_config::resolve_for_combined_host(&mut effective, &run)?;
         let options = &effective;
         super::config_baselines::load_run_baselines(
             &resolved,
@@ -653,28 +653,15 @@ fn run_combined_sections(
                 resolved.ensure_not_cancelled("the health section")?;
             }
             if options.flags.contains(CombinedFlags::HEALTH) {
-                results.health = Some(
-                    if let Some(session) = session
+                results.health = Some(run_combined_health(
+                    call,
+                    prepared,
+                    changed_files,
+                    session
                         .as_ref()
-                        .filter(|_| plan.contains(CombinedPlan::SHARE_HEALTH))
-                    {
-                        run_health_with_session_artifacts(
-                            &prepared.health,
-                            resolved,
-                            session,
-                            changed_files,
-                            results
-                                .check
-                                .as_mut()
-                                .and_then(|check| check.artifacts.take()),
-                            results.duplication.as_mut().and_then(|duplication| {
-                                duplication.pre_computed_duplication.take()
-                            }),
-                        )?
-                    } else {
-                        run_health_in_run(&prepared.health, resolved, run)?
-                    },
-                );
+                        .filter(|_| plan.contains(CombinedPlan::SHARE_HEALTH)),
+                    results,
+                )?);
             }
             Ok(())
         },
@@ -688,6 +675,55 @@ fn run_combined_sections(
             .map_or_else(|| resolved.root().to_path_buf(), |s| s.root().to_path_buf()),
         workspaces: session.as_ref().map(|s| s.workspaces().to_vec()),
     })
+}
+
+fn run_combined_health(
+    call: &CombinedRun<'_>,
+    prepared: &PreparedCombinedOptions,
+    changed_files: Option<&FxHashSet<PathBuf>>,
+    shared_session: Option<&AnalysisSession>,
+    results: &mut CombinedResults<
+        CombinedCheck,
+        CombinedDuplication,
+        fallow_output::runtime_output::HealthProgrammaticOutput,
+    >,
+) -> ProgrammaticResult<fallow_output::runtime_output::HealthProgrammaticOutput> {
+    let CombinedRun {
+        options,
+        resolved,
+        run,
+    } = *call;
+    let type_coupling = if options.analysis.type_aware.requested() {
+        let health = super::run::runnable(run, PlannedAnalysis::Health)?;
+        Some(super::gates::health::type_coupling_meta(
+            options.companion,
+            health.config(),
+            &options.analysis.type_aware,
+        )?)
+    } else {
+        None
+    };
+    if let Some(session) = shared_session {
+        run_health_with_session_artifacts(
+            &prepared.health,
+            resolved,
+            session,
+            changed_files,
+            HealthInputs {
+                dead_code: results
+                    .check
+                    .as_mut()
+                    .and_then(|check| check.artifacts.take()),
+                duplication: results
+                    .duplication
+                    .as_mut()
+                    .and_then(|duplication| duplication.pre_computed_duplication.take()),
+                type_coupling,
+            },
+        )
+    } else {
+        run_health_in_run(&prepared.health, resolved, run, type_coupling)
+    }
 }
 
 #[derive(Clone, Copy)]
