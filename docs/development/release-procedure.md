@@ -245,9 +245,11 @@ The steps below publish a stable release. A release candidate
    companion with the pull request base, not the candidate release tree.
    Keep that base contract synchronized before opening the release pull
    request. Review and validate the candidate generated contract locally;
-   synchronize its merged content after the protected merge, then require
-   the main contract check to pass. Do not bypass either check. The job also
-   compares the pull request head with the companion. Drift there gives a
+   synchronize its merged content after the protected merge. On `main`, the
+   job only warns about drift. The `Public skills contract` job of release
+   validation fails on drift, in the pre-flight and in `release.yml`. Do not
+   bypass either check. The pull request job also compares
+   the pull request head with the companion. Drift there gives a
    warning, not a failure: the merge needs the companion sync, which the
    `skills-companion-sync.yml` workflow opens when its credential is set.
 
@@ -363,11 +365,13 @@ The steps below publish a stable release. A release candidate
     publish the prepared companion commit through its normal reviewed flow
     and require its validation. Its `source-lock.json` names the actual
     merged SHA, and its source-contract validator checks that exact checkout
-    as well as content. Fallow's `Public skills contract` check compares
-    content, so it must see the updated published companion before passing.
-    If an earlier main contract check failed during this synchronization,
-    rerun that failed check after the companion update. No failed check is
-    waived. Require all companion-repository checks from step 9 to pass.
+    as well as content. The `Public skills contract` job of release validation
+    compares content, so merge the companion update before you dispatch the
+    release workflow. On `main`, the same check gives only a warning, so a
+    green CI run does not prove the synchronization. Before the dispatch, run
+    `node scripts/vendor-skills.mjs --check` on the release commit against an
+    updated `fallow-skills` checkout, and require exit code 0. Require all
+    companion-repository checks from step 9 to pass.
 
     Wait for all release-required workflows on the actual release SHA:
     `node scripts/verify-release-ci.mjs --sha "$RELEASE_COMMIT" --dispatch-missing`.

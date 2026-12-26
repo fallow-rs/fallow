@@ -587,7 +587,7 @@ const logPublishInstructions = ({ companion, git, log, plan }) => {
     `After the merge: git -C ${companion} fetch origin && git -C ${companion} reset --hard ${ORIGIN_MAIN}`,
   );
   log(
-    'Then run the failed "Public skills contract" job on fallow main again: wait until the CI run of the pin is complete, because GitHub refuses a job rerun while its run is in progress, then run gh run rerun <run-id> --failed.',
+    'Merge it before the next release: the "Public skills contract" job of Release Validation fails until then.',
   );
 };
 
