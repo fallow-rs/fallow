@@ -297,6 +297,7 @@ const matchingOversizedEntries = (
     const dirManifest = readManifest(path.join(resolvedDir, "package.json"));
     if (dirManifest && typeof dirManifest === "object") {
       for (const target of resolvePackageSubpathTargets(resolvedDir, dirManifest, ".", {
+        allowExports: false,
         compilerOptions,
         customConditions: compilerOptions?.customConditions ?? [],
         readManifest,

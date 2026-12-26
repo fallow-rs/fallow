@@ -1007,3 +1007,139 @@ test("oversized typesVersions declaration still blocks when resolvePackageJsonEx
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("typesVersions supports hyphen ranges and preserves declaration order on equal prefix length", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "types-versions-hyphen-and-order" }),
+    "node_modules/hyphen-pkg/package.json": JSON.stringify({
+      name: "hyphen-pkg",
+      types: "index.d.ts",
+      typesVersions: {
+        "5 - 8": {
+          "*": ["v5to8/*"],
+        },
+        "*": {
+          "*": ["fallback/*"],
+        },
+      },
+    }),
+    "node_modules/hyphen-pkg/v5to8/index.d.ts": "export type Hyphen = number;\n",
+    "node_modules/order-pkg/package.json": JSON.stringify({
+      name: "order-pkg",
+      typesVersions: {
+        "*": {
+          "*": ["first/*"],
+          "*oo": ["second/foo.d.ts"],
+        },
+      },
+    }),
+    "node_modules/order-pkg/first/foo.d.ts": "export type First = number;\n",
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "src/index.ts": [
+      'import type { Hyphen } from "hyphen-pkg";',
+      'import type { First } from "order-pkg/foo";',
+      "export const x: [Hyphen, First] = null as any;",
+    ].join("\n"),
+  });
+  truncateSync(
+    path.join(root, "node_modules/hyphen-pkg/v5to8/index.d.ts"),
+    MAX_CHECKER_READ_BYTES + 1,
+  );
+  truncateSync(
+    path.join(root, "node_modules/order-pkg/first/foo.d.ts"),
+    MAX_CHECKER_READ_BYTES + 1,
+  );
+  try {
+    const response = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(root, "src/index.ts"),
+            name: "x",
+            line: 3,
+          },
+        },
+      ],
+    });
+    const [project] = response.projectResults;
+    assert.equal(project.status, "unavailable");
+    assert.deepEqual(project.unresolved_requests.causes, { "too-large": 2 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("nested and relative directory package.json ignores exports and uses types", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "dir-pkg-ignores-exports" }),
+    "node_modules/lib/package.json": JSON.stringify({ name: "lib" }),
+    "node_modules/lib/folder/package.json": JSON.stringify({
+      types: "defs.d.ts",
+      exports: "./other.d.ts",
+    }),
+    "node_modules/lib/folder/defs.d.ts": "export type NestedDef = number;\n",
+    "src/folder/package.json": JSON.stringify({
+      types: "defs.d.ts",
+      exports: "./other.d.ts",
+    }),
+    "src/folder/defs.d.ts": "export type RelDef = number;\n",
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "src/index.ts": [
+      'import type { NestedDef } from "lib/folder";',
+      'import type { RelDef } from "./folder";',
+      "export const x: [NestedDef, RelDef] = null as any;",
+    ].join("\n"),
+  });
+  truncateSync(path.join(root, "node_modules/lib/folder/defs.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  truncateSync(path.join(root, "src/folder/defs.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  try {
+    const response = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(root, "src/index.ts"),
+            name: "x",
+            line: 3,
+          },
+        },
+      ],
+    });
+    const [project] = response.projectResults;
+    assert.equal(project.status, "unavailable");
+    assert.deepEqual(project.unresolved_requests.causes, { "too-large": 2 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

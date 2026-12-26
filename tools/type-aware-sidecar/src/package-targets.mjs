@@ -219,13 +219,19 @@ const matchesTsVersionRange = (range, tsVersion) => {
   if (trimmed === "" || trimmed === "*") return true;
   const version = parseVersionTuple(tsVersion);
   if (!version) return false;
-  return trimmed.split("||").some((clause) =>
-    clause
-      .trim()
+  return trimmed.split("||").some((clause) => {
+    const text = clause.trim();
+    const hyphen = text.match(/^(\S+)\s+-\s+(\S+)$/u);
+    if (hyphen) {
+      return (
+        matchesComparator(version, `>=${hyphen[1]}`) && matchesComparator(version, `<=${hyphen[2]}`)
+      );
+    }
+    return text
       .split(/\s+/u)
       .filter(Boolean)
-      .every((part) => matchesComparator(version, part)),
-  );
+      .every((part) => matchesComparator(version, part));
+  });
 };
 
 const selectTypesVersionsMapping = (typesVersions, tsVersion) => {
@@ -254,14 +260,11 @@ const matchTypesVersionsPattern = (mapping, lookup) => {
       lookup.length >= prefix.length + suffix.length &&
       lookup.startsWith(prefix) &&
       lookup.endsWith(suffix) &&
-      (best === null ||
-        star > best.star ||
-        (star === best.star && suffix.length > best.suffixLength))
+      (best === null || star > best.star)
     ) {
       best = {
         replacements,
         star,
-        suffixLength: suffix.length,
         wildcard: lookup.slice(prefix.length, lookup.length - suffix.length),
       };
     }
@@ -305,6 +308,7 @@ const shouldUsePackageExports = (compilerOptions) => {
  */
 export const resolvePackageSubpathTargets = (packageDir, manifest, subpath, options = {}) => {
   const {
+    allowExports = true,
     compilerOptions = null,
     customConditions = compilerOptions?.customConditions ?? [],
     readManifest = null,
@@ -312,6 +316,7 @@ export const resolvePackageSubpathTargets = (packageDir, manifest, subpath, opti
   } = Array.isArray(options) ? { customConditions: options } : options;
 
   if (
+    allowExports &&
     shouldUsePackageExports(compilerOptions) &&
     manifest &&
     typeof manifest === "object" &&
@@ -345,6 +350,7 @@ export const resolvePackageSubpathTargets = (packageDir, manifest, subpath, opti
       if (nestedManifest && typeof nestedManifest === "object") {
         candidates.push(
           ...resolvePackageSubpathTargets(direct, nestedManifest, ".", {
+            allowExports: false,
             compilerOptions,
             customConditions,
             readManifest,
