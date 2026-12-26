@@ -1168,7 +1168,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    # Empty on a push, so the last step then checks the pushed commit.
+    # Empty on a push, so the base check then does not run.
     env:
       SKILLS_BASE: ${{ github.event.pull_request.base.sha }}
     steps:
@@ -1194,22 +1194,25 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      # The base check below decides the job. Drift on the head does not fail
-      # the job, but main fails after the merge until the companion sync lands.
-      - name: Warn when the pull request head needs the companion sync
-        if: github.event_name == 'pull_request'
+      # Drift in the checked-out commit gives a warning only: the companion sync
+      # merges some minutes after a skill change lands on main. Release
+      # Validation runs the same check and fails on drift. On a push, a check
+      # that cannot run fails the job, because no later step checks the skill.
+      - name: Warn when the checked-out skill needs the companion sync
         env:
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
         run: |
           status=0
           node scripts/vendor-skills.mjs --check || status=$?
           if [ "$status" -eq 1 ]; then
-            echo "::warning title=Public skills contract::The branch skill differs from the public companion. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin <merge commit> and publish its commit with the commands that it prints."
+            echo "::warning title=Public skills contract::The skill in this commit differs from the public companion. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin <merge commit> and publish its commit with the commands that it prints."
           elif [ "$status" -ne 0 ]; then
-            echo "::warning title=Public skills contract::The drift check of the pull request head could not run (exit $status)."
+            echo "::warning title=Public skills contract::The drift check of the checked-out commit could not run (exit $status)."
+            if [ -z "$SKILLS_BASE" ]; then exit "$status"; fi
           fi
       - name: Check public skill matches the Fallow source contract
-        working-directory: ${{ env.SKILLS_BASE && '.fallow-skills-base' || '.' }}
+        if: env.SKILLS_BASE != ''
+        working-directory: .fallow-skills-base
         env:
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
         run: node scripts/vendor-skills.mjs --check

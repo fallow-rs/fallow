@@ -796,6 +796,36 @@ jobs:
           FALLOW_DRIFT_SEED: random
         run: cargo test -p fallow-cli --test drift -- --include-ignored
 
+  # CI on main only warns about drift from fallow-rs/fallow-skills, because the
+  # companion sync merges after the skill change. This job is the gate: a
+  # release needs the published companion to match the released skills.
+  skills-contract:
+    if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
+    name: Public skills contract
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: fallow-rs/fallow-skills
+          path: .fallow-skills-src
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Check public skill matches the Fallow source contract
+        env:
+          FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
+        run: node scripts/vendor-skills.mjs --check
+
   check-codegen:
     if: ${{ !inputs.ledger && !inputs.check_size && github.event.schedule != '0 5 * * 0,2-6' }}
     name: Check codegen drift

@@ -410,7 +410,7 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill parity checks the exact base for pull requests and the head for pushes", () => {
+test("public skill parity gates the pull request base and only warns for the checked-out commit", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -425,14 +425,14 @@ test("public skill parity checks the exact base for pull requests and the head f
   );
   assert.match(
     job,
-    /working-directory: \$\{\{ env\.SKILLS_BASE && '\.fallow-skills-base' \|\| '\.' \}\}/u,
+    /- name: Check public skill matches the Fallow source contract\n\s+if: env\.SKILLS_BASE != ''\n\s+working-directory: \.fallow-skills-base\n[\s\S]*run: node scripts\/vendor-skills\.mjs --check/u,
+    "only the pull request base check fails the job on drift",
   );
-  assert.match(job, /run: node scripts\/vendor-skills\.mjs --check/u);
   const headWarning = job.match(
-    /- name: Warn when the pull request head needs the companion sync\n[\s\S]*?(?=\n\s+- name: )/u,
+    /- name: Warn when the checked-out skill needs the companion sync\n[\s\S]*?(?=\n\s+- name: )/u,
   );
-  assert.ok(headWarning, "a pull request warns early about drift on its head");
-  assert.match(headWarning[0], /if: github\.event_name == 'pull_request'/u);
+  assert.ok(headWarning, "CI warns about drift in the checked-out commit");
+  assert.doesNotMatch(headWarning[0], /^\s+if: /mu, "the warning runs on pull requests and pushes");
   assert.doesNotMatch(headWarning[0], /working-directory:/u, "the warning checks the head tree");
   assert.match(
     headWarning[0],
@@ -444,13 +444,18 @@ test("public skill parity checks the exact base for pull requests and the head f
     /elif \[ "\$status" -ne 0 \]; then\n\s+echo "::warning [^\n]*could not run/u,
     "a check error is not reported as drift",
   );
-  assert.doesNotMatch(
+  assert.match(
     headWarning[0],
-    /exit "?\$status"?\n/u,
-    "the warning step never fails the job",
+    /could not run[^\n]*\n\s+if \[ -z "\$SKILLS_BASE" \]; then exit "\$status"; fi\n/u,
+    "a check that cannot run fails a push, because no later step checks the skill",
+  );
+  assert.equal(
+    headWarning[0].match(/exit "\$status"/gu).length,
+    1,
+    "drift never fails the warning step",
   );
   assert.ok(
-    job.indexOf("Warn when the pull request head") <
+    job.indexOf("Warn when the checked-out skill") <
       job.indexOf("Check public skill matches the Fallow source contract"),
     "the warning runs before the deciding base check",
   );
@@ -461,6 +466,19 @@ test("public skill parity checks the exact base for pull requests and the head f
   assert.ok(rustPaths.includes("npm/fallow/skills/fallow-setup/**"));
   assert.match(lintJob, /run: CI=true npm run generate:contracts:check/u);
   assert.match(jsJob, /run: npm run check:agent-adapters/u);
+});
+
+test("release validation fails when the public companion skill differs", () => {
+  const job = indentedBlock(
+    readWorkflow(".github/workflows/release-validation.yml"),
+    "skills-contract",
+    2,
+  );
+  assert.match(job, /permissions:\n\s+contents: read/u);
+  assert.match(job, /repository: fallow-rs\/fallow-skills\n\s+path: \.fallow-skills-src/u);
+  assert.match(job, /FALLOW_SKILLS_DIR: \$\{\{ github\.workspace \}\}\/\.fallow-skills-src/u);
+  assert.match(job, /run: node scripts\/vendor-skills\.mjs --check$/mu);
+  assert.doesNotMatch(job, /continue-on-error|contents: write|id-token: write|secrets\./u);
 });
 
 test("the docs parity steps check the contracts of the checked-out commit", () => {
@@ -5272,9 +5290,10 @@ const workflowRunScripts = () => {
     commandSteps(source).flatMap((step) => commandScripts(step.lines, step.dir, state)),
   );
   // CI runs the runner selectors from a checkout of main in `.ci-selectors`,
-  // which holds the same tracked scripts.
+  // and the skill parity check from the pull request base in
+  // `.fallow-skills-base`. Both hold the same tracked scripts.
   for (const [index, script] of scripts.entries()) {
-    scripts[index] = script.replace(/^\.ci-selectors\//u, "");
+    scripts[index] = script.replace(/^\.(?:ci-selectors|fallow-skills-base)\//u, "");
   }
   return {
     scripts: [...new Set(scripts)]

@@ -1648,7 +1648,7 @@ export const isChangelogFragment = (path) =>
 const SKILLS_SYNC_COMMAND = "node scripts/sync-skills-companion.mjs --pin";
 const SKILLS_PUBLISH_STEP = "and publish its commit with the commands that it prints.";
 const SKILLS_CONTRACT_NOTE =
-  'The "Public skills contract" job fails on main until the sync lands. On a pull request the job checks the base commit, so a green pull request does not prove the sync.';
+  'The "Public skills contract" job only warns on main, so a green main does not prove the sync. The same job in Release Validation fails until the sync lands.';
 const CHANGED_PATHS = ".filename, .previous_filename // empty";
 
 /**

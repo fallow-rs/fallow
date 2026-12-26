@@ -91,8 +91,8 @@ the commit lands through a fallow-skills pull request. The
 maintainer runs the script by hand. The script then signs the commit and prints
 the publish commands.
 Pull requests to `main` compare the published companion with the exact base
-commit. Pushes to `main` compare it with the pushed commit. For pull requests
-and pushes to `v4`, CI compares the companion with `main` because only `main`
+commit. Pushes to `main` compare it with the pushed commit and only warn about
+drift. For pull requests and pushes to `v4`, CI compares the companion with `main` because only `main`
 publishes the skill. For `v4`, CI also checks the public telemetry and audit
 docs against the contracts on `main`. The pull request that merges `v4` into
 `main` does the same, because the docs for `v4` land after that merge. The generation checks validate the proposed
@@ -129,14 +129,17 @@ and gives a warning. Start the workflow again on `main` with
 `cancelled`. The release CI gate counts that as a failure, so do not merge a
 skill change while release validation runs.
 
-The pull request still needs its companion checks and a merge. After the
-merge, run the failed `Public skills contract` job on `main` again. Do not push
-your own commits to `sync-fallow-skills`, because the next run replaces
-the branch.
+The pull request still needs its companion checks and a merge. Merge it before
+the next release. Do not push your own commits to `sync-fallow-skills`,
+because the next run replaces the branch.
 
-The workflow is not a gate. The `Public skills contract` job stays the gate and
-fails closed. So the workflow passes with a notice when no credential is set,
-and `main` and the release gate do not turn red for a missing secret.
+The workflow is not a gate. The `Public skills contract` job of
+`release-validation.yml` is the gate and fails closed. The job with the same
+name in `ci.yml` only warns about drift on a push to `main`. On a pull request,
+it fails when the base commit differs from the companion.
+
+The sync workflow passes with a notice when no credential is set, so a missing
+secret does not turn `main` red.
 
 ### Credential
 

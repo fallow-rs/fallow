@@ -1,9 +1,9 @@
 name: Skills companion sync
 
-# A merge that changes the released skills makes the "Public skills contract"
-# job on main fail until fallow-rs/fallow-skills publishes the change. This
-# workflow prepares that companion commit with
-# scripts/sync-skills-companion.mjs and opens or updates one sync pull request
+# After a merge that changes the released skills, the "Public skills contract"
+# job on main warns, and the same job in Release Validation fails, until
+# fallow-rs/fallow-skills publishes the change. This workflow prepares that
+# companion commit with scripts/sync-skills-companion.mjs and opens or updates one sync pull request
 # in fallow-skills. GITHUB_TOKEN cannot write to another repository, so the
 # publish job needs the SKILLS_SYNC_APP_CLIENT_ID variable and the
 # SKILLS_SYNC_APP_PRIVATE_KEY secret, or the SKILLS_SYNC_TOKEN secret. Without
@@ -295,5 +295,5 @@ jobs:
           if [ -n "$FALLOW_VERSION" ]; then
             echo "Merging this pull request publishes the companion GitHub Release with the OpenAI ZIP and Claude Desktop extension." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "After the merge, run the failed \"Public skills contract\" job on main again." >> "$GITHUB_STEP_SUMMARY"
+            echo "Merge this pull request before the next release. The \"Public skills contract\" job of Release Validation fails until then." >> "$GITHUB_STEP_SUMMARY"
           fi
