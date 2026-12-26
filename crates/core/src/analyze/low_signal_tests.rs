@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
+use fallow_types::extract::ModuleInfo;
 use fallow_types::output_dead_code::LowSignalTestFinding;
 use fallow_types::results::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 use globset::{GlobSet, GlobSetBuilder};
@@ -53,8 +54,8 @@ pub(super) fn run_low_signal_test_detector(
     } else {
         None
     };
-    let unresolved_files = if reaches_production.is_some() {
-        compute_files_with_unresolved_or_dynamic_imports(input.resolved_modules, input.graph)
+    let exempt_reach_files = if reaches_production.is_some() {
+        compute_production_reach_exempt_files(input.resolved_modules, input.modules, input.graph)
     } else {
         FxHashSet::default()
     };
@@ -91,7 +92,7 @@ pub(super) fn run_low_signal_test_detector(
     for (file_id, path, classified) in per_file {
         let missing_production_reach = reaches_production.as_ref().is_some_and(|reaches| {
             !reaches.contains(&file_id)
-                && !unresolved_files.contains(&file_id)
+                && !exempt_reach_files.contains(&file_id)
                 && !is_excluded_from_production_reach_check(&config.root, path)
         });
         collect_file_findings(
@@ -303,37 +304,70 @@ fn is_test_support_file_name(path: &Path) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mock") || ext.eq_ignore_ascii_case("stub"))
 }
 
-/// Return files that directly or transitively have an unresolved import or a
-/// dynamic import pattern, so `no-production-reach` does not flag tests whose
-/// production target could not be statically resolved.
-fn compute_files_with_unresolved_or_dynamic_imports(
+/// Return files that directly or transitively have an unresolved runtime
+/// import or re-export, a dynamic import pattern, an opaque load
+/// (`import(expr)`), or an external test harness import (`@playwright/test`,
+/// `node:child_process`, `child_process`), so `no-production-reach` abstains
+/// when production reach cannot be proven absent.
+fn compute_production_reach_exempt_files(
     resolved_modules: &[ResolvedModule],
+    modules: &[ModuleInfo],
     graph: &ModuleGraph,
 ) -> FxHashSet<FileId> {
-    let mut uncertain = FxHashSet::default();
+    let mut exempt = FxHashSet::default();
     let mut queue = VecDeque::new();
+    for module in modules {
+        if module
+            .function_contracts
+            .as_ref()
+            .is_some_and(|fc| !fc.opaque_loads.is_empty())
+            && exempt.insert(module.file_id)
+        {
+            queue.push_back(module.file_id);
+        }
+    }
     for module in resolved_modules {
-        let has_unresolved = module
-            .resolved_imports
-            .iter()
-            .any(|imp| matches!(imp.target, ResolveResult::Unresolvable(_)))
-            || module
-                .resolved_dynamic_imports
-                .iter()
-                .any(|imp| matches!(imp.target, ResolveResult::Unresolvable(_)))
-            || !module.resolved_dynamic_patterns.is_empty();
-        if has_unresolved && uncertain.insert(module.file_id) {
+        if module_exempts_production_reach(module) && exempt.insert(module.file_id) {
             queue.push_back(module.file_id);
         }
     }
     while let Some(target) = queue.pop_front() {
         for importer in graph.test_reach_importers_of(target) {
-            if uncertain.insert(importer) {
+            if exempt.insert(importer) {
                 queue.push_back(importer);
             }
         }
     }
-    uncertain
+    exempt
+}
+
+fn module_exempts_production_reach(module: &ResolvedModule) -> bool {
+    if !module.resolved_dynamic_patterns.is_empty() {
+        return true;
+    }
+    let runtime_import_exempt = module
+        .resolved_imports
+        .iter()
+        .chain(module.resolved_dynamic_imports.iter())
+        .any(|imp| {
+            !imp.info.is_type_only
+                && (matches!(imp.target, ResolveResult::Unresolvable(_))
+                    || is_external_harness_source(&imp.info.source))
+        });
+    if runtime_import_exempt {
+        return true;
+    }
+    module.re_exports.iter().any(|re| {
+        !re.info.is_type_only
+            && (matches!(re.target, ResolveResult::Unresolvable(_))
+                || is_external_harness_source(&re.info.source))
+    })
+}
+
+fn is_external_harness_source(source: &str) -> bool {
+    source == "@playwright/test"
+        || source.starts_with("@playwright/test/")
+        || matches!(source, "node:child_process" | "child_process")
 }
 
 /// Exclude type-only test files and E2E/browser test files from

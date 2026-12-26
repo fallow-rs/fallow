@@ -180,7 +180,7 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
     ToolGuideSection {
         topic: "low_signal_tests",
         summary: "Tests that provide weak or noisy verification signal.",
-        detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for five categories: smoke, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case. Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
+        detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for eight default categories: empty-test-body, smoke, discarded-test-result, no-production-reach, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case, plus opt-in unguarded-assertion-loop (enabled only when listed in lowSignalTests.categories). Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
     },
     ToolGuideSection {
         topic: "only_rules",

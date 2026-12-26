@@ -18,8 +18,8 @@ use doubles::{double_factory_names, is_function_double, received_in_body, receiv
 pub use integrity::CategorySet;
 use integrity::{
     AssertionKind, LoopAssertionTracker, detect_discarded_arrow_expr,
-    detect_discarded_statement_result, evaluate_mock_call_mirror, evaluate_smoke,
-    is_assertion_count_guard, is_empty_callback_body, is_non_empty_array_literal,
+    detect_discarded_statement_result, evaluate_integrity_categories, evaluate_mock_call_mirror,
+    evaluate_smoke, is_assertion_count_guard, is_empty_callback_body, is_non_empty_array_literal,
     is_potentially_empty_for_each,
 };
 use queries::{
@@ -182,7 +182,8 @@ struct FileFacts {
 fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFacts {
     let assert_imports = assertion_import_names(program);
     let track_queries = categories.contains(LowSignalTestCategory::Smoke)
-        || categories.contains(LowSignalTestCategory::MockCallMirror);
+        || categories.contains(LowSignalTestCategory::MockCallMirror)
+        || categories.contains(LowSignalTestCategory::UnguardedAssertionLoop);
     let tl_imports = if track_queries {
         TestingLibraryImports::from_program(program)
     } else {
@@ -927,7 +928,12 @@ impl<'a> FileCollector<'a> {
         };
         match body {
             CallbackBody::Function(f) => analyzer.visit_function_body(f),
-            CallbackBody::Arrow(a) => analyzer.visit_arrow_function_body(a),
+            CallbackBody::Arrow(a) => {
+                if let Some(expr) = a.as_expression() {
+                    analyzer.discarded_result = detect_discarded_arrow_expr(expr);
+                }
+                analyzer.visit_arrow_function_body(a);
+            }
         }
         if self
             .file_facts
@@ -975,23 +981,20 @@ impl<'a> FileCollector<'a> {
         analyzer: TestBodyAnalyzer<'_>,
         is_empty_body: bool,
     ) -> Vec<(LowSignalTestCategory, String)> {
+        let mut integrity_matches = Vec::new();
+        let suppress_empty_smoke = evaluate_integrity_categories(
+            self.categories,
+            is_empty_body,
+            analyzer.discarded_result,
+            &analyzer.loop_tracker,
+            &mut integrity_matches,
+        );
         let mut matches = Vec::new();
-        let reported_empty = is_empty_body
-            && self
-                .categories
-                .contains(LowSignalTestCategory::EmptyTestBody);
-        let reported_discarded = self
-            .categories
-            .contains(LowSignalTestCategory::DiscardedTestResult)
-            && analyzer.discarded_result.is_some();
-
         // A `node:test` test that only holds subtests acts as a suite.
-        let is_suite_like = analyzer.has_subtests && analyzer.assertions.is_empty();
-        let suppress_no_assertion =
-            analyzer.assertions.is_empty() && (reported_empty || reported_discarded);
+        let skip_smoke =
+            (analyzer.has_subtests || suppress_empty_smoke) && analyzer.assertions.is_empty();
         if self.categories.contains(LowSignalTestCategory::Smoke)
-            && !is_suite_like
-            && !suppress_no_assertion
+            && !skip_smoke
             && let Some(evidence) = evaluate_smoke(&analyzer.assertions)
         {
             matches.push((LowSignalTestCategory::Smoke, evidence));
@@ -1024,26 +1027,7 @@ impl<'a> FileCollector<'a> {
                 format!("asserts elapsed time: {matcher}"),
             ));
         }
-        if reported_empty {
-            matches.push((
-                LowSignalTestCategory::EmptyTestBody,
-                "empty test body".to_string(),
-            ));
-        }
-        if let Some(evidence) = analyzer.discarded_result
-            && self
-                .categories
-                .contains(LowSignalTestCategory::DiscardedTestResult)
-        {
-            matches.push((LowSignalTestCategory::DiscardedTestResult, evidence));
-        }
-        if self
-            .categories
-            .contains(LowSignalTestCategory::UnguardedAssertionLoop)
-            && let Some(evidence) = analyzer.loop_tracker.evaluate()
-        {
-            matches.push((LowSignalTestCategory::UnguardedAssertionLoop, evidence));
-        }
+        matches.extend(integrity_matches);
         matches
     }
 
@@ -1443,15 +1427,8 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     /// An arrow with an expression body has no expression statement:
     /// `() => expect(flag).to.be.true`.
     fn visit_arrow_function_body(&mut self, body: &ArrowFunctionBody<'a>) {
-        if let Some(expr) = body.as_expression() {
-            if self.discarded_result.is_none()
-                && let Some(evidence) = detect_discarded_arrow_expr(expr)
-            {
-                self.discarded_result = Some(evidence);
-            }
-            if is_property_assertion(expr) {
-                self.push_assertion(AssertionKind::Other);
-            }
+        if body.as_expression().is_some_and(is_property_assertion) {
+            self.push_assertion(AssertionKind::Other);
         }
         walk::walk_arrow_function_body(self, body);
     }

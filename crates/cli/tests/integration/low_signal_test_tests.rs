@@ -347,3 +347,70 @@ it("intentionally isolated", () => {
         "test file reaches no production modules"
     );
 }
+
+#[test]
+fn no_production_reach_exempts_playwright_cli_opaque_loads_and_unresolved_reexports() {
+    let dir = copy_fixture(FIXTURE);
+    std::fs::create_dir_all(dir.path().join("tests")).expect("create tests dir");
+    std::fs::write(
+        dir.path().join("tests/checkout.spec.ts"),
+        r#"import { expect, test } from "@playwright/test";
+
+test("drives checkout page", async ({ page }) => {
+  await expect(page).toHaveTitle("Checkout");
+});
+"#,
+    )
+    .expect("write playwright spec");
+    std::fs::write(
+        dir.path().join("src/cli.test.ts"),
+        r#"import { execFileSync } from "node:child_process";
+import { expect, it } from "vitest";
+
+it("runs built binary", () => {
+  const out = execFileSync("node", ["--version"], { encoding: "utf8" });
+  expect(out.length).toBeGreaterThan(0);
+});
+"#,
+    )
+    .expect("write cli test");
+    std::fs::write(
+        dir.path().join("src/opaque-load.test.ts"),
+        r#"import { expect, it } from "vitest";
+
+it("loads module dynamically", async () => {
+  const target = "./index";
+  const mod = await import(target);
+  expect(mod.add(1, 2)).toBe(3);
+});
+"#,
+    )
+    .expect("write opaque load test");
+    std::fs::write(
+        dir.path().join("src/reexport-unresolved.test.ts"),
+        r#"import { expect, it } from "vitest";
+export * from "../generated/client";
+
+it("uses unresolved re-export", () => {
+  expect(1 + 1).toBe(2);
+});
+"#,
+    )
+    .expect("write unresolved re-export test");
+
+    write_config(
+        dir.path(),
+        r#"{
+          "rules": { "low-signal-test": "warn" },
+          "lowSignalTests": { "categories": ["no-production-reach"] }
+        }"#,
+    );
+    let json = dead_code(dir.path(), &[]);
+    assert!(
+        json.get("low_signal_tests").is_none()
+            || json["low_signal_tests"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+        "playwright, child_process, opaque load, and unresolved re-export tests must be exempt: {json}"
+    );
+}

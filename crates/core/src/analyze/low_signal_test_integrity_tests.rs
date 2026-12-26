@@ -216,6 +216,10 @@ it('explicit void', () => {
   void expect(fetchUser()).resolves.toEqual({ id: 1 });
   expect(1).toBe(1);
 });
+it('local helper arrow returning expect', () => {
+  const expectParsed = (s: string) => expect(parse(s));
+  expectParsed('1').toBe(1);
+});
 ";
     assert!(run_default(src).is_empty());
 }

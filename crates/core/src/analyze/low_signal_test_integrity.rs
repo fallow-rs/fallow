@@ -270,6 +270,39 @@ impl LoopAssertionTracker {
     }
 }
 
+/// Evaluate test-integrity categories (`empty-test-body`, `discarded-test-result`,
+/// and opt-in `unguarded-assertion-loop`) and return whether `smoke` should
+/// suppress a redundant `"no assertion"` finding.
+pub(super) fn evaluate_integrity_categories(
+    categories: CategorySet,
+    is_empty_body: bool,
+    discarded_result: Option<String>,
+    loop_tracker: &LoopAssertionTracker,
+    matches: &mut Vec<(LowSignalTestCategory, String)>,
+) -> bool {
+    let reported_empty = is_empty_body && categories.contains(LowSignalTestCategory::EmptyTestBody);
+    if reported_empty {
+        matches.push((
+            LowSignalTestCategory::EmptyTestBody,
+            "empty test body".to_string(),
+        ));
+    }
+    let reported_discarded = if let Some(evidence) = discarded_result
+        && categories.contains(LowSignalTestCategory::DiscardedTestResult)
+    {
+        matches.push((LowSignalTestCategory::DiscardedTestResult, evidence));
+        true
+    } else {
+        false
+    };
+    if categories.contains(LowSignalTestCategory::UnguardedAssertionLoop)
+        && let Some(evidence) = loop_tracker.evaluate()
+    {
+        matches.push((LowSignalTestCategory::UnguardedAssertionLoop, evidence));
+    }
+    reported_empty || reported_discarded
+}
+
 pub(super) enum AssertionKind {
     Expect {
         matcher: String,
