@@ -834,7 +834,7 @@ pub fn parse_host_args(
     let mut matches = root
         .clone()
         .try_get_matches_from(&argv)
-        .map_err(|err| migration_error(err, &argv, first.as_deref()))?;
+        .map_err(|err| handle_root_parse_error(&root, &argv, first.as_deref(), err))?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
@@ -867,13 +867,7 @@ pub fn parse_host_args(
     } else if cli.command.is_none()
         && let Some(path) = &cli.path
         && let Some(name) = first
-        && path.file_name() == Some(path.as_os_str())
-        && path.extension().is_none()
-        && !path.exists()
-        && !cli
-            .root
-            .as_ref()
-            .is_some_and(|root| root.join(path).exists())
+        && is_unknown_command_word(path, cli.root.as_deref())
     {
         return Err(crate::ext_dispatch::unknown(&name));
     }
@@ -883,6 +877,187 @@ pub fn parse_host_args(
         root,
         matches: checked,
     })
+}
+
+fn is_unknown_command_word(path: &Path, root: Option<&Path>) -> bool {
+    path.file_name() == Some(path.as_os_str())
+        && path.extension().is_none()
+        && !path.exists()
+        && !root.is_some_and(|root| root.join(path).exists())
+}
+
+fn handle_root_parse_error(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    first: Option<&str>,
+    err: clap::Error,
+) -> clap::Error {
+    if matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayVersion | clap::error::ErrorKind::DisplayHelp
+    ) && let Some(name) = first
+        && root.find_subcommand(name).is_none()
+        && let Some(unknown) = unknown_command_before_info_flag(root, argv, name)
+    {
+        return unknown;
+    }
+    migration_error(err, argv, first)
+}
+
+fn is_short_value_option(short: char) -> bool {
+    global_value_options()
+        .iter()
+        .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
+}
+
+fn strip_short_info_cluster(text: &str) -> (Option<String>, bool) {
+    let mut kept = String::from("-");
+    let mut expect_value = false;
+    let mut chars = text.chars().skip(1);
+    while let Some(short) = chars.next() {
+        if is_short_value_option(short) {
+            kept.push(short);
+            let rest: String = chars.collect();
+            if rest.is_empty() {
+                expect_value = true;
+            } else {
+                kept.push_str(&rest);
+            }
+            break;
+        }
+        if !matches!(short, 'V' | 'v' | 'h') {
+            kept.push(short);
+        }
+    }
+    ((kept.len() > 1).then_some(kept), expect_value)
+}
+
+fn strip_info_flags(argv: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
+    let mut stripped = Vec::with_capacity(argv.len());
+    stripped.extend(argv.first().cloned());
+    let mut after_double_dash = false;
+    let mut expect_value = false;
+    for arg in argv.iter().skip(1) {
+        if after_double_dash || expect_value {
+            stripped.push(arg.clone());
+            expect_value = false;
+            continue;
+        }
+        let Some(text) = arg.to_str() else {
+            stripped.push(arg.clone());
+            continue;
+        };
+        if text == "--" {
+            after_double_dash = true;
+            stripped.push(arg.clone());
+            continue;
+        }
+        if matches!(text, "--version" | "-V" | "-v" | "--help" | "-h") {
+            continue;
+        }
+        if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
+            let (kept, takes_next) = strip_short_info_cluster(text);
+            stripped.extend(kept.map(Into::into));
+            expect_value = takes_next;
+            continue;
+        }
+        expect_value = text.starts_with('-') && global_flag_consumes_next(text);
+        stripped.push(arg.clone());
+    }
+    stripped
+}
+
+enum RootToken {
+    Value(PathBuf),
+    ExpectNext,
+    None,
+}
+
+fn short_cluster_root(text: &str) -> RootToken {
+    let mut chars = text.chars().skip(1);
+    while let Some(short) = chars.next() {
+        if short == 'r' {
+            let rest: String = chars.collect();
+            return if rest.is_empty() {
+                RootToken::ExpectNext
+            } else {
+                RootToken::Value(PathBuf::from(rest))
+            };
+        }
+        if is_short_value_option(short) {
+            break;
+        }
+    }
+    RootToken::None
+}
+
+fn root_option_token(text: &str) -> RootToken {
+    if text == "--root" {
+        return RootToken::ExpectNext;
+    }
+    if let Some(value) = text.strip_prefix("--root=") {
+        return RootToken::Value(PathBuf::from(value));
+    }
+    if text.starts_with('-') && !text.starts_with("--") {
+        return short_cluster_root(text);
+    }
+    RootToken::None
+}
+
+fn explicit_root_from_argv(argv: &[std::ffi::OsString]) -> Option<PathBuf> {
+    let mut expect_root = false;
+    for arg in argv.iter().skip(1) {
+        if expect_root {
+            return Some(PathBuf::from(arg));
+        }
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        if text == "--" {
+            break;
+        }
+        match root_option_token(text) {
+            RootToken::Value(path) => return Some(path),
+            RootToken::ExpectNext => expect_root = true,
+            RootToken::None => {}
+        }
+    }
+    None
+}
+
+/// Reject `fallow <unknown> --version` / `--help` before clap returns the root
+/// version or help output (issue #7756).
+fn unknown_command_before_info_flag(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    name: &str,
+) -> Option<clap::Error> {
+    use clap::FromArgMatches;
+    let stripped = strip_info_flags(argv);
+    if stripped == argv {
+        return None;
+    }
+    let parsed = root
+        .clone()
+        .try_get_matches_from(&stripped)
+        .and_then(|mut matches| Cli::from_arg_matches_mut(&mut matches));
+    match parsed {
+        Ok(cli) => {
+            if (cli.command.is_none() || matches!(cli.command, Some(Command::Extension(_))))
+                && let Some(path) = &cli.path
+                && path.as_os_str() == name
+                && is_unknown_command_word(path, cli.root.as_deref())
+            {
+                return Some(crate::ext_dispatch::unknown(name));
+            }
+            None
+        }
+        Err(_) => {
+            let explicit_root = explicit_root_from_argv(&stripped);
+            is_unknown_command_word(Path::new(name), explicit_root.as_deref())
+                .then(|| crate::ext_dispatch::unknown(name))
+        }
+    }
 }
 
 fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation], quiet: bool) {
