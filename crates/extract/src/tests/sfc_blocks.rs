@@ -292,3 +292,184 @@ fn component_data_script_types_match_in_each_written_form() {
         }
     }
 }
+
+#[test]
+fn a_script_string_in_an_html_tag_is_not_a_block() {
+    let real = "<script lang=\"ts\">import { data } from './data';</script>";
+    let tags = [
+        "{@html `<script type=\"application/ld+json\">${JSON.stringify(data)}</script>`}",
+        "{@html '<script type=\"application/ld+json\">' + JSON.stringify(data) + '</script>'}",
+        r"{@html `<script type='application/ld+json'>${JSON.stringify(data)}<\/script>`}",
+        r"{@html `<script type='application/ld+json'>${JSON.stringify({title: `What's new`, data})}<\/script>`}",
+    ];
+
+    for tag in tags {
+        for source in [
+            format!("<svelte:head>{tag}</svelte:head>\n{real}"),
+            format!("{real}\n<svelte:head>{tag}</svelte:head>"),
+        ] {
+            let scripts = extract_sfc_scripts(&source);
+            assert_eq!(scripts.len(), 1, "only the real script for {source:?}");
+            assert_eq!(scripts[0].body, "import { data } from './data';");
+            assert_eq!(
+                scripts[0].byte_offset,
+                source.find("import { data }").expect("body offset")
+            );
+            let template_text: String = extract_sfc_template_regions(&source)
+                .into_iter()
+                .map(|region| region.body)
+                .collect();
+            assert!(
+                template_text.contains("JSON.stringify("),
+                "template regions must keep the html tag expression for {source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_style_string_in_an_html_tag_is_not_a_block() {
+    let real = "<style>.card { color: red; }</style>";
+    let tags = [
+        "{@html `<style>.injected { color: ${tone}; }</style>`}",
+        "{@html '<style>.injected { color: ' + tone + '; }</style>'}",
+        r"{@html `<style>.injected { color: ${tone}; }<\/style>`}",
+    ];
+
+    for tag in tags {
+        for source in [format!("{tag}\n{real}"), format!("{real}\n{tag}")] {
+            let styles = extract_sfc_styles(&source);
+            assert_eq!(styles.len(), 1, "only the real style for {source:?}");
+            assert_eq!(styles[0].body, ".card { color: red; }");
+        }
+    }
+}
+
+#[test]
+fn a_quote_in_a_regex_does_not_hide_the_real_script() {
+    let unclosed = concat!(
+        "{@html text.replace(/'/g, '')}\n",
+        "<script>const a = 1;</script>\n",
+    );
+    let scripts = extract_sfc_scripts(unclosed);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const a = 1;");
+
+    // A quote in a regex leaves the curly scan inside a single-quoted string
+    // until an apostrophe inside the real script exits it and a brace closes
+    // the scan past `<script>`. The expression parse check rejects that span.
+    let closed_inside_script = concat!(
+        "{@html text.replace(/'/g, '')}\n",
+        "<script>\n",
+        "  const obj = {\n",
+        "    // don't\n",
+        "    a: 1\n",
+        "  };\n",
+        "</script>\n",
+    );
+    let scripts = extract_sfc_scripts(closed_inside_script);
+    assert_eq!(scripts.len(), 1);
+    assert!(scripts[0].body.contains("const obj"));
+
+    // A regex literal with a quote must close cleanly so a later `{@html}` tag
+    // still hides its `<script>` string from the real component script.
+    let followed_by_script_string = concat!(
+        "{@html text.replace(/'/g, \"\")}\n",
+        r#"{@html "<script>fake<\/script>"}"#,
+        "\n",
+        "<script>const text = \"é\";</script>\n",
+    );
+    let scripts = extract_sfc_scripts(followed_by_script_string);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const text = \"é\";");
+
+    // Character classes, division, and postfix updates must not confuse the scan.
+    let regex_and_division = concat!(
+        "{@html text.replace(/[/'\"]/g, \"\") + (a / b / c) + (i++ / 2)}\n",
+        r#"{@html "<script>fake<\/script>"}"#,
+        "\n",
+        "<script>const ok = 1;</script>\n",
+    );
+    let scripts = extract_sfc_scripts(regex_and_division);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const ok = 1;");
+}
+
+#[test]
+fn an_html_tag_in_script_text_changes_nothing() {
+    let source = concat!(
+        "<script>const sample = \"{@html '\";</script>\n",
+        "{@html `<script>${x}</script>`}\n",
+        "<script>const second = 2;</script>\n",
+    );
+    let scripts = extract_sfc_scripts(source);
+    assert_eq!(scripts.len(), 2);
+    assert_eq!(scripts[0].body, "const sample = \"{@html '\";");
+    assert_eq!(scripts[1].body, "const second = 2;");
+}
+
+#[test]
+fn an_html_tag_in_a_comment_does_not_hide_the_real_script() {
+    let source = concat!(
+        "<!-- {@html ' -->\n",
+        "{@html `<script>${x}</script>`}\n",
+        "<script>const real = 1;</script>\n",
+    );
+    let scripts = extract_sfc_scripts(source);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const real = 1;");
+}
+
+#[test]
+fn an_html_tag_in_the_other_block_changes_nothing() {
+    let in_style = concat!(
+        "<style>/* {@html ' */ .a { color: red; }</style>\n",
+        "{@html `<script>${x}</script>`}\n",
+        "<script>const real = 1;</script>\n",
+    );
+    let scripts = extract_sfc_scripts(in_style);
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const real = 1;");
+
+    let in_script = concat!(
+        "<script>const sample = \"{@html '\";</script>\n",
+        "{@html `<style>.fake {}</style>`}\n",
+        "<style>.real { color: blue; }</style>\n",
+    );
+    let styles = extract_sfc_styles(in_script);
+    assert_eq!(styles.len(), 1);
+    assert_eq!(styles[0].body, ".real { color: blue; }");
+}
+
+#[test]
+fn repeated_unclosed_html_tags_remain_fast() {
+    let source = format!(
+        "{}<script>const ok = 1;</script>",
+        "{@html \"".repeat(UNITS)
+    );
+    let start = Instant::now();
+    let scripts = extract_sfc_scripts(&source);
+    let elapsed = start.elapsed();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const ok = 1;");
+    assert!(
+        elapsed < BUDGET,
+        "unclosed html tag scan took {elapsed:?} on {} bytes",
+        source.len()
+    );
+
+    let mixed_comments = format!(
+        "{}<script>const ok = 1;</script>",
+        "<!-- x -->{@html x}".repeat(UNITS)
+    );
+    let start = Instant::now();
+    let scripts = extract_sfc_scripts(&mixed_comments);
+    let elapsed = start.elapsed();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].body, "const ok = 1;");
+    assert!(
+        elapsed < BUDGET,
+        "mixed comment and html tag scan took {elapsed:?} on {} bytes",
+        mixed_comments.len()
+    );
+}

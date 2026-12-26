@@ -73,7 +73,7 @@ static SVELTE_GENERICS_ATTR_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// Regex to match HTML comments for filtering script blocks inside comments.
-static HTML_COMMENT_RE: LazyLock<regex::Regex> =
+pub(crate) static HTML_COMMENT_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| crate::static_regex(r"(?s)<!--.*?-->"));
 
 /// Regex to detect a whole-object prop/attr spread in a Vue template:

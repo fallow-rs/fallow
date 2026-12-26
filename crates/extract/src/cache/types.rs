@@ -17,12 +17,13 @@ use crate::MemberKind;
 /// local function declarations and separate parameter/switch-discriminant scopes.
 /// 4065: exclude React JSX elements inspected via `.props` or `cloneElement` from `jsx_tag_only_import_bindings`.
 /// 4066: mark filesystem read path references as `AssetReference`.
-pub(super) const CACHE_VERSION: u32 = 4066;
+/// 4067: ignore `<script>` and `<style>` openings inside Svelte `{@html ...}` expressions.
+pub(super) const CACHE_VERSION: u32 = 4067;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4012;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4013;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
