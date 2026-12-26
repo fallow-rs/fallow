@@ -84,6 +84,8 @@ pub enum DoctorCheckId {
     MutationRunner,
     /// An installed command uses a retired CLI path.
     CommandPath,
+    /// A project script or CI job runs multiple fallow analysis commands in sequence.
+    SequentialInvocations,
 }
 
 /// Stable category for a doctor check.

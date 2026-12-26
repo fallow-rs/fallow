@@ -429,3 +429,90 @@ fn doctor_lists_retired_commands_in_managed_files_and_keeps_the_gate_protocol() 
         assert_eq!(result.stdout.matches("command-path").count(), 2);
     }
 }
+
+#[test]
+fn doctor_warns_non_fatally_on_sequential_fallow_invocations_in_scripts_and_ci() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "seq-fixture",
+  "scripts": {
+    "quality": "npx fallow dead-code && npx fallow dupes",
+    "distinct": "fallow dead-code --root packages/a && fallow dead-code --root packages/b",
+    "with-flags": "fallow dead-code && fallow flags",
+    "ok": "fallow -v && fallow"
+  }
+}"#,
+    )
+    .unwrap();
+    let wf_dir = root.join(".github/workflows");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    std::fs::write(
+        wf_dir.join("ci.yml"),
+        r"jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npx fallow dead-code
+      - run: npx fallow health
+",
+    )
+    .unwrap();
+
+    let root_text = root.to_string_lossy();
+    let json_run = run_fallow_raw(&[
+        "doctor",
+        "--root",
+        root_text.as_ref(),
+        "--format",
+        "json",
+        "--quiet",
+    ]);
+    assert_eq!(
+        json_run.code, 0,
+        "doctor must stay non-fatal: {}",
+        json_run.stderr
+    );
+    let json = parse_json(&json_run);
+    assert_eq!(json["status"], "warn");
+    let seq_checks: Vec<_> = json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|check| check["id"] == "sequential-invocations")
+        .collect();
+    assert_eq!(seq_checks.len(), 2, "{json}");
+    for check in &seq_checks {
+        assert_eq!(check["status"], "warn");
+        assert_eq!(check["required"], false);
+        assert!(
+            check["message"]
+                .as_str()
+                .unwrap()
+                .contains("single-pass `fallow` run"),
+            "{check}"
+        );
+    }
+
+    let human_run = run_fallow_raw(&["doctor", "--root", root_text.as_ref(), "--quiet"]);
+    assert_eq!(human_run.code, 0, "{}", human_run.stderr);
+    assert!(
+        human_run.stdout.contains("sequential-invocations:"),
+        "{}",
+        human_run.stdout
+    );
+    assert!(
+        human_run.stdout.contains("package.json (scripts.quality)"),
+        "{}",
+        human_run.stdout
+    );
+    assert!(
+        human_run
+            .stdout
+            .contains(".github/workflows/ci.yml (job 'lint')"),
+        "{}",
+        human_run.stdout
+    );
+}

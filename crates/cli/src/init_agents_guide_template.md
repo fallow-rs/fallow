@@ -26,7 +26,7 @@ This file gives coding agents project-specific context. Keep it short and update
 - Before you edit a shared module, check architecture rules with `fallow guard <files>`. Trace callers with `fallow trace <file>:<symbol>` or import paths with `fallow trace --path <from> <to>`. Check exact TypeScript consumers with `fallow dead-code --type-aware --symbol-impact <file>:<export>`.
 - Use `fallow audit --format json --quiet` as the end-of-change check before each commit, not mid-task to polish functions.
 - When `fallow audit` or `fallow health` flags a function above the complexity threshold, simplify its control flow. Do not extract single-use helpers only to clear the threshold. When a change clears a finding against a base, `fallow audit` reports `cleared_complexity.functions[].expanded_cognitive` with single-use helpers inlined.
-- Use `fallow dead-code --format json --quiet`, `fallow duplication --format json --quiet`, and `fallow health --format json --quiet` for targeted checks.
+- Use `fallow --format json --quiet` for a single-pass full-project gate (parses and indexes once). Use `fallow dead-code`, `fallow duplication`, `fallow health`, or `fallow architecture` only for targeted checks.
 - Use `fallow project info --entry-points --format json --quiet` and `fallow project boundaries --format json --quiet` to inspect project shape.
 
 <!-- generated:task-matrix:start -->

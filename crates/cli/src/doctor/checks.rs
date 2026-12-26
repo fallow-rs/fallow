@@ -115,6 +115,7 @@ where
     }
 
     super::commands::check_managed_commands(&root, &mut checks);
+    super::sequential::check_sequential_invocations(&root, &mut checks);
     build_output(checks)
 }
 

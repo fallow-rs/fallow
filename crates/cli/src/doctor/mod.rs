@@ -2,6 +2,7 @@
 
 mod checks;
 mod commands;
+mod sequential;
 use checks::{DoctorOptions, run_doctor};
 use std::path::Path;
 use std::process::ExitCode;
@@ -21,7 +22,8 @@ Checks the root, config resolution, workspace discovery, external plugins, the
 optional type-aware companion, installed dependencies, whether the
 persisted extraction and module-graph caches would be reused, and whether
 the installed mutation test runner is in the supported version range. Checks
-managed guides, hooks and Claude status lines for old commands. Uses
+managed guides, hooks and Claude status lines for old commands, and inspects
+package.json scripts and CI workflows for sequential analysis commands. Uses
 only local reads and supports human and JSON output.
 
 Usage: fallow doctor [OPTIONS]
@@ -142,6 +144,7 @@ const fn check_id(id: fallow_output::DoctorCheckId) -> &'static str {
         fallow_output::DoctorCheckId::GraphCache => "graph-cache",
         fallow_output::DoctorCheckId::MutationRunner => "mutation-runner",
         fallow_output::DoctorCheckId::CommandPath => "command-path",
+        fallow_output::DoctorCheckId::SequentialInvocations => "sequential-invocations",
     }
 }
 

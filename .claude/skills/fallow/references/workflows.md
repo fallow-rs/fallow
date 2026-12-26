@@ -2,6 +2,18 @@
 
 Command recipes for day-to-day Fallow analysis, triage, testing, and migration. Run `fallow <command> --help` for the full flag list.
 
+## Default Gates: Single-Pass and Changed-Scope
+
+```bash
+# Full-project gate (runs dead code, architecture, duplication, and health in one pass)
+fallow --format json --quiet
+
+# Changed-scope gate for PRs, pre-commit hooks, and coding agents
+fallow audit --format json --quiet --base main
+```
+
+Use bare `fallow` for full-project CI gates instead of chaining `fallow dead-code`, `fallow duplication`, `fallow health`, and `fallow architecture` in sequence, so Fallow parses and builds the module graph once. Use `fallow audit` for pull requests, pre-commit hooks, and agent gates. Reach for a dedicated subcommand only when you need a targeted report or a command-specific flag (such as `fallow flags`, `fallow security`, or `fallow health --score`).
+
 ## Dead Code, Exports, and Tracing
 
 ### Audit a project for cleanup opportunities
