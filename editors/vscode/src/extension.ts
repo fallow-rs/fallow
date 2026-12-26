@@ -99,7 +99,7 @@ import {
 import { RuntimeCoverageTreeProvider } from "./coverageView.js";
 import { runCoverageAnalysis } from "./coverageCommand.js";
 import { coverageWatermarkMessage } from "./coverage-utils.js";
-import { configureBundledTypeAwareCompanion } from "./typeAwareCompanion.js";
+import { configureBundledTypeAwareCompanion, hasRunExternalCodeEnv } from "./typeAwareCompanion.js";
 import { killActiveChildren } from "./process-registry.js";
 import type {
   AuditOutput,
@@ -1195,10 +1195,12 @@ export const activate = async (
       }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(async () => {
-      if (getCodeConfigSetting() !== "allow") {
+      if (getCodeConfigSetting() !== "allow" && !hasRunExternalCodeEnv(process.env)) {
         return;
       }
-      outputChannel.appendLine("Workspace trusted, restarting server to enable code config...");
+      outputChannel.appendLine(
+        "Workspace trusted, restarting server to apply trusted environment settings...",
+      );
       await restartClient(context, outputChannel, diagnosticFilter, onAnalysisComplete);
       void triggerCliAnalysis({ force: true });
       void healthLoader.invalidate();

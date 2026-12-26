@@ -1,6 +1,38 @@
 import { BACKENDS, BACKEND_FAMILY } from "./generated-protocol.mjs";
 
 const BACKEND_ENV = "FALLOW_TYPE_AWARE_BACKEND";
+export const RUN_EXTERNAL_CODE_ENV = "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE";
+const TRUTHY_VALUES = new Set(["1", "true", "yes", "on"]);
+const FALSY_VALUES = new Set(["0", "false", "no", "off"]);
+
+/**
+ * Resolve whether the trusted caller opted into external TypeScript content
+ * mappers through `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`. Defaults to `false`.
+ *
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {boolean}
+ */
+export const parseRunExternalCode = (env = process.env) => {
+  const raw = env[RUN_EXTERNAL_CODE_ENV];
+  if (raw === undefined) return false;
+  const trimmed = raw.trim();
+  if (trimmed === "") return false;
+  const normalized = trimmed.toLowerCase();
+  if (FALSY_VALUES.has(normalized)) return false;
+  if (TRUTHY_VALUES.has(normalized)) return true;
+  throw new Error(
+    `unknown ${RUN_EXTERNAL_CODE_ENV} value \`${trimmed}\`; expected one of: true, false, 1, 0, yes, no, on, off`,
+  );
+};
+
+/**
+ * Whether `backend` accepts the `runExternalCode` option on `new sync.API`.
+ * Only `tsrs` supports TypeScript content mappers.
+ *
+ * @param {{ family?: string }} backend
+ * @returns {boolean}
+ */
+export const supportsRunExternalCode = (backend) => backend?.family === "tsrs";
 
 /**
  * Resolve the backend that `FALLOW_TYPE_AWARE_BACKEND` selects. An unset or

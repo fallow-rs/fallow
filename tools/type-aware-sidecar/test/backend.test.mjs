@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { createApi } from "../src/backend.mjs";
+import { buildApiOptions, createApi } from "../src/backend.mjs";
+import { parseRunExternalCode, RUN_EXTERNAL_CODE_ENV } from "../src/backend-selection.mjs";
 
 const withProject = (callback) => {
   const root = mkdtempSync(path.join(tmpdir(), "fallow-backend-"));
@@ -268,4 +269,52 @@ test("a snapshot disposed through Symbol.dispose does not stop later updates", (
       next.dispose();
     }
   });
+});
+
+test("parseRunExternalCode defaults to false and validates boolean values", () => {
+  assert.equal(parseRunExternalCode({}), false);
+  assert.equal(parseRunExternalCode({ [RUN_EXTERNAL_CODE_ENV]: "" }), false);
+  for (const value of ["0", "false", "FALSE", "no", "off", " off "]) {
+    assert.equal(parseRunExternalCode({ [RUN_EXTERNAL_CODE_ENV]: value }), false, value);
+  }
+  for (const value of ["1", "true", "TRUE", "yes", "on", " True "]) {
+    assert.equal(parseRunExternalCode({ [RUN_EXTERNAL_CODE_ENV]: value }), true, value);
+  }
+  assert.throws(
+    () => parseRunExternalCode({ [RUN_EXTERNAL_CODE_ENV]: "maybe" }),
+    /unknown FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE value `maybe`/u,
+  );
+});
+
+test("buildApiOptions forwards runExternalCode only to tsrs when opted in", () => {
+  const tsrs = { family: "tsrs" };
+  const tsgo = { family: "typescript-go" };
+
+  assert.equal(
+    "runExternalCode" in buildApiOptions({ cwd: "/tmp" }, { backend: tsrs, env: {} }),
+    false,
+  );
+  assert.equal(
+    buildApiOptions({ cwd: "/tmp" }, { backend: tsrs, env: { [RUN_EXTERNAL_CODE_ENV]: "1" } })
+      .runExternalCode,
+    true,
+  );
+  assert.equal(
+    "runExternalCode" in
+      buildApiOptions({ cwd: "/tmp" }, { backend: tsgo, env: { [RUN_EXTERNAL_CODE_ENV]: "1" } }),
+    false,
+  );
+  assert.equal(
+    "runExternalCode" in
+      buildApiOptions(
+        { cwd: "/tmp", runExternalCode: false },
+        { backend: tsrs, env: { [RUN_EXTERNAL_CODE_ENV]: "1" } },
+      ),
+    false,
+  );
+  assert.equal(
+    buildApiOptions({ cwd: "/tmp", runExternalCode: true }, { backend: tsrs, env: {} })
+      .runExternalCode,
+    true,
+  );
 });

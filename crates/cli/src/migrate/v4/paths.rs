@@ -159,6 +159,7 @@ pub fn decision_option(name: &str) -> bool {
                 | "--show-cascade"
                 | "--type-aware"
                 | "--no-type-aware"
+                | "--type-aware-run-external-code"
                 | "--no-cache"
                 | "--performance"
         )

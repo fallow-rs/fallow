@@ -21,6 +21,7 @@ pub(super) fn analysis_option(option: &str) -> bool {
             | "--type-aware"
             | "--no-type-aware"
             | "--type-aware-require"
+            | "--type-aware-run-external-code"
     )
 }
 
@@ -57,9 +58,13 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             "--trace-dependency",
             "--symbol-impact",
         ])),
-        ("dead-code", "--explain" | "--type-aware" | "--type-aware-require") => {
-            Some(Excludes(&[CLOSURE, "--trace-file", "--trace-dependency"]))
-        }
+        (
+            "dead-code",
+            "--explain"
+            | "--type-aware"
+            | "--type-aware-require"
+            | "--type-aware-run-external-code",
+        ) => Some(Excludes(&[CLOSURE, "--trace-file", "--trace-dependency"])),
         ("dead-code", "--no-type-aware") => Some(Excludes(&[
             CLOSURE,
             "--trace-file",
@@ -75,7 +80,8 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             | "--type-aware"
             | "--no-type-aware"
             | "--type-aware-project"
-            | "--type-aware-require",
+            | "--type-aware-require"
+            | "--type-aware-run-external-code",
         ) => Some(Requires(&["--resolved"])),
         (PROJECT, "--changed-since") => Some(Requires(&["--entry-weight", "--affected-tests"])),
         (PROJECT, "--workspace") => Some(Requires(&["--affected-tests"])),

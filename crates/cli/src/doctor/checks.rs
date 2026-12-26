@@ -174,7 +174,18 @@ impl ReadyProject {
             type_aware: run
                 .type_aware()
                 .map(|settings| (*settings.enabled.value(), *settings.require.value()))
-                .map_err(|err| type_aware_readiness_text(&err)),
+                .map_err(|err| type_aware_readiness_text(&err))
+                .and_then(|effective| {
+                    fallow_engine::type_aware_manifest::run_external_code_from_env()
+                        .map(|_| effective)
+                        .map_err(|err| {
+                            if err.contains("valid UTF-8") {
+                                "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE must contain valid UTF-8."
+                            } else {
+                                "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE must contain a supported boolean value."
+                            }
+                        })
+                }),
         }
     }
 }

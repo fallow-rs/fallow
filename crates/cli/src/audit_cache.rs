@@ -1278,6 +1278,7 @@ pub(super) fn audit_base_snapshot_cache_key(
             .ok()
             .filter(|backend| !backend.trim().is_empty()),
     )
+    .type_aware_run_external_code(fallow_type_aware::effective_run_external_code().unwrap_or(false))
     .to_json_bytes()
     .map_err(|e| {
         emit_input_error(

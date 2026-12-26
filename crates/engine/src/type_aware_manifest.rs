@@ -94,6 +94,47 @@ pub use generated::*;
 /// Environment variable that selects a type-checker backend from [`BACKENDS`].
 pub const BACKEND_ENV: &str = "FALLOW_TYPE_AWARE_BACKEND";
 
+/// Environment variable that opts a trusted run into TypeScript content
+/// mappers (`runExternalCode`) on supported backends (`tsrs`).
+pub const RUN_EXTERNAL_CODE_ENV: &str = "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE";
+
+/// Parse a raw [`RUN_EXTERNAL_CODE_ENV`] value. Unset or empty values disable
+/// external code execution (`false`).
+///
+/// # Errors
+///
+/// Returns an error when the value is not valid UTF-8 or is not one of the
+/// accepted boolean spellings (`true`, `false`, `1`, `0`, `yes`, `no`, `on`,
+/// `off`).
+pub fn parse_run_external_code_env(raw: Option<&std::ffi::OsStr>) -> Result<bool, String> {
+    let Some(raw) = raw else {
+        return Ok(false);
+    };
+    let text = raw
+        .to_str()
+        .ok_or_else(|| format!("{RUN_EXTERNAL_CODE_ENV} must be valid UTF-8"))?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(false);
+    }
+    fallow_config::bool_env_value(trimmed).ok_or_else(|| {
+        format!(
+            "unknown {RUN_EXTERNAL_CODE_ENV} value `{trimmed}`; expected one of: true, false, 1, 0, yes, no, on, off"
+        )
+    })
+}
+
+/// Resolve whether [`RUN_EXTERNAL_CODE_ENV`] opts the current process into
+/// external TypeScript content mappers. Defaults to `false`.
+///
+/// # Errors
+///
+/// Returns an error when [`RUN_EXTERNAL_CODE_ENV`] is set to an invalid or
+/// non-UTF-8 value.
+pub fn run_external_code_from_env() -> Result<bool, String> {
+    parse_run_external_code_env(std::env::var_os(RUN_EXTERNAL_CODE_ENV).as_deref())
+}
+
 /// Backend that [`BACKEND_ENV`] selects. An unset or empty value selects the
 /// default backend. The process reads the variable once, so every request and
 /// session in one process uses the same backend.
@@ -270,5 +311,43 @@ mod tests {
         for version in ["6.0.3", "8.0.0-beta"] {
             assert!(!typescript.supports(version), "{version}");
         }
+    }
+
+    #[test]
+    fn run_external_code_env_defaults_to_false_and_validates_booleans() {
+        use std::ffi::OsStr;
+
+        assert_eq!(parse_run_external_code_env(None), Ok(false));
+        assert_eq!(parse_run_external_code_env(Some(OsStr::new(""))), Ok(false));
+        for value in ["0", "false", "FALSE", "no", "off", " off "] {
+            assert_eq!(
+                parse_run_external_code_env(Some(OsStr::new(value))),
+                Ok(false),
+                "{value}"
+            );
+        }
+        for value in ["1", "true", "TRUE", "yes", "on", " True "] {
+            assert_eq!(
+                parse_run_external_code_env(Some(OsStr::new(value))),
+                Ok(true),
+                "{value}"
+            );
+        }
+        let err = parse_run_external_code_env(Some(OsStr::new("maybe")))
+            .expect_err("invalid boolean must fail");
+        assert!(err.contains(RUN_EXTERNAL_CODE_ENV), "{err}");
+        assert!(err.contains("`maybe`"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_external_code_env_rejects_non_utf8() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let raw = OsString::from_vec(vec![0x66, 0x80]);
+        let err =
+            parse_run_external_code_env(Some(raw.as_os_str())).expect_err("non-UTF-8 must fail");
+        assert!(err.contains("valid UTF-8"), "{err}");
     }
 }

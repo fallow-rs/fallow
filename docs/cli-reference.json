@@ -5562,6 +5562,107 @@
       }
     },
     {
+      "id": "type_aware_run_external_code",
+      "long": "--type-aware-run-external-code",
+      "short": null,
+      "aliases": [],
+      "value_name": null,
+      "value_names": [],
+      "value_optional": false,
+      "action": "set-true",
+      "takes_value": false,
+      "multiple": false,
+      "possible_values": [],
+      "default": null,
+      "env": null,
+      "help": "Allow trusted type-aware runs on `tsrs` to execute TypeScript content mappers (`runExternalCode`). Disabled by default and never configurable from repository config files. Also settable via `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`",
+      "long_help": null,
+      "hidden": false,
+      "hidden_in_short_help": true,
+      "global": true,
+      "help_heading": "Type-aware",
+      "required": false,
+      "conflicts_with": [],
+      "negates": null,
+      "negated_by": null,
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
+            ]
+          }
+        }
+      }
+    },
+    {
       "id": "no_cache",
       "long": "--no-cache",
       "short": null,
@@ -22373,6 +22474,12 @@
       "group": "type-aware",
       "default": "typescript-go",
       "description": "Experimental. Type-checker backend for type-aware analysis: typescript-go (default) or tsrs. The tsrs backend requires a tsrs npm package within the supported version range that fallow-type-aware can resolve. Unknown values make type-aware analysis unavailable."
+    },
+    {
+      "name": "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE",
+      "group": "type-aware",
+      "default": "false",
+      "description": "Set to true, 1, yes, or on to allow trusted type-aware runs on tsrs to execute TypeScript content mappers (runExternalCode). Disabled by default, never configurable from repository config files, and ignored by non-tsrs backends. Overridden by --type-aware-run-external-code."
     },
     {
       "name": "FALLOW_TYPE_AWARE_BIN",

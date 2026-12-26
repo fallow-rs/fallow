@@ -73,6 +73,17 @@ fn duplication_ignores_an_unknown_type_aware_value() {
     assert_eq!(code, 0, "{text}");
 }
 
+/// `fallow duplication` also ignores an unknown `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE` value.
+#[test]
+fn duplication_ignores_an_unknown_run_external_code_value() {
+    let (code, text) = run_with_env(
+        "duplication",
+        &["--format", "json", "--quiet"],
+        &[("FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE", OsStr::new("maybe"))],
+    );
+    assert_eq!(code, 0, "{text}");
+}
+
 #[test]
 fn dead_code_rejects_an_unknown_type_aware_require_value() {
     let (code, text) = run_with_env(

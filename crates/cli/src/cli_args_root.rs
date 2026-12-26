@@ -650,6 +650,18 @@ pub struct GlobalArgs {
     )]
     pub type_aware_require: Option<TypeAwareRequireArg>,
 
+    /// Allow trusted type-aware runs on `tsrs` to execute TypeScript content
+    /// mappers (`runExternalCode`). Disabled by default and never configurable
+    /// from repository config files. Also settable via
+    /// `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`.
+    #[arg(
+        hide_short_help = true,
+        long,
+        global = true,
+        help_heading = "Type-aware"
+    )]
+    pub type_aware_run_external_code: bool,
+
     /// Disable incremental caching.
     #[arg(
         hide_short_help = true,

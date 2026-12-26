@@ -126,7 +126,12 @@ export const execFallow = (
 ): Promise<string> =>
   new Promise((resolve, reject) => {
     const baseEnv = options.environment ?? {
-      ...fallowChildEnvironment(binary, getWorkspaceRoot()),
+      ...fallowChildEnvironment(
+        binary,
+        getWorkspaceRoot(),
+        process.env,
+        vscode.workspace.isTrusted === true,
+      ),
       ...options.env,
     };
     const child = child_process.spawn(binary, [...args], {
@@ -930,7 +935,12 @@ const prepareFix = (context: vscode.ExtensionContext, root: string) => {
     configPath: getResolvedConfigPath(root),
   });
   appendTypeAwareArgs(scope, getTypeAwareSettings());
-  const environment = fallowChildEnvironment(binary, root);
+  const environment = fallowChildEnvironment(
+    binary,
+    root,
+    process.env,
+    vscode.workspace.isTrusted === true,
+  );
   return (stdin?: string) =>
     vscode.window.withProgress(
       {

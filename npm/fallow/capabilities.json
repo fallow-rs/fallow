@@ -4387,6 +4387,92 @@
       }
     },
     {
+      "name": "--type-aware-run-external-code",
+      "type": "bool",
+      "required": false,
+      "description": "Allow trusted type-aware runs on `tsrs` to execute TypeScript content mappers (`runExternalCode`). Disabled by default and never configurable from repository config files. Also settable via `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`",
+      "possible_values": [
+        "true",
+        "false"
+      ],
+      "command_support": {
+        "default": {
+          "status": "rejected",
+          "message": "`fallow <command>` does not read `<option>`, so the option has no effect."
+        },
+        "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "config show"
+          },
+          {
+            "status": "supported",
+            "command": "config baselines"
+          },
+          {
+            "status": "supported",
+            "command": "fix"
+          },
+          {
+            "status": "supported",
+            "command": "inspect"
+          },
+          {
+            "status": "supported",
+            "command": "project suppressions"
+          },
+          {
+            "status": "supported",
+            "command": "watch"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with `fallow doctor`.",
+            "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
+          }
+        ],
+        "mode_restrictions": {
+          "dead-code": {
+            "conflicts_with": [
+              "--impact-closure",
+              "--trace-file",
+              "--trace-dependency"
+            ]
+          },
+          "config show": {
+            "requires_any": [
+              "--resolved"
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "--no-cache",
       "type": "bool",
       "required": false,
@@ -11623,6 +11709,7 @@
     "FALLOW_TYPE_AWARE_REQUIRE": "Completeness policy for type-aware analysis: best-effort or complete. Overridden by --type-aware-require; takes precedence over typeAware.require.",
     "FALLOW_TYPE_AWARE_TIMEOUT_SECS": "Timeout in seconds for a single type-aware analysis request (default 120; unset, 0, or non-numeric values use the default). Raise this for large TypeScript programs where type queries scan the whole program.",
     "FALLOW_TYPE_AWARE_BACKEND": "Experimental. Type-checker backend for type-aware analysis: typescript-go (default) or tsrs. The tsrs backend requires a tsrs npm package within the supported version range that fallow-type-aware can resolve. Unknown values make type-aware analysis unavailable.",
+    "FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE": "Set to true, 1, yes, or on to allow trusted type-aware runs on tsrs to execute TypeScript content mappers (runExternalCode). Disabled by default, never configurable from repository config files, and ignored by non-tsrs backends. Overridden by --type-aware-run-external-code.",
     "FALLOW_TYPE_AWARE_BIN": "Path to the type-aware analysis executable run by --type-aware. Defaults to the binary next to the active fallow executable. Relative paths resolve from the caller's working directory before --root is applied; fallow does not search project node_modules or PATH.",
     "FALLOW_AUDIT_BASE": "Default comparison base ref for fallow audit if neither --base nor --changed-since is passed (for example, upstream/main).",
     "FALLOW_AUDIT_CACHE_MAX_AGE_DAYS": "Maximum age in days for cached audit base snapshots before cleanup (default 30; 0 disables cleanup). Fallow retains at most the 32 newest snapshot files per cache version.",

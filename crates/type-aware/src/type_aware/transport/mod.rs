@@ -21,8 +21,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{
-    BACKEND_ENV, BackendSpec, SESSION_ENVELOPE_TYPES, SIDECAR_PACKAGE as SIDECAR_BINARY,
-    STATUS_OPERATION, WIRE_PROTOCOL_VERSION as TYPE_AWARE_PROTOCOL_VERSION, selected_backend,
+    BACKEND_ENV, BackendSpec, RUN_EXTERNAL_CODE_ENV, SESSION_ENVELOPE_TYPES,
+    SIDECAR_PACKAGE as SIDECAR_BINARY, STATUS_OPERATION,
+    WIRE_PROTOCOL_VERSION as TYPE_AWARE_PROTOCOL_VERSION, run_external_code_from_env,
+    selected_backend,
 };
 #[cfg(windows)]
 use discovery::canonical_sidecar_path;
@@ -57,8 +59,28 @@ const MAX_STDERR_BYTES: usize = MAX_STDERR_CHARS * 4;
 const MAX_STDERR_CHARS: usize = 4_096;
 static NEXT_ACTIVE_SIDECAR_ID: AtomicU64 = AtomicU64::new(1);
 static SIDECAR_TERMINATION_EPOCH: AtomicU64 = AtomicU64::new(0);
+static CLI_RUN_EXTERNAL_CODE: AtomicBool = AtomicBool::new(false);
 static ACTIVE_SIDECARS: OnceLock<Mutex<BTreeMap<u64, fallow_process::ProcessTreeTerminator>>> =
     OnceLock::new();
+
+/// Set the process-level CLI override for external TypeScript content mappers
+/// (`--type-aware-run-external-code`). Defaults to `false`.
+pub fn set_run_external_code(enabled: bool) {
+    CLI_RUN_EXTERNAL_CODE.store(enabled, Ordering::SeqCst);
+}
+
+/// Resolve whether external TypeScript content mappers are enabled for this
+/// process, combining `--type-aware-run-external-code` and
+/// `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE`.
+///
+/// # Errors
+///
+/// Returns an error when `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE` is set to an
+/// invalid or non-UTF-8 value.
+pub fn effective_run_external_code() -> Result<bool, String> {
+    let env_enabled = run_external_code_from_env()?;
+    Ok(CLI_RUN_EXTERNAL_CODE.load(Ordering::SeqCst) || env_enabled)
+}
 
 fn active_sidecars() -> &'static Mutex<BTreeMap<u64, fallow_process::ProcessTreeTerminator>> {
     ACTIVE_SIDECARS.get_or_init(|| Mutex::new(BTreeMap::new()))
@@ -224,6 +246,23 @@ fn discovery_source_label(
         .map_or("environment-override", |known| known)
 }
 
+fn unavailable_status(
+    discovery_source: &'static str,
+    sidecar: PathBuf,
+    remediation: String,
+) -> TypeAwareStatus {
+    TypeAwareStatus {
+        available: false,
+        discovery_source: Some(discovery_source),
+        companion_path: Some(sidecar),
+        package_version: None,
+        protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
+        backend_family: None,
+        backend_version: None,
+        remediation: Some(remediation),
+    }
+}
+
 /// Inspect the optional semantic companion without loading or analyzing a
 /// TypeScript project.
 pub fn status(root: &Path) -> TypeAwareStatus {
@@ -263,19 +302,11 @@ pub fn status(root: &Path) -> TypeAwareStatus {
     };
     let backend = match selected_backend() {
         Ok(backend) => backend,
-        Err(error) => {
-            return TypeAwareStatus {
-                available: false,
-                discovery_source: Some(discovery_source),
-                companion_path: Some(sidecar),
-                package_version: None,
-                protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
-                backend_family: None,
-                backend_version: None,
-                remediation: Some(error),
-            };
-        }
+        Err(error) => return unavailable_status(discovery_source, sidecar, error),
     };
+    if let Err(error) = effective_run_external_code() {
+        return unavailable_status(discovery_source, sidecar, error);
+    }
     let request = StatusRequest {
         protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
         operation: STATUS_OPERATION,
@@ -286,6 +317,7 @@ pub fn status(root: &Path) -> TypeAwareStatus {
         &request,
         sidecar_timeout(),
         MAX_RESPONSE_BYTES,
+        false,
     ) {
         Ok(response) if status_response_is_usable(&response, backend) => TypeAwareStatus {
             available: true,
@@ -310,16 +342,7 @@ pub fn status(root: &Path) -> TypeAwareStatus {
                 remediation: Some(remediation),
             }
         }
-        Err(error) => TypeAwareStatus {
-            available: false,
-            discovery_source: Some(discovery_source),
-            companion_path: Some(sidecar),
-            package_version: None,
-            protocol_version: TYPE_AWARE_PROTOCOL_VERSION,
-            backend_family: None,
-            backend_version: None,
-            remediation: Some(error),
-        },
+        Err(error) => unavailable_status(discovery_source, sidecar, error),
     }
 }
 
@@ -416,14 +439,16 @@ where
     Response: DeserializeOwned,
 {
     selected_backend()?;
+    let run_external_code = effective_run_external_code()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    run_semantic_request_with_sidecar(&sidecar, &root, request)
+    run_semantic_request_with_sidecar(&sidecar, &root, run_external_code, request)
 }
 
 fn run_semantic_request_with_sidecar<Request, Response>(
     sidecar: &Path,
     root: &Path,
+    run_external_code: bool,
     request: &Request,
 ) -> Result<Response, TypeAwareError>
 where
@@ -436,6 +461,7 @@ where
         request,
         sidecar_timeout(),
         MAX_SEMANTIC_RESPONSE_BYTES,
+        run_external_code,
     )
     .map_err(TypeAwareError::from)
 }
@@ -453,27 +479,33 @@ where
     Response: DeserializeOwned,
 {
     selected_backend()?;
+    let run_external_code = effective_run_external_code()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    run_pooled_semantic_request_with_sidecar(&sidecar, &root, request)
+    run_pooled_semantic_request_with_sidecar(&sidecar, &root, run_external_code, request)
 }
 
 fn run_pooled_semantic_request_with_sidecar<Request, Response>(
     sidecar: &Path,
     root: &Path,
+    run_external_code: bool,
     request: &Request,
 ) -> Result<(Response, bool), TypeAwareError>
 where
     Request: Serialize + ?Sized,
     Response: DeserializeOwned,
 {
-    if fallow_config::snapshot_checkout(root).is_none()
+    // External content mappers can read extensions outside SOURCE_EXTENSIONS
+    // or execute local JS mappers whose edits do not trigger warm-pool
+    // invalidation, so always run a fresh one-shot sidecar when enabled.
+    if !run_external_code
+        && fallow_config::snapshot_checkout(root).is_none()
         && let Some(pool) = session_pool::installed()
     {
-        let response = pool.run_semantic_request(root, sidecar, request)?;
+        let response = pool.run_semantic_request(root, sidecar, run_external_code, request)?;
         return Ok((response, true));
     }
-    let response = run_semantic_request_with_sidecar(sidecar, root, request)?;
+    let response = run_semantic_request_with_sidecar(sidecar, root, run_external_code, request)?;
     Ok((response, false))
 }
 
@@ -987,7 +1019,7 @@ mod tests {
 
         let install = tempfile::tempdir().expect("temporary trusted install directory");
         let sidecar = install.path().join("fallow-type-aware.cmd");
-        let command = sidecar_command(&sidecar, &root).expect("configure sidecar command");
+        let command = sidecar_command(&sidecar, &root, false).expect("configure sidecar command");
         let no_current_dir = command
             .get_envs()
             .find(|(key, _)| *key == OsStr::new("NoDefaultCurrentDirectoryInExePath"))
@@ -1021,7 +1053,7 @@ mod tests {
             "Node must receive a non-verbatim Windows path"
         );
 
-        let command = sidecar_command_with_script(&electron, &root, Some(&script))
+        let command = sidecar_command_with_script(&electron, &root, Some(&script), false)
             .expect("configure sidecar command");
         let electron_run_as_node = command
             .get_envs()
@@ -1076,6 +1108,7 @@ mod tests {
             &request,
             Duration::from_secs(20),
             MAX_RESPONSE_BYTES,
+            false,
         )
         .expect_err("an older companion refuses the request");
 
@@ -1118,15 +1151,17 @@ mod tests {
             &request,
             Duration::from_secs(20),
             MAX_RESPONSE_BYTES,
+            false,
         )
         .expect_err("the companion exits without a response");
         assert!(error.contains("startup failed"), "{error}");
 
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root)
+        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
             .expect("spawn persistent sidecar");
         let mut session = TypeAwareSession {
             root: canonical_root.clone(),
             sidecar: canonical_sidecar,
+            run_external_code: false,
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -1160,6 +1195,7 @@ mod tests {
             &request,
             Duration::from_millis(100),
             MAX_RESPONSE_BYTES,
+            false,
         )
         .expect_err("blocked sidecar should time out");
 
@@ -1199,6 +1235,7 @@ mod tests {
                 },
                 Duration::from_secs(30),
                 MAX_RESPONSE_BYTES,
+                false,
             )
         });
 
@@ -1276,12 +1313,13 @@ for await (const line of lines) {
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root)
+        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
             .expect("spawn persistent sidecar");
         let cancellation = Arc::new(AtomicBool::new(false));
         let mut session = TypeAwareSession {
             root: canonical_root.clone(),
             sidecar: canonical_sidecar,
+            run_external_code: false,
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -1368,11 +1406,12 @@ for await (const line of lines) {
         std::fs::create_dir(&root).expect("create the session root");
         let sidecar = sidecar.canonicalize().expect("canonical sidecar");
         fallow_config::clear_project_scope_bases();
-        let process =
-            TypeAwareSessionProcess::spawn(&sidecar, &root).expect("spawn persistent sidecar");
+        let process = TypeAwareSessionProcess::spawn(&sidecar, &root, false)
+            .expect("spawn persistent sidecar");
         let mut session = TypeAwareSession {
             root: root.clone(),
             sidecar,
+            run_external_code: false,
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -1465,11 +1504,12 @@ for await (const line of lines) {
 
         let canonical_root = root.path().canonicalize().expect("canonical root");
         let canonical_sidecar = sidecar.canonicalize().expect("canonical sidecar");
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root)
+        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
             .expect("spawn persistent sidecar");
         let mut session = TypeAwareSession {
             root: canonical_root.clone(),
             sidecar: canonical_sidecar,
+            run_external_code: false,
             process: Some(process),
             request_id: 0,
             revision: 0,
@@ -1537,7 +1577,7 @@ for await (const line of lines) {
             .parent()
             .expect("sidecar install directory")
             .to_path_buf();
-        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root)
+        let process = TypeAwareSessionProcess::spawn(&canonical_sidecar, &canonical_root, false)
             .expect("spawn persistent sidecar");
         let cancellation = Arc::new(AtomicBool::new(false));
         let request_marker = sidecar_dir.join(".session-request-seen");
@@ -1545,6 +1585,7 @@ for await (const line of lines) {
         let mut session = TypeAwareSession {
             root: canonical_root.clone(),
             sidecar: canonical_sidecar,
+            run_external_code: false,
             process: Some(process),
             request_id: 0,
             revision: 0,

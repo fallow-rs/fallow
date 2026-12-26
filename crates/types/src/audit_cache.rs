@@ -260,6 +260,11 @@ pub struct AuditCacheKeyPayload {
     /// it out, so the key bytes of a default run do not change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_aware_backend: Option<String>,
+    /// Whether trusted external code execution (TypeScript content mappers) is
+    /// enabled for the type-aware pass. Left out when false so default key
+    /// bytes do not change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub type_aware_run_external_code: bool,
     /// The effective type-aware selection. A syntactic base pass leaves
     /// it out.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -312,6 +317,7 @@ impl AuditCacheKeyBuilder {
                 css: false,
                 css_deep: false,
                 type_aware_backend: None,
+                type_aware_run_external_code: false,
                 type_aware: None,
             },
         }
@@ -414,6 +420,14 @@ impl AuditCacheKeyBuilder {
     #[must_use]
     pub fn type_aware_backend(mut self, backend: Option<String>) -> Self {
         self.payload.type_aware_backend = backend;
+        self
+    }
+
+    /// Set whether trusted external code execution is enabled for the
+    /// type-aware pass.
+    #[must_use]
+    pub const fn type_aware_run_external_code(mut self, enabled: bool) -> Self {
+        self.payload.type_aware_run_external_code = enabled;
         self
     }
 
@@ -654,6 +668,41 @@ mod tests {
             String::from_utf8(with_ignored)
                 .expect("utf8 json")
                 .contains("packages/sib")
+        );
+    }
+
+    #[test]
+    fn type_aware_run_external_code_isolates_audit_cache_key_without_changing_default() {
+        let base = AuditCacheKeyBuilder::new(
+            5,
+            "1.0.0",
+            "base",
+            config(),
+            vec!["src/a.ts".to_string()],
+            AuditMaterializedContextFingerprint {
+                lockfiles: Vec::new(),
+                directories: Vec::new(),
+                workspace_links: Vec::new(),
+                ignored_outputs: Vec::new(),
+            },
+        );
+        let default_bytes = base.to_json_bytes().expect("default key");
+        let disabled_bytes = base
+            .clone()
+            .type_aware_run_external_code(false)
+            .to_json_bytes()
+            .expect("disabled key");
+        let enabled_bytes = base
+            .type_aware_run_external_code(true)
+            .to_json_bytes()
+            .expect("enabled key");
+
+        assert_eq!(default_bytes, disabled_bytes);
+        assert_ne!(default_bytes, enabled_bytes);
+        assert!(
+            String::from_utf8(enabled_bytes)
+                .expect("utf8")
+                .contains("\"type_aware_run_external_code\":true")
         );
     }
 }

@@ -61,6 +61,7 @@ Available on all commands:
 | `--no-type-aware` | `bool` | `false` | Disable type-aware analysis even if `typeAware.enabled` or `FALLOW_TYPE_AWARE` is set, keeping this run purely syntactic |
 | `--type-aware-project` | `string` | - | Path to a TypeScript `tsconfig.json` file for type-aware analysis (repeatable) |
 | `--type-aware-require` | `best-effort\|complete` | - | Control whether incomplete type-aware analysis is advisory (`best-effort`) or fails the gate (`complete`) |
+| `--type-aware-run-external-code` | `bool` | `false` | Allow trusted type-aware runs on `tsrs` to execute TypeScript content mappers (`runExternalCode`). Disabled by default and never configurable from repository config files. Also settable via `FALLOW_TYPE_AWARE_RUN_EXTERNAL_CODE` |
 | `--no-cache` | `bool` | `false` | Disable incremental caching |
 | `--threads` | `string` | - | Number of worker threads to use |
 | `--performance` | `bool` | `false` | Print per-stage timing breakdown |

@@ -2,7 +2,13 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { selectBackend, supportedRange, supportsVersion } from "./backend-selection.mjs";
+import {
+  parseRunExternalCode,
+  selectBackend,
+  supportedRange,
+  supportsRunExternalCode,
+  supportsVersion,
+} from "./backend-selection.mjs";
 import { compilerDirs } from "./compiler-dirs.mjs";
 import { createReadScope } from "./read-scope.mjs";
 
@@ -250,15 +256,38 @@ const endBackendWithoutSignal = (api) => {
 };
 
 /**
+ * Build the options object for `new sync.API`, stripping sidecar-only fields
+ * and forwarding `runExternalCode: true` only when the trusted caller opted in
+ * and the selected backend supports it.
+ *
+ * @param {{ cwd?: string, scopeRoot?: string, baseSnapshot?: ReturnType<typeof import("./read-scope.mjs").parseBaseSnapshot>, fs?: Record<string, unknown>, runExternalCode?: boolean }} options
+ * @param {{ backend?: { family?: string }, env?: NodeJS.ProcessEnv }} context
+ */
+export const buildApiOptions = (options = {}, { backend = BACKEND, env = process.env } = {}) => {
+  const {
+    scopeRoot: _scopeRoot,
+    baseSnapshot: _baseSnapshot,
+    runExternalCode,
+    ...apiOptions
+  } = options;
+  const enabled = runExternalCode ?? parseRunExternalCode(env);
+  if (enabled && supportsRunExternalCode(backend)) {
+    return { ...apiOptions, runExternalCode: true };
+  }
+  return apiOptions;
+};
+
+/**
  * Create a backend API with the TypeScript 7.0 snapshot contract. With a
  * `cwd`, the checker touches only the paths in the read scope of that root.
  * `scopeRoot` and `baseSnapshot` override the scope root and the base
  * snapshot relation that fallow sets in the environment.
  *
- * @param {{ cwd?: string, scopeRoot?: string, baseSnapshot?: ReturnType<typeof import("./read-scope.mjs").parseBaseSnapshot>, fs?: Record<string, unknown> }} options
+ * @param {{ cwd?: string, scopeRoot?: string, baseSnapshot?: ReturnType<typeof import("./read-scope.mjs").parseBaseSnapshot>, fs?: Record<string, unknown>, runExternalCode?: boolean }} options
  */
 export const createApi = (options = {}) => {
-  const { scopeRoot, baseSnapshot, ...apiOptions } = options;
+  const { scopeRoot, baseSnapshot } = options;
+  const apiOptions = buildApiOptions(options);
   const scope = options.cwd
     ? createReadScope(options.cwd, COMPILER_DIRS, scopeRoot, baseSnapshot)
     : null;
