@@ -17,7 +17,7 @@ use crate::state_file::{Existing, read_optional_text};
 /// file that is present and fallow-managed can be a no-op. Carried out of band
 /// so the remediation can name the reason instead of parsing `detail`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum GateBlocker {
+enum Blocker {
     /// `jq` is not on PATH. The script exits 0 after one stderr line, which a
     /// PreToolUse hook never shows.
     JqMissing,
@@ -41,7 +41,7 @@ struct SurfaceStatus {
     state: SurfaceState,
     path: String,
     detail: Option<String>,
-    blocker: Option<GateBlocker>,
+    blocker: Option<Blocker>,
     user_scope: bool,
 }
 
@@ -99,28 +99,28 @@ impl GateRuntime {
         }
     }
 
-    fn blocker(&self, path: &str) -> Option<GateBlocker> {
+    fn blocker(&self, path: &str) -> Option<Blocker> {
         let native = self.native_gates.iter().find(|(gate, _)| gate == path);
         if matches!(native, Some((_, NativeGateState::Modified))) {
-            return Some(GateBlocker::ModifiedNativeGate);
+            return Some(Blocker::ModifiedNativeGate);
         }
         let local_only = self.local_only_gates.iter().any(|gate| gate == path);
         if self.jq_missing {
             match native {
                 Some((_, NativeGateState::Available)) => {}
-                Some((_, NativeGateState::Missing)) => return Some(GateBlocker::JsonReaderMissing),
+                Some((_, NativeGateState::Missing)) => return Some(Blocker::JsonReaderMissing),
                 Some((_, NativeGateState::Unverified)) => {
-                    return Some(GateBlocker::NativeReaderUnverified);
+                    return Some(Blocker::NativeReaderUnverified);
                 }
-                _ => return Some(GateBlocker::JqMissing),
+                _ => return Some(Blocker::JqMissing),
             }
         } else if matches!(native, Some((_, NativeGateState::Missing))) {
-            return Some(GateBlocker::LauncherMissing { local_only });
+            return Some(Blocker::LauncherMissing { local_only });
         }
         if local_only {
             return None;
         }
-        self.path_version.clone().map(GateBlocker::PathVersion)
+        self.path_version.clone().map(Blocker::PathVersion)
     }
 }
 
@@ -862,7 +862,7 @@ fn hook_row(
         } else {
             SurfaceState::Installed
         }
-    } else if blocker == Some(GateBlocker::ModifiedNativeGate) {
+    } else if blocker == Some(Blocker::ModifiedNativeGate) {
         SurfaceState::Stale
     } else if status.user_edited {
         SurfaceState::Foreign
@@ -887,27 +887,27 @@ fn hook_row(
         });
     }
     match &blocker {
-        Some(GateBlocker::JqMissing) => {
+        Some(Blocker::JqMissing) => {
             parts.push("jq is not on PATH, so the gate exits without auditing".to_string());
         }
-        Some(GateBlocker::JsonReaderMissing) => {
+        Some(Blocker::JsonReaderMissing) => {
             parts.push("the gate cannot find a native Fallow JSON reader or jq, so it exits without auditing".to_string());
         }
-        Some(GateBlocker::ModifiedNativeGate) => {
+        Some(Blocker::ModifiedNativeGate) => {
             parts.push("the installed native gate differs from this build's managed script; its runtime is unverified".to_string());
         }
-        Some(GateBlocker::NativeReaderUnverified) => {
+        Some(Blocker::NativeReaderUnverified) => {
             parts.push("a native reader launcher is present, but its runtime is unverified; status does not execute project launchers or package managers".to_string());
         }
-        Some(GateBlocker::LauncherMissing { local_only: true }) => {
+        Some(Blocker::LauncherMissing { local_only: true }) => {
             parts.push("local-only gate cannot find a project-local fallow launcher (node_modules/.bin/fallow), so git writes will fail until fallow is installed in the project".to_string());
         }
-        Some(GateBlocker::LauncherMissing { local_only: false }) => {
+        Some(Blocker::LauncherMissing { local_only: false }) => {
             parts.push(
                 "the gate cannot find a fallow launcher in the project or on PATH".to_string(),
             );
         }
-        Some(GateBlocker::PathVersion(version)) => {
+        Some(Blocker::PathVersion(version)) => {
             parts.push(format!(
                 "PATH resolves fallow {version}, and the gate runs that, not this build"
             ));
@@ -972,7 +972,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
 fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Vec<NextAction>) {
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::JqMissing))
+        .any(|row| row.blocker == Some(Blocker::JqMissing))
     {
         next.push(NextAction {
             id: "gate-requires-jq",
@@ -985,7 +985,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::JsonReaderMissing))
+        .any(|row| row.blocker == Some(Blocker::JsonReaderMissing))
     {
         next.push(NextAction {
             id: "gate-json-reader",
@@ -996,7 +996,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::NativeReaderUnverified))
+        .any(|row| row.blocker == Some(Blocker::NativeReaderUnverified))
     {
         next.push(NextAction {
             id: "gate-reader-unverified",
@@ -1007,7 +1007,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::ModifiedNativeGate))
+        .any(|row| row.blocker == Some(Blocker::ModifiedNativeGate))
     {
         next.push(NextAction {
             id: "gate-script-refresh",
@@ -1017,7 +1017,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
         });
     }
     if let Some(local_only) = surfaces.iter().find_map(|row| match &row.blocker {
-        Some(GateBlocker::LauncherMissing { local_only }) => Some(*local_only),
+        Some(Blocker::LauncherMissing { local_only }) => Some(*local_only),
         _ => None,
     }) {
         next.push(NextAction {
@@ -1038,7 +1038,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
         });
     }
     if let Some(version) = surfaces.iter().find_map(|row| match &row.blocker {
-        Some(GateBlocker::PathVersion(version)) => Some(version.clone()),
+        Some(Blocker::PathVersion(version)) => Some(version.clone()),
         _ => None,
     }) {
         next.push(NextAction {
@@ -1265,7 +1265,7 @@ mod tests {
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
-        assert_eq!(row.blocker, Some(GateBlocker::JqMissing));
+        assert_eq!(row.blocker, Some(Blocker::JqMissing));
         assert!(
             row.detail
                 .as_deref()
@@ -1310,7 +1310,7 @@ mod tests {
                 assert_eq!(row.blocker, None);
             } else {
                 assert_eq!(row.state, SurfaceState::Stale);
-                assert_eq!(row.blocker, Some(GateBlocker::JsonReaderMissing));
+                assert_eq!(row.blocker, Some(Blocker::JsonReaderMissing));
                 assert!(
                     status_next_actions(&[row], None)
                         .iter()
@@ -1337,7 +1337,7 @@ mod tests {
         assert_eq!(row.state, SurfaceState::Stale);
         assert_eq!(
             row.blocker,
-            Some(GateBlocker::PathVersion("3.17.0".to_string()))
+            Some(Blocker::PathVersion("3.17.0".to_string()))
         );
 
         let actions = status_next_actions(&[row], None);
@@ -1570,7 +1570,7 @@ mod tests {
         assert_eq!(missing_row.state, SurfaceState::Stale);
         assert_eq!(
             missing_row.blocker,
-            Some(GateBlocker::LauncherMissing { local_only: true })
+            Some(Blocker::LauncherMissing { local_only: true })
         );
         let actions = status_next_actions(&[missing_row], None);
         let missing_action = actions
