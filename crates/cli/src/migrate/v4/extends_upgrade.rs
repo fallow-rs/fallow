@@ -127,12 +127,13 @@ pub(super) fn upgrade_local_extends(
 /// The settings of one config of the chain, for a clone search in the v3 file
 /// set. `merged` has the values of its parents.
 fn clone_search_settings(root: &Path, merged: &Value) -> Result<support::FallowConfig, String> {
+    let live = config::V3TestPatterns::matching_in(root);
     let mut value = merged.clone();
     config_names::to_v4(&mut value)?;
     take_ignored_clones(&mut value)?;
     let before = value.clone();
-    config::upgrade(&mut value, &before, false, &mut Vec::new())?;
-    config::pin_v3_files(&mut value)?;
+    config::upgrade(&mut value, &before, false, live, &mut Vec::new())?;
+    config::pin_v3_files(&mut value, live)?;
     if let Some(map) = value.as_object_mut() {
         map.remove("extends");
     }
@@ -191,7 +192,13 @@ fn upgrade_ancestor(
     let mut after = before.clone();
     let ignored = take_ignored_clones(&mut after)?;
     let mut notes = Vec::new();
-    let pinned = config::upgrade(&mut after, &effective, false, &mut notes)?;
+    let pinned = config::upgrade(
+        &mut after,
+        &effective,
+        false,
+        plan.v3_test_patterns,
+        &mut notes,
+    )?;
     if !overrides.is_empty()
         && let Some(pre_upgrade) = pre_upgrade_merged.get(ancestor)
     {
@@ -201,28 +208,20 @@ fn upgrade_ancestor(
         config::keep_own_v3_mode(&mut after, &before, &effective, parent_mode.as_deref())?;
     }
     extract_embedded_regression(plan, ancestor, &before)?;
-    let clone_names = if let Some(keys) = ignored {
-        let mut merged = effective;
-        if merged == before {
-            merged = after.clone();
-        } else {
-            take_ignored_clones(&mut merged)?;
-            let original = merged.clone();
-            config::upgrade(&mut merged, &original, false, &mut Vec::new())?;
-            config::apply_upgraded_duplication(&after, &mut merged);
-        }
-        if let Some(map) = merged.as_object_mut() {
-            map.remove("extends");
-        }
-        config_paths::retain_saved(&plan.root, &mut merged);
-        let mut settings = support::load_upgraded_settings(&merged)?;
-        let mut clones = support::CloneKeys::new(&plan.root);
-        let recovered = chain.recover_ignored(&mut clones, &mut settings, &plan.root, &keys)?;
-        notes.extend(recovered.notes(&shown_path(&plan.root, ancestor)));
-        after["duplication"]["ignoredClones"] = json!(recovered.kept);
-        recovered.renamed
-    } else {
-        FxHashMap::default()
+    let clone_names = match ignored {
+        Some(keys) => recover_ancestor_ignored_clones(
+            plan,
+            AncestorCloneInput {
+                ancestor,
+                chain,
+                before: &before,
+                effective,
+                keys: &keys,
+            },
+            &mut after,
+            &mut notes,
+        )?,
+        None => FxHashMap::default(),
     };
     notes.extend(config::test_patterns_note(&pinned));
     for note in notes {
@@ -239,6 +238,54 @@ fn upgrade_ancestor(
         clone_names,
     };
     record_ancestor_edit(plan, ancestor, file, upgrade, overrides)
+}
+
+struct AncestorCloneInput<'a> {
+    ancestor: &'a Path,
+    chain: &'a ConfigChain,
+    before: &'a Value,
+    effective: Value,
+    keys: &'a [String],
+}
+
+fn recover_ancestor_ignored_clones(
+    plan: &Plan,
+    input: AncestorCloneInput<'_>,
+    after: &mut Value,
+    notes: &mut Vec<String>,
+) -> Result<FxHashMap<String, String>, String> {
+    let AncestorCloneInput {
+        ancestor,
+        chain,
+        before,
+        effective,
+        keys,
+    } = input;
+    let mut merged = effective;
+    if merged == *before {
+        merged = after.clone();
+    } else {
+        take_ignored_clones(&mut merged)?;
+        let original = merged.clone();
+        config::upgrade(
+            &mut merged,
+            &original,
+            false,
+            plan.v3_test_patterns,
+            &mut Vec::new(),
+        )?;
+        config::apply_upgraded_duplication(after, &mut merged);
+    }
+    if let Some(map) = merged.as_object_mut() {
+        map.remove("extends");
+    }
+    config_paths::retain_saved(&plan.root, &mut merged);
+    let mut settings = support::load_upgraded_settings(&merged)?;
+    let mut clones = support::CloneKeys::new(&plan.root);
+    let recovered = chain.recover_ignored(&mut clones, &mut settings, &plan.root, keys)?;
+    notes.extend(recovered.notes(&shown_path(&plan.root, ancestor)));
+    after["duplication"]["ignoredClones"] = json!(recovered.kept);
+    Ok(recovered.renamed)
 }
 
 /// The values of one extended config before and after its upgrade.

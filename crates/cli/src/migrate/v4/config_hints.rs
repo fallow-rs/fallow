@@ -136,7 +136,15 @@ fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<Pat
         return false;
     }
     let mut after = before.clone();
-    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+    config::upgrade(
+        &mut after,
+        &before,
+        false,
+        config::V3TestPatterns::matching_in(root),
+        &mut Vec::new(),
+    )
+    .is_ok()
+        && after != before
 }
 
 fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
@@ -153,7 +161,15 @@ fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
         return false;
     }
     let mut after = before.clone();
-    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+    config::upgrade(
+        &mut after,
+        &before,
+        false,
+        config::V3TestPatterns::matching_in(root),
+        &mut Vec::new(),
+    )
+    .is_ok()
+        && after != before
 }
 
 struct ChildConfig {

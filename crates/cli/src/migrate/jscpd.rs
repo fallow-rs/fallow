@@ -154,10 +154,25 @@ const JSCPD_MIGRATED_FIELDS: &[&str] = &[
     "threshold",
 ];
 
+#[cfg(test)]
 pub(super) fn migrate_jscpd(
     jscpd: &serde_json::Value,
     config: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
+) {
+    migrate_jscpd_with_patterns(
+        jscpd,
+        config,
+        warnings,
+        super::v4::config::V3TestPatterns::all(),
+    );
+}
+
+pub(super) fn migrate_jscpd_with_patterns(
+    jscpd: &serde_json::Value,
+    config: &mut serde_json::Map<String, serde_json::Value>,
+    warnings: &mut Vec<MigrationWarning>,
+    live: super::v4::config::V3TestPatterns,
 ) {
     let Some(obj) = jscpd.as_object() else {
         warnings.push(MigrationWarning {
@@ -169,7 +184,7 @@ pub(super) fn migrate_jscpd(
         return;
     };
 
-    let duplication = duplicate_options_from_jscpd(obj, warnings);
+    let duplication = duplicate_options_from_jscpd(obj, warnings, live);
     if !duplication.is_empty() {
         config.insert(
             "duplication".to_string(),
@@ -183,10 +198,11 @@ pub(super) fn migrate_jscpd(
 fn duplicate_options_from_jscpd(
     obj: &serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
+    live: super::v4::config::V3TestPatterns,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut duplication = serde_json::Map::new();
     insert_jscpd_numeric_options(obj, &mut duplication);
-    insert_jscpd_threshold(obj, &mut duplication, warnings);
+    insert_jscpd_threshold(obj, &mut duplication, warnings, live);
     insert_jscpd_mode(obj, &mut duplication, warnings);
     insert_jscpd_skip_local(obj, &mut duplication);
     insert_jscpd_ignore(obj, &mut duplication);
@@ -272,20 +288,13 @@ fn insert_jscpd_numeric_options(
     }
 }
 
-/// The test files that Fallow 3 left out of the duplication analysis.
-const V3_TEST_PATTERNS: [&str; 4] = [
-    "**/*.test.*",
-    "**/*.spec.*",
-    "**/__tests__/**",
-    "**/__mocks__/**",
-];
-
 /// jscpd counts test files, and fallow leaves them out by default. The gate
 /// must count the same files, or it can pass without a warning.
 fn insert_jscpd_threshold(
     obj: &serde_json::Map<String, serde_json::Value>,
     duplication: &mut serde_json::Map<String, serde_json::Value>,
     warnings: &mut Vec<MigrationWarning>,
+    live: super::v4::config::V3TestPatterns,
 ) {
     // `null` is the jscpd default: no gate.
     let Some(value) = obj.get("threshold").filter(|value| !value.is_null()) else {
@@ -312,7 +321,7 @@ fn insert_jscpd_threshold(
     duplication.insert("threshold".to_string(), threshold.into());
     duplication.insert("tests".to_string(), serde_json::json!({"ignore": false}));
     let ignored = obj.get("ignore").map(string_or_array).unwrap_or_default();
-    let missing: Vec<String> = V3_TEST_PATTERNS
+    let missing: Vec<String> = live
         .iter()
         .filter(|pattern| !ignored.iter().any(|known| known == *pattern))
         .map(|pattern| format!("\"{pattern}\""))
@@ -442,6 +451,7 @@ fn push_unhandled_jscpd_warnings(
 
 #[cfg(test)]
 mod tests {
+    use super::super::v4::config::V3_TEST_PATTERNS;
     use super::*;
 
     fn empty_config() -> serde_json::Map<String, serde_json::Value> {
