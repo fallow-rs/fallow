@@ -138,7 +138,7 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "FALLOW_API_RETRIES",
         CI,
         Some("3"),
-        "Maximum HTTP attempts for review-comment reconciliation API calls and for each Fallow Cloud upload (coverage upload-inventory, upload-static-findings, and upload-source-maps). 1 turns off the retry (default 3).",
+        "Maximum HTTP attempts for review-comment reconciliation API calls and for each Fallow Cloud upload (coverage upload-inventory, upload-static-findings, upload-test-intelligence, and upload-source-maps). 1 turns off the retry (default 3).",
     ),
     var(
         "FALLOW_API_RETRY_DELAY",

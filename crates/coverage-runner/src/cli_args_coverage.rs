@@ -103,6 +103,13 @@ pub enum CoverageCli {
         #[arg(long, help_heading = "Run")]
         ignore_upload_errors: bool,
     },
+    /// Upload test timings, static production reach, and optional mutation outcomes to Fallow Cloud.
+    ///
+    /// Parses CI test timing reports (Vitest/Jest JSON, JUnit XML, or generic JSON),
+    /// joins each test file with its transitively reached production files from the
+    /// static module graph, optionally attaches per-test mutation outcomes, and
+    /// uploads the payload under the repository and git SHA.
+    UploadTestIntelligence(Box<UploadTestIntelligenceArgs>),
     /// Fetch runtime coverage data for changed code from Fallow Cloud.
     ///
     /// Sends changed files or functions to the cloud review-packet endpoint and
@@ -192,6 +199,50 @@ pub enum CoverageCli {
         /// Pagination cursor from `meta.cursor` of the previous page.
         #[arg(long, value_name = "CURSOR", help_heading = "Output")]
         cursor: Option<String>,
+    },
+    /// Fetch the Test Cost vs Protection report from Fallow Cloud.
+    ///
+    /// Reads `GET /v1/coverage/:repo/test-cost-report` and renders either raw
+    /// JSON (`--format json`) or a human summary (`--format human`) showing
+    /// test suite cost, protection scores, quadrants, and reasons.
+    TestCostReport {
+        /// Fallow Cloud API key. Precedence: this flag, then `$FALLOW_API_KEY`, then the key saved by `fallow cloud login`.
+        #[arg(long, value_name = "KEY", help_heading = "Fallow Cloud")]
+        api_key: Option<String>,
+
+        /// Override the Fallow Cloud API base URL.
+        #[arg(long, value_name = "URL", help_heading = "Fallow Cloud")]
+        api_endpoint: Option<String>,
+
+        /// Repository identifier in `owner/repo` format.
+        ///
+        /// Defaults to `$FALLOW_REPO`, then the parsed `origin` remote URL from
+        /// `git remote get-url origin`.
+        #[arg(long, value_name = "OWNER/REPO", help_heading = "Fallow Cloud")]
+        repo: Option<String>,
+
+        /// Commit SHA of the test intelligence snapshot to query.
+        #[arg(
+            long,
+            visible_aliases = ["sha", "git-sha"],
+            value_name = "SHA",
+            help_heading = "Fallow Cloud"
+        )]
+        commit_sha: Option<String>,
+
+        /// Filter tests to a single cost vs protection quadrant.
+        #[arg(long, value_name = "QUADRANT", help_heading = "Output", value_parser = [
+            "zero_reach",
+            "high_cost_low_protection",
+            "high_cost_high_protection",
+            "low_cost_high_protection",
+            "low_cost_low_protection",
+        ])]
+        quadrant: Option<String>,
+
+        /// Maximum number of test rows to return (1 to 5000).
+        #[arg(long, value_name = "N", help_heading = "Output")]
+        limit: Option<u16>,
     },
 }
 
@@ -447,4 +498,59 @@ pub struct UploadSourceMapsArgs {
     /// Stop on the first upload error.
     #[arg(long, help_heading = "Run")]
     pub fail_fast: bool,
+}
+
+#[derive(clap::Args)]
+#[group(skip)]
+pub struct UploadTestIntelligenceArgs {
+    /// Path to a CI test timing report (Vitest/Jest JSON, JUnit XML, or generic JSON).
+    #[arg(long, value_name = "PATH", help_heading = "Input")]
+    pub(crate) timings: PathBuf,
+
+    /// Path to a `fallow mutation --kill-matrix --format json` report for per-test mutation scores.
+    #[arg(long, value_name = "PATH", help_heading = "Input")]
+    pub(crate) mutation_report: Option<PathBuf>,
+
+    /// Fallow Cloud live API key (not a publishable ingest key). Overrides
+    /// `$FALLOW_API_KEY`.
+    #[arg(long, value_name = "KEY", help_heading = "Fallow Cloud")]
+    pub(crate) api_key: Option<String>,
+
+    /// Override the Fallow Cloud API base URL. Defaults to `$FALLOW_API_URL` if set.
+    #[arg(long, value_name = "URL", help_heading = "Fallow Cloud")]
+    pub(crate) api_endpoint: Option<String>,
+
+    /// Repository identifier in `owner/repo` format.
+    ///
+    /// Defaults to `$FALLOW_REPO`, `$GITHUB_REPOSITORY`, `$CI_PROJECT_PATH`,
+    /// then the parsed `origin` remote URL.
+    #[arg(
+        long,
+        visible_alias = "project-id",
+        value_name = "OWNER/REPO",
+        help_heading = "Fallow Cloud"
+    )]
+    pub(crate) repo: Option<String>,
+
+    /// Git commit SHA for this test intelligence upload. Defaults to `git rev-parse HEAD`.
+    #[arg(
+        long,
+        visible_aliases = ["sha", "git-sha"],
+        value_name = "SHA",
+        help_heading = "Fallow Cloud"
+    )]
+    pub(crate) commit_sha: Option<String>,
+
+    /// Upload even if the working tree has uncommitted changes or `git status` fails.
+    #[arg(long, help_heading = "Run")]
+    pub(crate) allow_dirty: bool,
+
+    /// Print what would be uploaded without making any network request.
+    #[arg(long, help_heading = "Run")]
+    pub(crate) dry_run: bool,
+
+    /// Report transient transport and server upload errors as warnings and
+    /// exit 0. Validation and authentication errors still fail.
+    #[arg(long, help_heading = "Run")]
+    pub(crate) ignore_upload_errors: bool,
 }

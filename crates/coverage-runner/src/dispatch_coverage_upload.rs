@@ -93,6 +93,33 @@ pub fn map_coverage_upload_static_findings(sub: &CoverageCli) -> coverage::Cover
     })
 }
 
+pub fn map_coverage_upload_test_intelligence(
+    args: &crate::cli_args::UploadTestIntelligenceArgs,
+) -> coverage::CoverageSubcommand {
+    let crate::cli_args::UploadTestIntelligenceArgs {
+        timings,
+        mutation_report,
+        api_key,
+        api_endpoint,
+        repo,
+        commit_sha,
+        allow_dirty,
+        dry_run,
+        ignore_upload_errors,
+    } = args;
+    coverage::CoverageSubcommand::UploadTestIntelligence(coverage::UploadTestIntelligenceArgs {
+        timings: timings.clone(),
+        mutation_report: mutation_report.clone(),
+        api_key: api_key.clone(),
+        api_endpoint: api_endpoint.clone(),
+        repo: repo.clone(),
+        commit_sha: commit_sha.clone(),
+        allow_dirty: *allow_dirty,
+        dry_run: *dry_run,
+        ignore_upload_errors: *ignore_upload_errors,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use clap::Parser as _;

@@ -1192,6 +1192,8 @@ const DOCUMENTS_OUTSIDE_THE_SCHEMA: &[(&str, Option<&[&str]>)] = &[
     ("fallow ci post-check-run", None),
     ("fallow coverage review-packet", None),
     ("fallow coverage deployment-changes", None),
+    ("fallow coverage test-cost-report", None),
+    ("fallow coverage upload-test-intelligence", None),
 ];
 
 /// A document outside the schema has no `kind`, so a consumer cannot mistake

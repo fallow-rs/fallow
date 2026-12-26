@@ -109,6 +109,9 @@ fn map_coverage_subcommand(
         CoverageCli::UploadStaticFindings { .. } => {
             coverage_upload::map_coverage_upload_static_findings(sub)
         }
+        CoverageCli::UploadTestIntelligence(args) => {
+            coverage_upload::map_coverage_upload_test_intelligence(args)
+        }
         CoverageCli::ReviewPacket {
             api_key,
             api_endpoint,
@@ -146,6 +149,21 @@ fn map_coverage_subcommand(
             change: change.clone(),
             limit: *limit,
             cursor: cursor.clone(),
+        }),
+        CoverageCli::TestCostReport {
+            api_key,
+            api_endpoint,
+            repo,
+            commit_sha,
+            quadrant,
+            limit,
+        } => coverage::CoverageSubcommand::TestCostReport(coverage::TestCostReportArgs {
+            api_key: api_key.clone(),
+            api_endpoint: api_endpoint.clone(),
+            repo: repo.clone(),
+            commit_sha: commit_sha.clone(),
+            quadrant: quadrant.clone(),
+            limit: *limit,
         }),
     }
 }
@@ -238,6 +256,8 @@ impl CoverageCommand {
                 CoverageCli::Setup { .. }
                 | CoverageCli::ReviewPacket { .. }
                 | CoverageCli::DeploymentChanges { .. }
+                | CoverageCli::TestCostReport { .. }
+                | CoverageCli::UploadTestIntelligence(_)
                 | CoverageCli::Analyze(_) => None,
                 _ => Some(false),
             },
@@ -250,7 +270,8 @@ impl CoverageCommand {
                 subcommand: CoverageCli::Analyze(_),
             } => Some(fallow_config::CommandKind::CoverageAnalyze),
             Self::Coverage {
-                subcommand: CoverageCli::UploadSourceMaps(_),
+                subcommand:
+                    CoverageCli::UploadSourceMaps(_) | CoverageCli::UploadTestIntelligence(_),
             } => Some(fallow_config::CommandKind::CoverageUpload),
             _ => None,
         }
