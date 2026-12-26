@@ -923,6 +923,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         };
 
         self.record_default_export_signature_refs(decl);
+        self.react_record_default_export_wrapper(decl);
 
         if super_class.is_some()
             || !implemented_interfaces.is_empty()

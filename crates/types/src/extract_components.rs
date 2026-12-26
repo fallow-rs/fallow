@@ -111,8 +111,8 @@ pub struct ReactDeclaredProp {
     pub local: String,
     /// The name of the props type. `None` for an inline object type.
     pub props_type: Option<String>,
-    /// Each component of the props type in source order. One exported component
-    /// makes the type a part of its public contract.
+    /// Each component of the props type in source order. One entry-exposed or
+    /// cross-file value-used component makes the type abstain.
     pub type_components: Vec<String>,
 }
 

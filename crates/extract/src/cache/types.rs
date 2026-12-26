@@ -12,7 +12,7 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4062;
+pub(super) const CACHE_VERSION: u32 = 4063;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -68,7 +68,7 @@ assert_cached_type_size!(fallow_types::extract::AngularFacts, 152);
 assert_cached_type_size!(fallow_types::extract::SfcComponentFacts, 160);
 assert_cached_type_size!(fallow_types::extract::TemplateFacts, 96);
 assert_cached_type_size!(fallow_types::extract::RouteLoaderFacts, 32);
-assert_cached_type_size!(fallow_types::extract::ReactFacts, 120);
+assert_cached_type_size!(fallow_types::extract::ReactFacts, 168);
 assert_cached_type_size!(fallow_types::extract::ResolverExtras, 48);
 assert_cached_type_size!(fallow_types::extract::PackageFacts, 120);
 assert_cached_type_size!(fallow_types::extract::CommandInvocation, 56);

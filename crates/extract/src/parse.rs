@@ -5,7 +5,8 @@ pub use semantic_attachment::compute_semantic_usage_for_extractor_with_mode;
 use semantic_attachment::{
     BindingReferenceFlags, append_forward_only_import_binding_facts,
     collect_binding_reference_usage, export_specifier_only_bindings, imported_call_reference_spans,
-    local_callee_roots, local_callee_use_sites, module_binding_reference_spans, proof_scope_facts,
+    jsx_tag_only_bindings, local_callee_roots, local_callee_use_sites,
+    module_binding_reference_spans, proof_scope_facts,
 };
 #[path = "parse_mock_api.rs"]
 mod mock_api;
@@ -466,6 +467,12 @@ fn assemble_module_info(input: ModuleAssemblyInput) -> ModuleInfo {
     info.unused_import_bindings = semantic_usage.import_binding_usage.unused;
     info.type_referenced_import_bindings = semantic_usage.import_binding_usage.type_referenced;
     info.value_referenced_import_bindings = semantic_usage.import_binding_usage.value_referenced;
+    if !semantic_usage.import_binding_usage.jsx_tag_only.is_empty() {
+        let jsx_tag_only = semantic_usage.import_binding_usage.jsx_tag_only;
+        info.update_react_facts(|facts| {
+            facts.jsx_tag_only_import_bindings = jsx_tag_only;
+        });
+    }
     info.update_resolver_facts(|facts| {
         facts
             .auto_import_candidates
@@ -824,6 +831,9 @@ pub struct ImportBindingUsage {
     /// The bindings whose only references are local `export { x }`
     /// specifiers. `append_forward_only_import_binding_facts` reads them.
     pub export_specifier_only: Vec<String>,
+    /// The bindings whose every reference is a JSX tag name (`<Comp />` or
+    /// `<NS.Comp />`).
+    pub jsx_tag_only: Vec<String>,
     pub unused: Vec<String>,
     pub type_referenced: Vec<String>,
     pub value_referenced: Vec<String>,
@@ -1053,6 +1063,7 @@ fn classify_import_usage(
 
     let export_specifier_only =
         export_specifier_only_bindings(imports, &binding_usage, template_used);
+    let jsx_tag_only = jsx_tag_only_bindings(imports, &binding_usage, template_used);
     let mut unused = Vec::new();
     let mut type_referenced_bindings: FxHashSet<String> = FxHashSet::default();
     let mut value_referenced_bindings: FxHashSet<String> = FxHashSet::default();
@@ -1095,6 +1106,7 @@ fn classify_import_usage(
     (
         ImportBindingUsage {
             export_specifier_only,
+            jsx_tag_only,
             unused,
             type_referenced: type_referenced_bindings,
             value_referenced: value_referenced_bindings,

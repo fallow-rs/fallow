@@ -344,6 +344,15 @@ pub struct ReactFacts {
     /// Components that render another component. The graph builder resolves each
     /// child name to a file.
     pub render_edges: Vec<RenderEdge>,
+    /// Local import bindings whose every resolved reference in this module is a
+    /// JSX tag name (`<Comp />` or `<NS.Comp />`). Used by
+    /// `unused-component-prop` to abstain when an importer uses a component as
+    /// a value outside JSX tags.
+    pub jsx_tag_only_import_bindings: Vec<String>,
+    /// Same-file `(wrapper_name, inner_component)` pairs for `const M = memo(C)`
+    /// / `forwardRef(C)` and `export default memo(C)` (with `"default"` as the
+    /// wrapper name).
+    pub component_wrappers: Vec<(String, String)>,
 }
 
 sparse_group!(
@@ -354,6 +363,8 @@ sparse_group!(
         react_unread_declared_props: ReactDeclaredProp,
         hook_uses: HookUse,
         render_edges: RenderEdge,
+        jsx_tag_only_import_bindings: String,
+        component_wrappers: (String, String),
     }
     values {}
 );

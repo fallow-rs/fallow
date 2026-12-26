@@ -612,8 +612,8 @@ or a member that only selects an arm of a union (`never`, `undefined`, `null`,
 `void`, or an optional boolean literal). A `_props` parameter without a reference exists for
 a shared signature, so its component is not named in a finding. A finding names
 the first other component of the group in source order. Each record also lists
-all components of the group, because one exported component makes the analyzer
-skip the record.
+all components of the group, because one entry-exposed component makes the
+analyzer skip the record.
 
 ### Optional scans: feature flags, component contracts and security facts
 
