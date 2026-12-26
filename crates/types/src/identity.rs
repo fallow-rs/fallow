@@ -62,32 +62,19 @@ use crate::results::{
 
 /// The version prefix of every dead-code finding id. A change to the hash
 /// inputs moves this prefix, so an old id never matches a new finding.
-pub const DEAD_CODE_ID_SCHEME: &str = "dc1";
+pub const DEAD_CODE_ID_SCHEME: &str = fallow_report_protocol::IdScheme::DeadCodeV1.prefix();
 
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0100_0000_01b3;
-/// Written after each part. No UTF-8 string contains this byte, so the parts
-/// `["ab", "c"]` and `["a", "bc"]` give different hashes.
-const PART_SEPARATOR: u8 = 0xff;
 /// Joins the sorted members of a path set into one part.
 const SET_SEPARATOR: &str = "|";
 /// Stands for "every rule" in a suppression identity.
 const ANY_KIND: &str = "*";
-
-fn fnv1a64_update(mut hash: u64, bytes: &[u8]) -> u64 {
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(FNV_PRIME);
-    }
-    hash
-}
 
 /// FNV-1a 64 of `bytes`, as 16 lowercase hex digits.
 ///
 /// Security ids use this form: one string, no part separators.
 #[must_use]
 pub fn fnv1a64_hex(bytes: &[u8]) -> String {
-    format!("{:016x}", fnv1a64_update(FNV_OFFSET_BASIS, bytes))
+    fallow_report_protocol::fnv1a64_hex(bytes)
 }
 
 /// FNV-1a 64 of `parts`, with the byte `0xff` after each part, as 16
@@ -98,10 +85,7 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
 /// not true for `DefaultHasher`.
 #[must_use]
 pub fn fnv1a64_parts(parts: &[&str]) -> String {
-    let hash = parts.iter().fold(FNV_OFFSET_BASIS, |hash, part| {
-        fnv1a64_update(fnv1a64_update(hash, part.as_bytes()), &[PART_SEPARATOR])
-    });
-    format!("{hash:016x}")
+    fallow_report_protocol::fnv1a64_parts_hex(parts)
 }
 
 /// The base id of a dead-code finding: `dc1:<rule_token>:<hash>`.
@@ -112,14 +96,7 @@ pub fn fnv1a64_parts(parts: &[&str]) -> String {
 /// adds it when two findings share a base id.
 #[must_use]
 pub fn dead_code_finding_id(rule_token: &str, parts: &[&str]) -> String {
-    let mut input = Vec::with_capacity(parts.len() + 2);
-    input.push(DEAD_CODE_ID_SCHEME);
-    input.push(rule_token);
-    input.extend_from_slice(parts);
-    format!(
-        "{DEAD_CODE_ID_SCHEME}:{rule_token}:{}",
-        fnv1a64_parts(&input)
-    )
+    fallow_report_protocol::IdScheme::DeadCodeV1.format_id(rule_token, parts)
 }
 
 /// Joins the rule token and the parts of a canonical key.

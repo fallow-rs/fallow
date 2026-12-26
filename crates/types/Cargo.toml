@@ -12,6 +12,9 @@ description = "Shared types and serde paths for fallow"
 readme = "../../README.md"
 
 [dependencies]
+# Shared language-neutral report protocol and FNV-1a 64 fingerprinting
+fallow-report-protocol = { workspace = true }
+
 # Serialization
 serde = { workspace = true }
 

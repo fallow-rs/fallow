@@ -1,9 +1,10 @@
 //! The language-neutral report contract of the fallow command-line tools.
 //!
-//! This crate holds the types that every fallow report shares: the JSON error
-//! document, the verdict of a gate, and the map of gate verdicts. A tool that emits a fallow report
-//! depends on this crate, so two tools cannot write a different shape for the
-//! same member.
+//! This crate holds the types that every fallow report shares: the report
+//! header, language-neutral findings, locations, actions, stable FNV-1a 64
+//! fingerprints, the JSON error document, the verdict of a gate, and the map
+//! of gate verdicts. A tool that emits a fallow report depends on this crate,
+//! so two tools cannot write a different shape for the same member.
 //!
 //! The crate depends on no other fallow crate and on no JavaScript type. The
 //! `schema` feature derives `schemars::JsonSchema` for each type.
@@ -23,13 +24,19 @@
 
 mod error_envelope;
 pub mod exit_code;
+mod finding;
+mod fingerprint;
 mod gate;
+mod header;
 
 pub use error_envelope::{ErrorOutput, InfoKind, InfoOutput, TypeAwareStatus};
+pub use finding::{Action, AnalysisKind, Finding, Language, Location, Severity, TextEdit};
+pub use fingerprint::{IdScheme, fnv1a64_hex, fnv1a64_parts, fnv1a64_parts_hex};
 pub use gate::{
     GateAdjustment, GateAdjustmentReason, GateFile, GateFileReason, GateOutcome, GateOutcomes,
     GateStatus,
 };
+pub use header::ReportHeader;
 
 /// The version of the wire contract that this crate describes.
 ///

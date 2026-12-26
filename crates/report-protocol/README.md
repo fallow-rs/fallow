@@ -6,8 +6,14 @@ same shape.
 
 The crate contains:
 
-- `ErrorOutput`: the JSON error document that a command writes to stdout when
-  it fails with `--format json`.
+- `ReportHeader`: the shared envelope header fields (`protocol_version`,
+  `schema_version`, `kind`, `version`, and `elapsed_ms`).
+- `Finding`, `Location`, `Action`, `TextEdit`, `Severity`, `AnalysisKind`, and
+  `Language`: language-neutral finding and remediation types.
+- `IdScheme`, `fnv1a64_parts`, `fnv1a64_parts_hex`, and `fnv1a64_hex`: stable
+  FNV-1a 64 fingerprints and versioned finding identifier formatting.
+- `ErrorOutput` and `InfoOutput`: the JSON error and info documents that a
+  command writes to stdout when `--format json` is active.
 - `GateOutcome`, `GateStatus`, `GateAdjustment`, `GateAdjustmentReason`,
   `GateFile` and `GateFileReason`: the verdict of one gate on one run.
 - `GateOutcomes<K>`: the verdict of every gate of one run, keyed by gate name.
@@ -15,8 +21,7 @@ The crate contains:
   `GateOutcomes<GateName>`.
 - `exit_code`: the process exit codes of the contract. `fallow-cli` reads
   `EXIT_OK`, `EXIT_GATE_FAILED` and `EXIT_INVALID_INPUT` from this module.
-- `REPORT_PROTOCOL_VERSION`: the version of the wire contract. No fallow report
-  writes this value yet. It is for tools that consume this crate.
+- `REPORT_PROTOCOL_VERSION`: the version of the wire contract.
 
 The crate version follows the fallow release. The wire version is
 `REPORT_PROTOCOL_VERSION`, not the crate version.
