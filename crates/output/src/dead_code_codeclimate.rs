@@ -1706,17 +1706,11 @@ impl CodeClimateBuilder<'_> {
             self.root,
             self.rules.namespace_escapes,
         );
-        test_only_export::push_test_only_export_findings(
+        test_only_export::push_test_and_workspace_findings(
             &mut self.cc_rows,
-            &self.results.test_only_exports,
+            self.results,
             self.root,
-            self.rules.test_only_exports,
-        );
-        low_signal_test::push_low_signal_test_findings(
-            &mut self.cc_rows,
-            &self.results.low_signal_tests,
-            self.root,
-            self.rules.low_signal_tests,
+            self.rules,
         );
     }
 

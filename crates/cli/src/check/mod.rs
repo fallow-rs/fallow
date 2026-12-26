@@ -791,6 +791,15 @@ fn warn_test_side_filters_in_production(filters: &FindingFilters) {
     if filters
         .selection
         .explicit()
+        .includes(Selector::TestOnlyFiles)
+    {
+        errln!(
+            "Warning: --only-rules test-only-file finds nothing in production mode. A production run already reports test-only files as unused files."
+        );
+    }
+    if filters
+        .selection
+        .explicit()
         .includes(Selector::LowSignalTests)
     {
         errln!(

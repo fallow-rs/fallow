@@ -78,6 +78,16 @@ pub(super) fn collect_member_findings(
             Some(f.export.export_name.clone()),
         );
     }
+    for f in &results.test_only_files {
+        push(&f.file.path, "test-only-file", None);
+    }
+    for f in &results.unconsumed_workspace_exports {
+        push(
+            &f.export.path,
+            "unconsumed-workspace-export",
+            Some(f.export.subpath.clone()),
+        );
+    }
     for f in &results.low_signal_tests {
         push(&f.test.path, "low-signal-test", Some(f.test.message()));
     }

@@ -77,6 +77,8 @@ impl AnalysisResults {
             &mut self.unused_class_members,
             &mut self.namespace_escapes,
             &mut self.test_only_exports,
+            &mut self.test_only_files,
+            &mut self.unconsumed_workspace_exports,
             &mut self.low_signal_tests,
             &mut self.unused_protected_class_members,
             &mut self.unused_namespace_members,
@@ -233,6 +235,8 @@ fn push_member_tasks<'a>(
     unused_class_members: &'a mut [super::UnusedClassMemberFinding],
     namespace_escapes: &'a mut [super::NamespaceEscapeFinding],
     test_only_exports: &'a mut [super::TestOnlyExportFinding],
+    test_only_files: &'a mut [super::TestOnlyFileFinding],
+    unconsumed_workspace_exports: &'a mut [super::UnconsumedWorkspaceExportFinding],
     low_signal_tests: &'a mut [super::LowSignalTestFinding],
     unused_protected_class_members: &'a mut [super::UnusedProtectedClassMemberFinding],
     unused_namespace_members: &'a mut [super::UnusedNamespaceMemberFinding],
@@ -296,6 +300,14 @@ fn push_member_tasks<'a>(
                 b.export.col,
                 &b.export.export_name,
             ))
+    });
+    push_sort_if_needed(tasks, test_only_files, |a, b| {
+        cmp_paths(&a.file.path, &b.file.path)
+    });
+    push_sort_if_needed(tasks, unconsumed_workspace_exports, |a, b| {
+        cmp_paths(&a.export.path, &b.export.path)
+            .then(a.export.line.cmp(&b.export.line))
+            .then(a.export.subpath.cmp(&b.export.subpath))
     });
     push_sort_if_needed(tasks, low_signal_tests, |a, b| {
         (

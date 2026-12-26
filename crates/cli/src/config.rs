@@ -113,7 +113,7 @@ const SEVERITY_NOTE_RULES: &[SeverityNoteRule] = &[
     ),
     (
         |ctx| ctx.dead_code_prod && has_production_disabled_rule(ctx.config),
-        "note: production mode disables `unused-dev-dependency`, `unused-optional-dependency`, `test-only-dependency`, and `test-only-export`.",
+        "note: production mode disables `unused-dev-dependency`, `unused-optional-dependency`, `test-only-dependency`, `test-only-export`, and `test-only-file`.",
     ),
     (
         |ctx| !ctx.dead_code_prod && ctx.config.rules.type_only_dependencies != Severity::Off,
@@ -164,6 +164,7 @@ const fn has_production_disabled_rule(config: &FallowConfig) -> bool {
         || !matches!(rules.unused_optional_dependencies, Severity::Off)
         || !matches!(rules.test_only_dependencies, Severity::Off)
         || !matches!(rules.test_only_exports, Severity::Off)
+        || !matches!(rules.test_only_files, Severity::Off)
 }
 
 const fn has_error_complexity_rule(config: &FallowConfig) -> bool {

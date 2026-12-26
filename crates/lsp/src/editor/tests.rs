@@ -748,6 +748,8 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 colocated_only: true,
             },
         )],
+        test_only_files: vec![],
+        unconsumed_workspace_exports: vec![],
         low_signal_tests: vec![super::editor_results::LowSignalTestFinding::with_actions(
             super::editor_results::LowSignalTest {
                 path: "/f.test.ts".into(),

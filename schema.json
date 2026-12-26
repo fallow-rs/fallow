@@ -275,6 +275,8 @@
         "unused-protected-class-member": "off",
         "namespace-escape": "off",
         "test-only-export": "off",
+        "test-only-file": "off",
+        "unconsumed-workspace-export": "off",
         "low-signal-test": "off",
         "unused-store-member": "warn",
         "unprovided-inject": "warn",
@@ -2208,6 +2210,16 @@
         },
         "test-only-export": {
           "description": "Exports used only by test-side files (tests, stories, fixtures,\nbenchmarks, test helpers, and files matched by `production.ignore`).\n\nReported only in default-scope runs. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "test-only-file": {
+          "description": "Non-test source files reachable only from test-side files.\n\nReported only in default-scope runs. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "unconsumed-workspace-export": {
+          "description": "Concrete `package.json#exports` subpaths of private workspace packages\nthat no other workspace imports. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -4369,6 +4381,28 @@
         },
         "test-only-export": {
           "description": "Override severity for `test-only-export` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "test-only-file": {
+          "description": "Override severity for `test-only-file` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unconsumed-workspace-export": {
+          "description": "Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

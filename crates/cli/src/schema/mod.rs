@@ -467,6 +467,16 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
                 "Opt-in check for default-scope runs; the rule defaults to off. No automatic fix, because a removal breaks the test-side importers.",
             );
         }
+        "test-only-file" => {
+            m.note = Some(
+                "Opt-in check for default-scope runs; the rule defaults to off. Production mode reports such files as unused-file.",
+            );
+        }
+        "unconsumed-workspace-export" => {
+            m.note = Some(
+                "Opt-in monorepo hygiene check for private workspace package.json#exports; the rule defaults to off.",
+            );
+        }
         "low-signal-test" => {
             m.note = Some(
                 "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",

@@ -322,6 +322,7 @@ mod telemetry_record_tests;
 #[cfg(feature = "connect")]
 mod telemetry_tests;
 mod test_only_export_tests;
+mod test_only_file_tests;
 mod text_output_control_characters_tests;
 mod trace_chain_tests;
 mod trace_dependency_tests;
@@ -345,6 +346,7 @@ mod type_aware_stale_suppression_tests;
 mod type_aware_unresolved_types_note_tests;
 mod type_only_nearer_manifest_tests;
 mod typeorm_datasource_tests;
+mod unconsumed_workspace_export_tests;
 mod unresolved_gitignored_target_tests;
 mod unused_export_config_hint_tests;
 mod walk_ignore_precedence_tests;

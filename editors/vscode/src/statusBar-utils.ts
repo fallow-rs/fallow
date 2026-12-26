@@ -60,6 +60,8 @@ export interface AnalysisCompleteParams {
   unusedProtectedClassMembers?: number;
   namespaceEscapes?: number;
   testOnlyExports?: number;
+  testOnlyFiles?: number;
+  unconsumedWorkspaceExports?: number;
   lowSignalTests?: number;
   unusedStoreMembers?: number;
   unusedServerActions?: number;
@@ -330,6 +332,12 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
   },
   { count: "namespaceEscapes", icon: "$(warning)", label: "namespace escapes" },
   { count: "testOnlyExports", icon: "$(warning)", label: "test-only exports" },
+  { count: "testOnlyFiles", icon: "$(warning)", label: "test-only files" },
+  {
+    count: "unconsumedWorkspaceExports",
+    icon: "$(warning)",
+    label: "unconsumed workspace exports",
+  },
   { count: "lowSignalTests", icon: "$(warning)", label: "low-signal tests" },
   { count: "unusedStoreMembers", icon: "$(info)", label: "unused store members" },
   { count: "unusedServerActions", icon: "$(warning)", label: "unused server actions" },

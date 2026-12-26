@@ -1,0 +1,5 @@
+{
+  "name": "unconsumed-workspace-export-example",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"]
+}

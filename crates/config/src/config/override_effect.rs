@@ -58,6 +58,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::DuplicateExport,
             Rule::ReExportCycle,
             Rule::UnusedCatalogEntry,
+            Rule::UnconsumedWorkspaceExport,
         ],
     ),
     (
@@ -136,6 +137,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::StaleSuppression,
             Rule::TestOnlyBranch,
             Rule::TestOnlyExport,
+            Rule::TestOnlyFile,
             Rule::ThinWrapper,
             Rule::WeakenedTest,
         ],

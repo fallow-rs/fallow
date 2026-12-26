@@ -358,6 +358,8 @@ fn apply_partial_all_fields_set() {
         unused_protected_class_members: Some(Severity::Off),
         namespace_escapes: Some(Severity::Off),
         test_only_exports: Some(Severity::Off),
+        test_only_files: Some(Severity::Off),
+        unconsumed_workspace_exports: Some(Severity::Off),
         low_signal_tests: Some(Severity::Off),
         unused_store_members: Some(Severity::Off),
         unprovided_injects: Some(Severity::Off),

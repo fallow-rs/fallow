@@ -65,6 +65,29 @@ pub(super) fn test_only_export_results(root: &Path) -> AnalysisResults {
             },
         ),
     );
+    results.test_only_files.push(
+        fallow_types::output_dead_code::TestOnlyFileFinding::with_actions(
+            fallow_types::results::TestOnlyFile {
+                path: root.join("src/legacy.ts"),
+                test_importers: fallow_types::output_dead_code::TestImporters::from_files(vec![
+                    root.join("src/legacy.test.ts"),
+                ])
+                .expect("one importer"),
+                colocated_only: true,
+            },
+        ),
+    );
+    results.unconsumed_workspace_exports.push(
+        fallow_types::output_dead_code::UnconsumedWorkspaceExportFinding::with_actions(
+            fallow_types::results::UnconsumedWorkspaceExport {
+                path: root.join("packages/shared/package.json"),
+                package_name: "@mono/shared".to_string(),
+                subpath: "./legacy".to_string(),
+                target: "./src/legacy.ts".to_string(),
+                line: 8,
+            },
+        ),
+    );
     results
 }
 

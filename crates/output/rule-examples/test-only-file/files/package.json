@@ -1,0 +1,9 @@
+{
+  "name": "test-only-file-example",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

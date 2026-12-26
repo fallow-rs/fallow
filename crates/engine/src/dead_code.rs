@@ -867,6 +867,9 @@ fn apply_base_collection_rules(results: &mut AnalysisResults, rules: &RulesConfi
     if rules.unused_dependencies == Severity::Off {
         results.unused_dependencies.clear();
     }
+    if rules.unconsumed_workspace_exports == Severity::Off {
+        results.unconsumed_workspace_exports.clear();
+    }
     if rules.unused_dev_dependencies == Severity::Off {
         results.unused_dev_dependencies.clear();
     }
@@ -1009,6 +1012,9 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
             .test_only_exports
             != Severity::Off
     });
+    results
+        .test_only_files
+        .retain(|t| config.resolve_rules_for_path(&t.file.path).test_only_files != Severity::Off);
     results
         .low_signal_tests
         .retain(|t| config.resolve_rules_for_path(&t.test.path).low_signal_tests != Severity::Off);
@@ -1243,6 +1249,12 @@ fn clear_base_core_dead_code(results: &mut AnalysisResults, rules: &RulesConfig)
     }
     if rules.test_only_exports == Severity::Off {
         results.test_only_exports.clear();
+    }
+    if rules.test_only_files == Severity::Off {
+        results.test_only_files.clear();
+    }
+    if rules.unconsumed_workspace_exports == Severity::Off {
+        results.unconsumed_workspace_exports.clear();
     }
     if rules.low_signal_tests == Severity::Off {
         results.low_signal_tests.clear();

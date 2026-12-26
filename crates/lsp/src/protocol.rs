@@ -62,6 +62,10 @@ pub struct AnalysisCompleteParams {
     pub unused_protected_class_members: usize,
     pub namespace_escapes: usize,
     pub test_only_exports: usize,
+    #[serde(default)]
+    pub test_only_files: usize,
+    #[serde(default)]
+    pub unconsumed_workspace_exports: usize,
     pub low_signal_tests: usize,
     pub unused_store_members: usize,
     pub unprovided_injects: usize,
@@ -180,6 +184,8 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         unused_protected_class_members: results.unused_protected_class_members.len(),
         namespace_escapes: results.namespace_escapes.len(),
         test_only_exports: results.test_only_exports.len(),
+        test_only_files: results.test_only_files.len(),
+        unconsumed_workspace_exports: results.unconsumed_workspace_exports.len(),
         low_signal_tests: results.low_signal_tests.len(),
         unused_store_members: results.unused_store_members.len(),
         unprovided_injects: results.unprovided_injects.len(),

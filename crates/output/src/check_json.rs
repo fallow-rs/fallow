@@ -196,6 +196,8 @@ macro_rules! check_arrays {
         $visit!(unused_protected_class_members, optional);
         $visit!(namespace_escapes, optional);
         $visit!(test_only_exports, optional);
+        $visit!(test_only_files, optional);
+        $visit!(unconsumed_workspace_exports, optional);
         $visit!(low_signal_tests, optional);
         $visit!(unused_store_members, optional);
         $visit!(unresolved_imports);

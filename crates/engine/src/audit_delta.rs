@@ -321,6 +321,11 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
         &mut rules.test_only_exports,
         head.test_only_exports.is_empty(),
     );
+    off_if_empty(&mut rules.test_only_files, head.test_only_files.is_empty());
+    off_if_empty(
+        &mut rules.unconsumed_workspace_exports,
+        head.unconsumed_workspace_exports.is_empty(),
+    );
     off_if_empty(
         &mut rules.low_signal_tests,
         head.low_signal_tests.is_empty(),

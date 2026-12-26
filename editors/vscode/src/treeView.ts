@@ -34,6 +34,8 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "unused-protected-class-member": "symbol-field",
   "namespace-escape": "symbol-namespace",
   "test-only-export": "beaker",
+  "test-only-file": "beaker",
+  "unconsumed-workspace-export": "package",
   "low-signal-test": "beaker",
   "unused-store-member": "symbol-field",
   "unused-server-action": "symbol-method",
@@ -400,6 +402,29 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
         "test-only-export",
         this.result.test_only_exports.map(
           (e) => new FindingItem(e.export_name, e.path, e.line, e.col, "test-only-export"),
+        ),
+      );
+    }
+    if (this.result.test_only_files) {
+      addCategory(
+        "test-only-file",
+        this.result.test_only_files.map(
+          (f) => new FindingItem(f.path, f.path, 1, 0, "test-only-file"),
+        ),
+      );
+    }
+    if (this.result.unconsumed_workspace_exports) {
+      addCategory(
+        "unconsumed-workspace-export",
+        this.result.unconsumed_workspace_exports.map(
+          (e) =>
+            new FindingItem(
+              `${e.package_name} ${e.subpath}`,
+              e.path,
+              e.line,
+              0,
+              "unconsumed-workspace-export",
+            ),
         ),
       );
     }

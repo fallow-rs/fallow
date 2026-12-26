@@ -3,6 +3,19 @@
 
 use super::*;
 
+pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> bool {
+    !results.unused_enum_members.is_empty()
+        || !results.unused_class_members.is_empty()
+        || !results.unused_store_members.is_empty()
+        || !results.unused_namespace_members.is_empty()
+        || !results.unused_protected_class_members.is_empty()
+        || !results.namespace_escapes.is_empty()
+        || !results.test_only_exports.is_empty()
+        || !results.test_only_files.is_empty()
+        || !results.unconsumed_workspace_exports.is_empty()
+        || !results.low_signal_tests.is_empty()
+}
+
 fn class_member_level(results: &AnalysisResults, rules: &RulesConfig) -> Level {
     match results
         .unused_class_members
@@ -120,6 +133,8 @@ pub(super) fn build_unused_member_sections(
         },
     });
     build_test_only_export_section(lines, results, root, rules, max_grouped_files);
+    build_test_only_file_section(lines, results, root, rules, max_grouped_files);
+    build_unconsumed_workspace_export_section(lines, results, root, rules, max_grouped_files);
     build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
 }
 
@@ -140,6 +155,51 @@ fn build_test_only_export_section(
         get_path: |t| t.export.path.as_path(),
         format_detail: &|t: &TestOnlyExportFinding| {
             let export = &t.export;
+            format!(
+                "{} {}",
+                format!(":{}", export.line).dimmed(),
+                export.message()
+            )
+        },
+    });
+}
+
+fn build_test_only_file_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.test_only_files,
+        title: "Test-only files",
+        level: severity_to_level(rules.test_only_files),
+        root,
+        max_files: max_grouped_files,
+        get_path: |t| t.file.path.as_path(),
+        format_detail: &|t: &TestOnlyFileFinding| t.file.message(),
+    });
+}
+
+fn build_unconsumed_workspace_export_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.unconsumed_workspace_exports,
+        title: "Unconsumed workspace exports",
+        level: severity_to_level(rules.unconsumed_workspace_exports),
+        root,
+        max_files: max_grouped_files,
+        get_path: |u| u.export.path.as_path(),
+        format_detail: &|u: &UnconsumedWorkspaceExportFinding| {
+            let export = &u.export;
             format!(
                 "{} {}",
                 format!(":{}", export.line).dimmed(),
@@ -210,6 +270,16 @@ pub(super) fn check_summary_member_categories(
             "Test-only exports",
             results.test_only_exports.len(),
             severity_to_level(rules.test_only_exports),
+        ),
+        (
+            "Test-only files",
+            results.test_only_files.len(),
+            severity_to_level(rules.test_only_files),
+        ),
+        (
+            "Unconsumed workspace exports",
+            results.unconsumed_workspace_exports.len(),
+            severity_to_level(rules.unconsumed_workspace_exports),
         ),
         (
             "Low-signal tests",

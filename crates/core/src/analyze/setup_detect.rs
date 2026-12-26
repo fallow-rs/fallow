@@ -142,6 +142,9 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Setup
         namespace_escape_detector::run_namespace_escape_detector(detector_input);
     results.test_only_exports =
         test_only_export_detector::run_test_only_export_detector(detector_input);
+    results.test_only_files = test_only_file_detector::run_test_only_file_detector(detector_input);
+    results.unconsumed_workspace_exports =
+        unconsumed_workspace_exports::run_unconsumed_workspace_export_detector(detector_input);
     results.low_signal_tests =
         super::low_signal_tests::run_low_signal_test_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);

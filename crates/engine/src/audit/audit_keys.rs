@@ -681,6 +681,8 @@ impl DeadCodeKeyCollector<'_> {
             unused_protected_class_members,
             namespace_escapes,
             test_only_exports,
+            test_only_files,
+            unconsumed_workspace_exports,
             low_signal_tests,
             unused_store_members,
             unresolved_imports,
@@ -800,6 +802,11 @@ impl DeadCodeKeyCollector<'_> {
         );
         self.add_items(AuditCollection::NamespaceEscapes, namespace_escapes);
         self.add_items(AuditCollection::TestOnlyExports, test_only_exports);
+        self.add_items(AuditCollection::TestOnlyFiles, test_only_files);
+        self.add_items(
+            AuditCollection::UnconsumedWorkspaceExports,
+            unconsumed_workspace_exports,
+        );
         self.add_items(AuditCollection::LowSignalTests, low_signal_tests);
         self.add_component_contract_findings(&ComponentContractFindingSlices {
             unused_component_props,
@@ -1523,6 +1530,8 @@ pub fn retain_introduced_dead_code(
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -1655,6 +1664,8 @@ pub fn annotate_dead_code_json(
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,

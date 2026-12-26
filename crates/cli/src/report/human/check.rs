@@ -965,14 +965,7 @@ fn build_unused_code_section(input: &mut UnusedCodeSectionInput<'_>) {
         || !input.results.unused_exports.is_empty()
         || !input.results.unused_types.is_empty()
         || !input.results.private_type_leaks.is_empty()
-        || !input.results.unused_enum_members.is_empty()
-        || !input.results.unused_class_members.is_empty()
-        || !input.results.unused_store_members.is_empty()
-        || !input.results.unused_namespace_members.is_empty()
-        || !input.results.unused_protected_class_members.is_empty()
-        || !input.results.namespace_escapes.is_empty()
-        || !input.results.test_only_exports.is_empty()
-        || !input.results.low_signal_tests.is_empty();
+        || members::has_unused_member_or_test_findings(input.results);
     if !has_unused_code {
         return;
     }
@@ -3049,6 +3042,12 @@ fn collect_dead_code_rules(
     }
     for t in &results.test_only_exports {
         insert_matching_rule(rules, &t.export.path, root, resolver);
+    }
+    for t in &results.test_only_files {
+        insert_matching_rule(rules, &t.file.path, root, resolver);
+    }
+    for u in &results.unconsumed_workspace_exports {
+        insert_matching_rule(rules, &u.export.path, root, resolver);
     }
     for t in &results.low_signal_tests {
         insert_matching_rule(rules, &t.test.path, root, resolver);

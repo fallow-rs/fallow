@@ -55,6 +55,8 @@ mod semantic_scope;
 mod server_only;
 mod setup_detect;
 mod test_only_export_detector;
+mod test_only_file_detector;
+mod unconsumed_workspace_exports;
 use parallel_detector_results::collect_parallel_dead_code_detector_results;
 mod thin_wrapper;
 mod unconfigured_check;

@@ -1018,6 +1018,19 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "test-only-file",
+        args: &[],
+        anchor: ExampleAnchor::FileLevel,
+        base: &[],
+        files: &[
+            file!("test-only-file", "files", ".fallowrc.json", false),
+            file!("test-only-file", "files", "package.json", true),
+            file!("test-only-file", "files", "src/index.ts", false),
+            file!("test-only-file", "files", "src/legacy.test.ts", false),
+            file!("test-only-file", "files", "src/legacy.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "thin-wrapper",
         args: &[],
         anchor: ExampleAnchor::Line,
@@ -1049,6 +1062,21 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
             file!("type-only-dependency", "files", ".fallowrc.json", false),
             file!("type-only-dependency", "files", "package.json", false),
             file!("type-only-dependency", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
+        rule: "unconsumed-workspace-export",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("unconsumed-workspace-export", "files", ".fallowrc.json", false),
+            file!("unconsumed-workspace-export", "files", "apps/web/package.json", false),
+            file!("unconsumed-workspace-export", "files", "apps/web/src/index.ts", false),
+            file!("unconsumed-workspace-export", "files", "package.json", false),
+            file!("unconsumed-workspace-export", "files", "packages/shared/package.json", false),
+            file!("unconsumed-workspace-export", "files", "packages/shared/src/index.ts", false),
+            file!("unconsumed-workspace-export", "files", "packages/shared/src/legacy.ts", false),
         ],
     },
     RuleExample {

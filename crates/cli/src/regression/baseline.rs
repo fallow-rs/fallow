@@ -600,6 +600,8 @@ mod tests {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,

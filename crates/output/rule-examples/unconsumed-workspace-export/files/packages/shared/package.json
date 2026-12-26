@@ -1,0 +1,8 @@
+{
+  "name": "@mono/shared",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts",
+    "./legacy": "./src/legacy.ts"
+  }
+}

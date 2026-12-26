@@ -99,6 +99,9 @@ impl WorkspaceDiagnosticKind {
                 "project-level rule; add `# fallow-ignore-next-line unused-catalog-entry` in \
                  pnpm-workspace.yaml, or set the top-level rule"
             }
+            "unconsumed-workspace-export" => {
+                "project-level rule; add the package to publicPackages, or set the top-level rule"
+            }
             "duplicate-export" => {
                 "project-level rule; add the file and export names to ignoreExports"
             }

@@ -197,6 +197,14 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "Exports that only test, story, fixture or other test-side files use",
             "https://fallow.tools/docs/rules/test-only-export/",
         )),
+        "Test-only files" => Some((
+            "Non-test source files reachable only from test-side files",
+            "https://fallow.tools/docs/rules/test-only-file/",
+        )),
+        "Unconsumed workspace exports" => Some((
+            "Concrete package.json#exports subpaths of private workspaces that no other workspace imports",
+            "https://fallow.tools/docs/rules/unconsumed-workspace-export/",
+        )),
         "Low-signal tests" => Some((
             "Tests with weak or noisy verification signal",
             "https://fallow.tools/docs/rules/low-signal-test/",
@@ -393,6 +401,8 @@ fn section_finding_kind(title: &str) -> Option<Rule> {
         "Unused protected class members" => Rule::UnusedProtectedClassMember,
         "Namespace escapes" => Rule::NamespaceEscape,
         "Test-only exports" => Rule::TestOnlyExport,
+        "Test-only files" => Rule::TestOnlyFile,
+        "Unconsumed workspace exports" => Rule::UnconsumedWorkspaceExport,
         "Low-signal tests" => Rule::LowSignalTest,
         "Unused store members" => Rule::UnusedStoreMember,
         "Unresolved imports" => Rule::UnresolvedImport,

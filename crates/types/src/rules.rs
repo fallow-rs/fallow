@@ -168,6 +168,10 @@ selectors! {
             "Only report namespace imports used as a whole value (enables this opt-in rule).",
         TestOnlyExports test_only_exports "test-only-exports" true
             "Only report exports used only by test files (enables this opt-in rule).",
+        TestOnlyFiles test_only_files "test-only-files" true
+            "Only report non-test source files reachable only from test files (enables this opt-in rule).",
+        UnconsumedWorkspaceExports unconsumed_workspace_exports "unconsumed-workspace-exports" true
+            "Only report concrete package.json#exports subpaths of private workspaces that no other workspace imports (enables this opt-in rule).",
         LowSignalTests low_signal_tests "low-signal-tests" true
             "Only report low-signal tests (enables this opt-in rule).",
         UnprovidedInjects unprovided_injects "unprovided-injects" false
@@ -490,6 +494,14 @@ rules! {
     TestOnlyExport = 112, "test-only-export", "Test-Only Exports", "source" {
         selector: Some(Selector::TestOnlyExports), shared_mcp: false, lsp: true,
         suppress: Line,
+    }
+    TestOnlyFile = 153, "test-only-file", "Test-Only Files", "source" {
+        selector: Some(Selector::TestOnlyFiles), shared_mcp: false, lsp: true,
+        suppress: File,
+    }
+    UnconsumedWorkspaceExport = 154, "unconsumed-workspace-export", "Unconsumed Workspace Exports", "dependency" {
+        selector: Some(Selector::UnconsumedWorkspaceExports), shared_mcp: false, lsp: true,
+        suppress: None,
     }
     LowSignalTest = 113, "low-signal-test", "Low-Signal Tests", "source" {
         selector: Some(Selector::LowSignalTests), shared_mcp: false, lsp: true,

@@ -827,7 +827,7 @@ fn stale_entry_for_suppression(
     if config.production()
         && matches!(
             s.finding_kind_target(),
-            Some(Rule::TestOnlyExport | Rule::LowSignalTest)
+            Some(Rule::TestOnlyExport | Rule::TestOnlyFile | Rule::LowSignalTest)
         )
     {
         return None;
@@ -1101,6 +1101,7 @@ mod tests {
             Rule::UnusedProtectedClassMember,
             Rule::NamespaceEscape,
             Rule::TestOnlyExport,
+            Rule::TestOnlyFile,
             Rule::LowSignalTest,
             Rule::UnprovidedInject,
             Rule::UnresolvedImport,

@@ -6962,6 +6962,14 @@
           "type": "integer",
           "description": "Exports that only test-side files use. Omitted when zero,\nbecause the rule is `off` by default."
         },
+        "test_only_files": {
+          "type": "integer",
+          "description": "Non-test source files reachable only from test-side files. Omitted when\nzero, because the rule is `off` by default."
+        },
+        "unconsumed_workspace_exports": {
+          "type": "integer",
+          "description": "Unconsumed private workspace `package.json#exports` subpaths. Omitted\nwhen zero, because the rule is `off` by default."
+        },
         "low_signal_tests": {
           "type": "integer",
           "description": "Low-signal test findings. Omitted when zero, because the rule is `off`\nby default."
@@ -7882,6 +7890,20 @@
             "$ref": "#/definitions/TestOnlyExportFinding"
           },
           "description": "Exports that only test-side files use. Default-scope runs\nonly: a production run can report unused exports or unused types.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
+        },
+        "test_only_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TestOnlyFileFinding"
+          },
+          "description": "Non-test source files reachable only from test-side files. Default-scope\nruns only: a production run already reports these files as unused files.\nThe rule is `off` by default, so this array is empty unless a config\nturns it on."
+        },
+        "unconsumed_workspace_exports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/UnconsumedWorkspaceExportFinding"
+          },
+          "description": "Concrete `package.json#exports` subpaths of private workspace packages\nthat no other workspace imports. The rule is `off` by default, so this\narray is empty unless a config turns it on."
         },
         "low_signal_tests": {
           "type": "array",
@@ -55301,6 +55323,136 @@
       ],
       "description": "The effect of an unresolved import on the queries that it can affect."
     },
+    "TestOnlyFileFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Non-test source file reachable only from tests."
+        },
+        "test_importers": {
+          "description": "The test-side files that reach this file.",
+          "$ref": "#/definitions/TestImporters"
+        },
+        "colocated_only": {
+          "type": "boolean",
+          "description": "True when each test-side importer is in the directory of this file or\nin a `__tests__` directory directly below it."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:test-only-file:<16 hex digits>`."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Suggested next steps."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "test_importers",
+        "colocated_only",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for a [`TestOnlyFile`] finding under the\n`test_only_files` key.\n\nFix actions are manual. Removing the file breaks the test-side files that\nimport it, so `fallow fix` never deletes it automatically."
+    },
+    "UnconsumedWorkspaceExportFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the workspace `package.json` declaring the subpath export."
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Package name from the workspace `package.json`."
+        },
+        "subpath": {
+          "type": "string",
+          "description": "Concrete subpath key in `package.json#exports` (for example `\".\"` or `\"./legacy\"`)."
+        },
+        "target": {
+          "type": "string",
+          "description": "First target path string from the subpath entry in `package.json#exports`."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number of the subpath key in `package.json`, defaulting to 1."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:unconsumed-workspace-export:<16 hex digits>`."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Suggested next steps."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "package_name",
+        "subpath",
+        "target",
+        "line",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for an [`UnconsumedWorkspaceExport`] finding under the\n`unconsumed_workspace_exports` key."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -56280,6 +56432,106 @@
         "colocated_only"
       ],
       "description": "Wire-shape envelope for a [`TestOnlyExport`] finding under the\n`test_only_exports` key.\n\nFix actions are manual. A removal of the export also breaks the\ntest-side files that import it, so `fallow fix` never applies one."
+    },
+    "TestOnlyFileFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Non-test source file reachable only from tests."
+        },
+        "test_importers": {
+          "description": "The test-side files that reach this file.",
+          "$ref": "#/definitions/TestImporters"
+        },
+        "colocated_only": {
+          "type": "boolean",
+          "description": "True when each test-side importer is in the directory of this file or\nin a `__tests__` directory directly below it."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "test_importers",
+        "colocated_only"
+      ],
+      "description": "Wire-shape envelope for a [`TestOnlyFile`] finding under the\n`test_only_files` key.\n\nFix actions are manual. Removing the file breaks the test-side files that\nimport it, so `fallow fix` never deletes it automatically."
+    },
+    "UnconsumedWorkspaceExportFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Path to the workspace `package.json` declaring the subpath export."
+        },
+        "package_name": {
+          "type": "string",
+          "description": "Package name from the workspace `package.json`."
+        },
+        "subpath": {
+          "type": "string",
+          "description": "Concrete subpath key in `package.json#exports` (for example `\".\"` or `\"./legacy\"`)."
+        },
+        "target": {
+          "type": "string",
+          "description": "First target path string from the subpath entry in `package.json#exports`."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number of the subpath key in `package.json`, defaulting to 1."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "package_name",
+        "subpath",
+        "target",
+        "line"
+      ],
+      "description": "Wire-shape envelope for an [`UnconsumedWorkspaceExport`] finding under the\n`unconsumed_workspace_exports` key."
     },
     "LowSignalTestFindingDetails": {
       "type": "object",
@@ -59527,6 +59779,84 @@
             },
             "details": {
               "$ref": "#/definitions/TestOnlyExportFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "test-only-file"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Suggested next steps."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/TestOnlyFileFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "unconsumed-workspace-export"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Suggested next steps."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/UnconsumedWorkspaceExportFindingDetails"
             }
           },
           "required": [

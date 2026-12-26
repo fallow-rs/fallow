@@ -77,6 +77,8 @@ export const RULE_DEFAULTS = {
   "unused-protected-class-member": true,
   "namespace-escape": true,
   "test-only-export": true,
+  "test-only-file": true,
+  "unconsumed-workspace-export": true,
   "low-signal-test": true,
   "unused-namespace-member": true,
   "unused-store-member": true,
@@ -236,6 +238,14 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "test-only-export",
     "label": "Test-Only Exports"
+  },
+  {
+    "code": "test-only-file",
+    "label": "Test-Only Files"
+  },
+  {
+    "code": "unconsumed-workspace-export",
+    "label": "Unconsumed Workspace Exports"
   },
   {
     "code": "low-signal-test",

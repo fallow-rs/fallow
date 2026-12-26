@@ -207,6 +207,28 @@ const DEAD_CODE_WIRING = {
       actions: [],
     },
   },
+  "test-only-file": {
+    field: "test_only_files",
+    category: "test-only-file",
+    finding: {
+      path: "src/legacy.ts",
+      test_importers: { files: ["src/legacy.test.ts"], remaining: 0 },
+      colocated_only: true,
+      actions: [],
+    },
+  },
+  "unconsumed-workspace-export": {
+    field: "unconsumed_workspace_exports",
+    category: "unconsumed-workspace-export",
+    finding: {
+      path: "packages/shared/package.json",
+      package_name: "@mono/shared",
+      subpath: "./legacy",
+      target: "./src/legacy.ts",
+      line: 5,
+      actions: [],
+    },
+  },
   "low-signal-test": {
     field: "low_signal_tests",
     category: "low-signal-test",

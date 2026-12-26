@@ -194,6 +194,16 @@ where
                 .test_only_exports
                 .push(item.clone());
         }
+        for item in &results.test_only_files {
+            self.entry_for_path(&item.file.path)
+                .test_only_files
+                .push(item.clone());
+        }
+        for item in &results.unconsumed_workspace_exports {
+            self.entry_for_path(&item.export.path)
+                .unconsumed_workspace_exports
+                .push(item.clone());
+        }
         for item in &results.low_signal_tests {
             self.entry_for_path(&item.test.path)
                 .low_signal_tests
