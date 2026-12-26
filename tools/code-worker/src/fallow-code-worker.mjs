@@ -266,11 +266,62 @@ function findMatchingBrace(str, openIdx) {
   return -1;
 }
 
+const MAX_GLOB_BRACE_DEPTH = 32;
+const NFA_MATCH = 0;
+const NFA_SPLIT = 1;
+const NFA_LIT = 2;
+const NFA_NON_SLASH = 3;
+const NFA_ANY = 4;
+const NFA_CLASS = 5;
+const SLASH_CODE = 47;
+
 /**
- * Compile a glob fragment into regex source (without `^` / `$` anchors).
+ * Parse a glob character-class body into single characters and valid ranges.
+ * Inverted ranges such as `[z-a]` match nothing instead of throwing.
  */
-function compileGlobPart(norm) {
-  let re = "";
+function compileCharClass(body, negated) {
+  const singles = [];
+  const ranges = [];
+  let i = 0;
+  while (i < body.length) {
+    if (i + 2 < body.length && body[i + 1] === "-") {
+      const lo = body.charCodeAt(i);
+      const hi = body.charCodeAt(i + 2);
+      if (lo <= hi) {
+        ranges.push([lo, hi]);
+      }
+      i += 3;
+    } else {
+      singles.push(body.charCodeAt(i));
+      i += 1;
+    }
+  }
+  return (code) => {
+    let matched = singles.includes(code);
+    if (!matched) {
+      for (let r = 0; r < ranges.length; r += 1) {
+        const [lo, hi] = ranges[r];
+        if (code >= lo && code <= hi) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    return negated ? !matched && code !== SLASH_CODE : matched;
+  };
+}
+
+function addNfaState(states, state) {
+  const id = states.length;
+  states.push(state);
+  return id;
+}
+
+/**
+ * Compile a glob fragment into Thompson NFA states leading into `targetState`.
+ */
+function compileGlobFragment(states, norm, targetState, braceDepth) {
+  const atoms = [];
   let i = 0;
   const len = norm.length;
   while (i < len) {
@@ -278,18 +329,18 @@ function compileGlobPart(norm) {
     if (ch === "*") {
       if (norm[i + 1] === "*") {
         if (norm[i + 2] === "/") {
-          re += "(?:.*/)?";
+          atoms.push({ type: "dir_star" });
           i += 3;
         } else {
-          re += ".*";
+          atoms.push({ type: "any_star" });
           i += 2;
         }
       } else {
-        re += "[^/]*";
+        atoms.push({ type: "seg_star" });
         i += 1;
       }
     } else if (ch === "?") {
-      re += "[^/]";
+      atoms.push({ type: "non_slash" });
       i += 1;
     } else if (ch === "[") {
       let j = i + 1;
@@ -305,42 +356,135 @@ function compileGlobPart(norm) {
         j += 1;
       }
       if (j < len && norm[j] === "]") {
-        const body = norm.slice(i + 1 + (negated ? 1 : 0), j).replace(/\\/g, "\\\\");
-        re += negated ? `[^/${body}]` : `[${body}]`;
+        const body = norm.slice(i + 1 + (negated ? 1 : 0), j);
+        atoms.push({ type: "class", pred: compileCharClass(body, negated) });
         i = j + 1;
       } else {
-        re += "\\[";
+        atoms.push({ type: "lit", code: ch.charCodeAt(0) });
         i += 1;
       }
     } else if (ch === "{") {
       const close = findMatchingBrace(norm, i);
       if (close > i) {
-        const parts = splitBraceParts(norm.slice(i + 1, close)).map(compileGlobPart);
-        re += `(?:${parts.join("|")})`;
+        if (braceDepth >= MAX_GLOB_BRACE_DEPTH) {
+          throw new Error("ctx.fs.glob pattern exceeds maximum brace nesting depth");
+        }
+        atoms.push({ type: "brace", parts: splitBraceParts(norm.slice(i + 1, close)) });
         i = close + 1;
       } else {
-        re += "\\{";
+        atoms.push({ type: "lit", code: ch.charCodeAt(0) });
         i += 1;
       }
-    } else if (".+^$|()\\]".includes(ch)) {
-      re += `\\${ch}`;
-      i += 1;
     } else {
-      re += ch;
+      atoms.push({ type: "lit", code: ch.charCodeAt(0) });
       i += 1;
     }
   }
-  return re;
+
+  let next = targetState;
+  for (let idx = atoms.length - 1; idx >= 0; idx -= 1) {
+    const atom = atoms[idx];
+    if (atom.type === "lit") {
+      next = addNfaState(states, { kind: NFA_LIT, ch: atom.code, next });
+    } else if (atom.type === "non_slash") {
+      next = addNfaState(states, { kind: NFA_NON_SLASH, next });
+    } else if (atom.type === "class") {
+      next = addNfaState(states, { kind: NFA_CLASS, pred: atom.pred, next });
+    } else if (atom.type === "seg_star") {
+      const split = addNfaState(states, { kind: NFA_SPLIT, targets: [next] });
+      const step = addNfaState(states, { kind: NFA_NON_SLASH, next: split });
+      states[split].targets.push(step);
+      next = split;
+    } else if (atom.type === "any_star") {
+      const split = addNfaState(states, { kind: NFA_SPLIT, targets: [next] });
+      const step = addNfaState(states, { kind: NFA_ANY, next: split });
+      states[split].targets.push(step);
+      next = split;
+    } else if (atom.type === "dir_star") {
+      const slash = addNfaState(states, { kind: NFA_LIT, ch: SLASH_CODE, next });
+      const loop = addNfaState(states, { kind: NFA_SPLIT, targets: [slash] });
+      const any = addNfaState(states, { kind: NFA_ANY, next: loop });
+      states[loop].targets.push(any);
+      next = addNfaState(states, { kind: NFA_SPLIT, targets: [next, loop] });
+    } else if (atom.type === "brace") {
+      const targets = atom.parts.map((part) =>
+        compileGlobFragment(states, part, next, braceDepth + 1),
+      );
+      next = addNfaState(states, { kind: NFA_SPLIT, targets });
+    }
+  }
+  return next;
 }
 
 /**
  * Compile a Fallow-style glob pattern (single `*` stays inside one path
  * segment, `**` crosses directories, `{a,b}` alternation, `[abc]` character
- * classes, `?` single char) to a RegExp over POSIX root-relative paths.
+ * classes, `?` single char) to a linear-time Thompson NFA matcher over POSIX
+ * root-relative paths.
  */
 function compileGlob(pattern) {
   const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
-  return new RegExp(`^${compileGlobPart(norm)}$`);
+  const states = [];
+  const matchState = addNfaState(states, { kind: NFA_MATCH });
+  const startState = compileGlobFragment(states, norm, matchState, 0);
+  const visited = new Int32Array(states.length);
+  const stack = [];
+  let stamp = 0;
+  let current = [];
+  let nextSet = [];
+
+  function nextStamp() {
+    stamp += 1;
+    if (stamp === 0x7fffffff) {
+      visited.fill(0);
+      stamp = 1;
+    }
+  }
+
+  function addEpsilon(list, stateId) {
+    stack.push(stateId);
+    while (stack.length > 0) {
+      const id = stack.pop();
+      if (visited[id] === stamp) continue;
+      visited[id] = stamp;
+      const st = states[id];
+      if (st.kind === NFA_SPLIT) {
+        for (let t = 0; t < st.targets.length; t += 1) {
+          stack.push(st.targets[t]);
+        }
+      } else {
+        list.push(id);
+      }
+    }
+  }
+
+  return {
+    test(str) {
+      nextStamp();
+      current.length = 0;
+      addEpsilon(current, startState);
+      for (let i = 0; i < str.length && current.length > 0; i += 1) {
+        const code = str.charCodeAt(i);
+        nextStamp();
+        nextSet.length = 0;
+        for (let c = 0; c < current.length; c += 1) {
+          const st = states[current[c]];
+          if (
+            (st.kind === NFA_LIT && code === st.ch) ||
+            (st.kind === NFA_NON_SLASH && code !== SLASH_CODE) ||
+            st.kind === NFA_ANY ||
+            (st.kind === NFA_CLASS && st.pred(code))
+          ) {
+            addEpsilon(nextSet, st.next);
+          }
+        }
+        const swap = current;
+        current = nextSet;
+        nextSet = swap;
+      }
+      return current.includes(matchState);
+    },
+  };
 }
 
 const DEFAULT_GLOB_EXCLUDES = ["**/node_modules/**", "**/.git/**"];
