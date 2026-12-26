@@ -247,6 +247,9 @@ pub mod stub_executable;
 mod suppress;
 #[cfg(feature = "analysis")]
 pub mod test_paths;
+/// Static test-to-production reach computation for test intelligence uploads.
+#[cfg(feature = "analysis")]
+pub mod test_reach;
 #[cfg(feature = "analysis")]
 pub mod test_side_imports;
 #[cfg(feature = "analysis")]

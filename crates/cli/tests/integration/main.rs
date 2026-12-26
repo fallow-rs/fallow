@@ -131,6 +131,8 @@ mod coverage_cloud_reads_tests;
 #[cfg(feature = "coverage")]
 mod coverage_setup_cloud_tests;
 #[cfg(feature = "coverage")]
+mod coverage_test_cost_tests;
+#[cfg(feature = "coverage")]
 mod coverage_upload_binding_tests;
 #[cfg(feature = "coverage")]
 mod coverage_upload_retry_tests;

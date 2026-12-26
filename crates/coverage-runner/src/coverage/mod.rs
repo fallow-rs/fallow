@@ -39,9 +39,11 @@ pub use analyze::benchmark_local_json;
 pub use analyze::{AnalyzeArgs, AnalyzeArgsFlags};
 pub use cloud_reads::{DeploymentChangesArgs, ReviewPacketArgs};
 pub use setup_cloud::CloudSetupArgs;
+pub use test_cost_report::TestCostReportArgs;
 pub use upload_inventory::{UploadInventoryArgs, UploadInventoryArgsFlags};
 pub use upload_source_maps::UploadSourceMapsArgs;
 pub use upload_static_findings::UploadStaticFindingsArgs;
+pub use upload_test_intelligence::UploadTestIntelligenceArgs;
 
 mod analyze;
 use fallow_connect::cloud::cloud_client;
@@ -53,19 +55,19 @@ mod cloud_rows;
 mod cloud_safety;
 use fallow_connect::cloud::cloud_transport;
 pub use fallow_connect::cloud::credentials;
-
 mod generated_line_starts;
-
 use fallow_connect::cloud::partial_capture;
 pub mod risk_band;
 pub mod setup_cloud;
 mod setup_recipe;
 mod source_map_sources;
+mod test_cost_report;
+mod test_timings;
 pub mod upload_common;
 mod upload_inventory;
-
 mod upload_source_maps;
 mod upload_static_findings;
+mod upload_test_intelligence;
 use fallow_connect::cloud::vercel_upload;
 
 const COVERAGE_DOCS_URL: &str = "https://fallow.tools/docs/analysis/runtime-coverage/";
@@ -87,10 +89,14 @@ pub enum CoverageSubcommand {
     UploadSourceMaps(UploadSourceMapsArgs),
     /// Upload static dead-code findings to Fallow Cloud.
     UploadStaticFindings(UploadStaticFindingsArgs),
+    /// Upload test timings, static reach, and mutation outcomes to Fallow Cloud.
+    UploadTestIntelligence(UploadTestIntelligenceArgs),
     /// Read the production facts of changed functions from Fallow Cloud.
     ReviewPacket(ReviewPacketArgs),
     /// Read the deployment change report from Fallow Cloud.
     DeploymentChanges(DeploymentChangesArgs),
+    /// Read the Test Cost vs Protection report from Fallow Cloud.
+    TestCostReport(TestCostReportArgs),
 }
 
 fallow_types::flag_set! {
@@ -421,10 +427,14 @@ pub fn run(subcommand: CoverageSubcommand, ctx: &RunContext<'_>) -> ExitCode {
         CoverageSubcommand::UploadStaticFindings(args) => {
             upload_static_findings::run(&args, ctx.root, &|| ctx.upload_run())
         }
+        CoverageSubcommand::UploadTestIntelligence(args) => {
+            upload_test_intelligence::run(&args, ctx)
+        }
         CoverageSubcommand::ReviewPacket(args) => cloud_reads::run_review_packet(&args, ctx),
         CoverageSubcommand::DeploymentChanges(args) => {
             cloud_reads::run_deployment_changes(&args, ctx)
         }
+        CoverageSubcommand::TestCostReport(args) => test_cost_report::run(&args, ctx),
     }
 }
 

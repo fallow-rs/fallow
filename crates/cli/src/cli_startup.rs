@@ -924,8 +924,10 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
                     Some("setup") => "coverage setup",
                     Some("upload-inventory") => "coverage upload-inventory",
                     Some("upload-static-findings") => "coverage upload-static-findings",
+                    Some("upload-test-intelligence") => "coverage upload-test-intelligence",
                     Some("review-packet") => "coverage review-packet",
                     Some("deployment-changes") => "coverage deployment-changes",
+                    Some("test-cost-report") => "coverage test-cost-report",
                     _ => "coverage",
                 })
             }

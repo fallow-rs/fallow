@@ -15,6 +15,8 @@ pub enum CloudCommand {
     ReviewPacket,
     /// `fallow coverage deployment-changes`, and the MCP `get_cloud_deployment_changes` tool.
     DeploymentChanges,
+    /// `fallow coverage test-cost-report`.
+    TestCostReport,
 }
 
 impl CloudCommand {
@@ -25,6 +27,7 @@ impl CloudCommand {
             Self::Analyze => "fallow coverage analyze --cloud --repo owner/repo",
             Self::ReviewPacket => "fallow coverage review-packet --repo owner/repo",
             Self::DeploymentChanges => "fallow coverage deployment-changes --repo owner/repo",
+            Self::TestCostReport => "fallow coverage test-cost-report --repo owner/repo",
         }
     }
 }
@@ -53,6 +56,7 @@ mod tests {
                 CloudCommand::DeploymentChanges,
                 "coverage deployment-changes",
             ),
+            (CloudCommand::TestCostReport, "coverage test-cost-report"),
         ] {
             let message = cloud_api_key_missing_message(command);
             assert!(message.starts_with("Cloud runtime coverage requires an API key."));

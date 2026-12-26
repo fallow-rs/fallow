@@ -64,11 +64,12 @@ impl UploadError {
     }
 }
 
-/// Only a static findings upload can be repeated after an uncertain delivery.
+/// Only replace-by-SHA uploads can be repeated after an uncertain delivery.
 #[derive(Clone, Copy)]
 pub enum UploadKind {
     Inventory,
     StaticFindings,
+    TestIntelligence,
 }
 
 pub fn upload<T: serde::de::DeserializeOwned>(
@@ -82,6 +83,7 @@ pub fn upload<T: serde::de::DeserializeOwned>(
     let (command, replay) = match kind {
         UploadKind::Inventory => ("upload-inventory", Replay::OnlyUnsent),
         UploadKind::StaticFindings => ("upload-static-findings", Replay::Safe),
+        UploadKind::TestIntelligence => ("upload-test-intelligence", Replay::Safe),
     };
     let agent =
         try_api_agent_with_timeout(5, 30).map_err(|err| UploadError::Network(err.to_string()))?;

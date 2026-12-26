@@ -53,4 +53,30 @@ impl RunContext<'_> {
             format!("config load failed: {message}")
         })
     }
+
+    /// The run for `upload-test-intelligence`: forces non-production mode so
+    /// test files stay in the static module graph even when config enables
+    /// production mode.
+    pub(super) fn upload_test_intelligence_run(
+        &self,
+    ) -> Result<fallow_engine::resolved_run::ResolvedRun, String> {
+        self.resolve_inputs(|inputs| {
+            inputs.production = Some(fallow_types::sourced::Given {
+                value: false,
+                origin: fallow_types::sourced::Origin::Flag("--no-production"),
+            });
+            inputs.no_cache = Some(fallow_types::sourced::Given {
+                value: true,
+                origin: fallow_types::sourced::Origin::Flag("--no-cache"),
+            });
+            inputs.quiet = true;
+        })
+        .map_err(|err| {
+            let message = match &err {
+                ResolveError::ConfigLoad(load) => load.message().to_owned(),
+                _ => err.message(),
+            };
+            format!("config load failed: {message}")
+        })
+    }
 }
