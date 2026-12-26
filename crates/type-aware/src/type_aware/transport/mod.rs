@@ -897,7 +897,8 @@ mod tests {
         );
     }
 
-    /// With pnpm 12 and `extendNodePath: false` in a global virtual store, a
+    /// With pnpm 12 (`extendNodePath: false`, or a Windows monorepo workspace
+    /// package without a root `fallow` link) in a global virtual store, a
     /// direct call of `node_modules/.bin/fallow` does not find the companion,
     /// so an install command does not help (fallow-rs/fallow#7363).
     #[test]

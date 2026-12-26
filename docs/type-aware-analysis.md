@@ -61,7 +61,10 @@ directory of a shared store. The launcher uses the same rule as for Bun, so a
 direct call of `node_modules/.bin/fallow` finds the companion with pnpm 10, 11,
 and 12. With pnpm 12, the shim passes the project path through `NODE_PATH` when
 `extendNodePath` is enabled (the default). When `extendNodePath` is disabled,
-use `pnpm exec fallow`.
+use `pnpm exec fallow`. On Windows monorepos where `fallow` is installed only
+in a workspace package, the pnpm 12 shim writes the workspace root
+`.pnpm/node_modules` path into `NODE_PATH` without `.bin/..`, so use
+`pnpm exec fallow` or add `fallow` to the workspace root.
 
 The type checker reads the package files of a pnpm global virtual store only
 when a dependency link in a `node_modules` directory of the project leads into

@@ -877,8 +877,9 @@ fn project_package_manager(root: &Path) -> fallow_config::PackageManager {
 }
 
 /// A pnpm project that already has the companion needs another way to start
-/// Fallow, not an install. With pnpm 12 and `extendNodePath: false`, a direct
-/// call of `node_modules/.bin/fallow` does not find the companion.
+/// Fallow, not an install. With pnpm 12 (`extendNodePath: false`, or a Windows
+/// monorepo workspace package without a root `fallow` link), a direct call of
+/// `node_modules/.bin/fallow` does not find the companion.
 fn type_aware_companion_remediation(root: &Path) -> DoctorRemediation {
     let version = env!("CARGO_PKG_VERSION");
     if companion_install::pnpm_exec_finds(root, "fallow-type-aware", version) {

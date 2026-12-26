@@ -725,6 +725,35 @@ test("resolveTypeAwareCompanion finds a companion from the pnpm 12 shim NODE_PAT
     undefined,
     "sibling traversal in NODE_PATH is rejected",
   );
+
+  // A global fallow started inside a project tool keeps its own shim entry
+  // first in NODE_PATH and inherits the project's entry after it. Stop at the
+  // first `.pnpm/node_modules` entry so the inherited entry cannot supply a
+  // companion.
+  const inheritedNodePath = [shimNodePath(withoutCompanion), shimNodePath(own)].join(
+    path.delimiter,
+  );
+  assert.equal(
+    resolve("4.0.1", own, inheritedNodePath),
+    undefined,
+    "inherited NODE_PATH entry from an outer project tool is ignored",
+  );
+
+  // Windows shims pass the resolved `<root>/node_modules/.pnpm/node_modules`
+  // path without `.bin/..`. A single-package install resolves; a nested
+  // workspace package without a root `fallow` link returns undefined.
+  const absoluteSingleNodePath = path.join(own.root, "node_modules", ".pnpm", "node_modules");
+  assert.equal(
+    resolve("4.0.1", own, absoluteSingleNodePath),
+    companion,
+    "absolute NODE_PATH form resolves in a single-package project",
+  );
+  const absoluteMonoNodePath = path.join(monoRootModules, ".pnpm", "node_modules");
+  assert.equal(
+    resolve("4.0.1", { root: path.join(work, "mono", "packages", "app") }, absoluteMonoNodePath),
+    undefined,
+    "absolute NODE_PATH form returns undefined when only a workspace package links fallow",
+  );
 });
 
 // A pnpm-style project with a stand-in `fallow-similar-code` package. Its

@@ -334,9 +334,12 @@ function sharedStoreCompanion(
 // Extract the project `node_modules` directories from the `NODE_PATH` that a
 // pnpm `.bin` shim exports. With pnpm 12 and `enableGlobalVirtualStore`, the
 // shim starts `<store>/links/@/fallow/.../bin/fallow` directly, so `argv[1]`
-// loses the project path, while `NODE_PATH` keeps
-// `<invoked>/node_modules/.bin/<..s>/.pnpm/node_modules`. Only a tree that
-// links `fallow` to the running package is accepted.
+// loses the project path, while `NODE_PATH` prepends
+// `<invoked>/node_modules/.bin/<..s>/.pnpm/node_modules` (or the resolved
+// `<root>/node_modules/.pnpm/node_modules` on Windows). Stop after the first
+// `.pnpm/node_modules` entry so an inherited `NODE_PATH` from an outer project
+// tool cannot supply a companion to a global `fallow`. Only a tree that links
+// `fallow` to the running package is accepted.
 function pnpmShimNodeModules(nodePath, realFallow) {
   if (typeof nodePath !== "string" || nodePath.length === 0) return [];
   const trees = [];
@@ -357,6 +360,7 @@ function pnpmShimNodeModules(nodePath, realFallow) {
     } else if (linksToPackage(rootTree, "fallow", realFallow)) {
       add(rootTree);
     }
+    break;
   }
   return trees;
 }
