@@ -187,17 +187,22 @@ fn public_package_keeps_entry_re_exported_types_out_of_test_only_export() {
     write(
         root,
         "packages/sdk/src/index.ts",
-        "export * from './enums';\nexport type { PublicShape } from './types';\n",
+        "export * from './enums';\nexport type { PublicShape } from './types';\nexport * as ns from './mid';\n",
+    );
+    write(
+        root,
+        "packages/sdk/src/mid.ts",
+        "export type { NsShape } from './types';\n",
     );
     write(
         root,
         "packages/sdk/src/types.ts",
-        "export type PublicShape = { id: string };\nexport type InternalShape = { id: string };\n",
+        "export type PublicShape = { id: string };\nexport type NsShape = { ns: string };\nexport type InternalShape = { id: string };\n",
     );
     write(
         root,
         "packages/sdk/src/types.test.ts",
-        "import type { PublicShape } from './index';\nimport type { InternalShape } from './types';\nconst a: PublicShape = { id: 'a' };\nconst b: InternalShape = { id: 'b' };\nconsole.log(a, b);\n",
+        "import type { PublicShape } from './index';\nimport type { NsShape } from './mid';\nimport type { InternalShape } from './types';\nconst a: PublicShape = { id: 'a' };\nconst b: InternalShape = { id: 'b' };\nconst c: NsShape = { ns: 'c' };\nconsole.log(a, b, c);\n",
     );
 
     let envelope =

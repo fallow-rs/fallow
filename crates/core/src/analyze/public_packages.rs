@@ -18,7 +18,7 @@ use super::{
     graph_file_ids_by_path,
 };
 use crate::discover::FileId;
-use crate::graph::{EffectiveExportResolution, ExportNamespace, ModuleGraph, ModuleNode};
+use crate::graph::{ExportNamespace, ModuleGraph, ModuleNode};
 use crate::results::{AnalysisResults, UnusedExport, UnusedMember};
 
 /// Direct declarations and intermediate re-export slots exposed through entry
@@ -40,10 +40,16 @@ impl SurfaceDeclarations {
             return surface;
         }
         for namespace in [ExportNamespace::Value, ExportNamespace::Type] {
+            let mut origins: FxHashMap<FileId, FxHashSet<String>> = FxHashMap::default();
             for origin in graph.public_export_origins_in_namespace(entry_points, namespace) {
-                surface.insert(namespace, origin.file_id(), origin.export_name().to_owned());
+                let name = origin.export_name().to_owned();
+                origins
+                    .entry(origin.file_id())
+                    .or_default()
+                    .insert(name.clone());
+                surface.insert(namespace, origin.file_id(), name);
             }
-            surface.add_entry_re_export_chains(graph, entry_points, namespace);
+            surface.add_entry_re_export_chains(graph, entry_points, &origins, namespace);
         }
         surface
     }
@@ -71,115 +77,74 @@ impl SurfaceDeclarations {
         exported_name: &str,
         namespace: ExportNamespace,
     ) {
-        let mut visited = FxHashSet::default();
-        self.follow_re_export_edges(graph, barrel_id, exported_name, namespace, &mut visited);
+        let mut stack = Vec::new();
+        push_next_re_export_edges(graph, barrel_id, exported_name, namespace, &mut stack);
+        self.follow_re_export_stack(graph, stack, namespace);
     }
 
+    /// Walk the star and namespace re-export closure once across all
+    /// `entry_points` so shared hubs are visited linearly rather than once per
+    /// entry point.
     fn add_entry_re_export_chains(
         &mut self,
         graph: &ModuleGraph,
         entry_points: &FxHashSet<FileId>,
+        origins: &FxHashMap<FileId, FxHashSet<String>>,
         namespace: ExportNamespace,
     ) {
-        let mut visited_roots = FxHashSet::default();
-        let mut visited_links = FxHashSet::default();
-        let mut root_stack: Vec<FileId> = entry_points.iter().copied().collect();
-        while let Some(current_root) = root_stack.pop() {
-            if !visited_roots.insert(current_root) {
+        let mut visited_star = FxHashSet::default();
+        let mut star_stack: Vec<FileId> = entry_points.iter().copied().collect();
+        let mut named_stack: Vec<(FileId, String)> = Vec::new();
+        while let Some(file_id) = star_stack.pop() {
+            if !visited_star.insert(file_id) {
                 continue;
             }
-            for barrel_id in plain_star_modules(graph, current_root) {
-                self.add_barrel_re_export_chains(
-                    graph,
-                    (current_root, barrel_id),
-                    namespace,
-                    &mut visited_links,
-                    &mut root_stack,
-                );
-            }
-        }
-    }
-
-    fn add_barrel_re_export_chains(
-        &mut self,
-        graph: &ModuleGraph,
-        (current_root, barrel_id): (FileId, FileId),
-        namespace: ExportNamespace,
-        visited_links: &mut FxHashSet<(FileId, String)>,
-        root_stack: &mut Vec<FileId>,
-    ) {
-        let Some(barrel) = graph.module(barrel_id) else {
-            return;
-        };
-        for re in &barrel.re_exports {
-            if namespace == ExportNamespace::Value && re.is_type_only {
+            let Some(module) = graph.module(file_id) else {
                 continue;
-            }
-            let exported = re.exported_name(graph);
-            if !re.imports_star() {
-                if !same_export_origin(
-                    graph,
-                    (current_root, exported),
-                    (barrel_id, exported),
-                    namespace,
-                ) {
+            };
+            let is_entry = entry_points.contains(&file_id);
+            for re in &module.re_exports {
+                if namespace == ExportNamespace::Value && re.is_type_only {
                     continue;
                 }
-                if barrel_id != current_root {
-                    self.insert(namespace, barrel_id, exported.to_owned());
-                }
-                self.follow_re_export_chain(
-                    graph,
-                    re.source_file,
-                    re.imported_name(graph),
-                    namespace,
-                    visited_links,
-                );
-            } else if !re.exports_star() {
-                let exposed = barrel_id == current_root
-                    || matches!(
-                        graph.resolve_export(current_root, exported, namespace),
-                        EffectiveExportResolution::Unique(_)
-                    );
-                if !exposed {
+                if re.imports_star() {
+                    if !re.exports_star() && !is_entry {
+                        self.insert(namespace, file_id, re.exported_name(graph).to_owned());
+                    }
+                    star_stack.push(re.source_file);
                     continue;
                 }
-                if barrel_id != current_root {
-                    self.insert(namespace, barrel_id, exported.to_owned());
+                let exported = re.exported_name(graph);
+                let exposes_public_origin = graph
+                    .resolve_export_origin(file_id, exported, namespace)
+                    .is_some_and(|origin| {
+                        let origin_name = match &origin.export().name {
+                            fallow_types::extract::ExportName::Named(name) => name.as_str(),
+                            fallow_types::extract::ExportName::Default => "default",
+                        };
+                        origins
+                            .get(&origin.file_id())
+                            .is_some_and(|names| names.contains(origin_name))
+                    });
+                if !exposes_public_origin {
+                    continue;
                 }
-                root_stack.push(re.source_file);
+                if !is_entry {
+                    self.insert(namespace, file_id, exported.to_owned());
+                }
+                named_stack.push((re.source_file, re.imported_name(graph).to_owned()));
             }
         }
+        self.follow_re_export_stack(graph, named_stack, namespace);
     }
 
-    fn follow_re_export_chain(
+    fn follow_re_export_stack(
         &mut self,
         graph: &ModuleGraph,
-        start_file: FileId,
-        start_name: &str,
+        mut stack: Vec<(FileId, String)>,
         namespace: ExportNamespace,
-        visited: &mut FxHashSet<(FileId, String)>,
     ) {
-        let mut stack = vec![(start_file, start_name.to_owned())];
-        while let Some((file_id, name)) = stack.pop() {
-            if !visited.insert((file_id, name.clone())) {
-                continue;
-            }
-            self.insert(namespace, file_id, name.clone());
-            push_next_re_export_edges(graph, file_id, &name, namespace, &mut stack);
-        }
-    }
-
-    fn follow_re_export_edges(
-        &mut self,
-        graph: &ModuleGraph,
-        barrel_id: FileId,
-        exported_name: &str,
-        namespace: ExportNamespace,
-        visited: &mut FxHashSet<(FileId, String)>,
-    ) {
-        let mut stack = Vec::new();
-        push_next_re_export_edges(graph, barrel_id, exported_name, namespace, &mut stack);
+        let mut visited = FxHashSet::default();
         while let Some((file_id, name)) = stack.pop() {
             if !visited.insert((file_id, name.clone())) {
                 continue;
@@ -277,7 +242,7 @@ fn same_export_origin(
 }
 
 /// `root` and every module reachable from `root` through plain `export *` edges.
-fn plain_star_modules(graph: &ModuleGraph, root: FileId) -> Vec<FileId> {
+pub(super) fn plain_star_modules(graph: &ModuleGraph, root: FileId) -> Vec<FileId> {
     let mut visited = FxHashSet::default();
     let mut ordered = Vec::new();
     let mut stack = vec![root];

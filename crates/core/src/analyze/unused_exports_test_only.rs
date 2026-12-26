@@ -15,18 +15,20 @@ use rustc_hash::FxHashSet;
 
 use crate::discover::FileId;
 use crate::graph::{ExportNamespace, ExportSymbol, ModuleGraph, ModuleNode};
+use crate::plugins::{ConfigExportCredit, is_export_ignored};
 use crate::suppress::SuppressionContext;
 
-use super::super::public_packages::SurfaceDeclarations;
+use super::super::public_packages::{SurfaceDeclarations, plain_star_modules};
 use super::namespace_escapes::export_index;
 use super::{
-    ReferenceView, UnusedExportInput, UnusedExportModuleContext, export_name_str,
-    find_unused_exports_for_module, matchers_for_module, with_unused_export_context,
+    ReferenceView, UnusedExportInput, UnusedExportModuleContext, config_credited_exports,
+    export_name_str, find_unused_exports_for_module, matchers_for_module,
+    with_unused_export_context,
 };
 
-/// Whether `export` receives public-surface credit from a kept entry point or
-/// a visibility-tagged barrel export when `references` excludes test-side
-/// files.
+/// Whether `export` receives public-surface credit from a kept entry point,
+/// a plugin/ignore-credited entry export, or a visibility-tagged barrel export
+/// when `references` excludes test-side files.
 ///
 /// During graph construction, an entry point or `@public` barrel adds a
 /// synthetic re-export reference only when the forwarded binding has no
@@ -53,22 +55,121 @@ fn build_kept_entry_surface(
     test_side: &FxHashSet<FileId>,
 ) -> SurfaceDeclarations {
     let mut kept_entries = FxHashSet::default();
+    let mut credited_entries = Vec::new();
     for module in ctx.graph.modules() {
         if !module.is_entry_point() || test_side.contains(&module.file_id) {
             continue;
         }
-        if module.is_consumer_checked() || ctx.config.include_entry_exports_for(&module.path) {
+        let (matching_ignore, matching_plugin) = matchers_for_module(
+            &module.path,
+            &ctx.config.root,
+            ctx.ignore_matchers,
+            ctx.plugin_matchers,
+        );
+        if !module.is_consumer_checked()
+            && !ctx.config.include_entry_exports_for(&module.path)
+            && matching_plugin.is_empty()
+        {
+            kept_entries.insert(module.file_id);
             continue;
         }
-        let (_, matching_plugin) =
-            matchers_for_module(&module.path, &ctx.config.root, &[], ctx.plugin_matchers);
-        if matching_plugin.is_empty() {
-            kept_entries.insert(module.file_id);
+        if !module.re_exports.is_empty() {
+            credited_entries.push((module, matching_ignore, matching_plugin));
         }
     }
     let mut surface = SurfaceDeclarations::from_entries(ctx.graph, &kept_entries);
+    for (module, matching_ignore, matching_plugin) in credited_entries {
+        add_credited_entry_re_exports(
+            ctx,
+            module,
+            &matching_ignore,
+            &matching_plugin,
+            &mut surface,
+        );
+    }
     add_public_barrel_re_exports(ctx.graph, test_side, &kept_entries, &mut surface);
     surface
+}
+
+/// Credit declarations forwarded by a plugin-matched or consumer-checked entry
+/// point for the export names kept by plugin `usedExports`, `ignoreExports`,
+/// or config-file credits.
+fn add_credited_entry_re_exports(
+    ctx: &UnusedExportModuleContext<'_>,
+    module: &ModuleNode,
+    matching_ignore: &[&[String]],
+    matching_plugin: &[&[&str]],
+    surface: &mut SurfaceDeclarations,
+) {
+    let config_credited = config_credited_exports(module, ctx.config, ctx.config_export_credit);
+    if matching_ignore.is_empty() && matching_plugin.is_empty() && config_credited.is_empty() {
+        return;
+    }
+    let credits_name = |name: &str| {
+        is_export_ignored(name, matching_ignore, matching_plugin)
+            || ConfigExportCredit::credits(&config_credited, name)
+    };
+    let mut has_plain_star = false;
+    for re in &module.re_exports {
+        if re.imports_star() {
+            has_plain_star |= re.exports_star();
+            continue;
+        }
+        let exported = re.exported_name(ctx.graph);
+        if !credits_name(exported) {
+            continue;
+        }
+        credit_forwarded_name(
+            ctx.graph,
+            module.file_id,
+            exported,
+            re.is_type_only,
+            surface,
+        );
+    }
+    if !has_plain_star {
+        return;
+    }
+    for star_id in plain_star_modules(ctx.graph, module.file_id) {
+        if star_id == module.file_id {
+            continue;
+        }
+        let Some(star_mod) = ctx.graph.module(star_id) else {
+            continue;
+        };
+        for export in &star_mod.exports {
+            let name = export_name_str(&export.name);
+            if credits_name(name) {
+                credit_forwarded_name(
+                    ctx.graph,
+                    module.file_id,
+                    name,
+                    export.is_type_only,
+                    surface,
+                );
+            }
+        }
+    }
+}
+
+fn credit_forwarded_name(
+    graph: &ModuleGraph,
+    barrel_id: FileId,
+    exported: &str,
+    is_type_only: bool,
+    surface: &mut SurfaceDeclarations,
+) {
+    for namespace in [ExportNamespace::Value, ExportNamespace::Type] {
+        if namespace == ExportNamespace::Value && is_type_only {
+            continue;
+        }
+        if graph
+            .resolve_export_origin(barrel_id, exported, namespace)
+            .is_some_and(|origin| origin.file_id() != barrel_id)
+        {
+            surface.add_re_export_chain(graph, barrel_id, exported, namespace);
+        }
+    }
 }
 
 fn add_public_barrel_re_exports(
@@ -90,17 +191,7 @@ fn add_public_barrel_re_exports(
                 continue;
             }
             let name = export_name_str(&export.name);
-            for namespace in [ExportNamespace::Value, ExportNamespace::Type] {
-                if namespace == ExportNamespace::Value && export.is_type_only {
-                    continue;
-                }
-                if graph
-                    .resolve_export_origin(module.file_id, name, namespace)
-                    .is_some_and(|origin| origin.file_id() != module.file_id)
-                {
-                    surface.add_re_export_chain(graph, module.file_id, name, namespace);
-                }
-            }
+            credit_forwarded_name(graph, module.file_id, name, export.is_type_only, surface);
         }
     }
 }

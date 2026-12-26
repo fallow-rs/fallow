@@ -403,3 +403,98 @@ fn explain_describes_the_rule() {
     assert_eq!(output.code, 0, "stderr: {}", output.stderr);
     assert!(output.stdout.contains("unused-export"), "{}", output.stdout);
 }
+
+#[test]
+fn public_barrel_and_plugin_or_ignored_entry_re_exports_keep_credit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("app")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"entry-credit-fixture","private":true,"type":"module","main":"src/index.ts","dependencies":{"next":"^15.0.0"},"devDependencies":{"vitest":"^3.2.4"}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join(".fallowrc.json"), INCLUDE_TYPES).unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './barrel';\nexport const ok = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/barrel.ts"),
+        "/** @public */\nexport type { PublicBarrelType } from './impl';\nexport type { UntaggedBarrelType } from './impl';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/impl.ts"),
+        "export type PublicBarrelType = { a: number };\nexport type UntaggedBarrelType = { b: number };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/impl.test.ts"),
+        "import type { PublicBarrelType, UntaggedBarrelType } from './barrel';\nconst x: PublicBarrelType & UntaggedBarrelType = { a: 1, b: 2 };\nconsole.log(x);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app/page.tsx"),
+        "export { default, metadata, extra } from '../src/home';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/home.tsx"),
+        "export const metadata = { title: 'Home' };\nexport const extra = 42;\nexport default function Home(props: { a: number }) { return props.a; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app/page.test.tsx"),
+        "import P, { metadata, extra } from './page';\ntype Props = Parameters<typeof P>[0];\ntype Meta = typeof metadata;\nconst p: Props = { a: 1 };\nconst m: Meta = metadata;\nconsole.log(P, p, m, extra);\n",
+    )
+    .unwrap();
+
+    let json = dead_code(root, &[]);
+    let reported = names(&json, "test_only_exports");
+    assert_eq!(
+        reported,
+        ["UntaggedBarrelType", "extra"],
+        "@public barrel re-export and Next.js plugin-credited default/metadata stay silent; untagged and non-plugin exports stay reported: {json}"
+    );
+
+    // With includeEntryExports: true + ignoreExports on the entry, the ignored
+    // entry re-export still credits its forwarded type.
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{
+            "includeEntryExports": true,
+            "ignoreExports": [{ "file": "src/index.ts", "exports": ["*"] }],
+            "rules": { "test-only-export": "error" },
+            "testOnlyExports": { "includeTypes": true }
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        "import './barrel';\nexport type { IgnoredEntryType } from './impl';\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/impl.ts"),
+        "export type PublicBarrelType = { a: number };\nexport type UntaggedBarrelType = { b: number };\nexport type IgnoredEntryType = { c: number };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/impl.test.ts"),
+        "import type { PublicBarrelType, UntaggedBarrelType } from './barrel';\nimport type { IgnoredEntryType } from './index';\nconst x: PublicBarrelType & UntaggedBarrelType & IgnoredEntryType = { a: 1, b: 2, c: 3 };\nconsole.log(x);\n",
+    )
+    .unwrap();
+    let json2 = dead_code(root, &[]);
+    let reported2 = names(&json2, "test_only_exports");
+    assert!(
+        !reported2.contains(&"IgnoredEntryType".to_owned()),
+        "ignoreExports on entry credits forwarded type: {reported2:?}"
+    );
+    assert!(
+        reported2.contains(&"UntaggedBarrelType".to_owned()),
+        "untagged barrel type stays reported: {reported2:?}"
+    );
+}

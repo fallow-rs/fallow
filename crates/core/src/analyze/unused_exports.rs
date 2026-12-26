@@ -916,8 +916,8 @@ fn unused_export_candidate_is_skipped(
             || contract_credit
             || side_effect_use
             || merged_credit(refs)
-            || export_has_kept_entry_credit(ctx, module, export, export_str, refs)
             || export_has_reachable_reference(ctx.graph, module, export, refs)
+            || export_has_kept_entry_credit(ctx, module, export, export_str, refs)
     };
     let is_referenced = referenced(ctx.references);
     if matches!(
