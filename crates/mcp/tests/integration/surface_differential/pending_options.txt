@@ -1,6 +1,7 @@
 # Options in schema.json that do not yet have a case in options.rs.
 #
-# Move an option out of this list when you add its case to CASES in options.rs.
+# Do not add a line for a new option: add a case instead.
+# Remove an option from this list when you add its case to CASES in options.rs.
 # each_option_of_the_schema_has_a_case_or_is_pending fails when schema.json adds
 # an option that is missing from both CASES and this file, or when a listed option
 # is stale or duplicated.

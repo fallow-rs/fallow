@@ -338,7 +338,7 @@ fn shows(effect: &Effect, old: &View, new: &View) -> bool {
         (View::Rows(old_rows), View::Rows(new_rows)) => {
             let added: BTreeSet<Row> = new_rows.difference(old_rows).cloned().collect();
             let removed: BTreeSet<Row> = old_rows.difference(new_rows).cloned().collect();
-            effect.added.is_subset(&added) && effect.removed.is_subset(&removed)
+            effect.added == added && effect.removed == removed
         }
         (View::Text(old_text), View::Text(new_text)) => old_text != new_text,
         _ => panic!("mismatched view variants"),
@@ -491,7 +491,9 @@ fn walk_schema_options(
 }
 
 fn schema_options() -> BTreeSet<String> {
-    let schema_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema.json");
+    let manifest_dir =
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
+    let schema_path = Path::new(&manifest_dir).join("../../schema.json");
     let text = std::fs::read_to_string(&schema_path)
         .unwrap_or_else(|error| panic!("read {}: {error}", schema_path.display()));
     let schema: Value = serde_json::from_str(&text).expect("parse schema.json");
@@ -506,12 +508,19 @@ fn schema_options() -> BTreeSet<String> {
 }
 
 fn pending_options() -> BTreeSet<String> {
-    include_str!("pending_options.txt")
+    let lines: Vec<String> = include_str!("pending_options.txt")
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .map(str::to_owned)
-        .collect()
+        .collect();
+    let unique: BTreeSet<String> = lines.iter().cloned().collect();
+    assert_eq!(
+        lines.len(),
+        unique.len(),
+        "pending_options.txt must not contain duplicate entries"
+    );
+    unique
 }
 
 #[test]
