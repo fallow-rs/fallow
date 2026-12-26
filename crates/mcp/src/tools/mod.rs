@@ -101,6 +101,8 @@ pub use security::run_security_candidates;
 pub use semantic::{run_symbol_impact, run_symbol_trace};
 pub use similar_code::{run_find_similar_code, run_inspect_similar_code};
 pub use suppressions::run_list_suppressions;
+#[cfg(feature = "testing")]
+pub use telemetry_consent::install_test_idle_timing as install_test_telemetry_consent_idle_timing;
 pub use telemetry_consent::offer_after_call as offer_telemetry_consent;
 pub use trace::{
     run_trace_clone_tool, run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool,

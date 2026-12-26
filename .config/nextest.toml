@@ -49,7 +49,7 @@ failure-output = "immediate-final"
 path = "junit.xml"
 
 # `npm run test:affected` uses this profile. It leaves out the slowest tests:
-# 149 tests that take about 42% of the test time in CI on main. CI runs them
+# 148 tests that take about 42% of the test time in CI on main. CI runs them
 # on each pull request. `npm run test:affected -- --slow` includes them, and
 # so does nextest `--ignore-default-filter`.
 [profile.local]
@@ -66,7 +66,6 @@ not (
   | test(=global_option_support_tests::each_supported_read_option_reads_its_path)
   | test(=rule_example_tests::each_example_reports_its_rule_at_one_location_in_each_format)
   | test(=report_parity_tests::saved_reports_preserve_native_health_duplication_and_combined_output)
-  | test(=consent_form::a_checked_box_turns_telemetry_on_after_the_idle_wait)
   | test(=code_mode_stop::a_snippet_in_a_long_builtin_call_ends_at_its_timeout)
   | test(=schema_tests::json_schema_vec_and_option_skip_fields_have_serde_default)
 )

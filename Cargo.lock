@@ -1500,6 +1500,7 @@ dependencies = [
  "fallow-connect",
  "fallow-coverage-runner",
  "fallow-engine",
+ "fallow-mcp",
  "fallow-mutation-runner",
  "fallow-output",
  "fallow-process",

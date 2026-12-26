@@ -16,6 +16,7 @@ use std::{
 };
 
 const HOST_PATH: &str = "FALLOW_TEST_EXTENSION_HOST";
+pub const CONSENT_IDLE_MS: &str = "FALLOW_TEST_CONSENT_IDLE_MS";
 const SEED: [u8; 32] = [7; 32];
 
 pub fn binary(name: &str) -> PathBuf {
@@ -98,6 +99,16 @@ fn stdio_host() -> std::process::ExitCode {
         path.into(),
         SigningKey::from_bytes(&SEED).verifying_key().to_bytes(),
     );
+    if let Some(idle_ms) = std::env::var(CONSENT_IDLE_MS)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        let poll_ms = (idle_ms / 10).max(10);
+        fallow_mcp::install_test_telemetry_consent_idle_timing(
+            std::time::Duration::from_millis(idle_ms),
+            std::time::Duration::from_millis(poll_ms),
+        );
+    }
     // The process arguments belong to the test harness.
     fallow_mcp::run_stdio_server_with_args(Vec::new())
 }

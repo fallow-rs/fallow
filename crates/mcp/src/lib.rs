@@ -38,6 +38,9 @@ mod tool_guides;
 mod tools;
 mod warm_session;
 
+#[cfg(feature = "testing")]
+pub use tools::install_test_telemetry_consent_idle_timing;
+
 #[cfg(all(test, windows))]
 mod test_support {
     /// Serializes the Windows process-tree lifecycle tests. Each one spawns a
