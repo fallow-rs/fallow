@@ -119,10 +119,35 @@ define_plugin!(
     resolve_config(ast, root) {
         resolve_jest_config(ast, root, root)
     },
+    resolve_package_json(_pkg, root) {
+        let project_root = crate::discover::project_read::config_project_root(root);
+        let mut result = PluginResult::default();
+        add_module_defaults(&mut result, root, &project_root, &[]);
+        result
+    },
     resolve_config_in_project(ast, root, project_root) {
         resolve_jest_config(ast, root, project_root)
     },
 );
+
+/// Jest 30 added module extensions to its default test selection. Package
+/// defaults are replaced when a config supplies its own test patterns.
+fn add_module_defaults(
+    result: &mut PluginResult,
+    root: &Path,
+    project_root: &Path,
+    extensions: &[String],
+) {
+    if !super::package_major::package_major_is_at_least("jest", root, project_root, 30) {
+        return;
+    }
+    for ext in ["mjs", "cjs", "mts", "cts"] {
+        if extensions.is_empty() || extensions.iter().any(|allowed| allowed == ext) {
+            result.push_entry_pattern(format!("**/{{test,spec,*.test,*.spec}}.{ext}"));
+            result.push_entry_pattern(format!("**/__tests__/**/*.{ext}"));
+        }
+    }
+}
 
 /// Resolve a Jest config. Every config file that a `projects` entry names
 /// must be inside `project_root`.
@@ -141,11 +166,6 @@ fn resolve_jest_config(
     // Every config states which files it runs, so the configs of one
     // project (unit, integration, e2e) add up instead of the last one
     // replacing the defaults for all of them.
-    if result.entry_patterns.is_empty() {
-        result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied());
-    } else {
-        result.push_entry_pattern(MOCK_ENTRY_PATTERN);
-    }
     result.replace_entry_patterns = true;
     result.accumulate_config_entry_patterns = true;
     result
@@ -228,6 +248,9 @@ fn extract_jest_config(
             .unwrap_or_else(|| jest_root_dir(ast, root));
         modules::credit_config_modules(ast, &root_dir, result);
         preset::follow_relative_preset(ast, root, result, walk, depth);
+        if depth == 0 {
+            complete_test_patterns(result, ast, root, walk.project_root);
+        }
         if depth < MAX_PROJECTS_DEPTH {
             extract_jest_inline_projects(ast, root, result);
             extract_jest_string_projects(ast, root, result, walk, depth);
@@ -239,6 +262,29 @@ fn extract_jest_config(
         }
     } else {
         collect(ast);
+    }
+}
+
+/// Apply defaults after resolving the preset. In package.json, read the
+/// selection options from the embedded Jest object.
+fn complete_test_patterns(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+    project_root: &Path,
+) {
+    if result.entry_patterns.is_empty() {
+        result.extend_entry_patterns(DEFAULT_TEST_ENTRY_PATTERNS.iter().copied());
+        if ast.string_or_array(&["testRegex"]).is_empty() {
+            add_module_defaults(
+                result,
+                root,
+                project_root,
+                &ast.string_array(&["moduleFileExtensions"]),
+            );
+        }
+    } else {
+        result.push_entry_pattern(MOCK_ENTRY_PATTERN);
     }
 }
 
