@@ -399,6 +399,21 @@ fn strict_bool_option(merged: &MergedTsconfig, name: &str) -> Result<Option<bool
     option.value().as_bool().map(Some).ok_or(InvalidOption)
 }
 
+/// Deduplication key for a tsconfig or linked file: canonical parent directory
+/// joined with the file name, falling back to lexical normalization.
+///
+/// Keying on the canonical parent directory collapses directory-symlink cycles
+/// while keeping distinct package directories that share one symlinked config.
+#[must_use]
+pub fn tsconfig_dedup_key(path: &Path) -> PathBuf {
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(canonical_parent) = fallow_io::canonical_cache::canonicalize_dir(parent)
+    {
+        return canonical_parent.join(file_name);
+    }
+    normalize_path(path).unwrap_or_else(|| path.to_path_buf())
+}
+
 /// Find the configs in the `extends` chain of `config_path` that exist but fail
 /// to parse. `value` is the already parsed content of `config_path`.
 ///
@@ -412,13 +427,13 @@ pub(super) fn malformed_extends_parents(
 ) -> Vec<(PathBuf, String)> {
     let mut malformed = Vec::new();
     let mut visited = FxHashSet::default();
-    visited.insert(config_path.to_path_buf());
+    visited.insert(tsconfig_dedup_key(config_path));
     let mut frontier = extends_parents(config_path, value)
         .into_iter()
         .map(|parent| (parent, 1))
         .collect::<Vec<_>>();
     while let Some((path, depth)) = frontier.pop() {
-        if depth > MAX_EXTENDS_DEPTH || !visited.insert(path.clone()) {
+        if depth > MAX_EXTENDS_DEPTH || !visited.insert(tsconfig_dedup_key(&path)) {
             continue;
         }
         let Ok(content) = fallow_io::read_guard::read_to_string_bounded(
@@ -452,7 +467,7 @@ pub(super) fn malformed_extends_parents(
 #[must_use]
 pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
     let mut visited = FxHashSet::default();
-    visited.insert(config_path.to_path_buf());
+    visited.insert(tsconfig_dedup_key(config_path));
     let mut linked = Vec::new();
     let mut frontier = vec![(config_path.to_path_buf(), 0)];
     while let Some((path, depth)) = frontier.pop() {
@@ -467,7 +482,7 @@ pub fn tsconfig_linked_files(config_path: &Path) -> Vec<PathBuf> {
             .chain(directory_extends_files(&path, &value))
             .chain(reference_targets(&path, &value));
         for target in targets {
-            if visited.insert(target.clone()) {
+            if visited.insert(tsconfig_dedup_key(&target)) {
                 linked.push(target.clone());
                 frontier.push((target, depth + 1));
             }

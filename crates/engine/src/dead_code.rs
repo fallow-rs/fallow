@@ -458,39 +458,68 @@ fn add_extends_chain(
     files: &mut std::collections::BTreeMap<String, String>,
 ) {
     let mut seen: FxHashSet<PathBuf> = FxHashSet::default();
+    seen.insert(fallow_config::tsconfig_dedup_key(project_config));
     let mut frontier: Vec<(PathBuf, usize)> = vec![(project_config.to_path_buf(), 0)];
     while let Some((current, depth)) = frontier.pop() {
-        if depth >= MAX_EXTENDS_DEPTH || !seen.insert(current.clone()) {
+        if depth >= MAX_EXTENDS_DEPTH {
             continue;
         }
         let Some((extends_targets, reference_targets)) = read_project_config_links(&current) else {
             continue;
         };
         for target in extends_targets {
-            let Some(next) = resolve_extends_target(root, &current, &target) else {
-                continue;
-            };
-            if let Ok(content) = fallow_io::read_guard::read_bytes_bounded(
-                &next,
-                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-            ) {
-                files.insert(extends_key(root, &next), normalized_text(&content));
-                frontier.push((next, depth + 1));
+            if let Some(next) = resolve_extends_target(root, &current, &target) {
+                record_extends_target(root, next, depth + 1, &mut seen, files, &mut frontier);
             }
         }
         for target in reference_targets {
-            let Some(next) = resolve_reference_target(&current, &target) else {
-                continue;
-            };
-            if let Ok(content) = fallow_io::read_guard::read_bytes_inside(
-                root,
-                &next,
-                fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-            ) {
-                files.insert(extends_key(root, &next), normalized_text(&content));
-                frontier.push((next, depth + 1));
+            if let Some(next) = resolve_reference_target(&current, &target) {
+                record_reference_target(root, next, depth + 1, &mut seen, files, &mut frontier);
             }
         }
+    }
+}
+
+fn record_extends_target(
+    root: &Path,
+    next: PathBuf,
+    next_depth: usize,
+    seen: &mut FxHashSet<PathBuf>,
+    files: &mut std::collections::BTreeMap<String, String>,
+    frontier: &mut Vec<(PathBuf, usize)>,
+) {
+    if !seen.insert(fallow_config::tsconfig_dedup_key(&next)) {
+        return;
+    }
+    if let Ok(content) = fallow_io::read_guard::read_bytes_bounded(
+        &next,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) {
+        files.insert(extends_key(root, &next), normalized_text(&content));
+        frontier.push((next, next_depth));
+    }
+}
+
+fn record_reference_target(
+    root: &Path,
+    next: PathBuf,
+    next_depth: usize,
+    seen: &mut FxHashSet<PathBuf>,
+    files: &mut std::collections::BTreeMap<String, String>,
+    frontier: &mut Vec<(PathBuf, usize)>,
+) {
+    let key = fallow_config::tsconfig_dedup_key(&next);
+    if seen.contains(&key) {
+        return;
+    }
+    if let Ok(content) = fallow_io::read_guard::read_bytes_inside(
+        root,
+        &next,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    ) {
+        seen.insert(key);
+        files.insert(extends_key(root, &next), normalized_text(&content));
+        frontier.push((next, next_depth));
     }
 }
 

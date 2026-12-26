@@ -1253,3 +1253,80 @@ fn a_directory_extends_follows_the_typescript_lookup() {
         );
     }
 }
+
+/// Directory symlinks pointing to `.` in `references` and `extends` must not
+/// expand exponentially in `tsconfig_linked_files`.
+#[cfg(unix)]
+#[test]
+fn tsconfig_linked_files_terminates_on_directory_symlink_cycle() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path();
+    std::os::unix::fs::symlink(".", root.join("a")).expect("symlink a");
+    std::os::unix::fs::symlink(".", root.join("b")).expect("symlink b");
+    std::os::unix::fs::symlink(".", root.join("c")).expect("symlink c");
+    write(
+        &root.join("tsconfig.json"),
+        r#"{"extends":["./a/tsconfig.json","./b/tsconfig.json","./c/tsconfig.json"],"references":[{"path":"./a"},{"path":"./b"},{"path":"./c"}]}"#,
+    );
+
+    let linked = tsconfig_linked_files(&root.join("tsconfig.json"));
+    assert!(
+        linked.is_empty(),
+        "self-referential directory symlinks must collapse to the root config, got {linked:?}"
+    );
+}
+
+/// Directory symlinks pointing to `.` in an `extends` array must not expand
+/// exponentially in `malformed_extends_parents`.
+#[cfg(unix)]
+#[test]
+fn malformed_extends_parents_terminates_on_directory_symlink_cycle() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path();
+    std::os::unix::fs::symlink(".", root.join("a")).expect("symlink a");
+    std::os::unix::fs::symlink(".", root.join("b")).expect("symlink b");
+    std::os::unix::fs::symlink(".", root.join("c")).expect("symlink c");
+    let content = r#"{"extends":["./a/tsconfig.json","./b/tsconfig.json","./c/tsconfig.json"]}"#;
+    let tsconfig = root.join("tsconfig.json");
+    write(&tsconfig, content);
+    let value: serde_json::Value = serde_json::from_str(content).expect("valid json");
+
+    let malformed = malformed_extends_parents(&tsconfig, &value);
+    assert!(malformed.is_empty(), "got {malformed:?}");
+}
+
+/// Two package directories sharing one symlinked `tsconfig.json` must remain
+/// distinct in `tsconfig_linked_files`.
+#[cfg(unix)]
+#[test]
+fn tsconfig_linked_files_keeps_distinct_dirs_sharing_symlinked_tsconfig() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path();
+    write(&root.join("shared/tsconfig.base.json"), r"{}");
+    std::fs::create_dir_all(root.join("pkg-a")).expect("pkg-a");
+    std::fs::create_dir_all(root.join("pkg-b")).expect("pkg-b");
+    std::os::unix::fs::symlink(
+        "../shared/tsconfig.base.json",
+        root.join("pkg-a/tsconfig.json"),
+    )
+    .expect("symlink pkg-a");
+    std::os::unix::fs::symlink(
+        "../shared/tsconfig.base.json",
+        root.join("pkg-b/tsconfig.json"),
+    )
+    .expect("symlink pkg-b");
+    write(
+        &root.join("tsconfig.json"),
+        r#"{"references":[{"path":"./pkg-a"},{"path":"./pkg-b"}]}"#,
+    );
+
+    let mut linked = tsconfig_linked_files(&root.join("tsconfig.json"));
+    linked.sort();
+    assert_eq!(
+        linked,
+        vec![
+            root.join("pkg-a/tsconfig.json"),
+            root.join("pkg-b/tsconfig.json"),
+        ]
+    );
+}

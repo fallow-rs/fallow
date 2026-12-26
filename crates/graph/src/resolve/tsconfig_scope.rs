@@ -194,6 +194,24 @@ fn local_tsconfig_chain_uncached(ctx: &ResolveContext<'_>, from_file: &Path) -> 
     references.to_vec()
 }
 
+/// Maximum depth of tsconfig `references` chains walked by
+/// `collect_local_tsconfig_chain`.
+const MAX_LOCAL_TSCONFIG_CHAIN_DEPTH: usize = 16;
+
+/// Deduplication key for a tsconfig path: canonical parent directory joined
+/// with the file name, falling back to lexical normalization.
+///
+/// Keying on the canonical parent directory collapses directory-symlink cycles
+/// while keeping distinct package directories that share one symlinked config.
+fn canonical_parent_config_key(ctx: &ResolveContext<'_>, path: &Path) -> PathBuf {
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Some(canonical_parent) = ctx.canonicalize_cache.get(parent)
+    {
+        return canonical_parent.join(file_name);
+    }
+    normalize_path_lexically(path)
+}
+
 pub(super) fn collect_local_tsconfig_chain(
     ctx: &ResolveContext<'_>,
     from_file: &Path,
@@ -201,12 +219,20 @@ pub(super) fn collect_local_tsconfig_chain(
     chain: &mut Vec<PathBuf>,
     seen: &mut rustc_hash::FxHashSet<PathBuf>,
 ) {
-    // `references` paths are joined verbatim. Two references can reach one
-    // config under different `..` spellings, so the cycle check compares
-    // normalized paths. The chain keeps the joined path, and each config
-    // reads its `extends` chain through the merged reader, which resolves
-    // `paths`, `baseUrl` and `rootDirs` against the config that sets them.
-    if !seen.insert(normalize_path_lexically(tsconfig_path)) {
+    collect_local_tsconfig_chain_inner(ctx, from_file, tsconfig_path, chain, seen, 0);
+}
+
+fn collect_local_tsconfig_chain_inner(
+    ctx: &ResolveContext<'_>,
+    from_file: &Path,
+    tsconfig_path: &Path,
+    chain: &mut Vec<PathBuf>,
+    seen: &mut rustc_hash::FxHashSet<PathBuf>,
+    depth: usize,
+) {
+    if depth > MAX_LOCAL_TSCONFIG_CHAIN_DEPTH
+        || !seen.insert(canonical_parent_config_key(ctx, tsconfig_path))
+    {
         return;
     }
     let Some(json) = read_tsconfig_json_cached(ctx, tsconfig_path) else {
@@ -217,7 +243,7 @@ pub(super) fn collect_local_tsconfig_chain(
     let references = tsconfig_references_of(ctx, tsconfig_path, &json);
     for reference in references.iter() {
         if tsconfig_applies_to_file(ctx, reference, from_file) {
-            collect_local_tsconfig_chain(ctx, from_file, reference, chain, seen);
+            collect_local_tsconfig_chain_inner(ctx, from_file, reference, chain, seen, depth + 1);
         }
     }
 }
