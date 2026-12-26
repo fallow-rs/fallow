@@ -55,7 +55,6 @@ pub(super) fn unit_overlaps_diff(
     )
 }
 
-/// Drop hotspot entries whose file is not touched by the supplied diff.
 /// Return true when `diff_index` touches `path` or cannot resolve a key for it.
 pub(super) fn diff_keeps_path(
     diff_index: &fallow_output::DiffIndex,
@@ -68,6 +67,7 @@ pub(super) fn diff_keeps_path(
     }
 }
 
+/// Drop hotspot entries whose file is not touched by the supplied diff.
 pub(super) fn filter_hotspots_by_diff(
     hotspots: &mut Vec<HotspotEntry>,
     diff_index: &fallow_output::DiffIndex,
