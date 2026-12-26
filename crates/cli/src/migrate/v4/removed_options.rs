@@ -309,12 +309,12 @@ fn health_step(tokens: &[Token<'_>]) -> Option<String> {
     } else {
         "also work"
     };
-    let one_run = format!(
-        "To keep one run, set {env_list} for this command. {config_list} in the config {config_verb}, but `fallow health` and `fallow audit` then read the file too."
+    let config_sentence = format!(
+        "{config_list} in the config {config_verb}, but `fallow health` and `fallow audit` then read the file too."
     );
     if has_other_health {
         Some(format!(
-            "{HEALTH_STEP}`{joined}`. Remove these options and add the command `fallow health {joined}`. {one_run}"
+            "{HEALTH_STEP}`{joined}`. Remove these options and add the command `fallow health {joined}`. To keep the coverage data in the run without a command, set {env_list} for this command. {config_sentence}"
         ))
     } else {
         let remove = if health.len() == 1 {
@@ -323,7 +323,7 @@ fn health_step(tokens: &[Token<'_>]) -> Option<String> {
             "Remove these options."
         };
         Some(format!(
-            "{HEALTH_STEP}`{joined}`. {remove} {one_run} To use two runs, add the command `fallow health {joined}`"
+            "{HEALTH_STEP}`{joined}`. {remove} To keep one run, set {env_list} for this command. {config_sentence} To use two runs, add the command `fallow health {joined}`"
         ))
     }
 }

@@ -98,10 +98,10 @@ CONFIG_SHOW_CAUSE=""
 
 extract_config_show_cause() {
   local stdout_text="$1" err_file="$2"
-  node -e '
+  printf '%s' "$stdout_text" | node -e '
 const fs = require("node:fs");
-const stdout = process.argv[1] || "";
-const errFile = process.argv[2] || "";
+const errFile = process.argv[1] || "";
+const stdout = fs.readFileSync(0, "utf8");
 let cause = "";
 try {
   const parsed = JSON.parse(stdout);
@@ -116,23 +116,27 @@ if (!cause && errFile) {
 }
 const cleaned = cause.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "").trim().slice(0, 2000);
 process.stdout.write(cleaned);
-' "$stdout_text" "$err_file"
+' -- "$err_file"
 }
 
 resolved_type_aware_enabled() {
-  local root="$1" explicit="$2" resolved="" err_file="" rc=0
+  local root="$1" explicit="$2" resolved="" err_file="" cleanup_err=false rc=0
   CONFIG_SHOW_CAUSE=""
   command -v fallow > /dev/null 2>&1 || return 2
   local args=(config show --root "$root" --quiet)
   [ -n "$explicit" ] && args+=(--config "$explicit")
-  err_file="$(mktemp "${RUNNER_TEMP:-/tmp}/fallow-config-show.XXXXXX")"
+  if err_file="$(mktemp "${RUNNER_TEMP:-/tmp}/fallow-config-show.XXXXXX" 2> /dev/null)"; then
+    cleanup_err=true
+  else
+    err_file="/dev/null"
+  fi
   resolved="$(fallow "${args[@]}" 2> "$err_file")" || rc=$?
   if [ "$rc" -ne 0 ]; then
     CONFIG_SHOW_CAUSE="$(extract_config_show_cause "$resolved" "$err_file" || true)"
-    rm -f "$err_file"
+    [ "$cleanup_err" = true ] && rm -f "$err_file"
     return 2
   fi
-  rm -f "$err_file"
+  [ "$cleanup_err" = true ] && rm -f "$err_file"
   printf '%s' "$resolved" | node -e '
 let input = "";
 process.stdin.on("data", (chunk) => { input += chunk; });

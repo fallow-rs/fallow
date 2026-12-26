@@ -769,18 +769,20 @@ fn removed_coverage_flag_names_single_run_options_only_without_a_subcommand() {
         "unexpected combined error: {combined}"
     );
 
-    let named = parse_host_args(
-        ["fallow", "dead-code", "--coverage", "c.json"]
-            .into_iter()
-            .map(std::ffi::OsString::from)
-            .collect(),
-        &[],
-    )
-    .err()
-    .expect("dead-code --coverage should be rejected")
-    .to_string();
-    assert!(
-        !named.contains("FALLOW_COVERAGE") && named.contains("fallow health --coverage"),
-        "unexpected named error: {named}"
-    );
+    for argv in [
+        ["fallow", "dead-code", "--coverage", "c.json"],
+        ["fallow", "--coverage", "c.json", "dead-code"],
+    ] {
+        let named = parse_host_args(
+            argv.into_iter().map(std::ffi::OsString::from).collect(),
+            &[],
+        )
+        .err()
+        .expect("named-command --coverage should be rejected")
+        .to_string();
+        assert!(
+            !named.contains("FALLOW_COVERAGE") && named.contains("fallow health --coverage"),
+            "unexpected named error for {argv:?}: {named}"
+        );
+    }
 }

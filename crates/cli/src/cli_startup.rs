@@ -810,7 +810,7 @@ fn check_command_path(
     }
     Err(clap::Error::raw(
         clap::error::ErrorKind::InvalidSubcommand,
-        message,
+        format!("{message}\n"),
     ))
 }
 
@@ -869,7 +869,7 @@ pub fn parse_host_args(
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
             format!(
-                "`{}` cannot be used with `fallow {family} {target}`.",
+                "`{}` cannot be used with `fallow {family} {target}`.\n",
                 arg.get_long()
                     .map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}"))
             ),
@@ -1110,7 +1110,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     {
         return Err(handle_cli_parse_error(&clap::Error::raw(
             clap::error::ErrorKind::InvalidValue,
-            message,
+            format!("{message}\n"),
         )));
     }
     warn_deprecated_options(&deprecated_options, cli.quiet);

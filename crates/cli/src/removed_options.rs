@@ -126,20 +126,3 @@ impl RemovedValue {
 /// The removed variables and their new names.
 pub const VARIABLES: &[(&str, &str)] =
     &[("FALLOW_PRODUCTION_DUPES", "FALLOW_PRODUCTION_DUPLICATION")];
-
-#[cfg(test)]
-mod tests {
-    use super::RemovedOption;
-
-    #[test]
-    fn coverage_hint_names_single_run_inputs_only_without_a_command() {
-        let option = RemovedOption::find("--coverage").expect("coverage row exists");
-        let combined = option.hint(true);
-        assert!(combined.contains("FALLOW_COVERAGE"), "{combined}");
-        assert!(combined.contains("health.coverage"), "{combined}");
-
-        let named = option.hint(false);
-        assert!(!named.contains("FALLOW_COVERAGE"), "{named}");
-        assert!(named.contains("fallow health --coverage"), "{named}");
-    }
-}
