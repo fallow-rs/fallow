@@ -1,7 +1,8 @@
 //! Stable FNV-1a 64 fingerprints and finding identifier schemes.
 //!
-//! All fallow tools share one FNV-1a 64 implementation so finding identifiers
-//! and fingerprints stay identical across crates and across Rust releases.
+//! `fallow-types` callers share this FNV-1a 64 implementation so dead-code
+//! finding identifiers and fingerprints stay identical across Rust releases.
+//! Other crates may retain local copies until they migrate onto this module.
 
 use serde::{Deserialize, Serialize};
 
@@ -61,12 +62,6 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
 pub enum IdScheme {
     /// Dead-code finding identifier scheme (`dc1`).
     DeadCodeV1,
-    /// Code-duplication finding identifier scheme (`dup1`).
-    DuplicationV1,
-    /// Code-health finding identifier scheme (`hl1`).
-    HealthV1,
-    /// Security finding identifier scheme (`sec1`).
-    SecurityV1,
     /// Rust analysis finding identifier scheme (`rs1`).
     RustV1,
 }
@@ -77,9 +72,6 @@ impl IdScheme {
     pub const fn prefix(&self) -> &'static str {
         match self {
             Self::DeadCodeV1 => "dc1",
-            Self::DuplicationV1 => "dup1",
-            Self::HealthV1 => "hl1",
-            Self::SecurityV1 => "sec1",
             Self::RustV1 => "rs1",
         }
     }

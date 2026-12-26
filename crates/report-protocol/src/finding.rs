@@ -1,8 +1,8 @@
 //! Shared language-neutral finding, location, and action types.
 //!
-//! Every fallow analyzer maps its findings onto these contract types so
-//! downstream consumers can parse findings across languages and analysis kinds
-//! with one schema.
+//! These types define the Phase 0 target shape for language-neutral findings.
+//! No existing v1 analyzer report emits [`Finding`] yet, and [`Finding`] does
+//! not parse legacy v1 `findings[]` rows directly.
 
 use serde::{Deserialize, Serialize};
 
@@ -57,10 +57,15 @@ pub enum Language {
     /// Rust source code.
     Rust,
     /// Another source language not listed as a dedicated variant.
+    #[serde(other)]
     Other,
 }
 
 /// Source location of a finding.
+///
+/// Line numbers are 1-based and column numbers are 0-based UTF-8 byte offsets.
+/// When end coordinates are present, `(line, col)..(end_line, end_col)` forms a
+/// half-open range with an exclusive end column.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -70,13 +75,13 @@ pub struct Location {
     /// One-based start line number, when the finding points to a line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    /// Start column number, when the finding points to a column.
+    /// Zero-based UTF-8 byte column offset on `line`, when the finding points to a column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub col: Option<u32>,
     /// One-based end line number, when the finding spans a range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
-    /// End column number, when the finding spans a range.
+    /// Zero-based exclusive UTF-8 byte column offset on `end_line`, when the finding spans a range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_col: Option<u32>,
 }
@@ -116,6 +121,11 @@ impl Location {
 }
 
 /// A line-and-column text replacement in a single file.
+///
+/// Line numbers are 1-based and column numbers are 0-based UTF-8 byte offsets.
+/// The range `(start_line, start_col)..(end_line, end_col)` is half-open: the
+/// start position is inclusive and the end position is exclusive. Equal start
+/// and end coordinates represent an insertion.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -124,11 +134,11 @@ pub struct TextEdit {
     pub path: String,
     /// One-based start line of the range to replace.
     pub start_line: u32,
-    /// Start column of the range to replace.
+    /// Zero-based inclusive UTF-8 byte column offset on `start_line`.
     pub start_col: u32,
     /// One-based end line of the range to replace.
     pub end_line: u32,
-    /// End column of the range to replace.
+    /// Zero-based exclusive UTF-8 byte column offset on `end_line`.
     pub end_col: u32,
     /// Replacement text to write over the range.
     pub replacement: String,
@@ -240,7 +250,7 @@ pub struct Finding {
     /// Primary source location of the finding.
     pub location: Location,
     /// Remediation and suppression actions for this finding.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub actions: Vec<Action>,
     /// True when the finding was introduced by the current change set.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -6,10 +6,13 @@ same shape.
 
 The crate contains:
 
-- `ReportHeader`: the shared envelope header fields (`protocol_version`,
-  `schema_version`, `kind`, `version`, and `elapsed_ms`).
+- `ReportHeader`: the common header fields (`protocol_version`,
+  `schema_version`, `kind`, `version`, and `elapsed_ms`) of standard analysis
+  JSON reports.
 - `Finding`, `Location`, `Action`, `TextEdit`, `Severity`, `AnalysisKind`, and
-  `Language`: language-neutral finding and remediation types.
+  `Language`: Phase 0 target shape for language-neutral findings and
+  remediations. No existing v1 analyzer report emits `Finding` yet, and
+  `Finding` does not parse legacy v1 `findings[]` rows directly.
 - `IdScheme`, `fnv1a64_parts`, `fnv1a64_parts_hex`, and `fnv1a64_hex`: stable
   FNV-1a 64 fingerprints and versioned finding identifier formatting.
 - `ErrorOutput` and `InfoOutput`: the JSON error and info documents that a

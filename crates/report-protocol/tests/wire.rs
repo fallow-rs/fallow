@@ -193,6 +193,9 @@ fn language_serializes_in_lowercase_and_round_trips() {
         assert_eq!(to_json(&variant), wire);
         assert_eq!(from_json::<Language>(wire), variant);
     }
+
+    assert_eq!(from_json::<Language>(r#""python""#), Language::Other);
+    assert_eq!(from_json::<Language>(r#""go""#), Language::Other);
 }
 
 #[test]
@@ -268,10 +271,18 @@ fn finding_pins_wire_shape_and_round_trips() {
         r#"{"finding_id":"dc1:unused-file:9fd2d414a2a9e611","#,
         r#""rule":"unused-file","severity":"warn","analysis":"dead-code","#,
         r#""message":"File is not reachable from any entry point","#,
-        r#""location":{"path":"src/orphan.ts"}}"#
+        r#""location":{"path":"src/orphan.ts"},"actions":[]}"#
     );
     assert_eq!(to_json(&minimal), minimal_wire);
     assert_eq!(from_json::<Finding>(minimal_wire), minimal);
+
+    let omitted_actions_wire = concat!(
+        r#"{"finding_id":"dc1:unused-file:9fd2d414a2a9e611","#,
+        r#""rule":"unused-file","severity":"warn","analysis":"dead-code","#,
+        r#""message":"File is not reachable from any entry point","#,
+        r#""location":{"path":"src/orphan.ts"}}"#
+    );
+    assert_eq!(from_json::<Finding>(omitted_actions_wire), minimal);
 
     let full = Finding::new(
         "dc1:unused-export:81a349a3b9ea3b15",
@@ -333,12 +344,17 @@ fn fnv1a64_hashes_match_golden_values() {
 }
 
 #[test]
-fn id_scheme_prefixes_and_formatted_ids_match_golden_values() {
+fn id_scheme_prefixes_serde_and_formatted_ids_match_golden_values() {
     assert_eq!(IdScheme::DeadCodeV1.prefix(), "dc1");
-    assert_eq!(IdScheme::DuplicationV1.prefix(), "dup1");
-    assert_eq!(IdScheme::HealthV1.prefix(), "hl1");
-    assert_eq!(IdScheme::SecurityV1.prefix(), "sec1");
     assert_eq!(IdScheme::RustV1.prefix(), "rs1");
+
+    for (variant, wire) in [
+        (IdScheme::DeadCodeV1, r#""dead-code-v1""#),
+        (IdScheme::RustV1, r#""rust-v1""#),
+    ] {
+        assert_eq!(to_json(&variant), wire);
+        assert_eq!(from_json::<IdScheme>(wire), variant);
+    }
 
     assert_eq!(
         IdScheme::DeadCodeV1.format_id("unused-export", &["src/utils.ts", "helper"]),
@@ -348,36 +364,103 @@ fn id_scheme_prefixes_and_formatted_ids_match_golden_values() {
         IdScheme::DeadCodeV1.format_id("unused-file", &["src/orphan.ts"]),
         "dc1:unused-file:9fd2d414a2a9e611"
     );
-
-    let rs_id = IdScheme::RustV1.format_id("unused-item", &["crates/app/src/lib.rs", "helper"]);
-    assert!(rs_id.starts_with("rs1:unused-item:"));
-    assert_eq!(rs_id.len(), "rs1:unused-item:".len() + 16);
     assert_eq!(
-        rs_id,
-        format!(
-            "rs1:unused-item:{}",
-            fnv1a64_parts_hex(&["rs1", "unused-item", "crates/app/src/lib.rs", "helper"])
-        )
+        IdScheme::RustV1.format_id("unused-item", &["crates/app/src/lib.rs", "helper"]),
+        "rs1:unused-item:2f33b887a7853053"
     );
+}
+
+#[cfg(feature = "schema")]
+fn schema_enum_values(schema: &serde_json::Value) -> Vec<&str> {
+    if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array) {
+        return values
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+    }
+    schema
+        .get("oneOf")
+        .and_then(serde_json::Value::as_array)
+        .expect("enum schema has `enum` or `oneOf`")
+        .iter()
+        .filter_map(|branch| branch.get("const").and_then(serde_json::Value::as_str))
+        .collect()
 }
 
 #[cfg(feature = "schema")]
 #[test]
 fn schema_feature_generates_json_schemas_for_protocol_types() {
     for schema in [
-        schemars::schema_for!(Finding),
         schemars::schema_for!(Location),
         schemars::schema_for!(Action),
         schemars::schema_for!(TextEdit),
-        schemars::schema_for!(Severity),
-        schemars::schema_for!(AnalysisKind),
-        schemars::schema_for!(Language),
         schemars::schema_for!(ReportHeader),
-        schemars::schema_for!(IdScheme),
         schemars::schema_for!(ErrorOutput),
         schemars::schema_for!(GateOutcome),
     ] {
         let json = serde_json::to_value(&schema).expect("schema serializes to JSON");
         assert!(json.is_object(), "schema root must be a JSON object");
     }
+
+    let finding_schema =
+        serde_json::to_value(schemars::schema_for!(Finding)).expect("Finding schema serializes");
+    let required: Vec<&str> = finding_schema["required"]
+        .as_array()
+        .expect("Finding schema has required array")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for field in [
+        "finding_id",
+        "rule",
+        "severity",
+        "analysis",
+        "message",
+        "location",
+    ] {
+        assert!(
+            required.contains(&field),
+            "Finding schema must require `{field}`, got {required:?}"
+        );
+    }
+    let actions_prop = &finding_schema["properties"]["actions"];
+    assert_eq!(actions_prop["type"], "array");
+    assert_eq!(actions_prop["default"], serde_json::json!([]));
+
+    let severity_schema =
+        serde_json::to_value(schemars::schema_for!(Severity)).expect("Severity schema serializes");
+    assert_eq!(
+        schema_enum_values(&severity_schema),
+        vec!["error", "warn", "info"]
+    );
+
+    let analysis_schema = serde_json::to_value(schemars::schema_for!(AnalysisKind))
+        .expect("AnalysisKind schema serializes");
+    assert_eq!(
+        schema_enum_values(&analysis_schema),
+        vec![
+            "dead-code",
+            "duplication",
+            "health",
+            "architecture",
+            "security",
+            "mutation",
+            "coverage",
+            "flags",
+        ]
+    );
+
+    let id_scheme_schema =
+        serde_json::to_value(schemars::schema_for!(IdScheme)).expect("IdScheme schema serializes");
+    assert_eq!(
+        schema_enum_values(&id_scheme_schema),
+        vec!["dead-code-v1", "rust-v1"]
+    );
+
+    let language_schema =
+        serde_json::to_value(schemars::schema_for!(Language)).expect("Language schema serializes");
+    assert!(
+        language_schema.is_object(),
+        "Language schema must be a JSON object"
+    );
 }

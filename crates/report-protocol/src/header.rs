@@ -1,8 +1,12 @@
-//! Shared envelope header fields carried by every fallow JSON report.
+//! Common envelope header fields of standard analysis JSON reports.
 
 use serde::{Deserialize, Serialize};
 
-/// Common header fields shared by fallow JSON report envelopes.
+/// Common header fields of standard analysis JSON report envelopes.
+///
+/// Commands that emit specialized envelopes (such as `fix`, `trace`, and
+/// `review-envelope`) omit fields like `version` or `elapsed_ms` and do not
+/// use this struct.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
