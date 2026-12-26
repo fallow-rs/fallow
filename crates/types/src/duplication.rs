@@ -719,11 +719,8 @@ pub struct TestHarnessDuplicationProfile {
     /// sorted for deterministic output. Used when recomputing production-only
     /// coverage so test instances never count against production totals.
     /// Omitted when empty.
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        serialize_with = "serde_path::serialize_vec"
-    )]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "serde_path::serialize_vec")]
     pub mixed_test_files: Vec<PathBuf>,
 }
 
