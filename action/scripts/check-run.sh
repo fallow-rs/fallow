@@ -126,10 +126,12 @@ if [ -z "${GH_TOKEN:-}" ]; then
 fi
 
 POST_DECISION_FILE="$PR_DECISION_FILE"
-# The workflow annotations step marks each finding on the diff when it runs.
-# Strip annotations on a copy so findings do not appear twice while keeping
-# fallow-pr-decision.json intact for downstream steps and uploaded artifacts.
-if [ "${FALLOW_WORKFLOW_ANNOTATIONS:-false}" = "true" ]; then
+# Strip check-run annotations on a copy when workflow annotations already mark
+# the diff, when annotations are disabled, or when review comments replace them.
+# Keep fallow-pr-decision.json intact for downstream steps and uploaded artifacts.
+if [ "${FALLOW_WORKFLOW_ANNOTATIONS:-false}" = "true" ] \
+    || [ "${INPUT_ANNOTATIONS:-true}" = "false" ] \
+    || [ "${INPUT_REVIEW_COMMENTS:-false}" = "true" ]; then
   if jq '.annotations = []' "$PR_DECISION_FILE" > "$CHECK_RUN_DECISION_FILE"; then
     _FALLOW_RECORDED_ARTIFACTS+=("$CHECK_RUN_DECISION_FILE")
     POST_DECISION_FILE="$CHECK_RUN_DECISION_FILE"

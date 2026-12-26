@@ -107,11 +107,11 @@ inputs:
     required: false
     default: 'https://api.fallow.cloud'
   annotations:
-    description: 'Show inline findings with fallow report --format github-annotations. GitHub can show an annotation of an earlier run on the same commit: see "Annotation lifetime" in action/README.md.'
+    description: 'Show inline findings with fallow report --format github-annotations. Set false to omit both workflow annotations and Fallow check-run annotations. GitHub can show an annotation of an earlier run on the same commit: see "Annotation lifetime" in action/README.md.'
     required: false
     default: 'true'
   review-comments:
-    description: 'Post findings as inline PR review comments with rich markdown formatting (code blocks, tables, links, suggestions). Creates a single review per run. Automatically disables plain-text annotations when enabled.'
+    description: 'Post findings as inline PR review comments with rich markdown formatting (code blocks, tables, links, suggestions). Creates a single review per run. Automatically disables workflow annotations and Fallow check-run annotations when enabled.'
     required: false
     default: 'false'
   review-guidance:
@@ -900,6 +900,8 @@ runs:
         FALLOW_DIFF_FILTER: ${{ inputs.diff-filter }}
         FALLOW_ARTIFACTS_DIR: ${{ inputs.artifacts-dir }}
         FALLOW_PRE_RENDERED_DECISION: ${{ steps.comment.outputs.decision_file }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_REVIEW_COMMENTS: ${{ inputs.review-comments }}
         # The inline annotations step marks each finding on the diff when it
         # runs, so the check run leaves out its own copy under the same rule.
         FALLOW_WORKFLOW_ANNOTATIONS: ${{ inputs.annotations == 'true' && inputs.review-comments != 'true' && inputs.command != 'fix' && inputs.command != 'security' && steps.analyze.outputs.findings != '' && (steps.analyze.outputs.findings != '0' || steps.mutation.outputs.report_rendered == 'true') }}

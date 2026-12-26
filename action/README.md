@@ -225,11 +225,10 @@ steps:
   - uses: fallow-rs/fallow@v4
     with:
       review-comments: true
-      check-run: false
 ```
 
-- `review-comments: true` posts review comments instead of workflow annotations. The action resolves the thread of a finding that a later run does not report.
-- `check-run: false` is necessary when `comment: true` is set and the job has `checks: write`. The Fallow check run otherwise holds its own annotations.
+- `review-comments: true` posts review comments instead of workflow annotations or check-run annotations. The action resolves the thread of a finding that a later run does not report.
+- When `review-comments: true` or `annotations: false` is set, the `Fallow` check run omits inline annotations and keeps its conclusion, summary, and gate rows.
 - A pull request from a fork normally has a read-only token, so the action cannot post review comments there. It prints a warning and writes no annotations instead.
 
 ## Mutation testing
