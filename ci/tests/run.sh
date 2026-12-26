@@ -838,8 +838,7 @@ SELECTIONS
 for args in $'--no-cache\n--fail-on-parse-error' $'--no-cache\r\n\r\n  --fail-on-parse-error' $'\n  --no-cache\n\t--fail-on-parse-error\n'; do
   rm -f "$RUNNER_TMP/argv"
   args="$args *"
-  out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_ARGS="$args" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json")
-  if [ "$?" = 0 ]; then
+  if out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_ARGS="$args" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json"); then
     assert_contains "$(cat "$RUNNER_TMP/argv")" $'--no-cache\n--fail-on-parse-error\n*' "pass each line and keep a literal star"
   else
     fail "pass each line and keep a literal star" "$out"
