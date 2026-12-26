@@ -735,6 +735,22 @@ ONLY_ANALYSES --only-analyses dead-code,duplication
 SKIP_ANALYSES --skip-analyses duplication,health audit
 SELECTIONS
 
+for args in $'--no-cache\n--fail-on-parse-error' $'--no-cache\r\n\r\n  --fail-on-parse-error' $'\n  --no-cache\n\t--fail-on-parse-error\n'; do
+  rm -f "$RUNNER_TMP/argv"
+  args="$args *"
+  if out=$(cd "$RUNNER_TMP" && env PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json" \
+    INPUT_COMMAND=dead-code INPUT_ARGS="$args" INPUT_ROOT=. \
+    GITHUB_ENV="$RUNNER_TMP/env" GITHUB_OUTPUT="$RUNNER_TMP/output" \
+    bash "$DIR/../scripts/analyze.sh" 2>&1); then
+    assert_contains "$(cat "$RUNNER_TMP/argv")" $'--no-cache\n--fail-on-parse-error\n*' "pass each line and keep a literal star"
+  else
+    fail "pass each line and keep a literal star" "$out"
+  fi
+done
+
+out=$(INPUT_ARGS=$'--no-cache\n--summary' bash "$DIR/../scripts/check-inputs.sh" 2>&1)
+assert_contains "rc=$?" "rc=2" "reject --summary on a later line"
+
 run_fix_preview() {
   rm -f "$RUNNER_TMP/argv"
   (cd "$RUNNER_TMP" && PATH="$RUNNER_TMP/bin:$PATH" MOCK_GATE_ENVELOPE="$FIXTURES/fix.json" \
@@ -748,7 +764,7 @@ if [ "$?" = 0 ] && grep -qx -- '--dry-run' "$RUNNER_TMP/argv" && ! grep -Eq '^--
 else
   fail "fix requests a preview" "$out"
 fi
-for option in "" "--yes" "--force" "--plan preview.json" "--plan=preview.json"; do
+for option in "" "--yes" $'--no-cache\n--yes' "--force" "--plan preview.json" "--plan=preview.json"; do
   dry_run=true
   [ -n "$option" ] || dry_run=false
   out=$(run_fix_preview "$dry_run" "$option")
@@ -2178,26 +2194,30 @@ CC_RC=$?
   || fail "analyze.sh: pull_request_target completes when static config succeeds" "got $CC_RC"
 assert_not_contains "$(cat "$CC_WORK/args.log")" "--code-config" \
   "analyze.sh: pull_request_target stays compatible with 4.0.x CLIs (env-only deny)"
-assert_eq "$(cat "$CC_WORK/env.log")" "deny" \
-  "analyze.sh: pull_request_target overrides FALLOW_CODE_CONFIG=allow to deny"
+if [ "$(cat "$CC_WORK/env.log")" = deny ]; then
+  pass "analyze.sh: pull_request_target overrides FALLOW_CODE_CONFIG=allow to deny"
+else
+  fail "analyze.sh: pull_request_target must set FALLOW_CODE_CONFIG to deny" "$(cat "$CC_WORK/env.log")"
+fi
 
-# pull_request_target refuses explicit --code-config allow in args
-(
-  cd "$CC_WORK/repo" || exit 1
-  PATH="$CC_WORK/bin:$PATH" \
-    CC_ARGS_LOG="$CC_WORK/args2.log" \
-    CC_ENV_LOG="$CC_WORK/env2.log" \
-    GITHUB_OUTPUT="$CC_WORK/github_output2" \
-    EVENT_NAME="pull_request_target" \
-    INPUT_ROOT="." \
-    INPUT_COMMAND="dead-code" \
-    INPUT_ARGS="--code-config allow" \
-    FALLOW_SCOPE_CHANGED_SINCE="" \
-    bash "$SCRIPTS_DIR/analyze.sh" >/dev/null 2>&1
-)
-CC_ALLOW_RC=$?
-[ "$CC_ALLOW_RC" -eq 2 ] && pass "analyze.sh: pull_request_target refuses --code-config allow with exit 2" \
-  || fail "analyze.sh: pull_request_target refuses --code-config allow with exit 2" "got $CC_ALLOW_RC"
+for args in "--code-config allow" $'--no-cache\n--code-config allow'; do
+  (
+    cd "$CC_WORK/repo" || exit 1
+    PATH="$CC_WORK/bin:$PATH" \
+      CC_ARGS_LOG="$CC_WORK/args2.log" \
+      CC_ENV_LOG="$CC_WORK/env2.log" \
+      GITHUB_OUTPUT="$CC_WORK/github_output2" \
+      EVENT_NAME="pull_request_target" \
+      INPUT_ROOT="." \
+      INPUT_COMMAND="dead-code" \
+      INPUT_ARGS="$args" \
+      FALLOW_SCOPE_CHANGED_SINCE="" \
+      bash "$SCRIPTS_DIR/analyze.sh" >/dev/null 2>&1
+  )
+  CC_ALLOW_RC=$?
+  [ "$CC_ALLOW_RC" -eq 2 ] && pass "analyze.sh: pull_request_target refuses --code-config allow with exit 2" \
+    || fail "analyze.sh: pull_request_target refuses --code-config allow with exit 2" "got $CC_ALLOW_RC"
+done
 rm -rf "$CC_WORK"
 
 # --- Change scope step ---

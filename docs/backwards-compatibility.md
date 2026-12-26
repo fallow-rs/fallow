@@ -2,6 +2,35 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Baseline comparisons and CI arguments (2026-12-26)
+
+A run that reads and saves the same file compares with the previous file.
+A missing comparison file gives exit code 2. For the first save, omit the
+comparison options. For dead code, architecture and duplication,
+`--save-baseline` saves the complete set after the comparison.
+This includes new findings that cause exit code 1.
+
+A failed or skipped regression check keeps the saved counts, also with
+`--report-only`. To accept the current counts, save them without
+`--fail-on-regression`. This rule also applies to `flags --retirement`
+and `project info --entry-weight`.
+
+Regression files keep schema version 3. The optional `count_settings` array
+records production mode, entry exports, cascade visibility and the use of
+a findings baseline. A mismatch gives exit code 2. Older files without this
+array still work. Fallow prints a note unless the user sets `--quiet`.
+
+The gate and percentage tolerance use the saved total for the rules that
+the run can report. Each counted collection has a field in `dead_code`.
+If an older file contains unnamed findings, `--only-rules` or `--skip-rules`
+can give exit code 2. A full run keeps the unnamed counts even if the
+configuration disables a rule. Save new counts with the same options
+and `--save-regression-baseline`.
+
+The GitHub Action and GitLab template split `args` and `FALLOW_ARGS` at
+spaces, tabs and line ends. All lines pass through the same checks.
+Remove comments from these values. The scripts treat `#` as an argument.
+
 ## Optional `creditMergedNamespaces` configuration in v4.1 (2026-12-26)
 
 `FallowConfig` adds an optional `creditMergedNamespaces` boolean (default `false`).

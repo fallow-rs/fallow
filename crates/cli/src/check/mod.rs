@@ -552,29 +552,6 @@ fn warn_scoped_regression_save(opts: &CheckOptions<'_>) {
     );
 }
 
-fn save_check_regression_baseline(
-    opts: &CheckOptions<'_>,
-    results: &AnalysisResults,
-    analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
-) -> Result<Option<regression::CheckCounts>, ExitCode> {
-    let counts = match opts.regression_opts.save_target {
-        regression::SaveRegressionTarget::None => return Ok(None),
-        regression::SaveRegressionTarget::File(save_path) => {
-            let counts = regression::CheckCounts::from_results(results);
-            regression::save_regression_baseline_with_identity(
-                save_path,
-                opts.root,
-                Some(&counts),
-                None,
-                opts.output,
-                analysis_identity,
-            )?;
-            counts
-        }
-    };
-    Ok(Some(counts))
-}
-
 fn build_shared_parse_data(
     results: fallow_engine::health::SharedDeadCodeResults<'_>,
     trace_graph: Option<fallow_engine::module_graph::RetainedModuleGraph>,
@@ -593,8 +570,7 @@ fn build_shared_parse_data(
     )
 }
 
-/// Warn on a scoped regression save, persist any configured regression
-/// baseline, then compare the counts.
+/// Compare with the saved counts before a successful run can replace them.
 fn resolve_check_regression(
     opts: &CheckOptions<'_>,
     config: &ResolvedConfig,
@@ -602,19 +578,14 @@ fn resolve_check_regression(
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
     syntactic_fallback: bool,
 ) -> Result<Option<RegressionOutcome>, ExitCode> {
-    warn_scoped_regression_save(opts);
-
-    let just_saved_baseline = save_check_regression_baseline(opts, results, analysis_identity)?;
-
-    if !opts.regression_opts.fail_on_regression {
+    if !opts.regression_opts.fail_on_regression
+        && matches!(
+            opts.regression_opts.save_target,
+            regression::SaveRegressionTarget::None
+        )
+    {
         return Ok(None);
     }
-    let config_baseline_ref = just_saved_baseline.as_ref().map(|counts| {
-        let mut baseline = counts.to_config_baseline();
-        baseline.analysis_identity = analysis_identity.clone();
-        baseline
-    });
-    let config_baseline = config_baseline_ref.as_ref();
     let selectors = opts.surface.replay_selectors(opts.filters);
     let mut regression_opts = opts.regression_opts;
     regression_opts.args.selectors = &selectors;
@@ -628,14 +599,40 @@ fn resolve_check_regression(
         CheckSurface::Architecture(_) => ArchitectureSelection::Only,
         CheckSurface::DeadCode => opts.filters.architecture_selection,
     };
-    regression::compare_check_regression_with_identity(
+    let scope = fallow_engine::programmatic::gates::CountScope::new(
+        config,
+        opts.filters.selection,
+        architecture,
+        opts.baseline.is_some(),
+    );
+    let outcome = regression::compare_check_regression_with_identity(
         results,
         &regression_opts,
-        config_baseline,
+        None,
         analysis_identity,
-        opts.surface.command(),
-        architecture,
-    )
+        (opts.run.run().command() != fallow_config::CommandKind::Combined)
+            .then_some(opts.surface.command()),
+        &scope,
+    )?;
+    if let regression::SaveRegressionTarget::File(path) = regression_opts.save_target {
+        if matches!(outcome, None | Some(RegressionOutcome::Pass { .. })) {
+            warn_scoped_regression_save(opts);
+            regression::save_regression_baseline_with_identity(
+                path,
+                opts.root,
+                Some((
+                    regression::CheckCounts::from_results(results),
+                    scope.settings(),
+                )),
+                None,
+                opts.output,
+                analysis_identity,
+            )?;
+        } else {
+            regression::note_kept_regression_baseline(path);
+        }
+    }
+    Ok(outcome)
 }
 
 struct CheckCompletionInput<'a> {
@@ -1617,15 +1614,15 @@ fn handle_baseline(
     results: &mut fallow_types::results::AnalysisResults,
     io: &BaselineIo<'_>,
 ) -> Result<Option<LoadedBaselineStaleness>, ExitCode> {
-    if let Some(baseline_path) = io.save_path {
-        save_baseline_file(results, baseline_path, io)?;
+    let complete = io.load_path.zip(io.save_path).map(|_| results.clone());
+    let staleness = io
+        .load_path
+        .map(|path| load_and_compare_baseline(results, path, io))
+        .transpose()?;
+    if let Some(path) = io.save_path {
+        save_baseline_file(complete.as_ref().unwrap_or(results), path, io)?;
     }
-
-    if let Some(baseline_path) = io.load_path {
-        return load_and_compare_baseline(results, baseline_path, io).map(Some);
-    }
-
-    Ok(None)
+    Ok(staleness)
 }
 
 mod baseline_scope;

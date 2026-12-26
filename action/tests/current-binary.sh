@@ -30,6 +30,20 @@ for INPUT_COMMAND in dead-code architecture duplication health audit '' fix; do
   test -s "$work/${INPUT_COMMAND:-combined}.md"
 done
 
+# A parse error must fail the gate on any argument line.
+mkdir -p "$work/broken/src"
+echo '{"name":"broken","main":"src/index.ts"}' > "$work/broken/package.json"
+echo 'export const x = ;' > "$work/broken/src/index.ts"
+for args in "--no-cache" "--no-cache --fail-on-parse-error" $'--no-cache\n--fail-on-parse-error'; do
+  expected=1
+  if [ "$args" = "--no-cache" ]; then expected=0; fi
+  rc=0
+  INPUT_COMMAND=dead-code INPUT_ROOT="$work/broken" INPUT_REPORT_ONLY=false INPUT_ARGS="$args" \
+    bash action/scripts/analyze.sh || rc=$?
+  test "$rc" = "$expected"
+  jq -e --argjson expected "$expected" '.exit_code == $expected' "$file" >/dev/null
+done
+
 # The default gate counts warnings in the report without failing the job.
 echo '{"rules":{"unused-export":"warn"}}' > "$work/rules.json"
 INPUT_COMMAND=dead-code INPUT_ONLY_RULES=unused-export INPUT_CONFIG="$work/rules.json" \
@@ -184,8 +198,19 @@ done
 INPUT_REPORT_ONLY=true audit_event 1 push 0 0
 REF_TYPE=tag audit_event 1 push 2 0
 # The skipped verdict does not hide a requested file that Fallow could not write.
-INPUT_ARGS="--json-file /dev/full" audit_event 1 push 2 0
-grep -F "Error: failed to write /dev/full for --json-file" "$work/event.log"
+(
+  target=/dev/full
+  if [ ! -c "$target" ]; then
+    # macOS has no /dev/full. Fallow can open the file but cannot replace it.
+    mkdir "$work/readonly"
+    target="$work/readonly/report.json"
+    touch "$target"
+    chmod 555 "$work/readonly"
+    trap 'chmod 755 "$work/readonly"' EXIT
+  fi
+  INPUT_ARGS="--json-file $target" audit_event 1 push 2 0
+  grep -F "Error: failed to write $target for --json-file" "$work/event.log"
+)
 # These events have a base, so a missing base still fails the step.
 audit_event 1 pull_request 2 0
 audit_event 1 merge_group 2 0

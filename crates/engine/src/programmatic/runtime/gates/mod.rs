@@ -1,6 +1,8 @@
 //! Gate decisions for the command hosts and typed reports.
 pub(super) mod aggregate;
 pub mod baseline;
+mod count_scope;
+pub use count_scope::CountScope;
 /// Schema and per-rule counts of the regression file.
 pub mod counts;
 pub mod grouping;
@@ -109,22 +111,21 @@ pub fn count_to_i64(count: usize) -> i64 {
 /// Compare finding counts in the same scope as the report.
 pub fn compare_counts(
     results: &fallow_types::results::AnalysisResults,
-    mut baseline_counts: counts::CheckCounts,
+    baseline_counts: counts::CheckCounts,
     tolerance: Tolerance,
     embedded: bool,
     architecture: ArchitectureSelection,
 ) -> Result<RegressionOutcome, &'static str> {
+    CountScope::from(architecture).compare(results, baseline_counts, None, tolerance, embedded)
+}
+
+fn compare_totals(
+    results: &fallow_types::results::AnalysisResults,
+    baseline_counts: &counts::CheckCounts,
+    tolerance: Tolerance,
+    embedded: bool,
+) -> RegressionOutcome {
     use counts::CheckCounts;
-    baseline_counts.select_architecture(architecture);
-    if results.misplaced_dependencies_hidden.is_some()
-        && (baseline_counts.type_only_dependencies > 0
-            || baseline_counts.test_only_dependencies > 0
-            || baseline_counts.dev_dependencies_in_production > 0)
-    {
-        return Err(
-            "The regression baseline includes misplaced dependencies. Use --only-rules unused-deps,misplaced-deps for the v3 selection or save a new baseline with --only-rules unused-deps.",
-        );
-    }
     let current_total = results.total_findings();
     let baseline_total = baseline_counts.total_findings;
 
@@ -136,17 +137,17 @@ pub fn compare_counts(
                 CheckCounts::from_config_baseline(&current_counts.to_config_baseline());
         }
         let type_deltas = baseline_counts.deltas(&current_counts);
-        Ok(RegressionOutcome::Exceeded {
+        RegressionOutcome::Exceeded {
             baseline_total,
             current_total,
             tolerance,
             type_deltas,
-        })
+        }
     } else {
-        Ok(RegressionOutcome::Pass {
+        RegressionOutcome::Pass {
             baseline_total,
             current_total,
-        })
+        }
     }
 }
 
@@ -919,7 +920,7 @@ pub(super) fn apply_regression(
     output: &mut fallow_output::runtime_output::DeadCodeProgrammaticOutput,
     request: &RegressionOptions,
     resolved: &crate::programmatic::ProgrammaticAnalysisContext,
-    selection: ArchitectureSelection,
+    scope: &CountScope,
     files: &[std::path::PathBuf],
     advisory: bool,
 ) -> Result<(), fallow_output::ProgrammaticError> {
@@ -970,8 +971,19 @@ pub(super) fn apply_regression(
         let counts = baseline
             .dead_code
             .ok_or_else(|| invalid("regression baseline has no dead_code data".into()))?;
-        compare_counts(&report.results, counts, request.tolerance, false, selection)
-            .map_err(|message| invalid(message.into()))?
+        scope
+            .compare(
+                &report.results,
+                counts,
+                baseline.count_settings.as_deref(),
+                request.tolerance,
+                false,
+            )
+            .map_err(|message| {
+                invalid(format!(
+                    "{message} Save new counts with --save-regression-baseline."
+                ))
+            })?
     };
     report.regression = Some(regression_output(&outcome));
     report.gate_outcomes.get_or_insert_default().insert_if(

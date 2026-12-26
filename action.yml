@@ -79,7 +79,7 @@ inputs:
     required: false
     default: ''
   args:
-    description: 'Additional arguments to pass to fallow (space-separated)'
+    description: 'Separate extra arguments with spaces or line ends.'
     required: false
     default: ''
   artifacts-dir:

@@ -1,6 +1,6 @@
 use fallow_types::results::AnalysisResults;
 
-use super::ArchitectureSelection;
+use fallow_types::rules::RuleSet;
 
 /// Regression baseline: stores finding counts per type for comparison.
 ///
@@ -26,6 +26,9 @@ pub struct RegressionBaseline {
     /// Compatibility identity for the analysis that produced these counts.
     #[serde(default)]
     pub analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity,
+    /// Settings that affect the total. Older files omit this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_settings: Option<Vec<String>>,
     /// Dead code finding counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead_code: Option<CheckCounts>,
@@ -88,8 +91,6 @@ impl EntryWeightCounts {
 /// Version of the saved count format.
 pub const REGRESSION_SCHEMA_VERSION: u32 = 3;
 
-/// Per-type finding counts for dead code analysis.
-///
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "serde skip_serializing_if requires a reference"
@@ -98,257 +99,164 @@ const fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
-/// All fields use `#[serde(default)]` for forward compatibility: when fallow adds a new
-/// rule, old baselines will deserialize with the new field defaulting to zero
-/// instead of failing.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct CheckCounts {
-    #[serde(default)]
-    /// Count of total findings.
-    pub total_findings: usize,
-    #[serde(default)]
-    /// Count of unused files.
-    pub unused_files: usize,
-    #[serde(default)]
-    /// Count of unused exports.
-    pub unused_exports: usize,
-    #[serde(default)]
-    /// Count of unused types.
-    pub unused_types: usize,
-    #[serde(default)]
-    /// Count of unused dependencies.
-    pub unused_dependencies: usize,
-    #[serde(default)]
-    /// Count of unused dev dependencies.
-    pub unused_dev_dependencies: usize,
-    #[serde(default)]
-    /// Count of unused optional dependencies.
-    pub unused_optional_dependencies: usize,
-    #[serde(default)]
-    /// Count of unused enum members.
-    pub unused_enum_members: usize,
-    #[serde(default)]
-    /// Count of unused class members.
-    pub unused_class_members: usize,
-    #[serde(default)]
-    /// Count of unused namespace members.
-    pub unused_namespace_members: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of unused protected class members.
-    pub unused_protected_class_members: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of namespace escapes.
-    pub namespace_escapes: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of test only exports.
-    pub test_only_exports: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of test only files.
-    pub test_only_files: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of unconsumed workspace exports.
-    pub unconsumed_workspace_exports: usize,
-    /// Count of unused package.json #imports keys.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub unused_package_imports: usize,
-    /// Count of missing package.json imports/exports targets.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub missing_package_targets: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    /// Count of low signal tests.
-    pub low_signal_tests: usize,
-    #[serde(default)]
-    /// Count of unused store members.
-    pub unused_store_members: usize,
-    #[serde(default)]
-    /// Count of unprovided injects.
-    pub unprovided_injects: usize,
-    #[serde(default)]
-    /// Count of unrendered components.
-    pub unrendered_components: usize,
-    #[serde(default)]
-    /// Count of unused component props.
-    pub unused_component_props: usize,
-    #[serde(default)]
-    /// Count of absent component props.
-    pub absent_component_props: usize,
-    /// Absent while zero, so a baseline without the opt-in rule keeps its shape.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub constant_parameters: usize,
-    #[serde(default)]
-    /// Count of unused component emits.
-    pub unused_component_emits: usize,
-    #[serde(default)]
-    /// Count of unused component inputs.
-    pub unused_component_inputs: usize,
-    #[serde(default)]
-    /// Count of unused component outputs.
-    pub unused_component_outputs: usize,
-    #[serde(default)]
-    /// Count of unused svelte events.
-    pub unused_svelte_events: usize,
-    #[serde(default)]
-    /// Count of unused effect layers.
-    pub unused_effect_layers: usize,
-    #[serde(default)]
-    /// Count of unused tagged errors.
-    pub unused_tagged_errors: usize,
-    #[serde(default)]
-    /// Count of unproduced catch tags.
-    pub unproduced_catch_tags: usize,
-    #[serde(default)]
-    /// Count of unused server actions.
-    pub unused_server_actions: usize,
-    #[serde(default)]
-    /// Count of unused load data keys.
-    pub unused_load_data_keys: usize,
-    #[serde(default)]
-    /// Count of unresolved imports.
-    pub unresolved_imports: usize,
-    #[serde(default)]
-    /// Count of unlisted dependencies.
-    pub unlisted_dependencies: usize,
-    #[serde(default)]
-    /// Count of unlisted binaries.
-    pub unlisted_binaries: usize,
-    #[serde(default)]
-    /// Count of duplicate exports.
-    pub duplicate_exports: usize,
-    #[serde(default)]
-    /// Count of duplicate export aliases.
-    pub duplicate_export_aliases: usize,
-    #[serde(default)]
-    /// Count of circular dependencies.
-    pub circular_dependencies: usize,
-    #[serde(default)]
-    /// Count of re export cycles.
-    pub re_export_cycles: usize,
-    #[serde(default)]
-    /// Count of package cycles.
-    pub package_cycles: usize,
-    #[serde(default)]
-    /// Count of type only dependencies.
-    pub type_only_dependencies: usize,
-    #[serde(default)]
-    /// Count of test only dependencies.
-    pub test_only_dependencies: usize,
-    #[serde(default)]
-    /// Count of dev dependencies in production.
-    pub dev_dependencies_in_production: usize,
-    #[serde(default)]
-    /// Count of boundary violations.
-    pub boundary_violations: usize,
-    #[serde(default)]
-    /// Count of boundary coverage violations.
-    pub boundary_coverage_violations: usize,
-    #[serde(default)]
-    /// Count of boundary call violations.
-    pub boundary_call_violations: usize,
-    #[serde(default)]
-    /// Count of policy violations.
-    pub policy_violations: usize,
+// Keep the file fields, totals and deltas in one list. The component health
+// rules contribute only the findings that the run enforces.
+macro_rules! for_each_count {
+    ($($(#[$attr:meta])* $field:ident $(=> $counter:ident)?,)+) => {
+        /// Saved finding counts. Older files supply zero for absent fields.
+        #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+        #[serde(default)]
+        pub struct CheckCounts {
+            /// Total before the comparison selects the applicable rules.
+            pub total_findings: usize,
+            $(
+                #[doc = concat!("Count of `", stringify!($field), "` findings.")]
+                $(#[$attr])*
+                pub $field: usize,
+            )+
+        }
+
+        impl CheckCounts {
+            const EMPTY: Self = Self { total_findings: 0, $($field: 0,)+ };
+
+            /// Count each category in the filtered report.
+            #[must_use]
+            pub const fn from_results(results: &AnalysisResults) -> Self {
+                Self {
+                    total_findings: results.total_findings(),
+                    $($field: for_each_count!(@count results, $field $(, $counter)?),)+
+                }
+            }
+
+            pub(super) fn unnamed_findings(&self) -> usize {
+                self.total_findings$(.saturating_sub(self.$field))+
+            }
+
+            pub(super) fn retain(&mut self, reported: RuleSet, unnamed: usize) {
+                self.total_findings = unnamed;
+                $(
+                    retain_count(&mut self.$field, &mut self.total_findings, stringify!($field), reported);
+                )+
+            }
+
+            /// Return the change in each count that differs.
+            pub fn deltas(&self, current: &Self) -> Vec<(&'static str, i64)> {
+                let mut deltas = Vec::new();
+                $(push_count_delta(&mut deltas, stringify!($field), self.$field, current.$field);)+
+                deltas
+            }
+        }
+    };
+    (@count $results:ident, $field:ident) => { $results.$field.len() };
+    (@count $results:ident, $field:ident, $counter:ident) => { $results.$counter() };
+}
+
+for_each_count! {
+    unused_files,
+    unused_exports,
+    unused_types,
+    unused_dependencies,
+    unused_dev_dependencies,
+    unused_optional_dependencies,
+    unused_enum_members,
+    unused_class_members,
+    unused_namespace_members,
+    #[serde(skip_serializing_if = "is_zero")]
+    unused_protected_class_members,
+    #[serde(skip_serializing_if = "is_zero")]
+    namespace_escapes,
+    #[serde(skip_serializing_if = "is_zero")]
+    test_only_exports,
+    #[serde(skip_serializing_if = "is_zero")]
+    test_only_files,
+    #[serde(skip_serializing_if = "is_zero")]
+    unconsumed_workspace_exports,
+    #[serde(skip_serializing_if = "is_zero")]
+    unused_package_imports,
+    #[serde(skip_serializing_if = "is_zero")]
+    missing_package_targets,
+    #[serde(skip_serializing_if = "is_zero")]
+    low_signal_tests,
+    unused_store_members,
+    unprovided_injects,
+    unrendered_components,
+    unused_component_props,
+    absent_component_props,
+    #[serde(skip_serializing_if = "is_zero")]
+    constant_parameters,
+    unused_component_emits,
+    unused_component_inputs,
+    unused_component_outputs,
+    unused_svelte_events,
+    unused_effect_layers,
+    unused_tagged_errors,
+    unproduced_catch_tags,
+    unused_server_actions,
+    unused_load_data_keys,
+    unresolved_imports,
+    unlisted_dependencies,
+    unlisted_binaries,
+    duplicate_exports,
+    duplicate_export_aliases,
+    circular_dependencies,
+    re_export_cycles,
+    package_cycles,
+    type_only_dependencies,
+    test_only_dependencies,
+    dev_dependencies_in_production,
+    boundary_violations,
+    boundary_coverage_violations,
+    boundary_call_violations,
+    policy_violations,
+    #[serde(skip_serializing_if = "is_zero")]
+    private_type_leaks,
+    #[serde(skip_serializing_if = "is_zero")]
+    deprecated_exports_in_use,
+    #[serde(skip_serializing_if = "is_zero")]
+    stale_suppressions,
+    #[serde(skip_serializing_if = "is_zero")]
+    unused_catalog_entries,
+    #[serde(skip_serializing_if = "is_zero")]
+    empty_catalog_groups,
+    #[serde(skip_serializing_if = "is_zero")]
+    unresolved_catalog_references,
+    #[serde(skip_serializing_if = "is_zero")]
+    unused_dependency_overrides,
+    #[serde(skip_serializing_if = "is_zero")]
+    misconfigured_dependency_overrides,
+    #[serde(skip_serializing_if = "is_zero")]
+    invalid_client_exports,
+    #[serde(skip_serializing_if = "is_zero")]
+    mixed_client_server_barrels,
+    #[serde(skip_serializing_if = "is_zero")]
+    misplaced_directives,
+    #[serde(skip_serializing_if = "is_zero")]
+    route_collisions,
+    #[serde(skip_serializing_if = "is_zero")]
+    dynamic_segment_name_conflicts,
+    #[serde(skip_serializing_if = "is_zero")]
+    prop_drilling_chains => enforced_prop_drilling_count,
+    #[serde(skip_serializing_if = "is_zero")]
+    thin_wrappers => enforced_thin_wrapper_count,
+    #[serde(skip_serializing_if = "is_zero")]
+    duplicate_prop_shapes => enforced_duplicate_prop_shape_count,
+}
+
+fn retain_count(count: &mut usize, total: &mut usize, key: &str, reported: RuleSet) {
+    if *count == 0 {
+        return;
+    }
+    if RuleSet::for_result_key(key).is_some_and(|rules| !reported.intersection(rules).is_empty()) {
+        *total = total.saturating_add(*count);
+    } else {
+        *count = 0;
+    }
 }
 
 impl CheckCounts {
-    /// Keep the counts of the rules that the run reports. A mixed baseline then
-    /// has the same rules as a dead-code run or an architecture run.
-    pub fn select_architecture(&mut self, selection: ArchitectureSelection) {
-        if selection == ArchitectureSelection::All {
-            return;
-        }
-        let mut architecture = Self::default();
-        for (count, kept) in [
-            (
-                &mut self.circular_dependencies,
-                &mut architecture.circular_dependencies,
-            ),
-            (
-                &mut self.re_export_cycles,
-                &mut architecture.re_export_cycles,
-            ),
-            (&mut self.package_cycles, &mut architecture.package_cycles),
-            (
-                &mut self.boundary_violations,
-                &mut architecture.boundary_violations,
-            ),
-            (
-                &mut self.boundary_coverage_violations,
-                &mut architecture.boundary_coverage_violations,
-            ),
-            (
-                &mut self.boundary_call_violations,
-                &mut architecture.boundary_call_violations,
-            ),
-            (
-                &mut self.policy_violations,
-                &mut architecture.policy_violations,
-            ),
-        ] {
-            *kept = std::mem::take(count);
-            architecture.total_findings = architecture.total_findings.saturating_add(*kept);
-        }
-        if selection == ArchitectureSelection::Only {
-            *self = architecture;
-        } else {
-            self.total_findings = self
-                .total_findings
-                .saturating_sub(architecture.total_findings);
-        }
-    }
-
-    #[must_use]
-    /// Count each category in the filtered report.
-    pub const fn from_results(results: &AnalysisResults) -> Self {
-        Self {
-            total_findings: results.total_findings(),
-            unused_files: results.unused_files.len(),
-            unused_exports: results.unused_exports.len(),
-            unused_types: results.unused_types.len(),
-            unused_dependencies: results.unused_dependencies.len(),
-            unused_dev_dependencies: results.unused_dev_dependencies.len(),
-            unused_optional_dependencies: results.unused_optional_dependencies.len(),
-            unused_enum_members: results.unused_enum_members.len(),
-            unused_class_members: results.unused_class_members.len(),
-            unused_namespace_members: results.unused_namespace_members.len(),
-            unused_protected_class_members: results.unused_protected_class_members.len(),
-            namespace_escapes: results.namespace_escapes.len(),
-            test_only_exports: results.test_only_exports.len(),
-            test_only_files: results.test_only_files.len(),
-            unconsumed_workspace_exports: results.unconsumed_workspace_exports.len(),
-            unused_package_imports: results.unused_package_imports.len(),
-            missing_package_targets: results.missing_package_targets.len(),
-            low_signal_tests: results.low_signal_tests.len(),
-            unused_store_members: results.unused_store_members.len(),
-            unprovided_injects: results.unprovided_injects.len(),
-            unrendered_components: results.unrendered_components.len(),
-            unused_component_props: results.unused_component_props.len(),
-            absent_component_props: results.absent_component_props.len(),
-            constant_parameters: results.constant_parameters.len(),
-            unused_component_emits: results.unused_component_emits.len(),
-            unused_component_inputs: results.unused_component_inputs.len(),
-            unused_component_outputs: results.unused_component_outputs.len(),
-            unused_svelte_events: results.unused_svelte_events.len(),
-            unused_effect_layers: results.unused_effect_layers.len(),
-            unused_tagged_errors: results.unused_tagged_errors.len(),
-            unproduced_catch_tags: results.unproduced_catch_tags.len(),
-            unused_server_actions: results.unused_server_actions.len(),
-            unused_load_data_keys: results.unused_load_data_keys.len(),
-            unresolved_imports: results.unresolved_imports.len(),
-            unlisted_dependencies: results.unlisted_dependencies.len(),
-            unlisted_binaries: results.unlisted_binaries.len(),
-            duplicate_exports: results.duplicate_exports.len(),
-            duplicate_export_aliases: results.duplicate_export_aliases.len(),
-            circular_dependencies: results.circular_dependencies.len(),
-            re_export_cycles: results.re_export_cycles.len(),
-            package_cycles: results.package_cycles.len(),
-            type_only_dependencies: results.type_only_dependencies.len(),
-            test_only_dependencies: results.test_only_dependencies.len(),
-            dev_dependencies_in_production: results.dev_dependencies_in_production.len(),
-            boundary_violations: results.boundary_violations.len(),
-            boundary_coverage_violations: results.boundary_coverage_violations.len(),
-            boundary_call_violations: results.boundary_call_violations.len(),
-            policy_violations: results.policy_violations.len(),
-        }
+    /// Keep only the counts of the requested analysis.
+    pub fn select_architecture(&mut self, selection: super::ArchitectureSelection) {
+        super::CountScope::from(selection).project(self);
     }
 
     /// Convert from config-embedded baseline.
@@ -364,63 +272,12 @@ impl CheckCounts {
             unused_optional_dependencies: b.unused_optional_dependencies,
             unused_enum_members: b.unused_enum_members,
             unused_class_members: b.unused_class_members,
-            // `fallow_config::RegressionBaseline` has no `unused_store_members`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_namespace_members: 0,
-            unused_protected_class_members: 0,
-            namespace_escapes: 0,
-            test_only_exports: 0,
-            test_only_files: 0,
-            unconsumed_workspace_exports: 0,
-            unused_package_imports: 0,
-            missing_package_targets: 0,
-            low_signal_tests: 0,
-            unused_store_members: 0,
-            // `fallow_config::RegressionBaseline` has no `unprovided_injects`
-            // field; default to 0 until the config baseline schema gains one.
-            unprovided_injects: 0,
-            // `fallow_config::RegressionBaseline` has no `unrendered_components`
-            // field; default to 0 until the config baseline schema gains one.
-            unrendered_components: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_component_props`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_component_props: 0,
             absent_component_props: b.absent_component_props,
             constant_parameters: b.constant_parameters,
-            // `fallow_config::RegressionBaseline` has no `unused_component_emits`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_component_emits: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_component_inputs`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_component_inputs: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_component_outputs`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_component_outputs: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_svelte_events`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_svelte_events: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_effect_layers`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_effect_layers: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_tagged_errors`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_tagged_errors: 0,
-            // `fallow_config::RegressionBaseline` has no `unproduced_catch_tags`
-            // field; default to 0 until the config baseline schema gains one.
-            unproduced_catch_tags: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_server_actions`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_server_actions: 0,
-            // `fallow_config::RegressionBaseline` has no `unused_load_data_keys`
-            // field; default to 0 until the config baseline schema gains one.
-            unused_load_data_keys: 0,
             unresolved_imports: b.unresolved_imports,
             unlisted_dependencies: b.unlisted_dependencies,
             unlisted_binaries: b.unlisted_binaries,
             duplicate_exports: b.duplicate_exports,
-            // `fallow_config::RegressionBaseline` has no `duplicate_export_aliases`
-            // field; default to 0 until the config baseline schema gains one.
-            duplicate_export_aliases: 0,
             circular_dependencies: b.circular_dependencies,
             re_export_cycles: b.re_export_cycles,
             package_cycles: b.package_cycles,
@@ -431,6 +288,7 @@ impl CheckCounts {
             boundary_coverage_violations: b.boundary_coverage_violations,
             boundary_call_violations: b.boundary_call_violations,
             policy_violations: b.policy_violations,
+            ..Self::EMPTY
         }
     }
 
@@ -465,65 +323,6 @@ impl CheckCounts {
             boundary_call_violations: self.boundary_call_violations,
             policy_violations: self.policy_violations,
         }
-    }
-
-    /// Per-type deltas (current - baseline) for display. Only includes types with changes.
-    pub fn deltas(&self, current: &Self) -> Vec<(&'static str, i64)> {
-        let mut deltas = Vec::new();
-        macro_rules! push_delta {
-            ($field:ident) => {
-                push_count_delta(&mut deltas, stringify!($field), self.$field, current.$field);
-            };
-        }
-
-        push_delta!(unused_files);
-        push_delta!(unused_exports);
-        push_delta!(unused_types);
-        push_delta!(unused_dependencies);
-        push_delta!(unused_dev_dependencies);
-        push_delta!(unused_optional_dependencies);
-        push_delta!(unused_enum_members);
-        push_delta!(unused_class_members);
-        push_delta!(unused_namespace_members);
-        push_delta!(unused_protected_class_members);
-        push_delta!(namespace_escapes);
-        push_delta!(test_only_exports);
-        push_delta!(test_only_files);
-        push_delta!(unconsumed_workspace_exports);
-        push_delta!(unused_package_imports);
-        push_delta!(missing_package_targets);
-        push_delta!(low_signal_tests);
-        push_delta!(unused_store_members);
-        push_delta!(unprovided_injects);
-        push_delta!(unrendered_components);
-        push_delta!(unused_component_props);
-        push_delta!(absent_component_props);
-        push_delta!(constant_parameters);
-        push_delta!(unused_component_emits);
-        push_delta!(unused_component_inputs);
-        push_delta!(unused_component_outputs);
-        push_delta!(unused_svelte_events);
-        push_delta!(unused_effect_layers);
-        push_delta!(unused_tagged_errors);
-        push_delta!(unproduced_catch_tags);
-        push_delta!(unused_server_actions);
-        push_delta!(unused_load_data_keys);
-        push_delta!(unresolved_imports);
-        push_delta!(unlisted_dependencies);
-        push_delta!(unlisted_binaries);
-        push_delta!(duplicate_exports);
-        push_delta!(duplicate_export_aliases);
-        push_delta!(circular_dependencies);
-        push_delta!(re_export_cycles);
-        push_delta!(package_cycles);
-        push_delta!(type_only_dependencies);
-        push_delta!(test_only_dependencies);
-        push_delta!(dev_dependencies_in_production);
-        push_delta!(boundary_violations);
-        push_delta!(boundary_coverage_violations);
-        push_delta!(boundary_call_violations);
-        push_delta!(policy_violations);
-        deltas
     }
 }
 
@@ -652,6 +451,7 @@ mod tests {
             timestamp: "2026-10-05T12:00:00Z".into(),
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            count_settings: None,
             dead_code: Some(counts),
             duplication: None,
             entry_weight: None,
@@ -730,6 +530,7 @@ mod tests {
             boundary_coverage_violations: 0,
             boundary_call_violations: 0,
             policy_violations: 0,
+            ..CheckCounts::default()
         };
         let current = CheckCounts {
             unused_files: 7,   // +2
@@ -794,6 +595,7 @@ mod tests {
             boundary_coverage_violations: 0,
             boundary_call_violations: 0,
             policy_violations: 0,
+            ..CheckCounts::default()
         };
         let config_baseline = counts.to_config_baseline();
         let roundtripped = CheckCounts::from_config_baseline(&config_baseline);
@@ -865,6 +667,7 @@ mod tests {
             boundary_coverage_violations: 0,
             boundary_call_violations: 0,
             policy_violations: 0,
+            ..CheckCounts::default()
         };
         let deltas = counts.deltas(&counts);
         assert!(deltas.is_empty());
@@ -922,6 +725,7 @@ mod tests {
             boundary_coverage_violations: 0,
             boundary_call_violations: 0,
             policy_violations: 0,
+            ..CheckCounts::default()
         };
         let deltas = baseline.deltas(&current);
         assert_eq!(deltas.len(), 19);
