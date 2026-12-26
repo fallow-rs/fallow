@@ -28282,11 +28282,11 @@
           "description": "How to make the companion available, when it is not."
         },
         "require": {
-          "description": "The completeness policy of a run without type-aware flags: the\n`FALLOW_TYPE_AWARE_REQUIRE` variable, else `typeAware.require`.",
+          "description": "The completeness policy of a run without type-aware flags: the\n`FALLOW_TYPE_AWARE_REQUIRE` variable, else `typeAware.require`.\nProducers always emit the field; the schema permits omission by\npayloads created before this field was added.",
           "$ref": "#/definitions/TypeAwareRequire"
         },
         "unresolved_types": {
-          "description": "`typeAware.unresolvedTypes` in the config. With `require: complete` and\n`warn`, the completeness gate passes a query that an unresolved import\ncan affect, and the run adds the `type-aware-unresolved-types` note.",
+          "description": "`typeAware.unresolvedTypes` in the config. With `require: complete` and\n`warn`, the completeness gate passes a query that an unresolved import\ncan affect, and the run adds the `type-aware-unresolved-types` note.\nProducers always emit the field; the schema permits omission by\npayloads created before this field was added.",
           "$ref": "#/definitions/TypeAwareUnresolvedTypes"
         },
         "kind": {
@@ -28327,8 +28327,6 @@
         "version",
         "available",
         "companion_protocol_version",
-        "require",
-        "unresolved_types",
         "protocol_version",
         "type_aware",
         "exit_code"

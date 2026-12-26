@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
-import { classifyInstalledPackage } from "./package-targets.mjs";
+import { ast, BACKEND, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
+import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
+import { isWithin } from "./read-scope.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
@@ -147,13 +148,173 @@ const TYPESCRIPT_EXTENSIONS = new Map([
   [".cjs", [".cts", ".d.cts"]],
 ]);
 
+const RESOLUTION_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".d.ts",
+  ".d.mts",
+  ".d.cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
+
 const matchesTarget = (file, target) => {
-  if (file === target || file.startsWith(`${target}.`) || file.startsWith(`${target}/`)) {
+  if (file === target) return true;
+  if (
+    RESOLUTION_EXTENSIONS.some(
+      (ext) => file === `${target}${ext}` || file === `${target}/index${ext}`,
+    )
+  ) {
     return true;
   }
   const extension = path.posix.extname(target);
   const stem = target.slice(0, target.length - extension.length);
   return (TYPESCRIPT_EXTENSIONS.get(extension) ?? []).some((ext) => file === `${stem}${ext}`);
+};
+
+const typesPackageName = (pkgName) =>
+  `@types/${pkgName.startsWith("@") ? pkgName.slice(1).replace("/", "__") : pkgName}`;
+
+const ancestorPackageDirs = (fromDir, root, pkgName) => {
+  const resolvedRoot = path.resolve(root);
+  const dirs = [];
+  let dir = path.resolve(fromDir);
+  while (isWithin(resolvedRoot, dir)) {
+    dirs.push(path.join(dir, "node_modules", pkgName));
+    if (dir === resolvedRoot) break;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return dirs;
+};
+
+const packageOversizedTargets = (
+  root,
+  sourceDir,
+  pkgName,
+  specifier,
+  compilerOptions,
+  readManifest,
+) => {
+  const subpath = `.${specifier.slice(pkgName.length)}`;
+  const customConditions = compilerOptions?.customConditions ?? [];
+  const installedDirs = [
+    findInstalledPackageDir(sourceDir, root, pkgName),
+    pkgName.startsWith("@types/")
+      ? null
+      : findInstalledPackageDir(sourceDir, root, typesPackageName(pkgName)),
+  ].filter(Boolean);
+
+  const targets = [];
+  const pushTarget = (targetPath) => {
+    const normalized = targetPath.replaceAll("\\", "/");
+    targets.push(normalized);
+    const real = resolveRealOrLexical(targetPath);
+    if (real !== normalized) targets.push(real);
+  };
+
+  if (installedDirs.length > 0) {
+    for (const installedDir of installedDirs) {
+      const manifest = readManifest(path.join(installedDir, "package.json"));
+      const dirs = [installedDir];
+      const realDir = resolveRealOrLexical(installedDir);
+      if (realDir !== installedDir.replaceAll("\\", "/")) dirs.push(realDir);
+      for (const dir of dirs) {
+        for (const target of resolvePackageSubpathTargets(dir, manifest, subpath, {
+          compilerOptions,
+          customConditions,
+          readManifest,
+          tsVersion: BACKEND.version,
+        })) {
+          pushTarget(target);
+        }
+      }
+    }
+    return targets;
+  }
+
+  const pkgNames = pkgName.startsWith("@types/") ? [pkgName] : [pkgName, typesPackageName(pkgName)];
+  for (const name of pkgNames) {
+    for (const candidateDir of ancestorPackageDirs(sourceDir, root, name)) {
+      const target =
+        subpath === "." ? path.join(candidateDir, "index") : path.resolve(candidateDir, subpath);
+      pushTarget(target);
+    }
+  }
+  return targets;
+};
+
+const matchingOversizedEntries = (
+  files,
+  root,
+  pkgName,
+  specifier,
+  sourceFileDir,
+  compilerOptions,
+  readManifest,
+  pathTargets = [],
+) => {
+  if (!files || files.length === 0) return [];
+  if (pathTargets.length > 0) {
+    const byPath = files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      return pathTargets.some((target) => matchesTarget(normalized, target));
+    });
+    if (byPath.length > 0) return byPath;
+  }
+  if (pkgName) {
+    const pkgTargets = packageOversizedTargets(
+      root,
+      sourceFileDir,
+      pkgName,
+      specifier,
+      compilerOptions,
+      readManifest,
+    );
+    return files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      const real = resolveRealOrLexical(entry.file ?? "");
+      return pkgTargets.some(
+        (target) => matchesTarget(normalized, target) || matchesTarget(real, target),
+      );
+    });
+  }
+  if (specifier.startsWith(".")) {
+    const resolvedDir = path.resolve(sourceFileDir, specifier);
+    const targets = [];
+    const pushTarget = (targetPath) => {
+      const normalized = targetPath.replaceAll("\\", "/");
+      targets.push(normalized);
+      const real = resolveRealOrLexical(targetPath);
+      if (real !== normalized) targets.push(real);
+    };
+    pushTarget(resolvedDir);
+    const dirManifest = readManifest(path.join(resolvedDir, "package.json"));
+    if (dirManifest && typeof dirManifest === "object") {
+      for (const target of resolvePackageSubpathTargets(resolvedDir, dirManifest, ".", {
+        allowExports: false,
+        compilerOptions,
+        customConditions: compilerOptions?.customConditions ?? [],
+        readManifest,
+        tsVersion: BACKEND.version,
+      })) {
+        pushTarget(target);
+      }
+    }
+    return files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      const real = resolveRealOrLexical(entry.file ?? "");
+      return targets.some(
+        (target) => matchesTarget(normalized, target) || matchesTarget(real, target),
+      );
+    });
+  }
+  return [];
 };
 
 const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets = []) => {
@@ -206,15 +367,19 @@ const classifyUnresolvedSpecifier = (
   compilerOptions,
   configDir,
   options,
+  readManifest,
 ) => {
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
   const pathTargets = expandTsconfigPathTargets(specifier, compilerOptions, configDir);
-  const oversizedMatches = matchingEntries(
+  const oversizedMatches = matchingOversizedEntries(
     options.oversizedFiles,
+    root,
     pkgName,
     specifier,
     sourceDir,
+    compilerOptions,
+    readManifest,
     pathTargets,
   );
   if (oversizedMatches.length > 0) {
@@ -247,7 +412,7 @@ const classifyUnresolvedSpecifier = (
   }
   const cause = classifyInstalledPackage(
     installedDir,
-    readJsonQuiet(path.join(installedDir, "package.json")),
+    readManifest(path.join(installedDir, "package.json")),
     `.${specifier.slice(pkgName.length)}`,
     compilerOptions?.customConditions,
   );
@@ -262,9 +427,9 @@ const hasImportOrExportBinding = (node) => {
   return isExportDeclaration(node);
 };
 
-// A file without this text has no request outside its import and export
-// declarations, so the collection does not visit its nodes.
-const EXPRESSION_REQUEST = /\b(?:import|require)\s*\(/u;
+// A file without `import` or `require` and a call parenthesis has no
+// expression-level request, so the collection does not visit its nodes.
+const EXPRESSION_REQUEST_KEYWORD = /\b(?:import|require)\b/u;
 
 const expressionRequestSpecifier = (node, sourceFile) => {
   if (isImportTypeNode(node)) {
@@ -284,7 +449,9 @@ const expressionRequestSpecifier = (node, sourceFile) => {
 };
 
 const expressionRequestSpecifiers = (sourceFile) => {
-  if (!EXPRESSION_REQUEST.test(sourceFile.text)) return [];
+  if (!sourceFile.text.includes("(") || !EXPRESSION_REQUEST_KEYWORD.test(sourceFile.text)) {
+    return [];
+  }
   const specifiers = [];
   const visit = (node) => {
     const specifier = expressionRequestSpecifier(node, sourceFile);
@@ -340,6 +507,13 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const seen = new Set();
   const matchedOversizedByFile = new Map();
   const warningSpecifiersSet = new Set();
+  const manifestCache = new Map();
+  const readManifest = (manifestPath) => {
+    if (!manifestCache.has(manifestPath)) {
+      manifestCache.set(manifestPath, readJsonQuiet(manifestPath));
+    }
+    return manifestCache.get(manifestPath);
+  };
 
   for (let index = 0; index < candidates.length; index += 1) {
     if (symbols[index] != null) continue;
@@ -355,6 +529,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
       compilerOptions,
       configDir,
       options,
+      readManifest,
     );
     for (const entry of oversizedMatches) {
       matchedOversizedByFile.set(entry.file, entry);

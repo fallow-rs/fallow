@@ -480,6 +480,27 @@ fn ignored_orpc_calls_do_not_fall_through_to_trpc_named_handlers() {
             function mapFn(opts) { execSync(opts.input.cmd); }
             export const p = authedProcedure.use(({ next }) => next(), mapFn);"#,
         ),
+        (
+            "shadowed local function declaration in nested oRPC handler",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function readLocal(opts) { execSync(opts.input.cmd); }
+            export function make() {
+                function readLocal(opts) { return opts; }
+                return os.handler(readLocal);
+            }"#,
+        ),
+        (
+            "shadowed hoisted local function declaration in nested oRPC handler",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function readLocal(opts) { execSync(opts.input.cmd); }
+            export function make() {
+                const p = os.handler(readLocal);
+                function readLocal(opts) { return opts; }
+                return p;
+            }"#,
+        ),
     ] {
         let module = parse_ts(source);
         let has_rpc_sink = module.security_sinks().iter().any(|sink| {

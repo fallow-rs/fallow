@@ -52,6 +52,7 @@ export const createPackageLookup = (root) => {
       ]).filter((specifier) => typeof specifier === "string"),
     );
   const ownPackageDir = (file) => packagesAbove(file)[0]?.dir ?? realRoot;
+  const nearestManifest = (file) => manifestsAbove(file)[0] ?? null;
 
   return {
     /** The packages that hold `file`, from the nearest one to the root. */
@@ -65,6 +66,7 @@ export const createPackageLookup = (root) => {
       };
     },
     dependencySpecifiers,
+    nearestManifest,
     ownPackageDir,
   };
 };
