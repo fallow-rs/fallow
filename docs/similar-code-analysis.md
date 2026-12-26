@@ -31,15 +31,13 @@ start both packages together with
 `npx -p fallow@<version> -p fallow-similar-code@<version> fallow similar-code`.
 An MCP client that starts `npx fallow-mcp` needs the same `-p` pair.
 
-A `fallow` binary from Homebrew or `cargo install` has no npm launcher. It
-finds the companion only next to the real path of its own executable. Copy
-`fallow-similar-code` from the release archive of the same version and
-platform into that directory, or install `fallow` and the companion from npm.
+`brew install fallow` installs `fallow-similar-code` alongside `fallow`.
 
-For Homebrew, the directory is the `bin` directory of the Cellar, for example
-`/opt/homebrew/Cellar/fallow/<version>/bin`. It is not the directory of the
-`/opt/homebrew/bin/fallow` link. A Homebrew upgrade installs `fallow` in a new
-Cellar directory, so copy the companion of the new version again.
+A `fallow` binary from `cargo install fallow-cli` has no npm launcher and does
+not install `fallow-similar-code`. It finds the companion only next to the real
+path of its own executable. Copy `fallow-similar-code` from the release archive
+of the same version and platform into that directory, or install `fallow` and
+the companion from npm.
 
 The error names this directory and leaves out the npm project commands when
 two conditions are true:
