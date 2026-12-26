@@ -44,14 +44,20 @@ pub(super) fn run_test_only_file_detector(
 
     let graph = input.graph;
     let matcher = TestSideMatcher::with_support_reach(config, graph);
+    let support_reach = graph.support_reachable();
     let is_explicit_test_side = |module: &ModuleNode| {
-        matcher.matches_exclude(module)
+        matcher.is_test_side_path(module)
             || (graph.test_entry_points.contains(&module.file_id)
-                && !graph.runtime_entry_points.contains(&module.file_id))
+                && !module.is_runtime_reachable()
+                && !support_reach.contains(module.file_id.0 as usize))
     };
 
-    let prod_reachable =
-        compute_production_reachable(graph, input.public_api_entry_points, &is_explicit_test_side);
+    let prod_reachable = compute_production_reachable(
+        graph,
+        input.public_api_entry_points,
+        &support_reach,
+        &is_explicit_test_side,
+    );
 
     let mut findings: Vec<TestOnlyFileFinding> = graph
         .modules()
@@ -111,6 +117,7 @@ pub(super) fn run_test_only_file_detector(
 fn compute_production_reachable(
     graph: &ModuleGraph,
     public_api_entry_points: &FxHashSet<FileId>,
+    support_reach: &FixedBitSet,
     is_explicit_test_side: &impl Fn(&ModuleNode) -> bool,
 ) -> FixedBitSet {
     let count = graph.module_count();
@@ -141,7 +148,6 @@ fn compute_production_reachable(
     for &ep in public_api_entry_points {
         seed(ep);
     }
-    let support_reach = graph.support_reachable();
     for idx in support_reach.ones() {
         if let Ok(raw) = u32::try_from(idx) {
             seed(FileId(raw));

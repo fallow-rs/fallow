@@ -228,17 +228,23 @@ fn dual_role_runtime_and_test_entry_point_keeps_production_imports_clean() {
     write_file(
         root,
         "src/index.ts",
-        "import { prodHelper } from './prod-helper';\nexport const run = () => prodHelper();\n",
+        "import { prodHelper } from '../lib/prod-helper';\nimport { middle } from './a';\nexport const run = () => prodHelper() + middle();\n",
     );
     write_file(
         root,
-        "src/prod-helper.ts",
+        "lib/prod-helper.ts",
         "export const prodHelper = () => 1;\n",
     );
+    write_file(
+        root,
+        "src/a.ts",
+        "import { leaf } from '../lib/b';\nexport const middle = () => leaf();\n",
+    );
+    write_file(root, "lib/b.ts", "export const leaf = () => 2;\n");
 
     let json = dead_code(root, &["--only-rules", "test-only-file"]);
     assert!(
         json["test_only_files"].as_array().is_none_or(Vec::is_empty),
-        "runtime entry matched by vitest include must not flag its production imports: {json:#}"
+        "runtime entry and transitive production chain matched by vitest include must not flag production files: {json:#}"
     );
 }

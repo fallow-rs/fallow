@@ -126,7 +126,7 @@ impl TestSideMatcher {
         self.matches_exclude(node)
     }
 
-    pub(crate) fn matches_exclude(&self, node: &ModuleNode) -> bool {
+    fn matches_exclude(&self, node: &ModuleNode) -> bool {
         let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
         self.excludes
             .as_ref()
