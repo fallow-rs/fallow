@@ -1,3 +1,0 @@
-### Added
-
-- **Type-aware results show the unresolved types that can affect each query.** A query in `_meta.type_aware.queries[]` now has an optional `input_gaps` list. Each item gives a `kind` and a `count`: `unresolved-module-request`, `untyped-member-read` and `untyped-heritage` for a symbol without a visible use, and `untyped-public-signature` for the public API and type coupling queries. The status of the query and the exit code do not change. The companion protocol is now version 26, so update `fallow-type-aware` together with Fallow. (Refs [#7364](https://github.com/fallow-rs/fallow/issues/7364))

@@ -19,9 +19,9 @@ name = "fallow-multicall"
 path = "src/main.rs"
 
 [dependencies]
-fallow-cli = { version = "4.0.1", path = "../cli" }
-fallow-lsp = { version = "4.0.1", path = "../lsp" }
-fallow-mcp = { version = "4.0.1", path = "../mcp" }
+fallow-cli = { version = "4.1.0", path = "../cli" }
+fallow-lsp = { version = "4.1.0", path = "../lsp" }
+fallow-mcp = { version = "4.1.0", path = "../mcp" }
 mimalloc = { workspace = true }
 
 [dev-dependencies]
