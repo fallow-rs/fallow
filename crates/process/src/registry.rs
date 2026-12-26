@@ -371,7 +371,7 @@ mod tests {
         command
             .args([
                 "-c",
-                "sleep 600 & child=$!; printf '%s' \"$child\" > child.pid; wait \"$child\"",
+                "sleep 600 & child=$!; printf '%s' \"$child\" > child.pid.tmp && mv child.pid.tmp child.pid; wait \"$child\"",
             ])
             .current_dir(root.path());
         crate::process_tree::configure_std_command(&mut command);
