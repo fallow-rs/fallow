@@ -311,7 +311,7 @@ pub struct AgentSetupOutput {
 pub enum AgentSurfaceState {
     /// Installed and current.
     Installed,
-    /// Installed by an older fallow; rerun `setup agent install` to refresh.
+    /// Installed by an older fallow or missing a required runtime launcher; rerun `setup agent install` or install the missing launcher.
     Stale,
     /// A managed skill with local edits. Replacement requires `--force`.
     Edited,

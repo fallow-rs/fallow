@@ -51450,7 +51450,7 @@
         {
           "type": "string",
           "const": "stale",
-          "description": "Installed by an older fallow; rerun `setup agent install` to refresh."
+          "description": "Installed by an older fallow or missing a required runtime launcher; rerun `setup agent install` or install the missing launcher."
         },
         {
           "type": "string",

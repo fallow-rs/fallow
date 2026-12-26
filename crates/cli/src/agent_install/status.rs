@@ -5,19 +5,24 @@ use std::process::ExitCode;
 
 use fallow_output::{AgentStatusOutput, AgentSurfaceState as SurfaceState, AgentSurfaceStatus};
 
+use super::status_mcp::{
+    McpLauncherMissingCause, has_project_mcp_launcher, has_user_mcp_launcher, mcp_missing_detail,
+    missing_mcp_launcher, push_mcp_next_actions,
+};
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
 use crate::setup_hooks::{find_managed_block_bounds, inspect_hooks};
 use crate::state_file::{Existing, read_optional_text};
 
-/// Why an installed gate surface still audits nothing.
+/// Why an installed surface cannot run its configured command or gate.
 ///
-/// The gate script resolves its dependencies when Claude Code runs it, so a
-/// file that is present and fallow-managed can be a no-op. Carried out of band
-/// so the remediation can name the reason instead of parsing `detail`.
+/// Gate scripts and MCP entries resolve their launchers when a coding agent
+/// runs them, so a file that is present and fallow-managed can still fail to
+/// start. Carried out of band so the remediation can name the reason instead of
+/// parsing `detail`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum GateBlocker {
+pub(super) enum Blocker {
     /// `jq` is not on PATH. The script exits 0 after one stderr line, which a
     /// PreToolUse hook never shows.
     JqMissing,
@@ -32,17 +37,24 @@ enum GateBlocker {
     /// PATH resolves a different fallow than this build, and the gate runs
     /// what PATH resolves because the project has no local launcher.
     PathVersion(String),
+    /// A fallow-managed MCP entry names a launcher that does not resolve in
+    /// this shell, so the MCP server may not start (issue #7757).
+    McpLauncherMissing {
+        command: String,
+        cause: McpLauncherMissingCause,
+        replacement_available: bool,
+    },
 }
 
 /// One report row with the facts that select the next actions.
-struct SurfaceStatus {
-    harness: Option<Harness>,
-    step: Step,
-    state: SurfaceState,
-    path: String,
-    detail: Option<String>,
-    blocker: Option<GateBlocker>,
-    user_scope: bool,
+pub(super) struct SurfaceStatus {
+    pub(super) harness: Option<Harness>,
+    pub(super) step: Step,
+    pub(super) state: SurfaceState,
+    pub(super) path: String,
+    pub(super) detail: Option<String>,
+    pub(super) blocker: Option<Blocker>,
+    pub(super) user_scope: bool,
 }
 
 impl From<SurfaceStatus> for AgentSurfaceStatus {
@@ -99,28 +111,28 @@ impl GateRuntime {
         }
     }
 
-    fn blocker(&self, path: &str) -> Option<GateBlocker> {
+    fn blocker(&self, path: &str) -> Option<Blocker> {
         let native = self.native_gates.iter().find(|(gate, _)| gate == path);
         if matches!(native, Some((_, NativeGateState::Modified))) {
-            return Some(GateBlocker::ModifiedNativeGate);
+            return Some(Blocker::ModifiedNativeGate);
         }
         let local_only = self.local_only_gates.iter().any(|gate| gate == path);
         if self.jq_missing {
             match native {
                 Some((_, NativeGateState::Available)) => {}
-                Some((_, NativeGateState::Missing)) => return Some(GateBlocker::JsonReaderMissing),
+                Some((_, NativeGateState::Missing)) => return Some(Blocker::JsonReaderMissing),
                 Some((_, NativeGateState::Unverified)) => {
-                    return Some(GateBlocker::NativeReaderUnverified);
+                    return Some(Blocker::NativeReaderUnverified);
                 }
-                _ => return Some(GateBlocker::JqMissing),
+                _ => return Some(Blocker::JqMissing),
             }
         } else if matches!(native, Some((_, NativeGateState::Missing))) {
-            return Some(GateBlocker::LauncherMissing { local_only });
+            return Some(Blocker::LauncherMissing { local_only });
         }
         if local_only {
             return None;
         }
-        self.path_version.clone().map(GateBlocker::PathVersion)
+        self.path_version.clone().map(Blocker::PathVersion)
     }
 }
 
@@ -268,7 +280,7 @@ fn path_fallow_drift(root: &Path) -> Option<String> {
 
 /// Whether `path` is a file that the gate's `[ -x ]` test accepts. Windows
 /// has no executable bit, so there a file is enough.
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };
@@ -525,24 +537,10 @@ fn user_mcp_rows(root: &Path, home: &Path) -> Vec<SurfaceStatus> {
         if linked_out_of_root(root, &path) {
             continue;
         }
-        let Existing::Loaded(Some(command)) = mcp::registered_command(&path, harness) else {
+        let Existing::Loaded(Some(_)) = mcp::registered_command(&path, harness) else {
             continue;
         };
-        let mut row = mcp_row(root, Some(home), harness, &path);
-        row.user_scope = true;
-        if row.state == SurfaceState::Installed && runs_a_package_runner(&command) {
-            let fix = if harness == Harness::Claude {
-                "run the claude mcp add command that agent install --user prints"
-            } else {
-                "setup agent install --user writes an absolute launcher"
-            };
-            row.state = SurfaceState::Stale;
-            row.detail = Some(format!(
-                "{}: a user-level entry runs the fallow-mcp of each project it opens; {fix}",
-                command.shell_words()
-            ));
-        }
-        rows.push(row);
+        rows.push(mcp_row_with_scope(root, Some(home), harness, &path, true));
     }
     rows
 }
@@ -804,28 +802,77 @@ fn skill_row(
 }
 
 fn mcp_row(root: &Path, home: Option<&Path>, harness: Harness, path: &Path) -> SurfaceStatus {
+    mcp_row_with_scope(root, home, harness, path, false)
+}
+
+fn mcp_row_with_scope(
+    root: &Path,
+    home: Option<&Path>,
+    harness: Harness,
+    path: &Path,
+    user_scope: bool,
+) -> SurfaceStatus {
     if linked_out_of_root(root, path) {
         return linked_out_row(root, home, path, Some(harness), Step::Mcp);
     }
-    let (state, detail) = match mcp::registered_command(path, harness) {
+    let (state, detail, blocker) = match mcp::registered_command(path, harness) {
         Existing::Loaded(Some(command)) if mcp::registered_is_managed(&command) => {
-            (SurfaceState::Installed, Some(command.shell_words()))
+            let words = command.shell_words();
+            if user_scope && runs_a_package_runner(&command) {
+                let fix = if harness == Harness::Claude {
+                    "run the claude mcp add command that agent install --user prints"
+                } else {
+                    "setup agent install --user writes an absolute launcher"
+                };
+                (
+                    SurfaceState::Stale,
+                    Some(format!(
+                        "{words}: a user-level entry runs the fallow-mcp of each project it opens; {fix}"
+                    )),
+                    None,
+                )
+            } else if let Some(cause) = missing_mcp_launcher(root, &command) {
+                let detail = mcp_missing_detail(&words, &cause);
+                let replacement_available = if user_scope {
+                    has_user_mcp_launcher(root)
+                } else {
+                    has_project_mcp_launcher(root)
+                };
+                (
+                    SurfaceState::Stale,
+                    Some(detail),
+                    Some(Blocker::McpLauncherMissing {
+                        command: words,
+                        cause,
+                        replacement_available,
+                    }),
+                )
+            } else {
+                (SurfaceState::Installed, Some(words), None)
+            }
         }
         Existing::Loaded(Some(command)) => (
             SurfaceState::Foreign,
             Some(format!("{} (not written by fallow)", command.shell_words())),
+            None,
         ),
-        Existing::Loaded(None) => (SurfaceState::Absent, Some("no fallow entry".to_string())),
-        Existing::Absent => (SurfaceState::Absent, None),
+        Existing::Loaded(None) => (
+            SurfaceState::Absent,
+            Some("no fallow entry".to_string()),
+            None,
+        ),
+        Existing::Absent => (SurfaceState::Absent, None, None),
         Existing::Unreadable(err) => (
             SurfaceState::Absent,
             Some(format!("cannot read the file: {err}")),
+            None,
         ),
         Existing::Invalid(reason) => (
             SurfaceState::Absent,
             Some(format!(
                 "the file does not parse ({reason}); agent install keeps it unchanged"
             )),
+            None,
         ),
     };
     SurfaceStatus {
@@ -834,8 +881,8 @@ fn mcp_row(root: &Path, home: Option<&Path>, harness: Harness, path: &Path) -> S
         state,
         path: display_path(root, home, path),
         detail,
-        blocker: None,
-        user_scope: false,
+        blocker,
+        user_scope,
     }
 }
 
@@ -862,7 +909,7 @@ fn hook_row(
         } else {
             SurfaceState::Installed
         }
-    } else if blocker == Some(GateBlocker::ModifiedNativeGate) {
+    } else if blocker == Some(Blocker::ModifiedNativeGate) {
         SurfaceState::Stale
     } else if status.user_edited {
         SurfaceState::Foreign
@@ -887,32 +934,32 @@ fn hook_row(
         });
     }
     match &blocker {
-        Some(GateBlocker::JqMissing) => {
+        Some(Blocker::JqMissing) => {
             parts.push("jq is not on PATH, so the gate exits without auditing".to_string());
         }
-        Some(GateBlocker::JsonReaderMissing) => {
+        Some(Blocker::JsonReaderMissing) => {
             parts.push("the gate cannot find a native Fallow JSON reader or jq, so it exits without auditing".to_string());
         }
-        Some(GateBlocker::ModifiedNativeGate) => {
+        Some(Blocker::ModifiedNativeGate) => {
             parts.push("the installed native gate differs from this build's managed script; its runtime is unverified".to_string());
         }
-        Some(GateBlocker::NativeReaderUnverified) => {
+        Some(Blocker::NativeReaderUnverified) => {
             parts.push("a native reader launcher is present, but its runtime is unverified; status does not execute project launchers or package managers".to_string());
         }
-        Some(GateBlocker::LauncherMissing { local_only: true }) => {
+        Some(Blocker::LauncherMissing { local_only: true }) => {
             parts.push("local-only gate cannot find a project-local fallow launcher (node_modules/.bin/fallow), so git writes will fail until fallow is installed in the project".to_string());
         }
-        Some(GateBlocker::LauncherMissing { local_only: false }) => {
+        Some(Blocker::LauncherMissing { local_only: false }) => {
             parts.push(
                 "the gate cannot find a fallow launcher in the project or on PATH".to_string(),
             );
         }
-        Some(GateBlocker::PathVersion(version)) => {
+        Some(Blocker::PathVersion(version)) => {
             parts.push(format!(
                 "PATH resolves fallow {version}, and the gate runs that, not this build"
             ));
         }
-        None => {}
+        Some(Blocker::McpLauncherMissing { .. }) | None => {}
     }
     let detail = (!parts.is_empty()).then(|| parts.join("; "));
     SurfaceStatus {
@@ -948,6 +995,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
         }
     }
     push_gate_next_actions(surfaces, scope, &mut next);
+    push_mcp_next_actions(surfaces, scope, &mut next);
     for (id, user_flag, scope_name, matches_scope) in [
         ("agent-install-force", "", "project", false),
         ("agent-install-user-force", " --user", "user-scope", true),
@@ -972,7 +1020,7 @@ fn status_next_actions(surfaces: &[SurfaceStatus], root_arg: Option<&str>) -> Ve
 fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Vec<NextAction>) {
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::JqMissing))
+        .any(|row| row.blocker == Some(Blocker::JqMissing))
     {
         next.push(NextAction {
             id: "gate-requires-jq",
@@ -985,7 +1033,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::JsonReaderMissing))
+        .any(|row| row.blocker == Some(Blocker::JsonReaderMissing))
     {
         next.push(NextAction {
             id: "gate-json-reader",
@@ -996,7 +1044,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::NativeReaderUnverified))
+        .any(|row| row.blocker == Some(Blocker::NativeReaderUnverified))
     {
         next.push(NextAction {
             id: "gate-reader-unverified",
@@ -1007,7 +1055,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
     }
     if surfaces
         .iter()
-        .any(|row| row.blocker == Some(GateBlocker::ModifiedNativeGate))
+        .any(|row| row.blocker == Some(Blocker::ModifiedNativeGate))
     {
         next.push(NextAction {
             id: "gate-script-refresh",
@@ -1017,7 +1065,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
         });
     }
     if let Some(local_only) = surfaces.iter().find_map(|row| match &row.blocker {
-        Some(GateBlocker::LauncherMissing { local_only }) => Some(*local_only),
+        Some(Blocker::LauncherMissing { local_only }) => Some(*local_only),
         _ => None,
     }) {
         next.push(NextAction {
@@ -1038,7 +1086,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
         });
     }
     if let Some(version) = surfaces.iter().find_map(|row| match &row.blocker {
-        Some(GateBlocker::PathVersion(version)) => Some(version.clone()),
+        Some(Blocker::PathVersion(version)) => Some(version.clone()),
         _ => None,
     }) {
         next.push(NextAction {
@@ -1119,6 +1167,9 @@ mod tests {
         use crate::agent_install::{Mode, tests};
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        let bin_dir = root.join("node_modules/.bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join("fallow-mcp"), "").unwrap();
         let ctx = tests::ctx(root, Mode::Install);
         let harnesses = &[Harness::Claude, Harness::Grok];
         skill::install(&ctx, harnesses);
@@ -1265,7 +1316,7 @@ mod tests {
             &runtime,
         );
         assert_eq!(row.state, SurfaceState::Stale);
-        assert_eq!(row.blocker, Some(GateBlocker::JqMissing));
+        assert_eq!(row.blocker, Some(Blocker::JqMissing));
         assert!(
             row.detail
                 .as_deref()
@@ -1310,7 +1361,7 @@ mod tests {
                 assert_eq!(row.blocker, None);
             } else {
                 assert_eq!(row.state, SurfaceState::Stale);
-                assert_eq!(row.blocker, Some(GateBlocker::JsonReaderMissing));
+                assert_eq!(row.blocker, Some(Blocker::JsonReaderMissing));
                 assert!(
                     status_next_actions(&[row], None)
                         .iter()
@@ -1337,7 +1388,7 @@ mod tests {
         assert_eq!(row.state, SurfaceState::Stale);
         assert_eq!(
             row.blocker,
-            Some(GateBlocker::PathVersion("3.17.0".to_string()))
+            Some(Blocker::PathVersion("3.17.0".to_string()))
         );
 
         let actions = status_next_actions(&[row], None);
@@ -1570,7 +1621,7 @@ mod tests {
         assert_eq!(missing_row.state, SurfaceState::Stale);
         assert_eq!(
             missing_row.blocker,
-            Some(GateBlocker::LauncherMissing { local_only: true })
+            Some(Blocker::LauncherMissing { local_only: true })
         );
         let actions = status_next_actions(&[missing_row], None);
         let missing_action = actions
@@ -1866,5 +1917,34 @@ mod tests {
                 row.detail
             );
         }
+    }
+
+    #[test]
+    fn user_scope_npx_entry_keeps_package_runner_detail_over_missing_launcher() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let codex_dir = home.path().join(".codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let codex_file = codex_dir.join("config.toml");
+        std::fs::write(
+            &codex_file,
+            "[mcp_servers.fallow]\ncommand = \"npx\"\nargs = [\"--no\", \"--\", \"fallow-mcp\"]\n",
+        )
+        .unwrap();
+
+        let row = mcp_row_with_scope(
+            project.path(),
+            Some(home.path()),
+            Harness::Codex,
+            &codex_file,
+            true,
+        );
+        assert_eq!(row.state, SurfaceState::Stale);
+        assert_eq!(row.blocker, None);
+        let detail = row.detail.unwrap_or_default();
+        assert!(
+            detail.contains("a user-level entry runs the fallow-mcp of each project"),
+            "{detail}"
+        );
     }
 }

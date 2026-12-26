@@ -53,10 +53,10 @@ const SELF_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const MCP_VERSION_PREFIX: &str = "fallow-mcp ";
 /// The version line is short; the probe reads no more than this many bytes.
 const PROBE_OUTPUT_LIMIT: u64 = 4096;
-const NO_LAUNCHER_DETAIL: &str = "no fallow-mcp launcher found. Install fallow through npm (npm i -D fallow), or put fallow-mcp on PATH. cargo install fallow-mcp and the GitHub release archive both supply fallow-mcp";
+pub(super) const NO_LAUNCHER_DETAIL: &str = "no fallow-mcp launcher found. Install fallow through npm (npm i -D fallow), or put fallow-mcp on PATH. cargo install fallow-mcp and the GitHub release archive both supply fallow-mcp";
 /// A user-level entry starts in every project, so it needs a launcher outside
 /// each project: a global install.
-const NO_USER_LAUNCHER_DETAIL: &str = "no fallow-mcp launcher outside the project found. A user-level entry needs a global install: npm install -g fallow, or cargo install fallow-mcp";
+pub(super) const NO_USER_LAUNCHER_DETAIL: &str = "no fallow-mcp launcher outside the project found. A user-level entry needs a global install: npm install -g fallow, or cargo install fallow-mcp";
 
 /// How the MCP server should be started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -125,7 +125,7 @@ pub fn resolve_command(root: &Path, user: bool) -> Option<McpCommand> {
     )
 }
 
-fn node_modules_launcher_present(root: &Path) -> bool {
+pub(super) fn node_modules_launcher_present(root: &Path) -> bool {
     let bin = root.join("node_modules").join(".bin");
     let candidates: &[&str] = if cfg!(windows) {
         &["fallow-mcp.cmd", "fallow-mcp"]

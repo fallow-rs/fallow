@@ -752,6 +752,104 @@ fn plain_cli_binary_is_not_an_mcp_launcher() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn write_stub_fallow_mcp(dir: &Path) {
+    fs::create_dir_all(dir).unwrap();
+    let launcher = dir.join("fallow-mcp");
+    fs::write(&launcher, "#!/bin/sh\necho fallow-mcp 0.0.0\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&launcher).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&launcher, perms).unwrap();
+    }
+}
+
+#[test]
+fn status_reports_an_mcp_entry_without_its_launcher_as_stale() {
+    let dir = agent_temp_dir("mcp-launcher-missing");
+    fs::remove_file(dir.join("node_modules/.bin/fallow-mcp")).unwrap();
+    let home = dir.join("home");
+    let stub_bin = dir.join("stub-bin");
+    fs::create_dir_all(&home).unwrap();
+    write_stub_fallow_mcp(&stub_bin);
+
+    let base_path = path_without_fallow_mcp();
+    let with_launcher_path =
+        std::env::join_paths(std::iter::once(stub_bin).chain(std::env::split_paths(&base_path)))
+            .unwrap();
+    let root_str = dir.to_str().unwrap();
+    let home_str = home.to_str().unwrap();
+
+    let install = run_fallow_raw_with_env(
+        &[
+            "setup",
+            "agent",
+            "install",
+            "--harness",
+            "claude",
+            "--without",
+            "guide,skill,hooks",
+            "--root",
+            root_str,
+            "--format",
+            "json",
+        ],
+        &[
+            ("HOME", home_str),
+            ("PATH", with_launcher_path.to_str().unwrap()),
+            ("CLAUDECODE", ""),
+            ("CODEX_THREAD_ID", ""),
+            ("CURSOR_AGENT", ""),
+        ],
+    );
+    assert_eq!(install.code, 0, "stderr: {}", install.stderr);
+
+    let status_args = [
+        "setup", "agent", "status", "--root", root_str, "--format", "json",
+    ];
+    let ok_status = run_fallow_raw_with_env(
+        &status_args,
+        &[
+            ("HOME", home_str),
+            ("PATH", with_launcher_path.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(ok_status.code, 0, "stderr: {}", ok_status.stderr);
+    let ok_json = crate::common::parse_json(&ok_status);
+    let ok_row = ok_json["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["step"] == "mcp" && row["path"] == ".mcp.json")
+        .expect(".mcp.json row");
+    assert_eq!(ok_row["state"], "installed", "{ok_row}");
+
+    let missing_status = run_fallow_raw_with_env(
+        &status_args,
+        &[("HOME", home_str), ("PATH", base_path.to_str().unwrap())],
+    );
+    assert_eq!(missing_status.code, 0, "stderr: {}", missing_status.stderr);
+    let missing_json = crate::common::parse_json(&missing_status);
+    let stale_row = missing_json["surfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["step"] == "mcp" && row["path"] == ".mcp.json")
+        .expect(".mcp.json row");
+    assert_eq!(stale_row["state"], "stale", "{stale_row}");
+    let detail = stale_row["detail"].as_str().unwrap_or_default();
+    assert!(detail.contains("not on PATH"), "{detail}");
+    let missing_action = missing_json["next_actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["id"] == "mcp-launcher-missing")
+        .expect("mcp-launcher-missing next action");
+    assert_eq!(missing_action["mutating"], false, "{missing_action}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn nothing_detected_writes_only_neutral_files() {
     let dir = agent_temp_dir("neutral");
