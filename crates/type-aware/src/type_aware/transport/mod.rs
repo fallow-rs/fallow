@@ -421,7 +421,7 @@ where
     run_semantic_request_with_sidecar(&sidecar, &root, request)
 }
 
-pub(super) fn run_semantic_request_with_sidecar<Request, Response>(
+fn run_semantic_request_with_sidecar<Request, Response>(
     sidecar: &Path,
     root: &Path,
     request: &Request,
@@ -458,7 +458,7 @@ where
     run_pooled_semantic_request_with_sidecar(&sidecar, &root, request)
 }
 
-pub(super) fn run_pooled_semantic_request_with_sidecar<Request, Response>(
+fn run_pooled_semantic_request_with_sidecar<Request, Response>(
     sidecar: &Path,
     root: &Path,
     request: &Request,

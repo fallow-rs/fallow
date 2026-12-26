@@ -26,8 +26,8 @@ const MAX_WALK_DEPTH: usize = 64;
 const MAX_TRACKED_FILES: usize = 100_000;
 const MAX_EXTENDS_DEPTH: usize = 16;
 const MAX_ANCESTOR_DEPTH: usize = 16;
-const MAX_NODE_MODULES_ENTRIES: usize = 2_000;
-const MAX_NM_SUBDIR_DEPTH: usize = 4;
+const MAX_NODE_MODULES_ENTRIES: usize = 65_536;
+const MAX_NM_SUBDIR_DEPTH: usize = 16;
 
 /// Directories skipped completely during workspace fingerprinting.
 /// Output dirs such as `build` and `dist` are scanned for `.d.ts` declarations;
@@ -112,7 +112,7 @@ pub(super) fn installed() -> Option<Arc<WarmTypeAwarePool>> {
 pub struct WarmTypeAwarePoolLimits {
     /// Maximum number of canonical project roots retained in memory.
     /// Evicting an entry terminates its sidecar process.
-    pub(crate) max_entries: usize,
+    max_entries: usize,
 }
 
 impl Default for WarmTypeAwarePoolLimits {
@@ -604,6 +604,9 @@ fn snapshot_ancestors(
     snapshot: &mut WorkspaceSnapshot,
     tsconfig_paths: &mut Vec<PathBuf>,
 ) {
+    if root == scope_base {
+        return;
+    }
     let mut current = root.parent();
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let Some(dir) = current else {
@@ -765,7 +768,11 @@ fn snapshot_nm_decl_subdir(
     snapshot: &mut WorkspaceSnapshot,
     budget: &mut usize,
 ) {
-    if depth >= MAX_NM_SUBDIR_DEPTH || snapshot.incomplete {
+    if snapshot.incomplete {
+        return;
+    }
+    if depth >= MAX_NM_SUBDIR_DEPTH {
+        snapshot.incomplete = true;
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -1244,6 +1251,54 @@ mod tests {
             diff_snapshots(&s4, &snapshot_workspace(&app)),
             SnapshotDiff::Respawn
         ));
+    }
+
+    #[test]
+    fn large_node_modules_stays_complete_and_unchanged() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(temp.path()).expect("canonical");
+        std::fs::create_dir(root.join(".git")).expect(".git");
+        std::fs::write(root.join("tsconfig.json"), "{}").expect("tsconfig");
+
+        // Create 2,100 declaration files across 30 packages (> old 2,000 cap).
+        for pkg in 0..30 {
+            let dist = root.join(format!("node_modules/pkg-{pkg}/dist"));
+            std::fs::create_dir_all(&dist).expect("dist");
+            for idx in 0..70 {
+                std::fs::write(
+                    dist.join(format!("f{idx}.d.ts")),
+                    "export declare const x: number;\n",
+                )
+                .expect("write dts");
+            }
+        }
+
+        let s1 = snapshot_workspace(&root);
+        assert!(
+            !s1.incomplete,
+            "2,100 node_modules .d.ts files must stay within budget"
+        );
+        let s2 = snapshot_workspace(&root);
+        assert!(matches!(diff_snapshots(&s1, &s2), SnapshotDiff::Unchanged));
+    }
+
+    #[test]
+    fn unrelated_parent_package_outside_scope_base_does_not_respawn() {
+        let outer = tempfile::tempdir().expect("outer");
+        let outer_root = dunce::canonicalize(outer.path()).expect("canonical outer");
+        let project = outer_root.join("standalone");
+        std::fs::create_dir_all(project.join(".git")).expect(".git");
+        std::fs::write(project.join("tsconfig.json"), "{}").expect("tsconfig");
+        std::fs::write(outer_root.join("package.json"), r#"{"name":"outer-1"}"#).expect("outer");
+
+        let s1 = snapshot_workspace(&project);
+        std::fs::write(outer_root.join("package.json"), r#"{"name":"outer-2"}"#)
+            .expect("edit outer");
+        let s2 = snapshot_workspace(&project);
+        assert!(
+            matches!(diff_snapshots(&s1, &s2), SnapshotDiff::Unchanged),
+            "edits outside scope_base must not trigger respawn"
+        );
     }
 
     #[cfg(unix)]
