@@ -158,7 +158,10 @@ pub(super) enum ErrorKillCheck {
 impl Worker<'_> {
     /// Notes host load when `attempt` stalled well past its dry-run expectation.
     pub(super) fn note_slow_run(&self, job: &Job, attempt: &Attempt) {
-        if attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)) {
+        if attempt
+            .single_run_duration_ms()
+            .is_some_and(|ms| is_slow_run(job, ms))
+        {
             self.memo.load.note(self.config.clock.now());
         }
     }
@@ -252,7 +255,9 @@ impl Worker<'_> {
                 .flags
                 .contains(crate::mutation::scheduler::JobFlags::CONTROLS_ERROR_KILL)
                 || self.memo.load.is_recent(self.config.clock.now())
-                || attempt.duration_ms.is_some_and(|ms| is_slow_run(job, ms)))
+                || attempt
+                    .single_run_duration_ms()
+                    .is_some_and(|ms| is_slow_run(job, ms)))
     }
 
     /// Confirms a non-assertion error kill with a fresh control check in the
@@ -319,5 +324,75 @@ impl Worker<'_> {
             }
             ControlOutcome::Fault(message) => ErrorKillCheck::Kept(failed(&message, false)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mutation::protocol::{RunStatus, RunWorkerMode, WorkerRun};
+    use crate::mutation::scheduler::{JobFlags, window};
+
+    #[test]
+    fn summed_confirmation_duration_does_not_trigger_is_slow_run() {
+        // Dry-run total 6_000 ms -> timeout_ms = 1.5 * 6_000 + 5_000 = 14_000 ms,
+        // slow-run threshold = 14_000 - 2_500 = 11_500 ms.
+        let timeout_ms = window::timeout_ms(6_000.0);
+        let job = Job {
+            id: "m1".to_owned(),
+            cache_key: None,
+            tests: vec!["t1".to_owned()],
+            test_files: vec!["a.test.ts".to_owned()],
+            targets: Vec::new(),
+            timeout_ms,
+            setup_ms: 0,
+            loop_budget_ms: timeout_ms,
+            estimate_ms: 6_000,
+            flags: JobFlags::empty(),
+            confirmation: None,
+            first_tests: Vec::new(),
+            retry_extra_ms: 0,
+            part: None,
+            load_widened_from: None,
+        };
+        let result = RunResult {
+            mutant_id: Some("m1".to_owned()),
+            status: RunStatus::Killed,
+            killed_by: Some("t1".to_owned()),
+            duration_ms: Some(12_000.0),
+            tests_executed: 1,
+            worker_mode: Some(RunWorkerMode::Reused),
+            worker_runs: vec![
+                WorkerRun {
+                    worker_mode: RunWorkerMode::Reused,
+                    duration_ms: 6_000.0,
+                },
+                WorkerRun {
+                    worker_mode: RunWorkerMode::Isolated,
+                    duration_ms: 6_000.0,
+                },
+            ],
+            ..RunResult::empty()
+        };
+        let attempt = Attempt::of_run(
+            &job,
+            &job.tests,
+            &result,
+            Attempt::decided(MutantStatus::Killed, Some("t1".to_owned()), None),
+            true,
+        );
+
+        assert_eq!(attempt.duration_ms, Some(12_000));
+        assert_eq!(attempt.single_run_duration_ms(), Some(6_000));
+        assert!(is_slow_run(
+            &job,
+            attempt.duration_ms.expect("summed duration")
+        ));
+        assert!(!is_slow_run(
+            &job,
+            attempt
+                .single_run_duration_ms()
+                .expect("single-run duration"),
+        ));
     }
 }

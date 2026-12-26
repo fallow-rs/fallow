@@ -244,20 +244,7 @@ fn standard_dry() -> DryRunResult {
 
 /// A run result with no test and no error, for `..` in the results of the tests.
 fn empty_result() -> RunResult {
-    RunResult {
-        switch_visit: None,
-        mutant_id: None,
-        status: RunStatus::Survived,
-        killed_by: None,
-        duration_ms: None,
-        tests_executed: 0,
-        tests: Vec::new(),
-        unhandled_errors: Vec::new(),
-        loop_timeout: false,
-        worker_mode: None,
-        isolated_after_pass: false,
-        shared_process: false,
-    }
+    RunResult::empty()
 }
 
 fn run_result(run: &RunRequest, status: RunStatus, killed_by: Option<&str>) -> Response {

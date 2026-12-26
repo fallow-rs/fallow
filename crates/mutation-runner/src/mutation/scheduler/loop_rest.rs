@@ -140,6 +140,7 @@ mod tests {
             unhandled_errors: Vec::new(),
             loop_timeout: true,
             worker_mode: None,
+            worker_runs: Vec::new(),
             isolated_after_pass: false,
             shared_process: false,
         }

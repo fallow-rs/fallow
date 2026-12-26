@@ -27687,11 +27687,11 @@ reused: MutationWorkerModeUse
 checks: MutationWorkerChecks
 }
 /**
- * The mutant runs of one worker mode.
+ * The runner executions of one worker mode.
  */
 export interface MutationWorkerModeUse {
 /**
- * The number of mutant runs in this mode.
+ * The number of runner executions in this mode.
  */
 runs: number
 /**

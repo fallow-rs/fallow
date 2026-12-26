@@ -458,6 +458,11 @@ pub struct RunResult {
     /// has one mode leaves it out.
     #[serde(default)]
     pub worker_mode: Option<RunWorkerMode>,
+    /// Each individual runner execution when the companion repeated the run
+    /// inside one request (for example an isolated confirmation run after a
+    /// reused-worker kill). Empty when the request executed once.
+    #[serde(default)]
+    pub(super) worker_runs: Vec<WorkerRun>,
     /// True when a process of more than one test file passed and the status
     /// comes from the runs of each file alone that `isolate_passing_batches`
     /// asked for.
@@ -467,6 +472,45 @@ pub struct RunResult {
     /// `share_process` allowed. A run of each file alone must confirm it.
     #[serde(default)]
     pub shared_process: bool,
+}
+
+/// One runner execution inside a `run` request that repeated the tests.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub(super) struct WorkerRun {
+    pub(super) worker_mode: RunWorkerMode,
+    pub(super) duration_ms: f64,
+}
+
+impl RunResult {
+    /// The longest individual execution duration in `worker_runs`, or `None`
+    /// when the request executed once.
+    pub(super) fn max_worker_run_ms(&self) -> Option<f64> {
+        self.worker_runs
+            .iter()
+            .map(|run| run.duration_ms)
+            .filter(|ms| ms.is_finite() && *ms >= 0.0)
+            .reduce(f64::max)
+    }
+
+    /// A survived `RunResult` with empty lists and no timing, for test fixtures.
+    #[cfg(test)]
+    pub(super) const fn empty() -> Self {
+        Self {
+            switch_visit: None,
+            mutant_id: None,
+            status: RunStatus::Survived,
+            killed_by: None,
+            duration_ms: None,
+            tests_executed: 0,
+            tests: Vec::new(),
+            unhandled_errors: Vec::new(),
+            loop_timeout: false,
+            worker_mode: None,
+            worker_runs: Vec::new(),
+            isolated_after_pass: false,
+            shared_process: false,
+        }
+    }
 }
 
 /// How a run used worker processes.
