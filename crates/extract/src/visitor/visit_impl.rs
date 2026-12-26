@@ -98,6 +98,7 @@ mod visit_object_helpers;
 mod visit_package_resolution;
 #[path = "visit_impl_param_sources.rs"]
 mod visit_param_sources;
+pub(in crate::visitor) use visit_param_sources::NamedRpcHandlerKind;
 #[path = "visit_impl_passed_on_locals.rs"]
 mod visit_passed_on_locals;
 #[path = "visit_impl_pinia.rs"]

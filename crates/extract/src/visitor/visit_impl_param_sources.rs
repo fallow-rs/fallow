@@ -1,11 +1,23 @@
 use oxc_ast::ast::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::{ModuleInfoExtractor, ParamObjectFrame, VisitorFlags};
 use super::visit_expression_shapes::unwrap_parens;
-use super::visit_helpers::{TRPC_INPUT_SOURCE, callee_method_name};
+use super::visit_helpers::{ORPC_INPUT_SOURCE, callee_method_name};
+use super::visit_node_runtime::{
+    OrpcBindingKind, ScopedApiBinding, top_level_orpc_expression_kind,
+};
 use super::visit_security_routes::{is_trpc_procedure_callee, is_trpc_procedure_method};
 use super::visit_source_paths::{collect_source_paths_into_with, is_request_read};
+
+/// How a module-scope named RPC callback receives its `input` parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::visitor) enum NamedRpcHandlerKind {
+    /// First parameter is `{ input }` or a parameter object `opts` with `opts.input`.
+    InputObject(&'static str),
+    /// Second parameter is `input` directly (oRPC `.use` / `.middleware`).
+    SecondParam(&'static str),
+}
 
 /// The callback identifier that `call` passes to a tRPC procedure method, such
 /// as `run` in `t.procedure.mutation(run)`. The argument test comes first,
@@ -20,17 +32,77 @@ pub(super) fn trpc_named_handler<'b>(call: &'b CallExpression<'_>) -> Option<&'b
         .then_some(handler.name.as_str())
 }
 
+/// Classification of a call against top-level oRPC builders during the
+/// pre-walk `ProgramNameFacts` pass. Returning `OrpcIgnored` prevents an oRPC
+/// call with a shadowed or inline callback from falling through to tRPC.
+pub(super) enum OrpcNamedHandlerMatch<'b> {
+    /// Not a procedure or middleware call on a top-level oRPC builder.
+    NotOrpc,
+    /// Call on a top-level oRPC builder with no unshadowed named callback.
+    OrpcIgnored,
+    /// Call on a top-level oRPC builder passing an unshadowed named callback.
+    Handler(&'b str, NamedRpcHandlerKind),
+}
+
+/// Classify `call` for oRPC named procedure/middleware callbacks
+/// (`os.handler(run)`, `os.route(spec, run)`, `os.use(mw)`,
+/// `os.middleware(mw)`).
+pub(super) fn classify_orpc_named_handler<'b>(
+    call: &'b CallExpression<'_>,
+    orpc_bindings: &FxHashMap<String, Vec<ScopedApiBinding<OrpcBindingKind>>>,
+    is_shadowed: &impl Fn(&str) -> bool,
+) -> OrpcNamedHandlerMatch<'b> {
+    if orpc_bindings.is_empty() {
+        return OrpcNamedHandlerMatch::NotOrpc;
+    }
+    let Expression::StaticMemberExpression(member) = call.callee.get_inner_expression() else {
+        return OrpcNamedHandlerMatch::NotOrpc;
+    };
+    let (arg, kind) = match member.property.name.as_str() {
+        "handler" | "route" => (
+            call.arguments.last().and_then(Argument::as_expression),
+            NamedRpcHandlerKind::InputObject(ORPC_INPUT_SOURCE),
+        ),
+        "use" | "middleware" => (
+            call.arguments.first().and_then(Argument::as_expression),
+            NamedRpcHandlerKind::SecondParam(ORPC_INPUT_SOURCE),
+        ),
+        _ => return OrpcNamedHandlerMatch::NotOrpc,
+    };
+    if top_level_orpc_expression_kind(orpc_bindings, is_shadowed, &member.object)
+        != Some(OrpcBindingKind::Builder)
+    {
+        return OrpcNamedHandlerMatch::NotOrpc;
+    }
+    let Some(Expression::Identifier(handler)) = arg.map(unwrap_parens) else {
+        return OrpcNamedHandlerMatch::OrpcIgnored;
+    };
+    if is_shadowed(handler.name.as_str()) {
+        return OrpcNamedHandlerMatch::OrpcIgnored;
+    }
+    OrpcNamedHandlerMatch::Handler(handler.name.as_str(), kind)
+}
+
+fn inline_handler<'b, 'a>(arg: &'b Argument<'a>) -> Option<(&'b FormalParameters<'a>, u32)> {
+    match unwrap_parens(arg.as_expression()?) {
+        Expression::ArrowFunctionExpression(arrow) => Some((&*arrow.params, arrow.span.start)),
+        Expression::FunctionExpression(func) => Some((&*func.params, func.span.start)),
+        _ => None,
+    }
+}
+
+/// The parameters and the span start of the first inline function argument.
+pub(super) fn first_inline_handler<'b, 'a>(
+    args: &'b [Argument<'a>],
+) -> Option<(&'b FormalParameters<'a>, u32)> {
+    args.first().and_then(inline_handler)
+}
+
 /// The parameters and the span start of the last inline function argument.
 pub(super) fn last_inline_handler<'b, 'a>(
     args: &'b [Argument<'a>],
 ) -> Option<(&'b FormalParameters<'a>, u32)> {
-    args.iter()
-        .rev()
-        .find_map(|arg| match unwrap_parens(arg.as_expression()?) {
-            Expression::ArrowFunctionExpression(arrow) => Some((&*arrow.params, arrow.span.start)),
-            Expression::FunctionExpression(func) => Some((&*func.params, func.span.start)),
-            _ => None,
-        })
+    args.iter().rev().find_map(inline_handler)
 }
 
 impl ModuleInfoExtractor {
@@ -38,7 +110,7 @@ impl ModuleInfoExtractor {
     pub(super) fn reset_param_object_sources(&mut self) {
         self.param_object_sources.clear();
         self.pending_param_object_sources.clear();
-        self.trpc_named_handlers.clear();
+        self.named_rpc_handlers.clear();
     }
 
     /// Record the `input` of an RPC handler as `source_path`, for a destructured
@@ -67,28 +139,39 @@ impl ModuleInfoExtractor {
         }
     }
 
-    pub(super) fn register_trpc_named_handler_declarator(
+    fn register_named_rpc_handler_params(
+        &mut self,
+        params: &FormalParameters<'_>,
+        fn_span_start: u32,
+        kind: NamedRpcHandlerKind,
+    ) {
+        match kind {
+            NamedRpcHandlerKind::InputObject(source_path) => {
+                self.register_input_handler_params(params, fn_span_start, source_path);
+            }
+            NamedRpcHandlerKind::SecondParam(source_path) => {
+                self.record_param_source_at_index(params, 1, source_path);
+            }
+        }
+    }
+
+    pub(super) fn register_named_rpc_handler_declarator(
         &mut self,
         name: &str,
         init: &Expression<'_>,
     ) {
-        if self.function_depth != 0 || !self.trpc_named_handlers.contains(name) {
+        if self.function_depth != 0 {
             return;
         }
+        let Some(kind) = self.named_rpc_handlers.get(name).copied() else {
+            return;
+        };
         match unwrap_parens(init) {
             Expression::ArrowFunctionExpression(arrow) => {
-                self.register_input_handler_params(
-                    &arrow.params,
-                    arrow.span.start,
-                    TRPC_INPUT_SOURCE,
-                );
+                self.register_named_rpc_handler_params(&arrow.params, arrow.span.start, kind);
             }
             Expression::FunctionExpression(func) => {
-                self.register_input_handler_params(
-                    &func.params,
-                    func.span.start,
-                    TRPC_INPUT_SOURCE,
-                );
+                self.register_named_rpc_handler_params(&func.params, func.span.start, kind);
             }
             _ => {}
         }
@@ -97,9 +180,9 @@ impl ModuleInfoExtractor {
     pub(super) fn enter_function_param_object_scope(&mut self, func: &Function<'_>) -> bool {
         if self.function_depth == 0
             && let Some(id) = func.id.as_ref()
-            && self.trpc_named_handlers.contains(id.name.as_str())
+            && let Some(kind) = self.named_rpc_handlers.get(id.name.as_str()).copied()
         {
-            self.register_input_handler_params(&func.params, func.span.start, TRPC_INPUT_SOURCE);
+            self.register_named_rpc_handler_params(&func.params, func.span.start, kind);
         }
         self.enter_param_object_scope(func.span.start, &func.params)
     }

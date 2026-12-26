@@ -233,3 +233,266 @@ fn parameter_object_input_reaches_a_sink() {
         assert_eq!(sink_reads_orpc_input(call), expected, "{call}");
     }
 }
+
+fn module_has_orpc_input_source(source: &str) -> bool {
+    let module = parse_ts(source);
+    let sink_has_source = module.security_sinks().iter().any(|sink| {
+        sink.arg_source_paths
+            .iter()
+            .any(|path| path == "orpc.input")
+    });
+    let binding_has_source = module
+        .tainted_bindings()
+        .iter()
+        .any(|binding| binding.source_path == "orpc.input");
+    sink_has_source || binding_has_source
+}
+
+#[test]
+fn named_handlers_record_orpc_input_sources() {
+    for (form, source, expected) in [
+        (
+            "named function handler with parameter object",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run(opts) { execSync(opts.input.cmd); }
+            export const p = os.handler(run);"#,
+            true,
+        ),
+        (
+            "named arrow handler after input chain",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const run = (opts) => execSync(opts.input.cmd);
+            export const p = os.input(schema).handler(run);"#,
+            true,
+        ),
+        (
+            "named function handler with destructured input",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run({ input }) { execSync(input.cmd); }
+            export const p = os.handler(run);"#,
+            true,
+        ),
+        (
+            "named handler on derived const builder",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const authed = os.use(auth);
+            function run(opts) { execSync(opts.input.cmd); }
+            export const p = authed.input(schema).handler(run);"#,
+            true,
+        ),
+        (
+            "named handler on contract implementer",
+            r#"import { execSync } from "node:child_process";
+            import { implement } from "@orpc/server";
+            const implementer = implement(contract);
+            function run(opts) { execSync(opts.input.cmd); }
+            export const p = implementer.users.find.handler(run);"#,
+            true,
+        ),
+        (
+            "named handler on route",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run(opts) { execSync(opts.input.cmd); }
+            export const p = os.route({ path: "/x" }, run);"#,
+            true,
+        ),
+        (
+            "named handler on required builder",
+            r#"const { execSync } = require("node:child_process");
+            const { os: o } = require("@orpc/server");
+            function run(opts) { execSync(opts.input.cmd); }
+            exports.p = o.handler(run);"#,
+            true,
+        ),
+        (
+            "named handler reading context stays silent",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run(opts) { execSync(opts.context.cmd); }
+            export const p = os.handler(run);"#,
+            false,
+        ),
+        (
+            "shadowed parameter os does not register named handler",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run(opts) { execSync(opts.input.cmd); }
+            export const f = (os) => os.handler(run);"#,
+            false,
+        ),
+        (
+            "block-shadowed os does not register named handler",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function run(opts) { execSync(opts.input.cmd); }
+            { const os = other(); os.handler(run); }"#,
+            false,
+        ),
+    ] {
+        assert_eq!(module_has_orpc_input_source(source), expected, "{form}");
+    }
+}
+
+#[test]
+fn middleware_records_second_param_orpc_input_and_excludes_context() {
+    for (form, source, expected) in [
+        (
+            "inline use middleware reads second input parameter",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            export const p = os.use(({ context, next }, input) => {
+                execSync(input.cmd);
+                return next();
+            });"#,
+            true,
+        ),
+        (
+            "inline middleware helper destructures second input parameter",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            export const mw = os.middleware((opts, { cmd }) => {
+                execSync(cmd);
+                return opts.next();
+            });"#,
+            true,
+        ),
+        (
+            "named use middleware reads second input parameter",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function mw({ context, next }, input) {
+                execSync(input.cmd);
+                return next();
+            }
+            export const p = os.use(mw);"#,
+            true,
+        ),
+        (
+            "single-parameter use middleware reading context stays silent",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            export const p = os.use(({ context, next }) => {
+                execSync(context.cmd);
+                return next();
+            });"#,
+            false,
+        ),
+        (
+            "mapInput second argument of use is not treated as middleware",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function mapFn(opts, extra) { execSync(extra.cmd); }
+            export const p = os.use(auth, mapFn);"#,
+            false,
+        ),
+        (
+            "shadowed callback parameter in use does not taint module function",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function handler(req, res) { execSync(res.cmd); }
+            export const make = (handler) => os.use(handler);"#,
+            false,
+        ),
+        (
+            "shadowed callback parameter in handler does not taint module function",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function handler(opts) { execSync(opts.input.cmd); }
+            export const make = (handler) => os.handler(handler);"#,
+            false,
+        ),
+    ] {
+        assert_eq!(module_has_orpc_input_source(source), expected, "{form}");
+    }
+}
+
+#[test]
+fn orpc_procedure_named_builder_takes_precedence_over_trpc_use() {
+    for (form, source) in [
+        (
+            "inline middleware on *Procedure oRPC builder",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const authedProcedure = os.use(auth);
+            export const p = authedProcedure.use(({ next }, input) => {
+                execSync(input.cmd);
+                return next();
+            });"#,
+        ),
+        (
+            "named middleware on *Procedure oRPC builder",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const authedProcedure = os.use(auth);
+            function mw({ next }, input) {
+                execSync(input.cmd);
+                return next();
+            }
+            export const p = authedProcedure.use(mw);"#,
+        ),
+    ] {
+        let module = parse_ts(source);
+        assert!(
+            module
+                .tainted_bindings()
+                .iter()
+                .any(|binding| binding.source_path == "orpc.input"),
+            "{form}: expected orpc.input binding"
+        );
+        assert!(
+            module
+                .tainted_bindings()
+                .iter()
+                .all(|binding| binding.source_path != "trpc.input"),
+            "{form}: must not classify oRPC builder as trpc.input"
+        );
+    }
+}
+
+#[test]
+fn ignored_orpc_calls_do_not_fall_through_to_trpc_named_handlers() {
+    for (form, source) in [
+        (
+            "shadowed callback in os.middleware",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            function handler(opts) { execSync(opts.input.cmd); }
+            export const make = (handler) => os.middleware(handler);"#,
+        ),
+        (
+            "shadowed callback in authedProcedure.use",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const authedProcedure = os.use(auth);
+            function handler(opts) { execSync(opts.input.cmd); }
+            export const make = (handler) => authedProcedure.use(handler);"#,
+        ),
+        (
+            "mapInput second arg in authedProcedure.use",
+            r#"import { execSync } from "node:child_process";
+            import { os } from "@orpc/server";
+            const authedProcedure = os.use(auth);
+            function mapFn(opts) { execSync(opts.input.cmd); }
+            export const p = authedProcedure.use(({ next }) => next(), mapFn);"#,
+        ),
+    ] {
+        let module = parse_ts(source);
+        let has_rpc_sink = module.security_sinks().iter().any(|sink| {
+            sink.arg_source_paths
+                .iter()
+                .any(|path| path == "orpc.input" || path == "trpc.input")
+        });
+        let has_rpc_binding = module.tainted_bindings().iter().any(|binding| {
+            binding.source_path == "orpc.input" || binding.source_path == "trpc.input"
+        });
+        assert!(
+            !has_rpc_sink && !has_rpc_binding,
+            "{form}: must record neither orpc.input nor trpc.input"
+        );
+    }
+}

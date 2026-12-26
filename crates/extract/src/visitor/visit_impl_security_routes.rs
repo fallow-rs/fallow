@@ -19,14 +19,26 @@ pub(super) fn is_route_registration_method(method: &str) -> bool {
 }
 
 pub(in crate::visitor) fn is_trpc_procedure_method(method: &str) -> bool {
-    matches!(method, "query" | "mutation" | "subscription" | "use")
+    matches!(
+        method,
+        "query" | "mutation" | "subscription" | "use" | "middleware"
+    )
 }
 
 pub(in crate::visitor) fn is_trpc_procedure_callee(expr: &Expression<'_>, method: &str) -> bool {
     let Expression::StaticMemberExpression(member) = unwrap_parens(expr) else {
         return false;
     };
-    member.property.name == method && trpc_chain_has_procedure(&member.object)
+    if member.property.name != method {
+        return false;
+    }
+    if method == "middleware" {
+        return matches!(
+            unwrap_parens(&member.object),
+            Expression::Identifier(ident) if matches!(ident.name.as_str(), "t" | "trpc")
+        );
+    }
+    trpc_chain_has_procedure(&member.object)
 }
 
 fn trpc_chain_has_procedure(expr: &Expression<'_>) -> bool {

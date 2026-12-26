@@ -203,3 +203,134 @@ export const orpcProc = os.handler((opts) => {
         );
     }
 }
+
+#[test]
+fn trpc_and_orpc_param_object_named_handlers_and_middleware_produce_source_backed_candidates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"rpc-param-object","main":"src/index.ts","dependencies":{"@trpc/server":"^11.0.0","@orpc/server":"^1.0.0"}}"#,
+    )
+    .expect("package.json");
+    let source = r#"import { exec } from "node:child_process";
+import { initTRPC } from "@trpc/server";
+import { os } from "@orpc/server";
+
+const t = initTRPC.create();
+
+function runTrpc(opts) {
+  exec(opts.input.cmd); // trpc-named-hit
+}
+
+function runOrpc(opts) {
+  exec(opts.input.cmd); // orpc-named-hit
+}
+
+function runOrpcCtx(opts) {
+  exec(opts.context.cmd); // orpc-ctx-safe
+}
+
+function orpcMw({ context, next }, input) {
+  exec(input.cmd); // orpc-mw-named-hit
+  return next();
+}
+
+export const router = t.router({
+  foundDestructured: t.procedure.mutation(({ input }) => exec(input.cmd)),
+  foundParamObj: t.procedure.mutation((opts) => exec(opts.input.cmd)),
+  foundQuery: t.procedure.query((opts) => exec(opts.input.cmd)),
+  foundSub: t.procedure.subscription((opts) => exec(opts.input.cmd)),
+  foundMw: t.procedure.use((opts) => exec(opts.input.cmd)),
+  foundNamed: t.procedure.mutation(runTrpc),
+  safeCtx: t.procedure.mutation((opts) => exec(opts.ctx.cmd)),
+});
+
+export const orpcInline = os.handler((opts) => exec(opts.input.cmd));
+export const orpcNamed = os.input(schema).handler(runOrpc);
+export const orpcCtxSafe = os.handler(runOrpcCtx);
+export const orpcMwInline = os.use(({ context, next }, input) => {
+  exec(input.cmd); // orpc-mw-inline-hit
+  return next();
+});
+export const orpcMwNamed = os.use(orpcMw);
+"#;
+    std::fs::write(root.join("src/index.ts"), source).expect("index.ts");
+
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        super::common::enable_security_group(rules, "security-sinks");
+    });
+    let results = crate::run(&config).expect("analysis should succeed");
+
+    let source_backed_lines: Vec<u32> = results
+        .security_findings
+        .iter()
+        .filter(|finding| finding.source_backed)
+        .map(|finding| finding.line)
+        .collect();
+
+    let line_for = |needle: &str| -> u32 {
+        let idx = source
+            .lines()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("`{needle}` not found"));
+        u32::try_from(idx + 1).expect("line fits u32")
+    };
+
+    for expected in [
+        "trpc-named-hit",
+        "orpc-named-hit",
+        "orpc-mw-named-hit",
+        "foundDestructured:",
+        "foundParamObj:",
+        "foundQuery:",
+        "foundSub:",
+        "foundMw:",
+        "orpcInline =",
+        "orpc-mw-inline-hit",
+    ] {
+        assert!(
+            source_backed_lines.contains(&line_for(expected)),
+            "expected `{expected}` to be source-backed, got lines {source_backed_lines:?}"
+        );
+    }
+
+    for excluded in ["orpc-ctx-safe", "safeCtx:"] {
+        assert!(
+            !source_backed_lines.contains(&line_for(excluded)),
+            "`{excluded}` must not produce a source-backed finding, got lines {source_backed_lines:?}"
+        );
+    }
+}
+
+#[test]
+fn non_trpc_mutation_without_package_dependency_stays_silent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).expect("src dir");
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"no-rpc","main":"src/index.ts","dependencies":{}}"#,
+    )
+    .expect("package.json");
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"import { exec } from "node:child_process";
+export const run = custom.procedure.mutation((opts) => exec(opts.input.cmd));
+"#,
+    )
+    .expect("index.ts");
+    let config = create_config_with_rules(root.to_path_buf(), |rules| {
+        super::common::enable_security_group(rules, "security-sinks");
+    });
+    let results = crate::run(&config).expect("analysis should succeed");
+    assert!(
+        results
+            .security_findings
+            .iter()
+            .all(|finding| !finding.source_backed),
+        "non-tRPC `.mutation((opts) => ...)` without `@trpc/server` must stay silent: {:#?}",
+        results.security_findings
+    );
+}

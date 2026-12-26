@@ -5,13 +5,16 @@
 //! proof, because `node:os` is also imported as `os`.
 
 use oxc_ast::ast::*;
+use rustc_hash::FxHashMap;
 
 use crate::js_text::JsText;
 use crate::visitor::VisitorFlags;
 
 use super::super::super::ModuleInfoExtractor;
 use super::super::extract_object_pattern_bindings;
-use super::visit_vite_config::{insert_scoped_api_binding, resolve_scoped_api_binding};
+use super::visit_vite_config::{
+    ScopedApiBinding, insert_scoped_api_binding, resolve_scoped_api_binding,
+};
 
 const ORPC_SERVER_PACKAGE: &str = "@orpc/server";
 
@@ -250,8 +253,47 @@ impl ModuleInfoExtractor {
         self.is_orpc_builder_method_call(call, &["handler", "route"])
     }
 
+    /// Whether `call` attaches or defines an oRPC middleware (`os.use` or
+    /// `os.middleware`).
+    pub(in crate::visitor) fn is_orpc_middleware_call(&self, call: &CallExpression<'_>) -> bool {
+        self.is_orpc_builder_method_call(call, &["use", "middleware"])
+    }
+
     /// Whether `call` sets the input schema of an oRPC procedure.
     pub(in crate::visitor) fn is_orpc_input_call(&self, call: &CallExpression<'_>) -> bool {
         !call.arguments.is_empty() && self.is_orpc_builder_method_call(call, &["input"])
+    }
+}
+
+/// Resolve the top-level oRPC provenance of `expr` while respecting locally
+/// shadowed names during the pre-walk `ProgramNameFacts` pass.
+pub(in crate::visitor) fn top_level_orpc_expression_kind(
+    orpc_bindings: &FxHashMap<String, Vec<ScopedApiBinding<OrpcBindingKind>>>,
+    is_shadowed: &impl Fn(&str) -> bool,
+    expr: &Expression<'_>,
+) -> Option<OrpcBindingKind> {
+    if orpc_bindings.is_empty() {
+        return None;
+    }
+    match expr.get_inner_expression() {
+        Expression::Identifier(ident) => {
+            let name = ident.name.as_str();
+            if is_shadowed(name) {
+                return None;
+            }
+            orpc_bindings.get(name)?.last().map(|entry| entry.kind)
+        }
+        Expression::StaticMemberExpression(member) => {
+            match top_level_orpc_expression_kind(orpc_bindings, is_shadowed, &member.object)? {
+                OrpcBindingKind::Builder => Some(OrpcBindingKind::Builder),
+                OrpcBindingKind::Namespace => is_orpc_builder_export(member.property.name.as_str())
+                    .then_some(OrpcBindingKind::Builder),
+            }
+        }
+        Expression::CallExpression(call) => {
+            top_level_orpc_expression_kind(orpc_bindings, is_shadowed, &call.callee)
+                .filter(|kind| *kind == OrpcBindingKind::Builder)
+        }
+        _ => None,
     }
 }
