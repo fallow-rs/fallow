@@ -18,6 +18,8 @@ use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::top_level_variable_declarations;
+#[path = "config_parser_changed_values.rs"]
+pub(super) mod changed_values;
 #[path = "config_parser_literals.rs"]
 pub(super) mod literals;
 #[path = "config_parser_value_changes.rs"]
@@ -36,7 +38,7 @@ const REPLACE_INCLUDE_KEYS: &[&str] = &["include", "testMatch", "testRegex", "sp
 const EXCLUDE_KEYS: &[&str] = &["exclude", "testIgnore", "testPathIgnorePatterns", "ignore"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum InlineScope {
+pub(super) enum InlineScope {
     Default,
     /// Inside an additive object such as Vite `optimizeDeps`, where `include`
     /// and `exclude` never replace test defaults.
@@ -48,6 +50,15 @@ enum InlineScope {
 }
 
 impl InlineScope {
+    pub(super) fn below(self, key: &str) -> Self {
+        match (self, key) {
+            (_, "optimizeDeps") | (Self::AdditiveObject, _) => Self::AdditiveObject,
+            (_, key) if REPLACE_INCLUDE_KEYS.contains(&key) => Self::ReplaceInclude,
+            (_, key) if EXCLUDE_KEYS.contains(&key) => Self::Exclude,
+            _ => Self::Default,
+        }
+    }
+
     fn is_complete_list(self) -> bool {
         matches!(self, Self::ReplaceInclude | Self::Exclude)
     }
@@ -504,18 +515,24 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
         self.scope = saved_scope;
     }
 
+    fn visit_assignment_expression(&mut self, assign: &mut AssignmentExpression<'a>) {
+        let saved_scope = self.scope;
+        if let Some(member) = assign
+            .left
+            .as_simple_assignment_target()
+            .and_then(SimpleAssignmentTarget::as_member_expression)
+        {
+            self.scope = scope_for_member_chain(member);
+        }
+        walk_mut::walk_assignment_expression(self, assign);
+        self.scope = saved_scope;
+    }
+
     fn visit_object_property(&mut self, prop: &mut ObjectProperty<'a>) {
         let key_name = prop.key.static_name();
         let key_str = key_name.as_ref().and_then(|name| name.as_str());
         let saved_scope = self.scope;
-        self.scope = match (self.scope, key_str) {
-            (_, Some("optimizeDeps")) | (InlineScope::AdditiveObject, _) => {
-                InlineScope::AdditiveObject
-            }
-            (_, Some(key)) if REPLACE_INCLUDE_KEYS.contains(&key) => InlineScope::ReplaceInclude,
-            (_, Some(key)) if EXCLUDE_KEYS.contains(&key) => InlineScope::Exclude,
-            _ => InlineScope::Default,
-        };
+        self.scope = key_str.map_or(InlineScope::Default, |key| self.scope.below(key));
         if self.scope.is_complete_list() {
             if !self.literals.is_partial(&prop.value)
                 && let Some(value) = self.copy_for(&prop.value)
@@ -590,6 +607,36 @@ impl<'a> VisitMut<'a> for Inliner<'a, '_> {
         walk_mut::walk_array_expression_element(self, element);
         self.nesting -= 1;
     }
+}
+
+/// Compute the [`InlineScope`] for the target of a member assignment such as
+/// `config.test.exclude = ...` or `config.optimizeDeps.include = ...`.
+fn scope_for_member_chain(member: &MemberExpression<'_>) -> InlineScope {
+    let mut keys = Vec::new();
+    if let Some(name) = member
+        .static_property_name()
+        .and_then(|n| n.as_str().map(str::to_owned))
+    {
+        keys.push(name);
+    }
+    let mut current = member.object().without_parentheses().get_inner_expression();
+    while let Some(inner) = match current {
+        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+        other => other.as_member_expression(),
+    } {
+        if let Some(name) = inner
+            .static_property_name()
+            .and_then(|n| n.as_str().map(str::to_owned))
+        {
+            keys.push(name);
+        }
+        current = inner.object().without_parentheses().get_inner_expression();
+    }
+    let mut scope = InlineScope::Default;
+    for key in keys.iter().rev() {
+        scope = scope.below(key);
+    }
+    scope
 }
 
 /// Replace an array element `defineProject(value)` or `defineConfig(value)`
@@ -670,6 +717,9 @@ thread_local! {
     /// [`inline_program`] clears it each time the program changes.
     static CHANGED_NAMES: RefCell<Option<(ProgramKey, Rc<FxHashSet<String>>)>> =
         const { RefCell::new(None) };
+    /// The changed key chains of the last program that [`changed_chains`] read.
+    static CHANGED_CHAINS: RefCell<Option<(ProgramKey, Option<Rc<value_changes::ChangedChains>>)>> =
+        const { RefCell::new(None) };
 }
 
 pub(super) fn program_key(program: &Program<'_>) -> ProgramKey {
@@ -699,10 +749,28 @@ fn changed_names(program: &Program<'_>) -> Rc<FxHashSet<String>> {
     names
 }
 
+/// The key chains that the program changes, computed once for each state of the
+/// program. Returns `None` when the alias analysis hits its step or edge limit.
+fn changed_chains(program: &Program<'_>) -> Option<Rc<value_changes::ChangedChains>> {
+    let key = program_key(program);
+    if let Some(chains) = CHANGED_CHAINS.with_borrow(|cached| {
+        cached
+            .as_ref()
+            .filter(|(cached_key, _)| *cached_key == key)
+            .map(|(_, chains)| chains.as_ref().map(Rc::clone))
+    }) {
+        return chains;
+    }
+    let chains = value_changes::changed_chains(program).map(Rc::new);
+    CHANGED_CHAINS.set(Some((key, chains.as_ref().map(Rc::clone))));
+    chains
+}
+
 /// Drop the facts that are cached for one program. The cache keys include arena
 /// addresses, so call this before the arena is freed.
 pub(super) fn clear_program_caches() {
     CHANGED_NAMES.set(None);
+    CHANGED_CHAINS.set(None);
     super::path_values::clear_dirname_constants();
 }
 
@@ -760,6 +828,14 @@ impl NameCount {
     /// binding, as an import and a parameter of the same name.
     pub(super) fn is_unchanged(&self) -> bool {
         self.writes == 0 && self.mutating_calls == 0
+    }
+
+    pub(super) fn bindings(&self) -> usize {
+        self.bindings
+    }
+
+    fn rebinds(&self) -> usize {
+        self.rebinds
     }
 }
 

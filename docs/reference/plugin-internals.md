@@ -1249,6 +1249,17 @@ element and spread that names it. `config_parser_literals.rs` holds the rules:
 - A top-level `const` or `let`, or a local of an exported callback or of a
   top-level function, gives its object, array or string literal. The name must
   have one binding in the file and no writes.
+- A config object binding that statements mutate before returning or exporting
+  it keeps each unchanged key (`config_parser_changed_values.rs`). Unconditional
+  property writes replace or add keys, conditional writes keep existing values
+  and add absent keys, and `push` or `unshift` calls extend array properties.
+  Complete-list keys (`include`, `exclude`, `testMatch`, `testIgnore`, and
+  similar keys outside additive objects such as `optimizeDeps`) are removed
+  whenever a conditional write, a mutating call, a computed key, an unknown
+  `Object.assign` source, or a merge replacement reaches them. Indirect writes
+  through aliases or local helper calls remove only the mutated keys. An
+  unconditional reassignment to another non-merge value leaves the binding
+  unresolved.
 - An array that `push` and `unshift` statements extend gives its own entries
   and the added entries, also from an `if` branch. When the file changes the
   array in another way, for example through an alias, in a loop or with

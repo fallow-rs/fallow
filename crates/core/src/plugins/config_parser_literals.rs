@@ -141,6 +141,21 @@ impl<'a> Literals<'a> {
         self.returned.keys().map(String::as_str).collect()
     }
 
+    /// Whether `name` already has a resolved literal value.
+    pub fn contains_value(&self, name: &str) -> bool {
+        self.values.contains_key(name)
+    }
+
+    /// Add already-resolved literal values, marking `partial` names as partial.
+    pub fn add_resolved(
+        &mut self,
+        values: FxHashMap<String, Expression<'a>>,
+        partial: FxHashSet<String>,
+    ) {
+        self.partial.extend(partial);
+        self.values.extend(values);
+    }
+
     /// Add the stable `candidates`. A name that already has a value gets the
     /// value of the candidate.
     pub fn add_stable(&mut self, program: &Program<'a>, candidates: Vec<Candidate<'a>>) {
@@ -430,7 +445,7 @@ impl<'a> Candidate<'a> {
     }
 }
 
-fn array_element<'a>(
+pub(super) fn array_element<'a>(
     allocator: &'a Allocator,
     argument: &Argument<'a>,
 ) -> ArrayExpressionElement<'a> {
@@ -502,7 +517,7 @@ fn has_boolean_filter(init: &Expression<'_>) -> bool {
 /// The value can hold functions and writes. A copy of one adds a binding or a
 /// write only for a name that the source already binds or writes inside it, so
 /// a later stable-binding check of the same program gives the same answer.
-fn literal_value<'e, 'a>(init: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
+pub(super) fn literal_value<'e, 'a>(init: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
     match init {
         Expression::ParenthesizedExpression(paren) => literal_value(&paren.expression),
         Expression::TSAsExpression(ts_as) => literal_value(&ts_as.expression),

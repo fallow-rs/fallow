@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
+use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -24,7 +25,7 @@ use super::mutated_target;
 
 /// The keys of a member chain after its root name, in source order. `None`
 /// stands for a computed key, which can be any key.
-type Chain = Vec<Option<String>>;
+pub(super) type Chain = Vec<Option<String>>;
 
 /// The maximum number of steps that one analysis takes: each change that it
 /// records and each alias that it follows counts as one step.
@@ -60,8 +61,23 @@ pub(super) fn take_steps() -> usize {
     STEPS.replace(0)
 }
 
-/// A change of the value that a name holds.
-type NamedChange = (String, Change);
+/// A change of the value that a name holds, with the span of the expression
+/// that caused it.
+type NamedChange = (String, Change, Span);
+
+/// One change that reaches a binding, either directly or through an alias or
+/// local function call.
+#[derive(Clone)]
+pub(super) struct KeyChainChange {
+    pub(super) is_write: bool,
+    pub(super) chain: Chain,
+    /// The span of the direct write or mutating call when the change did not
+    /// travel through an alias or local function call.
+    pub(super) direct_span: Option<Span>,
+}
+
+/// Key chains of every change that reaches each root name in the program.
+pub(super) type ChangedChains = FxHashMap<String, Vec<KeyChainChange>>;
 
 /// One change of a value, with the key chain under the changed name.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -115,6 +131,15 @@ pub(super) fn changed_names(program: &Program<'_>) -> FxHashSet<String> {
     propagate(&edges, &changes, keep).unwrap_or_default()
 }
 
+/// The key chains of every change that reaches each changed name, directly,
+/// through an alias, or through a call to a local function. Returns `None`
+/// when the program hits [`MAX_EDGES`] or [`MAX_STEPS`].
+pub(super) fn changed_chains(program: &Program<'_>) -> Option<ChangedChains> {
+    let (edges, changes) = collect(program)?;
+    let keep = chain_keep(&edges);
+    propagate_chains(&edges, &changes, keep)
+}
+
 /// The names in `lists` that the program changes in another way than with a
 /// mutating call on the name itself, for example with `alias.push(...)`. The
 /// limits are those of [`changed_names`].
@@ -125,7 +150,7 @@ pub(super) fn names_changed_elsewhere(
     let Some((edges, mut changes)) = collect(program) else {
         return FxHashSet::default();
     };
-    changes.retain(|(name, change)| {
+    changes.retain(|(name, change, _)| {
         !matches!(change, Change::Mutation(chain) if chain.is_empty())
             || !lists.contains(name.as_str())
     });
@@ -294,18 +319,14 @@ impl CompactEdge {
 
 /// Follow each change along the aliases to the roots, with each chain cut to
 /// `keep` keys. Returns `None` when the analysis stops at [`MAX_STEPS`].
-fn propagate(
-    edges: &[Edge],
-    changes: &[(String, Change)],
-    keep: usize,
-) -> Option<FxHashSet<String>> {
-    let mut steps = changes.len();
-    if steps > MAX_STEPS {
-        count_steps(steps);
-        return None;
-    }
+fn propagate(edges: &[Edge], changes: &[NamedChange], keep: usize) -> Option<FxHashSet<String>> {
+    propagate_chains(edges, changes, keep).map(|map| map.into_keys().collect())
+}
 
-    let mut interner = Interner::default();
+fn intern_edges<'a>(
+    edges: &'a [Edge],
+    interner: &mut Interner<'a>,
+) -> FxHashMap<u32, Vec<CompactEdge>> {
     let mut edges_by_name: FxHashMap<u32, Vec<CompactEdge>> = FxHashMap::default();
     for edge in edges {
         let name = interner.intern(&edge.name);
@@ -338,11 +359,28 @@ fn propagate(
             part,
         });
     }
+    edges_by_name
+}
+
+/// Follow each change along the aliases to the roots and return the key chains
+/// for each changed name. Direct changes keep their source span; changes that
+/// travel through an alias or local function call have `direct_span: None`.
+fn propagate_chains(edges: &[Edge], changes: &[NamedChange], keep: usize) -> Option<ChangedChains> {
+    let mut steps = changes.len();
+    if steps > MAX_STEPS {
+        count_steps(steps);
+        return None;
+    }
+
+    let mut interner = Interner::default();
+    let edges_by_name = intern_edges(edges, &mut interner);
 
     type CompactState = (u32, bool, Rc<[u32]>);
     let mut seen: FxHashSet<CompactState> = FxHashSet::default();
+    let mut indirect: FxHashSet<CompactState> = FxHashSet::default();
+    let mut direct_records: Vec<(u32, bool, Rc<[u32]>, Span)> = Vec::with_capacity(changes.len());
     let mut pending: Vec<CompactState> = Vec::with_capacity(changes.len());
-    for (name, change) in changes {
+    for (name, change, span) in changes {
         let name_id = interner.intern(name);
         let (is_write, chain) = match change {
             Change::Write(chain) => (true, chain),
@@ -353,9 +391,11 @@ fn propagate(
             .take(keep)
             .map(|k| interner.intern_key(k.as_deref()))
             .collect();
-        let state = (name_id, is_write, compact_chain);
-        seen.insert(state.clone());
-        pending.push(state);
+        let state = (name_id, is_write, Rc::clone(&compact_chain));
+        direct_records.push((name_id, is_write, compact_chain, *span));
+        if seen.insert(state.clone()) {
+            pending.push(state);
+        }
     }
 
     while let Some((name, is_write, chain)) = pending.pop() {
@@ -369,22 +409,39 @@ fn propagate(
                 continue;
             };
             let next = (edge.root, is_write, next_chain);
+            indirect.insert(next.clone());
             if seen.insert(next.clone()) {
                 pending.push(next);
             }
         }
     }
     count_steps(steps);
-    let mut changed_ids: FxHashSet<u32> = FxHashSet::default();
-    for (name, _, _) in seen {
-        changed_ids.insert(name);
+
+    let decode = |chain: &[u32]| -> Chain {
+        chain
+            .iter()
+            .map(|&id| (id != COMPUTED_KEY).then(|| interner.resolve(id).to_owned()))
+            .collect()
+    };
+
+    let mut result: ChangedChains = FxHashMap::default();
+    for (name_id, is_write, chain, span) in direct_records {
+        let name = interner.resolve(name_id).to_owned();
+        result.entry(name).or_default().push(KeyChainChange {
+            is_write,
+            chain: decode(&chain),
+            direct_span: Some(span),
+        });
     }
-    Some(
-        changed_ids
-            .into_iter()
-            .map(|id| interner.resolve(id).to_owned())
-            .collect(),
-    )
+    for (name_id, is_write, chain) in indirect {
+        let name = interner.resolve(name_id).to_owned();
+        result.entry(name).or_default().push(KeyChainChange {
+            is_write,
+            chain: decode(&chain),
+            direct_span: None,
+        });
+    }
+    Some(result)
 }
 
 /// The functions of the program that a name binds, with the argument index
@@ -491,7 +548,7 @@ struct Collector<'l> {
     /// The name of the local function that the next function value binds.
     next_function: Option<String>,
     edges: Vec<Edge>,
-    changes: Vec<(String, Change)>,
+    changes: Vec<NamedChange>,
     /// Set when the program has more than [`MAX_EDGES`] aliases.
     overflow: bool,
 }
@@ -625,23 +682,23 @@ impl Collector<'_> {
         }
     }
 
-    fn push_change(&mut self, root: &str, change: Change) {
+    fn push_change(&mut self, root: &str, change: Change, span: Span) {
         let root = self.resolve(root);
-        self.changes.push((root, change));
+        self.changes.push((root, change, span));
     }
 
-    fn record_mutation(&mut self, expr: &Expression<'_>) {
+    fn record_mutation(&mut self, expr: &Expression<'_>, span: Span) {
         if let Some((root, chain)) = member_chain(expr) {
-            self.push_change(&root, Change::Mutation(chain));
+            self.push_change(&root, Change::Mutation(chain), span);
         }
     }
 
-    fn record_member_write(&mut self, member: &MemberExpression<'_>) {
+    fn record_member_write(&mut self, member: &MemberExpression<'_>, span: Span) {
         let Some((root, mut chain)) = member_chain(member.object()) else {
             return;
         };
         chain.push(member_key(member));
-        self.push_change(&root, Change::Write(chain));
+        self.push_change(&root, Change::Write(chain), span);
     }
 
     /// Record the value that the current function returns.
@@ -786,7 +843,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             .as_simple_assignment_target()
             .and_then(SimpleAssignmentTarget::as_member_expression)
         {
-            self.record_member_write(member);
+            self.record_member_write(member, assign.span);
         } else if assign.left.as_assignment_target_pattern().is_some() {
             // A destructuring assignment binds each target name to a part of
             // the value, and writes each member target.
@@ -797,7 +854,7 @@ impl<'a> Visit<'a> for Collector<'_> {
                 self.bind(&name, &vec![None], &assign.right);
             }
             for member in members {
-                self.record_member_write(member);
+                self.record_member_write(member, assign.span);
             }
         }
         walk::walk_assignment_expression(self, assign);
@@ -805,7 +862,7 @@ impl<'a> Visit<'a> for Collector<'_> {
 
     fn visit_update_expression(&mut self, expression: &UpdateExpression<'a>) {
         if let Some(member) = expression.argument.as_member_expression() {
-            self.record_member_write(member);
+            self.record_member_write(member, expression.span);
         }
         walk::walk_update_expression(self, expression);
     }
@@ -814,14 +871,14 @@ impl<'a> Visit<'a> for Collector<'_> {
         if expression.operator == UnaryOperator::Delete
             && let Some(member) = expression.argument.as_member_expression()
         {
-            self.record_member_write(member);
+            self.record_member_write(member, expression.span);
         }
         walk::walk_unary_expression(self, expression);
     }
 
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
         if let Some(target) = mutated_target(call) {
-            self.record_mutation(target);
+            self.record_mutation(target, call.span);
         }
         self.bind_arguments(&call.callee, &call.arguments);
         walk::walk_call_expression(self, call);
