@@ -2,14 +2,14 @@
   "schema_version": 1,
   "generated_from": {
     "discovery_provenance": {
-      "generated_at": "2026-12-24T15:40:52.015Z",
+      "generated_at": "2026-12-26T17:59:02.256Z",
       "manifest_sha256": "e9ed2fcfb3f872f258bff97ebfe888e61d35487b7aec88301cd26655581bafdc",
       "fallow": {
-        "version": "fallow 4.0.0",
-        "sha256": "0c4cce8c897ce44dfcd58559fb0188afa890c160f31f23e0f9d67ad8828a9de3"
+        "version": "fallow 4.0.1",
+        "sha256": "d727192e9ce971ecc6cff4568884a49c9b2f2ed215345f2e1a58ad411445cd34"
       },
       "sidecar": {
-        "sha256": "615ca35abdffaee8ae2bd41ad036d505e623ed5ca254a044fb815a1451ffbfbe"
+        "sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a"
       },
       "runtime": {
         "platform": "darwin",
@@ -162,14 +162,14 @@
       ]
     },
     "evidence_producer": {
-      "protocol_version": 21,
-      "sidecar_sha256": "615ca35abdffaee8ae2bd41ad036d505e623ed5ca254a044fb815a1451ffbfbe",
-      "request_set_sha256": "7ad2e0d79e25a4109a9b67bee5f65aacfad12df0d7124b0348eed21ce04030d9",
-      "response_set_sha256": "ea83c0dc47b2c9102f143ecdf07dac23b9326b0a1b8dec312c569456bfddef14"
+      "protocol_version": 26,
+      "sidecar_sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a",
+      "request_set_sha256": "549d8e186f6d3ba35388cffea818af5127130ba8f050bb5807936ee346f98e92",
+      "response_set_sha256": "a149435988bcc995e31406b3a526aecc0e8615dec2c966448bbf32dd4e8e8437"
     },
     "adjudication": {
-      "decisions_sha256": "756d105283dbac8950ff30330004c332fc5a5801e6ec5f0ada389b3376394ede",
-      "reviewed_on": "2026-12-24",
+      "decisions_sha256": "34b33c9e97de1dfe77a632c1c4397c3d35b23aa4a1701150dc5c93e3ccf68974",
+      "reviewed_on": "2026-12-26",
       "reviewer": "primary-source-adjudication",
       "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
       "independent_signoff": {
@@ -186,9 +186,9 @@
           },
           {
             "project_id": "astro",
-            "candidate_count": 20,
-            "candidate_set_sha256": "b9e97b08f624956c7bb77fdbb8d91ce6bb085e40329758cb4df3e16b3f8f5e0e",
-            "evidence_sha256": "85533c9ad449200cb3766acbf8ff89e29a737b7d311b50d3f20fde524ef59c26",
+            "candidate_count": 13,
+            "candidate_set_sha256": "a49dc1aee5a435a27444b0c1b4c04f0f27595c95705add4cf21b2507a997289c",
+            "evidence_sha256": "e28bfb57fafab1f5c76d14083dee7c0aede1fa08646a91dac781683353d30b73",
             "reviewer": "independent-source-review-astro",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -204,9 +204,9 @@
           },
           {
             "project_id": "next.js",
-            "candidate_count": 29,
-            "candidate_set_sha256": "13f934da46da19a83e99214549db13852aee648ebc4fd6eedfc4e3c8e88b1c8f",
-            "evidence_sha256": "0c4c24f3332d65e926971b5ec81d368aaf8e31453d7c759d9fa5f8d13cefb684",
+            "candidate_count": 24,
+            "candidate_set_sha256": "9a287a8965e2fc57c3da72a4d5b993deb3e0d9cf71be496f7b48b03b9f4562c7",
+            "evidence_sha256": "aea46bbe2311cd0ddd9f7c09a9a8318eb4dcf8d79fb7e6e47e35fc4daca814a6",
             "reviewer": "independent-source-review-next.js",
             "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
             "verdict": "approved"
@@ -268,25 +268,25 @@
       "multiple_feature_buckets": true
     },
     "accuracy": {
-      "candidate_count": 376,
+      "candidate_count": 369,
       "confirmed_used_count": 164,
-      "contract_preserved_count": 37,
-      "retained_count": 175,
+      "contract_preserved_count": 25,
+      "retained_count": 180,
       "truth_counts": {
         "used": 164,
-        "preserved": 37,
+        "preserved": 25,
         "unused": 2,
-        "indeterminate": 173
+        "indeterminate": 178
       },
       "confirmation_precision": 1,
       "correct_confirmed_count": 164,
-      "confirmation_yield": 0.43617,
-      "checked_candidate_count": 370,
-      "checked_confirmation_yield": 0.443243,
-      "blocking_diagnostics_count": 6,
-      "blocking_diagnostics_share": 0.015957,
-      "no_type_evidence_count": 175,
-      "no_type_evidence_share": 0.465426,
+      "confirmation_yield": 0.444444,
+      "checked_candidate_count": 358,
+      "checked_confirmation_yield": 0.458101,
+      "blocking_diagnostics_count": 11,
+      "blocking_diagnostics_share": 0.02981,
+      "no_type_evidence_count": 180,
+      "no_type_evidence_share": 0.487805,
       "blocked_projects": [
         {
           "project_id": "astro",
@@ -417,17 +417,147 @@
               "blocking_diagnostic_count": 2
             }
           ]
+        },
+        {
+          "project_id": "query",
+          "blocked_candidate_count": 5,
+          "programs": [
+            {
+              "config": "examples/angular/auto-refetching/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/basic-persister/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/basic/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/devtools-panel/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/infinite-query-with-max-pages/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/optimistic-updates/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/pagination/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/query-options-from-a-service/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/router/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/rxjs/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/angular/simple/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/react/nextjs-app-prefetching/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/react/nextjs-suspense-streaming/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/react/optimistic-updates-cache/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/react/optimistic-updates-ui/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/react/react-native/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/solid/astro/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/solid/solid-start-streaming/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/auto-refetching/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/basic/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/load-more-infinite-scroll/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/optimistic-updates/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/playground/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/simple/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/svelte/ssr/tsconfig.json",
+              "blocking_diagnostic_count": 2
+            },
+            {
+              "config": "examples/svelte/star-wars/tsconfig.json",
+              "blocking_diagnostic_count": 4
+            },
+            {
+              "config": "examples/vue/dependent-queries/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "examples/vue/simple/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "integrations/angular-cli-20/tsconfig.app.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "integrations/react-next-14/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            },
+            {
+              "config": "integrations/react-next-15/tsconfig.json",
+              "blocking_diagnostic_count": 1
+            }
+          ]
         }
       ],
-      "safe_resolution_yield": 0.534574,
-      "adjudicated_truth_count": 203,
-      "adjudicated_truth_coverage": 0.539894,
+      "safe_resolution_yield": 0.512195,
+      "adjudicated_truth_count": 191,
+      "adjudicated_truth_coverage": 0.517615,
       "adjudication_scope": "Baseline class members only: confirmed uses, required contracts, and reviewed declaration-only negatives. Semantic-only promotions and indeterminate candidates are excluded; corpus-wide recall is not claimed.",
       "correct_unused_retention": 1,
       "abstained_count": 106,
-      "abstention": 0.281915,
-      "unresolved_count": 69,
-      "unresolved": 0.183511
+      "abstention": 0.287263,
+      "unresolved_count": 74,
+      "unresolved": 0.200542
     },
     "ignored_paths": [
       {
@@ -472,25 +602,25 @@
     },
     "performance": {
       "baseline_wall_ms": {
-        "median": 301.29,
-        "p95": 1557.518
+        "median": 270.964,
+        "p95": 2413.091
       },
       "refined_wall_ms": {
-        "median": 2020.125,
-        "p95": 6132.335
+        "median": 1502.471,
+        "p95": 5784.31
       },
       "marginal_overhead_ms": {
         "clock": "process-tree-cpu",
-        "median": 2895,
-        "p95": 7822.5
+        "median": 2315,
+        "p95": 6795
       },
       "marginal_wall_overhead_ms": {
-        "median": 1628.016,
-        "p95": 4427.476
+        "median": 1255.206,
+        "p95": 4320.997
       },
       "process_tree_peak_rss_kb": {
-        "baseline_p95": 535481.6,
-        "refined_p95": 2212350.4
+        "baseline_p95": 549486.4,
+        "refined_p95": 2558179.2
       },
       "program_counts": [
         2,
@@ -1354,23 +1484,23 @@
       ],
       "phase_timings_ms": {
         "diagnostics": {
-          "median": 116.5,
-          "p95": 350.45
+          "median": 224.5,
+          "p95": 987.65
         },
         "project_setup": {
-          "median": 166,
-          "p95": 1410.7
+          "median": 192.5,
+          "p95": 1083.05
         },
         "symbol_scan": {
-          "median": 881,
-          "p95": 2633.4
+          "median": 691.5,
+          "p95": 3045.25
         }
       },
       "reason_counts": {
         "abstract_declaration": 0,
         "accessor_pair": 16,
         "ambiguous_project": 0,
-        "blocking_diagnostics": 24,
+        "blocking_diagnostics": 44,
         "capacity": 0,
         "decorated_declaration": 0,
         "dynamic_behavior": 0,
@@ -1385,6 +1515,7 @@
         "overload_set": 0,
         "svelte_virtual_module_exports": 0,
         "unknown_symbol": 0,
+        "unresolved_types": 0,
         "unsupported_syntax": 0,
         "virtual_dispatch": 0
       }
@@ -1535,7 +1666,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -1654,7 +1785,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -1813,7 +1944,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -1851,7 +1982,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -1985,7 +2116,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2230,7 +2361,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "generics"
       ]
     },
     {
@@ -2254,7 +2385,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2365,7 +2496,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2599,7 +2730,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -2719,7 +2850,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2814,7 +2945,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -2877,7 +3008,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3357,7 +3488,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3452,7 +3583,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3880,7 +4011,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3899,7 +4030,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -3918,7 +4049,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4019,7 +4150,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4705,7 +4836,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4724,7 +4855,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4782,7 +4913,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -4820,7 +4951,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -5272,7 +5403,7 @@
         }
       ],
       "feature_buckets": [
-        "exact-cross-file-symbol-use"
+        "plugin-api"
       ]
     },
     {
@@ -5291,7 +5422,7 @@
         }
       ],
       "feature_buckets": [
-        "framework-runtime"
+        "exact-cross-file-symbol-use"
       ]
     },
     {
@@ -5365,25 +5496,6 @@
       }
     },
     {
-      "key": "tac_1937ca869e6cb50d6402",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/core/app/app.ts",
-        "line": 12,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/app/base.ts",
-          "line": 197,
-          "col": 1,
-          "excerpt": "public abstract isDev(): boolean;"
-        }
-      }
-    },
-    {
       "key": "tac_1fae592879239098c531",
       "project_id": "next.js",
       "declaration": {
@@ -5418,44 +5530,6 @@
           "line": 44949,
           "col": 4,
           "excerpt": "keys(): URLSearchParamsIterator<string>;"
-        }
-      }
-    },
-    {
-      "key": "tac_2cd95d97c293f69f80de",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/container/pipeline.ts",
-        "line": 22,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/base-pipeline.ts",
-          "line": 247,
-          "col": 1,
-          "excerpt": "abstract getName(): string;"
-        }
-      }
-    },
-    {
-      "key": "tac_3ce7a66a36cd244e383f",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/base-http/node.ts",
-        "line": 119,
-        "col": 2
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/next/src/server/base-http/index.ts",
-          "line": 62,
-          "col": 2,
-          "excerpt": "abstract removeHeader(name: string): this"
         }
       }
     },
@@ -5536,25 +5610,6 @@
       }
     },
     {
-      "key": "tac_4cb0db123952a439e74f",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/base-http/web.ts",
-        "line": 79,
-        "col": 2
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/next/src/server/base-http/index.ts",
-          "line": 74,
-          "col": 2,
-          "excerpt": "abstract hasHeader(name: string): boolean"
-        }
-      }
-    },
-    {
       "key": "tac_56f837fd79031c0fcf8c",
       "project_id": "svelte",
       "declaration": {
@@ -5589,25 +5644,6 @@
           "line": 37561,
           "col": 4,
           "excerpt": "sort(): void;"
-        }
-      }
-    },
-    {
-      "key": "tac_636bd9484a64e6c9d56e",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/base-http/web.ts",
-        "line": 59,
-        "col": 2
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/next/src/server/base-http/index.ts",
-          "line": 62,
-          "col": 2,
-          "excerpt": "abstract removeHeader(name: string): this"
         }
       }
     },
@@ -5665,25 +5701,6 @@
           "line": 37326,
           "col": 4,
           "excerpt": "host: string;"
-        }
-      }
-    },
-    {
-      "key": "tac_80c071d6b900ab414590",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/vite-plugin-app/app.ts",
-        "line": 64,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/app/base.ts",
-          "line": 197,
-          "col": 1,
-          "excerpt": "public abstract isDev(): boolean;"
         }
       }
     },
@@ -5840,25 +5857,6 @@
       }
     },
     {
-      "key": "tac_a0b45e7289bae4ba6c32",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/vite-plugin-app/pipeline.ts",
-        "line": 39,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/base-pipeline.ts",
-          "line": 247,
-          "col": 1,
-          "excerpt": "abstract getName(): string;"
-        }
-      }
-    },
-    {
       "key": "tac_bb1ae2ee5245c0c9d89a",
       "project_id": "svelte",
       "declaration": {
@@ -5874,25 +5872,6 @@
           "line": 37332,
           "col": 4,
           "excerpt": "hostname: string;"
-        }
-      }
-    },
-    {
-      "key": "tac_c5893e286d16bb064737",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/core/app/dev/app.ts",
-        "line": 31,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/app/base.ts",
-          "line": 197,
-          "col": 1,
-          "excerpt": "public abstract isDev(): boolean;"
         }
       }
     },
@@ -5935,44 +5914,6 @@
       }
     },
     {
-      "key": "tac_d41c067ac84fa8fd81b8",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/core/app/dev/pipeline.ts",
-        "line": 23,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/base-pipeline.ts",
-          "line": 247,
-          "col": 1,
-          "excerpt": "abstract getName(): string;"
-        }
-      }
-    },
-    {
-      "key": "tac_d91308d5519ee421c2bb",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/base-http/web.ts",
-        "line": 64,
-        "col": 2
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/next/src/server/base-http/index.ts",
-          "line": 72,
-          "col": 2,
-          "excerpt": "abstract getHeaderValues(name: string): string[] | undefined"
-        }
-      }
-    },
-    {
       "key": "tac_e076139dd315beae1c76",
       "project_id": "svelte",
       "declaration": {
@@ -5988,44 +5929,6 @@
           "line": 151,
           "col": 4,
           "excerpt": "keys(): MapIterator<K>;"
-        }
-      }
-    },
-    {
-      "key": "tac_e1d0c42b1152d11428d0",
-      "project_id": "astro",
-      "declaration": {
-        "path": "packages/astro/src/core/app/pipeline.ts",
-        "line": 16,
-        "col": 1
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/astro/src/core/base-pipeline.ts",
-          "line": 247,
-          "col": 1,
-          "excerpt": "abstract getName(): string;"
-        }
-      }
-    },
-    {
-      "key": "tac_e7e9cd8ec0700a4769df",
-      "project_id": "next.js",
-      "declaration": {
-        "path": "packages/next/src/server/base-http/node.ts",
-        "line": 134,
-        "col": 2
-      },
-      "contract": {
-        "relation": "abstract-implementation",
-        "optional": false,
-        "declaration": {
-          "path": "packages/next/src/server/base-http/index.ts",
-          "line": 74,
-          "col": 2,
-          "excerpt": "abstract hasHeader(name: string): boolean"
         }
       }
     },

@@ -6,8 +6,8 @@
     "syntax-and-style-lint-rules"
   ],
   "artifacts": {
-    "fallow_sha256": "0c4cce8c897ce44dfcd58559fb0188afa890c160f31f23e0f9d67ad8828a9de3",
-    "sidecar_sha256": "615ca35abdffaee8ae2bd41ad036d505e623ed5ca254a044fb815a1451ffbfbe"
+    "fallow_sha256": "d727192e9ce971ecc6cff4568884a49c9b2f2ed215345f2e1a58ad411445cd34",
+    "sidecar_sha256": "6833e38bb9d6190cfdcfc81d5a2ebcdc978876bf31837a2e8fe035e32e605c9a"
   },
   "coverage": {
     "capability_ids": [
@@ -181,14 +181,14 @@
             "files_analyzed": 618,
             "api_entry_point_count": 141,
             "distinct_coupled_files": 179,
-            "edge_count": 575,
+            "edge_count": 579,
             "coupled_file_pct": 28.964401294498384,
             "p50_distinct_connections": 2,
             "p90_distinct_connections": 7,
             "p95_public_types_used_by": 8,
             "p95_public_api_depends_on": 5,
             "high_coupling_pct": 2.750809061488673,
-            "concentration": 0.3130434782608696,
+            "concentration": 0.31174438687392053,
             "cycle_count": 1
           },
           "top_contributors": [
@@ -207,11 +207,12 @@
                 "packages/astro/src/types/public/context.ts",
                 "packages/astro/src/types/public/integrations.ts"
               ],
-              "public_types_used_by": 35,
+              "public_types_used_by": 36,
               "public_types_used_by_files": [
                 "packages/astro/src/container/index.ts",
                 "packages/astro/src/core/app/base.ts",
                 "packages/astro/src/core/app/manifest.ts",
+                "packages/astro/src/core/app/node.ts",
                 "packages/astro/src/core/app/pipeline.ts",
                 "packages/astro/src/core/app/types.ts",
                 "packages/astro/src/core/fetch/fetch-state.ts",
@@ -647,6 +648,33 @@
                   "evidence": {
                     "path": "packages/astro/src/core/app/manifest.ts",
                     "line": 113,
+                    "col": 0
+                  },
+                  "scope": "project-local-public-signatures"
+                },
+                {
+                  "source": {
+                    "path": "packages/astro/src/core/app/node.ts",
+                    "namespace": "type",
+                    "declaration_kind": "class",
+                    "exported_name": "NodeApp",
+                    "local_name": "NodeApp",
+                    "line": 246,
+                    "col": 0
+                  },
+                  "target": {
+                    "path": "packages/astro/src/types/public/internal.ts",
+                    "namespace": "type",
+                    "declaration_kind": "interface",
+                    "exported_name": "RouteData",
+                    "local_name": "RouteData",
+                    "line": 45,
+                    "col": 0
+                  },
+                  "relation": "public API depends on",
+                  "evidence": {
+                    "path": "packages/astro/src/core/app/node.ts",
+                    "line": 246,
                     "col": 0
                   },
                   "scope": "project-local-public-signatures"
@@ -10368,7 +10396,7 @@
           "omissions": [
             {
               "reason_code": "evidence-limit",
-              "count": 3224
+              "count": 3225
             }
           ],
           "source_evidence": [
@@ -10455,25 +10483,26 @@
             "files_analyzed": 342,
             "api_entry_point_count": 236,
             "distinct_coupled_files": 206,
-            "edge_count": 1098,
+            "edge_count": 1099,
             "coupled_file_pct": 60.23391812865497,
             "p50_distinct_connections": 3,
             "p90_distinct_connections": 11,
             "p95_public_types_used_by": 18,
             "p95_public_api_depends_on": 7,
             "high_coupling_pct": 6.140350877192982,
-            "concentration": 0.3729508196721312,
+            "concentration": 0.37306642402183804,
             "cycle_count": 3
           },
           "top_contributors": [
             {
               "path": "packages/vitest/src/node/core.ts",
-              "public_api_depends_on": 27,
+              "public_api_depends_on": 28,
               "public_api_depends_on_files": [
                 "packages/runner/src/types/runner.ts",
                 "packages/runner/src/types/tasks.ts",
                 "packages/snapshot/src/manager.ts",
                 "packages/utils/src/types.ts",
+                "packages/vitest/src/node/browser/sessions.ts",
                 "packages/vitest/src/node/cache/fsModuleCache.ts",
                 "packages/vitest/src/node/cache/index.ts",
                 "packages/vitest/src/node/cli/cli-api.ts",
@@ -10888,6 +10917,33 @@
                     "path": "packages/vitest/src/node/core.ts",
                     "line": 1602,
                     "col": 41
+                  },
+                  "scope": "project-local-public-signatures"
+                },
+                {
+                  "source": {
+                    "path": "packages/vitest/src/node/core.ts",
+                    "namespace": "type",
+                    "declaration_kind": "class",
+                    "exported_name": "Vitest",
+                    "local_name": "Vitest",
+                    "line": 67,
+                    "col": 0
+                  },
+                  "target": {
+                    "path": "packages/vitest/src/node/browser/sessions.ts",
+                    "namespace": "type",
+                    "declaration_kind": "class",
+                    "exported_name": "BrowserSessions",
+                    "local_name": "BrowserSessions",
+                    "line": 5,
+                    "col": 0
+                  },
+                  "relation": "public API depends on",
+                  "evidence": {
+                    "path": "packages/vitest/src/node/core.ts",
+                    "line": 67,
+                    "col": 0
                   },
                   "scope": "project-local-public-signatures"
                 },
@@ -33055,12 +33111,10 @@
             },
             {
               "files": [
-                "packages/vitest/src/node/cache/files.ts",
-                "packages/vitest/src/node/test-specification.ts",
+                "packages/vitest/src/node/browser/sessions.ts",
                 "packages/vitest/src/node/project.ts",
                 "packages/vitest/src/node/core.ts",
-                "packages/vitest/src/node/cache/index.ts",
-                "packages/vitest/src/node/cache/files.ts"
+                "packages/vitest/src/node/browser/sessions.ts"
               ]
             },
             {
