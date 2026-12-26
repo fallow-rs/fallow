@@ -205,3 +205,40 @@ fn per_file_override_can_enable_test_only_file() {
     assert_eq!(paths, vec!["src/sub/legacy-helper.ts"]);
     assert_eq!(findings[0]["effective_severity"], "error");
 }
+
+#[test]
+fn dual_role_runtime_and_test_entry_point_keeps_production_imports_clean() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    write_file(
+        root,
+        "package.json",
+        r#"{
+  "name": "in-source-test-fixture",
+  "private": true,
+  "main": "src/index.ts",
+  "devDependencies": { "vitest": "^3.0.0" }
+}"#,
+    );
+    write_file(
+        root,
+        "vitest.config.ts",
+        r#"export default { test: { include: ["src/**/*.ts"] } };"#,
+    );
+    write_file(
+        root,
+        "src/index.ts",
+        "import { prodHelper } from './prod-helper';\nexport const run = () => prodHelper();\n",
+    );
+    write_file(
+        root,
+        "src/prod-helper.ts",
+        "export const prodHelper = () => 1;\n",
+    );
+
+    let json = dead_code(root, &["--only-rules", "test-only-file"]);
+    assert!(
+        json["test_only_files"].as_array().is_none_or(Vec::is_empty),
+        "runtime entry matched by vitest include must not flag its production imports: {json:#}"
+    );
+}

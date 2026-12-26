@@ -965,16 +965,7 @@ fn build_unused_code_section(input: &mut UnusedCodeSectionInput<'_>) {
         || !input.results.unused_exports.is_empty()
         || !input.results.unused_types.is_empty()
         || !input.results.private_type_leaks.is_empty()
-        || !input.results.unused_enum_members.is_empty()
-        || !input.results.unused_class_members.is_empty()
-        || !input.results.unused_store_members.is_empty()
-        || !input.results.unused_namespace_members.is_empty()
-        || !input.results.unused_protected_class_members.is_empty()
-        || !input.results.namespace_escapes.is_empty()
-        || !input.results.test_only_exports.is_empty()
-        || !input.results.test_only_files.is_empty()
-        || !input.results.unconsumed_workspace_exports.is_empty()
-        || !input.results.low_signal_tests.is_empty();
+        || members::has_unused_member_or_test_findings(input.results);
     if !has_unused_code {
         return;
     }

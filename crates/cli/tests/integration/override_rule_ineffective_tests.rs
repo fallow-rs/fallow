@@ -499,10 +499,11 @@ const FIXTURES: [(&str, Commands, Raised, &[&str]); 29] = [
 ];
 
 /// Rules whose own test files run an override against a finding.
-const TESTED_ELSEWHERE: [&str; 5] = [
+const TESTED_ELSEWHERE: [&str; 6] = [
     "boundary-violation",
     "boundary-coverage",
     "boundary-call-violation",
+    "test-only-file",
     "untested-file",
     "untested-export",
 ];

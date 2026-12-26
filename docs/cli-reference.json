@@ -23137,7 +23137,24 @@
         "summary": "Source file is reachable only from test-side files",
         "rationale": "A non-test, non-production-entry source file that is not reachable from any production entry point, while at least one test-side file reaches it. Because tests import it, default mode does not report it as `unused-file`. In `--production` mode, this rule does not run because `unused-file` already reports such files. Defaults to `off`.",
         "example": "`src/legacy.ts` is not reachable from any production entry point, but `src/legacy.test.ts` still imports it.",
-        "example_files": [],
+        "example_files": [
+          {
+            "path": ".fallowrc.json",
+            "code": "{\n  \"rules\": {\n    \"test-only-file\": \"warn\"\n  }\n}\n"
+          },
+          {
+            "path": "src/index.ts",
+            "code": "export const app = 1;\n"
+          },
+          {
+            "path": "src/legacy.test.ts",
+            "code": "import { legacyFormat } from \"./legacy.ts\";\n\nconsole.log(legacyFormat(10));\n"
+          },
+          {
+            "path": "src/legacy.ts",
+            "code": "export function legacyFormat(value: number): string {\n  return `$${value}`;\n}\n"
+          }
+        ],
         "example_base_files": [],
         "how_to_fix": "If the file is dead production code kept alive only by its tests, remove both the file and those tests. If it is a shared test helper, move it into a test directory or match it in `production.ignore`. To keep the file intentionally, add `// fallow-ignore-file test-only-file` at the top.",
         "docs": "https://fallow.tools/docs/rules/test-only-file/"
@@ -23180,7 +23197,36 @@
         "summary": "Private workspace package.json#exports subpath is not imported by any other workspace",
         "rationale": "A concrete subpath declared in `package.json#exports` of a private workspace package (`private: true` and not matched by `publicPackages`) that no file outside that workspace imports. Wildcard patterns (`*`), `./package.json`, `null` restricted subpaths, and non-code static assets are skipped. Defaults to `off`.",
         "example": "`packages/shared/package.json` is private and exports `./legacy`, which no other workspace imports.",
-        "example_files": [],
+        "example_files": [
+          {
+            "path": ".fallowrc.json",
+            "code": "{\n  \"rules\": {\n    \"unconsumed-workspace-export\": \"warn\"\n  }\n}\n"
+          },
+          {
+            "path": "apps/web/package.json",
+            "code": "{\n  \"name\": \"@mono/web\",\n  \"private\": true,\n  \"main\": \"./src/index.ts\",\n  \"dependencies\": {\n    \"@mono/shared\": \"workspace:*\"\n  }\n}\n"
+          },
+          {
+            "path": "apps/web/src/index.ts",
+            "code": "import { format } from \"@mono/shared\";\n\nconsole.log(format(1));\n"
+          },
+          {
+            "path": "package.json",
+            "code": "{\n  \"name\": \"unconsumed-workspace-export-example\",\n  \"private\": true,\n  \"workspaces\": [\"packages/*\", \"apps/*\"]\n}\n"
+          },
+          {
+            "path": "packages/shared/package.json",
+            "code": "{\n  \"name\": \"@mono/shared\",\n  \"private\": true,\n  \"exports\": {\n    \".\": \"./src/index.ts\",\n    \"./legacy\": \"./src/legacy.ts\"\n  }\n}\n"
+          },
+          {
+            "path": "packages/shared/src/index.ts",
+            "code": "export const format = (value: number): string => String(value);\n"
+          },
+          {
+            "path": "packages/shared/src/legacy.ts",
+            "code": "export const legacy = (): number => 1;\n"
+          }
+        ],
         "example_base_files": [],
         "how_to_fix": "Remove the unused subpath entry from `package.json#exports`, or add the package to `publicPackages` if external consumers import it.",
         "docs": "https://fallow.tools/docs/rules/unconsumed-workspace-export/"

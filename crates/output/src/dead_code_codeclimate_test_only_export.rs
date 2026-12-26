@@ -2,7 +2,39 @@
 
 use super::*;
 
-pub(super) fn push_test_only_export_findings(
+pub(super) fn push_test_and_workspace_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+) {
+    push_test_only_export_findings(
+        cc_rows,
+        &results.test_only_exports,
+        root,
+        rules.test_only_exports,
+    );
+    push_test_only_file_findings(
+        cc_rows,
+        &results.test_only_files,
+        root,
+        rules.test_only_files,
+    );
+    push_unconsumed_workspace_export_findings(
+        cc_rows,
+        &results.unconsumed_workspace_exports,
+        root,
+        rules.unconsumed_workspace_exports,
+    );
+    low_signal_test::push_low_signal_test_findings(
+        cc_rows,
+        &results.low_signal_tests,
+        root,
+        rules.low_signal_tests,
+    );
+}
+
+fn push_test_only_export_findings(
     cc_rows: &mut Vec<CodeClimateFinding>,
     exports: &[fallow_types::output_dead_code::TestOnlyExportFinding],
     root: &Path,

@@ -45,7 +45,9 @@ pub(super) fn run_test_only_file_detector(
     let graph = input.graph;
     let matcher = TestSideMatcher::with_support_reach(config, graph);
     let is_explicit_test_side = |module: &ModuleNode| {
-        matcher.matches_exclude(module) || graph.test_entry_points.contains(&module.file_id)
+        matcher.matches_exclude(module)
+            || (graph.test_entry_points.contains(&module.file_id)
+                && !graph.runtime_entry_points.contains(&module.file_id))
     };
 
     let prod_reachable =

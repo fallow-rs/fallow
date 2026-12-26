@@ -19,6 +19,8 @@ export const LEGACY_COLLECTIONS = {
   "unused-protected-class-member": "unused_protected_class_members",
   "namespace-escape": "namespace_escapes",
   "test-only-export": "test_only_exports",
+  "test-only-file": "test_only_files",
+  "unconsumed-workspace-export": "unconsumed_workspace_exports",
   "low-signal-test": "low_signal_tests",
   "unused-namespace-member": "unused_namespace_members",
   "unresolved-import": "unresolved_imports",

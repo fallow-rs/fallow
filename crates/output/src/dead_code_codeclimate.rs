@@ -1706,33 +1706,11 @@ impl CodeClimateBuilder<'_> {
             self.root,
             self.rules.namespace_escapes,
         );
-        self.push_test_and_workspace_findings();
-    }
-
-    fn push_test_and_workspace_findings(&mut self) {
-        test_only_export::push_test_only_export_findings(
+        test_only_export::push_test_and_workspace_findings(
             &mut self.cc_rows,
-            &self.results.test_only_exports,
+            self.results,
             self.root,
-            self.rules.test_only_exports,
-        );
-        test_only_export::push_test_only_file_findings(
-            &mut self.cc_rows,
-            &self.results.test_only_files,
-            self.root,
-            self.rules.test_only_files,
-        );
-        test_only_export::push_unconsumed_workspace_export_findings(
-            &mut self.cc_rows,
-            &self.results.unconsumed_workspace_exports,
-            self.root,
-            self.rules.unconsumed_workspace_exports,
-        );
-        low_signal_test::push_low_signal_test_findings(
-            &mut self.cc_rows,
-            &self.results.low_signal_tests,
-            self.root,
-            self.rules.low_signal_tests,
+            self.rules,
         );
     }
 

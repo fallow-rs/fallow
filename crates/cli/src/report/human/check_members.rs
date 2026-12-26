@@ -3,6 +3,19 @@
 
 use super::*;
 
+pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> bool {
+    !results.unused_enum_members.is_empty()
+        || !results.unused_class_members.is_empty()
+        || !results.unused_store_members.is_empty()
+        || !results.unused_namespace_members.is_empty()
+        || !results.unused_protected_class_members.is_empty()
+        || !results.namespace_escapes.is_empty()
+        || !results.test_only_exports.is_empty()
+        || !results.test_only_files.is_empty()
+        || !results.unconsumed_workspace_exports.is_empty()
+        || !results.low_signal_tests.is_empty()
+}
+
 fn class_member_level(results: &AnalysisResults, rules: &RulesConfig) -> Level {
     match results
         .unused_class_members

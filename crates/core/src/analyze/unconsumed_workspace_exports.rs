@@ -12,7 +12,7 @@ use crate::discover::FileId;
 use crate::graph::ModuleGraph;
 
 use super::DeadCodeDetectorInput;
-use super::package_json_utils::dep_line;
+use super::package_json_utils::{dep_line, read_pkg_json_content};
 use super::workspace_index::WorkspaceRootIndex;
 
 /// Non-code asset extensions that may be imported from CSS, HTML, or bundler
@@ -21,6 +21,17 @@ const NON_CODE_ASSET_EXTENSIONS: &[&str] = &[
     ".css", ".scss", ".sass", ".less", ".styl", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp",
     ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".wasm",
 ];
+
+/// Shared lookup context for checking private workspace exports.
+struct WorkspaceExportCheckContext<'a> {
+    graph: &'a ModuleGraph,
+    config: &'a fallow_config::ResolvedConfig,
+    workspace_index: &'a WorkspaceRootIndex<'a>,
+    specifier_importers: FxHashMap<&'a str, FxHashSet<Option<&'a Path>>>,
+    path_to_file_id: FxHashMap<&'a Path, FileId>,
+    plugin_referenced_packages: FxHashSet<&'a str>,
+    canonical_root: std::path::PathBuf,
+}
 
 /// Find concrete `package.json#exports` subpaths declared by private workspace
 /// packages that no other workspace (or root file) imports.
@@ -40,77 +51,22 @@ pub(super) fn run_unconsumed_workspace_export_detector(
         .iter()
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
+    let plugin_referenced_packages = collect_plugin_referenced_packages(input.plugin_result);
     let canonical_root = dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
 
+    let ctx = WorkspaceExportCheckContext {
+        graph: input.graph,
+        config,
+        workspace_index: &workspace_index,
+        specifier_importers,
+        path_to_file_id,
+        plugin_referenced_packages,
+        canonical_root,
+    };
+
     let mut findings = Vec::new();
-
     for workspace in input.workspaces {
-        if workspace.root == config.root {
-            continue;
-        }
-        if fallow_config::workspace_is_public(&workspace.name, &config.public_packages) {
-            continue;
-        }
-        let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) else {
-            continue;
-        };
-        if pkg.private != Some(true) {
-            continue;
-        }
-        let Some(exports) = pkg.exports.as_ref() else {
-            continue;
-        };
-
-        let package_name = pkg
-            .name
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&workspace.name);
-
-        let subpaths = collect_concrete_export_subpaths(exports);
-        if subpaths.is_empty() {
-            continue;
-        }
-
-        let manifest_path = workspace.root.join("package.json");
-        let manifest_content = std::fs::read_to_string(&manifest_path).ok();
-        let output_map = crate::discover::LazyTsconfigOutputMap::new(&workspace.root);
-
-        for (subpath, targets) in subpaths {
-            let expected_specifier = expected_import_specifier(package_name, &subpath);
-            if is_consumed_by_specifier(&specifier_importers, &expected_specifier, &workspace.root)
-            {
-                continue;
-            }
-            if targets
-                .iter()
-                .all(|target| is_non_code_asset_target(target))
-            {
-                continue;
-            }
-            if is_consumed_via_resolved_target(
-                input.graph,
-                &path_to_file_id,
-                &workspace_index,
-                &workspace.root,
-                &canonical_root,
-                &output_map,
-                &targets,
-            ) {
-                continue;
-            }
-
-            let line = dep_line(manifest_content.as_deref(), &subpath, "exports");
-            findings.push(UnconsumedWorkspaceExportFinding::with_actions(
-                UnconsumedWorkspaceExport {
-                    path: manifest_path.clone(),
-                    package_name: package_name.to_owned(),
-                    subpath,
-                    target: targets[0].clone(),
-                    line,
-                },
-            ));
-        }
+        check_workspace_exports(&ctx, workspace, &mut findings);
     }
 
     fallow_types::sort_rows(&mut findings, |a, b| {
@@ -121,6 +77,104 @@ pub(super) fn run_unconsumed_workspace_export_detector(
             .then(a.export.subpath.cmp(&b.export.subpath))
     });
     findings
+}
+
+fn collect_plugin_referenced_packages(
+    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
+) -> FxHashSet<&str> {
+    let Some(plugin) = plugin_result else {
+        return FxHashSet::default();
+    };
+    plugin
+        .referenced_dependencies
+        .iter()
+        .map(String::as_str)
+        .chain(
+            plugin
+                .package_referenced_dependencies
+                .iter()
+                .map(|(_, dep)| dep.as_str()),
+        )
+        .chain(
+            plugin
+                .required_dependencies
+                .iter()
+                .map(|req| req.package_name.as_str()),
+        )
+        .collect()
+}
+
+fn check_workspace_exports(
+    ctx: &WorkspaceExportCheckContext<'_>,
+    workspace: &fallow_config::WorkspaceInfo,
+    findings: &mut Vec<UnconsumedWorkspaceExportFinding>,
+) {
+    if workspace.root == ctx.config.root
+        || fallow_config::workspace_is_public(&workspace.name, &ctx.config.public_packages)
+    {
+        return;
+    }
+    let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) else {
+        return;
+    };
+    if pkg.private != Some(true) {
+        return;
+    }
+    let Some(exports) = pkg.exports.as_ref() else {
+        return;
+    };
+
+    let package_name = pkg
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&workspace.name);
+    if ctx.plugin_referenced_packages.contains(package_name) {
+        return;
+    }
+
+    let subpaths = collect_concrete_export_subpaths(exports);
+    if subpaths.is_empty() {
+        return;
+    }
+
+    let manifest_path = workspace.root.join("package.json");
+    let manifest_content = read_pkg_json_content(&manifest_path);
+    let output_map = crate::discover::LazyTsconfigOutputMap::new(&workspace.root);
+
+    for (subpath, targets) in subpaths {
+        let expected_specifier = expected_import_specifier(package_name, &subpath);
+        if is_consumed_by_specifier(
+            &ctx.specifier_importers,
+            &expected_specifier,
+            &workspace.root,
+        ) || targets
+            .iter()
+            .all(|target| is_non_code_asset_target(target))
+            || is_consumed_via_resolved_target(
+                ctx.graph,
+                &ctx.path_to_file_id,
+                ctx.workspace_index,
+                &workspace.root,
+                &ctx.canonical_root,
+                &output_map,
+                &targets,
+            )
+        {
+            continue;
+        }
+
+        let line = dep_line(manifest_content.as_deref(), &subpath, "exports");
+        findings.push(UnconsumedWorkspaceExportFinding::with_actions(
+            UnconsumedWorkspaceExport {
+                path: manifest_path.clone(),
+                package_name: package_name.to_owned(),
+                subpath,
+                target: targets[0].clone(),
+                line,
+            },
+        ));
+    }
 }
 
 /// Map each bare/scoped import specifier to the set of workspace roots (or

@@ -206,3 +206,42 @@ fn reports_only_unconsumed_concrete_private_workspace_exports() {
             .starts_with("dc1:unconsumed-workspace-export:")
     );
 }
+
+#[test]
+fn skips_private_config_package_referenced_by_tsconfig_extends() {
+    let dir = build_monorepo();
+    let root = dir.path();
+
+    write_file(
+        root,
+        "packages/typescript-config/package.json",
+        r#"{
+  "name": "@repo/typescript-config",
+  "private": true,
+  "exports": {
+    "./base.json": "./base.json"
+  }
+}"#,
+    );
+    write_file(
+        root,
+        "packages/typescript-config/base.json",
+        r#"{ "compilerOptions": { "strict": true } }"#,
+    );
+    write_file(
+        root,
+        "apps/web/tsconfig.json",
+        r#"{ "extends": "@repo/typescript-config/base.json" }"#,
+    );
+
+    let json = dead_code(root, &["--only-rules", "unconsumed-workspace-export"]);
+    let findings = json["unconsumed_workspace_exports"]
+        .as_array()
+        .expect("unconsumed_workspace_exports array");
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["package_name"] == "@repo/typescript-config"),
+        "plugin-referenced config package must not be flagged: {findings:?}"
+    );
+}

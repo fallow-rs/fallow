@@ -28,6 +28,12 @@ const CASES: &[Case] = &[
     ("ignorePatterns", r#"["src/orphan.ts"]"#, "dead-code"),
     ("includeEntryExports", "true", "dead-code"),
     ("production.deadCode", "true", "dead-code"),
+    ("rules.test-only-file", r#""warn""#, "dead-code"),
+    (
+        "rules.unconsumed-workspace-export",
+        r#""warn""#,
+        "dead-code",
+    ),
     ("rules.unused-export", r#""off""#, "dead-code"),
 ];
 
@@ -142,8 +148,15 @@ fn project() -> Project {
             "private": true,
             "type": "module",
             "main": "src/index.ts",
+            "workspaces": ["packages/*"],
+            "scripts": {
+                "test": "vitest"
+            },
             "dependencies": {
                 "left-pad": "^1.3.0"
+            },
+            "devDependencies": {
+                "vitest": "^5.1.2"
             }
         }))
         .expect("serialize package.json"),
@@ -167,7 +180,23 @@ fn project() -> Project {
     );
     project.file(
         "src/only.test.ts",
-        "import { spare } from './lib';\nconsole.log(spare);\n",
+        "import { spare } from './lib';\nimport { onlyForTest } from './test-only';\nconsole.log(spare, onlyForTest);\n",
+    );
+    project.file("src/test-only.ts", "export const onlyForTest = 1;\n");
+    project.file(
+        "packages/shared/package.json",
+        serde_json::to_string_pretty(&json!({
+            "name": "@options/shared",
+            "private": true,
+            "exports": {
+                "./legacy": "./src/legacy.ts"
+            }
+        }))
+        .expect("serialize workspace package.json"),
+    );
+    project.file(
+        "packages/shared/src/legacy.ts",
+        "export const legacy = 1;\n",
     );
     project.file("src/orphan.ts", "export const orphan = true;\n");
 
