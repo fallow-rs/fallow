@@ -102,6 +102,14 @@ impl WorkspaceDiagnosticKind {
             "unconsumed-workspace-export" => {
                 "project-level rule; add the package to publicPackages, or set the top-level rule"
             }
+            "unused-package-import" => {
+                "project-level rule; remove the unused #imports key from package.json, or set the \
+                 top-level rule"
+            }
+            "missing-package-target" => {
+                "project-level rule; fix or remove the missing target in package.json, or set the \
+                 top-level rule"
+            }
             "duplicate-export" => {
                 "project-level rule; add the file and export names to ignoreExports"
             }

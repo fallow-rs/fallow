@@ -88,6 +88,20 @@ pub(super) fn collect_member_findings(
             Some(f.export.subpath.clone()),
         );
     }
+    for f in &results.unused_package_imports {
+        push(
+            &f.import.path,
+            "unused-package-import",
+            Some(f.import.specifier.clone()),
+        );
+    }
+    for f in &results.missing_package_targets {
+        push(
+            &f.target.path,
+            "missing-package-target",
+            Some(format!("{} -> {}", f.target.specifier, f.target.target)),
+        );
+    }
     for f in &results.low_signal_tests {
         push(&f.test.path, "low-signal-test", Some(f.test.message()));
     }

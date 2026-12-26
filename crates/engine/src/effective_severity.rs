@@ -35,7 +35,7 @@ use fallow_types::output_dead_code::{
     DevDependencyInProductionFinding, DuplicateExportAliasFinding, DuplicateExportFinding,
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EffectiveSeverity,
     EmptyCatalogGroupFinding, GatedFinding, InvalidClientExportFinding, LowSignalTestFinding,
-    MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
+    MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding, MissingPackageTargetFinding,
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
     ReachabilityCaveat, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
@@ -47,8 +47,8 @@ use fallow_types::output_dead_code::{
     UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
     UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
     UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding,
+    UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
+    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -309,6 +309,8 @@ file_scoped! {
 project_level! {
     UnusedDependencyFinding => unused_dependencies @ caveated;
     UnconsumedWorkspaceExportFinding => unconsumed_workspace_exports;
+    UnusedPackageImportFinding => unused_package_imports;
+    MissingPackageTargetFinding => missing_package_targets;
     UnusedDevDependencyFinding => unused_dev_dependencies @ caveated;
     UnusedOptionalDependencyFinding => unused_optional_dependencies @ caveated;
     UnlistedDependencyFinding => unlisted_dependencies;
@@ -724,6 +726,8 @@ fn for_each_gated_finding(
         test_only_exports,
         test_only_files,
         unconsumed_workspace_exports,
+        unused_package_imports,
+        missing_package_targets,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -815,6 +819,8 @@ fn for_each_gated_finding(
     visit(test_only_exports, f);
     visit(test_only_files, f);
     visit(unconsumed_workspace_exports, f);
+    visit(unused_package_imports, f);
+    visit(missing_package_targets, f);
     visit(low_signal_tests, f);
     visit(unused_store_members, f);
     visit(unresolved_imports, f);
@@ -886,6 +892,8 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         test_only_exports,
         test_only_files,
         unconsumed_workspace_exports,
+        unused_package_imports,
+        missing_package_targets,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -973,6 +981,8 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(test_only_exports)
         || tally.add(test_only_files)
         || tally.add(unconsumed_workspace_exports)
+        || tally.add(unused_package_imports)
+        || tally.add(missing_package_targets)
         || tally.add(low_signal_tests)
         || tally.add(unused_store_members)
         || tally.add(unresolved_imports)
@@ -1048,6 +1058,8 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.test_only_exports,
         &mut rules.test_only_files,
         &mut rules.unconsumed_workspace_exports,
+        &mut rules.unused_package_imports,
+        &mut rules.missing_package_targets,
         &mut rules.low_signal_tests,
         &mut rules.unused_store_members,
         &mut rules.unprovided_injects,

@@ -204,6 +204,16 @@ where
                 .unconsumed_workspace_exports
                 .push(item.clone());
         }
+        for item in &results.unused_package_imports {
+            self.entry_for_path(&item.import.path)
+                .unused_package_imports
+                .push(item.clone());
+        }
+        for item in &results.missing_package_targets {
+            self.entry_for_path(&item.target.path)
+                .missing_package_targets
+                .push(item.clone());
+        }
         for item in &results.low_signal_tests {
             self.entry_for_path(&item.test.path)
                 .low_signal_tests

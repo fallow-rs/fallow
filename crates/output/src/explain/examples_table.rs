@@ -638,6 +638,17 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "missing-package-target",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("missing-package-target", "files", ".fallowrc.json", false),
+            file!("missing-package-target", "files", "package.json", false),
+            file!("missing-package-target", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "missing-suppression-reason",
         args: &[],
         anchor: ExampleAnchor::Line,
@@ -1373,6 +1384,19 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         files: &[
             file!("unused-optional-dependency", "files", "package.json", false),
             file!("unused-optional-dependency", "files", "src/index.ts", true),
+        ],
+    },
+    RuleExample {
+        rule: "unused-package-import",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("unused-package-import", "files", ".fallowrc.json", false),
+            file!("unused-package-import", "files", "package.json", false),
+            file!("unused-package-import", "files", "src/index.ts", false),
+            file!("unused-package-import", "files", "src/legacy.ts", false),
+            file!("unused-package-import", "files", "src/utils.ts", false),
         ],
     },
     RuleExample {

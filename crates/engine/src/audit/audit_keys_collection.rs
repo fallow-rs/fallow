@@ -19,6 +19,8 @@ pub(super) enum AuditCollection {
     TestOnlyExports,
     TestOnlyFiles,
     UnconsumedWorkspaceExports,
+    UnusedPackageImports,
+    MissingPackageTargets,
     LowSignalTests,
     UnusedStoreMembers,
     UnresolvedImports,
@@ -65,7 +67,7 @@ pub(super) enum AuditCollection {
 
 impl AuditCollection {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 61] = [
+    pub(super) const ALL: [Self; 63] = [
         Self::PropDrillingChains,
         Self::ThinWrappers,
         Self::DuplicatePropShapes,
@@ -85,6 +87,8 @@ impl AuditCollection {
         Self::TestOnlyExports,
         Self::TestOnlyFiles,
         Self::UnconsumedWorkspaceExports,
+        Self::UnusedPackageImports,
+        Self::MissingPackageTargets,
         Self::LowSignalTests,
         Self::UnusedStoreMembers,
         Self::UnresolvedImports,
@@ -150,6 +154,8 @@ impl AuditCollection {
             Self::TestOnlyExports => "test_only_exports",
             Self::TestOnlyFiles => "test_only_files",
             Self::UnconsumedWorkspaceExports => "unconsumed_workspace_exports",
+            Self::UnusedPackageImports => "unused_package_imports",
+            Self::MissingPackageTargets => "missing_package_targets",
             Self::LowSignalTests => "low_signal_tests",
             Self::UnusedStoreMembers => "unused_store_members",
             Self::UnresolvedImports => "unresolved_imports",

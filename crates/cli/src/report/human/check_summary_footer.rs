@@ -83,6 +83,16 @@ fn push_summary_member_parts(parts: &mut Vec<String>, results: &AnalysisResults)
         results.unconsumed_workspace_exports.len(),
         "unconsumed workspace exports",
     );
+    push_summary_part(
+        parts,
+        results.unused_package_imports.len(),
+        "unused package imports",
+    );
+    push_summary_part(
+        parts,
+        results.missing_package_targets.len(),
+        "missing package targets",
+    );
     push_summary_part(parts, results.low_signal_tests.len(), "low-signal tests");
     push_summary_part(parts, results.unused_store_members.len(), "store members");
 }

@@ -13,6 +13,8 @@ pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> b
         || !results.test_only_exports.is_empty()
         || !results.test_only_files.is_empty()
         || !results.unconsumed_workspace_exports.is_empty()
+        || !results.unused_package_imports.is_empty()
+        || !results.missing_package_targets.is_empty()
         || !results.low_signal_tests.is_empty()
 }
 
@@ -135,6 +137,8 @@ pub(super) fn build_unused_member_sections(
     build_test_only_export_section(lines, results, root, rules, max_grouped_files);
     build_test_only_file_section(lines, results, root, rules, max_grouped_files);
     build_unconsumed_workspace_export_section(lines, results, root, rules, max_grouped_files);
+    build_unused_package_import_section(lines, results, root, rules, max_grouped_files);
+    build_missing_package_target_section(lines, results, root, rules, max_grouped_files);
     build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
 }
 
@@ -209,6 +213,78 @@ fn build_unconsumed_workspace_export_section(
     });
 }
 
+fn build_unused_package_import_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.unused_package_imports,
+        title: "Unused package imports",
+        level: severity_to_level(rules.unused_package_imports),
+        root,
+        max_files: max_grouped_files,
+        get_path: |u| u.import.path.as_path(),
+        format_detail: &|u: &UnusedPackageImportFinding| {
+            let import = &u.import;
+            format!(
+                "{} {}",
+                format!(":{}", import.line).dimmed(),
+                import.message()
+            )
+        },
+    });
+}
+
+fn build_missing_package_target_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.missing_package_targets,
+        title: "Missing package targets",
+        level: severity_to_level(rules.missing_package_targets),
+        root,
+        max_files: max_grouped_files,
+        get_path: |m| m.target.path.as_path(),
+        format_detail: &|m: &MissingPackageTargetFinding| {
+            let target = &m.target;
+            format!(
+                "{} {}",
+                format!(":{}", target.line).dimmed(),
+                target.message()
+            )
+        },
+    });
+}
+
+pub(super) fn collect_test_and_package_rules(
+    rules: &mut rustc_hash::FxHashSet<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    resolver: &crate::report::grouping::OwnershipResolver,
+) {
+    for t in &results.test_only_files {
+        insert_matching_rule(rules, &t.file.path, root, resolver);
+    }
+    for u in &results.unconsumed_workspace_exports {
+        insert_matching_rule(rules, &u.export.path, root, resolver);
+    }
+    for u in &results.unused_package_imports {
+        insert_matching_rule(rules, &u.import.path, root, resolver);
+    }
+    for m in &results.missing_package_targets {
+        insert_matching_rule(rules, &m.target.path, root, resolver);
+    }
+}
+
 fn build_low_signal_test_section(
     lines: &mut Vec<String>,
     results: &AnalysisResults,
@@ -280,6 +356,16 @@ pub(super) fn check_summary_member_categories(
             "Unconsumed workspace exports",
             results.unconsumed_workspace_exports.len(),
             severity_to_level(rules.unconsumed_workspace_exports),
+        ),
+        (
+            "Unused package imports",
+            results.unused_package_imports.len(),
+            severity_to_level(rules.unused_package_imports),
+        ),
+        (
+            "Missing package targets",
+            results.missing_package_targets.len(),
+            severity_to_level(rules.missing_package_targets),
         ),
         (
             "Low-signal tests",

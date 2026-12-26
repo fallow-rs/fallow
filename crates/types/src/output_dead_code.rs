@@ -1190,6 +1190,11 @@ pub use output_dead_code_test_only_file::TestOnlyFileFinding;
 #[path = "output_dead_code_unconsumed_workspace_export.rs"]
 mod output_dead_code_unconsumed_workspace_export;
 pub use output_dead_code_unconsumed_workspace_export::UnconsumedWorkspaceExportFinding;
+#[path = "output_dead_code_package_imports.rs"]
+mod output_dead_code_package_imports;
+pub use output_dead_code_package_imports::{
+    MissingPackageTargetFinding, UnusedPackageImportFinding,
+};
 
 #[path = "output_dead_code_actions.rs"]
 mod output_dead_code_actions;

@@ -1,0 +1,7 @@
+{
+  "name": "example-pkg",
+  "exports": {
+    ".": "./src/index.ts",
+    "./missing": "./src/missing.ts"
+  }
+}

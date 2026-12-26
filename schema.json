@@ -277,6 +277,8 @@
         "test-only-export": "off",
         "test-only-file": "off",
         "unconsumed-workspace-export": "off",
+        "unused-package-import": "off",
+        "missing-package-target": "off",
         "low-signal-test": "off",
         "unused-store-member": "warn",
         "unprovided-inject": "warn",
@@ -2247,6 +2249,16 @@
         },
         "unconsumed-workspace-export": {
           "description": "Concrete `package.json#exports` subpaths of private workspace packages\nthat no other workspace imports. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "unused-package-import": {
+          "description": "Unused `#...` keys in `package.json#imports`. Opt-in; defaults to `off`.",
+          "$ref": "#/$defs/Severity",
+          "default": "off"
+        },
+        "missing-package-target": {
+          "description": "Missing local target files referenced by `package.json#imports` or\n`package.json#exports`. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
         },
@@ -4460,6 +4472,28 @@
         },
         "unconsumed-workspace-export": {
           "description": "Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unused-package-import": {
+          "description": "Override severity for `unused-package-import` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing-package-target": {
+          "description": "Override severity for `missing-package-target` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

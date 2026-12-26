@@ -31,6 +31,8 @@ fn filter_keeps_new_findings_not_in_baseline() {
         test_only_exports: vec![],
         test_only_files: vec![],
         unconsumed_workspace_exports: vec![],
+        unused_package_imports: vec![],
+        missing_package_targets: vec![],
         low_signal_tests: vec![],
         unused_store_members: vec![],
         unprovided_injects: vec![],
@@ -122,6 +124,8 @@ fn filter_new_exports_by_file_and_name() {
         test_only_exports: vec![],
         test_only_files: vec![],
         unconsumed_workspace_exports: vec![],
+        unused_package_imports: vec![],
+        missing_package_targets: vec![],
         low_signal_tests: vec![],
         unused_store_members: vec![],
         unprovided_injects: vec![],
@@ -167,32 +171,26 @@ fn filter_new_exports_by_file_and_name() {
     };
     let results = AnalysisResults {
         unused_exports: vec![
-            UnusedExportFinding::with_actions(UnusedExport {
-                path: PathBuf::from("src/utils.ts"),
-                export_name: "helperA".to_string(),
-                is_type_only: false,
-                line: 5,
-                col: 0,
-                span_start: 40,
-                is_re_export: false,
-                deprecated: false,
-                deprecated_reason: None,
-            }),
-            UnusedExportFinding::with_actions(UnusedExport {
-                path: PathBuf::from("src/utils.ts"),
-                export_name: "helperB".to_string(),
-                is_type_only: false,
-                line: 10,
-                col: 0,
-                span_start: 80,
-                is_re_export: false,
-                deprecated: false,
-                deprecated_reason: None,
-            }),
+            make_unused_export("helperA", 5, 40),
+            make_unused_export("helperB", 10, 80),
         ],
         ..Default::default()
     };
     let filtered = filter_new_findings(results, &baseline, Path::new(""));
     assert_eq!(filtered.unused_exports.len(), 1);
     assert_eq!(filtered.unused_exports[0].export.export_name, "helperB");
+}
+
+fn make_unused_export(name: &str, line: u32, span_start: u32) -> UnusedExportFinding {
+    UnusedExportFinding::with_actions(UnusedExport {
+        path: PathBuf::from("src/utils.ts"),
+        export_name: name.to_string(),
+        is_type_only: false,
+        line,
+        col: 0,
+        span_start,
+        is_re_export: false,
+        deprecated: false,
+        deprecated_reason: None,
+    })
 }

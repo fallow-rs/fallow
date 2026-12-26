@@ -263,6 +263,8 @@ macro_rules! for_each_check_family_key {
             "unconsumed_workspace_exports" => {
                 $on_slice!(meta, &$results.unconsumed_workspace_exports)
             }
+            "unused_package_imports" => $on_slice!(meta, &$results.unused_package_imports),
+            "missing_package_targets" => $on_slice!(meta, &$results.missing_package_targets),
             "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
             "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
             "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),

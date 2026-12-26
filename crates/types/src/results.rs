@@ -19,19 +19,19 @@ use crate::output_dead_code::{
     DuplicateExportAliasFinding, DuplicateExportFinding, DuplicatePropShapeFinding,
     DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding, InvalidClientExportFinding,
     LowSignalTestFinding, MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
-    MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
-    PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding,
-    ThinWrapperFinding, TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding,
-    UnlistedBinaryFinding, UnlistedDependencyFinding, UnprovidedInjectFinding,
-    UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding, UnresolvedImportFinding,
-    UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
-    UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
-    UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
-    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding,
-    UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding,
+    MissingPackageTargetFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
+    PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
+    ReExportCycleFinding, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
+    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
+    UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
+    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
+    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
+    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
+    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
+    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
+    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 pub use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -59,6 +59,9 @@ pub use test_only_file::TestOnlyFile;
 #[path = "results_unconsumed_workspace_export.rs"]
 mod unconsumed_workspace_export;
 pub use unconsumed_workspace_export::UnconsumedWorkspaceExport;
+#[path = "results_package_imports.rs"]
+mod package_imports;
+pub use package_imports::{MissingPackageTarget, UnusedPackageImport};
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
 pub use low_signal_test::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
@@ -214,6 +217,15 @@ pub struct AnalysisResults {
     /// array is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unconsumed_workspace_exports: Vec<UnconsumedWorkspaceExportFinding>,
+    /// Unused `#...` keys in `package.json#imports`. The rule is `off` by
+    /// default, so this array is empty unless a config turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unused_package_imports: Vec<UnusedPackageImportFinding>,
+    /// Missing local target files referenced by `package.json#imports` or
+    /// `package.json#exports`. The rule is `off` by default, so this array is
+    /// empty unless a config turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_package_targets: Vec<MissingPackageTargetFinding>,
     /// Low-signal test findings. The rule is `off` by default, so this array
     /// is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -713,6 +725,8 @@ struct AnalysisResultsCoreMergeParts {
     test_only_exports: Vec<TestOnlyExportFinding>,
     test_only_files: Vec<TestOnlyFileFinding>,
     unconsumed_workspace_exports: Vec<UnconsumedWorkspaceExportFinding>,
+    unused_package_imports: Vec<UnusedPackageImportFinding>,
+    missing_package_targets: Vec<MissingPackageTargetFinding>,
     low_signal_tests: Vec<LowSignalTestFinding>,
     unused_store_members: Vec<UnusedStoreMemberFinding>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
@@ -821,6 +835,8 @@ macro_rules! counted_analysis_result_fields {
             test_only_exports => "test_only_exports",
             test_only_files => "test_only_files",
             unconsumed_workspace_exports => "unconsumed_workspace_exports",
+            unused_package_imports => "unused_package_imports",
+            missing_package_targets => "missing_package_targets",
             low_signal_tests => "low_signal_tests",
             unused_store_members => "unused_store_members",
             unresolved_imports => "unresolved_imports",
@@ -939,6 +955,8 @@ macro_rules! impl_never_ignored_finding {
 impl_never_ignored_finding! {
     UnusedDependencyFinding,
     UnconsumedWorkspaceExportFinding,
+    UnusedPackageImportFinding,
+    MissingPackageTargetFinding,
     UnusedDevDependencyFinding,
     UnusedOptionalDependencyFinding,
     TypeOnlyDependencyFinding,
@@ -1228,6 +1246,10 @@ impl AnalysisResults {
         self.test_only_files.extend(parts.test_only_files);
         self.unconsumed_workspace_exports
             .extend(parts.unconsumed_workspace_exports);
+        self.unused_package_imports
+            .extend(parts.unused_package_imports);
+        self.missing_package_targets
+            .extend(parts.missing_package_targets);
         self.low_signal_tests.extend(parts.low_signal_tests);
         self.unused_store_members.extend(parts.unused_store_members);
         self.unresolved_imports.extend(parts.unresolved_imports);

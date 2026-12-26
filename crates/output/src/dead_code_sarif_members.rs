@@ -160,6 +160,40 @@ fn push_test_only_export_sarif_results(
             }
         },
     );
+    push_sarif_results(
+        sarif_results,
+        &results.unused_package_imports,
+        snippets,
+        |u| {
+            let import = &u.import;
+            SarifFields {
+                rule_id: "fallow/unused-package-import",
+                level: finding_level(u, rules.unused_package_imports),
+                message: import.message(),
+                uri: relative_uri(&import.path, root),
+                region: Some((import.line, 1)),
+                source_path: Some(import.path.clone()),
+                properties: None,
+            }
+        },
+    );
+    push_sarif_results(
+        sarif_results,
+        &results.missing_package_targets,
+        snippets,
+        |m| {
+            let target = &m.target;
+            SarifFields {
+                rule_id: "fallow/missing-package-target",
+                level: finding_level(m, rules.missing_package_targets),
+                message: target.message(),
+                uri: relative_uri(&target.path, root),
+                region: Some((target.line, 1)),
+                source_path: Some(target.path.clone()),
+                properties: None,
+            }
+        },
+    );
 }
 
 fn push_low_signal_test_sarif_results(

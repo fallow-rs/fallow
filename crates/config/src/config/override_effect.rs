@@ -59,6 +59,8 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::ReExportCycle,
             Rule::UnusedCatalogEntry,
             Rule::UnconsumedWorkspaceExport,
+            Rule::UnusedPackageImport,
+            Rule::MissingPackageTarget,
         ],
     ),
     (

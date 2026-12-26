@@ -39,19 +39,20 @@ use crate::output_dead_code::{
     DevDependencyInProductionFinding, DuplicateExportAliasFinding, DuplicateExportFinding,
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding,
     InvalidClientExportFinding, LowSignalTestFinding, MisconfiguredDependencyOverrideFinding,
-    MisplacedDirectiveFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
-    PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
-    ReExportCycleFinding, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
-    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
-    UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
-    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
-    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
-    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
-    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
-    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-    UnusedSvelteEventFinding, UnusedTypeFinding,
+    MisplacedDirectiveFinding, MissingPackageTargetFinding, MixedClientServerBarrelFinding,
+    NamespaceEscapeFinding, PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding,
+    PropDrillingChainFinding, ReExportCycleFinding, RouteCollisionFinding,
+    TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding, ThinWrapperFinding,
+    TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding,
+    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
+    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
+    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
+    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
+    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
+    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
+    UnusedTypeFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -463,6 +464,8 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         test_only_exports,
         test_only_files,
         unconsumed_workspace_exports,
+        unused_package_imports,
+        missing_package_targets,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -555,6 +558,8 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(test_only_exports);
     visitor.visit(test_only_files);
     visitor.visit(unconsumed_workspace_exports);
+    visitor.visit(unused_package_imports);
+    visitor.visit(missing_package_targets);
     visitor.visit(low_signal_tests);
     visitor.visit(unused_store_members);
     visitor.visit(unresolved_imports);
@@ -888,6 +893,30 @@ identified!(
         f.export.subpath.clone(),
     ],
     position: |g| (g.export.line, 0, 0),
+);
+
+identified!(
+    UnusedPackageImportFinding,
+    token: |_t| "unused-package-import",
+    parts: |f, p| vec![
+        p.key(&f.import.path),
+        f.import.package_name.clone(),
+        f.import.specifier.clone(),
+    ],
+    position: |g| (g.import.line, 0, 0),
+);
+
+identified!(
+    MissingPackageTargetFinding,
+    token: |_t| "missing-package-target",
+    parts: |f, p| vec![
+        p.key(&f.target.path),
+        f.target.package_name.clone(),
+        f.target.field.clone(),
+        f.target.specifier.clone(),
+        f.target.target.clone(),
+    ],
+    position: |g| (g.target.line, 0, 0),
 );
 
 identified!(

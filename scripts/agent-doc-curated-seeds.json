@@ -454,6 +454,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "missing-package-target",
+      "column": "Description",
+      "seed": "Target file referenced by package.json imports or exports does not exist"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "missing-suppression-reason",
       "column": "Description",
       "seed": "Suppression comment omits a required reason"
@@ -667,6 +673,12 @@
       "row": "unused-optional-dependency",
       "column": "Description",
       "seed": "Optional dependency listed but never imported"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "unused-package-import",
+      "column": "Description",
+      "seed": "Package.json #imports key is not imported by any file in the package"
     },
     {
       "section": "flags:dead-code-filters",
@@ -1192,6 +1204,12 @@
     },
     {
       "section": "rules",
+      "row": "missing-package-target",
+      "column": "Description",
+      "seed": "Target file referenced by package.json imports or exports does not exist; Opt-in check for missing local target files in package.json#imports and package.json#exports; the rule defaults to off."
+    },
+    {
+      "section": "rules",
       "row": "missing-suppression-reason",
       "column": "Description",
       "seed": "Suppression comment omits a required reason"
@@ -1597,6 +1615,12 @@
       "row": "unused-optional-dependency",
       "column": "Description",
       "seed": "Optional dependency listed but never imported; --only-rules unused-deps selects unused packages. Use --only-rules unused-deps,misplaced-deps for the v3 selection."
+    },
+    {
+      "section": "rules",
+      "row": "unused-package-import",
+      "column": "Description",
+      "seed": "Package.json #imports key is not imported by any file in the package; Opt-in check for unused package.json#imports keys; the rule defaults to off. Production mode skips this rule."
     },
     {
       "section": "rules",

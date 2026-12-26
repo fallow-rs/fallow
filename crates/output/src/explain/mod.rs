@@ -193,6 +193,22 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/unconsumed-workspace-export",
     },
     RuleDef {
+        id: "fallow/unused-package-import",
+        category: "Dead code",
+        name: "Unused Package Imports",
+        short: "Package.json #imports key is not imported by any file in the package",
+        full: "A `#...` subpath mapping key declared in `package.json#imports` that no file in the owning package imports. Wildcard patterns (`#utils/*`) are credited when any specifier in that package matches them, and `null` restricted keys are skipped. Production mode skips this rule and reports no findings. Defaults to `off`.",
+        docs_path: "rules/unused-package-import",
+    },
+    RuleDef {
+        id: "fallow/missing-package-target",
+        category: "Dead code",
+        name: "Missing Package Targets",
+        short: "Target file referenced by package.json imports or exports does not exist",
+        full: "A local target path (`./...`) referenced by a concrete key in `package.json#imports` or `package.json#exports` that does not exist on disk and does not map to a discovered source file or gitignored build output. Wildcard patterns (`*`), `./package.json`, `null` restricted entries, and bare package specifiers in `#imports` are skipped. Defaults to `off`.",
+        docs_path: "rules/missing-package-target",
+    },
+    RuleDef {
         id: "fallow/low-signal-test",
         category: "Dead code",
         name: "Low-Signal Tests",
@@ -765,6 +781,14 @@ fn test_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/unconsumed-workspace-export" => RuleGuide {
             example: "`packages/shared/package.json` is private and exports `./legacy`, which no other workspace imports.",
             how_to_fix: "Remove the unused subpath entry from `package.json#exports`, or add the package to `publicPackages` if external consumers import it.",
+        },
+        "fallow/unused-package-import" => RuleGuide {
+            example: "`package.json` declares `#legacy` under `imports`, and no file in the package imports `#legacy`.",
+            how_to_fix: "Remove the unused `#...` entry from `package.json#imports`, or update imports in the package to use it.",
+        },
+        "fallow/missing-package-target" => RuleGuide {
+            example: "`package.json` maps `./legacy` under `exports` to `./src/missing.ts`, which does not exist on disk.",
+            how_to_fix: "Update the target path in `package.json#imports` or `package.json#exports`, create the missing file, or remove the stale entry.",
         },
         "fallow/low-signal-test" => RuleGuide {
             example: "`src/price.test.ts` defines a test `applies the discount` that calls `applyDiscount(100)` with no assertion.",

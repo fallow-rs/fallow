@@ -22,6 +22,8 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "test-only-export": "test-only-export",
   "test-only-file": "test-only-file",
   "unconsumed-workspace-export": "unconsumed-workspace-export",
+  "unused-package-import": "unused-package-import",
+  "missing-package-target": "missing-package-target",
   "low-signal-test": "low-signal-test",
   "unused-store-member": "unused-store-member",
   "unused-server-action": "unused-server-action",

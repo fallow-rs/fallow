@@ -1,0 +1,9 @@
+{
+  "name": "example-app",
+  "private": true,
+  "main": "./src/index.ts",
+  "imports": {
+    "#utils": "./src/utils.ts",
+    "#legacy": "./src/legacy.ts"
+  }
+}

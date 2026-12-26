@@ -409,16 +409,7 @@ impl<'a> CompactLineBuilder<'a> {
             self.lines
                 .push(format!("test-only-file:{}", self.rel(&file.path)));
         }
-        for finding in &self.results.unconsumed_workspace_exports {
-            let export = &finding.export;
-            self.lines.push(format!(
-                "unconsumed-workspace-export:{}:{}:{}:{}",
-                self.rel(&export.path),
-                export.line,
-                export.package_name,
-                export.subpath
-            ));
-        }
+        self.push_package_map_lines();
         for finding in &self.results.low_signal_tests {
             let test = &finding.test;
             self.lines.push(format!(
@@ -435,6 +426,40 @@ impl<'a> CompactLineBuilder<'a> {
                 self.rel(&import.import.path),
                 import.import.line,
                 import.import.specifier
+            ));
+        }
+    }
+
+    fn push_package_map_lines(&mut self) {
+        for finding in &self.results.unconsumed_workspace_exports {
+            let export = &finding.export;
+            self.lines.push(format!(
+                "unconsumed-workspace-export:{}:{}:{}:{}",
+                self.rel(&export.path),
+                export.line,
+                export.package_name,
+                export.subpath
+            ));
+        }
+        for finding in &self.results.unused_package_imports {
+            let import = &finding.import;
+            self.lines.push(format!(
+                "unused-package-import:{}:{}:{}:{}",
+                self.rel(&import.path),
+                import.line,
+                import.package_name,
+                import.specifier
+            ));
+        }
+        for finding in &self.results.missing_package_targets {
+            let target = &finding.target;
+            self.lines.push(format!(
+                "missing-package-target:{}:{}:{}:{}:{}",
+                self.rel(&target.path),
+                target.line,
+                target.field,
+                target.specifier,
+                target.target
             ));
         }
     }

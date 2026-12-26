@@ -1949,6 +1949,15 @@ export interface RulesConfig {
    */
   "unconsumed-workspace-export"?: "error" | "warn" | "off";
   /**
+   * Unused `#...` keys in `package.json#imports`. Opt-in; defaults to `off`.
+   */
+  "unused-package-import"?: "error" | "warn" | "off";
+  /**
+   * Missing local target files referenced by `package.json#imports` or
+   * `package.json#exports`. Opt-in; defaults to `off`.
+   */
+  "missing-package-target"?: "error" | "warn" | "off";
+  /**
    * Tests with weak, empty, or noisy verification signal: empty test bodies,
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -3507,6 +3516,14 @@ export interface PartialRulesConfig {
    * Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.
    */
   "unconsumed-workspace-export"?: Severity | null;
+  /**
+   * Override severity for `unused-package-import` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-package-import"?: Severity | null;
+  /**
+   * Override severity for `missing-package-target` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "missing-package-target"?: Severity | null;
   /**
    * Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5144,6 +5161,15 @@ export interface RulesConfig1 {
    */
   "unconsumed-workspace-export"?: "error" | "warn" | "off";
   /**
+   * Unused `#...` keys in `package.json#imports`. Opt-in; defaults to `off`.
+   */
+  "unused-package-import"?: "error" | "warn" | "off";
+  /**
+   * Missing local target files referenced by `package.json#imports` or
+   * `package.json#exports`. Opt-in; defaults to `off`.
+   */
+  "missing-package-target"?: "error" | "warn" | "off";
+  /**
    * Tests with weak, empty, or noisy verification signal: empty test bodies,
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -6312,6 +6338,14 @@ export interface PartialRulesConfig1 {
    * Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.
    */
   "unconsumed-workspace-export"?: Severity | null;
+  /**
+   * Override severity for `unused-package-import` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unused-package-import"?: Severity | null;
+  /**
+   * Override severity for `missing-package-target` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "missing-package-target"?: Severity | null;
   /**
    * Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
    */

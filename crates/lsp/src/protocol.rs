@@ -66,6 +66,10 @@ pub struct AnalysisCompleteParams {
     pub test_only_files: usize,
     #[serde(default)]
     pub unconsumed_workspace_exports: usize,
+    #[serde(default)]
+    pub unused_package_imports: usize,
+    #[serde(default)]
+    pub missing_package_targets: usize,
     pub low_signal_tests: usize,
     pub unused_store_members: usize,
     pub unprovided_injects: usize,
@@ -186,6 +190,8 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         test_only_exports: results.test_only_exports.len(),
         test_only_files: results.test_only_files.len(),
         unconsumed_workspace_exports: results.unconsumed_workspace_exports.len(),
+        unused_package_imports: results.unused_package_imports.len(),
+        missing_package_targets: results.missing_package_targets.len(),
         low_signal_tests: results.low_signal_tests.len(),
         unused_store_members: results.unused_store_members.len(),
         unprovided_injects: results.unprovided_injects.len(),

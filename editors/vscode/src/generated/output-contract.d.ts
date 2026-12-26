@@ -1692,6 +1692,32 @@ attribution?: {
 }
 details: UnconsumedWorkspaceExportFindingDetails
 } | {
+rule: "unused-package-import"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: UnusedPackageImportFindingDetails
+} | {
+rule: "missing-package-target"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: MissingPackageTargetFindingDetails
+} | {
 rule: "low-signal-test"
 finding_id: string
 location: FindingLocation
@@ -6583,6 +6609,17 @@ test_only_files?: number
  */
 unconsumed_workspace_exports?: number
 /**
+ * Unused `package.json#imports` keys. Omitted when zero, because the rule
+ * is `off` by default.
+ */
+unused_package_imports?: number
+/**
+ * Missing target files referenced by `package.json#imports` or
+ * `package.json#exports`. Omitted when zero, because the rule is `off` by
+ * default.
+ */
+missing_package_targets?: number
+/**
  * Low-signal test findings. Omitted when zero, because the rule is `off`
  * by default.
  */
@@ -8206,6 +8243,82 @@ subpath: string
 target: string
 /**
  * 1-based line number of the subpath key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedPackageImport`] finding under the
+ * `unused_package_imports` key.
+ */
+export interface UnusedPackageImportFindingDetails {
+/**
+ * Path to the `package.json` declaring the `#imports` key.
+ */
+path: string
+/**
+ * Package name from `package.json` (or directory name when unnamed).
+ */
+package_name: string
+/**
+ * Unused `#...` key in `package.json#imports` (for example `"#legacy"` or `"#internal/*"`).
+ */
+specifier: string
+/**
+ * First target path string from the entry in `package.json#imports`.
+ */
+target: string
+/**
+ * 1-based line number of the key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MissingPackageTarget`] finding under the
+ * `missing_package_targets` key.
+ */
+export interface MissingPackageTargetFindingDetails {
+/**
+ * Path to the `package.json` referencing the missing target.
+ */
+path: string
+/**
+ * Package name from `package.json` (or directory name when unnamed).
+ */
+package_name: string
+/**
+ * Manifest field that declares the target (`"imports"` or `"exports"`).
+ */
+field: string
+/**
+ * Entry key in `imports` or `exports` (for example `"#utils"`, `"."`, or `"./legacy"`).
+ */
+specifier: string
+/**
+ * Target path string that does not exist on disk (for example `"./src/missing.ts"`).
+ */
+target: string
+/**
+ * 1-based line number of the key in `package.json`, defaulting to 1.
  */
 line: number
 /**
@@ -36505,6 +36618,98 @@ target: string
 line: number
 /**
  * Stable id of this finding: `dc1:unconsumed-workspace-export:<16 hex digits>`.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnusedPackageImport`] finding under the
+ * `unused_package_imports` key.
+ */
+export interface UnusedPackageImportFinding {
+/**
+ * Path to the `package.json` declaring the `#imports` key.
+ */
+path: string
+/**
+ * Package name from `package.json` (or directory name when unnamed).
+ */
+package_name: string
+/**
+ * Unused `#...` key in `package.json#imports` (for example `"#legacy"` or `"#internal/*"`).
+ */
+specifier: string
+/**
+ * First target path string from the entry in `package.json#imports`.
+ */
+target: string
+/**
+ * 1-based line number of the key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:unused-package-import:<16 hex digits>`.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MissingPackageTarget`] finding under the
+ * `missing_package_targets` key.
+ */
+export interface MissingPackageTargetFinding {
+/**
+ * Path to the `package.json` referencing the missing target.
+ */
+path: string
+/**
+ * Package name from `package.json` (or directory name when unnamed).
+ */
+package_name: string
+/**
+ * Manifest field that declares the target (`"imports"` or `"exports"`).
+ */
+field: string
+/**
+ * Entry key in `imports` or `exports` (for example `"#utils"`, `"."`, or `"./legacy"`).
+ */
+specifier: string
+/**
+ * Target path string that does not exist on disk (for example `"./src/missing.ts"`).
+ */
+target: string
+/**
+ * 1-based line number of the key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:missing-package-target:<16 hex digits>`.
  */
 finding_id?: (string | null)
 /**

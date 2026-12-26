@@ -870,6 +870,12 @@ fn apply_base_collection_rules(results: &mut AnalysisResults, rules: &RulesConfi
     if rules.unconsumed_workspace_exports == Severity::Off {
         results.unconsumed_workspace_exports.clear();
     }
+    if rules.unused_package_imports == Severity::Off {
+        results.unused_package_imports.clear();
+    }
+    if rules.missing_package_targets == Severity::Off {
+        results.missing_package_targets.clear();
+    }
     if rules.unused_dev_dependencies == Severity::Off {
         results.unused_dev_dependencies.clear();
     }
@@ -1255,6 +1261,12 @@ fn clear_base_core_dead_code(results: &mut AnalysisResults, rules: &RulesConfig)
     }
     if rules.unconsumed_workspace_exports == Severity::Off {
         results.unconsumed_workspace_exports.clear();
+    }
+    if rules.unused_package_imports == Severity::Off {
+        results.unused_package_imports.clear();
+    }
+    if rules.missing_package_targets == Severity::Off {
+        results.missing_package_targets.clear();
     }
     if rules.low_signal_tests == Severity::Off {
         results.low_signal_tests.clear();

@@ -317,19 +317,7 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
         &mut rules.namespace_escapes,
         head.namespace_escapes.is_empty(),
     );
-    off_if_empty(
-        &mut rules.test_only_exports,
-        head.test_only_exports.is_empty(),
-    );
-    off_if_empty(&mut rules.test_only_files, head.test_only_files.is_empty());
-    off_if_empty(
-        &mut rules.unconsumed_workspace_exports,
-        head.unconsumed_workspace_exports.is_empty(),
-    );
-    off_if_empty(
-        &mut rules.low_signal_tests,
-        head.low_signal_tests.is_empty(),
-    );
+    prune_base_test_and_package_rules_for_head(rules, head);
     off_if_empty(
         &mut rules.unused_store_members,
         head.unused_store_members.is_empty(),
@@ -387,6 +375,33 @@ fn prune_base_core_rules_for_head(rules: &mut fallow_config::RulesConfig, head: 
     if head.security_findings.is_empty() {
         rules.security = fallow_config::SecurityLevels::default();
     }
+}
+
+fn prune_base_test_and_package_rules_for_head(
+    rules: &mut fallow_config::RulesConfig,
+    head: &AnalysisResults,
+) {
+    off_if_empty(
+        &mut rules.test_only_exports,
+        head.test_only_exports.is_empty(),
+    );
+    off_if_empty(&mut rules.test_only_files, head.test_only_files.is_empty());
+    off_if_empty(
+        &mut rules.unconsumed_workspace_exports,
+        head.unconsumed_workspace_exports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.unused_package_imports,
+        head.unused_package_imports.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.missing_package_targets,
+        head.missing_package_targets.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.low_signal_tests,
+        head.low_signal_tests.is_empty(),
+    );
 }
 
 fn prune_base_framework_rules_for_head(

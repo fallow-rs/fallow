@@ -26,12 +26,13 @@ const COMPLEXITY_RULES: [Rule; 4] = [
     Rule::LongFile,
 ];
 
-const PRODUCTION_DISABLED_RULES: [Rule; 5] = [
+const PRODUCTION_DISABLED_RULES: [Rule; 6] = [
     Rule::UnusedDevDependency,
     Rule::UnusedOptionalDependency,
     Rule::TestOnlyDependency,
     Rule::TestOnlyExport,
     Rule::TestOnlyFile,
+    Rule::UnusedPackageImport,
 ];
 
 struct RuleContext<'a> {

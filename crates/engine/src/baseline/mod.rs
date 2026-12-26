@@ -59,6 +59,8 @@ macro_rules! with_baseline_fields {
             test_only_exports,
             test_only_files,
             unconsumed_workspace_exports,
+            unused_package_imports,
+            missing_package_targets,
             low_signal_tests,
             unprovided_injects,
             unrendered_components,
@@ -304,6 +306,12 @@ pub struct BaselineData {
     /// Unconsumed workspace exports, keyed by the canonical finding identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unconsumed_workspace_exports: Vec<String>,
+    /// Unused package.json #imports keys, keyed by the canonical finding identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unused_package_imports: Vec<String>,
+    /// Missing package.json imports/exports targets, keyed by the canonical finding identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    missing_package_targets: Vec<String>,
     /// Low-signal tests, keyed by the canonical finding identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     low_signal_tests: Vec<String>,

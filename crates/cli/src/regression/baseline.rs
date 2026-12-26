@@ -602,6 +602,8 @@ mod tests {
             test_only_exports: 0,
             test_only_files: 0,
             unconsumed_workspace_exports: 0,
+            unused_package_imports: 0,
+            missing_package_targets: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,

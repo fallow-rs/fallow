@@ -22,6 +22,17 @@ pub(super) struct OpaqueLoadState {
     /// True when the program has an ambient `declare` of `require`, which
     /// has no runtime binding and does not hide the module loader.
     pub(super) ambient_require: bool,
+    /// True once any opaque `import()` or `require()` load has been seen in
+    /// the program, even after `spans` is cleared by `set_function_contracts`
+    /// or when the load's return value is discarded.
+    seen_any: bool,
+}
+
+impl OpaqueLoadState {
+    /// Whether the program recorded any opaque `import()` or `require()` load.
+    pub(super) const fn has_any(&self) -> bool {
+        self.seen_any
+    }
 }
 
 impl ModuleInfoExtractor {
@@ -165,6 +176,7 @@ impl ModuleInfoExtractor {
     /// reads the uses of the value, the value counts as an escape.
     pub(super) fn mark_opaque_module_load(&mut self, span: Span) {
         self.opaque_loads.spans.insert(span);
+        self.opaque_loads.seen_any = true;
         self.function_contracts.opaque_loads.escapes = true;
     }
 

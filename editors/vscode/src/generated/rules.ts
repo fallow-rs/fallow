@@ -79,6 +79,8 @@ export const RULE_DEFAULTS = {
   "test-only-export": true,
   "test-only-file": true,
   "unconsumed-workspace-export": true,
+  "unused-package-import": true,
+  "missing-package-target": true,
   "low-signal-test": true,
   "unused-namespace-member": true,
   "unused-store-member": true,
@@ -246,6 +248,14 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "unconsumed-workspace-export",
     "label": "Unconsumed Workspace Exports"
+  },
+  {
+    "code": "unused-package-import",
+    "label": "Unused Package Imports"
+  },
+  {
+    "code": "missing-package-target",
+    "label": "Missing Package Targets"
   },
   {
     "code": "low-signal-test",

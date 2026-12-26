@@ -23,6 +23,8 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "test-only-export" => rules.test_only_exports,
         "test-only-file" => rules.test_only_files,
         "unconsumed-workspace-export" => rules.unconsumed_workspace_exports,
+        "unused-package-import" => rules.unused_package_imports,
+        "missing-package-target" => rules.missing_package_targets,
         "low-signal-test" => rules.low_signal_tests,
         "unused-store-member" => rules.unused_store_members,
         "unresolved-import" => rules.unresolved_imports,

@@ -88,6 +88,29 @@ pub(super) fn test_only_export_results(root: &Path) -> AnalysisResults {
             },
         ),
     );
+    results.unused_package_imports.push(
+        fallow_types::output_dead_code::UnusedPackageImportFinding::with_actions(
+            fallow_types::results::UnusedPackageImport {
+                path: root.join("package.json"),
+                package_name: "app".to_string(),
+                specifier: "#legacy".to_string(),
+                target: "./src/legacy.ts".to_string(),
+                line: 6,
+            },
+        ),
+    );
+    results.missing_package_targets.push(
+        fallow_types::output_dead_code::MissingPackageTargetFinding::with_actions(
+            fallow_types::results::MissingPackageTarget {
+                path: root.join("package.json"),
+                package_name: "app".to_string(),
+                field: "exports".to_string(),
+                specifier: "./missing".to_string(),
+                target: "./src/missing.ts".to_string(),
+                line: 10,
+            },
+        ),
+    );
     results
 }
 

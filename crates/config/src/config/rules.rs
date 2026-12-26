@@ -209,6 +209,19 @@ pub struct RulesConfig {
         rename = "unconsumed-workspace-export"
     )]
     pub unconsumed_workspace_exports: Severity,
+    /// Unused `#...` keys in `package.json#imports`. Opt-in; defaults to `off`.
+    #[serde(
+        default = "RulesConfig::default_unused_package_imports",
+        rename = "unused-package-import"
+    )]
+    pub unused_package_imports: Severity,
+    /// Missing local target files referenced by `package.json#imports` or
+    /// `package.json#exports`. Opt-in; defaults to `off`.
+    #[serde(
+        default = "RulesConfig::default_missing_package_targets",
+        rename = "missing-package-target"
+    )]
+    pub missing_package_targets: Severity,
     /// Tests with weak, empty, or noisy verification signal: empty test bodies,
     /// smoke tests, discarded test results, test files reaching zero production
     /// modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -731,6 +744,8 @@ impl Default for RulesConfig {
             test_only_exports: Self::TEST_ONLY_EXPORTS_DEFAULT,
             test_only_files: Self::TEST_ONLY_FILES_DEFAULT,
             unconsumed_workspace_exports: Self::UNCONSUMED_WORKSPACE_EXPORTS_DEFAULT,
+            unused_package_imports: Self::UNUSED_PACKAGE_IMPORTS_DEFAULT,
+            missing_package_targets: Self::MISSING_PACKAGE_TARGETS_DEFAULT,
             low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
@@ -870,6 +885,8 @@ rule_severities! {
     Rule::TestOnlyExport => test_only_exports,
     Rule::TestOnlyFile => test_only_files,
     Rule::UnconsumedWorkspaceExport => unconsumed_workspace_exports,
+    Rule::UnusedPackageImport => unused_package_imports,
+    Rule::MissingPackageTarget => missing_package_targets,
     Rule::LowSignalTest => low_signal_tests,
     Rule::UnusedStoreMember => unused_store_members,
     Rule::UnprovidedInject => unprovided_injects,
@@ -966,6 +983,20 @@ impl RulesConfig {
         Self::UNCONSUMED_WORKSPACE_EXPORTS_DEFAULT
     }
 
+    /// Default severity of the `unused-package-import` rule.
+    pub const UNUSED_PACKAGE_IMPORTS_DEFAULT: Severity = Severity::Off;
+
+    const fn default_unused_package_imports() -> Severity {
+        Self::UNUSED_PACKAGE_IMPORTS_DEFAULT
+    }
+
+    /// Default severity of the `missing-package-target` rule.
+    pub const MISSING_PACKAGE_TARGETS_DEFAULT: Severity = Severity::Off;
+
+    const fn default_missing_package_targets() -> Severity {
+        Self::MISSING_PACKAGE_TARGETS_DEFAULT
+    }
+
     /// Default severity of the `low-signal-test` rule.
     pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
 
@@ -1037,6 +1068,8 @@ impl RulesConfig {
                 test_only_exports,
                 test_only_files,
                 unconsumed_workspace_exports,
+                unused_package_imports,
+                missing_package_targets,
                 low_signal_tests,
                 unused_store_members,
                 unprovided_injects,
@@ -1365,6 +1398,20 @@ pub struct PartialRulesConfig {
         rename = "unconsumed-workspace-export"
     )]
     pub unconsumed_workspace_exports: Option<Severity>,
+    /// Override severity for `unused-package-import` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-package-import"
+    )]
+    pub unused_package_imports: Option<Severity>,
+    /// Override severity for `missing-package-target` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "missing-package-target"
+    )]
+    pub missing_package_targets: Option<Severity>,
     /// Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
