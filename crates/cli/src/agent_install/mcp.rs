@@ -240,12 +240,12 @@ fn self_supports_mcp_server() -> Option<PathBuf> {
 }
 
 /// True when `exe mcp-server --version` reaches the MCP server entry of the
-/// multicall build. That entry prints [`MCP_VERSION_PREFIX`]. The plain CLI
-/// build has no `mcp-server` subcommand, but clap still answers `--version`
-/// with `fallow <version>` and exit code 0, so the exit code alone proves
-/// nothing. Bounded by [`SELF_PROBE_TIMEOUT`] so a misbehaving build cannot
-/// hang the install; `crates/multicall/tests/integration/server_dispatch.rs`
-/// pins that `--version` returns before the stdio handshake.
+/// multicall build. That entry prints [`MCP_VERSION_PREFIX`]. Older standalone
+/// CLI builds answer `--version` with `fallow <version>` and exit code 0, so
+/// the prefix check stays necessary alongside the exit status. Bounded by
+/// [`SELF_PROBE_TIMEOUT`] so a misbehaving build cannot hang the install;
+/// `crates/multicall/tests/integration/server_dispatch.rs` pins that
+/// `--version` returns before the stdio handshake.
 fn serves_mcp(exe: &Path) -> bool {
     serves_mcp_with_timeout(exe, SELF_PROBE_TIMEOUT)
 }
@@ -1763,8 +1763,8 @@ mod serves_mcp_tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 
-    /// clap of the plain CLI answers `mcp-server --version` with its own
-    /// version line and exit code 0.
+    /// Older standalone CLI builds answer `mcp-server --version` with the CLI
+    /// version line and exit code 0; the probe must still reject that line.
     #[test]
     fn the_cli_version_line_is_not_the_mcp_server() {
         let dir = tempfile::tempdir().expect("temporary directory");
