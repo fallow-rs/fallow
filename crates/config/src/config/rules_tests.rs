@@ -748,3 +748,67 @@ fn private_type_leaks_are_refinable_but_not_symbol_use() {
     };
     assert!(any_symbol_use_rule_active(&only_test_only));
 }
+
+#[test]
+fn reads_call_facts_tracks_low_signal_no_production_reach() {
+    use std::path::PathBuf;
+
+    let root = PathBuf::from("/project");
+    let default_cfg = crate::FallowConfig::default().resolve(
+        root.clone(),
+        crate::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    assert!(!default_cfg.reads_call_facts());
+
+    let mut enabled = crate::FallowConfig::default();
+    enabled.rules.low_signal_tests = Severity::Warn;
+    let resolved_enabled = enabled.clone().resolve(
+        root.clone(),
+        crate::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    assert!(resolved_enabled.reads_call_facts());
+
+    let mut prod_enabled = enabled.clone();
+    prod_enabled.production = crate::ProductionConfig::Global(true);
+    let resolved_prod = prod_enabled.resolve(
+        root.clone(),
+        crate::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    assert!(!resolved_prod.reads_call_facts());
+
+    let mut smoke_only = enabled;
+    smoke_only.low_signal_tests.categories = Some(vec!["smoke".to_string()]);
+    let resolved_smoke_only = smoke_only.resolve(
+        root.clone(),
+        crate::OutputFormat::Human,
+        1,
+        true,
+        true,
+        None,
+    );
+    assert!(!resolved_smoke_only.reads_call_facts());
+
+    let mut override_enabled = crate::FallowConfig::default();
+    override_enabled.overrides.push(crate::ConfigOverride {
+        files: vec!["src/**/*.test.ts".to_string()],
+        rules: PartialRulesConfig {
+            low_signal_tests: Some(Severity::Warn),
+            ..PartialRulesConfig::default()
+        },
+    });
+    let resolved_override =
+        override_enabled.resolve(root, crate::OutputFormat::Human, 1, true, true, None);
+    assert!(resolved_override.reads_call_facts());
+}

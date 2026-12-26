@@ -2494,7 +2494,7 @@ export type NamespaceEscapeReason = ("whole-object-use" | "re-exported-binding" 
 /**
  * Category of a low-signal test finding.
  */
-export type LowSignalTestCategory = ("smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case")
+export type LowSignalTestCategory = ("smoke" | "mock-call-mirror" | "real-timer-wait" | "wall-clock-perf" | "duplicate-table-case" | "empty-test-body" | "discarded-test-result" | "no-production-reach" | "unguarded-assertion-loop")
 /**
  * Discriminator for [`ReExportCycle`]: which structural shape was detected.
  */

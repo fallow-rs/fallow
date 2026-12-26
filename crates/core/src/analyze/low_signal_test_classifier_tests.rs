@@ -230,6 +230,15 @@ test('poll', () => {
     assert!(
         findings
             .iter()
+            .all(|finding| finding.category == LowSignalTestCategory::DiscardedTestResult)
+    );
+    let mut only_smoke = CategorySet::empty();
+    only_smoke.insert(LowSignalTestCategory::Smoke);
+    let smoke_only = classify(src, Path::new("src/example.test.ts"), only_smoke);
+    assert_eq!(smoke_only.len(), 2);
+    assert!(
+        smoke_only
+            .iter()
             .all(|finding| finding.category == LowSignalTestCategory::Smoke)
     );
 }

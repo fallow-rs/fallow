@@ -119,6 +119,13 @@ impl TestSideMatcher {
             || (self.allow_unseeded_node_test_dir && self.matches_node_test_dir(node))
     }
 
+    /// Whether `node` matches a test-side path pattern (tests, specs, stories,
+    /// fixtures, mocks, benchmarks, test-runner configs, or `production.ignore`).
+    #[must_use]
+    pub(crate) fn is_test_side_path(&self, node: &ModuleNode) -> bool {
+        self.matches_exclude(node)
+    }
+
     fn matches_exclude(&self, node: &ModuleNode) -> bool {
         let relative = node.path.strip_prefix(&self.root).unwrap_or(&node.path);
         self.excludes

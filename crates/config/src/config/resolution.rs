@@ -1545,9 +1545,10 @@ impl ResolvedConfig {
     }
 
     /// Whether the run reads the call facts of the modules: the
-    /// `constant-parameter` rule is on, globally or in an override, a
-    /// `proof-producer` rule names a `module` factory, or a section set
-    /// [`ResolvedConfigFlags::CALL_FACTS_REQUESTED`].
+    /// `constant-parameter` rule is on, globally or in an override, the
+    /// `low-signal-test` rule is on with `no-production-reach` active (outside
+    /// production mode), a `proof-producer` rule names a `module` factory, or a
+    /// section set [`ResolvedConfigFlags::CALL_FACTS_REQUESTED`].
     ///
     /// A run for which this is `false` neither stores nor decodes call facts.
     /// The parse cache records which entries hold them, so a later run that
@@ -1557,10 +1558,34 @@ impl ResolvedConfig {
         self.runtime
             .contains(ResolvedConfigFlags::CALL_FACTS_REQUESTED)
             || self.constant_parameters_enabled()
+            || self.low_signal_no_production_reach_enabled()
             || self.rule_packs.iter().any(|pack| {
                 pack.rules
                     .iter()
                     .any(crate::rule_pack::RulePackRule::reads_local_factory_calls)
+            })
+    }
+
+    fn low_signal_no_production_reach_enabled(&self) -> bool {
+        if self.production() {
+            return false;
+        }
+        let rule_enabled = self.rules.low_signal_tests != Severity::Off
+            || self.overrides.iter().any(|override_config| {
+                override_config
+                    .rules
+                    .low_signal_tests
+                    .is_some_and(|severity| severity != Severity::Off)
+            });
+        if !rule_enabled {
+            return false;
+        }
+        self.low_signal_tests
+            .categories
+            .as_ref()
+            .is_none_or(|cats| {
+                cats.iter()
+                    .any(|category| category == "no-production-reach")
             })
     }
 
