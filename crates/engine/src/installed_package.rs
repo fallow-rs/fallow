@@ -27,7 +27,16 @@ pub fn has_only_types(importer: &Path, specifier: &str) -> bool {
         let modules = dir.join("node_modules");
         let package = modules.join(&name);
         if package.is_dir() {
-            return has_only_declarations(package);
+            if has_only_declarations(package.clone()) {
+                return true;
+            }
+            if let Some(subpath) = specifier
+                .strip_prefix(&name)
+                .and_then(|rest| rest.strip_prefix('/'))
+            {
+                return subpath_has_only_declarations(&package, subpath);
+            }
+            return false;
         }
         has_types_package |= modules.join(&types_name).is_dir();
     }
@@ -146,6 +155,178 @@ fn read_manifest(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_str(&content).ok()
 }
 
+fn is_normal_relative_subpath(subpath: &str) -> bool {
+    let path = Path::new(subpath);
+    !subpath.is_empty()
+        && path
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)))
+}
+
+/// Whether a specific subpath within an installed package resolves only to
+/// type declarations and has no runtime module target.
+fn subpath_has_only_declarations(package: &Path, subpath: &str) -> bool {
+    if !is_normal_relative_subpath(subpath) {
+        return false;
+    }
+    if let Some(manifest) = read_manifest(&package.join("package.json"))
+        && let Some(exports) = manifest.get("exports")
+    {
+        let key = format!("./{subpath}");
+        return exports
+            .as_object()
+            .and_then(|map| map.get(&key))
+            .is_some_and(|target| exports_target_has_only_declarations(package, target));
+    }
+    direct_subpath_has_only_declarations(package, subpath)
+}
+
+fn exports_target_has_only_declarations(package: &Path, target: &serde_json::Value) -> bool {
+    match target {
+        serde_json::Value::String(rel) => export_file_is_declaration(package, rel),
+        serde_json::Value::Object(map) => {
+            all_non_null_exports_are_declarations(package, map.values())
+        }
+        serde_json::Value::Array(items) => {
+            all_non_null_exports_are_declarations(package, items.iter())
+        }
+        _ => false,
+    }
+}
+
+fn export_file_is_declaration(package: &Path, rel: &str) -> bool {
+    let Some(trimmed) = rel.strip_prefix("./") else {
+        return false;
+    };
+    if !is_normal_relative_subpath(trimmed) {
+        return false;
+    }
+    let resolved = package.join(trimmed);
+    let Ok(meta) = std::fs::symlink_metadata(&resolved) else {
+        return false;
+    };
+    #[expect(
+        clippy::filetype_is_file,
+        reason = "a link, a FIFO and a socket count as code"
+    )]
+    let is_regular_file = meta.file_type().is_file();
+    is_regular_file && is_declaration_file(&resolved)
+}
+
+fn all_non_null_exports_are_declarations<'a>(
+    package: &Path,
+    values: impl Iterator<Item = &'a serde_json::Value>,
+) -> bool {
+    let mut has_decl = false;
+    for value in values {
+        if value.is_null() {
+            continue;
+        }
+        if !exports_target_has_only_declarations(package, value) {
+            return false;
+        }
+        has_decl = true;
+    }
+    has_decl
+}
+
+fn direct_subpath_has_only_declarations(package: &Path, subpath: &str) -> bool {
+    let target = package.join(subpath);
+    let Some(parent) = target.parent() else {
+        return false;
+    };
+    let Some(stem) = target.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return false;
+    };
+
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        let kind = meta.file_type();
+        #[expect(
+            clippy::filetype_is_file,
+            reason = "a link, a FIFO and a socket count as code"
+        )]
+        let is_regular_file = kind.is_file();
+        if is_regular_file {
+            return is_declaration_file(&target);
+        }
+        if kind.is_dir() {
+            return !sibling_files_have_code(parent, stem) && has_only_declarations(target);
+        }
+        return false;
+    }
+
+    let match_stem = [".js", ".mjs", ".cjs"]
+        .iter()
+        .find_map(|ext| stem.strip_suffix(ext))
+        .unwrap_or(stem);
+    sibling_entries_have_only_declarations(parent, match_stem)
+}
+
+fn sibling_files_have_code(parent: &Path, stem: &str) -> bool {
+    let Ok(children) = std::fs::read_dir(parent) else {
+        return true;
+    };
+    let dotted = format!("{stem}.");
+    for child in children {
+        let Ok(child) = child else {
+            return true;
+        };
+        let Some(name) = child.file_name().to_str().map(str::to_owned) else {
+            return true;
+        };
+        if !name.starts_with(&dotted) {
+            continue;
+        }
+        let Ok(kind) = child.file_type() else {
+            return true;
+        };
+        #[expect(
+            clippy::filetype_is_file,
+            reason = "a link, a FIFO and a socket count as code"
+        )]
+        let is_regular_file = kind.is_file();
+        let path = child.path();
+        if !is_regular_file || (!is_declaration_file(&path) && !is_package_text(&path)) {
+            return true;
+        }
+    }
+    false
+}
+
+fn sibling_entries_have_only_declarations(parent: &Path, stem: &str) -> bool {
+    let Ok(children) = std::fs::read_dir(parent) else {
+        return false;
+    };
+    let dotted = format!("{stem}.");
+    let mut has_declarations = false;
+    for child in children {
+        let Ok(child) = child else {
+            return false;
+        };
+        let Some(name) = child.file_name().to_str().map(str::to_owned) else {
+            return false;
+        };
+        if name != stem && !name.starts_with(&dotted) {
+            continue;
+        }
+        let Ok(kind) = child.file_type() else {
+            return false;
+        };
+        #[expect(
+            clippy::filetype_is_file,
+            reason = "a link, a FIFO and a socket count as code"
+        )]
+        let is_regular_file = kind.is_file();
+        let path = child.path();
+        if is_regular_file && is_declaration_file(&path) {
+            has_declarations = true;
+        } else if !is_regular_file || !is_package_text(&path) {
+            return false;
+        }
+    }
+    has_declarations
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +410,88 @@ mod tests {
                 (".pnp.cjs", ""),
             ],
             false,
+        ),
+        (
+            "declarations-only subpath alongside unrelated package js",
+            "pkg/types",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "version": "1.0.0", "main": "index.js" }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                (
+                    "node_modules/pkg/types.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            true,
+        ),
+        (
+            "subpath with both declarations and runtime js",
+            "pkg/types",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "version": "1.0.0", "main": "index.js" }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                ("node_modules/pkg/types.js", "exports.Item = 1;"),
+                (
+                    "node_modules/pkg/types.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            false,
+        ),
+        (
+            "declarations-only subpath in package exports map",
+            "pkg/types",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "exports": { ".": "./index.js", "./types": { "types": "./types.d.ts" } } }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                (
+                    "node_modules/pkg/types.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            true,
+        ),
+        (
+            "subpath with runtime condition in package exports map",
+            "pkg/types",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "exports": { ".": "./index.js", "./types": { "types": "./types.d.ts", "import": "./types.js" } } }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                ("node_modules/pkg/types.js", "export const Item = 1;"),
+                (
+                    "node_modules/pkg/types.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            false,
+        ),
+        (
+            "declarations-only subpath directory alongside unrelated package js",
+            "pkg/types",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "version": "1.0.0", "main": "index.js" }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                (
+                    "node_modules/pkg/types/index.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            true,
         ),
     ];
 

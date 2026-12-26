@@ -137,7 +137,8 @@ if [ "${FALLOW_WORKFLOW_ANNOTATIONS:-false}" = "true" ] \
     POST_DECISION_FILE="$CHECK_RUN_DECISION_FILE"
   else
     rm -f -- "$CHECK_RUN_DECISION_FILE"
-    POST_DECISION_FILE="$PR_DECISION_FILE"
+    echo "::warning::Skipped the Fallow check run: failed to strip annotations from decision file"
+    exit 0
   fi
 fi
 

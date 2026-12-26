@@ -1484,7 +1484,9 @@ impl ModuleGraph {
                     .symbols
                     .bindings
                     .iter()
-                    .filter(|symbol| symbol.load_kind().gives_exports())
+                    .filter(|symbol| {
+                        symbol.load_kind().gives_exports() && !symbol.is_pattern_named_selection()
+                    })
                     .nth(re_export_count)
                     .is_some()
         }) {

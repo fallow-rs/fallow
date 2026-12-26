@@ -31,6 +31,21 @@ const SCRIPT_EXTENSIONS: &[&str] = &["js", "mjs", "cjs", "jsx", "ts", "mts", "ct
 /// libraries with the same interface.
 const JOIN_FUNCTIONS: &[&str] = &["join", "resolve"];
 
+/// Standard filesystem read and metadata functions that read a path as data
+/// rather than executing it as a module.
+const FILE_READ_FUNCTIONS: &[&str] = &[
+    "readFileSync",
+    "readFile",
+    "createReadStream",
+    "openSync",
+    "statSync",
+    "lstatSync",
+    "accessSync",
+    "existsSync",
+    "readTextFile",
+    "readTextFileSync",
+];
+
 impl ModuleRelativePath {
     /// Append a relative path. Returns false for an absolute path, which
     /// discards the base in `path.resolve`.
@@ -110,6 +125,9 @@ const MIGRATION_FILE_SUFFIX: &str = ".{js,ts,mjs,mts,cjs,cts}";
 pub(super) enum PathConsumer {
     /// A consumer that static analysis cannot follow. It uses no export.
     Unknown,
+    /// A file-read API (`readFileSync`, `readFile`, etc.) that reads the file
+    /// as text or bytes without executing it as code.
+    AssetRead,
     /// A dynamic `import()` or a `require()`, which loads the module.
     Import,
     /// A framework that gets the path as a value. It can read each export, but
@@ -165,6 +183,18 @@ pub(super) fn is_join_callee(callee: &Expression<'_>) -> bool {
         Expression::Identifier(ident) => JOIN_FUNCTIONS.contains(&ident.name.as_str()),
         Expression::StaticMemberExpression(member) => {
             JOIN_FUNCTIONS.contains(&member.property.name.as_str())
+        }
+        _ => false,
+    }
+}
+
+fn is_file_read_callee(callee: &Expression<'_>) -> bool {
+    match callee.get_inner_expression() {
+        Expression::Identifier(ident) => FILE_READ_FUNCTIONS.contains(&ident.name.as_str()),
+        Expression::StaticMemberExpression(member) => {
+            FILE_READ_FUNCTIONS.contains(&member.property.name.as_str())
+                || (member.property.name == "file"
+                    && matches!(&member.object, Expression::Identifier(obj) if obj.name == "Bun"))
         }
         _ => false,
     }
@@ -378,6 +408,29 @@ impl ModuleInfoExtractor {
         })
     }
 
+    /// Record a known file-read call (`readFileSync(join(root, 'src/index.ts'))`)
+    /// as an `AssetReference` so it does not grant runtime or test execution
+    /// coverage to the target or its transitive imports.
+    pub(super) fn try_record_file_read_of_module_path(&mut self, call: &CallExpression<'_>) {
+        if !is_file_read_callee(&call.callee) {
+            return;
+        }
+        let Some(first_arg) = call.arguments.first().and_then(Argument::as_expression) else {
+            return;
+        };
+        let Some(source) = self
+            .module_relative_path(first_arg)
+            .or_else(|| self.module_relative_url(first_arg))
+            .and_then(|path| path.script_specifier())
+        else {
+            return;
+        };
+        if matches!(first_arg.get_inner_expression(), Expression::Identifier(_)) {
+            self.drop_path_reference(&source);
+        }
+        self.push_path_reference(source, call.span, PathConsumer::AssetRead);
+    }
+
     /// Record a join on the module directory that names a script file.
     pub(super) fn try_record_module_path_reference(&mut self, call: &CallExpression<'_>) {
         if let Some(source) = self
@@ -465,10 +518,11 @@ impl ModuleInfoExtractor {
         if recorded {
             return;
         }
-        let (credits_exports, loads_module) = match consumer {
-            PathConsumer::Unknown => (false, false),
-            PathConsumer::Import => (true, true),
-            PathConsumer::Framework => (true, false),
+        let (credits_exports, load_kind) = match consumer {
+            PathConsumer::Unknown => (false, Some(ImportLoadKind::PathReference)),
+            PathConsumer::AssetRead => (false, Some(ImportLoadKind::AssetReference)),
+            PathConsumer::Import => (true, None),
+            PathConsumer::Framework => (true, Some(ImportLoadKind::PathReference)),
         };
         self.dynamic_imports.push(DynamicImportInfo {
             source,
@@ -479,8 +533,8 @@ impl ModuleInfoExtractor {
             is_speculative: true,
             value_escapes: false,
         });
-        if !loads_module {
-            self.mark_import_load_kind(span, ImportLoadKind::PathReference);
+        if let Some(kind) = load_kind {
+            self.mark_import_load_kind(span, kind);
         }
     }
 

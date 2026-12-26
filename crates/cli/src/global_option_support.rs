@@ -1124,59 +1124,103 @@ pub fn rejected_option(
         path.as_str()
     };
     let decisions = command == "audit" && leaf.get_flag("decisions");
-    GLOBAL_OPTION_SUPPORT.iter().find_map(|row| {
-        // The decision report shares the audit scope but does not use
-        // the audit baseline or file sinks.
-        let (support, decided_by) = if decisions {
-            let support = match row.option {
-                "--report-only"
-                | "--type-aware-project"
-                | "--diff-stdin"
-                | "--ci"
-                | "--fail-on-findings"
-                | "--fail-on-stale-baseline"
-                | "--fail-on-parse-error" => Support::Supported,
-                "--summary" => Support::Rejected {
-                    message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
-                },
-                _ if modes::analysis_option(row.option) => row.support_for("audit"),
-                _ => row.default,
-            };
-            (support, "audit --decisions")
-        } else if command.starts_with("hooks gate-runtime") {
-            (row.support_for("setup hooks"), "hooks gate-runtime")
-        } else {
-            row.lookup(command)
+    let ctx = OptionCheckContext {
+        root,
+        leaf,
+        command,
+        decisions,
+        output,
+    };
+    GLOBAL_OPTION_SUPPORT
+        .iter()
+        .find_map(|row| check_option_row(row, &ctx, true))
+        .or_else(|| {
+            GLOBAL_OPTION_SUPPORT
+                .iter()
+                .find_map(|row| check_option_row(row, &ctx, false))
+        })
+}
+
+struct OptionCheckContext<'a> {
+    root: &'a clap::Command,
+    leaf: &'a ArgMatches,
+    command: &'a str,
+    decisions: bool,
+    output: OutputFormat,
+}
+
+fn resolve_row_support<'a>(
+    row: &GlobalOptionSupport,
+    command: &'a str,
+    decisions: bool,
+) -> (Support, &'a str) {
+    if decisions {
+        let support = match row.option {
+            "--report-only"
+            | "--type-aware-project"
+            | "--diff-stdin"
+            | "--ci"
+            | "--fail-on-findings"
+            | "--fail-on-stale-baseline"
+            | "--fail-on-parse-error" => Support::Supported,
+            "--summary" => Support::Rejected {
+                message: "Use --summary with the audit report or --brief. Remove --summary for --decisions.",
+            },
+            _ if modes::analysis_option(row.option) => row.support_for("audit"),
+            _ => row.default,
         };
-        let id = global_arg_id(root, row.option)?;
-        if row.option == "--format"
-            && let Some(message) = modes::format_rejection(command, leaf, output)
-        {
-            return Some(message);
-        }
-        let on_cli = leaf.value_source(id) == Some(ValueSource::CommandLine);
-        if !should_check_option(row.option, decided_by, on_cli) {
-            return None;
-        }
-        if let Some(message) = mode_rejection_for_option(on_cli, command, leaf, row.option) {
-            return Some(message);
-        }
-        let effective_output = effective_output_for_option(row.option, leaf, id, on_cli, output);
-        let message = rejected_support_message(support, effective_output)?;
-        let analysis = modes::analysis_option(row.option);
-        let path = if analysis && !decisions { command } else { decided_by };
-        let message = render(message, row.option, path)
-            .replace("<formats>", &formats_text(support));
-        if analysis && !message.contains(path) {
-            return Some(render(SUBCOMMAND_MESSAGE, row.option, path));
-        }
-        if matches!(command, "security" | "inspect" | "project info")
-            && (!message.contains(command) || !message.contains(row.option))
-        {
-            return Some(format!("`fallow {command}` does not accept {}. {message}", row.option));
-        }
-        Some(message)
-    })
+        (support, "audit --decisions")
+    } else if command.starts_with("hooks gate-runtime") {
+        (row.support_for("setup hooks"), "hooks gate-runtime")
+    } else {
+        row.lookup(command)
+    }
+}
+
+fn check_option_row(
+    row: &GlobalOptionSupport,
+    ctx: &OptionCheckContext<'_>,
+    explicit_only: bool,
+) -> Option<String> {
+    let (support, decided_by) = resolve_row_support(row, ctx.command, ctx.decisions);
+    let id = global_arg_id(ctx.root, row.option)?;
+    let on_cli = ctx.leaf.value_source(id) == Some(ValueSource::CommandLine);
+    if explicit_only != on_cli {
+        return None;
+    }
+    if row.option == "--format"
+        && let Some(message) = modes::format_rejection(ctx.command, ctx.leaf, ctx.output)
+    {
+        return Some(message);
+    }
+    if !should_check_option(row.option, decided_by, on_cli) {
+        return None;
+    }
+    if let Some(message) = mode_rejection_for_option(on_cli, ctx.command, ctx.leaf, row.option) {
+        return Some(message);
+    }
+    let effective_output =
+        effective_output_for_option(row.option, ctx.leaf, id, on_cli, ctx.output);
+    let message = rejected_support_message(support, effective_output)?;
+    let analysis = modes::analysis_option(row.option);
+    let path = if analysis && !ctx.decisions {
+        ctx.command
+    } else {
+        decided_by
+    };
+    let message = render(message, row.option, path).replace("<formats>", &formats_text(support));
+    if analysis && !message.contains(path) {
+        return Some(render(SUBCOMMAND_MESSAGE, row.option, path));
+    }
+    if matches!(ctx.command, "security" | "inspect" | "project info")
+        && (!message.contains(ctx.command) || !message.contains(row.option))
+    {
+        return Some(format!(
+            "`fallow {}` does not accept {}. {message}",
+            ctx.command, row.option
+        ));
+    }
+    Some(message)
 }
 
 fn mode_rejection_for_option(

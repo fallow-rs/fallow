@@ -247,9 +247,10 @@ pub(super) fn resolve_git_sha(
     if !sha
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        || sha.chars().all(|c| c == '.')
     {
         return Err(format!(
-            "git sha '{sha}' contains characters outside [A-Za-z0-9._-]"
+            "git sha '{sha}' must use characters in [A-Za-z0-9._-] and not be only dots"
         ));
     }
     Ok(sha)
@@ -671,6 +672,17 @@ mod tests {
         assert_eq!(
             resolve_api_key(Some("  fallow_key_123  ")).unwrap(),
             "fallow_key_123"
+        );
+    }
+
+    #[test]
+    fn resolve_git_sha_rejects_all_dot_values() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(resolve_git_sha(Some("."), dir.path()).is_err());
+        assert!(resolve_git_sha(Some(".."), dir.path()).is_err());
+        assert_eq!(
+            resolve_git_sha(Some("abc1234"), dir.path()).unwrap(),
+            "abc1234"
         );
     }
 }

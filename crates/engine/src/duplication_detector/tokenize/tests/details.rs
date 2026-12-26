@@ -216,8 +216,9 @@ fn a_later_member_does_not_change_the_tokens_before_it() {
         DetectionMode::Exact,
     );
     let common = short.iter().zip(&long).take_while(|(a, b)| a == b).count();
-    // All but `= d;` after the type, and the `;` that ends it.
-    assert_eq!(common, short.len() - 4);
+    // All tokens through the shared `c: T` member match; only `= d` (and its
+    // terminating statement boundary) after the type differs.
+    assert_eq!(common, short.len() - 3);
 }
 
 /// `crossLanguage` compares `.ts` with `.js`, so syntax that only TypeScript

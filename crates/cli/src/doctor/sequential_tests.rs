@@ -443,3 +443,53 @@ fn ignores_trace_queries_and_line_continuations() {
     let warnings = run_check(root.path());
     assert!(warnings.is_empty(), "got: {warnings:#?}");
 }
+
+#[test]
+fn preserves_positional_paths_background_jobs_and_github_job_defaults() {
+    let root = tempfile::tempdir().expect("temp root");
+    std::fs::write(
+        root.path().join("package.json"),
+        r#"{
+  "scripts": {
+    "distinct-paths": "fallow dead-code foo && fallow health bar",
+    "parallel-jobs": "fallow health & fallow dead-code & wait"
+  }
+}"#,
+    )
+    .expect("write package.json");
+    let wf_dir = root.path().join(".github/workflows");
+    std::fs::create_dir_all(&wf_dir).expect("create workflows dir");
+    std::fs::write(
+        wf_dir.join("defaults.yml"),
+        r"on: push
+jobs:
+  distinct-dirs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: x
+    steps:
+      - run: fallow health
+      - run: fallow dead-code
+        working-directory: .
+  same-dirs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: x
+    steps:
+      - run: fallow health
+      - run: fallow dead-code
+        working-directory: x
+",
+    )
+    .expect("write workflow");
+
+    let warnings = run_check(root.path());
+    assert_eq!(warnings.len(), 1, "got: {warnings:#?}");
+    assert!(
+        warnings[0].message.contains("job 'same-dirs'"),
+        "expected only same-dirs warning, got: {}",
+        warnings[0].message
+    );
+}

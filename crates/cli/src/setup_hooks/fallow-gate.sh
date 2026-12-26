@@ -1449,7 +1449,7 @@ gate_git_word() {
 }
 
 is_git_write_command() {
-  local cmd="$1" segment cd_dir="" dir value found=1 track=1 separators=';|&'
+  local cmd="${1//$'\r'/}" segment cd_dir="" dir value found=1 track=1 separators=';|&'
   local open_mark=$'\001(' close_mark=$'\001)' reset_mark=$'\001R' joined=""
   local cd_steps=0 cd_read=0
   local -a saved_dirs=() pushed_dirs=()
@@ -1694,7 +1694,11 @@ gate_write_finish_token() {
   fi
 
   if gate_token_has_git_write "$val"; then
-    gw_hit=1
+    if [ "$seg_state" = git_read ] || [ "$seg_state" = read_only_args ]; then
+      gw_deferred_write=1
+    else
+      gw_hit=1
+    fi
     return 0
   fi
 
@@ -1724,7 +1728,7 @@ gate_write_finish_token() {
   esac
   shopt -u nocasematch
 
-  if [ "$seg_state" = git_read ]; then
+  if [ "$seg_state" = git_read ] || [ "$seg_state" = read_only_args ]; then
     return 0
   fi
 
@@ -1992,6 +1996,9 @@ gate_write_finish_token() {
   case "$val" in
     eval | source | '.' | trap)
       shopt -u nocasematch
+      if [ "$gw_deferred_write" -eq 1 ]; then
+        gw_hit=1
+      fi
       seg_state=shell_code
       return 0
       ;;
@@ -2009,11 +2016,21 @@ gate_write_finish_token() {
     sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
       sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
       shopt -u nocasematch
+      if [ "$gw_deferred_write" -eq 1 ]; then
+        gw_hit=1
+      fi
       seg_state=shell_args
       return 0
       ;;
   esac
   shopt -u nocasematch
+
+  case "$base" in
+    echo | printf | grep | egrep | fgrep | rg | ag)
+      seg_state=read_only_args
+      return 0
+      ;;
+  esac
 
   case "$val" in
     builtin | command | exec)
@@ -2089,11 +2106,11 @@ gate_write_pop_nested() {
 # `grep -rn "push(" app/*.vue` are skipped.
 gate_quoted_write() {
   local LC_ALL=C
-  local cmd="$1" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
+  local cmd="${1//$'\r'/}" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
   local quote="" param_depth=0 case_depth=0
   local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0
   local seg_state=cmd seg_wrapper="" seg_skip=0 seg_need_arg=0 seg_after_redir=0
-  local cmd_has_write=0 cmd_has_git=0 gw_hit=0
+  local cmd_has_write=0 cmd_has_git=0 gw_hit=0 gw_deferred_write=0
   local in_hd=0 hd_idx=0 gw_hd_next_strip=0 hd_line_end hd_line hd_body_end hd_prefix hd_matched
   local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
   local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
@@ -3216,7 +3233,7 @@ fi
 
 set -f
 gate_strip_quoted_heredocs "$CMD"
-GATE_SCAN_CMD="$GATE_OUT"
+GATE_SCAN_CMD="${GATE_OUT//$'\r'/}"
 GIT_WRITE=0
 if is_git_write_command "$GATE_SCAN_CMD"; then
   GIT_WRITE=1

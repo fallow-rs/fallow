@@ -109,6 +109,7 @@ impl ModuleInfoExtractor {
         self.try_record_command_call(expr);
         self.try_record_require_of_module_path(expr);
         self.try_record_kit_resolver_reference(expr);
+        self.try_record_file_read_of_module_path(expr);
         self.try_record_module_path_reference(expr);
         self.try_record_process_script_arguments(expr);
     }

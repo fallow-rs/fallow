@@ -16,12 +16,13 @@ use crate::MemberKind;
 /// 4064: track lexical shadowing for named tRPC and oRPC callbacks, including
 /// local function declarations and separate parameter/switch-discriminant scopes.
 /// 4065: exclude React JSX elements inspected via `.props` or `cloneElement` from `jsx_tag_only_import_bindings`.
-pub(super) const CACHE_VERSION: u32 = 4065;
+/// 4066: mark filesystem read path references as `AssetReference`.
+pub(super) const CACHE_VERSION: u32 = 4066;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4011;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4012;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.

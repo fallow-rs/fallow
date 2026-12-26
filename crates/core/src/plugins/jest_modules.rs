@@ -270,4 +270,29 @@ mod tests {
             result.referenced_dependencies
         );
     }
+
+    #[test]
+    fn nested_config_anchors_process_cwd_at_root_dir_and_dirname_at_config_dir() {
+        let root = std::env::temp_dir().join("fallow-jest-nested-cwd");
+        let config_path = root.join("config/check.cjs");
+        let result = JestPlugin.resolve_fixture(
+            &config_path,
+            r#"const path = require("node:path");
+            module.exports = {
+                rootDir: "..",
+                snapshotSerializers: [
+                    path.join(process.cwd(), "cfg/serialize.cjs"),
+                    path.join(__dirname, "local/serialize.cjs"),
+                ],
+            };"#,
+            &root,
+        );
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("cfg/serialize.cjs"),
+                root.join("config/local/serialize.cjs"),
+            ]
+        );
+    }
 }

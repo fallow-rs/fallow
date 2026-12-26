@@ -248,6 +248,13 @@ impl EdgeBinding {
         self.flags & NAME_MASK == NAMED
     }
 
+    /// Whether this binding came from a glob pattern that selects a single
+    /// named export across every matched module, such as
+    /// `import.meta.glob(..., { eager: true, import: 'handlers' })`.
+    pub(super) const fn is_pattern_named_selection(self) -> bool {
+        self.span_start == 0 && self.span_end == 0 && self.local.0 == 0 && self.is_named()
+    }
+
     pub(super) const fn is_namespace(self) -> bool {
         self.flags & NAME_MASK == NAMESPACE
     }

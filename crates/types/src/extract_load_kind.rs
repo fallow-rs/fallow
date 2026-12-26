@@ -49,10 +49,10 @@ pub enum ImportLoadKind {
     /// later, so the imports of the target stay reachable.
     PathReference = 4,
     /// The importer reads the target as text, bytes or a URL through a
-    /// webpack asset loader, such as `raw-loader!./file.js`. The bundle never
-    /// runs the target as code, so the imports of the target are not
-    /// reachable through this edge. The graph sets this kind; extraction
-    /// never records it.
+    /// webpack asset loader (such as `raw-loader!./file.js`) or a file-read
+    /// API (such as `readFileSync(join(root, 'src/index.ts'))`). The program
+    /// never runs the target as code, so the imports of the target are not
+    /// reachable through this edge.
     AssetReference = 5,
     /// The bundler or CSS compiler runs the target at build time and inlines
     /// the result: `import { x } from './x.ts' with { type: 'macro' }` or a

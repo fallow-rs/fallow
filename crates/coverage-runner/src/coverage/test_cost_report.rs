@@ -114,11 +114,20 @@ fn fetch_report(args: &TestCostReportArgs, root: &Path) -> Result<Value, CloudEr
     );
 
     match cloud_transport::send(&auth, &url, &CloudBody::None, "test-cost-report")? {
-        CloudOutcome::Success(response) => serde_json::from_str(&response.body).map_err(|err| {
-            CloudError::Server(format!("malformed test-cost-report response: {err}"))
-        }),
+        CloudOutcome::Success(response) => parse_report_response(&response.body),
         CloudOutcome::Http(failure) => Err(map_http_failure(&failure, "test-cost-report", &repo)),
     }
+}
+
+fn parse_report_response(body: &str) -> Result<Value, CloudError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|err| CloudError::Server(format!("malformed test-cost-report response: {err}")))?;
+    serde_json::from_value::<ReportEnvelope>(value.clone()).map_err(|err| {
+        CloudError::Server(format!(
+            "malformed test-cost-report response envelope: {err}"
+        ))
+    })?;
+    Ok(value)
 }
 
 fn build_report_url(
@@ -340,5 +349,27 @@ mod tests {
         assert!(validate_sha("", "--commit-sha").is_err());
         assert!(validate_sha("..", "--commit-sha").is_err());
         assert!(validate_sha("bad/sha", "--commit-sha").is_err());
+    }
+
+    #[test]
+    fn parse_report_response_rejects_empty_object_missing_envelope() {
+        assert!(parse_report_response("{}").is_err());
+        let valid = r#"{
+            "data": {
+                "git_sha": "abc1234",
+                "uploaded_at": "2026-01-01T00:00:00Z",
+                "summary": {
+                    "total_tests": 1,
+                    "total_duration_ms": 10.0,
+                    "zero_reach_count": 0,
+                    "high_cost_low_protection_count": 0,
+                    "high_cost_low_protection_duration_ms": 0.0,
+                    "high_cost_low_protection_duration_share": 0.0,
+                    "mutation_data_available": false
+                },
+                "tests": []
+            }
+        }"#;
+        assert!(parse_report_response(valid).is_ok());
     }
 }

@@ -94,16 +94,33 @@ impl WatchConfig {
 /// Add each path that a file event can report for the selected file: its own
 /// spelling, the entry in its physical parent, and the symlink target.
 fn insert_selected_path(selected: &mut FxHashSet<PathBuf>, path: &Path) {
-    // The resolver joins a relative path with the invocation cwd or root.
-    // Keep this spelling even while an editor replaces the file.
-    selected.insert(path.to_path_buf());
-    selected.extend(path_in_canonical_parent(path));
-    if let Ok(target) = dunce::canonicalize(path) {
+    // Resolve relative paths (such as `--baseline saved.json`) against the
+    // current directory so `parent()` is never empty when registering watch
+    // directories.
+    let resolved = if path.is_relative() {
+        std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    selected.insert(resolved.clone());
+    selected.extend(path_in_canonical_parent(&resolved));
+    if let Ok(target) = dunce::canonicalize(&resolved) {
         selected.insert(target);
-    } else if let Some(parent) = path.parent()
-        && let Ok(link) = std::fs::read_link(path)
+    } else if let Some(parent) = non_empty_parent(&resolved)
+        && let Ok(link) = std::fs::read_link(&resolved)
     {
         selected.extend(path_in_canonical_parent(&parent.join(link)));
+    }
+}
+
+/// Return the parent directory of `path`, mapping an empty parent (for a bare
+/// relative filename like `saved.json`) to `.`.
+fn non_empty_parent(path: &Path) -> Option<&Path> {
+    let parent = path.parent()?;
+    if parent.as_os_str().is_empty() {
+        Some(Path::new("."))
+    } else {
+        Some(parent)
     }
 }
 
@@ -111,7 +128,7 @@ fn insert_selected_path(selected: &mut FxHashSet<PathBuf>, path: &Path) {
 /// even if the entry is a symlink or an editor has temporarily removed it.
 fn path_in_canonical_parent(path: &Path) -> Option<PathBuf> {
     Some(
-        dunce::canonicalize(path.parent()?)
+        dunce::canonicalize(non_empty_parent(path)?)
             .ok()?
             .join(path.file_name()?),
     )
@@ -208,11 +225,14 @@ impl WatchFilter {
     }
 
     fn external_config_dirs(&self) -> FxHashSet<PathBuf> {
+        let canonical_root = dunce::canonicalize(&self.root).unwrap_or_else(|_| self.root.clone());
         self.selected_configs
             .iter()
-            .filter_map(|path| path.parent())
+            .filter_map(|path| non_empty_parent(path))
             .map(|parent| dunce::canonicalize(parent).unwrap_or_else(|_| parent.to_owned()))
-            .filter(|parent| !parent.starts_with(&self.root))
+            .filter(|parent| {
+                !parent.starts_with(&self.root) && !parent.starts_with(&canonical_root)
+            })
             .collect()
     }
 
@@ -1873,6 +1893,26 @@ mod tests {
         assert!(filter.allows(&root.join("packages/legacy/package.json")));
         assert!(!filter.allows(&root.join("packages/legacy/src/index.ts")));
         assert!(!filter.allows(&root.join("packages/legacy/kept/src/generated.ts")));
+    }
+
+    #[test]
+    fn bare_relative_baseline_path_never_yields_empty_external_dir() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().to_path_buf();
+        let config = make_config(&root, OutputFormat::Human, 1, false);
+        let mut filter = WatchFilter::new(&config);
+        insert_selected_path(&mut filter.selected_configs, Path::new("saved.json"));
+        let dirs = filter.external_config_dirs();
+        assert!(
+            dirs.iter().all(|dir| !dir.as_os_str().is_empty()),
+            "external watch dirs must never contain an empty path: {dirs:?}"
+        );
+        let cwd = std::env::current_dir().expect("cwd");
+        let canonical_cwd = dunce::canonicalize(&cwd).unwrap_or(cwd);
+        assert!(
+            filter.allows(&canonical_cwd.join("saved.json")),
+            "filter must admit events for the bare relative baseline file"
+        );
     }
 }
 

@@ -264,16 +264,22 @@ fn anchor_computed_path(expr: &Expression<'_>, value: String, scope: PathScope<'
         return value;
     }
     let is_relative_specifier = value.starts_with('.');
-    if is_module_resolve_call(expr) && !is_relative_specifier {
-        return value;
-    }
-    match scope.dir() {
-        Some(dir) if dir.is_absolute() => {
-            let joined = lexical_normalize(&dir.join(path_from_config_string(&value)));
-            path_to_config_string(&joined)
+    if is_module_resolve_call(expr) {
+        if !is_relative_specifier {
+            return value;
         }
-        _ if !is_relative_specifier => format!("./{value}"),
-        _ => value,
+        return match scope.dir() {
+            Some(dir) if dir.is_absolute() => {
+                let joined = lexical_normalize(&dir.join(path_from_config_string(&value)));
+                path_to_config_string(&joined)
+            }
+            _ => value,
+        };
+    }
+    if is_relative_specifier {
+        value
+    } else {
+        format!("./{value}")
     }
 }
 

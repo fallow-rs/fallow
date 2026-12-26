@@ -11,6 +11,20 @@ use crate::scripts::{
     split_shell_operators, split_unquoted_tokens,
 };
 
+pub(super) fn effective_roots(
+    config: &Path,
+    root_dir: &Path,
+    root: &Path,
+    project_root: &Path,
+) -> BTreeSet<PathBuf> {
+    let mut roots = BTreeSet::new();
+    collect_script_roots(&mut roots, config, root_dir, root, project_root);
+    if roots.is_empty() {
+        roots.insert(root_dir.to_path_buf());
+    }
+    roots
+}
+
 pub(super) fn rules(
     patterns: &[String],
     config: &Path,
@@ -18,13 +32,11 @@ pub(super) fn rules(
     root: &Path,
     project_root: &Path,
 ) -> Vec<PathRule> {
-    let mut roots = BTreeSet::new();
-    if patterns.iter().any(|pattern| pattern.contains("<rootDir>")) {
-        collect_script_roots(&mut roots, config, root_dir, root, project_root);
-    }
-    if roots.is_empty() {
-        roots.insert(root_dir.to_path_buf());
-    }
+    let roots = if patterns.iter().any(|pattern| pattern.contains("<rootDir>")) {
+        effective_roots(config, root_dir, root, project_root)
+    } else {
+        BTreeSet::from([root_dir.to_path_buf()])
+    };
 
     let mut rules = Vec::new();
     for dir in roots {
@@ -252,7 +264,8 @@ fn collect_segment_root(
                 }
             },
         );
-        if selected.as_deref() == Some(ctx.config) {
+        let normalized_config = config_parser::lexical_normalize(ctx.config);
+        if selected.as_deref() == Some(normalized_config.as_path()) {
             roots.insert(dir.map_or_else(
                 || ctx.root_dir.to_path_buf(),
                 |v| config_parser::lexical_normalize(&exec_dir.join(v)),
