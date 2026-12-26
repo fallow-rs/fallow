@@ -418,9 +418,21 @@ where
     selected_backend()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
+    run_semantic_request_with_sidecar(&sidecar, &root, request)
+}
+
+pub(super) fn run_semantic_request_with_sidecar<Request, Response>(
+    sidecar: &Path,
+    root: &Path,
+    request: &Request,
+) -> Result<Response, TypeAwareError>
+where
+    Request: Serialize + ?Sized,
+    Response: DeserializeOwned,
+{
     run_sidecar_json(
-        &sidecar,
-        &root,
+        sidecar,
+        root,
         request,
         sidecar_timeout(),
         MAX_SEMANTIC_RESPONSE_BYTES,
@@ -443,20 +455,25 @@ where
     selected_backend()?;
     let root = canonicalize_root(root)?;
     let sidecar = discover_type_aware_sidecar(&root)?;
-    if fallow_config::snapshot_checkout(&root).is_none()
+    run_pooled_semantic_request_with_sidecar(&sidecar, &root, request)
+}
+
+pub(super) fn run_pooled_semantic_request_with_sidecar<Request, Response>(
+    sidecar: &Path,
+    root: &Path,
+    request: &Request,
+) -> Result<(Response, bool), TypeAwareError>
+where
+    Request: Serialize + ?Sized,
+    Response: DeserializeOwned,
+{
+    if fallow_config::snapshot_checkout(root).is_none()
         && let Some(pool) = session_pool::installed()
     {
-        let response = pool.run_semantic_request(&root, &sidecar, request)?;
+        let response = pool.run_semantic_request(root, sidecar, request)?;
         return Ok((response, true));
     }
-    let response = run_sidecar_json(
-        &sidecar,
-        &root,
-        request,
-        sidecar_timeout(),
-        MAX_SEMANTIC_RESPONSE_BYTES,
-    )
-    .map_err(TypeAwareError::from)?;
+    let response = run_semantic_request_with_sidecar(sidecar, root, request)?;
     Ok((response, false))
 }
 

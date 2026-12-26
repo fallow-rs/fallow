@@ -242,7 +242,7 @@ impl CodeLensSnapshot {
 /// Build Code Lens items for a file. Each lens above an export declaration
 /// shows the number of files that import it.
 #[cfg(test)]
-pub fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
+fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
     CodeLensSnapshot::from_input(input, None).build()
 }
 

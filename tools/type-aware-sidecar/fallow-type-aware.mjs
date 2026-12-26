@@ -14,5 +14,6 @@ try {
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`fallow-type-aware: ${message}\n`);
+  process.stdin.destroy();
   process.exitCode = 2;
 }

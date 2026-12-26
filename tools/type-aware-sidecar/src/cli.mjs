@@ -124,7 +124,6 @@ const runSession = async (input, output) => {
       });
     }
   } finally {
-    lines.close();
     session?.close();
   }
 };

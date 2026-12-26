@@ -513,6 +513,7 @@ impl McpServer {
         server
     }
 
+    #[cfg(unix)]
     fn shutdown_cleanly(mut self) {
         drop(self.stdin.take());
         let status = self.child.wait().expect("wait for fallow-mcp exit");

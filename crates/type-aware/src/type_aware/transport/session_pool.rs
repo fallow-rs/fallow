@@ -4,9 +4,10 @@
 //! repeated `semantic-queries` calls reuse an existing `ts.Program` sidecar
 //! instead of spawning a cold sidecar per call. Before every reused query, the
 //! pool fingerprints workspace sources, configs, `extends` targets, declaration
-//! outputs, and `node_modules` markers. Source edits send incremental
-//! `TypeAwareFileChanges`; config, declaration, or dependency changes drop the
-//! old session and spawn a fresh sidecar so stale `tsconfig` state cannot leak.
+//! outputs, ancestor lockfiles, sibling workspace files, and `node_modules`
+//! markers. Source edits inside the project root send incremental
+//! `TypeAwareFileChanges`; config, declaration, dependency, or sibling changes
+//! drop the old session and spawn a fresh sidecar so stale state cannot leak.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,10 +27,11 @@ const MAX_TRACKED_FILES: usize = 100_000;
 const MAX_EXTENDS_DEPTH: usize = 16;
 const MAX_ANCESTOR_DEPTH: usize = 16;
 const MAX_NODE_MODULES_ENTRIES: usize = 2_000;
+const MAX_NM_SUBDIR_DEPTH: usize = 4;
 
 /// Directories skipped completely during workspace fingerprinting.
 /// Output dirs such as `build` and `dist` are scanned for `.d.ts` declarations;
-/// `node_modules` is fingerprinted separately via install markers and direct packages.
+/// `node_modules` is fingerprinted separately via install markers and packages.
 const SKIPPED_DIRS: &[&str] = &[
     ".cache",
     ".fallow",
@@ -47,6 +49,9 @@ const SKIPPED_DIRS: &[&str] = &[
 /// Output directories where only declaration files (`.d.ts`, `.d.mts`, `.d.cts`) are tracked.
 const OUTPUT_DIRS: &[&str] = &[".next", ".nuxt", "build", "dist", "out"];
 
+/// Package subdirectories walked for nested `.d.ts` files inside `node_modules`.
+const NM_DECL_SUBDIRS: &[&str] = &["dist", "lib", "types"];
+
 /// `node_modules` install marker paths relative to `node_modules/`.
 const NODE_MODULES_MARKERS: &[&str] = &[
     ".modules.yaml",
@@ -54,6 +59,21 @@ const NODE_MODULES_MARKERS: &[&str] = &[
     ".pnpm/lock.yaml",
     ".yarn-integrity",
     ".yarn-state.yml",
+];
+
+/// Config and lockfile names tracked in ancestor directories up to the scope base.
+const ANCESTOR_INPUT_NAMES: &[&str] = &[
+    "bun.lock",
+    "bun.lockb",
+    "deno.lock",
+    "jsconfig.json",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+    "yarn.lock",
 ];
 
 /// Source and JSON module extensions tracked for incremental invalidation.
@@ -92,7 +112,7 @@ pub(super) fn installed() -> Option<Arc<WarmTypeAwarePool>> {
 pub struct WarmTypeAwarePoolLimits {
     /// Maximum number of canonical project roots retained in memory.
     /// Evicting an entry terminates its sidecar process.
-    pub max_entries: usize,
+    pub(crate) max_entries: usize,
 }
 
 impl Default for WarmTypeAwarePoolLimits {
@@ -103,7 +123,7 @@ impl Default for WarmTypeAwarePoolLimits {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct WarmTypeAwareCounts {
     requests: usize,
@@ -118,13 +138,13 @@ pub struct WarmTypeAwarePool {
     limits: WarmTypeAwarePoolLimits,
     entries: Mutex<Vec<PooledSession>>,
     closed: AtomicBool,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     requests: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     session_reuses: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     session_spawns: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     invalidations: std::sync::atomic::AtomicUsize,
 }
 
@@ -137,10 +157,11 @@ struct PooledSession {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ConfigStamp {
+    disk_path: PathBuf,
+    is_dir: bool,
     fingerprint: SourceFingerprint,
-    /// Content digest populated only when `fingerprint` is not settled before
-    /// `read_started_ns`, avoiding false respawns for recently written or
-    /// Windows config files.
+    /// Content digest populated only for regular files whose `fingerprint` is
+    /// not settled before `read_started_ns`.
     content_hash: Option<[u8; 32]>,
 }
 
@@ -167,18 +188,18 @@ impl WarmTypeAwarePool {
             limits,
             entries: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             requests: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             session_reuses: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             session_spawns: std::sync::atomic::AtomicUsize::new(0),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             invalidations: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn counts(&self) -> WarmTypeAwareCounts {
         WarmTypeAwareCounts {
             requests: self.requests.load(Ordering::Relaxed),
@@ -188,7 +209,7 @@ impl WarmTypeAwarePool {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn len(&self) -> usize {
         self.entries
             .lock()
@@ -219,7 +240,7 @@ impl WarmTypeAwarePool {
         Request: Serialize + ?Sized,
         Response: DeserializeOwned,
     {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         self.requests.fetch_add(1, Ordering::Relaxed);
 
         // Take any pooled entry BEFORE snapshotting so `fresh_snapshot` is
@@ -230,12 +251,12 @@ impl WarmTypeAwarePool {
         let (mut entry, changes) = match taken {
             Some(entry) => match diff_snapshots(&entry.snapshot, &fresh_snapshot) {
                 SnapshotDiff::Unchanged => {
-                    #[cfg(test)]
+                    #[cfg(all(test, unix))]
                     self.session_reuses.fetch_add(1, Ordering::Relaxed);
                     (entry, None)
                 }
                 SnapshotDiff::Incremental(changes) => {
-                    #[cfg(test)]
+                    #[cfg(all(test, unix))]
                     {
                         self.session_reuses.fetch_add(1, Ordering::Relaxed);
                         self.invalidations.fetch_add(1, Ordering::Relaxed);
@@ -243,10 +264,8 @@ impl WarmTypeAwarePool {
                     (entry, Some(changes))
                 }
                 SnapshotDiff::Respawn => {
-                    // Drop the old session so config/dependency changes start
-                    // from a fresh sidecar process and freshly parsed tsconfig.
                     drop(entry);
-                    #[cfg(test)]
+                    #[cfg(all(test, unix))]
                     {
                         self.invalidations.fetch_add(1, Ordering::Relaxed);
                         self.session_spawns.fetch_add(1, Ordering::Relaxed);
@@ -255,7 +274,7 @@ impl WarmTypeAwarePool {
                 }
             },
             None => {
-                #[cfg(test)]
+                #[cfg(all(test, unix))]
                 self.session_spawns.fetch_add(1, Ordering::Relaxed);
                 (spawn_entry(root, sidecar, fresh_snapshot.clone())?, None)
             }
@@ -371,20 +390,22 @@ fn record_config_stamp(
     path: &Path,
     metadata: &std::fs::Metadata,
 ) {
+    let is_dir = metadata.is_dir();
     let fingerprint = SourceFingerprint::from_metadata(metadata);
-    let content_hash =
-        if fingerprint.is_settled_before(snapshot.read_started_ns) || metadata.is_dir() {
-            None
-        } else {
-            let Some(digest) = hash_file_contents(path) else {
-                snapshot.incomplete = true;
-                return;
-            };
-            Some(digest)
+    let content_hash = if is_dir || fingerprint.is_settled_before(snapshot.read_started_ns) {
+        None
+    } else {
+        let Some(digest) = hash_file_contents(path) else {
+            snapshot.incomplete = true;
+            return;
         };
+        Some(digest)
+    };
     snapshot.configs.insert(
         key,
         ConfigStamp {
+            disk_path: path.to_path_buf(),
+            is_dir,
             fingerprint,
             content_hash,
         },
@@ -392,8 +413,12 @@ fn record_config_stamp(
 }
 
 fn snapshot_workspace(root: &Path) -> WorkspaceSnapshot {
+    let scope_base = fallow_config::project_scope_base(root);
+    let scope_base = dunce::canonicalize(&scope_base).unwrap_or(scope_base);
     let mut walker = SnapshotWalker {
         root,
+        skip_subtree: None,
+        all_as_config: false,
         snapshot: WorkspaceSnapshot {
             read_started_ns: now_ns(),
             configs: FxHashMap::default(),
@@ -403,18 +428,43 @@ fn snapshot_workspace(root: &Path) -> WorkspaceSnapshot {
         tsconfig_paths: Vec::new(),
     };
     walker.walk_dir(root, 0, false);
-    snapshot_ancestors(root, &mut walker.snapshot, &mut walker.tsconfig_paths);
+
+    // When `root` is a sub-package of a monorepo, also track sibling workspace
+    // sources and configs under `scope_base` as config inputs (respawning on
+    // edit, since `cli.mjs` rejects file_changes outside `root`).
+    if scope_base != root && root.starts_with(&scope_base) {
+        walker.skip_subtree = Some(root);
+        walker.all_as_config = true;
+        walker.walk_dir(&scope_base, 0, false);
+        walker.skip_subtree = None;
+        walker.all_as_config = false;
+    }
+
+    snapshot_ancestors(
+        root,
+        &scope_base,
+        &mut walker.snapshot,
+        &mut walker.tsconfig_paths,
+    );
     snapshot_node_modules(&root.join("node_modules"), root, &mut walker.snapshot);
 
     let mut visited = FxHashSet::default();
     for config_path in walker.tsconfig_paths {
-        follow_tsconfig_extends(&config_path, 0, &mut visited, &mut walker.snapshot);
+        follow_tsconfig_extends(
+            &config_path,
+            &scope_base,
+            0,
+            &mut visited,
+            &mut walker.snapshot,
+        );
     }
     walker.snapshot
 }
 
 struct SnapshotWalker<'a> {
     root: &'a Path,
+    skip_subtree: Option<&'a Path>,
+    all_as_config: bool,
     snapshot: WorkspaceSnapshot,
     tsconfig_paths: Vec<PathBuf>,
 }
@@ -423,6 +473,9 @@ impl SnapshotWalker<'_> {
     fn walk_dir(&mut self, dir: &Path, depth: usize, declarations_only: bool) {
         if depth > MAX_WALK_DEPTH || self.snapshot.incomplete {
             self.snapshot.incomplete = true;
+            return;
+        }
+        if self.skip_subtree.is_some_and(|skip| dir == skip) {
             return;
         }
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -458,31 +511,36 @@ impl SnapshotWalker<'_> {
             return;
         }
 
-        // Follow symlinks to regular files, but never recurse into symlinked directories.
-        let metadata = if file_type.is_symlink() {
-            let Ok(meta) = std::fs::metadata(&path) else {
-                return;
-            };
-            if !meta.is_file() {
-                return;
-            }
-            meta
-        } else {
-            #[expect(
-                clippy::filetype_is_file,
-                reason = "skip special files such as sockets and FIFOs; symlinks and directories are handled above"
-            )]
-            if !file_type.is_file() {
-                return;
-            }
-            let Ok(meta) = entry.metadata() else {
-                self.snapshot.incomplete = true;
-                return;
-            };
-            meta
+        let Some(metadata) = self.regular_file_metadata(entry, &path, file_type) else {
+            return;
         };
-
         self.record_file(&path, &name_str, &metadata, declarations_only);
+    }
+
+    fn regular_file_metadata(
+        &mut self,
+        entry: &std::fs::DirEntry,
+        path: &Path,
+        file_type: std::fs::FileType,
+    ) -> Option<std::fs::Metadata> {
+        if file_type.is_symlink() {
+            let meta = std::fs::metadata(path).ok()?;
+            return meta.is_file().then_some(meta);
+        }
+        #[expect(
+            clippy::filetype_is_file,
+            reason = "skip special files such as sockets and FIFOs; symlinks and directories are handled above"
+        )]
+        if !file_type.is_file() {
+            return None;
+        }
+        match entry.metadata() {
+            Ok(meta) => Some(meta),
+            Err(_) => {
+                self.snapshot.incomplete = true;
+                None
+            }
+        }
     }
 
     fn record_file(
@@ -493,15 +551,8 @@ impl SnapshotWalker<'_> {
         declarations_only: bool,
     ) {
         if declarations_only {
-            if !is_declaration_file(name) {
-                return;
-            }
-            if self.at_file_limit() {
-                self.snapshot.incomplete = true;
-                return;
-            }
-            if let Ok(rel) = path.strip_prefix(self.root) {
-                record_config_stamp(&mut self.snapshot, rel.to_path_buf(), path, metadata);
+            if is_declaration_file(name) {
+                self.insert_config_or_overflow(path, metadata);
             }
             return;
         }
@@ -515,20 +566,31 @@ impl SnapshotWalker<'_> {
             self.snapshot.incomplete = true;
             return;
         }
-        let Ok(rel) = path.strip_prefix(self.root) else {
-            return;
-        };
-        if is_config {
-            record_config_stamp(&mut self.snapshot, rel.to_path_buf(), path, metadata);
-            if is_tsconfig_like(path) {
+        if is_config || self.all_as_config {
+            let key = path
+                .strip_prefix(self.root)
+                .map_or_else(|_| path.to_path_buf(), Path::to_path_buf);
+            record_config_stamp(&mut self.snapshot, key, path, metadata);
+            if is_config && is_tsconfig_like(path) {
                 self.tsconfig_paths.push(path.to_path_buf());
             }
-        } else {
+        } else if let Ok(rel) = path.strip_prefix(self.root) {
             self.snapshot.sources.insert(
                 rel.to_path_buf(),
                 SourceFingerprint::from_metadata(metadata),
             );
         }
+    }
+
+    fn insert_config_or_overflow(&mut self, path: &Path, metadata: &std::fs::Metadata) {
+        if self.at_file_limit() {
+            self.snapshot.incomplete = true;
+            return;
+        }
+        let key = path
+            .strip_prefix(self.root)
+            .map_or_else(|_| path.to_path_buf(), Path::to_path_buf);
+        record_config_stamp(&mut self.snapshot, key, path, metadata);
     }
 
     fn at_file_limit(&self) -> bool {
@@ -538,6 +600,7 @@ impl SnapshotWalker<'_> {
 
 fn snapshot_ancestors(
     root: &Path,
+    scope_base: &Path,
     snapshot: &mut WorkspaceSnapshot,
     tsconfig_paths: &mut Vec<PathBuf>,
 ) {
@@ -546,20 +609,36 @@ fn snapshot_ancestors(
         let Some(dir) = current else {
             break;
         };
-        for name in ["package.json", "tsconfig.json", "jsconfig.json"] {
-            let candidate = dir.join(name);
-            let Ok(meta) = std::fs::metadata(&candidate) else {
-                continue;
-            };
-            if !meta.is_file() {
-                continue;
-            }
+        snapshot_ancestor_dir(dir, snapshot, tsconfig_paths);
+        if dir == scope_base {
+            break;
+        }
+        current = dir.parent();
+    }
+}
+
+fn snapshot_ancestor_dir(
+    dir: &Path,
+    snapshot: &mut WorkspaceSnapshot,
+    tsconfig_paths: &mut Vec<PathBuf>,
+) {
+    for name in ANCESTOR_INPUT_NAMES {
+        let candidate = dir.join(name);
+        if let Ok(meta) = std::fs::metadata(&candidate)
+            && meta.is_file()
+        {
             record_config_stamp(snapshot, candidate.clone(), &candidate, &meta);
             if is_tsconfig_like(&candidate) {
                 tsconfig_paths.push(candidate);
             }
         }
-        current = dir.parent();
+    }
+    let nm_dir = dir.join("node_modules");
+    if let Ok(nm_meta) = std::fs::metadata(&nm_dir)
+        && nm_meta.is_dir()
+    {
+        record_config_stamp(snapshot, nm_dir.clone(), &nm_dir, &nm_meta);
+        snapshot_nm_markers(&nm_dir, dir, snapshot);
     }
 }
 
@@ -571,7 +650,12 @@ fn snapshot_node_modules(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSna
         return;
     }
     record_config_stamp(snapshot, PathBuf::from("node_modules"), nm_dir, &nm_meta);
+    snapshot_nm_markers(nm_dir, root, snapshot);
+    let mut budget = MAX_NODE_MODULES_ENTRIES;
+    snapshot_nm_entries(nm_dir, root, snapshot, &mut budget);
+}
 
+fn snapshot_nm_markers(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSnapshot) {
     for marker in NODE_MODULES_MARKERS {
         let path = nm_dir.join(marker);
         if let Ok(meta) = std::fs::metadata(&path)
@@ -581,15 +665,18 @@ fn snapshot_node_modules(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSna
             record_config_stamp(snapshot, key, &path, &meta);
         }
     }
+}
 
+fn snapshot_nm_entries(
+    nm_dir: &Path,
+    root: &Path,
+    snapshot: &mut WorkspaceSnapshot,
+    budget: &mut usize,
+) {
     let Ok(entries) = std::fs::read_dir(nm_dir) else {
         return;
     };
-    let mut budget = MAX_NODE_MODULES_ENTRIES;
     for entry in entries.flatten() {
-        if budget == 0 {
-            break;
-        }
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
         if name_str.starts_with('.') {
@@ -597,16 +684,29 @@ fn snapshot_node_modules(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSna
         }
         let path = entry.path();
         if name_str.starts_with('@') {
-            if let Ok(scoped) = std::fs::read_dir(&path) {
-                for pkg in scoped.flatten() {
-                    if budget == 0 {
-                        break;
-                    }
-                    snapshot_nm_package(&pkg.path(), root, snapshot, &mut budget);
-                }
-            }
+            snapshot_nm_scoped_dir(&path, root, snapshot, budget);
         } else {
-            snapshot_nm_package(&path, root, snapshot, &mut budget);
+            snapshot_nm_package(&path, root, snapshot, budget);
+        }
+        if snapshot.incomplete {
+            return;
+        }
+    }
+}
+
+fn snapshot_nm_scoped_dir(
+    scope_dir: &Path,
+    root: &Path,
+    snapshot: &mut WorkspaceSnapshot,
+    budget: &mut usize,
+) {
+    let Ok(scoped) = std::fs::read_dir(scope_dir) else {
+        return;
+    };
+    for pkg in scoped.flatten() {
+        snapshot_nm_package(&pkg.path(), root, snapshot, budget);
+        if snapshot.incomplete {
+            return;
         }
     }
 }
@@ -621,29 +721,90 @@ fn snapshot_nm_package(
         return;
     };
     for entry in entries.flatten() {
-        if *budget == 0 {
-            return;
-        }
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str != "package.json" && !is_declaration_file(&name_str) {
-            continue;
-        }
         let path = entry.path();
-        let Ok(meta) = std::fs::metadata(&path) else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
+        if name_str == "package.json" {
+            record_nm_file(&path, root, snapshot, budget);
+            snapshot_nm_declared_types(pkg_dir, &path, root, snapshot, budget);
+        } else if is_declaration_file(&name_str) {
+            record_nm_file(&path, root, snapshot, budget);
+        } else if NM_DECL_SUBDIRS.contains(&name_str.as_ref()) {
+            snapshot_nm_decl_subdir(&path, root, 0, snapshot, budget);
         }
-        *budget -= 1;
-        let key = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
-        record_config_stamp(snapshot, key, &path, &meta);
+        if snapshot.incomplete {
+            return;
+        }
     }
+}
+
+fn snapshot_nm_declared_types(
+    pkg_dir: &Path,
+    pkg_json: &Path,
+    root: &Path,
+    snapshot: &mut WorkspaceSnapshot,
+    budget: &mut usize,
+) {
+    let Ok(raw) = std::fs::read_to_string(pkg_json) else {
+        return;
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    for field in ["types", "typings"] {
+        if let Some(rel) = json.get(field).and_then(serde_json::Value::as_str) {
+            record_nm_file(&pkg_dir.join(rel), root, snapshot, budget);
+        }
+    }
+}
+
+fn snapshot_nm_decl_subdir(
+    dir: &Path,
+    root: &Path,
+    depth: usize,
+    snapshot: &mut WorkspaceSnapshot,
+    budget: &mut usize,
+) {
+    if depth >= MAX_NM_SUBDIR_DEPTH || snapshot.incomplete {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            snapshot_nm_decl_subdir(&path, root, depth + 1, snapshot, budget);
+        } else if is_declaration_file(&name_str) {
+            record_nm_file(&path, root, snapshot, budget);
+        }
+        if snapshot.incomplete {
+            return;
+        }
+    }
+}
+
+fn record_nm_file(path: &Path, root: &Path, snapshot: &mut WorkspaceSnapshot, budget: &mut usize) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() {
+        return;
+    }
+    if *budget == 0 {
+        snapshot.incomplete = true;
+        return;
+    }
+    *budget -= 1;
+    let key = path.strip_prefix(root).unwrap_or(path).to_path_buf();
+    record_config_stamp(snapshot, key, path, &meta);
 }
 
 fn follow_tsconfig_extends(
     config_path: &Path,
+    scope_base: &Path,
     depth: usize,
     visited: &mut FxHashSet<PathBuf>,
     snapshot: &mut WorkspaceSnapshot,
@@ -662,7 +823,7 @@ fn follow_tsconfig_extends(
         return;
     };
     for spec in extract_extends_specifiers(&raw) {
-        let Some(target) = resolve_extends_target(base_dir, &spec) else {
+        let Some(target) = resolve_extends_target(base_dir, scope_base, &spec) else {
             continue;
         };
         let Ok(meta) = std::fs::metadata(&target) else {
@@ -672,7 +833,7 @@ fn follow_tsconfig_extends(
             continue;
         }
         record_config_stamp(snapshot, target.clone(), &target, &meta);
-        follow_tsconfig_extends(&target, depth + 1, visited, snapshot);
+        follow_tsconfig_extends(&target, scope_base, depth + 1, visited, snapshot);
     }
 }
 
@@ -691,14 +852,29 @@ fn extract_extends_specifiers(raw: &str) -> Vec<String> {
     }
 }
 
-fn resolve_extends_target(base_dir: &Path, spec: &str) -> Option<PathBuf> {
-    let candidate = if spec.starts_with('.') || Path::new(spec).is_absolute() {
-        base_dir.join(spec)
-    } else {
-        base_dir.join("node_modules").join(spec)
-    };
+fn resolve_extends_target(base_dir: &Path, scope_base: &Path, spec: &str) -> Option<PathBuf> {
+    if spec.starts_with('.') || Path::new(spec).is_absolute() {
+        return resolve_tsconfig_candidate(&base_dir.join(spec));
+    }
+    let mut current = Some(base_dir);
+    for _ in 0..MAX_ANCESTOR_DEPTH {
+        let Some(dir) = current else {
+            break;
+        };
+        if let Some(found) = resolve_tsconfig_candidate(&dir.join("node_modules").join(spec)) {
+            return Some(found);
+        }
+        if dir == scope_base {
+            break;
+        }
+        current = dir.parent();
+    }
+    None
+}
+
+fn resolve_tsconfig_candidate(candidate: &Path) -> Option<PathBuf> {
     if candidate.is_file() {
-        return Some(candidate);
+        return Some(candidate.to_path_buf());
     }
     let with_json = PathBuf::from(format!("{}.json", candidate.display()));
     if with_json.is_file() {
@@ -789,6 +965,37 @@ fn next_non_ws_is_closer(bytes: &[u8], mut idx: usize) -> bool {
     idx < bytes.len() && matches!(bytes[idx], b'}' | b']')
 }
 
+fn config_stamp_unchanged(
+    prev_read_started_ns: u64,
+    prev_stamp: &ConfigStamp,
+    fresh_stamp: &ConfigStamp,
+) -> bool {
+    if prev_stamp.is_dir || fresh_stamp.is_dir {
+        return prev_stamp.is_dir == fresh_stamp.is_dir
+            && prev_stamp.fingerprint == fresh_stamp.fingerprint;
+    }
+    if prev_stamp
+        .fingerprint
+        .is_settled_before(prev_read_started_ns)
+        && prev_stamp.fingerprint == fresh_stamp.fingerprint
+    {
+        return true;
+    }
+    if prev_stamp.content_hash.is_some() && prev_stamp.content_hash == fresh_stamp.content_hash {
+        return true;
+    }
+    // Settle transition: call 1 stored a hash because the file was young, and
+    // call 2 saw the same metadata now settled. Hash the file once to avoid a
+    // spurious respawn across the settle boundary.
+    if prev_stamp.fingerprint == fresh_stamp.fingerprint
+        && let Some(prev_hash) = prev_stamp.content_hash
+        && fresh_stamp.content_hash.is_none()
+    {
+        return hash_file_contents(&fresh_stamp.disk_path) == Some(prev_hash);
+    }
+    false
+}
+
 fn configs_changed(prev: &WorkspaceSnapshot, fresh: &WorkspaceSnapshot) -> bool {
     if prev.incomplete || fresh.incomplete || prev.configs.len() != fresh.configs.len() {
         return true;
@@ -797,13 +1004,7 @@ fn configs_changed(prev: &WorkspaceSnapshot, fresh: &WorkspaceSnapshot) -> bool 
         let Some(fresh_stamp) = fresh.configs.get(path) else {
             return true;
         };
-        let same_settled = prev_stamp
-            .fingerprint
-            .is_settled_before(prev.read_started_ns)
-            && prev_stamp.fingerprint == fresh_stamp.fingerprint;
-        let same_hashed = prev_stamp.content_hash.is_some()
-            && prev_stamp.content_hash == fresh_stamp.content_hash;
-        !same_settled && !same_hashed
+        !config_stamp_unchanged(prev.read_started_ns, prev_stamp, fresh_stamp)
     })
 }
 
@@ -865,6 +1066,8 @@ mod tests {
                     (
                         PathBuf::from(path),
                         ConfigStamp {
+                            disk_path: PathBuf::from(path),
+                            is_dir: false,
                             fingerprint: *fp,
                             content_hash: None,
                         },
@@ -888,6 +1091,45 @@ mod tests {
             diff_snapshots(&prev, &fresh),
             SnapshotDiff::Unchanged
         ));
+    }
+
+    #[test]
+    fn settle_transition_and_directory_stamps_do_not_cause_spurious_respawn() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg = dir.path().join("tsconfig.json");
+        std::fs::write(&cfg, "{}").expect("write cfg");
+        let hash = hash_file_contents(&cfg).expect("hash");
+
+        let fp_unsettled = SourceFingerprint::with_ctime(9_999_999_999, 9_999_999_999, 2);
+        let prev_stamp = ConfigStamp {
+            disk_path: cfg.clone(),
+            is_dir: false,
+            fingerprint: fp_unsettled,
+            content_hash: Some(hash),
+        };
+        let fresh_stamp = ConfigStamp {
+            disk_path: cfg,
+            is_dir: false,
+            fingerprint: fp_unsettled,
+            content_hash: None,
+        };
+        assert!(
+            config_stamp_unchanged(10_000_000_000, &prev_stamp, &fresh_stamp),
+            "unsettled-to-settled transition with identical file must not respawn"
+        );
+
+        // Windows directories have ctime == 0 and no content hash.
+        let win_dir_fp = SourceFingerprint::new(1_000, 0);
+        let dir_stamp = ConfigStamp {
+            disk_path: PathBuf::from("node_modules"),
+            is_dir: true,
+            fingerprint: win_dir_fp,
+            content_hash: None,
+        };
+        assert!(
+            config_stamp_unchanged(10_000_000_000, &dir_stamp, &dir_stamp),
+            "unchanged directory stamp with ctime == 0 must not respawn"
+        );
     }
 
     #[test]
@@ -924,71 +1166,82 @@ mod tests {
     }
 
     #[test]
-    fn tracks_extends_targets_build_dts_node_modules_and_json_modules() {
+    fn tracks_monorepo_siblings_hoisted_extends_ancestor_lockfile_and_nested_nm_dts() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let root = dunce::canonicalize(temp.path()).expect("canonical");
-        std::fs::create_dir_all(root.join("config")).expect("config dir");
-        std::fs::create_dir_all(root.join("src")).expect("src dir");
-        std::fs::create_dir_all(root.join("build")).expect("build dir");
-        std::fs::create_dir_all(root.join("node_modules/dep")).expect("nm dep");
+        let repo = dunce::canonicalize(temp.path()).expect("canonical");
+        let app = repo.join("packages/app");
+        let lib = repo.join("packages/lib");
+        std::fs::create_dir_all(app.join("src")).expect("app src");
+        std::fs::create_dir_all(app.join("node_modules/dep/dist")).expect("dep dist");
+        std::fs::create_dir_all(lib.join("src")).expect("lib src");
+        std::fs::create_dir_all(repo.join("node_modules/@acme/tsconfig")).expect("hoisted");
 
         std::fs::write(
-            root.join("config/base.json"),
+            repo.join("pnpm-workspace.yaml"),
+            "packages:\n  - packages/*\n",
+        )
+        .expect("pnpm-workspace");
+        std::fs::write(repo.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").expect("lock");
+        std::fs::write(
+            repo.join("node_modules/@acme/tsconfig/base.json"),
             r#"{"compilerOptions":{"strict":true}}"#,
         )
-        .expect("base.json");
+        .expect("hoisted base");
         std::fs::write(
-            root.join("tsconfig.json"),
-            "// comment\n{\"extends\":\"./config/base.json\",}\n",
+            app.join("tsconfig.json"),
+            r#"{"extends":"@acme/tsconfig/base.json"}"#,
         )
-        .expect("tsconfig");
-        std::fs::write(root.join("src/index.ts"), "export const x = 1;").expect("index");
-        std::fs::write(root.join("src/data.json"), r#"{"ok":true}"#).expect("data.json");
-        std::fs::write(root.join("build/gen.d.ts"), "export declare const g: 1;").expect("gen");
+        .expect("app tsconfig");
+        std::fs::write(app.join("src/index.ts"), "export const a = 1;").expect("app index");
+        std::fs::write(lib.join("src/index.ts"), "export const lib = 1;").expect("lib index");
         std::fs::write(
-            root.join("node_modules/dep/index.d.ts"),
-            "export type D = 1;",
+            app.join("node_modules/dep/package.json"),
+            r#"{"name":"dep","types":"dist/index.d.ts"}"#,
+        )
+        .expect("dep pkg");
+        std::fs::write(
+            app.join("node_modules/dep/dist/index.d.ts"),
+            "export type Dep = 1;",
         )
         .expect("dep dts");
 
-        let before = snapshot_workspace(&root);
-        assert!(before.sources.contains_key(Path::new("src/data.json")));
-        assert!(before.configs.contains_key(Path::new("build/gen.d.ts")));
-        assert!(
-            before
-                .configs
-                .contains_key(Path::new("node_modules/dep/index.d.ts"))
-        );
+        // 1. Sibling source edit outside `packages/app` triggers Respawn.
+        let s1 = snapshot_workspace(&app);
+        std::fs::write(lib.join("src/index.ts"), "export const lib = 2;").expect("edit lib");
+        assert!(matches!(
+            diff_snapshots(&s1, &snapshot_workspace(&app)),
+            SnapshotDiff::Respawn
+        ));
 
-        // Editing an `extends` target triggers Respawn.
+        // 2. Hoisted `@acme/tsconfig/base.json` edit triggers Respawn.
+        let s2 = snapshot_workspace(&app);
         std::fs::write(
-            root.join("config/base.json"),
+            repo.join("node_modules/@acme/tsconfig/base.json"),
             r#"{"compilerOptions":{"strict":false}}"#,
         )
-        .expect("edit base.json");
+        .expect("edit hoisted");
         assert!(matches!(
-            diff_snapshots(&before, &snapshot_workspace(&root)),
+            diff_snapshots(&s2, &snapshot_workspace(&app)),
             SnapshotDiff::Respawn
         ));
 
-        // Editing a `.d.ts` inside `build/` triggers Respawn.
-        let before_dts = snapshot_workspace(&root);
-        std::fs::write(root.join("build/gen.d.ts"), "export declare const g: 2;")
-            .expect("edit gen.d.ts");
+        // 3. Ancestor `pnpm-lock.yaml` edit triggers Respawn.
+        let s3 = snapshot_workspace(&app);
+        std::fs::write(repo.join("pnpm-lock.yaml"), "lockfileVersion: '9.1'\n").expect("edit lock");
         assert!(matches!(
-            diff_snapshots(&before_dts, &snapshot_workspace(&root)),
+            diff_snapshots(&s3, &snapshot_workspace(&app)),
             SnapshotDiff::Respawn
         ));
 
-        // Editing a `.d.ts` inside `node_modules/dep/` triggers Respawn.
-        let before_nm = snapshot_workspace(&root);
+        // 4. Nested `node_modules/dep/dist/index.d.ts` edit triggers Respawn.
+        let s4 = snapshot_workspace(&app);
         std::fs::write(
-            root.join("node_modules/dep/index.d.ts"),
-            "export type D = 2;",
+            app.join("node_modules/dep/dist/index.d.ts"),
+            "export type Dep = 2;",
         )
-        .expect("edit dep dts");
+        .expect("edit nested dts");
         assert!(matches!(
-            diff_snapshots(&before_nm, &snapshot_workspace(&root)),
+            diff_snapshots(&s4, &snapshot_workspace(&app)),
             SnapshotDiff::Respawn
         ));
     }
@@ -1072,7 +1325,6 @@ rl.on("line", (line) => {
         assert_eq!(pool.counts().session_spawns, 1);
         assert_eq!(pool.counts().session_reuses, 1);
 
-        // Editing a source file sends incremental changes to the warm session.
         std::fs::write(
             root1.join("src/a.ts"),
             "export const a = 2;\nexport const b = 3;\n",
@@ -1090,7 +1342,6 @@ rl.on("line", (line) => {
             "expected src/a.ts in changed: {changes}"
         );
 
-        // Editing tsconfig.json respawns a fresh sidecar process (new PID, revision 1).
         std::fs::write(
             root1.join("tsconfig.json"),
             r#"{"compilerOptions":{"strict":true}}"#,
@@ -1106,7 +1357,6 @@ rl.on("line", (line) => {
         assert_eq!(r4.revision, 1);
         assert!(r4.file_changes.is_none());
 
-        // Bounded LRU eviction: max_entries = 2 keeps at most 2 entries.
         let _: Resp = pool
             .run_semantic_request(&root2, &sidecar, &Req { tag: 5 })
             .expect("req root2");
@@ -1121,7 +1371,7 @@ rl.on("line", (line) => {
 
     #[cfg(unix)]
     #[test]
-    fn non_semantic_query_requests_bypass_installed_pool() {
+    fn run_semantic_request_bypasses_installed_pool_for_call_evidence() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1157,22 +1407,32 @@ process.stdin.on("end", () => {
             ok: String,
         }
 
-        // Even with a warm pool installed, `run_sidecar_json` (the path used by
-        // `run_semantic_request` for call-evidence and mutant-typecheck) stays one-shot.
         let pool = Arc::new(WarmTypeAwarePool::new(WarmTypeAwarePoolLimits::default()));
         install_session_pool(Some(Arc::clone(&pool)));
-        let resp: Resp = super::super::run_sidecar_json(
+        let resp: Resp = super::super::run_semantic_request_with_sidecar(
             &sidecar,
             &root,
             &CallEvidenceReq {
                 operation: "call-evidence",
             },
-            super::super::sidecar_timeout(),
-            super::super::MAX_SEMANTIC_RESPONSE_BYTES,
         )
-        .expect("call-evidence must bypass session pool");
+        .expect("call-evidence via run_semantic_request must bypass session pool");
         assert_eq!(resp.ok, "call-evidence");
         assert_eq!(pool.counts().requests, 0);
+
+        // Contrast: pooled semantic-queries routing hits the installed pool.
+        let session_sidecar = write_fake_session_sidecar(&root);
+        let (_, from_pool): (serde_json::Value, bool) =
+            super::super::run_pooled_semantic_request_with_sidecar(
+                &session_sidecar,
+                &root,
+                &CallEvidenceReq {
+                    operation: "semantic-queries",
+                },
+            )
+            .expect("pooled semantic-queries succeeds");
+        assert!(from_pool);
+        assert_eq!(pool.counts().requests, 1);
         install_session_pool(None);
     }
 }
