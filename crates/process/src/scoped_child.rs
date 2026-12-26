@@ -464,16 +464,25 @@ mod tests {
         const ROOT_ENV: &str = "FALLOW_NESTED_PROCESS_TREE_ROOT";
         const TEST_NAME: &str =
             "scoped_child::tests::nested_managed_process_tree_terminates_inherited_child";
+        // Loaded Windows CI runners can take more than ten seconds to spawn the
+        // nested helper chain, and termination can need several seconds to
+        // settle. Sleep longer than STARTUP_BOUND + TERMINATION_BOUND so the
+        // nested helper cannot exit naturally before outer cleanup runs.
+        const STARTUP_BOUND: Duration = Duration::from_secs(30);
+        const TERMINATION_BOUND: Duration = Duration::from_secs(10);
+        const NESTED_SLEEP: Duration = Duration::from_secs(60);
 
         match std::env::var(HELPER_ENV).ok().as_deref() {
             Some("nested") => {
-                let root = std::env::var_os(ROOT_ENV).expect("nested helper root");
-                std::fs::write(
-                    std::path::Path::new(&root).join("nested.pid"),
-                    std::process::id().to_string(),
-                )
-                .expect("write nested PID");
-                std::thread::sleep(std::time::Duration::from_secs(30));
+                let root = std::path::PathBuf::from(
+                    std::env::var_os(ROOT_ENV).expect("nested helper root"),
+                );
+                let tmp_path = root.join("nested.pid.tmp");
+                let pid_path = root.join("nested.pid");
+                std::fs::write(&tmp_path, std::process::id().to_string())
+                    .expect("write temporary nested PID");
+                std::fs::rename(&tmp_path, &pid_path).expect("publish nested PID");
+                std::thread::sleep(NESTED_SLEEP);
                 return;
             }
             Some("outer") => {
@@ -503,27 +512,49 @@ mod tests {
             .process_tree_terminator()
             .expect("outer process-tree terminator");
         let pid_path = root.path().join("nested.pid");
-        let ready_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !pid_path.exists() && std::time::Instant::now() < ready_deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        let ready_deadline = Instant::now() + STARTUP_BOUND;
+        let mut nested_pid = None;
+        let mut last_read = None;
+        while Instant::now() < ready_deadline {
+            match std::fs::read_to_string(&pid_path) {
+                Ok(contents) => match contents.trim().parse::<u32>() {
+                    Ok(pid) => {
+                        nested_pid = Some(pid);
+                        break;
+                    }
+                    Err(error) => {
+                        last_read = Some(format!("invalid PID {contents:?}: {error}"));
+                    }
+                },
+                Err(error) => {
+                    last_read = Some(error.to_string());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        let nested_pid = std::fs::read_to_string(&pid_path)
-            .expect("nested PID")
-            .trim()
-            .parse::<u32>()
-            .expect("numeric nested PID");
+        assert!(
+            pid_path.exists(),
+            "nested helper did not publish {} within {STARTUP_BOUND:?} (last_read={last_read:?})",
+            pid_path.display(),
+        );
+        let nested_pid = nested_pid.unwrap_or_else(|| {
+            panic!(
+                "nested helper did not write a valid PID to {} within {STARTUP_BOUND:?} (last_read={last_read:?})",
+                pid_path.display(),
+            )
+        });
 
         terminator.terminate().expect("terminate outer tree");
         let status = outer.wait().expect("reap outer helper");
         assert!(!status.success(), "outer helper was not terminated");
 
-        let exit_deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while registry::pid_is_alive(nested_pid) && std::time::Instant::now() < exit_deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        let exit_deadline = Instant::now() + TERMINATION_BOUND;
+        while registry::pid_is_alive(nested_pid) && Instant::now() < exit_deadline {
+            std::thread::sleep(Duration::from_millis(20));
         }
         assert!(
             !registry::pid_is_alive(nested_pid),
-            "nested managed child {nested_pid} survived outer cleanup"
+            "nested managed child {nested_pid} survived outer cleanup for {TERMINATION_BOUND:?}"
         );
     }
 
