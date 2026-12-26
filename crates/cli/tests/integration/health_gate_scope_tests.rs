@@ -913,3 +913,27 @@ fn a_score_limit_that_needs_the_history_is_not_a_pass_without_it() {
     .expect("programmatic health succeeds");
     assert_eq!(programmatic.exit_code, 2);
 }
+
+#[test]
+fn an_empty_diff_on_a_shallow_clone_still_passes_min_score() {
+    let (_base, _full, shallow, _plain) = history_fixture_dirs();
+    std::fs::write(shallow.join("README.md"), "# docs only\n").expect("readme");
+    run_git(&shallow, &["add", "README.md"]);
+    run_git(&shallow, &["commit", "-q", "-m", "docs only"]);
+
+    let (output, envelope) = run_health_json_at(
+        &shallow,
+        &[
+            "--hotspots",
+            "--min-score",
+            "95",
+            "--changed-since",
+            "HEAD~1",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(
+        envelope["gate_outcomes"]["health-min-score"]["status"],
+        "pass"
+    );
+}

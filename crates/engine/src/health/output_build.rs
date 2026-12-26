@@ -267,6 +267,9 @@ fn unmeasured_score_points(
     derived_sections: &HealthDerivedSections,
     vital_data: &HealthVitalData,
 ) -> f64 {
+    if derived_sections.candidate_paths.is_empty() {
+        return 0.0;
+    }
     let hotspots_asked = opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
         || opts.flags.contains(HealthExecutionFlags::TARGETS);
     crate::vital_signs::unmeasured_hotspot_points(
