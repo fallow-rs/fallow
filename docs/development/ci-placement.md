@@ -219,7 +219,11 @@ the `crates/napi` directory. It compares normalized facts, not wire formats:
   every file (`--changed-since`, an empty `--baseline`, and `audit`);
 - each dependency and export trace against the report;
 - the effect of `FALLOW_CACHE_DIR` and `FALLOW_CACHE_MAX_SIZE` on each
-  surface.
+  surface;
+- the effect of each config option in `options.rs` on each CLI format, the MCP
+  server, and the language server. A separate test verifies that `CASES` and
+  `pending_options.txt` cover every option in `schema.json`. Known gaps live in
+  `GAPS` and fail as soon as a surface starts showing the effect.
 
 Pull request CI runs three fixed project seeds without the Node bindings in
 the `fallow-mcp` integration tests. The scheduled job builds the Node
