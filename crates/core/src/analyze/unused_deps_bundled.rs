@@ -10,6 +10,12 @@ use super::{
     WorkspaceManifest, WorkspaceOwnershipIndex, collect_build_files, is_production_module,
 };
 
+impl WorkspaceManifest<'_> {
+    const fn is_private_or_unnamed(&self) -> bool {
+        self.is_private || self.is_unnamed
+    }
+}
+
 /// Build bundling signal derived from a workspace's `package.json` scripts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum WorkspaceBundleMode {

@@ -18,6 +18,7 @@ use super::package_json_utils::{DEPENDENCIES, dep_line, read_pkg_json_content, s
 use super::predicates::{
     TestImporters, is_builtin_module, is_config_file, is_implicit_dependency, is_path_alias,
 };
+use super::public_packages::stays_in_repository;
 use super::{LineOffsetsMap, byte_offset_to_line_col, walked_workspaces};
 
 use crate::plugins::{CheckedAliasPrefix, CompiledPathRule, ProvidedDependencyRule};
@@ -199,6 +200,8 @@ struct WorkspaceManifest<'a> {
     /// never published, so consumers inline its source instead of installing it
     /// from a registry.
     is_private: bool,
+    /// Workspace stays in the repository and may use ancestor declarations.
+    stays_in_repository: bool,
     /// Manifest omits `"name"`. An unnamed workspace cannot be published to a
     /// registry, so direct source imports into it are bundled like a private
     /// workspace.
@@ -230,12 +233,6 @@ struct WorkspaceManifest<'a> {
     script_programs: Vec<String>,
     /// Runtime packages invoked by this workspace's production startup scripts.
     runtime_hosts: FxHashSet<String>,
-}
-
-impl WorkspaceManifest<'_> {
-    const fn is_private_or_unnamed(&self) -> bool {
-        self.is_private || self.is_unnamed
-    }
 }
 
 /// The program file arguments that the scripts of `pkg` run with a node
@@ -337,6 +334,7 @@ fn read_workspace_manifests<'a>(
                 root: workspace.root.as_path(),
                 name: pkg.name.clone().unwrap_or_else(|| workspace.name.clone()),
                 is_private: pkg.private == Some(true),
+                stays_in_repository: stays_in_repository(&pkg, &workspace.root),
                 is_unnamed: pkg.name.is_none(),
                 declared: pkg.all_dependency_names().into_iter().collect(),
                 production: pkg.production_dependency_names(),
@@ -488,7 +486,7 @@ fn ancestor_satisfying_import<'m, 'a>(
         return None;
     }
     let module = graph.module(id)?;
-    if !accepts_ancestor_declaration(owner.is_private, module, config) {
+    if !accepts_ancestor_declaration(owner.stays_in_repository, module, config) {
         return None;
     }
     ownership
@@ -1583,18 +1581,17 @@ fn is_production_module(module: &crate::graph::ModuleNode, config: &ResolvedConf
 /// Return `true` when a workspace file may use a package that only an
 /// ancestor manifest declares (an ancestor workspace or the root).
 ///
-/// A private workspace is never published, so it always runs inside the
-/// monorepo where the ancestor's install is present. A file that is not
-/// production code (a test, config or build script) also runs only inside the
-/// monorepo. A production file of a publishable workspace must declare its
-/// packages itself, because consumers of the published package do not get the
-/// ancestor's dependency.
+/// A workspace that stays in the repository always runs where the ancestor
+/// install is present. A file that is not production code (a test, config or
+/// build script) also runs only inside the monorepo. A production file of a
+/// publishable workspace must declare its packages itself, because consumers
+/// of the published package do not get the ancestor's dependency.
 fn accepts_ancestor_declaration(
-    owner_is_private: bool,
+    owner_stays_in_repository: bool,
     module: &crate::graph::ModuleNode,
     config: &ResolvedConfig,
 ) -> bool {
-    owner_is_private || !is_production_module(module, config)
+    owner_stays_in_repository || !is_production_module(module, config)
 }
 
 /// Return `true` when every file that imports `dep` through the root
@@ -1872,8 +1869,8 @@ struct WorkspaceDependencies {
     /// Deno member the ambient names of the other Deno members.
     deps: FxHashSet<String>,
     /// Files of this package may use the declarations of ancestor manifests:
-    /// `"private": true`, or a nested manifest without a name or without any
-    /// dependency field.
+    /// a package that stays in the repository, or a nested manifest without a
+    /// name or dependency field.
     is_private: bool,
 }
 
@@ -1907,7 +1904,7 @@ fn workspace_dependency_map(
         ws_dep_map.push(WorkspaceDependencies {
             root: ws.root.clone(),
             deps: ws_deps,
-            is_private: ws_pkg.private == Some(true),
+            is_private: stays_in_repository(&ws_pkg, &ws.root),
         });
     }
     ws_dep_map

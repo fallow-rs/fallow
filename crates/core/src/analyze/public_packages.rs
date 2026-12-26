@@ -282,11 +282,46 @@ fn candidate_diagnostic(
     })
 }
 
+/// Default Node entry files that make a package importable without a `main`
+/// or `exports` field in `package.json`.
+const DEFAULT_ENTRY_FILES: &[&str] = &["index.js", "index.json", "index.node"];
+
+fn has_import_entry(pkg: &PackageJson) -> bool {
+    pkg.exports.is_some() || pkg.main.is_some() || pkg.module.is_some()
+}
+
 /// Whether the manifest is not `"private": true` and names an entry in
 /// `exports`, `main` or `module`.
 fn looks_published(pkg: &PackageJson) -> bool {
-    !pkg.private.unwrap_or(false)
-        && (pkg.exports.is_some() || pkg.main.is_some() || pkg.module.is_some())
+    !pkg.private.unwrap_or(false) && has_import_entry(pkg)
+}
+
+/// Whether a workspace package stays in the repository and may use
+/// dependencies declared in ancestor manifests.
+///
+/// A package with `"private": true` is never published. A package without
+/// `"private": true` also stays in the repository when its manifest offers no
+/// entry point, publish allowlist, or `publishConfig`, and its directory has
+/// no default Node entry file.
+pub(super) fn stays_in_repository(pkg: &PackageJson, dir: &Path) -> bool {
+    if pkg.private == Some(true) {
+        return true;
+    }
+    let offers_something = has_import_entry(pkg)
+        || pkg.types.is_some()
+        || pkg.typings.is_some()
+        || pkg.source.is_some()
+        || pkg.svelte.is_some()
+        || pkg.style.is_some()
+        || pkg.sass.is_some()
+        || pkg.browser.is_some()
+        || pkg.bin.is_some()
+        || pkg.publish_config.is_some()
+        || !pkg.files.is_empty()
+        || DEFAULT_ENTRY_FILES
+            .iter()
+            .any(|name| dir.join(name).is_file());
+    !offers_something
 }
 
 /// The reported surface findings, indexed once for the check of each

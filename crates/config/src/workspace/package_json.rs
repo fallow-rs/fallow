@@ -355,6 +355,10 @@ pub struct PackageJson {
     /// empty rather than failing manifest parsing.
     #[serde(default, deserialize_with = "deserialize_string_array_lenient")]
     pub files: Vec<String>,
+    /// The `publishConfig` field, kept raw because its presence marks a
+    /// package as configured for publishing.
+    #[serde(default, rename = "publishConfig")]
+    pub publish_config: Option<serde_json::Value>,
     /// The `browser` field, kept raw because it is either a string entry point
     /// or a path-remap object.
     #[serde(default)]

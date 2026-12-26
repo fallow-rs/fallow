@@ -972,6 +972,72 @@ fn private_workspace_file_uses_root_manifest() {
     );
 }
 
+fn unlisted_with_root_react(manifest: &str) -> Vec<String> {
+    let case = workspace_case(&WorkspaceCaseSpec {
+        package_name: "react",
+        workspaces: &[("packages/app", manifest)],
+        file: "packages/app/src/index.ts",
+        is_entry: true,
+    });
+    unlisted_names_for(&case, &make_pkg(&["react"], &[], &[]))
+}
+
+#[test]
+fn workspace_that_offers_nothing_uses_root_manifest() {
+    for manifest in [
+        r#"{"name":"app"}"#,
+        r#"{"name":"app","version":"1.0.0","scripts":{"start":"node src/index.ts"}}"#,
+        r#"{"name":"app","files":[]}"#,
+    ] {
+        assert!(
+            unlisted_with_root_react(manifest).is_empty(),
+            "a workspace that offers nothing may use root declarations: {manifest}"
+        );
+    }
+}
+
+#[test]
+fn workspace_that_offers_something_keeps_the_strict_check() {
+    for manifest in [
+        r#"{"name":"app","exports":"./src/index.ts"}"#,
+        r#"{"name":"app","main":"src/index.ts"}"#,
+        r#"{"name":"app","module":"src/index.ts"}"#,
+        r#"{"name":"app","types":"src/index.d.ts"}"#,
+        r#"{"name":"app","typings":"src/index.d.ts"}"#,
+        r#"{"name":"app","source":"src/index.ts"}"#,
+        r#"{"name":"app","svelte":"src/index.svelte"}"#,
+        r#"{"name":"app","style":"dist/index.css"}"#,
+        r#"{"name":"app","sass":"src/index.scss"}"#,
+        r#"{"name":"app","browser":"src/browser.ts"}"#,
+        r#"{"name":"app","bin":"bin/cli.js"}"#,
+        r#"{"name":"app","files":["dist"]}"#,
+        r#"{"name":"app","publishConfig":{"access":"public"}}"#,
+    ] {
+        assert_eq!(
+            unlisted_with_root_react(manifest),
+            vec!["react".to_string()],
+            "a workspace that offers something keeps the strict check: {manifest}"
+        );
+    }
+
+    let case = workspace_case(&WorkspaceCaseSpec {
+        package_name: "react",
+        workspaces: &[("packages/app", r#"{"name":"app"}"#)],
+        file: "packages/app/src/index.ts",
+        is_entry: true,
+    });
+    std::fs::write(
+        case.root.join("packages/app/index.js"),
+        "module.exports = {};",
+    )
+    .expect("write default entry file");
+    assert_eq!(
+        unlisted_names_for(&case, &make_pkg(&["react"], &[], &[])),
+        vec!["react".to_string()],
+        "a default index.js entry keeps the strict check"
+    );
+}
+
 #[test]
 fn test_file_of_publishable_workspace_uses_root_dev_dependency() {
     let case = workspace_case(&WorkspaceCaseSpec {
@@ -998,7 +1064,7 @@ fn nested_workspace_script_uses_ancestor_workspace_manifest() {
             ),
             (
                 "apps/tool/packages/cli",
-                r#"{"name":"cli","version":"1.0.0"}"#,
+                r#"{"name":"cli","version":"1.0.0","main":"src/index.ts"}"#,
             ),
         ],
         file: "apps/tool/packages/cli/scripts/build.mjs",
@@ -1022,7 +1088,7 @@ fn nested_publishable_production_file_does_not_use_ancestor_workspace_manifest()
             ),
             (
                 "apps/tool/packages/cli",
-                r#"{"name":"cli","version":"1.0.0"}"#,
+                r#"{"name":"cli","version":"1.0.0","main":"src/index.ts"}"#,
             ),
         ],
         file: "apps/tool/packages/cli/src/index.ts",
@@ -1108,7 +1174,7 @@ fn workspace_import_case(
     is_type_only: bool,
     sibling_package_json: Option<&str>,
 ) -> WorkspaceImportCase {
-    let mut workspaces = vec![("packages/app", r#"{"name":"app"}"#)];
+    let mut workspaces = vec![("packages/app", r#"{"name":"app","main":"src/index.ts"}"#)];
     if let Some(package_json) = sibling_package_json {
         workspaces.push(("packages/types-owner", package_json));
     }

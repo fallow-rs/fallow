@@ -586,6 +586,17 @@ error by suppressing a downstream detector.
   changes no finding. A package whose entry publishes no
   declaration with a finding, for example an `export {}` entry, gets no
   entry.
+- A workspace package stays in the repository (`stays_in_repository` in
+  `crates/core/src/analyze/public_packages.rs`) when `"private": true` is set,
+  or when its manifest declares no consumer surface (`exports`, `main`,
+  `module`, `types`, `typings`, `source`, `svelte`, `style`, `sass`,
+  `browser`, `bin`, `publishConfig`, or a non-empty `files` array) and its
+  directory has no default Node entry file (`index.js`, `index.json`, or
+  `index.node`). Production files of such a package may use dependencies
+  declared in ancestor manifests (both for `unlisted-dependency` and for
+  ancestor dependency credit). Bundled-sibling credit in
+  `unused_deps_bundled.rs` still requires `"private": true` or an unnamed
+  manifest.
 - A Pinia state key read through the `$state` object of a known store is a
   read of that store member: `store.$state.key`, `store.$state['key']` and
   `const { key } = store.$state`. Any other use of a store `$state` value (a

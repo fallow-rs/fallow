@@ -257,3 +257,70 @@ fn a_rerun_with_the_package_listed_drops_the_diagnostic() {
     let (config, _) = analyze(&root, &["@x/one"]);
     assert!(reported(&config).is_empty());
 }
+
+#[test]
+fn each_member_kind_on_the_surface_follows_public_packages() {
+    let tmp = tempfile::tempdir().expect("create temp dir");
+    let root = tmp.path().join("project");
+
+    write_file(
+        &root,
+        "package.json",
+        r#"{ "name": "mono", "private": true, "workspaces": ["packages/*", "apps/*"] }"#,
+    );
+    write_file(
+        &root,
+        "packages/hooks/package.json",
+        r#"{ "name": "@x/hooks", "exports": { ".": "./src/index.ts" } }"#,
+    );
+    write_file(
+        &root,
+        "packages/hooks/src/index.ts",
+        "export * from './surface';\n",
+    );
+    write_file(
+        &root,
+        "packages/hooks/src/surface.ts",
+        "export enum Mode { On = 'on', Off = 'off' }\n\
+         export class Hook { run() {} unused() {} }\n\
+         export namespace Tools { export const keep = 1; export const dead = 2; }\n",
+    );
+    write_file(
+        &root,
+        "apps/web/package.json",
+        r#"{ "name": "web", "private": true, "main": "./src/main.ts", "dependencies": { "@x/hooks": "*" } }"#,
+    );
+    write_file(
+        &root,
+        "apps/web/src/main.ts",
+        "import { Mode, Hook, Tools } from '@x/hooks';\n\
+         console.log(Mode.On, new Hook().run(), Tools.keep);\n",
+    );
+
+    let (config, results) = analyze(&root, &[]);
+    assert_eq!(
+        [
+            results.unused_enum_members.len(),
+            results.unused_class_members.len(),
+            results.unused_namespace_members.len(),
+        ],
+        [1, 1, 1],
+        "each member kind stays reported without publicPackages"
+    );
+    let entries = reported(&config);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["package"], "@x/hooks");
+    assert_eq!(entries[0]["findings"], 3);
+
+    let (config, results) = analyze(&root, &["@x/hooks"]);
+    assert_eq!(
+        [
+            results.unused_enum_members.len(),
+            results.unused_class_members.len(),
+            results.unused_namespace_members.len(),
+        ],
+        [0, 0, 0],
+        "each member kind clears with publicPackages"
+    );
+    assert!(reported(&config).is_empty());
+}
