@@ -194,6 +194,7 @@ if (isSession) {
   rl.on("line", (line) => {
     if (!line.trim()) return;
     const msg = JSON.parse(line);
+    if (msg.type === "shutdown") process.exit(0);
     fs.appendFileSync(logPath, JSON.stringify({ pid: process.pid, mode: "session", file_changes: msg.file_changes ?? null }) + "\n");
     process.stdout.write(JSON.stringify({ request_id: msg.request_id, revision: msg.revision, response: buildResponse(msg.request, msg.revision) }) + "\n");
   });

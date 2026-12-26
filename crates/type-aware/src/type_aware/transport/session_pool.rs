@@ -1314,6 +1314,7 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 rl.on("line", (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
+  if (msg.type === "shutdown") process.exit(0);
   const out = {
     request_id: msg.request_id,
     revision: msg.revision,
