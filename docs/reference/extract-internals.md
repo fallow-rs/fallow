@@ -18,9 +18,13 @@ and parse-cache changes.
 - `crates/extract/src/sfc.rs`, `astro/mod.rs`, `glimmer.rs`, `mdx.rs`, and
   `graphql.rs`: component and embedded-language extraction.
 - `crates/extract/src/sfc_blocks.rs`: the `<script>` and `<style>` block scan
-  of Vue and Svelte files. It gives the same blocks as the leftmost-first
-  regexes in its module docs, in linear time. A regex search costs quadratic
-  time on a file with many unclosed attribute quotes. The tests in
+  of Vue and Svelte files. Outside Svelte `{@html ...}` expressions, it gives
+  the same blocks as the leftmost-first regexes in its module docs, in linear
+  time. It skips a `<script>` or `<style>` opening inside a closed `{@html ...}`
+  tag when that tag body parses as one expression without diagnostics. String
+  literals such as JSON-LD scripts then do not hide component scripts or
+  template expressions. A regex search costs quadratic time on a file with many
+  unclosed attribute quotes. The tests in
   `crates/extract/src/tests/sfc_blocks.rs` compare the scan with those
   regexes on generated input.
 - `crates/extract/src/astro/`: the blocks that Astro bundles.
