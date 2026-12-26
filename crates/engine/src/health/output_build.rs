@@ -49,6 +49,7 @@ pub(super) struct HealthOutputBuildInput<'a, R> {
     config: &'a ResolvedConfig,
     modules: &'a [crate::source::ModuleInfo],
     file_paths: &'a rustc_hash::FxHashMap<crate::discover::FileId, &'a std::path::PathBuf>,
+    diff_index: Option<&'a fallow_output::DiffIndex>,
     group_resolver: Option<&'a R>,
     needs_file_scores: bool,
     report_coverage_gaps: bool,
@@ -112,6 +113,7 @@ pub(super) fn prepare_health_output_context<R>(
             config: input.config,
             modules: input.modules,
             file_paths: &input.scope.file_paths,
+            diff_index: input.scope.diff_index,
             group_resolver: input.scope.group_resolver.as_ref(),
             needs_file_scores: input.needs_file_scores,
             report_coverage_gaps: input.report_coverage_gaps,
@@ -226,7 +228,8 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
             .stale_threshold_override_level(&build.config.health)
             .is_some())
     .then(|| build.threshold_overrides.config.clone());
-    let unmeasured_score_points = unmeasured_score_points(opts, &derived_sections, &vital_data);
+    let unmeasured_score_points =
+        unmeasured_score_points(opts, build, &derived_sections, &vital_data);
 
     let mut report = build_health_report_from_pipeline(
         opts,
@@ -262,12 +265,20 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
     })
 }
 
-fn unmeasured_score_points(
+fn unmeasured_score_points<R>(
     opts: &HealthOptions<'_>,
+    build: &HealthOutputBuildInput<'_, R>,
     derived_sections: &HealthDerivedSections,
     vital_data: &HealthVitalData,
 ) -> f64 {
-    if derived_sections.candidate_paths.is_empty() {
+    let has_in_scope_file = match build.diff_index {
+        Some(diff_index) => derived_sections
+            .candidate_paths
+            .iter()
+            .any(|path| super::filters::diff_keeps_path(diff_index, path, &build.config.root)),
+        None => !derived_sections.candidate_paths.is_empty(),
+    };
+    if !has_in_scope_file {
         return 0.0;
     }
     let hotspots_asked = opts.flags.contains(HealthExecutionFlags::HOTSPOTS)

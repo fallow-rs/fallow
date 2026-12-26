@@ -916,7 +916,7 @@ fn a_score_limit_that_needs_the_history_is_not_a_pass_without_it() {
 
 #[test]
 fn an_empty_diff_on_a_shallow_clone_still_passes_min_score() {
-    let (_base, _full, shallow, _plain) = history_fixture_dirs();
+    let (_base, _full, shallow, plain) = history_fixture_dirs();
     std::fs::write(shallow.join("README.md"), "# docs only\n").expect("readme");
     run_git(&shallow, &["add", "README.md"]);
     run_git(&shallow, &["commit", "-q", "-m", "docs only"]);
@@ -936,4 +936,26 @@ fn an_empty_diff_on_a_shallow_clone_still_passes_min_score() {
         envelope["gate_outcomes"]["health-min-score"]["status"],
         "pass"
     );
+
+    std::fs::write(plain.join("README.md"), "# docs only\n").expect("plain readme");
+    let diff_path = plain.join("docs-only.patch");
+    std::fs::write(
+        &diff_path,
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -0,0 +1 @@\n+# docs only\n",
+    )
+    .expect("diff file");
+    let diff_str = diff_path.to_str().expect("utf-8 diff path");
+
+    for (label, root) in [("shallow", shallow.as_path()), ("plain", plain.as_path())] {
+        let (diff_out, diff_env) = run_health_json_at(
+            root,
+            &["--hotspots", "--min-score", "95", "--diff-file", diff_str],
+        );
+        assert_eq!(diff_out.code, 0, "{label}: {}", diff_out.stderr);
+        assert_eq!(
+            diff_env["gate_outcomes"]["health-min-score"]["status"], "pass",
+            "{label}: {}",
+            diff_env["gate_outcomes"]
+        );
+    }
 }
