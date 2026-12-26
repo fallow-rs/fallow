@@ -1,10 +1,12 @@
 //! The language-neutral report contract of the fallow command-line tools.
 //!
-//! This crate holds the types that every fallow report shares: the report
-//! header, language-neutral findings, locations, actions, stable FNV-1a 64
-//! fingerprints, the JSON error document, the verdict of a gate, and the map
-//! of gate verdicts. A tool that emits a fallow report depends on this crate,
-//! so two tools cannot write a different shape for the same member.
+//! This crate holds the types that fallow reports share: the JSON error
+//! document, the verdict of a gate, the map of gate verdicts, the common
+//! [`ReportHeader`] of standard analysis JSON reports, stable FNV-1a 64
+//! fingerprints, and the Phase 0 target [`Finding`], [`Location`], and
+//! [`Action`] shapes (not yet emitted by existing v1 analyzer reports). A tool
+//! that emits a fallow report depends on this crate, so two tools cannot write
+//! a different shape for the same member.
 //!
 //! The crate depends on no other fallow crate and on no JavaScript type. The
 //! `schema` feature derives `schemars::JsonSchema` for each type.
