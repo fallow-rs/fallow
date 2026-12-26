@@ -308,6 +308,10 @@ fn coverage_environment_names(capability: Option<&str>) -> Vec<&'static str> {
         "PATHEXT",
         #[cfg(windows)]
         "COMSPEC",
+        // Keep instrumented child profiles in the coverage target directory.
+        // Shipping builds omit `cfg(coverage)` and do not embed this name.
+        #[cfg(coverage)]
+        "LLVM_PROFILE_FILE",
     ];
     if capability != Some(CLOUD_INSPECT_CAPABILITY) {
         names.extend([
@@ -349,6 +353,13 @@ fn coverage_environment_names(capability: Option<&str>) -> Vec<&'static str> {
 
 /// Select the environment for a Connect operation.
 pub fn connect_environment() -> ExtensionEnv {
+    ExtensionEnv::from_host(
+        &connect_environment_names(),
+        &["FALLOW_", "GITHUB_", "GITLAB_", "CI_", "RUNNER_"],
+    )
+}
+
+fn connect_environment_names() -> Vec<&'static str> {
     // Includes platform directories, the proxy and terminal settings of the
     // HTTP and clap clients, and the provider credentials used by Connect.
     let mut names = vec![
@@ -368,6 +379,10 @@ pub fn connect_environment() -> ExtensionEnv {
         "PATHEXT",
         #[cfg(windows)]
         "COMSPEC",
+        // Keep instrumented child profiles in the coverage target directory.
+        // Shipping builds omit `cfg(coverage)` and do not embed this name.
+        #[cfg(coverage)]
+        "LLVM_PROFILE_FILE",
         "TMPDIR",
         "TEMP",
         "TMP",
@@ -385,7 +400,7 @@ pub fn connect_environment() -> ExtensionEnv {
         "PR_HEAD_SHA",
     ];
     names.extend_from_slice(NETWORK_AND_TERMINAL_ENV);
-    ExtensionEnv::from_host(&names, &["FALLOW_", "GITHUB_", "GITLAB_", "CI_", "RUNNER_"])
+    names
 }
 
 /// Send one JSON request to a signed provider for its reserved capability.
@@ -569,6 +584,25 @@ mod tests {
         }
         assert!(!cloud.contains(&"FALLOW_LICENSE"));
         assert!(runtime.contains(&"FALLOW_LICENSE"));
+    }
+
+    #[test]
+    fn llvm_profile_file_is_forwarded_only_under_coverage() {
+        let expected = cfg!(coverage);
+        assert_eq!(
+            connect_environment_names().contains(&"LLVM_PROFILE_FILE"),
+            expected
+        );
+        for capability in [
+            None,
+            Some(wire::RUNTIME_COVERAGE_CAPABILITY),
+            Some(wire::CLOUD_INSPECT_CAPABILITY),
+        ] {
+            assert_eq!(
+                coverage_environment_names(capability).contains(&"LLVM_PROFILE_FILE"),
+                expected
+            );
+        }
     }
 
     #[test]
