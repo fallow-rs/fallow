@@ -2,6 +2,11 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Drifted-clone ranking and report-only test-harness duplication profile in v4.1 (2026-12-26)
+
+- **Drifted-clone ranking:** In modes that allow token divergence (`structural`, `loose`, `crossLanguage`, `normalization.*` overrides, or `--near`), `CloneGroup` carries optional additive fields `drifted` (omitted when `false`) and `drift_score` (in `(0.0, 1.0]`, omitted when not drifted). Drifted clone groups rank above token-identical copies during report sorting. Default `exact` mode behavior and ordering do not change.
+- **Report-only test-harness duplication profile:** `duplication.tests.profile` (or `--test-profile report-only` on `fallow duplication`) accepts `"standard"` (default) or `"report-only"`. When `"report-only"` is active, test-only clone groups (`location: "test"`) move into the additive, non-gating `test_harness_profile` object (`report_only: true`, `clone_groups`, `near_clone_groups`, `stats`). Production `stats.duplication_percentage`, `duplication.threshold`, `code-duplication` error counts, and `--fail-on-findings` gates measure only non-test files and non-test clone groups. Default behavior (`"standard"`) does not change.
+
 ## Optional `contractConsumers` configuration in v4.1 (2026-12-26)
 
 `FallowConfig` adds an optional `contractConsumers` array (default `[]`).

@@ -616,6 +616,8 @@ where
         token_count: group.token_count,
         line_count: group.line_count,
         similarity: group.similarity,
+        drifted: group.drifted,
+        drift_score: group.drift_score,
         location: group.location,
         effective_severity: group.effective_severity,
         instances,
@@ -635,7 +637,8 @@ fn duplication_group<M: CloneMetadata>(
             group
                 .instances
                 .iter()
-                .map(|attributed| &attributed.instance),
+                .map(|attributed| &attributed.instance)
+                .filter(|instance| !report.is_excluded_from_production_coverage(&instance.file)),
             group.token_count,
         );
     }

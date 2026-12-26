@@ -712,6 +712,7 @@ mod tests {
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
+            test_harness_profile: None,
         };
         let make_input = || DuplicationJsonOutputInput {
             package_baselines: Vec::new(),

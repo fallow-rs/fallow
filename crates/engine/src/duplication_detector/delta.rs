@@ -100,6 +100,7 @@ fn prepare_copy(
     PreparedCorpus {
         file_data,
         totals: corpus.totals,
+        test_totals: corpus.test_totals,
         stale_check,
         already_focus_filtered,
         exact,
@@ -257,6 +258,10 @@ fn replace_base_files(
         lines: detected().map(|file| file.file_tokens.line_count).sum(),
         tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
     };
+    corpus.test_totals = config
+        .tests
+        .is_report_only()
+        .then(|| super::test_profile::measure_test_totals(&corpus.files, scope.root, config));
 }
 
 fn tokenize_in_memory_file(

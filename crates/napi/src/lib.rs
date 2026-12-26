@@ -121,6 +121,7 @@ struct DuplicationOptions {
     ignore_symlinks: Option<bool>,
     cross_language: Option<bool>,
     ignore_imports: Option<bool>,
+    test_profile: Option<String>,
     top: Option<u32>,
 }
 
@@ -581,6 +582,13 @@ impl ToApiOptions for DuplicationOptions {
             // default; `None` defers to that default. Only MCP suppresses
             // fragments, and it does so through its own params struct.
             include_fragments: None,
+            test_profile: value
+                .test_profile
+                .map(|raw| {
+                    raw.parse::<fallow_config::TestDuplicationProfile>()
+                        .map_err(|msg| napi::Error::new(Status::InvalidArg, msg))
+                })
+                .transpose()?,
             top: value.top.map(|n| n as usize),
         })
     }

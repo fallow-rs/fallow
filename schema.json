@@ -1215,11 +1215,11 @@
       "additionalProperties": false
     },
     "DuplicationTestsConfig": {
-      "description": "Test-file settings for duplication detection (`duplication.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. Test files are excluded\nby default (`ignore: true`). Set `ignore` to `false` to analyze test files;\na clone group is `test` when every instance is in a test file.",
+      "description": "Test-file settings for duplication detection (`duplication.tests`).\n\nA file is a test file when a built-in test pattern (`**/*.test.*`,\n`**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and\nothers) or a glob in `patterns` matches its path. Test files are excluded\nby default (`ignore: true`). Set `ignore` to `false` to analyze test files,\nor set `profile` to `report-only` to report test-only clones in a separate\nnon-gating `test_harness_profile` section. A clone group is `test` when\nevery instance is in a test file.",
       "type": "object",
       "properties": {
         "ignore": {
-          "description": "Exclude all detected test files, including those matched by `patterns`,\nbefore detection (default: `true`). Set to `false` to analyze test files.",
+          "description": "Exclude all detected test files, including those matched by `patterns`,\nbefore detection (default: `true`). Set to `false` to analyze test files.\nIgnored when `profile` is `report-only`, which always analyzes test files.",
           "type": "boolean",
           "default": true
         },
@@ -1247,9 +1247,28 @@
           ],
           "format": "uint",
           "minimum": 0
+        },
+        "profile": {
+          "description": "Reporting and gating profile for test-only clone groups (`standard` or\n`report-only`, default: `standard`). Set to `report-only` to report\ntest-harness clones in a non-gating `test_harness_profile` section\nwithout affecting production duplication thresholds or failure gates.",
+          "$ref": "#/$defs/TestDuplicationProfile"
         }
       },
       "additionalProperties": false
+    },
+    "TestDuplicationProfile": {
+      "description": "How test-only clone groups (`location: \"test\"`) interact with duplication\ngates and reporting (`duplication.tests.profile`).",
+      "oneOf": [
+        {
+          "description": "Standard behavior: when `duplication.tests.ignore` is `false`, test-only\nclone groups participate in `stats.duplication_percentage`, `threshold`\ngates, and `code-duplication` error gates alongside source clones.",
+          "type": "string",
+          "const": "standard"
+        },
+        {
+          "description": "Report-only test-harness profile: analyzes test files and reports\ntest-only clone groups (`location: \"test\"`) in an additive, non-gating\n`test_harness_profile` section, while excluding them from\n`stats.duplication_percentage`, `duplication.threshold`,\n`code-duplication` error counts, and `--fail-on-findings` / `--ci` gates.",
+          "type": "string",
+          "const": "report-only"
+        }
+      ]
     },
     "NormalizationConfig": {
       "description": "Fine-grained token normalization overrides.\n\nSetting an option to `true` enables that normalization regardless of `mode`.\nSetting it to `false` preserves those tokens. Leaving it unset uses the\nactive `mode` default.",

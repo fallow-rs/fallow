@@ -372,6 +372,13 @@ pub struct DuplicationArgs {
     #[arg(long, help_heading = "Detection", conflicts_with = "ignore_symlinks")]
     pub no_ignore_symlinks: bool,
 
+    /// Reporting and gating profile for test-only clone groups (`standard` or
+    /// `report-only`). Use `report-only` to report test-harness clones in a
+    /// non-gating `test_harness_profile` section without affecting production
+    /// thresholds or failure gates.
+    #[arg(long, value_enum, help_heading = "Detection")]
+    pub test_profile: Option<crate::duplication::CliTestDuplicationProfile>,
+
     /// Show only the N highest-ranked clone groups, ranked by size,
     /// instance count, and spread. `clone_families[]` narrows to the
     /// remaining groups while `stats` still covers the full project

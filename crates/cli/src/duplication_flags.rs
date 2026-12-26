@@ -1,3 +1,54 @@
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum DuplicationMode {
+    Exact,
+    Structural,
+    Loose,
+}
+
+impl From<DuplicationMode> for fallow_config::DetectionMode {
+    fn from(mode: DuplicationMode) -> Self {
+        match mode {
+            DuplicationMode::Exact => Self::Exact,
+            DuplicationMode::Structural => Self::Structural,
+            DuplicationMode::Loose => Self::Loose,
+        }
+    }
+}
+
+impl From<fallow_config::DetectionMode> for DuplicationMode {
+    fn from(mode: fallow_config::DetectionMode) -> Self {
+        match mode {
+            fallow_config::DetectionMode::Exact => Self::Exact,
+            fallow_config::DetectionMode::Structural => Self::Structural,
+            fallow_config::DetectionMode::Loose => Self::Loose,
+        }
+    }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum CliTestDuplicationProfile {
+    Standard,
+    ReportOnly,
+}
+
+impl From<CliTestDuplicationProfile> for fallow_config::TestDuplicationProfile {
+    fn from(profile: CliTestDuplicationProfile) -> Self {
+        match profile {
+            CliTestDuplicationProfile::Standard => Self::Standard,
+            CliTestDuplicationProfile::ReportOnly => Self::ReportOnly,
+        }
+    }
+}
+
+impl From<fallow_config::TestDuplicationProfile> for CliTestDuplicationProfile {
+    fn from(profile: fallow_config::TestDuplicationProfile) -> Self {
+        match profile {
+            fallow_config::TestDuplicationProfile::Standard => Self::Standard,
+            fallow_config::TestDuplicationProfile::ReportOnly => Self::ReportOnly,
+        }
+    }
+}
+
 fallow_types::flag_set! {
     /// Flags for `DuplicationOptions`.
     pub struct DuplicationFlags {

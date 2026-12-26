@@ -1061,6 +1061,7 @@ mod tests {
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
             stats: DuplicationStats::default(),
+            test_harness_profile: None,
         };
 
         let sarif = build_grouped_duplication_sarif(&report, &root, &rule, |_| "src".to_string());

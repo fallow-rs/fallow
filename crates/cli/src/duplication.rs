@@ -15,36 +15,12 @@ use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
 use fallow_engine::baseline::{BaselineFile, BaselineKind, BaselineSettings};
 use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-pub enum DuplicationMode {
-    Exact,
-    Structural,
-    Loose,
-}
-
-impl From<DuplicationMode> for fallow_config::DetectionMode {
-    fn from(mode: DuplicationMode) -> Self {
-        match mode {
-            DuplicationMode::Exact => Self::Exact,
-            DuplicationMode::Structural => Self::Structural,
-            DuplicationMode::Loose => Self::Loose,
-        }
-    }
-}
-
-impl From<fallow_config::DetectionMode> for DuplicationMode {
-    fn from(mode: fallow_config::DetectionMode) -> Self {
-        match mode {
-            fallow_config::DetectionMode::Exact => Self::Exact,
-            fallow_config::DetectionMode::Structural => Self::Structural,
-            fallow_config::DetectionMode::Loose => Self::Loose,
-        }
-    }
-}
-
 #[path = "duplication_flags.rs"]
 mod flags;
-pub use flags::{DuplicationFlags, DuplicationRenderFlags, DuplicationResultFlags};
+pub use flags::{
+    CliTestDuplicationProfile, DuplicationFlags, DuplicationMode, DuplicationRenderFlags,
+    DuplicationResultFlags,
+};
 
 /// Options from `fallow duplication`. Omitted values use the project config.
 #[derive(Clone, Copy, Default)]
@@ -68,6 +44,8 @@ pub struct DuplicationOverrides {
     pub cross_language: bool,
     /// Exclude imports, re-exports and top-level static `require` bindings.
     pub ignore_imports: Option<bool>,
+    /// Reporting and gating profile for test-only clone groups.
+    pub test_profile: Option<CliTestDuplicationProfile>,
 }
 
 impl DuplicationOverrides {
@@ -83,6 +61,9 @@ impl DuplicationOverrides {
             cross_language: self.cross_language.then_some(true),
             ignore_imports: self.ignore_imports,
             ignore_symlinks: self.ignore_symlinks,
+            test_profile: self
+                .test_profile
+                .map(fallow_config::TestDuplicationProfile::from),
         }
     }
 }

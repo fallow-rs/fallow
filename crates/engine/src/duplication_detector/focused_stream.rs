@@ -26,6 +26,48 @@ const ZERO_TOTALS: crate::duplication::CorpusTotals = crate::duplication::Corpus
     tokens: 0,
 };
 
+#[derive(Clone, Copy)]
+struct StreamingTotals {
+    all: crate::duplication::CorpusTotals,
+    test: crate::duplication::CorpusTotals,
+}
+
+impl StreamingTotals {
+    const ZERO: Self = Self {
+        all: ZERO_TOTALS,
+        test: ZERO_TOTALS,
+    };
+
+    fn record(
+        &mut self,
+        file: &TokenizedFile,
+        test_matcher: Option<&super::location::TestFileMatcher<'_>>,
+    ) {
+        if file.file_suppressed {
+            return;
+        }
+        let lines = file.file_tokens.line_count;
+        let tokens = file.hashed_tokens.len();
+        self.all.files += 1;
+        self.all.lines += lines;
+        self.all.tokens += tokens;
+        if test_matcher.is_some_and(|matcher| matcher.is_test(&file.path)) {
+            self.test.files += 1;
+            self.test.lines += lines;
+            self.test.tokens += tokens;
+        }
+    }
+
+    const fn merge(&mut self, other: Self) {
+        self.all.files += other.all.files;
+        self.all.lines += other.all.lines;
+        self.all.tokens += other.all.tokens;
+        self.test.files += other.test.files;
+        self.test.lines += other.test.lines;
+        self.test.tokens += other.test.tokens;
+    }
+}
+
 /// The result of the first pass over one file.
 enum FileStep<'a> {
     /// The token cache holds the tokens of this file.
@@ -298,10 +340,15 @@ fn tokenize_focused_streaming(
         })
         .collect();
 
+    let test_matcher = ctx
+        .config
+        .tests
+        .is_report_only()
+        .then(|| super::location::TestFileMatcher::new(ctx.root, ctx.config));
     let mut kept = Vec::with_capacity(focus_outcomes.len());
     let mut small_files: Vec<SmallFileMarkers> = Vec::new();
     let mut focus_shingles = FxHashSet::default();
-    let mut totals = ZERO_TOTALS;
+    let mut totals = StreamingTotals::ZERO;
     for (idx, outcome) in focus_outcomes {
         match outcome {
             TokenizeOutcome::Tokenized(file) => {
@@ -310,11 +357,7 @@ fn tokenize_focused_streaming(
                 shingle_filter::for_each_rolling_shingle_hash(&file.hashed_tokens, window, |h| {
                     focus_shingles.insert(h);
                 });
-                if !file.file_suppressed {
-                    totals.files += 1;
-                    totals.lines += file.file_tokens.line_count;
-                    totals.tokens += file.hashed_tokens.len();
-                }
+                totals.record(&file, test_matcher.as_ref());
                 kept.push((idx, *file));
             }
             TokenizeOutcome::TooSmall(markers) => small_files.push(markers),
@@ -324,16 +367,12 @@ fn tokenize_focused_streaming(
     let (other_kept, other_totals) = other_entries
         .par_iter()
         .fold(
-            || (Vec::<(usize, TokenizedFile)>::new(), ZERO_TOTALS),
+            || (Vec::<(usize, TokenizedFile)>::new(), StreamingTotals::ZERO),
             |(mut local_kept, mut local_totals), &(idx, file)| {
                 if let Some(TokenizeOutcome::Tokenized(tokenized)) =
                     tokenize_uncached_file(file, ctx, None)
                 {
-                    if !tokenized.file_suppressed {
-                        local_totals.files += 1;
-                        local_totals.lines += tokenized.file_tokens.line_count;
-                        local_totals.tokens += tokenized.hashed_tokens.len();
-                    }
+                    local_totals.record(&tokenized, test_matcher.as_ref());
                     if !focus_shingles.is_empty()
                         && shingle_filter::has_matching_rolling_shingle(
                             &tokenized.hashed_tokens,
@@ -348,11 +387,9 @@ fn tokenize_focused_streaming(
             },
         )
         .reduce(
-            || (Vec::new(), ZERO_TOTALS),
+            || (Vec::new(), StreamingTotals::ZERO),
             |(mut left_kept, mut left_totals), (mut right_kept, right_totals)| {
-                left_totals.files += right_totals.files;
-                left_totals.lines += right_totals.lines;
-                left_totals.tokens += right_totals.tokens;
+                left_totals.merge(right_totals);
                 if left_kept.len() < right_kept.len() {
                     std::mem::swap(&mut left_kept, &mut right_kept);
                 }
@@ -361,16 +398,15 @@ fn tokenize_focused_streaming(
             },
         );
 
-    totals.files += other_totals.files;
-    totals.lines += other_totals.lines;
-    totals.tokens += other_totals.tokens;
+    totals.merge(other_totals);
     kept.extend(other_kept);
     kept.sort_unstable_by_key(|(idx, _)| *idx);
 
     TokenizedCorpus {
         files: kept.into_iter().map(|(_, file)| file).collect(),
         small_files,
-        totals,
+        totals: totals.all,
+        test_totals: test_matcher.map(|_| totals.test),
         exact: None,
     }
 }

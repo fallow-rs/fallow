@@ -478,6 +478,9 @@ fn build_audit_duplication_options<'a>(
             ignore_symlinks: Some(duplication_cfg.ignore_symlinks),
             cross_language: duplication_cfg.cross_language,
             ignore_imports: Some(duplication_cfg.ignore_imports),
+            test_profile: Some(crate::duplication::CliTestDuplicationProfile::from(
+                duplication_cfg.tests.profile,
+            )),
         },
         top: None,
         baseline_path: opts.duplication_baseline,

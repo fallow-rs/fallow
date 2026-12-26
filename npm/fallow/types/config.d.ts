@@ -280,6 +280,14 @@ export type IgnoreExportsUsedInFileConfig = boolean | IgnoreExportsUsedInFileByK
  */
 export type KeepExportTags1 = readonly KeepExportTag[];
 /**
+ * How test-only clone groups (`location: "test"`) interact with duplication
+ * gates and reporting (`duplication.tests.profile`).
+ *
+ * This interface was referenced by `FallowConfig`'s JSON-Schema
+ * via the `definition` "TestDuplicationProfile".
+ */
+export type TestDuplicationProfile = "standard" | "report-only";
+/**
  * Test runner used by `fallow mutation`.
  *
  * This interface was referenced by `FallowConfig`'s JSON-Schema
@@ -1212,6 +1220,7 @@ export interface DuplicationTestsConfig {
   /**
    * Exclude all detected test files, including those matched by `patterns`,
    * before detection (default: `true`). Set to `false` to analyze test files.
+   * Ignored when `profile` is `report-only`, which always analyzes test files.
    */
   ignore?: boolean;
   /**
@@ -1230,6 +1239,13 @@ export interface DuplicationTestsConfig {
    * of `minLines`). A value at or below `minLines` has no effect.
    */
   minLines?: number | null;
+  /**
+   * Reporting and gating profile for test-only clone groups (`standard` or
+   * `report-only`, default: `standard`). Set to `report-only` to report
+   * test-harness clones in a non-gating `test_harness_profile` section
+   * without affecting production duplication thresholds or failure gates.
+   */
+  profile?: "standard" | "report-only";
 }
 /**
  * Fine-grained token normalization overrides applied on top of `mode`.
@@ -4396,8 +4412,10 @@ export interface DuplicationConfig1 {
  * A file is a test file when a built-in test pattern (`** /*.test.*`,
  * `** /*.spec.*`, `** /__tests__/**`, `** /test/**`, `** /tests/**` and
  * others) or a glob in `patterns` matches its path. Test files are excluded
- * by default (`ignore: true`). Set `ignore` to `false` to analyze test files;
- * a clone group is `test` when every instance is in a test file.
+ * by default (`ignore: true`). Set `ignore` to `false` to analyze test files,
+ * or set `profile` to `report-only` to report test-only clones in a separate
+ * non-gating `test_harness_profile` section. A clone group is `test` when
+ * every instance is in a test file.
  *
  * This interface was referenced by `FallowConfig`'s JSON-Schema
  * via the `definition` "DuplicationTestsConfig".
@@ -4406,6 +4424,7 @@ export interface DuplicationTestsConfig1 {
   /**
    * Exclude all detected test files, including those matched by `patterns`,
    * before detection (default: `true`). Set to `false` to analyze test files.
+   * Ignored when `profile` is `report-only`, which always analyzes test files.
    */
   ignore?: boolean;
   /**
@@ -4424,6 +4443,13 @@ export interface DuplicationTestsConfig1 {
    * of `minLines`). A value at or below `minLines` has no effect.
    */
   minLines?: number | null;
+  /**
+   * Reporting and gating profile for test-only clone groups (`standard` or
+   * `report-only`, default: `standard`). Set to `report-only` to report
+   * test-harness clones in a non-gating `test_harness_profile` section
+   * without affecting production duplication thresholds or failure gates.
+   */
+  profile?: "standard" | "report-only";
 }
 /**
  * Fine-grained token normalization overrides.

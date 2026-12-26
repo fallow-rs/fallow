@@ -11,6 +11,7 @@ mod clone_edge_tests;
 pub mod deepdive;
 mod delta;
 pub mod detect;
+mod drift;
 mod exact_copies;
 pub mod families;
 mod focused_stream;
@@ -31,6 +32,7 @@ mod source_problems;
 mod stale_marker_tests;
 mod stale_markers;
 mod symlinks;
+mod test_profile;
 mod token_details;
 mod token_roles;
 pub mod token_stream;
@@ -152,6 +154,7 @@ struct TokenizedCorpus {
     files: Vec<TokenizedFile>,
     small_files: Vec<SmallFileMarkers>,
     totals: crate::duplication::CorpusTotals,
+    test_totals: Option<crate::duplication::CorpusTotals>,
     /// The tokens for [`exact_copies`], when the mode needs them.
     exact: Option<Box<Self>>,
 }
@@ -359,10 +362,15 @@ fn tokenize_corpus_in_mode(
         lines: detected().map(|file| file.file_tokens.line_count).sum(),
         tokens: detected().map(|file| file.hashed_tokens.len()).sum(),
     };
+    let test_totals = config
+        .tests
+        .is_report_only()
+        .then(|| test_profile::measure_test_totals(&file_data, input.root, config));
     TokenizedCorpus {
         files: file_data,
         small_files,
         totals,
+        test_totals,
         exact: None,
     }
 }
@@ -371,6 +379,7 @@ fn tokenize_corpus_in_mode(
 struct PreparedCorpus {
     file_data: Vec<TokenizedFile>,
     totals: crate::duplication::CorpusTotals,
+    test_totals: Option<crate::duplication::CorpusTotals>,
     stale_check: stale_markers::StaleMarkerCheck,
     already_focus_filtered: bool,
     /// The tokens for [`exact_copies`], when the mode needs them.
@@ -387,6 +396,7 @@ impl PreparedCorpus {
             files: mut file_data,
             small_files,
             totals,
+            test_totals,
             exact,
         } = corpus;
         // Before the range mask and the drop of the files that a file marker hides.
@@ -396,6 +406,7 @@ impl PreparedCorpus {
         Self {
             file_data,
             totals,
+            test_totals,
             stale_check,
             already_focus_filtered: false,
             exact: exact
@@ -441,7 +452,7 @@ fn detect_clones_in_mode(
         totals,
         stale_check,
         already_focus_filtered,
-        exact: _,
+        ..
     } = corpus;
     let normalization = NormalizationPlan::from(fallow_config::ResolvedNormalization::resolve(
         config.mode,
@@ -514,6 +525,7 @@ fn detect_and_postprocess(
     DuplicationReport,
     Vec<crate::duplication::IgnoredCloneGroup>,
 ) {
+    let test_totals = corpus.test_totals;
     let DetectedClones {
         mut report,
         near_groups,
@@ -561,6 +573,10 @@ fn detect_and_postprocess(
         report.near_clone_groups = advisory.clone_groups;
     }
     let ignored = filter(&mut report);
+    drift::annotate_report_drift(&mut report, config);
+    if let Some(test_totals) = test_totals {
+        test_profile::split_test_harness_profile(&mut report, test_totals, root, config);
+    }
     report.clone_families = families::group_into_families(&report.clone_groups, root);
     report.mirrored_directories =
         families::detect_mirrored_directories(&report.clone_families, root);
@@ -910,7 +926,7 @@ fn apply_line_suppressions(
 fn build_ignore_set(config: &DuplicationConfig) -> Option<IgnoreSet> {
     #[cfg(test)]
     shared_parse::IGNORE_BUILDS.set(shared_parse::IGNORE_BUILDS.get() + 1);
-    if !config.ignore_defaults && !config.tests.ignore && config.ignore.is_empty() {
+    if !config.ignore_defaults && !config.tests.ignores_test_files() && config.ignore.is_empty() {
         return None;
     }
 
@@ -926,7 +942,7 @@ fn build_ignore_set(config: &DuplicationConfig) -> Option<IgnoreSet> {
         }
     }
 
-    if config.tests.ignore {
+    if config.tests.ignores_test_files() {
         location::add_test_patterns(&mut builder, config);
     }
     for pattern in &config.ignore {

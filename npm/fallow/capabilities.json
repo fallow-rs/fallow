@@ -5512,6 +5512,16 @@
           ]
         },
         {
+          "name": "--test-profile",
+          "type": "string",
+          "required": false,
+          "description": "Reporting and gating profile for test-only clone groups (`standard` or `report-only`). Use `report-only` to report test-harness clones in a non-gating `test_harness_profile` section without affecting production thresholds or failure gates",
+          "possible_values": [
+            "standard",
+            "report-only"
+          ]
+        },
+        {
           "name": "--top",
           "type": "string",
           "required": false,

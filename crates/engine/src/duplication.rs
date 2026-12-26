@@ -62,7 +62,38 @@ pub fn refresh_clone_families(report: &mut DuplicationReport, root: &Path) {
 /// such as `--top` must not call this.
 pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path) {
     refresh_clone_families(report, root);
+    if let Some(profile) = &mut report.test_harness_profile {
+        let kept_files: rustc_hash::FxHashSet<&Path> = report
+            .clone_groups
+            .iter()
+            .chain(&report.near_clone_groups)
+            .flat_map(|group| {
+                group
+                    .instances
+                    .iter()
+                    .map(|instance| instance.file.as_path())
+            })
+            .collect();
+        profile
+            .mixed_test_files
+            .retain(|file| kept_files.contains(file.as_path()));
+    }
     report.stats = recompute_stats(report);
+    if let Some(profile) = &mut report.test_harness_profile {
+        profile.stats = duplication_stats(
+            &profile.clone_groups,
+            CorpusTotals::of(&profile.stats),
+            CarriedCounters {
+                clone_families: 0,
+                clone_groups_below_min_occurrences: profile
+                    .stats
+                    .clone_groups_below_min_occurrences,
+                clone_groups_below_test_minimum: profile.stats.clone_groups_below_test_minimum,
+                clone_groups_ignored: profile.stats.clone_groups_ignored,
+                near_candidates_skipped: profile.stats.near_candidates_skipped,
+            },
+        );
+    }
     report.sort();
 }
 
@@ -270,6 +301,10 @@ pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
     report.sort();
     report.clone_groups.truncate(n);
     report.near_clone_groups.truncate(n);
+    if let Some(profile) = &mut report.test_harness_profile {
+        profile.clone_groups.truncate(n);
+        profile.near_clone_groups.truncate(n);
+    }
     report.clone_families = detector::families::group_into_families(&report.clone_groups, root);
     report.sort();
 }
@@ -285,17 +320,25 @@ pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
 /// keeps describing the corpus the run measured.
 #[must_use]
 pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
-    duplication_stats(
-        &report.clone_groups,
-        CorpusTotals::of(&report.stats),
-        CarriedCounters {
-            clone_families: report.clone_families.len(),
-            clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
-            clone_groups_below_test_minimum: report.stats.clone_groups_below_test_minimum,
-            clone_groups_ignored: report.stats.clone_groups_ignored,
-            near_candidates_skipped: report.stats.near_candidates_skipped,
-        },
-    )
+    let carried = CarriedCounters {
+        clone_families: report.clone_families.len(),
+        clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
+        clone_groups_below_test_minimum: report.stats.clone_groups_below_test_minimum,
+        clone_groups_ignored: report.stats.clone_groups_ignored,
+        near_candidates_skipped: report.stats.near_candidates_skipped,
+    };
+    let totals = CorpusTotals::of(&report.stats);
+    let mut coverage = CloneCoverage::default();
+    for group in &report.clone_groups {
+        coverage.add_group(
+            group
+                .instances
+                .iter()
+                .filter(|instance| !report.is_excluded_from_production_coverage(&instance.file)),
+            group.token_count,
+        );
+    }
+    coverage.into_stats(totals, carried)
 }
 
 /// Compare JS/TS sources for audit-safe reuse of the current analysis at base.
@@ -573,6 +616,7 @@ mod tests {
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
+            test_harness_profile: None,
             stats: DuplicationStats {
                 total_files: 3,
                 total_lines: 100,

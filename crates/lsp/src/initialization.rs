@@ -140,6 +140,7 @@ impl LspDuplicationOptions {
             cross_language: self.cross_language,
             ignore_imports: self.ignore_imports,
             ignore_symlinks: self.ignore_symlinks,
+            test_profile: None,
         }
     }
 }

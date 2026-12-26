@@ -100,6 +100,7 @@ export interface DuplicationOptions extends AnalysisOptions, ReportOptions {
   ignoreSymlinks?: boolean;
   crossLanguage?: boolean;
   ignoreImports?: boolean;
+  testProfile?: "standard" | "report-only";
   top?: number;
 }
 

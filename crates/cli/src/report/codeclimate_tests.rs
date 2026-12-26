@@ -2333,9 +2333,7 @@ fn health_codeclimate_runtime_finding_with_none_invocations_shows_untracked() {
 
 #[test]
 fn duplication_codeclimate_one_finding_per_instance() {
-    use fallow_types::duplication::{
-        CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
-    };
+    use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![CloneGroup {
@@ -2368,12 +2366,7 @@ fn duplication_codeclimate_one_finding_per_instance() {
             similarity: None,
             ..Default::default()
         }],
-        near_clone_groups: Vec::new(),
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: DuplicationStats::default(),
+        ..DuplicationReport::default()
     };
     let output = codeclimate_findings_to_value(
         &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
@@ -2399,9 +2392,7 @@ fn duplication_codeclimate_one_finding_per_instance() {
 
 #[test]
 fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
-    use fallow_types::duplication::{
-        CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
-    };
+    use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![
@@ -2440,12 +2431,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
                 ..Default::default()
             },
         ],
-        near_clone_groups: Vec::new(),
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: DuplicationStats::default(),
+        ..DuplicationReport::default()
     };
     let output = codeclimate_findings_to_value(
         &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
@@ -2501,16 +2487,11 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
 
 #[test]
 fn duplication_codeclimate_empty_report_produces_empty_array() {
-    use fallow_types::duplication::{DuplicationReport, DuplicationStats};
+    use fallow_types::duplication::DuplicationReport;
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![],
-        near_clone_groups: Vec::new(),
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: DuplicationStats::default(),
+        ..DuplicationReport::default()
     };
     let output = codeclimate_findings_to_value(
         &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
@@ -2522,9 +2503,7 @@ fn duplication_codeclimate_empty_report_produces_empty_array() {
 
 #[test]
 fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
-    use fallow_types::duplication::{
-        CloneGroup, CloneInstance, DuplicationReport, DuplicationStats,
-    };
+    use fallow_types::duplication::{CloneGroup, CloneInstance, DuplicationReport};
     let root = PathBuf::from("/project");
     let report = DuplicationReport {
         clone_groups: vec![CloneGroup {
@@ -2557,12 +2536,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             similarity: None,
             ..Default::default()
         }],
-        near_clone_groups: Vec::new(),
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: DuplicationStats::default(),
+        ..DuplicationReport::default()
     };
     let output = codeclimate_findings_to_value(
         &fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(

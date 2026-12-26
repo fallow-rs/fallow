@@ -106,6 +106,17 @@ pub struct CloneGroup {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub similarity: Option<f64>,
+    /// Whether the instances of this clone group have drifted from one another
+    /// (differing identifiers, literals, type annotations, or edits) rather
+    /// than being token-identical copies. Omitted when `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drifted: bool,
+    /// Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:
+    /// higher values indicate greater divergence between copies. Omitted when
+    /// not drifted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
+    pub drift_score: Option<f64>,
     /// Where the instances of the group are: `source` when no instance is in
     /// a test file, `test` when every instance is in a test file, and `mixed`
     /// when the group has instances of both kinds.
@@ -528,7 +539,9 @@ fn directory_distance(left: &Path, right: &Path) -> usize {
 }
 
 type CloneGroupRankKey = (
+    Reverse<bool>,
     Reverse<u128>,
+    Reverse<u32>,
     Reverse<usize>,
     Reverse<usize>,
     Reverse<usize>,
@@ -537,6 +550,23 @@ type CloneGroupRankKey = (
     PathBuf,
     usize,
 );
+
+fn quantized_drift_score(drift_score: Option<f64>) -> u32 {
+    drift_score.map_or(0, |score| {
+        if !score.is_finite() || score <= 0.0 {
+            0
+        } else {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "score is clamped to [0.0, 1.0] and scaled to [0, 10000]"
+            )]
+            {
+                (score.clamp(0.0, 1.0) * 10_000.0).round() as u32
+            }
+        }
+    })
+}
 
 fn clone_group_rank_key(group: &CloneGroup) -> CloneGroupRankKey {
     let spread = group.spread();
@@ -552,7 +582,9 @@ fn clone_group_rank_key(group: &CloneGroup) -> CloneGroupRankKey {
             .then(left.start_line.cmp(&right.start_line))
     });
     (
+        Reverse(group.drifted),
         Reverse(score),
+        Reverse(quantized_drift_score(group.drift_score)),
         Reverse(spread),
         Reverse(group.token_count),
         Reverse(group.instances.len()),
@@ -660,6 +692,50 @@ pub struct DefaultIgnoreSkips {
     pub by_pattern: Vec<DefaultIgnoreSkipCount>,
 }
 
+const fn default_report_only_true() -> bool {
+    true
+}
+
+/// Report-only, non-gating duplication results for test-only clone groups
+/// (`location: "test"`), emitted when `duplication.tests.profile` is
+/// `"report-only"`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TestHarnessDuplicationProfile {
+    /// Always `true`: test-harness duplication findings never fail
+    /// `duplication.threshold`, `code-duplication`, or `--fail-on-findings`
+    /// gates.
+    #[serde(default = "default_report_only_true")]
+    pub report_only: bool,
+    /// Test-only Type-1 and Type-2 clone groups (`location: "test"`).
+    #[serde(default)]
+    pub clone_groups: Vec<CloneGroup>,
+    /// Test-only advisory Type-3 near-miss clone groups (`location: "test"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near_clone_groups: Vec<CloneGroup>,
+    /// Aggregate duplication statistics measured across test files only.
+    pub stats: DuplicationStats,
+    /// Test-side file paths referenced by `mixed` clone groups in the report,
+    /// sorted for deterministic output. Used when recomputing production-only
+    /// coverage so test instances never count against production totals.
+    /// Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(serialize_with = "serde_path::serialize_vec")]
+    pub mixed_test_files: Vec<PathBuf>,
+}
+
+impl Default for TestHarnessDuplicationProfile {
+    fn default() -> Self {
+        Self {
+            report_only: true,
+            clone_groups: Vec::new(),
+            near_clone_groups: Vec::new(),
+            stats: DuplicationStats::default(),
+            mixed_test_files: Vec::new(),
+        }
+    }
+}
+
 /// Overall duplication analysis report.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -686,6 +762,10 @@ pub struct DuplicationReport {
     pub stale_suppressions: Vec<crate::results::StaleSuppression>,
     /// Aggregate statistics.
     pub stats: DuplicationStats,
+    /// Report-only, non-gating test-harness duplication summary and clone
+    /// groups. Present only when `duplication.tests.profile` is `"report-only"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_harness_profile: Option<Box<TestHarnessDuplicationProfile>>,
 }
 
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
@@ -723,19 +803,52 @@ impl DuplicationReport {
             .count()
     }
 
+    /// Whether `file` is a test-side file that must be excluded from
+    /// production coverage when `test_harness_profile` is active.
+    #[must_use]
+    pub fn is_excluded_from_production_coverage(&self, file: &Path) -> bool {
+        self.test_harness_profile
+            .as_ref()
+            .is_some_and(|profile| profile.mixed_test_files.iter().any(|path| path == file))
+    }
+
+    /// Iterate every clone-group slice in the report: production groups,
+    /// near-miss groups, and any report-only test-harness groups.
+    pub fn all_group_slices(&self) -> impl Iterator<Item = &[CloneGroup]> {
+        [
+            self.clone_groups.as_slice(),
+            self.near_clone_groups.as_slice(),
+        ]
+        .into_iter()
+        .chain(self.test_harness_profile.iter().flat_map(|profile| {
+            [
+                profile.clone_groups.as_slice(),
+                profile.near_clone_groups.as_slice(),
+            ]
+        }))
+    }
+
     /// Apply a report scope to both counted and advisory groups.
     pub fn retain_groups(&mut self, keep: impl Fn(&CloneGroup) -> bool) {
         self.clone_groups.retain(&keep);
-        self.near_clone_groups.retain(keep);
+        self.near_clone_groups.retain(&keep);
+        if let Some(profile) = &mut self.test_harness_profile {
+            profile.clone_groups.retain(&keep);
+            profile.near_clone_groups.retain(keep);
+        }
     }
 
     /// Sort all result arrays for deterministic output ordering.
     ///
-    /// Clone groups use spread-aware priority order, instances use file path and
-    /// line order, and clone families use their file set.
+    /// Clone groups use drift-first, spread-aware priority order, instances use
+    /// file path and line order, and clone families use their file set.
     pub fn sort(&mut self) {
         sort_clone_groups_in_report_order(&mut self.clone_groups);
         sort_clone_groups_in_report_order(&mut self.near_clone_groups);
+        if let Some(profile) = &mut self.test_harness_profile {
+            sort_clone_groups_in_report_order(&mut profile.clone_groups);
+            sort_clone_groups_in_report_order(&mut profile.near_clone_groups);
+        }
         for family in &mut self.clone_families {
             sort_clone_groups_in_report_order(&mut family.groups);
         }
@@ -812,6 +925,15 @@ impl DuplicationReport {
         }
         for family in &mut self.clone_families {
             for group in &mut family.groups {
+                group.strip_fragments();
+            }
+        }
+        if let Some(profile) = &mut self.test_harness_profile {
+            for group in profile
+                .clone_groups
+                .iter_mut()
+                .chain(&mut profile.near_clone_groups)
+            {
                 group.strip_fragments();
             }
         }
@@ -1202,5 +1324,47 @@ mod tests {
         .unwrap();
         assert_eq!(populated["clone_groups_ignored"], 2);
         assert_eq!(populated["near_candidates_skipped"], 3);
+    }
+
+    #[test]
+    fn drifted_clones_rank_above_larger_exact_clones() {
+        let exact_large = group(
+            vec![
+                instance("/repo/packages/a/src/a.ts", 1, 50),
+                instance("/repo/packages/b/src/b.ts", 1, 50),
+            ],
+            400,
+            50,
+        );
+        let mut drifted_small = group(
+            vec![
+                instance("/repo/src/a.ts", 1, 10),
+                instance("/repo/src/b.ts", 1, 10),
+            ],
+            60,
+            10,
+        );
+        drifted_small.drifted = true;
+        drifted_small.drift_score = Some(0.25);
+
+        assert_eq!(
+            compare_clone_groups(&drifted_small, &exact_large),
+            Ordering::Less
+        );
+
+        let mut drifted_higher = drifted_small.clone();
+        drifted_higher.drift_score = Some(0.5);
+        assert_eq!(
+            compare_clone_groups(&drifted_higher, &drifted_small),
+            Ordering::Less
+        );
+
+        let exact_json = serde_json::to_value(&exact_large).unwrap();
+        assert!(exact_json.get("drifted").is_none());
+        assert!(exact_json.get("drift_score").is_none());
+
+        let drifted_json = serde_json::to_value(&drifted_small).unwrap();
+        assert_eq!(drifted_json["drifted"], true);
+        assert_eq!(drifted_json["drift_score"], 0.25);
     }
 }

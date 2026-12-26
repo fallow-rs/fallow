@@ -27,6 +27,11 @@ const CASES: &[Case] = &[
     ("duplication.minTokens", "120", "duplication"),
     ("duplication.near", "true", "duplication"),
     ("duplication.skipLocal", "true", "duplication"),
+    (
+        "duplication.tests.profile",
+        r#""report-only""#,
+        "duplication",
+    ),
     ("health.maxCyclomatic", "5", "health"),
     ("ignoreDependencies", r#"["left-pad"]"#, "dead-code"),
     ("ignoreExportsUsedInFile.unusedExports", "true", "dead-code"),
@@ -61,6 +66,8 @@ const FORMATS: [&str; 11] = [
 ];
 
 const NEAR_IS_ADVISORY: &str = "near matches are advisory, and this format lists only findings";
+const TEST_PROFILE_IS_REPORT_ONLY: &str =
+    "test-harness profile is report-only, and this format lists only gating findings";
 
 /// Known gaps where a surface does not show an option's effect.
 ///
@@ -86,6 +93,56 @@ const GAPS: &[(&str, &str, &str)] = &[
     ("duplication.near", "review-gitlab", NEAR_IS_ADVISORY),
     ("duplication.near", "github-annotations", NEAR_IS_ADVISORY),
     ("duplication.near", "github-summary", NEAR_IS_ADVISORY),
+    (
+        "duplication.tests.profile",
+        EDITOR,
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "sarif",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "compact",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "codeclimate",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "pr-comment-github",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "pr-comment-gitlab",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "review-github",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "review-gitlab",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "github-annotations",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
+    (
+        "duplication.tests.profile",
+        "github-summary",
+        TEST_PROFILE_IS_REPORT_ONLY,
+    ),
     (
         "health.maxCyclomatic",
         EDITOR,
@@ -226,6 +283,12 @@ fn project() -> Project {
 
     project.file("src/copies/a.ts", branches("copyA", 3));
     project.file("src/copies/b.ts", branches("copyB", 3));
+    let test_copy = format!(
+        "{}console.log(testCopy([1]));\n",
+        branches("testCopy", 4).replacen("export ", "", 1)
+    );
+    project.file("src/copies/a.test.ts", test_copy.clone());
+    project.file("src/copies/b.test.ts", test_copy);
     project.file("src/near/a.ts", close("closeA", ""));
     project.file("src/far/b.ts", close("closeB", "    sum ^= item;\n"));
     project
@@ -269,6 +332,11 @@ fn report_rows(report: &Value) -> BTreeSet<Row> {
         }
     }
     if let Some(groups) = report["near_clone_groups"].as_array() {
+        for group in groups {
+            push_instances(&mut rows, group["instances"].as_array());
+        }
+    }
+    if let Some(groups) = report["test_harness_profile"]["clone_groups"].as_array() {
         for group in groups {
             push_instances(&mut rows, group["instances"].as_array());
         }

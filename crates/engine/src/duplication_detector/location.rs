@@ -24,13 +24,13 @@ pub(super) fn add_test_patterns(builder: &mut GlobSetBuilder, config: &Duplicati
 
 /// Decides which files are test files: the built-in test patterns and the
 /// `duplication.tests.patterns` globs.
-struct TestFileMatcher<'a> {
+pub(super) struct TestFileMatcher<'a> {
     root: &'a Path,
     globs: GlobSet,
 }
 
 impl<'a> TestFileMatcher<'a> {
-    fn new(root: &'a Path, config: &DuplicationConfig) -> Self {
+    pub(super) fn new(root: &'a Path, config: &DuplicationConfig) -> Self {
         let mut builder = GlobSetBuilder::new();
         add_test_patterns(&mut builder, config);
         Self {
@@ -41,7 +41,7 @@ impl<'a> TestFileMatcher<'a> {
 
     /// A file outside the root is not a test file: the built-in patterns
     /// would match a `test` directory above the root.
-    fn is_test(&self, path: &Path) -> bool {
+    pub(super) fn is_test(&self, path: &Path) -> bool {
         path.strip_prefix(self.root)
             .is_ok_and(|relative| self.globs.is_match(relative))
     }

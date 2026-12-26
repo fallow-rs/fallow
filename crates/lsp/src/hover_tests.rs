@@ -601,6 +601,7 @@ fn hover_on_duplication() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -664,6 +665,7 @@ fn hover_outside_duplication_range_returns_none() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -844,6 +846,7 @@ fn hover_duplication_multiple_instances() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -1136,6 +1139,7 @@ fn hover_duplication_with_more_than_10_other_instances() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

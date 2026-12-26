@@ -38,6 +38,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
+        test_harness_profile: None,
         stats: DuplicationStats {
             clone_groups: corpus_groups,
             clone_families: corpus_families,
@@ -78,4 +79,51 @@ fn an_untruncated_listing_carries_no_omission_note() {
         "got: {md}"
     );
     assert!(!md.contains("withheld by a display limit"), "got: {md}");
+}
+
+#[test]
+fn near_only_test_harness_profile_renders_near_matches() {
+    let report = DuplicationReport {
+        test_harness_profile: Some(Box::new(
+            fallow_types::duplication::TestHarnessDuplicationProfile {
+                report_only: true,
+                clone_groups: Vec::new(),
+                near_clone_groups: vec![CloneGroup {
+                    instances: vec![
+                        CloneInstance {
+                            file: PathBuf::from("/project/tests/a.test.ts"),
+                            start_line: 1,
+                            end_line: 10,
+                            ..CloneInstance::default()
+                        },
+                        CloneInstance {
+                            file: PathBuf::from("/project/tests/b.test.ts"),
+                            start_line: 1,
+                            end_line: 11,
+                            ..CloneInstance::default()
+                        },
+                    ],
+                    token_count: 40,
+                    line_count: 11,
+                    similarity: Some(0.85),
+                    drifted: true,
+                    drift_score: Some(0.15),
+                    location: fallow_types::duplication::CloneLocation::Test,
+                    ..CloneGroup::default()
+                }],
+                stats: DuplicationStats::default(),
+                mixed_test_files: Vec::new(),
+            },
+        )),
+        ..DuplicationReport::default()
+    };
+
+    let md = build_duplication_markdown(&report, Path::new("/project"));
+    assert!(
+        md.contains("### Test Harness Duplication (report-only, non-gating)"),
+        "got: {md}"
+    );
+    assert!(md.contains("1 test near match"), "got: {md}");
+    assert!(md.contains("**Test near match 1**"), "got: {md}");
+    assert!(!md.contains("0 test clone groups"), "got: {md}");
 }

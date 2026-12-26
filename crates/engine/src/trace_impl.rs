@@ -1106,7 +1106,7 @@ pub fn trace_clone(
     let resolved = root.join(file_path);
     let mut matched_instance = None;
     let mut clone_groups = Vec::new();
-    for groups in [&report.clone_groups, &report.near_clone_groups] {
+    for groups in report.all_group_slices() {
         let fingerprints = CloneFingerprintSet::from_groups(groups);
         for group in groups {
             let matching = group.instances.iter().find(|inst| {
@@ -1140,13 +1140,11 @@ pub fn trace_clone_by_fingerprint(
     root: &Path,
     fingerprint: &str,
 ) -> CloneTrace {
-    let matched = [&report.clone_groups, &report.near_clone_groups]
-        .into_iter()
-        .find_map(|groups| {
-            let fingerprints = CloneFingerprintSet::from_groups(groups);
-            let group = fingerprints.find_group(groups, fingerprint)?;
-            Some((group, fingerprints))
-        });
+    let matched = report.all_group_slices().find_map(|groups| {
+        let fingerprints = CloneFingerprintSet::from_groups(groups);
+        let group = fingerprints.find_group(groups, fingerprint)?;
+        Some((group, fingerprints))
+    });
     let Some((group, fingerprints)) = matched else {
         return CloneTrace {
             file: PathBuf::new(),

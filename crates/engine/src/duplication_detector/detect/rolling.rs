@@ -201,6 +201,7 @@ pub(super) fn detect(input: RollingDetectInput<'_>) -> DuplicationReport {
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats,
+        test_harness_profile: None,
     }
 }
 

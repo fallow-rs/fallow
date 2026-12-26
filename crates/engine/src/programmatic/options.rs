@@ -291,6 +291,9 @@ pub struct DuplicationOptions {
     /// Exclude module wiring from clone detection. `None` defers to the project
     /// config.
     pub ignore_imports: Option<bool>,
+    /// Reporting and gating profile for test-only clone groups (`standard` or
+    /// `report-only`). `None` defers to `duplication.tests.profile`.
+    pub test_profile: Option<fallow_config::TestDuplicationProfile>,
     /// Cap on the number of reported clone groups.
     pub top: Option<usize>,
     /// Emit the verbatim source text on each clone instance. `None` keeps the

@@ -58,7 +58,14 @@ pub(in crate::report) fn print_duplication_human(
     // `stats.clone_groups` still counts every group the run found, and testing
     // the array printed "no duplication" over a report that had just measured
     // dozens of clone groups.
-    if report.clone_groups_total() == 0 && report.near_clone_groups.is_empty() {
+    let has_test_harness_clones = report
+        .test_harness_profile
+        .as_ref()
+        .is_some_and(|p| !p.clone_groups.is_empty() || !p.near_clone_groups.is_empty());
+    if report.clone_groups_total() == 0
+        && report.near_clone_groups.is_empty()
+        && !has_test_harness_clones
+    {
         if !quiet {
             errln!(
                 "{}",
@@ -150,9 +157,15 @@ impl DuplicationHumanBuilder<'_> {
         // Corpus counts, not array lengths: a report whose arrays a display cap
         // emptied still has a header and a footer to render, and returning no
         // lines at all is what let `--top 0` reach the clean-state branch.
+        let has_test_harness_clones = self
+            .report
+            .test_harness_profile
+            .as_ref()
+            .is_some_and(|p| !p.clone_groups.is_empty() || !p.near_clone_groups.is_empty());
         if self.report.clone_groups_total() == 0
             && self.report.clone_families_total() == 0
             && self.report.near_clone_groups.is_empty()
+            && !has_test_harness_clones
         {
             return self.lines;
         }
@@ -176,6 +189,30 @@ impl DuplicationHumanBuilder<'_> {
                 &near.iter().collect::<Vec<_>>(),
                 &CloneFingerprintSet::from_groups(near),
             );
+        }
+        if let Some(profile) = &self.report.test_harness_profile {
+            if !profile.clone_groups.is_empty() {
+                self.lines.push(format!(
+                    "Test harness duplication ({} clone group{}, {:.1}%, report-only, non-gating)",
+                    profile.stats.clone_groups,
+                    plural(profile.stats.clone_groups),
+                    profile.stats.duplication_percentage,
+                ));
+                self.push_clone_groups(
+                    &profile.clone_groups.iter().collect::<Vec<_>>(),
+                    &CloneFingerprintSet::from_groups(&profile.clone_groups),
+                );
+            }
+            if !profile.near_clone_groups.is_empty() {
+                self.lines.push(format!(
+                    "Test harness near matches ({}, report-only, non-gating)",
+                    profile.near_clone_groups.len()
+                ));
+                self.push_clone_groups(
+                    &profile.near_clone_groups.iter().collect::<Vec<_>>(),
+                    &CloneFingerprintSet::from_groups(&profile.near_clone_groups),
+                );
+            }
         }
 
         let (mirrored, non_mirrored) = detect_mirrored_families(
@@ -236,6 +273,16 @@ impl DuplicationHumanBuilder<'_> {
                     .to_string()
             })
             .unwrap_or_default();
+        let drift_label = if group.drifted {
+            match group.drift_score {
+                Some(score) => format!("  drifted ({:.0}%)", score * 100.0)
+                    .yellow()
+                    .to_string(),
+                None => "  drifted".yellow().to_string(),
+            }
+        } else {
+            String::new()
+        };
         let lc = group.line_count;
         let lc_str = format!("{:>5}", thousands(lc));
         let lc_colored = if lc > 1000 {
@@ -247,12 +294,13 @@ impl DuplicationHumanBuilder<'_> {
         };
 
         self.lines.push(format!(
-            "  {} lines  {} instance{}{}{}{}  {}",
+            "  {} lines  {} instance{}{}{}{}{}  {}",
             lc_colored,
             instance_count,
             plural(instance_count),
             spread_label,
             similarity_label,
+            drift_label,
             location_label(group.location),
             fingerprints.fingerprint_for_group(group).dimmed(),
         ));
@@ -931,6 +979,7 @@ mod tests {
         let report = DuplicationReport {
             clone_groups: (0..3).map(truncated_group).collect(),
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a0.ts"), root.join("src/b0.ts")],
                 groups: vec![truncated_group(0)],
@@ -977,6 +1026,7 @@ mod tests {
         let report = DuplicationReport {
             clone_groups: vec![],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1013,6 +1063,7 @@ mod tests {
         let report = DuplicationReport {
             clone_groups: groups,
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1089,6 +1140,7 @@ mod tests {
                 ..Default::default()
             }],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1132,6 +1184,7 @@ mod tests {
                 ..Default::default()
             }],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![],
             mirrored_directories: vec![],
             range_marker_problems: Vec::new(),
@@ -1174,6 +1227,7 @@ mod tests {
                 ..Default::default()
             }],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
                 groups: vec![dummy_group.clone(), dummy_group],
@@ -1219,6 +1273,7 @@ mod tests {
                 ..Default::default()
             }],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
                 groups: vec![CloneGroup {
@@ -1271,6 +1326,7 @@ mod tests {
                 ..Default::default()
             }],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts")],
                 groups: vec![dummy_group.clone(), dummy_group],
@@ -1320,6 +1376,7 @@ mod tests {
                 },
             ],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: Vec::new(),
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
@@ -1369,6 +1426,7 @@ mod tests {
                 .map(|idx| group(idx, if idx == 0 { 1_500 } else { 150 }))
                 .collect(),
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![
                 mirror_family("a.ts"),
                 mirror_family("b.ts"),

@@ -406,19 +406,78 @@ impl Default for DuplicationConfig {
     }
 }
 
+/// How test-only clone groups (`location: "test"`) interact with duplication
+/// gates and reporting (`duplication.tests.profile`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum TestDuplicationProfile {
+    /// Standard behavior: when `duplication.tests.ignore` is `false`, test-only
+    /// clone groups participate in `stats.duplication_percentage`, `threshold`
+    /// gates, and `code-duplication` error gates alongside source clones.
+    #[default]
+    Standard,
+    /// Report-only test-harness profile: analyzes test files and reports
+    /// test-only clone groups (`location: "test"`) in an additive, non-gating
+    /// `test_harness_profile` section, while excluding them from
+    /// `stats.duplication_percentage`, `duplication.threshold`,
+    /// `code-duplication` error counts, and `--fail-on-findings` / `--ci` gates.
+    ReportOnly,
+}
+
+impl TestDuplicationProfile {
+    /// Whether this profile is the default [`Self::Standard`] variant.
+    #[must_use]
+    pub const fn is_standard(&self) -> bool {
+        matches!(self, Self::Standard)
+    }
+
+    /// Whether this profile is [`Self::ReportOnly`].
+    #[must_use]
+    pub const fn is_report_only(self) -> bool {
+        matches!(self, Self::ReportOnly)
+    }
+}
+
+impl std::fmt::Display for TestDuplicationProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Standard => "standard",
+            Self::ReportOnly => "report-only",
+        })
+    }
+}
+
+impl std::str::FromStr for TestDuplicationProfile {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "standard" => Ok(Self::Standard),
+            "report-only" => Ok(Self::ReportOnly),
+            other => Err(format!(
+                "unknown test duplication profile: '{other}' (expected 'standard' or 'report-only')"
+            )),
+        }
+    }
+}
+
 /// Test-file settings for duplication detection (`duplication.tests`).
 ///
 /// A file is a test file when a built-in test pattern (`**/*.test.*`,
 /// `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**` and
 /// others) or a glob in `patterns` matches its path. Test files are excluded
-/// by default (`ignore: true`). Set `ignore` to `false` to analyze test files;
-/// a clone group is `test` when every instance is in a test file.
+/// by default (`ignore: true`). Set `ignore` to `false` to analyze test files,
+/// or set `profile` to `report-only` to report test-only clones in a separate
+/// non-gating `test_harness_profile` section. A clone group is `test` when
+/// every instance is in a test file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DuplicationTestsConfig {
     /// Exclude all detected test files, including those matched by `patterns`,
     /// before detection (default: `true`). Set to `false` to analyze test files.
+    /// Ignored when `profile` is `report-only`, which always analyzes test files.
     #[serde(default = "default_true")]
     pub ignore: bool,
 
@@ -437,6 +496,13 @@ pub struct DuplicationTestsConfig {
     /// of `minLines`). A value at or below `minLines` has no effect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_lines: Option<usize>,
+
+    /// Reporting and gating profile for test-only clone groups (`standard` or
+    /// `report-only`, default: `standard`). Set to `report-only` to report
+    /// test-harness clones in a non-gating `test_harness_profile` section
+    /// without affecting production duplication thresholds or failure gates.
+    #[serde(default, skip_serializing_if = "TestDuplicationProfile::is_standard")]
+    pub profile: TestDuplicationProfile,
 }
 
 impl Default for DuplicationTestsConfig {
@@ -446,6 +512,7 @@ impl Default for DuplicationTestsConfig {
             patterns: Vec::new(),
             min_tokens: None,
             min_lines: None,
+            profile: TestDuplicationProfile::Standard,
         }
     }
 }
@@ -458,6 +525,23 @@ impl DuplicationTestsConfig {
             && self.patterns.is_empty()
             && self.min_tokens.is_none()
             && self.min_lines.is_none()
+            && self.profile.is_standard()
+    }
+
+    /// Whether test files are excluded before clone detection.
+    ///
+    /// When `profile` is `report-only`, test files are analyzed so test-only
+    /// clones can be emitted in the non-gating `test_harness_profile` section.
+    #[must_use]
+    pub const fn ignores_test_files(&self) -> bool {
+        self.ignore && !self.profile.is_report_only()
+    }
+
+    /// Whether test-only clone groups are separated into the non-gating
+    /// `test_harness_profile` section.
+    #[must_use]
+    pub const fn is_report_only(&self) -> bool {
+        self.profile.is_report_only()
     }
 }
 
@@ -922,6 +1006,7 @@ mod tests {
                 patterns: vec!["src/**/*.test-prop.ts".to_string()],
                 min_tokens: Some(120),
                 min_lines: None,
+                profile: TestDuplicationProfile::ReportOnly,
             },
             ignore_defaults: false,
             skip_local: true,

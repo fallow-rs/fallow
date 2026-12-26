@@ -1326,12 +1326,7 @@ fn make_clone_group(files: &[PathBuf], fragment: &str) -> CloneGroup {
 fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
     DuplicationReport {
         clone_groups: groups,
-        near_clone_groups: Vec::new(),
-        clone_families: Vec::new(),
-        mirrored_directories: Vec::new(),
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
-        stats: fallow_types::duplication::DuplicationStats::default(),
+        ..DuplicationReport::default()
     }
 }
 

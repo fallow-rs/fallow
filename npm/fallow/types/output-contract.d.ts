@@ -10542,6 +10542,11 @@ clone_families: CloneFamilyFinding[]
 mirrored_directories?: MirroredDirectory[]
 stats: DuplicationStats
 /**
+ * Report-only, non-gating test-harness duplication summary and clone
+ * groups. Present only when `duplication.tests.profile` is `"report-only"`.
+ */
+test_harness_profile?: (TestHarnessDuplicationPayload | null)
+/**
  * Set only by `fallow audit` with a base: the clone groups whose
  * instances overlap, graded as one finding each. The new-only gate
  * counts these regions.
@@ -10590,6 +10595,18 @@ line_count: number
  * groups omit this field.
  */
 similarity?: number
+/**
+ * Whether the instances of this clone group have drifted from one another
+ * (differing identifiers, literals, type annotations, or edits) rather
+ * than being token-identical copies. Omitted when `false`.
+ */
+drifted?: boolean
+/**
+ * Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:
+ * higher values indicate greater divergence between copies. Omitted when
+ * not drifted.
+ */
+drift_score?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
@@ -10899,6 +10916,33 @@ clone_groups_ignored?: number
 near_candidates_skipped?: number
 }
 /**
+ * Wire-shape payload for the report-only, non-gating test-harness duplication
+ * profile emitted when `duplication.tests.profile` is `"report-only"`.
+ */
+export interface TestHarnessDuplicationPayload {
+/**
+ * Always `true`: test-harness duplication findings never fail
+ * `duplication.threshold`, `code-duplication`, or `--fail-on-findings`
+ * gates.
+ */
+report_only: boolean
+/**
+ * Test-only Type-1 and Type-2 clone groups (`location: "test"`), each
+ * wrapped with typed actions.
+ */
+clone_groups: CloneGroupFinding[]
+/**
+ * Test-only advisory Type-3 near-miss clone groups (`location: "test"`).
+ */
+near_clone_groups?: CloneGroupFinding[]
+stats: DuplicationStats
+/**
+ * Test-side file paths referenced by `mixed` clone groups in the report.
+ * Omitted when empty.
+ */
+mixed_test_files?: string[]
+}
+/**
  * A clone region of `fallow audit`: the clone groups whose instances
  * overlap, graded as one finding. One paste can give a long group with
  * fewer copies and a short group with more copies; both are members of one
@@ -10994,6 +11038,18 @@ line_count: number
  * groups omit this field.
  */
 similarity?: number
+/**
+ * Whether the instances of this clone group have drifted from one another
+ * (differing identifiers, literals, type annotations, or edits) rather
+ * than being token-identical copies. Omitted when `false`.
+ */
+drifted?: boolean
+/**
+ * Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:
+ * higher values indicate greater divergence between copies. Omitted when
+ * not drifted.
+ */
+drift_score?: number
 location?: CloneLocation
 /**
  * Stable content fingerprint, with 16 hex digits and an optional collision suffix. Addressable via `fallow duplication --trace dup:<fp>` (and
@@ -20136,6 +20192,11 @@ clone_families: CloneFamilyFinding[]
 mirrored_directories?: MirroredDirectory[]
 stats: DuplicationStats
 /**
+ * Report-only, non-gating test-harness duplication summary and clone
+ * groups. Present only when `duplication.tests.profile` is `"report-only"`.
+ */
+test_harness_profile?: (TestHarnessDuplicationPayload | null)
+/**
  * Set only by `fallow audit` with a base: the clone groups whose
  * instances overlap, graded as one finding each. The new-only gate
  * counts these regions.
@@ -20284,6 +20345,14 @@ line_count: number
  * Lowest all-pairs similarity for a near-miss clone group.
  */
 similarity?: number
+/**
+ * Whether the instances of this clone group have drifted from one another.
+ */
+drifted?: boolean
+/**
+ * Normalized divergence score in `(0.0, 1.0]` for drifted clone groups.
+ */
+drift_score?: number
 location: CloneLocation
 /**
  * The severity of the whole group across all owners.
@@ -25191,6 +25260,11 @@ clone_families: CloneFamilyFinding[]
  */
 mirrored_directories?: MirroredDirectory[]
 stats: DuplicationStats
+/**
+ * Report-only, non-gating test-harness duplication summary and clone
+ * groups. Present only when `duplication.tests.profile` is `"report-only"`.
+ */
+test_harness_profile?: (TestHarnessDuplicationPayload | null)
 /**
  * Set only by `fallow audit` with a base: the clone groups whose
  * instances overlap, graded as one finding each. The new-only gate
@@ -34122,6 +34196,14 @@ line_count: number
  * Lowest all-pairs similarity for a near-miss clone group.
  */
 similarity?: number
+/**
+ * Whether the instances of this clone group have drifted from one another.
+ */
+drifted?: boolean
+/**
+ * Normalized divergence score in `(0.0, 1.0]` for drifted clone groups.
+ */
+drift_score?: number
 location: CloneLocation
 /**
  * The severity of the whole group across all owners.
