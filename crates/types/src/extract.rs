@@ -39,6 +39,10 @@ crate::flag_set! {
         PARSE_PANICKED,
         /// `true` when the file nests too deep to parse, so it was not parsed.
         PARSE_NESTING_TOO_DEEP,
+        /// `true` when the module contains an opaque `import()` or `require()`
+        /// call whose specifier cannot be resolved statically, regardless of
+        /// whether its return value is used or discarded.
+        HAS_OPAQUE_MODULE_LOAD,
     }
 }
 
@@ -205,6 +209,14 @@ impl ModuleInfo {
     pub const fn has_angular_component_template_url(&self) -> bool {
         self.module_flags
             .contains(ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL)
+    }
+
+    /// Whether the module contains an opaque dynamic `import()` or `require()`
+    /// call, regardless of whether its return value is used or discarded.
+    #[must_use]
+    pub const fn has_opaque_module_load(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::HAS_OPAQUE_MODULE_LOAD)
     }
 
     /// Whether the parser stopped before it could finish the file.

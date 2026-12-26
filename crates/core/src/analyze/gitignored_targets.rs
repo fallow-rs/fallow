@@ -70,6 +70,22 @@ impl<'a> GitignoredTargets<'a> {
         !paths.is_empty() && paths.iter().all(|path| self.ignores_missing_path(path))
     }
 
+    /// Return `true` when the exact `target` path does not exist on disk and
+    /// an ignore rule of the repository ignores `target` or one of its parent
+    /// directories. Unlike [`Self::ignores_missing_paths`], this does not probe
+    /// sibling extension candidates, so a partly built output directory (for
+    /// example `dist/foo.d.ts` present while `dist/foo.js` is absent) still
+    /// treats the missing `dist/foo.js` as gitignored.
+    pub(super) fn is_gitignored_path(&mut self, target: &Path) -> bool {
+        let Some(repo_root) = self.repo_root() else {
+            return false;
+        };
+        if !target.starts_with(&repo_root) || target.exists() {
+            return false;
+        }
+        self.matches_ignore_rule(target, &repo_root)
+    }
+
     /// Return `true` when `target`, or a file that the resolver tries for
     /// it, is a missing path that an ignore rule of the repository ignores.
     ///

@@ -343,6 +343,8 @@
             "test-only-export": true,
             "test-only-file": true,
             "unconsumed-workspace-export": true,
+            "unused-package-import": true,
+            "missing-package-target": true,
             "low-signal-test": true,
             "unused-namespace-member": true,
             "unused-store-member": true,
@@ -485,6 +487,12 @@
               "type": "boolean"
             },
             "unconsumed-workspace-export": {
+              "type": "boolean"
+            },
+            "unused-package-import": {
+              "type": "boolean"
+            },
+            "missing-package-target": {
               "type": "boolean"
             },
             "low-signal-test": {

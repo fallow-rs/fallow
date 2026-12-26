@@ -188,6 +188,16 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"This rule is off by default. Set only_rules to ["unconsumed-workspace-export"] to enable it. Inspects concrete subpaths in package.json#exports of private workspaces (not matched by publicPackages). Remove unused subpaths or add the package to publicPackages."#,
     },
     ToolGuideSection {
+        topic: "unused_package_imports",
+        summary: "Unused #... keys in package.json#imports.",
+        detail: r#"This rule is off by default. Set only_rules to ["unused-package-import"] to enable it. Reports #... keys in package.json#imports that no file in the owning package imports. Skipped in production mode. Remove the unused key from package.json#imports."#,
+    },
+    ToolGuideSection {
+        topic: "missing_package_targets",
+        summary: "Missing local target files referenced by package.json#imports or package.json#exports.",
+        detail: r#"This rule is off by default. Set only_rules to ["missing-package-target"] to enable it. Reports concrete local target paths (./...) in package.json#imports or package.json#exports that do not exist on disk and map to no source file or gitignored build output. Update the path, create the file, or remove the stale entry."#,
+    },
+    ToolGuideSection {
         topic: "low_signal_tests",
         summary: "Tests that provide weak or noisy verification signal.",
         detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for eight default categories: empty-test-body, smoke, discarded-test-result, no-production-reach, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case, plus opt-in unguarded-assertion-loop (enabled only when listed in lowSignalTests.categories). Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,

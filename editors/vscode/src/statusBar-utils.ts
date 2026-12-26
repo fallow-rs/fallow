@@ -62,6 +62,8 @@ export interface AnalysisCompleteParams {
   testOnlyExports?: number;
   testOnlyFiles?: number;
   unconsumedWorkspaceExports?: number;
+  unusedPackageImports?: number;
+  missingPackageTargets?: number;
   lowSignalTests?: number;
   unusedStoreMembers?: number;
   unusedServerActions?: number;
@@ -337,6 +339,16 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
     count: "unconsumedWorkspaceExports",
     icon: "$(warning)",
     label: "unconsumed workspace exports",
+  },
+  {
+    count: "unusedPackageImports",
+    icon: "$(warning)",
+    label: "unused package imports",
+  },
+  {
+    count: "missingPackageTargets",
+    icon: "$(warning)",
+    label: "missing package targets",
   },
   { count: "lowSignalTests", icon: "$(warning)", label: "low-signal tests" },
   { count: "unusedStoreMembers", icon: "$(info)", label: "unused store members" },

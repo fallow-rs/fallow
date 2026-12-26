@@ -3043,12 +3043,7 @@ fn collect_dead_code_rules(
     for t in &results.test_only_exports {
         insert_matching_rule(rules, &t.export.path, root, resolver);
     }
-    for t in &results.test_only_files {
-        insert_matching_rule(rules, &t.file.path, root, resolver);
-    }
-    for u in &results.unconsumed_workspace_exports {
-        insert_matching_rule(rules, &u.export.path, root, resolver);
-    }
+    members::collect_test_and_package_rules(rules, results, root, resolver);
     for t in &results.low_signal_tests {
         insert_matching_rule(rules, &t.test.path, root, resolver);
     }

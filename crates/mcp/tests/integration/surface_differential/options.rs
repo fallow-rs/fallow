@@ -44,6 +44,8 @@ const CASES: &[Case] = &[
         r#""warn""#,
         "dead-code",
     ),
+    ("rules.unused-package-import", r#""warn""#, "dead-code"),
+    ("rules.missing-package-target", r#""warn""#, "dead-code"),
     ("rules.unused-export", r#""off""#, "dead-code"),
 ];
 
@@ -251,7 +253,11 @@ fn project() -> Project {
             "name": "@options/shared",
             "private": true,
             "exports": {
-                "./legacy": "./src/legacy.ts"
+                "./legacy": "./src/legacy.ts",
+                "./missing": "./src/missing.ts"
+            },
+            "imports": {
+                "#unused": "./src/legacy.ts"
             }
         }))
         .expect("serialize workspace package.json"),

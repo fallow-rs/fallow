@@ -95,6 +95,8 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     collect_test_only_exports(env, out);
     collect_test_only_files(env, out);
     collect_unconsumed_workspace_exports(env, out);
+    collect_unused_package_imports(env, out);
+    collect_missing_package_targets(env, out);
     collect_low_signal_tests(env, out);
 }
 
@@ -219,6 +221,42 @@ fn collect_unconsumed_workspace_exports(env: &Value, out: &mut Vec<Annotation>) 
             format!(
                 "workspace export '{}' in {} is not consumed by any other workspace.\n\nRemove the unused subpath entry from package.json#exports, or add the package to publicPackages.",
                 s(it, "subpath"),
+                s(it, "package_name"),
+            )
+        },
+    );
+}
+
+fn collect_unused_package_imports(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "unused_package_imports",
+        "Unused package import",
+        Anchor::line_only,
+        |it| {
+            format!(
+                "package.json #imports key '{}' in {} is unused.\n\nRemove the unused entry from package.json#imports.",
+                s(it, "specifier"),
+                s(it, "package_name"),
+            )
+        },
+    );
+}
+
+fn collect_missing_package_targets(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "missing_package_targets",
+        "Missing package target",
+        Anchor::line_only,
+        |it| {
+            format!(
+                "package.json {} target '{}' for '{}' in {} does not exist.\n\nUpdate the target path, create the missing file, or remove the stale entry.",
+                s(it, "field"),
+                s(it, "target"),
+                s(it, "specifier"),
                 s(it, "package_name"),
             )
         },

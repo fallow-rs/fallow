@@ -675,6 +675,8 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
       "test-only-export",
       "test-only-file",
       "unconsumed-workspace-export",
+      "unused-package-import",
+      "missing-package-target",
       "low-signal-test",
       "unused-store-member",
       "unused-server-action",

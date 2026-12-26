@@ -169,6 +169,15 @@ pub struct CheckSummary {
     /// when zero, because the rule is `off` by default.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub unconsumed_workspace_exports: usize,
+    /// Unused `package.json#imports` keys. Omitted when zero, because the rule
+    /// is `off` by default.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub unused_package_imports: usize,
+    /// Missing target files referenced by `package.json#imports` or
+    /// `package.json#exports`. Omitted when zero, because the rule is `off` by
+    /// default.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub missing_package_targets: usize,
     /// Low-signal test findings. Omitted when zero, because the rule is `off`
     /// by default.
     #[serde(default, skip_serializing_if = "zero_count")]

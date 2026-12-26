@@ -1,0 +1,5 @@
+{
+  "rules": {
+    "missing-package-target": "warn"
+  }
+}

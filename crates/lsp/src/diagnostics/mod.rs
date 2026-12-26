@@ -132,6 +132,8 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     test_only_exports::push_test_only_export_diagnostics(&mut map, results, &mut mapper);
     test_only_exports::push_test_only_file_diagnostics(&mut map, results);
     test_only_exports::push_unconsumed_workspace_export_diagnostics(&mut map, results, &mut mapper);
+    test_only_exports::push_unused_package_import_diagnostics(&mut map, results, &mut mapper);
+    test_only_exports::push_missing_package_target_diagnostics(&mut map, results, &mut mapper);
     low_signal_tests::push_low_signal_test_diagnostics(&mut map, results, &mut mapper);
     absent_props::push_absent_prop_diagnostics(&mut map, results, &mut mapper);
     constant_parameters::push_constant_parameter_diagnostics(&mut map, results, &mut mapper);
@@ -545,6 +547,8 @@ mod severity_gate {
             test_only_exports: _,
             test_only_files: _,
             unconsumed_workspace_exports: _,
+            unused_package_imports: _,
+            missing_package_targets: _,
             low_signal_tests: _,
             unresolved_imports: _,
             unlisted_dependencies: _,

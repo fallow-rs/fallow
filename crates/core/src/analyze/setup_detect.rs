@@ -148,6 +148,10 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Setup
     results.test_only_files = test_only_file_detector::run_test_only_file_detector(detector_input);
     results.unconsumed_workspace_exports =
         unconsumed_workspace_exports::run_unconsumed_workspace_export_detector(detector_input);
+    results.unused_package_imports =
+        package_imports::run_unused_package_import_detector(detector_input);
+    results.missing_package_targets =
+        package_imports::run_missing_package_target_detector(detector_input);
     results.low_signal_tests =
         super::low_signal_tests::run_low_signal_test_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);

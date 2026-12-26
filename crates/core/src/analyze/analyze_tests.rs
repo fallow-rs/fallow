@@ -180,6 +180,8 @@ mod orchestration {
         test_only_exports: Severity::Off,
         test_only_files: Severity::Off,
         unconsumed_workspace_exports: Severity::Off,
+        unused_package_imports: Severity::Off,
+        missing_package_targets: Severity::Off,
         low_signal_tests: Severity::Off,
         unused_store_members: Severity::Off,
         unprovided_injects: Severity::Off,

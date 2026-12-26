@@ -328,6 +328,10 @@ impl ModuleInfoExtractor {
                 ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
                 self.flags
                     .contains(crate::visitor::VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
+            )
+            .with_value(
+                ModuleFlags::HAS_OPAQUE_MODULE_LOAD,
+                self.opaque_loads.has_any(),
             ),
             content_hash,
             parse_error_count: 0, // Set by the parse layer.
@@ -471,6 +475,7 @@ impl ModuleInfoExtractor {
                 HAS_ANGULAR_COMPONENT_TEMPLATE_URL: self
                     .flags
                     .contains(crate::visitor::VisitorFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL),
+                HAS_OPAQUE_MODULE_LOAD: self.opaque_loads.has_any(),
             }));
         info.class_heritage.append(&mut self.class_heritage);
         if !exported_factory_returns.is_empty() {

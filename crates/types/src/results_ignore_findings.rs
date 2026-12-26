@@ -56,6 +56,8 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         // Always visible: manifest-owned package and catalog findings.
         unused_dependencies: _unused_dependencies,
         unconsumed_workspace_exports: _unconsumed_workspace_exports,
+        unused_package_imports: _unused_package_imports,
+        missing_package_targets: _missing_package_targets,
         unused_dev_dependencies: _unused_dev_dependencies,
         unused_optional_dependencies: _unused_optional_dependencies,
         type_only_dependencies: _type_only_dependencies,

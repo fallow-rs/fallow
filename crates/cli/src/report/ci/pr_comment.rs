@@ -987,6 +987,8 @@ mod tests {
             "fallow/test-only-export",
             "fallow/test-only-file",
             "fallow/unconsumed-workspace-export",
+            "fallow/unused-package-import",
+            "fallow/missing-package-target",
             "fallow/low-signal-test",
             "fallow/unused-store-member",
             "fallow/unresolved-import",

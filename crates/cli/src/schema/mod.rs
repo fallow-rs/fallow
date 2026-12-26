@@ -477,6 +477,16 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
                 "Opt-in monorepo hygiene check for private workspace package.json#exports; the rule defaults to off.",
             );
         }
+        "unused-package-import" => {
+            m.note = Some(
+                "Opt-in check for unused package.json#imports keys; the rule defaults to off. Production mode skips this rule.",
+            );
+        }
+        "missing-package-target" => {
+            m.note = Some(
+                "Opt-in check for missing local target files in package.json#imports and package.json#exports; the rule defaults to off.",
+            );
+        }
         "low-signal-test" => {
             m.note = Some(
                 "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",

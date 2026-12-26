@@ -261,6 +261,7 @@ mod override_files_unmatched_tests;
 mod override_rule_ineffective_tests;
 mod package_baselines_tests;
 mod package_cycle_tests;
+mod package_imports_tests;
 mod parse_error_gate_tests;
 mod peer_dependency_credit_tests;
 mod permutation;

@@ -164,6 +164,8 @@ impl super::BaselineData {
             + self.test_only_exports.len()
             + self.test_only_files.len()
             + self.unconsumed_workspace_exports.len()
+            + self.unused_package_imports.len()
+            + self.missing_package_targets.len()
             + self.low_signal_tests.len()
             + self.unprovided_injects.len()
             + self.unrendered_components.len()

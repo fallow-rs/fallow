@@ -1377,8 +1377,11 @@ impl<'a> ModuleInfoExtractor {
             }
             Expression::BinaryExpression(bin) if bin.operator == BinaryOperator::Addition => {
                 if let Some((prefix, suffix)) = extract_concat_parts(bin)
-                    && (prefix.starts_with("./") || prefix.starts_with("../"))
+                    && (prefix.starts_with("./")
+                        || prefix.starts_with("../")
+                        || prefix.starts_with('#'))
                 {
+                    let is_package_import = prefix.starts_with('#');
                     self.dynamic_import_patterns.push(DynamicImportPattern {
                         prefix,
                         suffix,
@@ -1387,6 +1390,9 @@ impl<'a> ModuleInfoExtractor {
                         excludes: Vec::new(),
                         imported_name: ImportedName::Namespace,
                     });
+                    if is_package_import {
+                        self.mark_opaque_module_load(span);
+                    }
                 } else if !loads_data_file(source) {
                     self.mark_opaque_module_load(span);
                 }
@@ -1396,17 +1402,20 @@ impl<'a> ModuleInfoExtractor {
     }
 
     /// Record a dynamic-import glob pattern from an interpolated template
-    /// literal (`import(\`./views/${name}.js\`)`): a relative-prefixed quasi
-    /// becomes a `DynamicImportPattern`; multiple interpolations widen the
-    /// prefix with a recursive `**/` segment. Returns `false` when the first
-    /// quasi is not relative and the template gives no pattern.
+    /// literal (`import(\`./views/${name}.js\`)` or `import(\`#locales/${lang}.js\`)`):
+    /// a relative-prefixed or `#`-prefixed quasi becomes a `DynamicImportPattern`;
+    /// multiple interpolations widen the prefix with a recursive `**/` segment.
+    /// `#`-prefixed templates also mark an opaque module load so analyses that
+    /// rely on complete static call graphs abstain. Returns `false` when the
+    /// first quasi is neither relative nor `#`-prefixed.
     fn record_dynamic_import_template_pattern(
         &mut self,
         tpl: &TemplateLiteral<'a>,
         span: Span,
     ) -> bool {
         let first_quasi = escape_glob_literal(&tpl.quasis[0].value.raw);
-        if !(first_quasi.starts_with("./") || first_quasi.starts_with("../")) {
+        let is_package_import = first_quasi.starts_with('#');
+        if !(first_quasi.starts_with("./") || first_quasi.starts_with("../") || is_package_import) {
             return false;
         }
         let prefix = if tpl.expressions.len() > 1 {
@@ -1429,6 +1438,9 @@ impl<'a> ModuleInfoExtractor {
             excludes: Vec::new(),
             imported_name: ImportedName::Namespace,
         });
+        if is_package_import {
+            self.mark_opaque_module_load(span);
+        }
         true
     }
 }

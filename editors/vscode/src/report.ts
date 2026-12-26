@@ -21,6 +21,8 @@ export const LEGACY_COLLECTIONS = {
   "test-only-export": "test_only_exports",
   "test-only-file": "test_only_files",
   "unconsumed-workspace-export": "unconsumed_workspace_exports",
+  "unused-package-import": "unused_package_imports",
+  "missing-package-target": "missing_package_targets",
   "low-signal-test": "low_signal_tests",
   "unused-namespace-member": "unused_namespace_members",
   "unresolved-import": "unresolved_imports",

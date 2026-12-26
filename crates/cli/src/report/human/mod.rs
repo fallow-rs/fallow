@@ -205,6 +205,14 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "Concrete package.json#exports subpaths of private workspaces that no other workspace imports",
             "https://fallow.tools/docs/rules/unconsumed-workspace-export/",
         )),
+        "Unused package imports" => Some((
+            "Unused #... keys in package.json#imports",
+            "https://fallow.tools/docs/rules/unused-package-import/",
+        )),
+        "Missing package targets" => Some((
+            "Missing local target files referenced by package.json#imports or package.json#exports",
+            "https://fallow.tools/docs/rules/missing-package-target/",
+        )),
         "Low-signal tests" => Some((
             "Tests with weak or noisy verification signal",
             "https://fallow.tools/docs/rules/low-signal-test/",
@@ -403,6 +411,8 @@ fn section_finding_kind(title: &str) -> Option<Rule> {
         "Test-only exports" => Rule::TestOnlyExport,
         "Test-only files" => Rule::TestOnlyFile,
         "Unconsumed workspace exports" => Rule::UnconsumedWorkspaceExport,
+        "Unused package imports" => Rule::UnusedPackageImport,
+        "Missing package targets" => Rule::MissingPackageTarget,
         "Low-signal tests" => Rule::LowSignalTest,
         "Unused store members" => Rule::UnusedStoreMember,
         "Unresolved imports" => Rule::UnresolvedImport,

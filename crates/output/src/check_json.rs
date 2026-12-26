@@ -198,6 +198,8 @@ macro_rules! check_arrays {
         $visit!(test_only_exports, optional);
         $visit!(test_only_files, optional);
         $visit!(unconsumed_workspace_exports, optional);
+        $visit!(unused_package_imports, optional);
+        $visit!(missing_package_targets, optional);
         $visit!(low_signal_tests, optional);
         $visit!(unused_store_members, optional);
         $visit!(unresolved_imports);

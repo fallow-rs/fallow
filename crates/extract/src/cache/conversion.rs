@@ -96,6 +96,7 @@ payload! {
         parse_error_count: u32,
         parse_panicked: bool => PARSE_PANICKED,
         parse_nesting_too_deep: bool => PARSE_NESTING_TOO_DEEP,
+        has_opaque_module_load: bool => HAS_OPAQUE_MODULE_LOAD,
         declaration_scope: fallow_types::extract::DeclarationScope,
     }
     lists {
@@ -291,6 +292,10 @@ fn restore(
             .with_value(
                 ModuleFlags::PARSE_NESTING_TOO_DEEP,
                 payload.parse_nesting_too_deep,
+            )
+            .with_value(
+                ModuleFlags::HAS_OPAQUE_MODULE_LOAD,
+                payload.has_opaque_module_load,
             ),
         parse_error_count: payload.parse_error_count,
         unused_import_bindings: payload.unused_import_bindings.into_vec(),

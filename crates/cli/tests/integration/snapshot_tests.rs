@@ -617,12 +617,6 @@ fn mixed_severity_rules() -> RulesConfig {
         unused_enum_members: fallow_config::Severity::Warn,
         unused_class_members: fallow_config::Severity::Warn,
         unused_namespace_members: fallow_config::Severity::Warn,
-        unused_protected_class_members: fallow_config::Severity::Off,
-        namespace_escapes: fallow_config::Severity::Off,
-        test_only_exports: fallow_config::Severity::Off,
-        test_only_files: fallow_config::Severity::Off,
-        unconsumed_workspace_exports: fallow_config::Severity::Off,
-        low_signal_tests: fallow_config::Severity::Off,
         unused_store_members: fallow_config::Severity::Warn,
         unprovided_injects: fallow_config::Severity::Warn,
         unrendered_components: fallow_config::Severity::Warn,
@@ -691,6 +685,7 @@ fn mixed_severity_rules() -> RulesConfig {
         diverged_clone_sibling: fallow_config::Severity::Warn,
         introduced_clone_group: fallow_config::Severity::Warn,
         added_dependency: fallow_config::Severity::Warn,
+        ..RulesConfig::default()
     }
 }
 

@@ -755,6 +755,8 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
         )],
         test_only_files: vec![],
         unconsumed_workspace_exports: vec![],
+        unused_package_imports: vec![],
+        missing_package_targets: vec![],
         low_signal_tests: vec![super::editor_results::LowSignalTestFinding::with_actions(
             super::editor_results::LowSignalTest {
                 path: "/f.test.ts".into(),

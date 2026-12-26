@@ -800,6 +800,15 @@ fn warn_test_side_filters_in_production(filters: &FindingFilters) {
     if filters
         .selection
         .explicit()
+        .includes(Selector::UnusedPackageImports)
+    {
+        errln!(
+            "Warning: --only-rules unused-package-import finds nothing in production mode. Run without --production to check unused package.json#imports keys."
+        );
+    }
+    if filters
+        .selection
+        .explicit()
         .includes(Selector::LowSignalTests)
     {
         errln!(

@@ -26,6 +26,18 @@ pub(super) fn push_test_and_workspace_findings(
         root,
         rules.unconsumed_workspace_exports,
     );
+    push_unused_package_import_findings(
+        cc_rows,
+        &results.unused_package_imports,
+        root,
+        rules.unused_package_imports,
+    );
+    push_missing_package_target_findings(
+        cc_rows,
+        &results.missing_package_targets,
+        root,
+        rules.missing_package_targets,
+    );
     low_signal_test::push_low_signal_test_findings(
         cc_rows,
         &results.low_signal_tests,
@@ -127,6 +139,74 @@ pub(super) fn push_unconsumed_workspace_export_findings(
                 category: "Clarity",
                 path: &path,
                 begin_line: Some(export.line),
+                fingerprint: &fp,
+            },
+        ));
+    }
+}
+
+fn push_unused_package_import_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    imports: &[fallow_types::output_dead_code::UnusedPackageImportFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for entry in imports {
+        let level = finding_codeclimate(entry, severity);
+        let import = &entry.import;
+        let path = cc_path(&import.path, root);
+        let fp = codeclimate_fingerprint_hash(&[
+            "fallow/unused-package-import",
+            &path,
+            &import.package_name,
+            &import.specifier,
+        ]);
+        cc_rows.push(dead_code_finding(
+            entry.finding_id.as_deref(),
+            entry.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/unused-package-import",
+                description: &import.message(),
+                severity: level,
+                category: "Clarity",
+                path: &path,
+                begin_line: Some(import.line),
+                fingerprint: &fp,
+            },
+        ));
+    }
+}
+
+fn push_missing_package_target_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    targets: &[fallow_types::output_dead_code::MissingPackageTargetFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for entry in targets {
+        let level = finding_codeclimate(entry, severity);
+        let target = &entry.target;
+        let path = cc_path(&target.path, root);
+        let fp = codeclimate_fingerprint_hash(&[
+            "fallow/missing-package-target",
+            &path,
+            &target.package_name,
+            &target.field,
+            &target.specifier,
+            &target.target,
+        ]);
+        cc_rows.push(dead_code_finding(
+            entry.finding_id.as_deref(),
+            entry.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/missing-package-target",
+                description: &target.message(),
+                severity: level,
+                category: "Bug Risk",
+                path: &path,
+                begin_line: Some(target.line),
                 fingerprint: &fp,
             },
         ));

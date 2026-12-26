@@ -1067,7 +1067,7 @@ impl FallowLspServer {
                     // before this point is covered by this run, and an event
                     // after it arms one new task, which waits for this run.
                     self.debounce_armed.store(false, Ordering::SeqCst);
-                    self.run_analysis_locked(guard).await;
+                    Box::pin(self.run_analysis_locked(guard)).await;
                     return;
                 }
                 None => {
@@ -1249,8 +1249,7 @@ impl FallowLspServer {
             return;
         }
 
-        self.run_analysis_locked(self.analysis_guard.lock().await)
-            .await;
+        Box::pin(self.run_analysis_locked(self.analysis_guard.lock().await)).await;
     }
 
     fn skip_analysis(&self, checked_epoch: u64) {

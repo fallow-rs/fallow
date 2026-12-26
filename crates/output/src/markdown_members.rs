@@ -79,6 +79,24 @@ pub(super) fn push_markdown_member_sections(
         |t| t.file.path.as_path(),
         |t: &TestOnlyFileFinding| format!(" {}", escape_markdown_inline(&t.file.message())),
     );
+    push_markdown_package_map_sections(out, results, root);
+    markdown_grouped_section(
+        out,
+        &results.low_signal_tests,
+        "Low-signal tests",
+        root,
+        |t| t.test.path.as_path(),
+        |t: &LowSignalTestFinding| {
+            format!(
+                ":{} {}",
+                t.test.line,
+                escape_markdown_inline(&t.test.message())
+            )
+        },
+    );
+}
+
+fn push_markdown_package_map_sections(out: &mut String, results: &AnalysisResults, root: &Path) {
     markdown_grouped_section(
         out,
         &results.unconsumed_workspace_exports,
@@ -95,15 +113,29 @@ pub(super) fn push_markdown_member_sections(
     );
     markdown_grouped_section(
         out,
-        &results.low_signal_tests,
-        "Low-signal tests",
+        &results.unused_package_imports,
+        "Unused package imports",
         root,
-        |t| t.test.path.as_path(),
-        |t: &LowSignalTestFinding| {
+        |u| u.import.path.as_path(),
+        |u: &UnusedPackageImportFinding| {
             format!(
                 ":{} {}",
-                t.test.line,
-                escape_markdown_inline(&t.test.message())
+                u.import.line,
+                escape_markdown_inline(&u.import.message())
+            )
+        },
+    );
+    markdown_grouped_section(
+        out,
+        &results.missing_package_targets,
+        "Missing package targets",
+        root,
+        |m| m.target.path.as_path(),
+        |m: &MissingPackageTargetFinding| {
+            format!(
+                ":{} {}",
+                m.target.line,
+                escape_markdown_inline(&m.target.message())
             )
         },
     );

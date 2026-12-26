@@ -209,6 +209,32 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/unused-package-import",
+              "shortDescription": {
+                "text": "Package.json #imports key is not imported by any file in the package"
+              },
+              "fullDescription": {
+                "text": "A `#...` subpath mapping key declared in `package.json#imports` that no file in the owning package imports. Wildcard patterns (`#utils/*`) are credited when any specifier in that package matches them, and `null` restricted keys are skipped. Production mode skips this rule and reports no findings. Defaults to `off`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/unused-package-import/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
+              "id": "fallow/missing-package-target",
+              "shortDescription": {
+                "text": "Target file referenced by package.json imports or exports does not exist"
+              },
+              "fullDescription": {
+                "text": "A local target path (`./...`) referenced by a concrete key in `package.json#imports` or `package.json#exports` that does not exist on disk and does not map to a discovered source file or gitignored build output. Wildcard patterns (`*`), `./package.json`, `null` restricted entries, and bare package specifiers in `#imports` are skipped. Defaults to `off`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/missing-package-target/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
               "id": "fallow/low-signal-test",
               "shortDescription": {
                 "text": "Test provides weak or noisy verification signal"

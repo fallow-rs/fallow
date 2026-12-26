@@ -360,6 +360,8 @@ fn apply_partial_all_fields_set() {
         test_only_exports: Some(Severity::Off),
         test_only_files: Some(Severity::Off),
         unconsumed_workspace_exports: Some(Severity::Off),
+        unused_package_imports: Some(Severity::Off),
+        missing_package_targets: Some(Severity::Off),
         low_signal_tests: Some(Severity::Off),
         unused_store_members: Some(Severity::Off),
         unprovided_injects: Some(Severity::Off),

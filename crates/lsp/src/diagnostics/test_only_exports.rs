@@ -112,3 +112,67 @@ pub fn push_unconsumed_workspace_export_diagnostics(
         map.entry(uri).or_default().push(diagnostic);
     }
 }
+
+/// Push one diagnostic on the `#imports` key line in `package.json` for each
+/// unused package import.
+pub fn push_unused_package_import_diagnostics(
+    map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
+    results: &AnalysisResults,
+    mapper: &mut PositionMapper,
+) {
+    const UNUSED_IMPORT_CODE: &str = "unused-package-import";
+    for finding in &results.unused_package_imports {
+        let Some(uri) = Uri::from_file_path(&finding.import.path) else {
+            continue;
+        };
+        let import = &finding.import;
+        let range =
+            line_range_from_byte_col(mapper, &import.path, import.line.saturating_sub(1), 0);
+        let diagnostic = Diagnostic {
+            range,
+            severity: Some(match finding.effective_severity {
+                Some(EffectiveSeverity::Error) => DiagnosticSeverity::ERROR,
+                _ => DiagnosticSeverity::WARNING,
+            }),
+            source: Some("fallow".to_string()),
+            code: Some(NumberOrString::String(UNUSED_IMPORT_CODE.to_string())),
+            code_description: doc_link_for_code(UNUSED_IMPORT_CODE),
+            message: import.message(),
+            data: finding_data(finding.finding_id.as_deref()),
+            ..Default::default()
+        };
+        map.entry(uri).or_default().push(diagnostic);
+    }
+}
+
+/// Push one diagnostic on the entry line in `package.json` for each missing
+/// package target.
+pub fn push_missing_package_target_diagnostics(
+    map: &mut FxHashMap<Uri, Vec<Diagnostic>>,
+    results: &AnalysisResults,
+    mapper: &mut PositionMapper,
+) {
+    const MISSING_TARGET_CODE: &str = "missing-package-target";
+    for finding in &results.missing_package_targets {
+        let Some(uri) = Uri::from_file_path(&finding.target.path) else {
+            continue;
+        };
+        let target = &finding.target;
+        let range =
+            line_range_from_byte_col(mapper, &target.path, target.line.saturating_sub(1), 0);
+        let diagnostic = Diagnostic {
+            range,
+            severity: Some(match finding.effective_severity {
+                Some(EffectiveSeverity::Error) => DiagnosticSeverity::ERROR,
+                _ => DiagnosticSeverity::WARNING,
+            }),
+            source: Some("fallow".to_string()),
+            code: Some(NumberOrString::String(MISSING_TARGET_CODE.to_string())),
+            code_description: doc_link_for_code(MISSING_TARGET_CODE),
+            message: target.message(),
+            data: finding_data(finding.finding_id.as_deref()),
+            ..Default::default()
+        };
+        map.entry(uri).or_default().push(diagnostic);
+    }
+}

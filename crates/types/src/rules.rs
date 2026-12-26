@@ -172,6 +172,10 @@ selectors! {
             "Only report non-test source files reachable only from test files (enables this opt-in rule).",
         UnconsumedWorkspaceExports unconsumed_workspace_exports "unconsumed-workspace-exports" true
             "Only report concrete package.json#exports subpaths of private workspaces that no other workspace imports (enables this opt-in rule).",
+        UnusedPackageImports unused_package_imports "unused-package-imports" true
+            "Only report unused package.json#imports keys (enables this opt-in rule).",
+        MissingPackageTargets missing_package_targets "missing-package-targets" true
+            "Only report missing target files referenced by package.json#imports or package.json#exports (enables this opt-in rule).",
         LowSignalTests low_signal_tests "low-signal-tests" true
             "Only report low-signal tests (enables this opt-in rule).",
         UnprovidedInjects unprovided_injects "unprovided-injects" false
@@ -501,6 +505,14 @@ rules! {
     }
     UnconsumedWorkspaceExport = 154, "unconsumed-workspace-export", "Unconsumed Workspace Exports", "dependency" {
         selector: Some(Selector::UnconsumedWorkspaceExports), shared_mcp: false, lsp: true,
+        suppress: None,
+    }
+    UnusedPackageImport = 155, "unused-package-import", "Unused Package Imports", "dependency" {
+        selector: Some(Selector::UnusedPackageImports), shared_mcp: false, lsp: true,
+        suppress: None,
+    }
+    MissingPackageTarget = 156, "missing-package-target", "Missing Package Targets", "dependency" {
+        selector: Some(Selector::MissingPackageTargets), shared_mcp: false, lsp: true,
         suppress: None,
     }
     LowSignalTest = 113, "low-signal-test", "Low-Signal Tests", "source" {

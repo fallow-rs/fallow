@@ -39,6 +39,7 @@ mod parallel_detector_results;
 mod plugin_slices;
 mod policy;
 pub use policy::RawCustomPolicyFinding;
+mod package_imports;
 mod post_detect;
 mod predicates;
 mod production_excluded_imports;

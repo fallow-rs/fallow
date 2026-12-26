@@ -203,6 +203,36 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Unused package imports",
+            key: "unused_package_imports",
+            header: "Unused `#...` keys in `package.json#imports`.\n\n| File | Line | Package | Specifier | Target |\n|------|-----:|---------|-----------|--------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} | {} | {} |",
+                    path_cell(it, "path"),
+                    num(it, "line"),
+                    code_cell(it, "package_name"),
+                    code_cell(it, "specifier"),
+                    code_cell(it, "target"),
+                )
+            },
+        },
+        SectionSpec {
+            name: "Missing package targets",
+            key: "missing_package_targets",
+            header: "Missing local target files referenced by `package.json#imports` or `package.json#exports`.\n\n| File | Line | Field | Specifier | Target |\n|------|-----:|-------|-----------|--------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} | {} | {} |",
+                    path_cell(it, "path"),
+                    num(it, "line"),
+                    code_cell(it, "field"),
+                    code_cell(it, "specifier"),
+                    code_cell(it, "target"),
+                )
+            },
+        },
+        SectionSpec {
             name: "Low-signal tests",
             key: "low_signal_tests",
             header: "Tests that provide weak or noisy verification signal.\n\n| File | Line | Category | Evidence |\n|------|-----:|----------|----------|\n",
@@ -408,6 +438,16 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "Unconsumed workspace exports",
         "unconsumed_workspace_exports",
         "unconsumed-workspace-export",
+    ),
+    (
+        "Unused package imports",
+        "unused_package_imports",
+        "unused-package-import",
+    ),
+    (
+        "Missing package targets",
+        "missing_package_targets",
+        "missing-package-target",
     ),
     ("Low-signal tests", "low_signal_tests", "low-signal-test"),
     (

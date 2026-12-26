@@ -21,6 +21,8 @@ pub(super) fn classify_introduced_dead_code_fields(
         test_only_exports: _test_only_exports,
         test_only_files: _test_only_files,
         unconsumed_workspace_exports: _unconsumed_workspace_exports,
+        unused_package_imports: _unused_package_imports,
+        missing_package_targets: _missing_package_targets,
         low_signal_tests: _low_signal_tests,
         unused_store_members: _unused_store_members,
         unresolved_imports: _unresolved_imports,

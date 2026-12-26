@@ -229,6 +229,31 @@ const DEAD_CODE_WIRING = {
       actions: [],
     },
   },
+  "unused-package-import": {
+    field: "unused_package_imports",
+    category: "unused-package-import",
+    finding: {
+      path: "package.json",
+      package_name: "app",
+      specifier: "#legacy",
+      target: "./src/legacy.ts",
+      line: 6,
+      actions: [],
+    },
+  },
+  "missing-package-target": {
+    field: "missing_package_targets",
+    category: "missing-package-target",
+    finding: {
+      path: "package.json",
+      package_name: "app",
+      field: "exports",
+      specifier: "./missing",
+      target: "./src/missing.ts",
+      line: 8,
+      actions: [],
+    },
+  },
   "low-signal-test": {
     field: "low_signal_tests",
     category: "low-signal-test",
