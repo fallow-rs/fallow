@@ -3399,6 +3399,17 @@
           "description": "Aggregate statistics.",
           "$ref": "#/definitions/DuplicationStats"
         },
+        "test_harness_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestHarnessDuplicationProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Report-only, non-gating test-harness duplication summary and clone\ngroups. Present only when `duplication.tests.profile` is `\"report-only\"`."
+        },
         "findings": {
           "type": "array",
           "items": {
@@ -3706,6 +3717,17 @@
           "description": "Aggregate duplication statistics.",
           "$ref": "#/definitions/DuplicationStats"
         },
+        "test_harness_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestHarnessDuplicationPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Report-only, non-gating test-harness duplication summary and clone\ngroups. Present only when `duplication.tests.profile` is `\"report-only\"`."
+        },
         "clone_regions": {
           "type": "array",
           "items": {
@@ -3935,6 +3957,14 @@
         "similarity": {
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group."
+        },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups."
         },
         "location": {
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
@@ -6610,6 +6640,14 @@
         "similarity": {
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group. Exact clone\ngroups omit this field."
+        },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another\n(differing identifiers, literals, type annotations, or edits) rather\nthan being token-identical copies. Omitted when `false`."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:\nhigher values indicate greater divergence between copies. Omitted when\nnot drifted."
         },
         "location": {
           "description": "Where the instances of the group are: `source` when no instance is in\na test file, `test` when every instance is in a test file, and `mixed`\nwhen the group has instances of both kinds.",
@@ -14551,6 +14589,14 @@
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group."
         },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups."
+        },
         "location": {
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
           "$ref": "#/definitions/CloneLocation"
@@ -14724,6 +14770,14 @@
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group. Exact clone\ngroups omit this field."
         },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another\n(differing identifiers, literals, type annotations, or edits) rather\nthan being token-identical copies. Omitted when `false`."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:\nhigher values indicate greater divergence between copies. Omitted when\nnot drifted."
+        },
         "location": {
           "description": "Where the instances of the group are: `source` when no instance is in\na test file, `test` when every instance is in a test file, and `mixed`\nwhen the group has instances of both kinds.",
           "$ref": "#/definitions/CloneLocation"
@@ -14817,6 +14871,17 @@
         "stats": {
           "description": "Aggregate duplication statistics.",
           "$ref": "#/definitions/DuplicationStats"
+        },
+        "test_harness_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestHarnessDuplicationPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Report-only, non-gating test-harness duplication summary and clone\ngroups. Present only when `duplication.tests.profile` is `\"report-only\"`."
         },
         "clone_regions": {
           "type": "array",
@@ -33067,6 +33132,17 @@
         "stats": {
           "description": "Aggregate duplication statistics.",
           "$ref": "#/definitions/DuplicationStats"
+        },
+        "test_harness_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TestHarnessDuplicationPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Report-only, non-gating test-harness duplication summary and clone\ngroups. Present only when `duplication.tests.profile` is `\"report-only\"`."
         },
         "clone_regions": {
           "type": "array",
@@ -55453,6 +55529,84 @@
       ],
       "description": "Wire-shape envelope for an [`UnconsumedWorkspaceExport`] finding under the\n`unconsumed_workspace_exports` key."
     },
+    "TestHarnessDuplicationProfile": {
+      "type": "object",
+      "properties": {
+        "report_only": {
+          "type": "boolean",
+          "description": "Always `true`: test-harness duplication findings never fail\n`duplication.threshold`, `code-duplication`, or `--fail-on-findings`\ngates."
+        },
+        "clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroup"
+          },
+          "description": "Test-only Type-1 and Type-2 clone groups (`location: \"test\"`)."
+        },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroup"
+          },
+          "description": "Test-only advisory Type-3 near-miss clone groups (`location: \"test\"`)."
+        },
+        "stats": {
+          "description": "Aggregate duplication statistics measured across test files only.",
+          "$ref": "#/definitions/DuplicationStats"
+        },
+        "mixed_test_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Test-side file paths referenced by `mixed` clone groups in the report,\nsorted for deterministic output. Used when recomputing production-only\ncoverage so test instances never count against production totals.\nOmitted when empty."
+        }
+      },
+      "required": [
+        "stats"
+      ],
+      "description": "Report-only, non-gating duplication results for test-only clone groups\n(`location: \"test\"`), emitted when `duplication.tests.profile` is\n`\"report-only\"`."
+    },
+    "TestHarnessDuplicationPayload": {
+      "type": "object",
+      "properties": {
+        "report_only": {
+          "type": "boolean",
+          "description": "Always `true`: test-harness duplication findings never fail\n`duplication.threshold`, `code-duplication`, or `--fail-on-findings`\ngates."
+        },
+        "clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroupFinding"
+          },
+          "description": "Test-only Type-1 and Type-2 clone groups (`location: \"test\"`), each\nwrapped with typed actions."
+        },
+        "near_clone_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/CloneGroupFinding"
+          },
+          "description": "Test-only advisory Type-3 near-miss clone groups (`location: \"test\"`)."
+        },
+        "stats": {
+          "description": "Aggregate duplication statistics measured across test files only.",
+          "$ref": "#/definitions/DuplicationStats"
+        },
+        "mixed_test_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Test-side file paths referenced by `mixed` clone groups in the report.\nOmitted when empty."
+        }
+      },
+      "required": [
+        "report_only",
+        "clone_groups",
+        "stats"
+      ],
+      "description": "Wire-shape payload for the report-only, non-gating test-harness duplication\nprofile emitted when `duplication.tests.profile` is `\"report-only\"`."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -62409,6 +62563,14 @@
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group. Exact clone\ngroups omit this field."
         },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another\n(differing identifiers, literals, type annotations, or edits) rather\nthan being token-identical copies. Omitted when `false`."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups:\nhigher values indicate greater divergence between copies. Omitted when\nnot drifted."
+        },
         "location": {
           "description": "Where the instances of the group are: `source` when no instance is in\na test file, `test` when every instance is in a test file, and `mixed`\nwhen the group has instances of both kinds.",
           "$ref": "#/definitions/CloneLocation"
@@ -62657,6 +62819,14 @@
         "similarity": {
           "type": "number",
           "description": "Lowest all-pairs similarity for a near-miss clone group."
+        },
+        "drifted": {
+          "type": "boolean",
+          "description": "Whether the instances of this clone group have drifted from one another."
+        },
+        "drift_score": {
+          "type": "number",
+          "description": "Normalized divergence score in `(0.0, 1.0]` for drifted clone groups."
         },
         "location": {
           "description": "Where the instances of the group are: `source`, `test` or `mixed`.",
