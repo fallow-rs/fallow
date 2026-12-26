@@ -582,12 +582,70 @@ fn extract_jest_setup_files(
         ));
     }
 
-    if result.entry_patterns.is_empty()
-        && let Some(regex) = ast.string(&["testRegex"])
-        && let Some(glob) = test_regex_to_glob(&regex).or_else(|| literal_suffix_glob(&regex))
-    {
-        result.push_entry_pattern(glob);
+    if result.entry_patterns.is_empty() {
+        add_test_regex_entries(&ast.string_or_array(&["testRegex"]), result);
     }
+}
+
+fn add_test_regex_entries(expressions: &[String], result: &mut PluginResult) {
+    let mut needs_defaults = false;
+    for regex in expressions {
+        if let Some(glob) = test_regex_to_glob(regex).or_else(|| literal_suffix_glob(regex)) {
+            result.push_entry_pattern(glob);
+        } else {
+            needs_defaults = true;
+        }
+    }
+    // An unsupported alternative must not lose the default tests just
+    // because another expression in the array translated successfully.
+    if needs_defaults && !result.entry_patterns.is_empty() {
+        result.extend_entry_patterns(
+            DEFAULT_TEST_ENTRY_PATTERNS
+                .iter()
+                .copied()
+                .filter(|p| *p != MOCK_ENTRY_PATTERN),
+        );
+    }
+}
+
+/// Module suffixes such as `\.test\.m?js$` and `test.mts$`. The optional
+/// directory group before `.*` adds no constraint because `.*` spans slashes.
+fn module_test_glob(regex: &str, literal_prefix: &str) -> Option<String> {
+    let (directory, pattern) =
+        regex.split_at(literal_prefix.rfind('/').map_or(0, |index| index + 1));
+    let (wildcard, tail) = if let Some(tail) = pattern
+        .strip_prefix("(.*?/)?.*")
+        .or_else(|| pattern.strip_prefix(".*"))
+    {
+        ("**/*", tail)
+    } else if directory.is_empty() {
+        ("**/*", pattern)
+    } else {
+        ("", pattern)
+    };
+    let (name, extension) = tail.strip_suffix('$')?.rsplit_once('.')?;
+    let extension = match extension {
+        "m?ts" => "{ts,mts}",
+        "m?js" => "{js,mjs}",
+        "c?ts" => "{ts,cts}",
+        "c?js" => "{js,cjs}",
+        "mts" | "mjs" | "cts" | "cjs" => extension,
+        _ => return None,
+    };
+    let (name, separator) = name
+        .strip_suffix('\\')
+        .map_or((name, "?"), |stem| (stem, "."));
+    let (name, dot) = name
+        .strip_prefix(r"\.")
+        .map_or((name, ""), |stem| (stem, "."));
+    let name = match name {
+        "(test|spec)" | "(spec|test)" => "{test,spec}",
+        "test" | "spec" => name,
+        _ => return None,
+    };
+    Some(format!(
+        "{directory}{wildcard}{dot}{name}{separator}{extension}"
+    ))
 }
 
 /// Best-effort conversion of a Jest `testRegex` to a glob pattern.
@@ -601,6 +659,10 @@ fn test_regex_to_glob(regex: &str) -> Option<String> {
         .find(|c: char| meta_chars.contains(&c))
         .unwrap_or(regex.len());
     let prefix = &regex[..prefix_end];
+
+    if let Some(glob) = module_test_glob(regex, prefix) {
+        return Some(glob);
+    }
 
     if prefix.is_empty() || !prefix.contains('/') || !prefix.ends_with('/') {
         return None;
@@ -634,9 +696,8 @@ fn test_regex_to_glob(regex: &str) -> Option<String> {
 }
 
 /// Glob for a `testRegex` that is only a literal file suffix such as
-/// `\\.integration-spec\\.ts$`, which maps to `**/*.integration-spec.ts`. Returns `None` for a suffix that the default
-/// `.test` and `.spec` entry patterns already match, and for any regex with
-/// other metacharacters.
+/// `\\.integration-spec\\.ts$`, which maps to `**/*.integration-spec.ts`. Keep the exact suffix in an array
+/// so one ordinary test pattern does not enable every default.
 fn literal_suffix_glob(regex: &str) -> Option<String> {
     let tail = regex
         .strip_prefix(".*")
@@ -650,9 +711,6 @@ fn literal_suffix_glob(regex: &str) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
     if segments.len() < 2 || !segments.iter().all(literal) {
-        return None;
-    }
-    if matches!(segments[segments.len() - 2], "test" | "spec") {
         return None;
     }
     Some(format!("**/*.{}", segments.join(".")))
@@ -939,11 +997,23 @@ mod tests {
     }
 
     #[test]
+    fn mixed_test_regex_array_keeps_defaults_for_an_untranslated_expression() {
+        let mut result = PluginResult::default();
+        add_test_regex_entries(
+            &[r".*\.test\.mjs$".into(), r".*\.(test|spec)\.tsx?$".into()],
+            &mut result,
+        );
+        assert!(super::super::entry_rules_match(&result, "index.test.mjs"));
+        assert!(super::super::entry_rules_match(&result, "index.spec.tsx"));
+        assert!(!super::super::entry_rules_match(&result, "helper.mjs"));
+    }
+
+    #[test]
     fn test_regex_without_directory_prefix() {
         assert_eq!(
             test_regex_to_glob(r".*\.test\.ts$"),
             None,
-            "regex without directory prefix should return None (same as defaults)"
+            "a plain suffix without a directory goes to literal_suffix_glob"
         );
     }
 
@@ -973,9 +1043,24 @@ mod tests {
     }
 
     #[test]
-    fn test_regex_literal_suffix_covered_by_defaults_stays_default() {
-        assert_eq!(literal_suffix_glob(r".*\.spec\.ts$"), None);
+    fn test_regex_literal_suffix_keeps_the_extension() {
+        assert_eq!(
+            literal_suffix_glob(r".*\.spec\.ts$").as_deref(),
+            Some("**/*.spec.ts")
+        );
         assert_eq!(literal_suffix_glob(r".*\.(test|spec)\.tsx?$"), None);
+    }
+
+    #[test]
+    fn test_regex_fixed_module_name_stays_in_its_directory() {
+        assert_eq!(
+            test_regex_to_glob(r"unit/(test|spec)\.mts$").as_deref(),
+            Some("unit/{test,spec}.mts")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"unit/test\.cts$").as_deref(),
+            Some("unit/test.cts")
+        );
     }
 
     #[test]
