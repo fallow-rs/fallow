@@ -110,6 +110,14 @@ impl CallerIndex {
     }
 }
 
+fn read_inventory_source(path: &Path) -> Option<String> {
+    fallow_io::read_guard::read_to_string_bounded(
+        path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()
+}
+
 /// Whether the inventory has a function of the component at `path`. The
 /// complexity units of a component also hold template functions and the
 /// functions of an Astro client `<script>`, which are not in the inventory.
@@ -120,8 +128,8 @@ fn component_has_inventory_function(path: &Path) -> bool {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| matches!(extension, "vue" | "svelte" | "astro"));
     !is_component
-        || std::fs::read_to_string(path)
-            .is_ok_and(|source| !crate::source::inventory::walk_source(path, &source).is_empty())
+        || read_inventory_source(path)
+            .is_some_and(|source| !crate::source::inventory::walk_source(path, &source).is_empty())
 }
 
 fn importer_files(input: &RuntimeInventoryInput<'_>) -> ImporterFiles {
@@ -182,7 +190,7 @@ fn module_callers(
             ..ModuleCallers::default()
         });
     }
-    let source = std::fs::read_to_string(path).ok()?;
+    let source = read_inventory_source(path)?;
     let entries = crate::source::inventory::walk_source(path, &source);
     let mut local_key_by_source: FxHashMap<(u32, String), Option<String>> = FxHashMap::default();
     for entry in &entries {
@@ -262,4 +270,24 @@ fn posix(relative: &Path) -> String {
 
 fn saturating_u32(count: usize) -> u32 {
     u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn component_has_inventory_function_rejects_oversized_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("Huge.vue");
+        let prefix = b"<script setup>\nexport function f() { return 1; }\n</script>\n";
+        let total = usize::try_from(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES).unwrap() + 1;
+        let mut content = vec![b' '; total];
+        content[..prefix.len()].copy_from_slice(prefix);
+        std::fs::write(&path, &content).expect("write oversized vue file");
+        assert!(
+            !component_has_inventory_function(&path),
+            "component_has_inventory_function must refuse files above DEFAULT_MAX_READ_BYTES"
+        );
+    }
 }

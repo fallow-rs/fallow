@@ -1,7 +1,9 @@
 //! The configs that compile a file, and the `strict` default of the
 //! TypeScript version that compiles them.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 
 use fallow_config::{MergedTsconfig, TsconfigFileSet};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -74,7 +76,7 @@ fn solution_references(tsconfig: &Path, root: &Path) -> Option<Vec<PathBuf>> {
         .flatten()
         .filter_map(|reference| reference.get("path")?.as_str())
         .map(|path| {
-            let target = normalize(&dir.join(path));
+            let target = lexically_normalized(&dir.join(path));
             if target
                 .extension()
                 .is_some_and(|extension| extension == "json")
@@ -87,21 +89,6 @@ fn solution_references(tsconfig: &Path, root: &Path) -> Option<Vec<PathBuf>> {
         .filter(|target| target.starts_with(root) && target.is_file())
         .collect();
     Some(references)
-}
-
-/// `path` with each `.` and `..` folded away, without a read of the disk.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 /// The files that one config compiles: its `files` list, and its `include`
@@ -162,7 +149,7 @@ impl ConfigFiles {
 fn glob_set(patterns: &[(PathBuf, String)]) -> Option<GlobSet> {
     let mut builder = GlobSetBuilder::new();
     for (base, pattern) in patterns {
-        let mut full = normalize(&base.join(pattern));
+        let mut full = lexically_normalized(&base.join(pattern));
         if !pattern.contains('*') && full.is_dir() {
             full = full.join("**/*");
         }

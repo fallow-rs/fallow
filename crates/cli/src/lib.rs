@@ -283,7 +283,7 @@ impl DispatchContext<'_> {
 /// line, so the test can assert that the panic hook kills the child. Lives in
 /// `main.rs` (not tests/) because clap is already parsed below and we
 /// need to intercept before that.
-#[cfg(unix)]
+#[cfg(all(debug_assertions, unix))]
 fn signal_test_helper() -> ExitCode {
     use std::io::Write as _;
     use std::process::Command;
@@ -320,7 +320,7 @@ fn signal_test_helper() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-#[cfg(not(unix))]
+#[cfg(all(debug_assertions, not(unix)))]
 fn signal_test_helper() -> ExitCode {
     exit_codes::exit_invalid_input()
 }
@@ -493,6 +493,7 @@ fn run_command() -> ExitCode {
     install_spawn_hooks();
     fallow_engine::set_progress_factory(analysis_progress::start);
     fallow_engine::project_config::register_tracked_link_probe();
+    #[cfg(debug_assertions)]
     if std::env::var_os("FALLOW_TEST_SIGNAL_HELPER").is_some() {
         return signal_test_helper();
     }
@@ -1868,5 +1869,74 @@ mod tests {
         assert!(matches!(parse_format_arg("badge"), Some(Format::Badge)));
         assert!(parse_format_arg("xml").is_none());
         assert!(parse_format_arg("").is_none());
+    }
+
+    #[test]
+    fn signal_test_helper_is_gated_out_of_release_builds() {
+        let source = include_str!("lib.rs");
+        let file = syn::parse_file(source).expect("parse crates/cli/src/lib.rs");
+        let has_debug_cfg = |attrs: &[syn::Attribute]| {
+            attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && attr
+                        .meta
+                        .require_list()
+                        .is_ok_and(|list| list.tokens.to_string().contains("debug_assertions"))
+            })
+        };
+
+        let helper_fns: Vec<_> = file
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Fn(func) if func.sig.ident == "signal_test_helper" => Some(func),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !helper_fns.is_empty(),
+            "expected signal_test_helper definition in lib.rs"
+        );
+        for func in helper_fns {
+            assert!(
+                has_debug_cfg(&func.attrs),
+                "signal_test_helper must be gated with #[cfg(debug_assertions)]"
+            );
+        }
+
+        let run_command = file
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(func) if func.sig.ident == "run_command" => Some(func),
+                _ => None,
+            })
+            .expect("run_command definition");
+        struct SignalEnvFinder(bool);
+        impl<'ast> syn::visit::Visit<'ast> for SignalEnvFinder {
+            fn visit_lit_str(&mut self, lit: &'ast syn::LitStr) {
+                if lit.value() == "FALLOW_TEST_SIGNAL_HELPER" {
+                    self.0 = true;
+                }
+            }
+        }
+        let mut saw_hook_if = false;
+        for stmt in &run_command.block.stmts {
+            if let syn::Stmt::Expr(syn::Expr::If(expr_if), _) = stmt {
+                let mut finder = SignalEnvFinder(false);
+                syn::visit::visit_expr_if(&mut finder, expr_if);
+                if finder.0 {
+                    saw_hook_if = true;
+                    assert!(
+                        has_debug_cfg(&expr_if.attrs),
+                        "FALLOW_TEST_SIGNAL_HELPER branch in run_command must be gated with #[cfg(debug_assertions)]"
+                    );
+                }
+            }
+        }
+        assert!(
+            saw_hook_if,
+            "expected FALLOW_TEST_SIGNAL_HELPER branch in run_command"
+        );
     }
 }

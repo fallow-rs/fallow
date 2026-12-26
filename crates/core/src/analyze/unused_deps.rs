@@ -251,7 +251,11 @@ fn script_file_paths(manifest: &WorkspaceManifest<'_>) -> FxHashSet<PathBuf> {
     manifest
         .script_programs
         .iter()
-        .map(|file| normalize_lexically(&resolve_script_file(&manifest.root.join(file))))
+        .map(|file| {
+            fallow_io::path_guard::lexically_normalized(&resolve_script_file(
+                &manifest.root.join(file),
+            ))
+        })
         .collect()
 }
 
@@ -283,23 +287,6 @@ fn resolve_script_file(base: &Path) -> PathBuf {
     with_extension
         .or_else(index)
         .unwrap_or_else(|| base.to_path_buf())
-}
-
-/// Remove `.` components and apply `..` components without a file system
-/// lookup, so `./build.mjs` and `scripts/../build.mjs` compare equal to the
-/// module path.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 /// Names a workspace carries into anything that inlines its source.
@@ -385,7 +372,9 @@ fn collect_build_files(
             ownership
                 .workspace_index_for_file(module.file_id)
                 .and_then(|index| script_files.get(&index))
-                .is_some_and(|files| files.contains(&normalize_lexically(&module.path)))
+                .is_some_and(|files| {
+                    files.contains(&fallow_io::path_guard::lexically_normalized(&module.path))
+                })
         })
         .map(|module| module.file_id)
         .collect();
@@ -1922,7 +1911,7 @@ fn add_source_package_manifests(
     let mut visited = FxHashSet::default();
     let canonical_root = canonicalize_dir(&config.root).unwrap_or_else(|_| config.root.clone());
     for module in graph.modules() {
-        let source = normalize_lexically(&module.path);
+        let source = fallow_io::path_guard::lexically_normalized(&module.path);
         if !source.starts_with(&config.root) {
             continue;
         }

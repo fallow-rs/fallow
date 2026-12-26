@@ -5,7 +5,9 @@
 //! and the member name but without the key. This module finds the exported
 //! registry and returns the key.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 
 use fallow_config::{PackageJson, WorkspaceInfo};
 use fallow_graph::resolve::{extract_package_name, is_path_alias};
@@ -144,7 +146,7 @@ impl<'m> RegistryIndex<'m> {
         if !(specifier.starts_with("./") || specifier.starts_with("../")) {
             return None;
         }
-        let base = normalize(&importer.parent()?.join(specifier));
+        let base = lexically_normalized(&importer.parent()?.join(specifier));
         candidates(&base).find_map(|candidate| self.file_ids.get(candidate.as_path()).copied())
     }
 }
@@ -194,21 +196,6 @@ fn append_extension(base: &Path, ext: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// Remove `.` and `..` components without touching the file system.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +216,7 @@ mod tests {
     #[test]
     fn normalize_removes_dot_components() {
         assert_eq!(
-            normalize(Path::new("/p/src/features/../config/./flags")),
+            lexically_normalized(Path::new("/p/src/features/../config/./flags")),
             PathBuf::from("/p/src/config/flags")
         );
     }

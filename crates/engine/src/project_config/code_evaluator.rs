@@ -189,7 +189,7 @@ fn code_inputs_changed_with_env(
         }
     }
     for glob in &inputs.globs {
-        if evaluate_glob_hash(root, &glob.pattern) != glob.sha256 {
+        if evaluate_glob_hash(root, &glob.pattern).as_deref() != Some(glob.sha256.as_str()) {
             return true;
         }
     }
@@ -309,7 +309,7 @@ fn dedupe_walk_roots(patterns: &[&str]) -> Vec<String> {
     roots
 }
 
-fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
+fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> Option<String> {
     let (include_part, exclude_part) = match pattern_key.split_once('\x01') {
         Some((inc, exc)) => (inc, exc),
         None => (pattern_key, ""),
@@ -317,13 +317,13 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
     let include_patterns: Vec<&str> = include_part.split('\0').filter(|p| !p.is_empty()).collect();
     let include_matchers: Vec<_> = include_patterns
         .iter()
-        .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
-        .collect();
+        .map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
+        .collect::<Option<Vec<_>>>()?;
     let exclude_matchers: Vec<_> = exclude_part
         .split('\0')
         .filter(|p| !p.is_empty())
-        .filter_map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
-        .collect();
+        .map(|p| compile_path_glob(p).ok().map(|g| g.compile_matcher()))
+        .collect::<Option<Vec<_>>>()?;
     let mut matches = Vec::new();
     for walk_prefix in dedupe_walk_roots(&include_patterns) {
         if walk_prefix.is_empty() {
@@ -343,7 +343,7 @@ fn evaluate_glob_hash(root: &Path, pattern_key: &str) -> String {
     }
     matches.sort();
     matches.dedup();
-    sha256_hex(matches.join("\0").as_bytes())
+    Some(sha256_hex(matches.join("\0").as_bytes()))
 }
 
 /// Descend a literal glob prefix one segment at a time via `read_dir`,
@@ -750,5 +750,23 @@ mod tests {
             (name == "MY_MODE").then(|| "relaxed".to_owned())
         }));
         assert!(code_inputs_changed_with_env(root, &tracked, |_| None));
+    }
+
+    #[test]
+    fn unsupported_glob_pattern_invalidates_cached_inputs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let empty_hash = sha256_hex(b"");
+        let tracked = CodeInputs {
+            globs: vec![CodeGlobInput {
+                pattern: "src/[!z-a]*.ts".to_owned(),
+                sha256: empty_hash,
+            }],
+            ..CodeInputs::default()
+        };
+        assert!(
+            evaluate_glob_hash(dir.path(), "src/[!z-a]*.ts").is_none(),
+            "glob patterns rejected by globset must return None instead of hashing empty matches"
+        );
+        assert!(code_inputs_changed_with_env(dir.path(), &tracked, |_| None));
     }
 }

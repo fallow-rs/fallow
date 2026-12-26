@@ -27,7 +27,7 @@
 //! Cross-ref: `.plans/issue-477-signal-handlers.md` and project memory
 //! on the sub-process test pattern.
 
-#![cfg(unix)]
+#![cfg(all(unix, debug_assertions))]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};

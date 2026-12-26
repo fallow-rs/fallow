@@ -9,7 +9,7 @@
 //! specifiers than the module has, never fewer. When the text can load a
 //! module by a computed name, the scan returns [`Scan::Opaque`].
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::discover::FileId;
 
@@ -235,7 +235,9 @@ pub(super) fn target(from: &Path, specifier: &str) -> Target {
     }
     if specifier.starts_with('.') {
         let base = from.parent().unwrap_or_else(|| Path::new(""));
-        return Target::Path(canonical_prefix(&normalize(&base.join(specifier))));
+        return Target::Path(canonical_prefix(
+            &fallow_io::path_guard::lexically_normalized(&base.join(specifier)),
+        ));
     }
     if let Some(rooted) = specifier.strip_prefix('/') {
         return Target::RootRelative(rooted.to_string());
@@ -256,20 +258,6 @@ fn package_name(specifier: &str) -> &str {
         return &specifier[..first.len() + 1 + second.len()];
     }
     first
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// The path with its longest existing ancestor resolved, so that a

@@ -233,10 +233,16 @@ fn project_path(recorded: &Path, scope: &V8ScriptScope<'_>) -> Option<PathBuf> {
     reason = "coverage provenance must admit regular files and reject every special file type"
 )]
 fn convert_file(path: &Path, views: &[ScriptView]) -> Option<FileCoverage> {
-    if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > fallow_io::read_guard::DEFAULT_MAX_READ_BYTES {
         return None;
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    let bytes = fallow_io::read_guard::read_bytes_bounded_prechecked(
+        path,
+        fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+    )
+    .ok()?;
+    let text = String::from_utf8(bytes).ok()?;
     let filename = path.to_string_lossy();
     let full = ExecutedSource::new(&text, false);
     // With a byte order mark, V8 compiles a CommonJS module with the mark
@@ -921,5 +927,24 @@ mod tests {
         std::fs::write(&path, "export const a = 1;\n").unwrap();
         let generated = vec![function("", vec![range(0, 500, 1)])];
         assert!(convert_file(&path, &[direct(0, "file:///a.js", generated)]).is_none());
+    }
+
+    #[test]
+    fn convert_file_rejects_oversized_source_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.js");
+        let prefix = b"export const a = 1;\n";
+        let total = usize::try_from(fallow_io::read_guard::DEFAULT_MAX_READ_BYTES).unwrap() + 1;
+        let mut content = vec![b' '; total];
+        content[..prefix.len()].copy_from_slice(prefix);
+        std::fs::write(&path, &content).unwrap();
+        let functions = vec![function(
+            "",
+            vec![range(0, u32::try_from(total).unwrap(), 1)],
+        )];
+        assert!(
+            convert_file(&path, &[direct(0, "file:///huge.js", functions)]).is_none(),
+            "convert_file must refuse files above DEFAULT_MAX_READ_BYTES"
+        );
     }
 }

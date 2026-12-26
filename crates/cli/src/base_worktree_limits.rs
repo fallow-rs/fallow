@@ -95,18 +95,32 @@ pub fn resolve_cache_limits(
     allow_remote_extends: bool,
     flags: CacheLimitFlags,
 ) -> ResolvedCacheLimits {
+    resolve_cache_limits_with_env(root, config_path, allow_remote_extends, flags, |name| {
+        std::env::var(name).ok()
+    })
+}
+
+pub(super) fn resolve_cache_limits_with_env(
+    root: &Path,
+    config_path: Option<&PathBuf>,
+    allow_remote_extends: bool,
+    flags: CacheLimitFlags,
+    env_var: impl Fn(&str) -> Option<String>,
+) -> ResolvedCacheLimits {
     let config = std::cell::OnceCell::new();
     let audit_config =
         || config.get_or_init(|| load_audit_config(root, config_path, allow_remote_extends));
     let (days, age_source) = resolve_cache_limit(
         flags.max_age_days,
         AUDIT_CACHE_MAX_AGE_ENV,
+        &env_var,
         || audit_config().as_ref().and_then(|c| c.cache_max_age_days),
         DEFAULT_AUDIT_CACHE_MAX_AGE_DAYS,
     );
     let (mb, size_source) = resolve_cache_limit(
         flags.max_size_mb,
         AUDIT_CACHE_MAX_SIZE_ENV,
+        &env_var,
         || audit_config().as_ref().and_then(|c| c.cache_max_size_mb),
         DEFAULT_AUDIT_CACHE_MAX_SIZE_MB,
     );
@@ -126,13 +140,14 @@ pub fn resolve_cache_limits(
 fn resolve_cache_limit(
     flag: Option<u32>,
     env_name: &str,
+    env_var: &impl Fn(&str) -> Option<String>,
     config_value: impl FnOnce() -> Option<u32>,
     default: u32,
 ) -> (u32, CacheLimitSource) {
     if let Some(value) = flag {
         return (value, CacheLimitSource::Flag);
     }
-    if let Ok(raw) = std::env::var(env_name) {
+    if let Some(raw) = env_var(env_name) {
         if let Ok(value) = raw.trim().parse::<u32>() {
             return (value, CacheLimitSource::Env);
         }

@@ -36,7 +36,9 @@
 //!
 //! A reachable import of an orphan still makes it reachable through the graph.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 use std::sync::Arc;
 
 use fallow_config::PathMatcher;
@@ -97,7 +99,7 @@ pub fn find_declaration_seeding(
 
     let unseeded_declarations = orphan_candidates
         .into_iter()
-        .filter(|file| !referenced.contains_key(&normalize_lexically(&file.path)))
+        .filter(|file| !referenced.contains_key(&lexically_normalized(&file.path)))
         .filter(|file| !has_same_stem_sibling(&file.path))
         .filter(|file| {
             !lookups.named_by_package_json(root, &file.path)
@@ -109,7 +111,7 @@ pub fn find_declaration_seeding(
     let seeded_ambient_scripts = ambient_script_candidates
         .into_iter()
         .filter(|file| {
-            let normalized = normalize_lexically(&file.path);
+            let normalized = lexically_normalized(&file.path);
             let referenced_as_script = referenced.get(&normalized).is_some_and(|referrers| {
                 referrers.iter().any(|referrer| {
                     lookups.reference_allows_ambient_script(root, referrer, &file.path)
@@ -167,7 +169,7 @@ fn triple_slash_reference_targets(
 ) -> FxHashMap<PathBuf, Vec<PathBuf>> {
     let discovered_paths: FxHashSet<PathBuf> = files
         .iter()
-        .map(|file| normalize_lexically(&file.path))
+        .map(|file| lexically_normalized(&file.path))
         .collect();
     let mut targets: FxHashMap<PathBuf, Vec<PathBuf>> = FxHashMap::default();
     for file in files {
@@ -178,7 +180,7 @@ fn triple_slash_reference_targets(
             continue;
         };
         for reference in &module.triple_slash_reference_paths {
-            let base = normalize_lexically(&dir.join(reference));
+            let base = lexically_normalized(&dir.join(reference));
             let resolved = resolve_reference_path(&base, &discovered_paths);
             targets.entry(resolved).or_default().push(file.path.clone());
         }
@@ -455,7 +457,7 @@ fn package_target(dir: &Path, raw: &str) -> Vec<PathTarget> {
     if raw.contains('*') {
         return glob_target(dir, raw).into_iter().collect();
     }
-    let target = normalize_lexically(&dir.join(raw));
+    let target = lexically_normalized(&dir.join(raw));
     let mut with_suffix = target.clone().into_os_string();
     with_suffix.push(".d.ts");
     vec![
@@ -695,7 +697,7 @@ fn glob_target(base: &Path, pattern: &str) -> Option<PathTarget> {
 /// before the glob is built, and the literal base is escaped. With
 /// `literal_separator`, `*` stops at `/` and only `**` crosses directories.
 fn relative_glob(base: &Path, pattern: &str, literal_separator: bool) -> Option<PathMatcher> {
-    let mut literal = normalize_lexically(base);
+    let mut literal = lexically_normalized(base);
     let mut rest: Vec<&str> = Vec::new();
     for segment in pattern.split('/').filter(|segment| !segment.is_empty()) {
         if !rest.is_empty() || segment.contains(['*', '?', '[', '{']) {
@@ -725,21 +727,6 @@ fn relative_glob(base: &Path, pattern: &str, literal_separator: bool) -> Option<
 /// A path spelled with forward slashes, the form the globs match.
 fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
-}
-
-/// Resolve `.` and `..` components without touching the file system.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
 }
 
 #[cfg(test)]

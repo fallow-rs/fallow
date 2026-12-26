@@ -3771,8 +3771,6 @@ mod tests {
 
     #[test]
     fn aliases_depth_limit_terminates_deep_chain() {
-        // A chain of more than MAX_ALIAS_RESOLVE_DEPTH identifiers terminates
-        // without panic or infinite loop. We verify it does not crash.
         let source = r#"
             const a9 = [{ find: "@", replacement: "./src" }];
             const a8 = a9;
@@ -3788,7 +3786,7 @@ mod tests {
         // At MAX_ALIAS_RESOLVE_DEPTH (8), resolution stops before reaching the literal.
         let got =
             ParsedConfigAst::with(source, &js_path(), |ast| ast.aliases(&["resolve", "alias"]));
-        let _ = got; // empty or non-empty; both are valid, no panic is the assertion.
+        assert!(got.is_empty());
     }
 
     // --- expression_to_path_string: new URL / fileURLToPath ---

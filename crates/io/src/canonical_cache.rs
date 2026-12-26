@@ -337,7 +337,7 @@ fn split_normal(path: &Path) -> Option<(&Path, &OsStr)> {
     exact.then_some((dir, name))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -357,9 +357,6 @@ mod tests {
 
     #[test]
     fn split_normal_accepts_clean_unix_paths_and_rejects_dots_or_extra_slashes() {
-        if !cfg!(unix) {
-            return;
-        }
         assert_eq!(
             split_normal(Path::new("/a/b/c.ts")),
             Some((Path::new("/a/b"), OsStr::new("c.ts")))
@@ -376,7 +373,6 @@ mod tests {
         assert_eq!(split_normal(Path::new("/a/b.ts/")), None);
     }
 
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "uses the real filesystem")]
     #[test]
     fn cache_matches_dunce_canonicalize_across_plain_symlinks_and_parent_dirs() {
@@ -423,7 +419,6 @@ mod tests {
         assert!(cache.is_empty());
     }
 
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "uses the real filesystem")]
     #[test]
     fn pass_guard_clears_cache_after_last_guard_drops() {
@@ -462,7 +457,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "uses the real filesystem")]
     #[test]
     fn an_overlapping_pass_sees_a_retargeted_directory_symlink() {
@@ -489,13 +483,11 @@ mod tests {
     }
 
     /// Replace the directory `pkg` in `root` with a link to `new`.
-    #[cfg(unix)]
     fn replace_pkg_with_link(root: &Path) {
         std::fs::rename(root.join("pkg"), root.join("old")).unwrap();
         std::os::unix::fs::symlink("new", root.join("pkg")).unwrap();
     }
 
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "uses the real filesystem")]
     #[test]
     fn metadata_of_an_earlier_epoch_decides_no_entry() {
@@ -540,7 +532,6 @@ mod tests {
         assert_eq!(cache.canonicalize_dir(&pkg).unwrap(), root.join("new"));
     }
 
-    #[cfg(unix)]
     #[cfg_attr(miri, ignore = "uses the real filesystem")]
     #[test]
     fn case_mismatched_file_matches_dunce_canonicalize() {

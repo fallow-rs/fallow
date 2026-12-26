@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-#[cfg(unix)]
+#[cfg(all(debug_assertions, unix))]
 pub use fallow_process::ScopedChild;
 
 /// Compatibility namespace for existing CLI subprocess call sites. The

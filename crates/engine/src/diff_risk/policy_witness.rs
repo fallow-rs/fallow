@@ -26,7 +26,9 @@
 //! cannot lose a finding, so its change gives an `edited` record without an
 //! evaluation.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 
 use crate::module_graph::relative_key_path;
 use crate::project_config::{ConfigFileOptions, load_config_file};
@@ -608,7 +610,7 @@ fn changed_packs(scan: PackScan<'_, '_>) -> Vec<(PathBuf, Option<String>)> {
         .iter()
         .filter_map(|(side, base)| Some((side.value.as_ref()?.as_array()?, base)))
         .flat_map(|(packs, base)| packs.iter().map(move |pack| (pack, base)))
-        .filter_map(|(pack, base)| Some(normalize(&base.join(pack.as_str()?))))
+        .filter_map(|(pack, base)| Some(lexically_normalized(&base.join(pack.as_str()?))))
         .collect();
     // Each base is the analysis root or a directory above it, so the
     // shorter path contains the other one.
@@ -719,21 +721,6 @@ fn value_changes(key: &str, base: Option<&Value>, head: Option<&Value>) -> Vec<S
         (_, None) => vec![format!("{key} removed")],
         _ => vec![format!("{key} edited")],
     }
-}
-
-/// Remove `.` and `..` components without a file system access.
-pub(super) fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// The records of a plan: each changed key evaluated with `evaluator`.
@@ -850,7 +837,7 @@ fn sites_of_both(
         let fallow_config::RulePackRef::Path(pack_path) = pack else {
             continue;
         };
-        let abs = in_repo_path(&normalize(&pack_dir.join(&*pack_path)));
+        let abs = in_repo_path(&lexically_normalized(&pack_dir.join(&*pack_path)));
         let text = match plan.base_packs.get(&abs) {
             Some(text) => text.clone(),
             None => read_inside(&pack_dir_in_repo, &abs),
