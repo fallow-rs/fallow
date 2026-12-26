@@ -11395,7 +11395,7 @@
     "FALLOW_UPDATE_CHECK": "Set to off, 0, or false to disable the interactive upgrade notice and background version check.",
     "FALLOW_CLAUDE_CODE_HINT": "Set to off, 0, false, no, or disabled to suppress the one-line Claude Code plugin hint on stderr (default on). Fallow prints the hint only inside a Claude Code session (CLAUDECODE or CLAUDE_CODE_CHILD_SESSION), in human output without --quiet, outside CI, and when no Fallow plugin or skill is installed for the project.",
     "FALLOW_SUGGESTIONS": "Set to off, 0, false, no, or disabled to omit the next_steps[] array in JSON output and the Next: line in human output (default on). Useful in CI jobs that snapshot-diff raw --format json output.",
-    "FALLOW_TELEMETRY": "Opt-in telemetry mode: off, on, or inspect (print the payload to stderr without sending). Telemetry is off by default.",
+    "FALLOW_TELEMETRY": "Opt-in telemetry mode: off, on, or inspect (print the payload to stderr without sending). Any other value that is not empty counts as off. Telemetry is off by default.",
     "FALLOW_TELEMETRY_DISABLED": "Organization-wide kill switch for telemetry. Any value except empty, 0, false, no, or off disables telemetry and blocks fallow telemetry enable.",
     "FALLOW_TELEMETRY_DEBUG": "Set to a truthy value as an alias for FALLOW_TELEMETRY=inspect.",
     "FALLOW_AGENT_SOURCE": "Normalized coding agent vendor for telemetry classification (for example, claude_code, codex, grok_build). Read only if telemetry is enabled.",

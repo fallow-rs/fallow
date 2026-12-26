@@ -292,3 +292,162 @@ fn a_refused_token_exits_3_and_is_not_printed() {
         }
     }
 }
+
+fn github_runner_stub(head_sha: &'static str) -> Stub {
+    Stub::start(move |request| {
+        let path = request_path(request);
+        if path.ends_with("/check-runs") {
+            let body = format!(
+                r#"{{"id":1,"name":"Fallow","head_sha":"{head_sha}","html_url":"https://ghe.example/check/1"}}"#
+            );
+            format!(
+                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        } else if path.ends_with("/graphql") {
+            let body = r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}"#;
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        } else {
+            json_list("")
+        }
+    })
+}
+
+fn run_github_runner_ci(api_url: &str, args: &[&str]) -> Output {
+    Command::new(fallow_bin())
+        .args(["--format", "json", "--quiet", "ci"])
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env("RUST_LOG", "")
+        .env("FALLOW_API_RETRIES", "1")
+        .env_remove("FALLOW_BOT_LOGIN")
+        .env_remove("GITHUB_GRAPHQL_URL")
+        .env("GH_TOKEN", GITHUB_TOKEN)
+        .env("GITHUB_API_URL", api_url)
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .output()
+        .expect("run fallow ci command")
+}
+
+fn write_github_runner_fixtures(dir: &std::path::Path) -> (String, String, String) {
+    let body = dir.join("comment.md");
+    std::fs::write(&body, "<!-- fallow-id: summary -->\nnew body").expect("write body");
+    let envelope = dir.join("envelope.json");
+    std::fs::write(
+        &envelope,
+        r#"{"event":"COMMENT","body":"Review body","comments":[]}"#,
+    )
+    .expect("write envelope");
+    let decision = dir.join("decision.json");
+    std::fs::write(
+        &decision,
+        r#"{"schema":"fallow.pr-decision.v1","title":"Fallow","conclusion":"success","gates":[],"annotations":[],"details":{"summary_markdown":"All clear."}}"#,
+    )
+    .expect("write decision");
+    (
+        body.to_str().unwrap().to_owned(),
+        envelope.to_str().unwrap().to_owned(),
+        decision.to_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn github_commands_use_the_api_address_of_the_runner() {
+    let head_sha = "0123456789abcdef0123456789abcdef01234567";
+    let stub = github_runner_stub(head_sha);
+    let api_url = format!("http://127.0.0.1:{}", stub.port);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (body_str, env_str, decision_str) = write_github_runner_fixtures(dir.path());
+    let commands: [(&str, &[&str]); 4] = [
+        (
+            "post-pr-comment",
+            &[
+                "post-pr-comment",
+                "--provider",
+                "github",
+                "--pr",
+                "7",
+                "--repo",
+                "owner/repo",
+                "--marker-id",
+                "summary",
+                "--dry-run",
+                "--body",
+                &body_str,
+            ],
+        ),
+        (
+            "post-review",
+            &[
+                "post-review",
+                "--provider",
+                "github",
+                "--pr",
+                "7",
+                "--repo",
+                "owner/repo",
+                "--envelope",
+                &env_str,
+            ],
+        ),
+        (
+            "reconcile-review",
+            &[
+                "reconcile-review",
+                "--provider",
+                "github",
+                "--pr",
+                "7",
+                "--repo",
+                "owner/repo",
+                "--envelope",
+                &env_str,
+            ],
+        ),
+        (
+            "post-check-run",
+            &[
+                "post-check-run",
+                "--provider",
+                "github",
+                "--decision",
+                &decision_str,
+                "--repo",
+                "owner/repo",
+                "--head-sha",
+                head_sha,
+            ],
+        ),
+    ];
+
+    for (label, args) in commands {
+        let output = run_github_runner_ci(&api_url, args);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{label}: {}",
+            describe(&output)
+        );
+    }
+
+    let requests = stub.requests();
+    for expected_path in [
+        "/issues/7/comments",
+        "/pulls/7/comments",
+        "/graphql",
+        "/check-runs",
+    ] {
+        assert!(
+            requests
+                .iter()
+                .any(|req| request_path(req).contains(expected_path)),
+            "expected a request matching {expected_path}, got:\n{}",
+            requests.join("\n---\n")
+        );
+    }
+}

@@ -387,3 +387,49 @@ fn record_parses_allowlisted_failure_reason_and_truncation_from_env() {
     assert_eq!(event["report_truncated"], false);
     assert!(event.get("truncation_reason").is_none(), "{event}");
 }
+
+#[test]
+#[cfg(feature = "connect")]
+fn an_unknown_mode_turns_telemetry_off() {
+    let home = tempfile::tempdir().expect("temp home");
+    let enable = run_fallow(
+        home.path(),
+        &["telemetry", "enable"],
+        &[("FALLOW_API_URL", "http://127.0.0.1:9")],
+    );
+    assert_eq!(enable.code, 0, "enable should exit 0: {}", enable.stderr);
+
+    for value in ["no", "N", "none", "maybe", "off"] {
+        let output = run_fallow(
+            home.path(),
+            &["--format", "json", "--quiet", "telemetry", "status"],
+            &[
+                ("FALLOW_TELEMETRY", value),
+                ("FALLOW_API_URL", "http://127.0.0.1:9"),
+            ],
+        );
+        assert_eq!(output.code, 0, "{value}: {}", output.stderr);
+        assert_eq!(
+            parse_json(&output)["telemetry"]["state"],
+            "off",
+            "FALLOW_TELEMETRY={value} must turn telemetry off"
+        );
+    }
+
+    for value in ["", "on"] {
+        let output = run_fallow(
+            home.path(),
+            &["--format", "json", "--quiet", "telemetry", "status"],
+            &[
+                ("FALLOW_TELEMETRY", value),
+                ("FALLOW_API_URL", "http://127.0.0.1:9"),
+            ],
+        );
+        assert_eq!(output.code, 0, "{value:?}: {}", output.stderr);
+        assert_eq!(
+            parse_json(&output)["telemetry"]["state"],
+            "on",
+            "FALLOW_TELEMETRY={value:?} must keep telemetry on"
+        );
+    }
+}
