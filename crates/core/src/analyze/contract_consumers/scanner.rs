@@ -102,6 +102,10 @@ impl LexProfile {
     }
 }
 
+/// Maximum nested string interpolation depth before falling back to linear
+/// scanning to prevent stack overflow on pathological inputs.
+const MAX_INTERPOLATION_DEPTH: u8 = 32;
+
 /// Tokenize identifier words in a non-JS client source file at `path`,
 /// skipping comments and literals according to its file extension. Any
 /// identifier whose normalized key matches `spec_ops` is inserted into
@@ -126,7 +130,8 @@ fn scan_client_source(
     let mut i = 0;
 
     while i < len {
-        if let Some(next) = try_skip_trivia_or_literal(source, i, profile, spec_ops, referenced_ops)
+        if let Some(next) =
+            try_skip_trivia_or_literal(source, i, profile, 0, spec_ops, referenced_ops)
         {
             i = next;
             continue;
@@ -147,11 +152,16 @@ fn scan_client_source(
 
 /// Scan an executable expression inside a string interpolation until the
 /// matching closing delimiter at nesting depth 0.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "interpolation scanner tracks delimiters, nesting depth, and match sets"
+)]
 fn scan_interpolated_expr(
     source: &str,
     start: usize,
     (open_delim, close_delim): (u8, u8),
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> usize {
@@ -159,9 +169,21 @@ fn scan_interpolated_expr(
     let len = bytes.len();
     let mut i = start;
     let mut depth: usize = 1;
+    let mut paren_bracket_depth: usize = 0;
+    let mut in_python_format_spec = false;
+    let is_python_brace = profile.contains(LexProfile::PYTHON_F_STRING) && open_delim == b'{';
 
     while i < len {
-        if let Some(next) = try_skip_trivia_or_literal(source, i, profile, spec_ops, referenced_ops)
+        if !in_python_format_spec
+            && interp_depth < MAX_INTERPOLATION_DEPTH
+            && let Some(next) = try_skip_trivia_or_literal(
+                source,
+                i,
+                profile,
+                interp_depth,
+                spec_ops,
+                referenced_ops,
+            )
         {
             i = next;
             continue;
@@ -180,19 +202,59 @@ fn scan_interpolated_expr(
             }
             continue;
         }
-        if is_ident_start_byte(b) {
+        if is_python_brace
+            && !in_python_format_spec
+            && advance_python_brace_state(
+                bytes,
+                i,
+                depth,
+                &mut paren_bracket_depth,
+                &mut in_python_format_spec,
+            )
+        {
+            i += 1;
+            continue;
+        }
+        if !in_python_format_spec && is_ident_start_byte(b) {
             let end = scan_ascii_ident_end(bytes, i);
             record_if_matched(&source[i..end], spec_ops, referenced_ops);
             i = end;
             continue;
         }
-        if !b.is_ascii() {
+        if !in_python_format_spec && !b.is_ascii() {
             i = scan_unicode_char(source, i, spec_ops, referenced_ops);
             continue;
         }
         i += 1;
     }
     len
+}
+
+fn advance_python_brace_state(
+    bytes: &[u8],
+    i: usize,
+    brace_depth: usize,
+    paren_bracket_depth: &mut usize,
+    in_format_spec: &mut bool,
+) -> bool {
+    match bytes[i] {
+        b'(' | b'[' => {
+            *paren_bracket_depth += 1;
+            true
+        }
+        b')' | b']' => {
+            *paren_bracket_depth = paren_bracket_depth.saturating_sub(1);
+            true
+        }
+        b':' if brace_depth == 1
+            && *paren_bracket_depth == 0
+            && bytes.get(i + 1) != Some(&b'=') =>
+        {
+            *in_format_spec = true;
+            true
+        }
+        _ => false,
+    }
 }
 
 fn record_if_matched(
@@ -210,6 +272,7 @@ fn try_skip_trivia_or_literal(
     source: &str,
     i: usize,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> Option<usize> {
@@ -217,7 +280,7 @@ fn try_skip_trivia_or_literal(
     if let Some(next) = try_skip_comment(bytes, i, profile) {
         return Some(next);
     }
-    try_skip_string_or_char(source, i, profile, spec_ops, referenced_ops)
+    try_skip_string_or_char(source, i, profile, interp_depth, spec_ops, referenced_ops)
 }
 
 fn try_skip_comment(bytes: &[u8], i: usize, profile: LexProfile) -> Option<usize> {
@@ -245,6 +308,7 @@ fn try_skip_string_or_char(
     source: &str,
     i: usize,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> Option<usize> {
@@ -253,7 +317,8 @@ fn try_skip_string_or_char(
     if profile.contains(LexProfile::PYTHON_F_STRING)
         && matches!(b, b'f' | b'F' | b'r' | b'R')
         && !prev_is_ident_continue(bytes, i)
-        && let Some(next) = try_scan_python_f_string(source, i, profile, spec_ops, referenced_ops)
+        && let Some(next) =
+            try_scan_python_f_string(source, i, profile, interp_depth, spec_ops, referenced_ops)
     {
         return Some(next);
     }
@@ -266,8 +331,14 @@ fn try_skip_string_or_char(
     }
     if profile.contains(LexProfile::SWIFT_EXTENDED_STRING)
         && b == b'#'
-        && let Some(next) =
-            try_scan_swift_extended_string(source, i, profile, spec_ops, referenced_ops)
+        && let Some(next) = try_scan_swift_extended_string(
+            source,
+            i,
+            profile,
+            interp_depth,
+            spec_ops,
+            referenced_ops,
+        )
     {
         return Some(next);
     }
@@ -280,6 +351,7 @@ fn try_skip_string_or_char(
             i,
             b'"',
             profile,
+            interp_depth,
             spec_ops,
             referenced_ops,
         ));
@@ -290,6 +362,7 @@ fn try_skip_string_or_char(
             i,
             b'\'',
             profile,
+            interp_depth,
             spec_ops,
             referenced_ops,
         ));
@@ -307,6 +380,7 @@ fn try_scan_python_f_string(
     source: &str,
     start: usize,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> Option<usize> {
@@ -316,6 +390,7 @@ fn try_scan_python_f_string(
         body_start,
         (quote, triple),
         profile,
+        interp_depth,
         spec_ops,
         referenced_ops,
     ))
@@ -340,11 +415,16 @@ fn parse_python_f_string_open(bytes: &[u8], start: usize) -> Option<(usize, u8, 
     Some((body_start, quote, triple))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "f-string body scanner tracks quote metadata and recursion depth"
+)]
 fn scan_python_f_string_body(
     source: &str,
     mut pos: usize,
     (quote, triple): (u8, bool),
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> usize {
@@ -366,6 +446,7 @@ fn scan_python_f_string_body(
                     pos + 1,
                     (b'{', b'}'),
                     profile,
+                    interp_depth.saturating_add(1),
                     spec_ops,
                     referenced_ops,
                 )
@@ -467,6 +548,7 @@ fn try_scan_swift_extended_string(
     source: &str,
     start: usize,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> Option<usize> {
@@ -499,6 +581,7 @@ fn try_scan_swift_extended_string(
                 pos + hashes + 2,
                 (b'(', b')'),
                 profile,
+                interp_depth.saturating_add(1),
                 spec_ops,
                 referenced_ops,
             );
@@ -561,11 +644,16 @@ fn try_skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "string scanner tracks quote character, profile, and recursion depth"
+)]
 fn scan_quoted_string(
     source: &str,
     start: usize,
     quote: u8,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> usize {
@@ -585,6 +673,7 @@ fn scan_quoted_string(
             swift_interp,
             kotlin_interp,
             profile,
+            interp_depth,
             spec_ops,
             referenced_ops,
         );
@@ -599,6 +688,7 @@ fn scan_quoted_string(
                     i + 2,
                     (b'(', b')'),
                     profile,
+                    interp_depth.saturating_add(1),
                     spec_ops,
                     referenced_ops,
                 );
@@ -613,6 +703,7 @@ fn scan_quoted_string(
                 i + 2,
                 (b'{', b'}'),
                 profile,
+                interp_depth.saturating_add(1),
                 spec_ops,
                 referenced_ops,
             );
@@ -638,6 +729,7 @@ fn scan_triple_quoted_string(
     swift_interp: bool,
     kotlin_interp: bool,
     profile: LexProfile,
+    interp_depth: u8,
     spec_ops: &FxHashSet<String>,
     referenced_ops: &mut FxHashSet<String>,
 ) -> usize {
@@ -651,6 +743,7 @@ fn scan_triple_quoted_string(
                     i + 2,
                     (b'(', b')'),
                     profile,
+                    interp_depth.saturating_add(1),
                     spec_ops,
                     referenced_ops,
                 );
@@ -665,6 +758,7 @@ fn scan_triple_quoted_string(
                 i + 2,
                 (b'{', b'}'),
                 profile,
+                interp_depth.saturating_add(1),
                 spec_ops,
                 referenced_ops,
             );
@@ -915,5 +1009,27 @@ mod tests {
         assert!(found.contains(&normalize_operation_key("createOrder")));
         assert!(!found.contains(&normalize_operation_key("deleteLegacyAccount")));
         assert!(!found.contains(&normalize_operation_key("listInvoices")));
+    }
+
+    #[test]
+    fn python_f_string_format_spec_hash_does_not_swallow_following_interpolation() {
+        let src = concat!(r#"msg = f"{"#, r#"42:#x} {api.get_user_profile()}""#, "\n");
+        let found = scan(src, "py", &["getUserProfile"]);
+        assert!(found.contains(&normalize_operation_key("getUserProfile")));
+    }
+
+    #[test]
+    fn deeply_nested_interpolated_strings_do_not_overflow_stack() {
+        let mut src = String::new();
+        for _ in 0..80 {
+            src.push_str(r#"f"{"#);
+        }
+        src.push_str("api.get_user_profile()");
+        for _ in 0..80 {
+            src.push_str(r#"}" "#);
+        }
+        src.push_str("\napi.create_order()\n");
+        let found = scan(&src, "py", &["getUserProfile", "createOrder"]);
+        assert!(found.contains(&normalize_operation_key("createOrder")));
     }
 }

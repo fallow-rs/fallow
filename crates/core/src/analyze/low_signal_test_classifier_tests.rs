@@ -1304,3 +1304,38 @@ it('semicolon', () => { ; });
         "discarded assertions and semicolon-only body must match while shadowed expect passes: {findings:?}"
     );
 }
+
+#[test]
+fn nested_helper_returning_expect_and_mutated_or_conditional_arrays() {
+    let src = r"
+import { it, expect } from 'vitest';
+it('helper', () => {
+  function check(x: number) { return expect(x); }
+  check(1).toBe(1);
+  expect(2).toBe(2);
+});
+it('mutated', () => {
+  const ns = [1];
+  ns.pop();
+  for (const n of ns) expect(n).toBe(1);
+});
+it('conditional', () => {
+  let ns: number[] = [];
+  if (Math.random() > 0.5) { ns = [1]; }
+  for (const n of ns) expect(n).toBe(1);
+});
+";
+    let findings = run(src);
+    let pairs: Vec<(&str, LowSignalTestCategory)> = findings
+        .iter()
+        .map(|f| (f.title_path[0].as_deref().unwrap_or(""), f.category))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("mutated", LowSignalTestCategory::UnguardedAssertionLoop),
+            ("conditional", LowSignalTestCategory::UnguardedAssertionLoop),
+        ],
+        "nested helper return must pass while mutated and conditional arrays must warn: {findings:?}"
+    );
+}

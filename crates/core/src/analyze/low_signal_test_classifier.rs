@@ -18,12 +18,14 @@ use doubles::{double_factory_names, is_function_double, received_in_body, receiv
 pub(super) use integrity::CategorySet;
 use integrity::{
     AssertionKind, LoopAssertionTracker, assertion_import_names, body_shadows_expect,
-    detect_discarded_return_expr, detect_discarded_statement_result, evaluate_integrity_categories,
-    evaluate_mock_call_mirror, evaluate_smoke, file_has_type_assertion_imports, is_assert_call,
-    is_assertion_count_guard, is_context_method_call, is_empty_callback_body,
+    deleted_element_target, detect_discarded_return_expr, detect_discarded_statement_result,
+    evaluate_integrity_categories, evaluate_mock_call_mirror, evaluate_smoke,
+    file_has_type_assertion_imports, is_assert_call, is_assertion_count_guard,
+    is_context_method_call, is_custom_assertion_helper_call, is_empty_callback_body,
     is_expect_root_callee, is_fixed_non_empty_for_loop, is_imported_assertion_call,
     is_known_non_empty_iterable, is_non_empty_array_literal, is_potentially_empty_for_each,
-    is_property_assertion, non_empty_guard_target, program_shadows_expect,
+    is_property_assertion, is_should_call, length_assignment_target, member_chain_has_should,
+    mutated_collection_target, non_empty_guard_target, parse_expect_call, program_shadows_expect,
     top_level_non_empty_array_vars,
 };
 use queries::{
@@ -1053,6 +1055,8 @@ impl<'a> FileCollector<'a> {
             elapsed_vars: FxHashSet::default(),
             discarded_result: None,
             loop_tracker: LoopAssertionTracker::default(),
+            nested_fn_depth: 0,
+            conditional_depth: 0,
         }
     }
 
@@ -1329,12 +1333,37 @@ struct TestBodyAnalyzer<'a> {
     elapsed_vars: FxHashSet<String>,
     discarded_result: Option<String>,
     loop_tracker: LoopAssertionTracker,
+    nested_fn_depth: u32,
+    conditional_depth: u32,
 }
 
 impl TestBodyAnalyzer<'_> {
     fn push_assertion(&mut self, kind: AssertionKind) {
         self.assertions.push(kind);
         self.loop_tracker.record_assertion();
+    }
+
+    fn record_parsed_expect(&mut self, parsed: &integrity::ParsedExpect<'_>) {
+        if self.wall_clock_perf.is_none()
+            && is_ordering_matcher(parsed.matcher)
+            && parsed
+                .subject
+                .is_some_and(|subj| is_time_difference(subj, &self.clock_vars, &self.elapsed_vars))
+        {
+            self.wall_clock_perf = Some(parsed.matcher.to_string());
+        }
+        let subject_is_callback_double =
+            parsed
+                .subject
+                .is_some_and(|subject| match subject.get_inner_expression() {
+                    Expression::Identifier(id) => self.is_callback_double_name(&id.name),
+                    _ => false,
+                });
+        self.push_assertion(AssertionKind::Expect {
+            matcher: parsed.matcher.to_string(),
+            negated: parsed.negated,
+            subject_is_callback_double,
+        });
     }
     /// Whether `name` in the test refers to a callback double: a function
     /// double that the code receives. A declaration in the test decides
@@ -1377,7 +1406,10 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             if let BindingPattern::BindingIdentifier(id) = &declarator.id
                 && let Some(init) = &declarator.init
             {
-                if is_non_empty_array_literal(init) {
+                if self.conditional_depth == 0
+                    && self.nested_fn_depth == 0
+                    && is_non_empty_array_literal(init)
+                {
                     self.non_empty_array_vars.insert(id.name.to_string());
                 } else {
                     self.non_empty_array_vars.remove(id.name.as_str());
@@ -1403,13 +1435,25 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                 .record_assignment(assign, self.tl_imports);
         }
         if let oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left {
-            if is_non_empty_array_literal(&assign.right) {
+            if self.conditional_depth == 0
+                && self.nested_fn_depth == 0
+                && is_non_empty_array_literal(&assign.right)
+            {
                 self.non_empty_array_vars.insert(id.name.to_string());
             } else {
                 self.non_empty_array_vars.remove(id.name.as_str());
             }
+        } else if let Some(target) = length_assignment_target(assign) {
+            self.non_empty_array_vars.remove(target);
         }
         walk::walk_assignment_expression(self, assign);
+    }
+
+    fn visit_unary_expression(&mut self, expr: &oxc_ast::ast::UnaryExpression<'a>) {
+        if let Some(target) = deleted_element_target(expr) {
+            self.non_empty_array_vars.remove(target);
+        }
+        walk::walk_unary_expression(self, expr);
     }
 
     fn visit_await_expression(&mut self, await_expr: &AwaitExpression<'a>) {
@@ -1449,6 +1493,9 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             self.real_timer_wait = Some(callee);
         }
 
+        if let Some(target) = mutated_collection_target(call) {
+            self.non_empty_array_vars.remove(target);
+        }
         if is_assertion_count_guard(call, self.context_param.as_deref()) {
             self.loop_tracker.mark_count_guard();
         }
@@ -1467,26 +1514,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         }
 
         if !expect_shadowed && let Some(parsed) = parse_expect_call(call) {
-            if self.wall_clock_perf.is_none()
-                && is_ordering_matcher(parsed.matcher)
-                && parsed.subject.is_some_and(|subj| {
-                    is_time_difference(subj, &self.clock_vars, &self.elapsed_vars)
-                })
-            {
-                self.wall_clock_perf = Some(parsed.matcher.to_string());
-            }
-            let subject_is_callback_double =
-                parsed
-                    .subject
-                    .is_some_and(|subject| match subject.get_inner_expression() {
-                        Expression::Identifier(id) => self.is_callback_double_name(&id.name),
-                        _ => false,
-                    });
-            self.push_assertion(AssertionKind::Expect {
-                matcher: parsed.matcher.to_string(),
-                negated: parsed.negated,
-                subject_is_callback_double,
-            });
+            self.record_parsed_expect(&parsed);
             walk::walk_call_expression(self, call);
             return;
         }
@@ -1539,7 +1567,8 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     }
 
     fn visit_return_statement(&mut self, stmt: &oxc_ast::ast::ReturnStatement<'a>) {
-        if self.discarded_result.is_none()
+        if self.nested_fn_depth == 0
+            && self.discarded_result.is_none()
             && let Some(arg) = &stmt.argument
             && let Some(evidence) =
                 detect_discarded_return_expr(arg, self.flags.contains(BodyFlags::EXPECT_SHADOWED))
@@ -1551,11 +1580,55 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
 
     fn visit_if_statement(&mut self, stmt: &oxc_ast::ast::IfStatement<'a>) {
         if self.loop_tracker.depth() == 0
+            && self.conditional_depth == 0
+            && self.nested_fn_depth == 0
             && let Some(guarded_var) = non_empty_guard_target(stmt)
         {
             self.non_empty_array_vars.insert(guarded_var);
         }
-        walk::walk_if_statement(self, stmt);
+        self.visit_expression(&stmt.test);
+        self.conditional_depth += 1;
+        self.visit_statement(&stmt.consequent);
+        if let Some(alt) = &stmt.alternate {
+            self.visit_statement(alt);
+        }
+        self.conditional_depth -= 1;
+    }
+
+    fn visit_conditional_expression(&mut self, expr: &oxc_ast::ast::ConditionalExpression<'a>) {
+        self.visit_expression(&expr.test);
+        self.conditional_depth += 1;
+        self.visit_expression(&expr.consequent);
+        self.visit_expression(&expr.alternate);
+        self.conditional_depth -= 1;
+    }
+
+    fn visit_switch_statement(&mut self, stmt: &oxc_ast::ast::SwitchStatement<'a>) {
+        self.visit_expression(&stmt.discriminant);
+        self.conditional_depth += 1;
+        for case in &stmt.cases {
+            self.visit_switch_case(case);
+        }
+        self.conditional_depth -= 1;
+    }
+
+    fn visit_function(
+        &mut self,
+        func: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        self.nested_fn_depth += 1;
+        walk::walk_function(self, func, flags);
+        self.nested_fn_depth -= 1;
+    }
+
+    fn visit_arrow_function_expression(
+        &mut self,
+        expr: &oxc_ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+        self.nested_fn_depth += 1;
+        walk::walk_arrow_function_expression(self, expr);
+        self.nested_fn_depth -= 1;
     }
 
     /// An arrow with an expression body has no expression statement:
@@ -1602,75 +1675,6 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         walk::walk_while_statement(self, stmt);
         self.loop_tracker.exit_loop();
     }
-}
-
-struct ParsedExpect<'a> {
-    matcher: &'a str,
-    negated: bool,
-    subject: Option<&'a Expression<'a>>,
-}
-
-fn parse_expect_call<'a>(call: &'a CallExpression<'a>) -> Option<ParsedExpect<'a>> {
-    let Expression::StaticMemberExpression(outer_member) = call.callee.without_parentheses() else {
-        return None;
-    };
-    let matcher = outer_member.property.name.as_str();
-    let mut negated = false;
-    let mut current = outer_member.object.without_parentheses();
-
-    loop {
-        match current {
-            Expression::StaticMemberExpression(member) => {
-                if member.property.name == "not" {
-                    negated = !negated;
-                }
-                current = member.object.without_parentheses();
-            }
-            Expression::CallExpression(root_call) => {
-                if is_expect_root_callee(&root_call.callee) {
-                    let subject = root_call
-                        .arguments
-                        .first()
-                        .and_then(Argument::as_expression);
-                    return Some(ParsedExpect {
-                        matcher,
-                        negated,
-                        subject,
-                    });
-                }
-                return None;
-            }
-            _ => return None,
-        }
-    }
-}
-
-fn is_should_call(call: &CallExpression<'_>) -> bool {
-    member_chain_has_should(&call.callee)
-}
-
-fn member_chain_has_should(expr: &Expression<'_>) -> bool {
-    let mut current = expr.without_parentheses();
-    while let Expression::StaticMemberExpression(member) = current {
-        if member.property.name == "should" {
-            return true;
-        }
-        current = member.object.without_parentheses();
-    }
-    false
-}
-
-fn is_custom_assertion_helper_call(call: &CallExpression<'_>) -> bool {
-    let Some(name) = last_callee_name(&call.callee) else {
-        return false;
-    };
-    if name == "expect" || name == "assert" {
-        return false;
-    }
-    if matches!(name, "assertions" | "hasAssertions") {
-        return false;
-    }
-    name.starts_with("expect") || name.starts_with("assert")
 }
 
 fn is_same_file_helper_call(call: &CallExpression<'_>, helpers: &FxHashSet<String>) -> bool {

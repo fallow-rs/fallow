@@ -4,9 +4,9 @@
 use fallow_extract::JsText;
 use fallow_types::results::LowSignalTestCategory;
 use oxc_ast::ast::{
-    ArrayExpressionElement, ArrowFunctionBody, BinaryOperator, BindingPattern, CallExpression,
-    Expression, ForStatement, ForStatementInit, FormalParameters, IfStatement, Program, Statement,
-    UnaryOperator,
+    Argument, ArrayExpressionElement, ArrowFunctionBody, BinaryOperator, BindingPattern,
+    CallExpression, Expression, ForStatement, ForStatementInit, FormalParameters, IfStatement,
+    Program, Statement, UnaryOperator,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -213,6 +213,75 @@ fn is_matcher_only_root(callee: &Expression<'_>) -> bool {
         Expression::StaticMemberExpression(member)
             if matches!(member.property.name.as_str(), "poll" | "element")
     )
+}
+
+pub(super) struct ParsedExpect<'a> {
+    pub(super) matcher: &'a str,
+    pub(super) negated: bool,
+    pub(super) subject: Option<&'a Expression<'a>>,
+}
+
+pub(super) fn parse_expect_call<'a>(call: &'a CallExpression<'a>) -> Option<ParsedExpect<'a>> {
+    let Expression::StaticMemberExpression(outer_member) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let matcher = outer_member.property.name.as_str();
+    let mut negated = false;
+    let mut current = outer_member.object.without_parentheses();
+
+    loop {
+        match current {
+            Expression::StaticMemberExpression(member) => {
+                if member.property.name == "not" {
+                    negated = !negated;
+                }
+                current = member.object.without_parentheses();
+            }
+            Expression::CallExpression(root_call) => {
+                if is_expect_root_callee(&root_call.callee) {
+                    let subject = root_call
+                        .arguments
+                        .first()
+                        .and_then(Argument::as_expression);
+                    return Some(ParsedExpect {
+                        matcher,
+                        negated,
+                        subject,
+                    });
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+}
+
+pub(super) fn is_should_call(call: &CallExpression<'_>) -> bool {
+    member_chain_has_should(&call.callee)
+}
+
+pub(super) fn member_chain_has_should(expr: &Expression<'_>) -> bool {
+    let mut current = expr.without_parentheses();
+    while let Expression::StaticMemberExpression(member) = current {
+        if member.property.name == "should" {
+            return true;
+        }
+        current = member.object.without_parentheses();
+    }
+    false
+}
+
+pub(super) fn is_custom_assertion_helper_call(call: &CallExpression<'_>) -> bool {
+    let Some(name) = last_callee_name(&call.callee) else {
+        return false;
+    };
+    if name == "expect" || name == "assert" {
+        return false;
+    }
+    if matches!(name, "assertions" | "hasAssertions") {
+        return false;
+    }
+    name.starts_with("expect") || name.starts_with("assert")
 }
 
 /// Whether a test callback has an empty block body (`() => {}`, `() => {;}`,
@@ -631,6 +700,57 @@ pub(super) fn non_empty_guard_target(if_stmt: &IfStatement<'_>) -> Option<String
         return None;
     }
     emptiness_check_target(if_stmt.test.without_parentheses())
+}
+
+/// If `call` invokes a shrinking/clearing mutation method (`pop`, `shift`,
+/// `splice`, `clear`, `delete`) on an identifier receiver, return that name so
+/// its non-empty credit is revoked.
+pub(super) fn mutated_collection_target<'a>(call: &'a CallExpression<'a>) -> Option<&'a str> {
+    let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
+        return None;
+    };
+    if !matches!(
+        member.property.name.as_str(),
+        "pop" | "shift" | "splice" | "clear" | "delete"
+    ) {
+        return None;
+    }
+    let Expression::Identifier(id) = member.object.without_parentheses() else {
+        return None;
+    };
+    Some(id.name.as_str())
+}
+
+/// If `assign` mutates `ns.length = ...` on an identifier, return `ns`.
+pub(super) fn length_assignment_target<'a>(
+    assign: &'a oxc_ast::ast::AssignmentExpression<'a>,
+) -> Option<&'a str> {
+    let oxc_ast::ast::AssignmentTarget::StaticMemberExpression(member) = &assign.left else {
+        return None;
+    };
+    if member.property.name != "length" {
+        return None;
+    }
+    let Expression::Identifier(id) = member.object.without_parentheses() else {
+        return None;
+    };
+    Some(id.name.as_str())
+}
+
+/// If `unary` is `delete ns[...]`, return `ns`.
+pub(super) fn deleted_element_target<'a>(
+    unary: &'a oxc_ast::ast::UnaryExpression<'a>,
+) -> Option<&'a str> {
+    if unary.operator != UnaryOperator::Delete {
+        return None;
+    }
+    let Expression::ComputedMemberExpression(member) = unary.argument.without_parentheses() else {
+        return None;
+    };
+    let Expression::Identifier(id) = member.object.without_parentheses() else {
+        return None;
+    };
+    Some(id.name.as_str())
 }
 
 fn statement_throws(stmt: &Statement<'_>) -> bool {

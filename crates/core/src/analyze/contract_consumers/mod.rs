@@ -77,81 +77,108 @@ impl ContractConsumerCredits {
             }
         }
 
-        expand_star_handlers(
-            &self.star_handler_ops,
-            graph,
-            &mut expanded.credited_exports,
-            &mut visited,
-            &mut worklist,
-        );
+        let mut state = CreditWorklist {
+            credited_exports: &mut expanded.credited_exports,
+            visited: &mut visited,
+            worklist: &mut worklist,
+        };
+        expand_star_handlers(&self.star_handler_ops, graph, &mut state);
 
-        while let Some((file_id, export_name)) = worklist.pop_front() {
-            let Some(module) = graph.module(file_id) else {
-                continue;
-            };
-            for re_export in &module.re_exports {
-                if re_export.is_type_only {
-                    continue;
-                }
-                let exported = re_export.exported_name(graph);
-                let imported = re_export.imported_name(graph);
-                if exported == export_name && imported != "*" {
-                    enqueue_credit(
-                        re_export.source_file,
-                        imported.to_owned(),
-                        &mut expanded.credited_exports,
-                        &mut visited,
-                        &mut worklist,
-                    );
-                } else if exported == "*" && imported == "*" && export_name != "default" {
-                    enqueue_credit(
-                        re_export.source_file,
-                        export_name.clone(),
-                        &mut expanded.credited_exports,
-                        &mut visited,
-                        &mut worklist,
-                    );
-                }
-            }
+        while let Some((file_id, export_name)) = state.worklist.pop_front() {
+            expand_one_export_step(file_id, &export_name, graph, &mut state);
         }
 
         expanded
     }
 }
 
-fn enqueue_credit(
+struct CreditWorklist<'a> {
+    credited_exports: &'a mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &'a mut FxHashSet<(FileId, String)>,
+    worklist: &'a mut std::collections::VecDeque<(FileId, String)>,
+}
+
+impl CreditWorklist<'_> {
+    fn enqueue(&mut self, file_id: FileId, name: String) {
+        let pair = (file_id, name);
+        if self.visited.insert(pair.clone()) {
+            self.credited_exports
+                .entry(pair.0)
+                .or_default()
+                .insert(pair.1.clone());
+            self.worklist.push_back(pair);
+        }
+    }
+}
+
+fn expand_one_export_step(
     file_id: FileId,
-    name: String,
-    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
-    visited: &mut FxHashSet<(FileId, String)>,
-    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+    export_name: &str,
+    graph: &crate::graph::ModuleGraph,
+    state: &mut CreditWorklist<'_>,
 ) {
-    let pair = (file_id, name);
-    if visited.insert(pair.clone()) {
-        credited_exports
-            .entry(pair.0)
-            .or_default()
-            .insert(pair.1.clone());
-        worklist.push_back(pair);
+    let Some(module) = graph.module(file_id) else {
+        return;
+    };
+    // A local value export shadows any re-export with the same name.
+    if module
+        .exports
+        .iter()
+        .any(|exp| !exp.is_type_only && exp.name.to_string() == export_name)
+    {
+        return;
+    }
+
+    let winning_origin = graph
+        .resolve_export_origin(file_id, export_name, crate::graph::ExportNamespace::Value)
+        .map(|origin| (origin.file_id(), origin.export().name.to_string()));
+
+    let mut matched_named = false;
+    for re_export in &module.re_exports {
+        if re_export.is_type_only {
+            continue;
+        }
+        let exported = re_export.exported_name(graph);
+        let imported = re_export.imported_name(graph);
+        if exported == export_name && imported != "*" {
+            matched_named = true;
+            state.enqueue(re_export.source_file, imported.to_owned());
+        }
+    }
+    if matched_named || export_name == "default" {
+        return;
+    }
+
+    for re_export in &module.re_exports {
+        if re_export.is_type_only {
+            continue;
+        }
+        if re_export.exported_name(graph) != "*" || re_export.imported_name(graph) != "*" {
+            continue;
+        }
+        if let Some(ref expected) = winning_origin {
+            let source_origin = graph
+                .resolve_export_origin(
+                    re_export.source_file,
+                    export_name,
+                    crate::graph::ExportNamespace::Value,
+                )
+                .map(|origin| (origin.file_id(), origin.export().name.to_string()));
+            if source_origin.as_ref() != Some(expected) {
+                continue;
+            }
+        }
+        state.enqueue(re_export.source_file, export_name.to_owned());
     }
 }
 
 fn expand_star_handlers(
     star_handler_ops: &FxHashMap<FileId, FxHashSet<String>>,
     graph: &crate::graph::ModuleGraph,
-    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
-    visited: &mut FxHashSet<(FileId, String)>,
-    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+    state: &mut CreditWorklist<'_>,
 ) {
     for (&handler_file, ops) in star_handler_ops {
-        expand_one_star_handler(
-            handler_file,
-            ops,
-            graph,
-            credited_exports,
-            visited,
-            worklist,
-        );
+        expand_one_star_handler(handler_file, ops, graph, state);
     }
 }
 
@@ -159,9 +186,7 @@ fn expand_one_star_handler(
     handler_file: FileId,
     ops: &FxHashSet<String>,
     graph: &crate::graph::ModuleGraph,
-    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
-    visited: &mut FxHashSet<(FileId, String)>,
-    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+    state: &mut CreditWorklist<'_>,
 ) {
     let mut star_visited = FxHashSet::from_iter([handler_file]);
     let mut star_queue = std::collections::VecDeque::from([handler_file]);
@@ -171,18 +196,17 @@ fn expand_one_star_handler(
         };
         let is_target = curr_file != handler_file;
         credit_star_target_re_exports(
+            handler_file,
             module,
             is_target,
             ops,
             graph,
             &mut star_visited,
             &mut star_queue,
-            credited_exports,
-            visited,
-            worklist,
+            state,
         );
         if is_target {
-            credit_star_target_exports(module, ops, credited_exports, visited, worklist);
+            credit_star_target_exports(handler_file, module, ops, graph, state);
         }
     }
 }
@@ -192,15 +216,14 @@ fn expand_one_star_handler(
     reason = "star-export expansion passes graph traversal state directly"
 )]
 fn credit_star_target_re_exports(
+    handler_file: FileId,
     module: &crate::graph::ModuleNode,
     is_target: bool,
     ops: &FxHashSet<String>,
     graph: &crate::graph::ModuleGraph,
     star_visited: &mut FxHashSet<FileId>,
     star_queue: &mut std::collections::VecDeque<FileId>,
-    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
-    visited: &mut FxHashSet<(FileId, String)>,
-    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+    state: &mut CreditWorklist<'_>,
 ) {
     for re_export in &module.re_exports {
         if re_export.is_type_only {
@@ -214,34 +237,57 @@ fn credit_star_target_re_exports(
             }
             continue;
         }
-        if is_target && ops.contains(&normalize_operation_key(exported)) {
-            enqueue_credit(
-                module.file_id,
-                exported.to_owned(),
-                credited_exports,
-                visited,
-                worklist,
-            );
+        if is_target
+            && ops.contains(&normalize_operation_key(exported))
+            && star_candidate_wins_on_handler(handler_file, module.file_id, exported, graph)
+        {
+            state.enqueue(module.file_id, exported.to_owned());
         }
     }
 }
 
 fn credit_star_target_exports(
+    handler_file: FileId,
     module: &crate::graph::ModuleNode,
     ops: &FxHashSet<String>,
-    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
-    visited: &mut FxHashSet<(FileId, String)>,
-    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+    graph: &crate::graph::ModuleGraph,
+    state: &mut CreditWorklist<'_>,
 ) {
     for export in &module.exports {
         if export.is_type_only {
             continue;
         }
         let name = export.name.to_string();
-        if name != "default" && ops.contains(&normalize_operation_key(&name)) {
-            enqueue_credit(module.file_id, name, credited_exports, visited, worklist);
+        if name != "default"
+            && ops.contains(&normalize_operation_key(&name))
+            && star_candidate_wins_on_handler(handler_file, module.file_id, &name, graph)
+        {
+            state.enqueue(module.file_id, name);
         }
     }
+}
+
+/// Whether `candidate_file`'s export of `name` is the winning value binding
+/// exposed by `handler_file` (not shadowed by a local export or named
+/// re-export on `handler_file` or an intermediate barrel).
+fn star_candidate_wins_on_handler(
+    handler_file: FileId,
+    candidate_file: FileId,
+    name: &str,
+    graph: &crate::graph::ModuleGraph,
+) -> bool {
+    let Some(handler_origin) =
+        graph.resolve_export_origin(handler_file, name, crate::graph::ExportNamespace::Value)
+    else {
+        return false;
+    };
+    let Some(candidate_origin) =
+        graph.resolve_export_origin(candidate_file, name, crate::graph::ExportNamespace::Value)
+    else {
+        return false;
+    };
+    handler_origin.file_id() == candidate_origin.file_id()
+        && handler_origin.export().name == candidate_origin.export().name
 }
 
 /// Seed runtime entry points for handler files credited by `contractConsumers`,
@@ -551,14 +597,23 @@ fn resolve_relative_discovered_file(
     if let Some(&id) = path_to_file_id.get(&base) {
         return Some(id);
     }
-    let stem = base
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|ext| matches!(*ext, "js" | "jsx" | "mjs" | "cjs"))
-        .map(|_| base.with_extension(""));
-    let probe = stem.as_deref().unwrap_or(base.as_path());
-    for ext in ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"] {
-        let candidate = probe.with_extension(ext);
+    let base_text = base.to_string_lossy();
+    let (stem, extensions): (&str, &[&str]) = if let Some(s) = base_text.strip_suffix(".js") {
+        (s, &["ts", "tsx", "js", "jsx"])
+    } else if let Some(s) = base_text.strip_suffix(".jsx") {
+        (s, &["tsx", "jsx"])
+    } else if let Some(s) = base_text.strip_suffix(".mjs") {
+        (s, &["mts", "mjs"])
+    } else if let Some(s) = base_text.strip_suffix(".cjs") {
+        (s, &["cts", "cjs"])
+    } else {
+        (
+            base_text.as_ref(),
+            &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
+        )
+    };
+    for ext in extensions {
+        let candidate = std::path::PathBuf::from(format!("{stem}.{ext}"));
         if let Some(&id) = path_to_file_id.get(&candidate) {
             return Some(id);
         }

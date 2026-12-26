@@ -22,7 +22,7 @@ use super::workspace_index::WorkspaceRootIndex;
 #[derive(Default)]
 struct PackageHashReferences<'a> {
     exact: FxHashSet<&'a str>,
-    patterns: Vec<(&'a str, Option<&'a str>)>,
+    patterns: Vec<(&'a str, Option<&'a str>, &'a [String])>,
     has_opaque_load: bool,
 }
 
@@ -240,9 +240,11 @@ fn record_dynamic_pattern<'a>(
     pattern: &'a DynamicImportPattern,
 ) {
     if pattern.prefix.starts_with('#') {
-        entry
-            .patterns
-            .push((pattern.prefix.as_str(), pattern.suffix.as_deref()));
+        entry.patterns.push((
+            pattern.prefix.as_str(),
+            pattern.suffix.as_deref(),
+            pattern.excludes.as_slice(),
+        ));
     }
 }
 
@@ -321,9 +323,10 @@ fn collect_used_import_keys<'a>(
             used.insert(matched);
         }
     }
-    for &(prefix, suffix) in &refs.patterns {
+    for &(prefix, suffix, excludes) in &refs.patterns {
+        let compiled = CompiledDynamicPattern::new(prefix, suffix, excludes);
         for key in imports_obj.keys() {
-            if dynamic_pattern_matches_key(prefix, suffix, key) {
+            if compiled.matches_key(key) {
                 used.insert(key.as_str());
             }
         }
@@ -331,45 +334,83 @@ fn collect_used_import_keys<'a>(
     used
 }
 
-/// Whether a dynamic import or glob pattern `(prefix, suffix)` (such as
-/// `import.meta.glob('#locales/*.js')` or `` import(`#locales/${lang}.js`) ``)
-/// can match `package.json#imports` key `key`.
-fn dynamic_pattern_matches_key(prefix: &str, suffix: Option<&str>, key: &str) -> bool {
-    if !key.starts_with('#') {
-        return false;
+struct CompiledDynamicPattern<'a> {
+    prefix: &'a str,
+    suffix: Option<&'a str>,
+    first_glob: Option<usize>,
+    include_matcher: Option<fallow_config::PathMatcher>,
+    exclude_matchers: Vec<fallow_config::PathMatcher>,
+}
+
+impl<'a> CompiledDynamicPattern<'a> {
+    fn new(prefix: &'a str, suffix: Option<&'a str>, excludes: &[String]) -> Self {
+        let first_glob = if suffix.is_none() {
+            prefix.find(['*', '?', '[', '{'])
+        } else {
+            None
+        };
+        let include_matcher = first_glob.and_then(|_| compile_safe_glob_matcher(prefix));
+        let exclude_matchers = excludes
+            .iter()
+            .filter_map(|pat| compile_safe_glob_matcher(pat))
+            .collect();
+        Self {
+            prefix,
+            suffix,
+            first_glob,
+            include_matcher,
+            exclude_matchers,
+        }
     }
-    if suffix.is_none()
-        && let Some(first_glob) = prefix.find(['*', '?', '[', '{'])
-    {
+
+    fn matches_key(&self, key: &str) -> bool {
+        if !key.starts_with('#') || self.exclude_matchers.iter().any(|ex| ex.is_match(key)) {
+            return false;
+        }
+        if let Some(first_glob) = self.first_glob {
+            if let Some(star) = key.find('*') {
+                if key[star + 1..].contains('*') {
+                    return false;
+                }
+                let glob_prefix = &self.prefix[..first_glob];
+                let key_prefix = &key[..star];
+                return glob_prefix.starts_with(key_prefix) || key_prefix.starts_with(glob_prefix);
+            }
+            return self
+                .include_matcher
+                .as_ref()
+                .is_some_and(|matcher| matcher.is_match(key));
+        }
+        let clean_prefix = self.prefix.strip_suffix("**/").unwrap_or(self.prefix);
+        let suffix = self.suffix.unwrap_or("");
         if let Some(star) = key.find('*') {
             if key[star + 1..].contains('*') {
                 return false;
             }
-            let glob_prefix = &prefix[..first_glob];
             let key_prefix = &key[..star];
-            return glob_prefix.starts_with(key_prefix) || key_prefix.starts_with(glob_prefix);
+            let key_suffix = &key[star + 1..];
+            let prefix_compatible =
+                clean_prefix.starts_with(key_prefix) || key_prefix.starts_with(clean_prefix);
+            let suffix_compatible = suffix.is_empty()
+                || key_suffix.is_empty()
+                || suffix.ends_with(key_suffix)
+                || key_suffix.ends_with(suffix);
+            prefix_compatible && suffix_compatible
+        } else {
+            key.starts_with(clean_prefix) && key.ends_with(suffix)
         }
-        return fallow_config::compile_path_glob(prefix)
-            .is_ok_and(|glob| glob.compile_matcher().is_match(key));
     }
-    let clean_prefix = prefix.strip_suffix("**/").unwrap_or(prefix);
-    let suffix = suffix.unwrap_or("");
-    if let Some(star) = key.find('*') {
-        if key[star + 1..].contains('*') {
-            return false;
-        }
-        let key_prefix = &key[..star];
-        let key_suffix = &key[star + 1..];
-        let prefix_compatible =
-            clean_prefix.starts_with(key_prefix) || key_prefix.starts_with(clean_prefix);
-        let suffix_compatible = suffix.is_empty()
-            || key_suffix.is_empty()
-            || suffix.ends_with(key_suffix)
-            || key_suffix.ends_with(suffix);
-        prefix_compatible && suffix_compatible
-    } else {
-        key.starts_with(clean_prefix) && key.ends_with(suffix)
-    }
+}
+
+fn compile_safe_glob_matcher(pattern: &str) -> Option<fallow_config::PathMatcher> {
+    fallow_config::compile_path_glob(pattern)
+        .ok()
+        .and_then(|glob| fallow_config::try_compile_matcher(&glob).ok())
+}
+
+#[cfg(test)]
+fn dynamic_pattern_matches_key(prefix: &str, suffix: Option<&str>, key: &str) -> bool {
+    CompiledDynamicPattern::new(prefix, suffix, &[]).matches_key(key)
 }
 
 /// Match a `#...` specifier against `package.json#imports` using Node.js
@@ -627,6 +668,14 @@ mod tests {
             "#pages/en.js"
         ));
         assert!(dynamic_pattern_matches_key("#pages/*.ts", None, "#pages/*"));
+
+        let with_exclude = super::CompiledDynamicPattern::new(
+            "#pages/*.ts",
+            None,
+            &["#pages/secret.ts".to_owned()],
+        );
+        assert!(with_exclude.matches_key("#pages/en.ts"));
+        assert!(!with_exclude.matches_key("#pages/secret.ts"));
     }
 
     #[test]

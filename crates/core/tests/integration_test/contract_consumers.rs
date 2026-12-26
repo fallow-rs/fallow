@@ -722,3 +722,63 @@ export async function deleteLegacyAccount() { return {}; }
         )],
     );
 }
+
+#[test]
+fn star_re_export_preserves_dotted_stems_and_respects_shadowing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"dotted-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            ("src/index.ts", "export const boot = true;\n"),
+            ("openapi.json", OPENAPI_JSON),
+            (
+                "src/routes/handlers.ts",
+                r#"
+export * from "./users.handlers.js";
+export { getUserProfile } from "./override.js";
+"#,
+            ),
+            (
+                "src/routes/users.handlers.ts",
+                r"
+export async function getUserProfile() { return {}; }
+export async function createOrder() { return {}; }
+",
+            ),
+            (
+                "src/routes/override.ts",
+                "export async function getUserProfile() { return {}; }\n",
+            ),
+            (
+                "ios/App.swift",
+                "let a = api.getUserProfile()\nlet b = api.createOrder()\n",
+            ),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec!["ios/**/*.swift".to_string()],
+            handlers: vec!["src/routes/handlers.ts".to_string()],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert!(rel_unused_files(root, &results).is_empty());
+    assert_eq!(
+        unused_export_pairs(root, &results),
+        vec![(
+            "src/routes/users.handlers.ts".to_string(),
+            "getUserProfile".to_string()
+        )],
+        "dotted stem export * must credit createOrder while shadowed getUserProfile stays uncredited"
+    );
+}
