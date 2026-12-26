@@ -91,6 +91,7 @@ pub(super) fn run_low_signal_test_detector(
     let mut findings = Vec::new();
     for (file_id, path, classified) in per_file {
         let missing_production_reach = !classified.has_opaque_load
+            && !classified.has_type_assertions
             && reaches_production.as_ref().is_some_and(|reaches| {
                 !reaches.contains(&file_id)
                     && !exempt_reach_files.contains(&file_id)
@@ -374,6 +375,8 @@ fn module_exempts_production_reach(module: &ResolvedModule) -> bool {
 fn is_external_harness_source(source: &str) -> bool {
     source == "@playwright/test"
         || source.starts_with("@playwright/test/")
+        || source == "playwright"
+        || source.starts_with("playwright/")
         || matches!(source, "node:child_process" | "child_process")
 }
 
@@ -437,6 +440,59 @@ mod tests {
         assert_eq!(
             test_id_file(Path::new("/repo"), Path::new("/repo/odd\\name.test.ts")).as_deref(),
             Some("odd\\name.test.ts")
+        );
+    }
+
+    #[test]
+    fn playwright_and_expect_type_of_exempt_from_no_production_reach() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","private":true,"type":"module","main":"index.js","devDependencies":{"vitest":"4","playwright":"1"}}"#,
+        )
+        .expect("write package.json");
+        std::fs::write(root.join("index.js"), "export const read = () => [];\n")
+            .expect("write index.js");
+        std::fs::write(root.join("types.ts"), "export type T = number;\n").expect("write types.ts");
+        std::fs::write(
+            root.join("browser.test.ts"),
+            "import { it, expect } from 'vitest';\nimport { chromium } from 'playwright';\nit('browser', async () => { const b = await chromium.launch(); expect(b).toBe(b); });\n",
+        )
+        .expect("write browser.test.ts");
+        std::fs::write(
+            root.join("types.test.ts"),
+            "import { it, expectTypeOf } from 'vitest';\nimport type { T } from './types';\nit('types', () => { expectTypeOf<T>().toEqualTypeOf<number>(); });\n",
+        )
+        .expect("write types.test.ts");
+
+        let mut fallow_config = fallow_config::FallowConfig::default();
+        fallow_config.rules.low_signal_tests = fallow_config::Severity::Warn;
+        let config = fallow_config.resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            2,
+            true,
+            false,
+            None,
+        );
+        let results = crate::test_config::analyze(config);
+        let no_reach: Vec<String> = results
+            .low_signal_tests
+            .iter()
+            .filter(|f| f.test.category == super::LowSignalTestCategory::NoProductionReach)
+            .map(|f| {
+                f.test
+                    .path
+                    .strip_prefix(root)
+                    .unwrap_or(&f.test.path)
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert!(
+            no_reach.is_empty(),
+            "playwright and expectTypeOf tests must not trigger no-production-reach: {no_reach:?}"
         );
     }
 }

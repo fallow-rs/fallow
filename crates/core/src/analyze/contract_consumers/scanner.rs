@@ -35,6 +35,12 @@ fallow_types::flag_set! {
         MULTILINE_DOUBLE_QUOTE,
         /// Triple-quoted `"""..."""` strings are raw without backslash escapes (Kotlin, Scala).
         RAW_TRIPLE_QUOTE,
+        /// Python f-strings (`f"..."`, `rf'...'`, `f"""..."""`) with `{expr}` interpolations.
+        PYTHON_F_STRING,
+        /// Swift `\(expr)` and `\#(expr)` string interpolations.
+        SWIFT_INTERPOLATION,
+        /// Kotlin `${expr}` string template interpolations.
+        KOTLIN_INTERPOLATION,
     }
 }
 
@@ -49,10 +55,11 @@ impl LexProfile {
 
     fn for_extension(ext: &str) -> Self {
         match ext {
-            "py" | "pyi" | "rb" | "sh" | "bash" | "zsh" | "pl" | "r" | "ex" | "exs" | "cr"
-            | "nim" | "yaml" | "yml" | "toml" => {
-                Self::HASH_LINE_COMMENT.with(Self::SINGLE_QUOTED_STRING)
-            }
+            "py" | "pyi" => Self::HASH_LINE_COMMENT
+                .with(Self::SINGLE_QUOTED_STRING)
+                .with(Self::PYTHON_F_STRING),
+            "rb" | "sh" | "bash" | "zsh" | "pl" | "r" | "ex" | "exs" | "cr" | "nim" | "yaml"
+            | "yml" | "toml" => Self::HASH_LINE_COMMENT.with(Self::SINGLE_QUOTED_STRING),
             "go" => Self::SLASH_LINE_COMMENT
                 .with(Self::BLOCK_COMMENT)
                 .with(Self::BACKTICK_RAW_STRING)
@@ -66,8 +73,15 @@ impl LexProfile {
             "swift" => Self::SLASH_LINE_COMMENT
                 .with(Self::BLOCK_COMMENT)
                 .with(Self::NESTED_BLOCK_COMMENT)
-                .with(Self::SWIFT_EXTENDED_STRING),
-            "kt" | "kts" | "scala" | "sc" => Self::SLASH_LINE_COMMENT
+                .with(Self::SWIFT_EXTENDED_STRING)
+                .with(Self::SWIFT_INTERPOLATION),
+            "kt" | "kts" => Self::SLASH_LINE_COMMENT
+                .with(Self::BLOCK_COMMENT)
+                .with(Self::NESTED_BLOCK_COMMENT)
+                .with(Self::CHAR_LITERAL)
+                .with(Self::RAW_TRIPLE_QUOTE)
+                .with(Self::KOTLIN_INTERPOLATION),
+            "scala" | "sc" => Self::SLASH_LINE_COMMENT
                 .with(Self::BLOCK_COMMENT)
                 .with(Self::NESTED_BLOCK_COMMENT)
                 .with(Self::CHAR_LITERAL)
@@ -112,7 +126,8 @@ fn scan_client_source(
     let mut i = 0;
 
     while i < len {
-        if let Some(next) = try_skip_trivia_or_literal(bytes, i, profile) {
+        if let Some(next) = try_skip_trivia_or_literal(source, i, profile, spec_ops, referenced_ops)
+        {
             i = next;
             continue;
         }
@@ -130,6 +145,56 @@ fn scan_client_source(
     }
 }
 
+/// Scan an executable expression inside a string interpolation until the
+/// matching closing delimiter at nesting depth 0.
+fn scan_interpolated_expr(
+    source: &str,
+    start: usize,
+    (open_delim, close_delim): (u8, u8),
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> usize {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = start;
+    let mut depth: usize = 1;
+
+    while i < len {
+        if let Some(next) = try_skip_trivia_or_literal(source, i, profile, spec_ops, referenced_ops)
+        {
+            i = next;
+            continue;
+        }
+        let b = bytes[i];
+        if b == open_delim {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if b == close_delim {
+            depth -= 1;
+            i += 1;
+            if depth == 0 {
+                return i;
+            }
+            continue;
+        }
+        if is_ident_start_byte(b) {
+            let end = scan_ascii_ident_end(bytes, i);
+            record_if_matched(&source[i..end], spec_ops, referenced_ops);
+            i = end;
+            continue;
+        }
+        if !b.is_ascii() {
+            i = scan_unicode_char(source, i, spec_ops, referenced_ops);
+            continue;
+        }
+        i += 1;
+    }
+    len
+}
+
 fn record_if_matched(
     ident: &str,
     spec_ops: &FxHashSet<String>,
@@ -141,11 +206,18 @@ fn record_if_matched(
     }
 }
 
-fn try_skip_trivia_or_literal(bytes: &[u8], i: usize, profile: LexProfile) -> Option<usize> {
+fn try_skip_trivia_or_literal(
+    source: &str,
+    i: usize,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
     if let Some(next) = try_skip_comment(bytes, i, profile) {
         return Some(next);
     }
-    try_skip_string_or_char(bytes, i, profile)
+    try_skip_string_or_char(source, i, profile, spec_ops, referenced_ops)
 }
 
 fn try_skip_comment(bytes: &[u8], i: usize, profile: LexProfile) -> Option<usize> {
@@ -169,8 +241,22 @@ fn try_skip_comment(bytes: &[u8], i: usize, profile: LexProfile) -> Option<usize
     None
 }
 
-fn try_skip_string_or_char(bytes: &[u8], i: usize, profile: LexProfile) -> Option<usize> {
+fn try_skip_string_or_char(
+    source: &str,
+    i: usize,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
     let b = bytes[i];
+    if profile.contains(LexProfile::PYTHON_F_STRING)
+        && matches!(b, b'f' | b'F' | b'r' | b'R')
+        && !prev_is_ident_continue(bytes, i)
+        && let Some(next) = try_scan_python_f_string(source, i, profile, spec_ops, referenced_ops)
+    {
+        return Some(next);
+    }
     if profile.contains(LexProfile::RUST_RAW_STRING)
         && matches!(b, b'r' | b'b' | b'c')
         && !prev_is_ident_continue(bytes, i)
@@ -180,7 +266,8 @@ fn try_skip_string_or_char(bytes: &[u8], i: usize, profile: LexProfile) -> Optio
     }
     if profile.contains(LexProfile::SWIFT_EXTENDED_STRING)
         && b == b'#'
-        && let Some(next) = try_skip_swift_extended_string(bytes, i)
+        && let Some(next) =
+            try_scan_swift_extended_string(source, i, profile, spec_ops, referenced_ops)
     {
         return Some(next);
     }
@@ -188,21 +275,125 @@ fn try_skip_string_or_char(bytes: &[u8], i: usize, profile: LexProfile) -> Optio
         return Some(skip_backtick_string(bytes, i));
     }
     if b == b'"' {
-        return Some(skip_quoted_string(
-            bytes,
+        return Some(scan_quoted_string(
+            source,
             i,
             b'"',
-            profile.contains(LexProfile::MULTILINE_DOUBLE_QUOTE),
-            profile.contains(LexProfile::RAW_TRIPLE_QUOTE),
+            profile,
+            spec_ops,
+            referenced_ops,
         ));
     }
     if profile.contains(LexProfile::SINGLE_QUOTED_STRING) && b == b'\'' {
-        return Some(skip_quoted_string(bytes, i, b'\'', false, false));
+        return Some(scan_quoted_string(
+            source,
+            i,
+            b'\'',
+            profile,
+            spec_ops,
+            referenced_ops,
+        ));
     }
     if profile.contains(LexProfile::CHAR_LITERAL) && b == b'\'' {
         return try_skip_char_literal(bytes, i);
     }
     None
+}
+
+/// Scan a Python f-string (`f"..."`, `rf"..."`, `fr'...'`, `f"""..."""`) and
+/// evaluate any `{expr}` interpolation expressions while ignoring literal text
+/// and escaped braces (`{{`, `}}`).
+fn try_scan_python_f_string(
+    source: &str,
+    start: usize,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> Option<usize> {
+    let (body_start, quote, triple) = parse_python_f_string_open(source.as_bytes(), start)?;
+    Some(scan_python_f_string_body(
+        source,
+        body_start,
+        (quote, triple),
+        profile,
+        spec_ops,
+        referenced_ops,
+    ))
+}
+
+fn parse_python_f_string_open(bytes: &[u8], start: usize) -> Option<(usize, u8, bool)> {
+    let mut i = start;
+    let mut has_f = false;
+    while i < bytes.len() && i - start < 2 && matches!(bytes[i], b'f' | b'F' | b'r' | b'R') {
+        has_f |= matches!(bytes[i], b'f' | b'F');
+        i += 1;
+    }
+    if !has_f {
+        return None;
+    }
+    let quote = *bytes.get(i)?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let triple = bytes.get(i + 1) == Some(&quote) && bytes.get(i + 2) == Some(&quote);
+    let body_start = if triple { i + 3 } else { i + 1 };
+    Some((body_start, quote, triple))
+}
+
+fn scan_python_f_string_body(
+    source: &str,
+    mut pos: usize,
+    (quote, triple): (u8, bool),
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> usize {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+
+    while pos < len {
+        let ch = bytes[pos];
+        if ch == b'\\' && matches!(bytes.get(pos + 1), Some(b'\\' | b'"' | b'\'')) {
+            pos += 2;
+            continue;
+        }
+        if ch == b'{' {
+            pos = if bytes.get(pos + 1) == Some(&b'{') {
+                pos + 2
+            } else {
+                scan_interpolated_expr(
+                    source,
+                    pos + 1,
+                    (b'{', b'}'),
+                    profile,
+                    spec_ops,
+                    referenced_ops,
+                )
+            };
+            continue;
+        }
+        if ch == b'}' && bytes.get(pos + 1) == Some(&b'}') {
+            pos += 2;
+            continue;
+        }
+        if let Some(end) = python_string_close_end(bytes, pos, quote, triple) {
+            return end;
+        }
+        pos += 1;
+    }
+    len
+}
+
+fn python_string_close_end(bytes: &[u8], pos: usize, quote: u8, triple: bool) -> Option<usize> {
+    if triple {
+        (pos + 2 < bytes.len()
+            && bytes[pos] == quote
+            && bytes[pos + 1] == quote
+            && bytes[pos + 2] == quote)
+            .then_some(pos + 3)
+    } else {
+        (bytes[pos] == quote || bytes[pos] == b'\n').then_some(pos + 1)
+    }
 }
 
 fn prev_is_ident_continue(bytes: &[u8], i: usize) -> bool {
@@ -266,12 +457,20 @@ fn try_skip_rust_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
     Some(skip_delimited_raw_string(bytes, i + 1, hashes, false))
 }
 
-/// Skip a Swift extended string (`#"..."#` or `#"""\n...\n"""#`).
+/// Scan a Swift extended string (`#"..."#` or `#"""\n...\n"""#`), evaluating
+/// `\#(...)` interpolations that match the delimiter hash count.
 ///
 /// Swift multi-line extended strings require a newline immediately after the
 /// opening triple quote, so `#"""#` is parsed as a single-line extended string
 /// containing one quote character rather than an unclosed multi-line literal.
-fn try_skip_swift_extended_string(bytes: &[u8], start: usize) -> Option<usize> {
+fn try_scan_swift_extended_string(
+    source: &str,
+    start: usize,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> Option<usize> {
+    let bytes = source.as_bytes();
     let mut i = start;
     while i < bytes.len() && bytes[i] == b'#' {
         i += 1;
@@ -284,7 +483,33 @@ fn try_skip_swift_extended_string(bytes: &[u8], start: usize) -> Option<usize> {
         && bytes.get(i + 2) == Some(&b'"')
         && matches!(bytes.get(i + 3), Some(b'\n' | b'\r'));
     let body_start = if triple { i + 3 } else { i + 1 };
-    Some(skip_delimited_raw_string(bytes, body_start, hashes, triple))
+    let quote_len = if triple { 3 } else { 1 };
+    let len = bytes.len();
+    let mut pos = body_start;
+
+    while pos < len {
+        if profile.contains(LexProfile::SWIFT_INTERPOLATION)
+            && bytes[pos] == b'\\'
+            && pos + hashes + 1 < len
+            && bytes[pos + 1..pos + 1 + hashes].iter().all(|&b| b == b'#')
+            && bytes[pos + 1 + hashes] == b'('
+        {
+            pos = scan_interpolated_expr(
+                source,
+                pos + hashes + 2,
+                (b'(', b')'),
+                profile,
+                spec_ops,
+                referenced_ops,
+            );
+            continue;
+        }
+        if bytes[pos] == b'"' && matches_closing_delimiter(bytes, pos, quote_len, hashes) {
+            return Some(pos + quote_len + hashes);
+        }
+        pos += 1;
+    }
+    Some(len)
 }
 
 fn skip_delimited_raw_string(bytes: &[u8], mut i: usize, hashes: usize, triple: bool) -> usize {
@@ -336,22 +561,61 @@ fn try_skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-fn skip_quoted_string(
-    bytes: &[u8],
+fn scan_quoted_string(
+    source: &str,
     start: usize,
     quote: u8,
-    multiline: bool,
-    raw_triple: bool,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
 ) -> usize {
+    let bytes = source.as_bytes();
     let len = bytes.len();
+    let multiline = quote == b'"' && profile.contains(LexProfile::MULTILINE_DOUBLE_QUOTE);
+    let raw_triple = quote == b'"' && profile.contains(LexProfile::RAW_TRIPLE_QUOTE);
+    let swift_interp = quote == b'"' && profile.contains(LexProfile::SWIFT_INTERPOLATION);
+    let kotlin_interp = quote == b'"' && profile.contains(LexProfile::KOTLIN_INTERPOLATION);
+
     if start + 2 < len && bytes[start + 1] == quote && bytes[start + 2] == quote {
-        return skip_triple_quoted_string(bytes, start + 3, quote, raw_triple);
+        return scan_triple_quoted_string(
+            source,
+            start + 3,
+            quote,
+            raw_triple,
+            swift_interp,
+            kotlin_interp,
+            profile,
+            spec_ops,
+            referenced_ops,
+        );
     }
     let mut i = start + 1;
     while i < len {
         let b = bytes[i];
         if b == b'\\' {
+            if swift_interp && bytes.get(i + 1) == Some(&b'(') {
+                i = scan_interpolated_expr(
+                    source,
+                    i + 2,
+                    (b'(', b')'),
+                    profile,
+                    spec_ops,
+                    referenced_ops,
+                );
+                continue;
+            }
             i += 2;
+            continue;
+        }
+        if kotlin_interp && b == b'$' && bytes.get(i + 1) == Some(&b'{') {
+            i = scan_interpolated_expr(
+                source,
+                i + 2,
+                (b'{', b'}'),
+                profile,
+                spec_ops,
+                referenced_ops,
+            );
             continue;
         }
         if b == quote || (!multiline && b == b'\n') {
@@ -362,11 +626,48 @@ fn skip_quoted_string(
     len
 }
 
-fn skip_triple_quoted_string(bytes: &[u8], mut i: usize, quote: u8, raw: bool) -> usize {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "string scanner passes language interpolation flags directly"
+)]
+fn scan_triple_quoted_string(
+    source: &str,
+    mut i: usize,
+    quote: u8,
+    raw: bool,
+    swift_interp: bool,
+    kotlin_interp: bool,
+    profile: LexProfile,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> usize {
+    let bytes = source.as_bytes();
     let len = bytes.len();
     while i + 2 < len {
         if !raw && bytes[i] == b'\\' {
+            if swift_interp && bytes.get(i + 1) == Some(&b'(') {
+                i = scan_interpolated_expr(
+                    source,
+                    i + 2,
+                    (b'(', b')'),
+                    profile,
+                    spec_ops,
+                    referenced_ops,
+                );
+                continue;
+            }
             i += 2;
+            continue;
+        }
+        if kotlin_interp && bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+            i = scan_interpolated_expr(
+                source,
+                i + 2,
+                (b'{', b'}'),
+                profile,
+                spec_ops,
+                referenced_ops,
+            );
             continue;
         }
         if bytes[i] == quote && bytes[i + 1] == quote && bytes[i + 2] == quote {
@@ -542,5 +843,77 @@ mod tests {
         "#;
         let found = scan(src, "rs", &["createOrder"]);
         assert!(found.contains(&normalize_operation_key("createOrder")));
+    }
+
+    #[test]
+    fn python_f_string_interpolations_credit_calls_but_ignore_literal_text() {
+        let src = r#"
+            plain = "{api.delete_legacy_account()}"
+            escaped = f"{{api.list_invoices()}}"
+            nested_str = f"{api.get_user_profile('delete_legacy_account')}"
+            raw_f = rf"path\{api.create_order()}"
+        "#;
+        let found = scan(
+            src,
+            "py",
+            &[
+                "getUserProfile",
+                "createOrder",
+                "deleteLegacyAccount",
+                "listInvoices",
+            ],
+        );
+        assert!(found.contains(&normalize_operation_key("getUserProfile")));
+        assert!(found.contains(&normalize_operation_key("createOrder")));
+        assert!(!found.contains(&normalize_operation_key("deleteLegacyAccount")));
+        assert!(!found.contains(&normalize_operation_key("listInvoices")));
+    }
+
+    #[test]
+    fn swift_string_interpolations_credit_calls_but_ignore_literal_text() {
+        let src = r##"
+            let plain = "deleteLegacyAccount"
+            let escaped = "\\(api.listInvoices())"
+            let msg = "profile: \(api.getUserProfile(id: "deleteLegacyAccount"))"
+            let ext = #"literal \(api.listInvoices()) and \#(api.createOrder())"#
+        "##;
+        let found = scan(
+            src,
+            "swift",
+            &[
+                "getUserProfile",
+                "createOrder",
+                "deleteLegacyAccount",
+                "listInvoices",
+            ],
+        );
+        assert!(found.contains(&normalize_operation_key("getUserProfile")));
+        assert!(found.contains(&normalize_operation_key("createOrder")));
+        assert!(!found.contains(&normalize_operation_key("deleteLegacyAccount")));
+        assert!(!found.contains(&normalize_operation_key("listInvoices")));
+    }
+
+    #[test]
+    fn kotlin_string_interpolations_credit_calls_but_ignore_literal_text() {
+        let src = r#"
+            val plain = "deleteLegacyAccount"
+            val escaped = "\${api.listInvoices()}"
+            val msg = "profile: ${api.getUserProfile("deleteLegacyAccount")}"
+            val raw = """order: ${api.createOrder()}"""
+        "#;
+        let found = scan(
+            src,
+            "kt",
+            &[
+                "getUserProfile",
+                "createOrder",
+                "deleteLegacyAccount",
+                "listInvoices",
+            ],
+        );
+        assert!(found.contains(&normalize_operation_key("getUserProfile")));
+        assert!(found.contains(&normalize_operation_key("createOrder")));
+        assert!(!found.contains(&normalize_operation_key("deleteLegacyAccount")));
+        assert!(!found.contains(&normalize_operation_key("listInvoices")));
     }
 }

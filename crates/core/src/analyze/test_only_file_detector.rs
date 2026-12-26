@@ -160,10 +160,7 @@ fn compute_production_reachable(
             if target_idx >= count || visited.contains(target_idx) {
                 continue;
             }
-            let Some(target_module) = graph.module(target) else {
-                continue;
-            };
-            if is_explicit_test_side(target_module) {
+            if graph.module(target).is_none() {
                 continue;
             }
             visited.insert(target_idx);
@@ -208,4 +205,72 @@ fn collect_reaching_test_importers<'graph>(
     }
 
     importers
+}
+
+#[cfg(test)]
+mod tests {
+    use fallow_config::{FallowConfig, OutputFormat};
+
+    #[test]
+    fn production_import_through_test_directory_is_not_flagged_test_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("test")).expect("mkdir test");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","private":true,"type":"module","main":"index.js","devDependencies":{"vitest":"4"}}"#,
+        )
+        .expect("write package.json");
+        std::fs::write(
+            root.join("index.js"),
+            "import { run } from './test/helper.js';\nconsole.log(run());\n",
+        )
+        .expect("write index.js");
+        std::fs::write(
+            root.join("test/helper.js"),
+            "export { run } from '../run.js';\n",
+        )
+        .expect("write test/helper.js");
+        std::fs::write(root.join("run.js"), "export const run = () => 42;\n")
+            .expect("write run.js");
+        std::fs::write(
+            root.join("only_test.js"),
+            "export const helper = () => 1;\n",
+        )
+        .expect("write only_test.js");
+        std::fs::write(
+            root.join("a.test.js"),
+            "import { helper } from './only_test.js';\nconsole.log(helper());\n",
+        )
+        .expect("write a.test.js");
+
+        let mut fallow_config = FallowConfig::default();
+        fallow_config.rules.test_only_files = fallow_config::Severity::Warn;
+        let config = fallow_config.resolve(
+            root.to_path_buf(),
+            OutputFormat::Human,
+            2,
+            true,
+            false,
+            None,
+        );
+        let results = crate::test_config::analyze(config);
+        let flagged: Vec<String> = results
+            .test_only_files
+            .iter()
+            .map(|f| {
+                f.file
+                    .path
+                    .strip_prefix(root)
+                    .unwrap_or(&f.file.path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(
+            flagged,
+            vec!["only_test.js".to_string()],
+            "file reached by production through test/ must not be flagged test-only"
+        );
+    }
 }

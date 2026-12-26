@@ -8,7 +8,7 @@ use fallow_types::results::LowSignalTestCategory;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, AwaitExpression, BinaryOperator,
     BindingPattern, CallExpression, Expression, FunctionBody, NewExpression, ObjectPropertyKind,
-    Program, Statement, UnaryOperator, VariableDeclaration,
+    Program, UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, SourceType};
@@ -17,10 +17,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
 pub(super) use integrity::CategorySet;
 use integrity::{
-    AssertionKind, LoopAssertionTracker, detect_discarded_arrow_expr,
-    detect_discarded_statement_result, evaluate_integrity_categories, evaluate_mock_call_mirror,
-    evaluate_smoke, is_assertion_count_guard, is_empty_callback_body, is_non_empty_array_literal,
-    is_potentially_empty_for_each,
+    AssertionKind, LoopAssertionTracker, assertion_import_names, body_shadows_expect,
+    detect_discarded_return_expr, detect_discarded_statement_result, evaluate_integrity_categories,
+    evaluate_mock_call_mirror, evaluate_smoke, file_has_type_assertion_imports, is_assert_call,
+    is_assertion_count_guard, is_context_method_call, is_empty_callback_body,
+    is_expect_root_callee, is_fixed_non_empty_for_loop, is_imported_assertion_call,
+    is_known_non_empty_iterable, is_non_empty_array_literal, is_potentially_empty_for_each,
+    is_property_assertion, non_empty_guard_target, program_shadows_expect,
+    top_level_non_empty_array_vars,
 };
 use queries::{
     QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
@@ -39,6 +43,10 @@ pub(super) struct ClassifiedTestFile {
     /// Whether the file contains a dynamic `import(expr)` or `require(expr)`
     /// whose specifier is not a string literal (including discarded loads).
     pub(super) has_opaque_load: bool,
+    /// Whether the file uses type-level assertions (`expectTypeOf`,
+    /// `assertType`, or `@ts-expect-error`), which do not require runtime
+    /// production imports.
+    pub(super) has_type_assertions: bool,
 }
 
 /// One raw finding produced by the pure classifier.
@@ -134,10 +142,19 @@ pub(super) fn classify_file(
                 None => names.whole_test(finding.call_start),
             };
         }
+        let has_type_assertions = collector
+            .file_facts
+            .flags
+            .contains(FileFactFlags::HAS_TYPE_ASSERTIONS)
+            || !collector.file_facts.type_assertion_comments.is_empty();
         ClassifiedTestFile {
             findings,
             first_active_test: collector.first_active_test,
-            has_opaque_load: collector.file_facts.has_opaque_load,
+            has_opaque_load: collector
+                .file_facts
+                .flags
+                .contains(FileFactFlags::HAS_OPAQUE_LOAD),
+            has_type_assertions,
         }
     })
 }
@@ -154,10 +171,27 @@ fn compute_line_offsets(source: &str) -> Vec<u32> {
     offsets
 }
 
+fallow_types::flag_set! {
+    struct FileFactFlags {
+        USES_FAKE_TIMERS,
+        USES_SET_SYSTEM_TIME,
+        HAS_OPAQUE_LOAD,
+        HAS_TYPE_ASSERTIONS,
+        SHADOWS_EXPECT,
+    }
+}
+
+fallow_types::flag_set! {
+    struct BodyFlags {
+        TRACK_QUERIES,
+        HAS_SUBTESTS,
+        ADVANCES_TIMERS,
+        EXPECT_SHADOWED,
+    }
+}
+
 struct FileFacts {
-    uses_fake_timers: bool,
-    uses_set_system_time: bool,
-    has_opaque_load: bool,
+    flags: FileFactFlags,
     assertion_helpers: FxHashSet<String>,
     /// Names that the file binds to a function double of its own, see
     /// [`is_function_double`].
@@ -171,6 +205,12 @@ struct FileFacts {
     /// Local names that the file imports from an assertion module, see
     /// [`assertion_import_names`].
     assert_imports: FxHashSet<String>,
+    /// Local names imported specifically as `rejects` or `doesNotReject` from
+    /// an assertion module (including aliases such as `rejects as check`),
+    /// mapped to their canonical imported name.
+    async_assert_imports: FxHashMap<String, String>,
+    /// Top-level variables initialized with statically non-empty array literals.
+    non_empty_array_vars: FxHashSet<String>,
     /// File-level Testing Library imports for throwing query resolution.
     tl_imports: TestingLibraryImports,
     /// File-, suite-, and hook-scoped Testing Library query bindings.
@@ -183,7 +223,10 @@ struct FileFacts {
 }
 
 fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFacts {
-    let assert_imports = assertion_import_names(program);
+    let (assert_imports, async_assert_imports) = assertion_import_names(program);
+    let non_empty_array_vars = top_level_non_empty_array_vars(program);
+    let has_type_assertions = file_has_type_assertion_imports(program);
+    let file_shadows_expect = program_shadows_expect(program);
     let track_queries = categories.contains(LowSignalTestCategory::Smoke)
         || categories.contains(LowSignalTestCategory::MockCallMirror)
         || categories.contains(LowSignalTestCategory::UnguardedAssertionLoop);
@@ -222,48 +265,36 @@ fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFac
     } else {
         FxHashSet::default()
     };
+    let mut flags = FileFactFlags::default();
+    if scanner.uses_fake_timers {
+        flags.insert(FileFactFlags::USES_FAKE_TIMERS);
+    }
+    if scanner.uses_set_system_time {
+        flags.insert(FileFactFlags::USES_SET_SYSTEM_TIME);
+    }
+    if scanner.opaque_load_count > 0 {
+        flags.insert(FileFactFlags::HAS_OPAQUE_LOAD);
+    }
+    if has_type_assertions {
+        flags.insert(FileFactFlags::HAS_TYPE_ASSERTIONS);
+    }
+    if file_shadows_expect {
+        flags.insert(FileFactFlags::SHADOWS_EXPECT);
+    }
     FileFacts {
-        uses_fake_timers: scanner.uses_fake_timers,
-        uses_set_system_time: scanner.uses_set_system_time,
-        has_opaque_load: scanner.opaque_load_count > 0,
+        flags,
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
         double_factories,
         received,
         assert_imports,
+        async_assert_imports,
+        non_empty_array_vars,
         tl_imports,
         file_query_bindings,
         comments: Vec::new(),
         type_assertion_comments: Vec::new(),
     }
-}
-
-/// Modules whose imported bindings assert when the test calls them.
-const ASSERTION_MODULES: &[&str] = &[
-    "assert",
-    "assert/strict",
-    "node:assert",
-    "node:assert/strict",
-    "chai",
-];
-
-/// The local names of the bindings that the file imports from an assertion
-/// module: `strictEqual` in `import { strictEqual } from 'node:assert'`, or
-/// `check` in `import { assert as check } from 'chai'`.
-fn assertion_import_names(program: &Program<'_>) -> FxHashSet<String> {
-    let mut names = FxHashSet::default();
-    for statement in &program.body {
-        let Statement::ImportDeclaration(import) = statement else {
-            continue;
-        };
-        if !ASSERTION_MODULES.contains(&&*import.source.value.text()) {
-            continue;
-        }
-        for specifier in import.specifiers.iter().flatten() {
-            names.insert(specifier.local().name.to_string());
-        }
-    }
-    names
 }
 
 struct FileFactScanner<'f> {
@@ -909,55 +940,15 @@ impl<'a> FileCollector<'a> {
         title_path.push(title);
 
         let is_empty_body = is_empty_callback_body(body);
-        let track_queries = self.categories.contains(LowSignalTestCategory::Smoke)
-            || self
-                .categories
-                .contains(LowSignalTestCategory::MockCallMirror)
-            || self
-                .categories
-                .contains(LowSignalTestCategory::UnguardedAssertionLoop);
-        let mut local_query_bindings = QueryBindings::default();
-        if track_queries {
-            local_query_bindings.record_params(params);
-        }
-
-        let mut analyzer = TestBodyAnalyzer {
-            source: self.source,
-            assertion_helpers: &self.file_facts.assertion_helpers,
-            assert_imports: &self.file_facts.assert_imports,
-            tl_imports: &self.file_facts.tl_imports,
-            file_query_bindings: &self.file_facts.file_query_bindings,
-            track_queries,
-            callback_doubles: &self.file_facts.callback_doubles,
-            double_factories: &self.file_facts.double_factories,
-            file_received: &self.file_facts.received,
-            body_received: if self
-                .categories
-                .contains(LowSignalTestCategory::MockCallMirror)
-            {
-                received_in_body(body)
-            } else {
-                FxHashSet::default()
-            },
-            context_param: context_param.map(str::to_string),
-            assertions: Vec::new(),
-            has_subtests: false,
-            local_doubles: FxHashSet::default(),
-            local_values: FxHashSet::default(),
-            local_query_bindings,
-            real_timer_wait: None,
-            advances_timers: false,
-            wall_clock_perf: None,
-            clock_vars: FxHashSet::default(),
-            elapsed_vars: FxHashSet::default(),
-            discarded_result: None,
-            loop_tracker: LoopAssertionTracker::default(),
-        };
+        let mut analyzer = self.build_body_analyzer(body, params, context_param);
         match body {
             CallbackBody::Function(f) => analyzer.visit_function_body(f),
             CallbackBody::Arrow(a) => {
                 if let Some(expr) = a.as_expression() {
-                    analyzer.discarded_result = detect_discarded_arrow_expr(expr);
+                    analyzer.discarded_result = detect_discarded_return_expr(
+                        expr,
+                        analyzer.flags.contains(BodyFlags::EXPECT_SHADOWED),
+                    );
                 }
                 analyzer.visit_arrow_function_body(a);
             }
@@ -1001,6 +992,70 @@ impl<'a> FileCollector<'a> {
         }
     }
 
+    fn build_body_analyzer<'s>(
+        &'s self,
+        body: CallbackBody<'_, '_>,
+        params: &oxc_ast::ast::FormalParameters<'_>,
+        context_param: Option<&str>,
+    ) -> TestBodyAnalyzer<'s> {
+        let track_queries = self.categories.contains(LowSignalTestCategory::Smoke)
+            || self
+                .categories
+                .contains(LowSignalTestCategory::MockCallMirror)
+            || self
+                .categories
+                .contains(LowSignalTestCategory::UnguardedAssertionLoop);
+        let mut local_query_bindings = QueryBindings::default();
+        if track_queries {
+            local_query_bindings.record_params(params);
+        }
+        let mut body_flags = BodyFlags::default();
+        if track_queries {
+            body_flags.insert(BodyFlags::TRACK_QUERIES);
+        }
+        if self
+            .file_facts
+            .flags
+            .contains(FileFactFlags::SHADOWS_EXPECT)
+            || body_shadows_expect(body, params)
+        {
+            body_flags.insert(BodyFlags::EXPECT_SHADOWED);
+        }
+        let body_received = if self
+            .categories
+            .contains(LowSignalTestCategory::MockCallMirror)
+        {
+            received_in_body(body)
+        } else {
+            FxHashSet::default()
+        };
+        TestBodyAnalyzer {
+            source: self.source,
+            assertion_helpers: &self.file_facts.assertion_helpers,
+            assert_imports: &self.file_facts.assert_imports,
+            async_assert_imports: &self.file_facts.async_assert_imports,
+            non_empty_array_vars: self.file_facts.non_empty_array_vars.clone(),
+            flags: body_flags,
+            tl_imports: &self.file_facts.tl_imports,
+            file_query_bindings: &self.file_facts.file_query_bindings,
+            callback_doubles: &self.file_facts.callback_doubles,
+            double_factories: &self.file_facts.double_factories,
+            file_received: &self.file_facts.received,
+            body_received,
+            context_param: context_param.map(str::to_string),
+            assertions: Vec::new(),
+            local_doubles: FxHashSet::default(),
+            local_values: FxHashSet::default(),
+            local_query_bindings,
+            real_timer_wait: None,
+            wall_clock_perf: None,
+            clock_vars: FxHashSet::default(),
+            elapsed_vars: FxHashSet::default(),
+            discarded_result: None,
+            loop_tracker: LoopAssertionTracker::default(),
+        }
+    }
+
     /// The enabled categories that one analyzed test matches, with their
     /// evidence, in the order of the category list.
     fn category_matches(
@@ -1018,8 +1073,8 @@ impl<'a> FileCollector<'a> {
         );
         let mut matches = Vec::new();
         // A `node:test` test that only holds subtests acts as a suite.
-        let skip_smoke =
-            (analyzer.has_subtests || suppress_empty_smoke) && analyzer.assertions.is_empty();
+        let skip_smoke = (analyzer.flags.contains(BodyFlags::HAS_SUBTESTS) || suppress_empty_smoke)
+            && analyzer.assertions.is_empty();
         if self.categories.contains(LowSignalTestCategory::Smoke)
             && !skip_smoke
             && let Some(evidence) = evaluate_smoke(&analyzer.assertions)
@@ -1036,8 +1091,11 @@ impl<'a> FileCollector<'a> {
         if self
             .categories
             .contains(LowSignalTestCategory::RealTimerWait)
-            && !self.file_facts.uses_fake_timers
-            && !analyzer.advances_timers
+            && !self
+                .file_facts
+                .flags
+                .contains(FileFactFlags::USES_FAKE_TIMERS)
+            && !analyzer.flags.contains(BodyFlags::ADVANCES_TIMERS)
             && let Some(callee) = analyzer.real_timer_wait
         {
             matches.push((LowSignalTestCategory::RealTimerWait, callee));
@@ -1045,8 +1103,14 @@ impl<'a> FileCollector<'a> {
         if self
             .categories
             .contains(LowSignalTestCategory::WallClockPerf)
-            && !self.file_facts.uses_fake_timers
-            && !self.file_facts.uses_set_system_time
+            && !self
+                .file_facts
+                .flags
+                .contains(FileFactFlags::USES_FAKE_TIMERS)
+            && !self
+                .file_facts
+                .flags
+                .contains(FileFactFlags::USES_SET_SYSTEM_TIME)
             && let Some(matcher) = analyzer.wall_clock_perf
         {
             matches.push((
@@ -1236,9 +1300,11 @@ struct TestBodyAnalyzer<'a> {
     source: &'a str,
     assertion_helpers: &'a FxHashSet<String>,
     assert_imports: &'a FxHashSet<String>,
+    async_assert_imports: &'a FxHashMap<String, String>,
+    non_empty_array_vars: FxHashSet<String>,
+    flags: BodyFlags,
     tl_imports: &'a TestingLibraryImports,
     file_query_bindings: &'a QueryBindings,
-    track_queries: bool,
     /// File-wide names bound to a function double, see [`is_function_double`].
     callback_doubles: &'a FxHashSet<String>,
     double_factories: &'a FxHashSet<String>,
@@ -1250,8 +1316,6 @@ struct TestBodyAnalyzer<'a> {
     /// [`extract_callback_with_context`].
     context_param: Option<String>,
     assertions: Vec<AssertionKind>,
-    /// The test holds `node:test` subtests (`t.test(..)`).
-    has_subtests: bool,
     /// Names that the test declares as a function double.
     local_doubles: FxHashSet<String>,
     /// Names that the test declares with another value. Such a declaration
@@ -1260,7 +1324,6 @@ struct TestBodyAnalyzer<'a> {
     /// Test-scoped Testing Library query bindings.
     local_query_bindings: QueryBindings,
     real_timer_wait: Option<String>,
-    advances_timers: bool,
     wall_clock_perf: Option<String>,
     clock_vars: FxHashSet<String>,
     elapsed_vars: FxHashSet<String>,
@@ -1291,7 +1354,7 @@ impl TestBodyAnalyzer<'_> {
             || is_same_file_helper_call(call, self.assertion_helpers)
             || is_context_method_call(call, self.context_param.as_deref())
             || is_imported_assertion_call(call, self.assert_imports)
-            || (self.track_queries
+            || (self.flags.contains(BodyFlags::TRACK_QUERIES)
                 && is_throwing_query_call(
                     call,
                     self.tl_imports,
@@ -1304,7 +1367,7 @@ impl TestBodyAnalyzer<'_> {
 impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
         for declarator in &decl.declarations {
-            if self.track_queries {
+            if self.flags.contains(BodyFlags::TRACK_QUERIES) {
                 self.local_query_bindings.record_declarator(
                     declarator,
                     self.tl_imports,
@@ -1314,6 +1377,11 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             if let BindingPattern::BindingIdentifier(id) = &declarator.id
                 && let Some(init) = &declarator.init
             {
+                if is_non_empty_array_literal(init) {
+                    self.non_empty_array_vars.insert(id.name.to_string());
+                } else {
+                    self.non_empty_array_vars.remove(id.name.as_str());
+                }
                 if is_clock_read(init, &self.clock_vars) {
                     self.clock_vars.insert(id.name.to_string());
                 } else if is_elapsed_subtraction(init, &self.clock_vars) {
@@ -1330,9 +1398,16 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     }
 
     fn visit_assignment_expression(&mut self, assign: &oxc_ast::ast::AssignmentExpression<'a>) {
-        if self.track_queries {
+        if self.flags.contains(BodyFlags::TRACK_QUERIES) {
             self.local_query_bindings
                 .record_assignment(assign, self.tl_imports);
+        }
+        if let oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left {
+            if is_non_empty_array_literal(&assign.right) {
+                self.non_empty_array_vars.insert(id.name.to_string());
+            } else {
+                self.non_empty_array_vars.remove(id.name.as_str());
+            }
         }
         walk::walk_assignment_expression(self, assign);
     }
@@ -1358,14 +1433,14 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
             return;
         }
         if is_subtest_of(call, self.context_param.as_deref()) {
-            self.has_subtests = true;
+            self.flags.insert(BodyFlags::HAS_SUBTESTS);
             return;
         }
 
         if let Some(name) = last_callee_name(&call.callee)
             && is_timer_advance_name(name)
         {
-            self.advances_timers = true;
+            self.flags.insert(BodyFlags::ADVANCES_TIMERS);
         }
 
         if self.real_timer_wait.is_none()
@@ -1377,14 +1452,21 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         if is_assertion_count_guard(call, self.context_param.as_deref()) {
             self.loop_tracker.mark_count_guard();
         }
-        if is_potentially_empty_for_each(call) {
+        if is_potentially_empty_for_each(call, &self.non_empty_array_vars) {
             self.loop_tracker.enter_loop();
             walk::walk_call_expression(self, call);
             self.loop_tracker.exit_loop();
             return;
         }
 
-        if let Some(parsed) = parse_expect_call(call) {
+        let expect_shadowed = self.flags.contains(BodyFlags::EXPECT_SHADOWED);
+        if expect_shadowed && is_expect_root_callee(&call.callee) {
+            self.push_assertion(AssertionKind::Other);
+            walk::walk_call_expression(self, call);
+            return;
+        }
+
+        if !expect_shadowed && let Some(parsed) = parse_expect_call(call) {
             if self.wall_clock_perf.is_none()
                 && is_ordering_matcher(parsed.matcher)
                 && parsed.subject.is_some_and(|subj| {
@@ -1439,31 +1521,63 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     }
 
     fn visit_expression_statement(&mut self, stmt: &oxc_ast::ast::ExpressionStatement<'a>) {
+        let expect_shadowed = self.flags.contains(BodyFlags::EXPECT_SHADOWED);
         if self.discarded_result.is_none()
-            && let Some(evidence) =
-                detect_discarded_statement_result(&stmt.expression, self.assert_imports)
+            && let Some(evidence) = detect_discarded_statement_result(
+                &stmt.expression,
+                self.assert_imports,
+                self.async_assert_imports,
+                expect_shadowed,
+            )
         {
             self.discarded_result = Some(evidence);
         }
-        if is_property_assertion(&stmt.expression) {
+        if !expect_shadowed && is_property_assertion(&stmt.expression) {
             self.push_assertion(AssertionKind::Other);
         }
         walk::walk_expression_statement(self, stmt);
     }
 
+    fn visit_return_statement(&mut self, stmt: &oxc_ast::ast::ReturnStatement<'a>) {
+        if self.discarded_result.is_none()
+            && let Some(arg) = &stmt.argument
+            && let Some(evidence) =
+                detect_discarded_return_expr(arg, self.flags.contains(BodyFlags::EXPECT_SHADOWED))
+        {
+            self.discarded_result = Some(evidence);
+        }
+        walk::walk_return_statement(self, stmt);
+    }
+
+    fn visit_if_statement(&mut self, stmt: &oxc_ast::ast::IfStatement<'a>) {
+        if self.loop_tracker.depth() == 0
+            && let Some(guarded_var) = non_empty_guard_target(stmt)
+        {
+            self.non_empty_array_vars.insert(guarded_var);
+        }
+        walk::walk_if_statement(self, stmt);
+    }
+
     /// An arrow with an expression body has no expression statement:
     /// `() => expect(flag).to.be.true`.
     fn visit_arrow_function_body(&mut self, body: &ArrowFunctionBody<'a>) {
-        if body.as_expression().is_some_and(is_property_assertion) {
+        if !self.flags.contains(BodyFlags::EXPECT_SHADOWED)
+            && body.as_expression().is_some_and(is_property_assertion)
+        {
             self.push_assertion(AssertionKind::Other);
         }
         walk::walk_arrow_function_body(self, body);
     }
 
     fn visit_for_statement(&mut self, stmt: &oxc_ast::ast::ForStatement<'a>) {
-        self.loop_tracker.enter_loop();
+        let enter = !is_fixed_non_empty_for_loop(stmt);
+        if enter {
+            self.loop_tracker.enter_loop();
+        }
         walk::walk_for_statement(self, stmt);
-        self.loop_tracker.exit_loop();
+        if enter {
+            self.loop_tracker.exit_loop();
+        }
     }
 
     fn visit_for_in_statement(&mut self, stmt: &oxc_ast::ast::ForInStatement<'a>) {
@@ -1473,7 +1587,7 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
     }
 
     fn visit_for_of_statement(&mut self, stmt: &oxc_ast::ast::ForOfStatement<'a>) {
-        let enter = !is_non_empty_array_literal(&stmt.right);
+        let enter = !is_known_non_empty_iterable(&stmt.right, &self.non_empty_array_vars);
         if enter {
             self.loop_tracker.enter_loop();
         }
@@ -1529,109 +1643,6 @@ fn parse_expect_call<'a>(call: &'a CallExpression<'a>) -> Option<ParsedExpect<'a
             _ => return None,
         }
     }
-}
-
-fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
-    match callee.without_parentheses() {
-        Expression::Identifier(id) => id.name == "expect",
-        Expression::StaticMemberExpression(member) => {
-            let Expression::Identifier(object) = member.object.without_parentheses() else {
-                return false;
-            };
-            match member.property.name.as_str() {
-                // `expect.element(locator)` is the Vitest Browser entry point.
-                "soft" | "poll" | "element" => object.name == "expect",
-                "expect" => object.name == "chai",
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-/// A call through an `assert` object: `assert(x)`, `assert.equal(..)`,
-/// `chai.assert.equal(..)` or `t.assert.ok(..)`.
-fn is_assert_call(call: &CallExpression<'_>) -> bool {
-    let Some(chain) = collect_member_chain(&call.callee) else {
-        return false;
-    };
-    chain.contains(&"assert")
-}
-
-/// A method call on the test context parameter, such as `t.is(a, b)` or
-/// `t.deepEqual(a, b)`. The rule cannot tell an assertion method of the
-/// context from another method, so each call counts as an assertion.
-fn is_context_method_call(call: &CallExpression<'_>, context_param: Option<&str>) -> bool {
-    let Some(context) = context_param else {
-        return false;
-    };
-    collect_member_chain(&call.callee).is_some_and(|chain| {
-        chain.len() >= 2
-            && chain[0] == context
-            && !CONTEXT_NON_ASSERTION_MEMBERS.contains(&chain[1])
-    })
-}
-
-/// Members of a test context that do not assert: subtests, hooks, mocks,
-/// logging and run control in `node:test` and other runners.
-const CONTEXT_NON_ASSERTION_MEMBERS: &[&str] = &[
-    "test",
-    "skip",
-    "todo",
-    "mock",
-    "diagnostic",
-    "before",
-    "after",
-    "beforeEach",
-    "afterEach",
-    "runOnly",
-    "plan",
-    "timeout",
-    "teardown",
-    "log",
-    "signal",
-];
-
-/// A call of a binding that the file imports from an assertion module, see
-/// [`assertion_import_names`]: `strictEqual(a, b)` or `check.equal(a, b)`.
-fn is_imported_assertion_call(
-    call: &CallExpression<'_>,
-    assert_imports: &FxHashSet<String>,
-) -> bool {
-    collect_member_chain(&call.callee)
-        .and_then(|chain| chain.first().copied())
-        .is_some_and(|root| assert_imports.contains(root))
-}
-
-/// A property chain on an `expect(..)` call that asserts when it is read, as
-/// in chai: `expect(flag).to.be.true;`.
-fn is_property_assertion(expr: &Expression<'_>) -> bool {
-    let Expression::StaticMemberExpression(member) = expr.without_parentheses() else {
-        return false;
-    };
-    let mut current = member.object.without_parentheses();
-    loop {
-        match current {
-            Expression::StaticMemberExpression(inner) => {
-                current = inner.object.without_parentheses();
-            }
-            Expression::CallExpression(root) => {
-                return is_expect_root_callee(&root.callee) && !is_matcher_only_root(&root.callee);
-            }
-            _ => return false,
-        }
-    }
-}
-
-/// `expect.poll(..)` and `expect.element(..)` assert only through a called
-/// matcher. A property read such as `expect.element(el).toBeVisible;` does
-/// not assert.
-fn is_matcher_only_root(callee: &Expression<'_>) -> bool {
-    matches!(
-        callee.without_parentheses(),
-        Expression::StaticMemberExpression(member)
-            if matches!(member.property.name.as_str(), "poll" | "element")
-    )
 }
 
 fn is_should_call(call: &CallExpression<'_>) -> bool {

@@ -90,8 +90,9 @@ pub use code_mode_tools::run_combined_tool;
 mod code_mode_worker;
 
 use code_mode_envelope::{
-    SnippetLimits, classify_host_error, error_envelope, omitted_field, refuse_before_run,
+    SnippetLimits, classify_host_error, error_envelope, refuse_before_run,
     reject_file_write_params, rejected_before_dispatch, response_envelope,
+    truncated_result_envelope, with_calls_omitted,
 };
 use code_mode_json::{Boundary, js_error_message, parse_result, replace_lone_surrogates};
 use code_mode_rust::reject_rust_root;
@@ -174,29 +175,24 @@ fn execute_code_mode_with(
     let calls = &borrowed.calls;
     let calls_omitted = borrowed.calls_omitted;
     match result {
-        Ok(result_json) if result_json.len() > max_output_bytes => Err(response_envelope(json!({
-            "ok": false,
-            "error": format!(
-                "code mode result exceeded {max_output_bytes} bytes ({} returned); \
-                 return a smaller projection",
-                result_json.len()
-            ),
-            "truncated": true,
-            "result_bytes": result_json.len(),
-            "result_preview": clamp_utf8(&result_json, RESULT_PREVIEW_BYTES.min(max_output_bytes)),
-            "calls": calls,
-            "calls_omitted": omitted_field(calls_omitted),
-            "limits": limits
-        }))
-        .to_string()),
+        Ok(result_json) if result_json.len() > max_output_bytes => Err(truncated_result_envelope(
+            &result_json,
+            max_output_bytes,
+            clamp_utf8(&result_json, RESULT_PREVIEW_BYTES.min(max_output_bytes)),
+            calls,
+            calls_omitted,
+            &limits,
+        )),
         Ok(result_json) => match parse_result(&result_json) {
-            Ok(value) => Ok(response_envelope(json!({
-                "ok": true,
-                "result": value,
-                "calls": calls,
-                "calls_omitted": omitted_field(calls_omitted),
-                "limits": limits
-            }))
+            Ok(value) => Ok(with_calls_omitted(
+                response_envelope(json!({
+                    "ok": true,
+                    "result": value,
+                    "calls": calls,
+                    "limits": limits
+                })),
+                calls_omitted,
+            )
             .to_string()),
             Err(error) => Err(error_envelope(
                 &error,

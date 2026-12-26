@@ -592,7 +592,27 @@ pub(super) fn run_api_tool(
             args.remove("summary");
         }
     }
-    api_route(tool).map_or(Ok(None), |route| route(params, cancellation))
+    let max_output_bytes = params
+        .get("max_output_bytes")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok());
+    let Some(route) = api_route(tool) else {
+        return Ok(None);
+    };
+    let result = route(params, cancellation)?;
+    if let Some(limit) = max_output_bytes
+        && let Some(ref value) = result
+    {
+        let limit = crate::tools::output_limit(Some(limit));
+        let serialized = serde_json::to_string(value).unwrap_or_default();
+        if serialized.len() > limit {
+            return Err(format!(
+                "host output exceeded max_output_bytes limit of {limit} bytes ({} returned)",
+                serialized.len()
+            ));
+        }
+    }
+    Ok(result)
 }
 
 pub(super) fn cloud_args(

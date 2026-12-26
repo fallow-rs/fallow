@@ -39,6 +39,9 @@ pub struct ContractConsumerCredits {
     credited_files: FxHashSet<FileId>,
     /// Exact exported symbol names credited per handler file.
     credited_exports: FxHashMap<FileId, FxHashSet<String>>,
+    /// Normalized operation keys for handler files with `export *` re-exports,
+    /// resolved against the module graph once imports are linked.
+    star_handler_ops: FxHashMap<FileId, FxHashSet<String>>,
 }
 
 impl ContractConsumerCredits {
@@ -55,6 +58,189 @@ impl ContractConsumerCredits {
         self.credited_exports
             .get(&file_id)
             .is_some_and(|names| names.contains(export_name))
+    }
+
+    /// Trace re-exports from credited handler entries through `graph` so both
+    /// barrel re-exports and their target implementations stay credited.
+    #[must_use]
+    pub(crate) fn expand_re_exports(&self, graph: &crate::graph::ModuleGraph) -> Self {
+        let mut expanded = self.clone();
+        let mut worklist = std::collections::VecDeque::new();
+        let mut visited: FxHashSet<(FileId, String)> = FxHashSet::default();
+
+        for (&file_id, names) in &expanded.credited_exports {
+            for name in names {
+                let pair = (file_id, name.clone());
+                if visited.insert(pair.clone()) {
+                    worklist.push_back(pair);
+                }
+            }
+        }
+
+        expand_star_handlers(
+            &self.star_handler_ops,
+            graph,
+            &mut expanded.credited_exports,
+            &mut visited,
+            &mut worklist,
+        );
+
+        while let Some((file_id, export_name)) = worklist.pop_front() {
+            let Some(module) = graph.module(file_id) else {
+                continue;
+            };
+            for re_export in &module.re_exports {
+                if re_export.is_type_only {
+                    continue;
+                }
+                let exported = re_export.exported_name(graph);
+                let imported = re_export.imported_name(graph);
+                if exported == export_name && imported != "*" {
+                    enqueue_credit(
+                        re_export.source_file,
+                        imported.to_owned(),
+                        &mut expanded.credited_exports,
+                        &mut visited,
+                        &mut worklist,
+                    );
+                } else if exported == "*" && imported == "*" && export_name != "default" {
+                    enqueue_credit(
+                        re_export.source_file,
+                        export_name.clone(),
+                        &mut expanded.credited_exports,
+                        &mut visited,
+                        &mut worklist,
+                    );
+                }
+            }
+        }
+
+        expanded
+    }
+}
+
+fn enqueue_credit(
+    file_id: FileId,
+    name: String,
+    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &mut FxHashSet<(FileId, String)>,
+    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+) {
+    let pair = (file_id, name);
+    if visited.insert(pair.clone()) {
+        credited_exports
+            .entry(pair.0)
+            .or_default()
+            .insert(pair.1.clone());
+        worklist.push_back(pair);
+    }
+}
+
+fn expand_star_handlers(
+    star_handler_ops: &FxHashMap<FileId, FxHashSet<String>>,
+    graph: &crate::graph::ModuleGraph,
+    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &mut FxHashSet<(FileId, String)>,
+    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+) {
+    for (&handler_file, ops) in star_handler_ops {
+        expand_one_star_handler(
+            handler_file,
+            ops,
+            graph,
+            credited_exports,
+            visited,
+            worklist,
+        );
+    }
+}
+
+fn expand_one_star_handler(
+    handler_file: FileId,
+    ops: &FxHashSet<String>,
+    graph: &crate::graph::ModuleGraph,
+    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &mut FxHashSet<(FileId, String)>,
+    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+) {
+    let mut star_visited = FxHashSet::from_iter([handler_file]);
+    let mut star_queue = std::collections::VecDeque::from([handler_file]);
+    while let Some(curr_file) = star_queue.pop_front() {
+        let Some(module) = graph.module(curr_file) else {
+            continue;
+        };
+        let is_target = curr_file != handler_file;
+        credit_star_target_re_exports(
+            module,
+            is_target,
+            ops,
+            graph,
+            &mut star_visited,
+            &mut star_queue,
+            credited_exports,
+            visited,
+            worklist,
+        );
+        if is_target {
+            credit_star_target_exports(module, ops, credited_exports, visited, worklist);
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "star-export expansion passes graph traversal state directly"
+)]
+fn credit_star_target_re_exports(
+    module: &crate::graph::ModuleNode,
+    is_target: bool,
+    ops: &FxHashSet<String>,
+    graph: &crate::graph::ModuleGraph,
+    star_visited: &mut FxHashSet<FileId>,
+    star_queue: &mut std::collections::VecDeque<FileId>,
+    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &mut FxHashSet<(FileId, String)>,
+    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+) {
+    for re_export in &module.re_exports {
+        if re_export.is_type_only {
+            continue;
+        }
+        let exported = re_export.exported_name(graph);
+        let imported = re_export.imported_name(graph);
+        if exported == "*" && imported == "*" {
+            if star_visited.insert(re_export.source_file) {
+                star_queue.push_back(re_export.source_file);
+            }
+            continue;
+        }
+        if is_target && ops.contains(&normalize_operation_key(exported)) {
+            enqueue_credit(
+                module.file_id,
+                exported.to_owned(),
+                credited_exports,
+                visited,
+                worklist,
+            );
+        }
+    }
+}
+
+fn credit_star_target_exports(
+    module: &crate::graph::ModuleNode,
+    ops: &FxHashSet<String>,
+    credited_exports: &mut FxHashMap<FileId, FxHashSet<String>>,
+    visited: &mut FxHashSet<(FileId, String)>,
+    worklist: &mut std::collections::VecDeque<(FileId, String)>,
+) {
+    for export in &module.exports {
+        if export.is_type_only {
+            continue;
+        }
+        let name = export.name.to_string();
+        if name != "default" && ops.contains(&normalize_operation_key(&name)) {
+            enqueue_credit(module.file_id, name, credited_exports, visited, worklist);
+        }
     }
 }
 
@@ -112,10 +298,15 @@ fn collect_contract_consumer_credits(
     };
 
     let mut relative_paths: FxHashMap<FileId, String> = FxHashMap::default();
+    let mut path_to_file_id: FxHashMap<std::path::PathBuf, FileId> = FxHashMap::default();
     for file in files {
         let relative = file.path.strip_prefix(&config.root).unwrap_or(&file.path);
         relative_paths.insert(file.id, host_path_text(relative));
+        path_to_file_id.insert(file.path.clone(), file.id);
     }
+
+    let modules_by_id: FxHashMap<FileId, &ModuleInfo> =
+        modules.iter().map(|m| (m.file_id, m)).collect();
 
     let mut credits = ContractConsumerCredits::default();
     for consumer in &config.contract_consumers {
@@ -123,7 +314,10 @@ fn collect_contract_consumer_credits(
             &config.root,
             &canonical_root,
             consumer,
+            files,
             modules,
+            &modules_by_id,
+            &path_to_file_id,
             &relative_paths,
             &mut credits,
         );
@@ -131,11 +325,18 @@ fn collect_contract_consumer_credits(
     credits
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each lookup map is borrowed separately during entry seeding"
+)]
 fn apply_consumer_credits(
     root: &Path,
     canonical_root: &Path,
     consumer: &ResolvedContractConsumer,
+    files: &[DiscoveredFile],
     modules: &[ModuleInfo],
+    modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    path_to_file_id: &FxHashMap<std::path::PathBuf, FileId>,
     relative_paths: &FxHashMap<FileId, String>,
     credits: &mut ContractConsumerCredits,
 ) {
@@ -151,7 +352,16 @@ fn apply_consumer_credits(
         return;
     }
 
-    credit_matching_exports(consumer, modules, relative_paths, &referenced_ops, credits);
+    credit_matching_exports(
+        consumer,
+        files,
+        modules,
+        modules_by_id,
+        path_to_file_id,
+        relative_paths,
+        &referenced_ops,
+        credits,
+    );
 }
 
 fn scan_consumer_clients(
@@ -174,9 +384,16 @@ fn scan_consumer_clients(
     referenced_ops
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each lookup map is borrowed separately during entry seeding"
+)]
 fn credit_matching_exports(
     consumer: &ResolvedContractConsumer,
+    files: &[DiscoveredFile],
     modules: &[ModuleInfo],
+    modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    path_to_file_id: &FxHashMap<std::path::PathBuf, FileId>,
     relative_paths: &FxHashMap<FileId, String>,
     referenced_ops: &FxHashSet<String>,
     credits: &mut ContractConsumerCredits,
@@ -188,12 +405,22 @@ fn credit_matching_exports(
         if !consumer.matches_handler(relative_path) {
             continue;
         }
-        credit_module_exports(module, referenced_ops, credits);
+        credit_module_exports(
+            module,
+            files,
+            modules_by_id,
+            path_to_file_id,
+            referenced_ops,
+            credits,
+        );
     }
 }
 
 fn credit_module_exports(
     module: &ModuleInfo,
+    files: &[DiscoveredFile],
+    modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    path_to_file_id: &FxHashMap<std::path::PathBuf, FileId>,
     referenced_ops: &FxHashSet<String>,
     credits: &mut ContractConsumerCredits,
 ) {
@@ -214,6 +441,158 @@ fn credit_module_exports(
                 .insert(name.clone());
         }
     }
+
+    let mut has_star_re_export = false;
+    for re_export in &module.re_exports {
+        if re_export.is_type_only {
+            continue;
+        }
+        if re_export.exported_name == "*" {
+            has_star_re_export = true;
+            continue;
+        }
+        let normalized = normalize_operation_key(&re_export.exported_name);
+        if !normalized.is_empty() && referenced_ops.contains(&normalized) {
+            credits.credited_files.insert(module.file_id);
+            credits
+                .credited_exports
+                .entry(module.file_id)
+                .or_default()
+                .insert(re_export.exported_name.clone());
+        }
+    }
+
+    if has_star_re_export
+        && star_re_export_exposes_op(
+            module,
+            files,
+            modules_by_id,
+            path_to_file_id,
+            referenced_ops,
+        )
+    {
+        credits.credited_files.insert(module.file_id);
+        credits
+            .star_handler_ops
+            .entry(module.file_id)
+            .or_default()
+            .extend(referenced_ops.iter().cloned());
+    }
+}
+
+fn star_re_export_exposes_op(
+    root_module: &ModuleInfo,
+    files: &[DiscoveredFile],
+    modules_by_id: &FxHashMap<FileId, &ModuleInfo>,
+    path_to_file_id: &FxHashMap<std::path::PathBuf, FileId>,
+    referenced_ops: &FxHashSet<String>,
+) -> bool {
+    let mut visited = FxHashSet::from_iter([root_module.file_id]);
+    let mut queue = std::collections::VecDeque::from([root_module.file_id]);
+
+    while let Some(file_id) = queue.pop_front() {
+        let Some(module) = modules_by_id.get(&file_id) else {
+            continue;
+        };
+        let Some(dir) = files.get(file_id.0 as usize).and_then(|f| f.path.parent()) else {
+            continue;
+        };
+        for re_export in module
+            .re_exports
+            .iter()
+            .filter(|re| !re.is_type_only && re.exported_name == "*")
+        {
+            let Some(target_id) =
+                resolve_relative_discovered_file(dir, &re_export.source, path_to_file_id)
+            else {
+                continue;
+            };
+            if !visited.insert(target_id) {
+                continue;
+            }
+            if modules_by_id
+                .get(&target_id)
+                .is_some_and(|target_mod| module_exposes_referenced_op(target_mod, referenced_ops))
+            {
+                return true;
+            }
+            queue.push_back(target_id);
+        }
+    }
+    false
+}
+
+fn module_exposes_referenced_op(module: &ModuleInfo, referenced_ops: &FxHashSet<String>) -> bool {
+    let matches_local = module.exports.iter().any(|exp| {
+        !exp.is_type_only()
+            && matches!(&exp.name, ExportName::Named(name) if {
+                let key = normalize_operation_key(name);
+                !key.is_empty() && referenced_ops.contains(&key)
+            })
+    });
+    matches_local
+        || module.re_exports.iter().any(|re| {
+            !re.is_type_only && re.exported_name != "*" && {
+                let key = normalize_operation_key(&re.exported_name);
+                !key.is_empty() && referenced_ops.contains(&key)
+            }
+        })
+}
+
+fn resolve_relative_discovered_file(
+    dir: &Path,
+    specifier: &str,
+    path_to_file_id: &FxHashMap<std::path::PathBuf, FileId>,
+) -> Option<FileId> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return None;
+    }
+    let base = normalize_lexical_path(&dir.join(specifier));
+    if let Some(&id) = path_to_file_id.get(&base) {
+        return Some(id);
+    }
+    let stem = base
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|ext| matches!(*ext, "js" | "jsx" | "mjs" | "cjs"))
+        .map(|_| base.with_extension(""));
+    let probe = stem.as_deref().unwrap_or(base.as_path());
+    for ext in ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"] {
+        let candidate = probe.with_extension(ext);
+        if let Some(&id) = path_to_file_id.get(&candidate) {
+            return Some(id);
+        }
+    }
+    for index in [
+        "index.ts",
+        "index.tsx",
+        "index.mts",
+        "index.cts",
+        "index.js",
+        "index.jsx",
+        "index.mjs",
+        "index.cjs",
+    ] {
+        let candidate = base.join(index);
+        if let Some(&id) = path_to_file_id.get(&candidate) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+fn normalize_lexical_path(path: &Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /// Read an OpenAPI 3.x or Swagger 2.x spec inside `root` and return the

@@ -99,7 +99,7 @@ pub(super) fn refuse_before_run(
 
 /// Render the dropped-entry count only when the trace actually overflowed, so
 /// an ordinary response keeps the shape its consumers already parse.
-pub(super) fn omitted_field(calls_omitted: usize) -> Option<usize> {
+fn omitted_field(calls_omitted: usize) -> Option<usize> {
     (calls_omitted > 0).then_some(calls_omitted)
 }
 
@@ -119,6 +119,49 @@ pub(super) fn assert_header(response: &serde_json::Value) {
     assert_eq!(response["schema_version"], 1);
 }
 
+/// Insert `calls_omitted` into a response envelope only when calls were
+/// actually omitted, matching the documented response shape.
+pub(super) fn with_calls_omitted(
+    mut envelope: serde_json::Value,
+    calls_omitted: usize,
+) -> serde_json::Value {
+    if let Some(count) = omitted_field(calls_omitted)
+        && let Some(fields) = envelope.as_object_mut()
+    {
+        fields.insert("calls_omitted".to_string(), json!(count));
+    }
+    envelope
+}
+
+/// Build a truncated result envelope when the snippet return value exceeds
+/// `max_output_bytes`.
+pub(super) fn truncated_result_envelope(
+    result_json: &str,
+    max_output_bytes: usize,
+    result_preview: &str,
+    calls: &[CodeModeCall],
+    calls_omitted: usize,
+    limits: &serde_json::Value,
+) -> String {
+    with_calls_omitted(
+        response_envelope(json!({
+            "ok": false,
+            "error": format!(
+                "code mode result exceeded {max_output_bytes} bytes ({} returned); \
+                 return a smaller projection",
+                result_json.len()
+            ),
+            "truncated": true,
+            "result_bytes": result_json.len(),
+            "result_preview": result_preview,
+            "calls": calls,
+            "limits": limits
+        })),
+        calls_omitted,
+    )
+    .to_string()
+}
+
 /// Build a failed code-mode response, clamping `error` so a thrown message
 /// cannot push megabytes into the calling agent's context the way an oversized
 /// result would. The `truncated` and `error_bytes` fields appear only when the
@@ -130,13 +173,15 @@ pub(super) fn error_envelope(
     limits: &serde_json::Value,
     max_error_bytes: usize,
 ) -> String {
-    let mut envelope = response_envelope(json!({
-        "ok": false,
-        "error": clamp_utf8(error, max_error_bytes),
-        "calls": calls,
-        "calls_omitted": omitted_field(calls_omitted),
-        "limits": limits
-    }));
+    let mut envelope = with_calls_omitted(
+        response_envelope(json!({
+            "ok": false,
+            "error": clamp_utf8(error, max_error_bytes),
+            "calls": calls,
+            "limits": limits
+        })),
+        calls_omitted,
+    );
     if error.len() > max_error_bytes
         && let Some(fields) = envelope.as_object_mut()
     {
@@ -267,5 +312,60 @@ mod tests {
             resolve_max_output_bytes(None, Some("invalid")),
             DEFAULT_MAX_OUTPUT_BYTES
         );
+    }
+
+    #[test]
+    fn calls_omitted_key_is_omitted_when_zero_and_present_when_positive() {
+        let zero = with_calls_omitted(response_envelope(json!({ "ok": true, "result": 42 })), 0);
+        assert!(
+            zero.as_object()
+                .is_some_and(|obj| !obj.contains_key("calls_omitted")),
+            "calls_omitted must be omitted rather than null: {zero}"
+        );
+
+        let err_zero: serde_json::Value =
+            serde_json::from_str(&error_envelope("boom", &[], 0, &json!({}), 1024))
+                .expect("valid error envelope");
+        assert!(
+            err_zero
+                .as_object()
+                .is_some_and(|obj| !obj.contains_key("calls_omitted")),
+            "calls_omitted must be omitted on error envelopes too: {err_zero}"
+        );
+
+        let nonzero = with_calls_omitted(response_envelope(json!({ "ok": true, "result": 42 })), 3);
+        assert_eq!(nonzero["calls_omitted"], 3);
+    }
+
+    #[test]
+    fn nested_inspect_call_honors_its_own_max_output_bytes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"demo","private":true,"main":"src/index.ts"}"#,
+        )
+        .expect("write package.json");
+        std::fs::create_dir_all(root.join("src")).expect("mkdir src");
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").expect("write index.ts");
+        for idx in 0..12 {
+            std::fs::write(
+                root.join(format!("src/mod_{idx}.ts")),
+                "import { a } from './index'; console.log(a);\n",
+            )
+            .expect("write mod");
+        }
+
+        let err = super::super::code_mode_tools::run_api_tool(
+            super::super::code_mode_tools::CodeModeTool::GraphQuery,
+            json!({
+                "root": root.to_string_lossy(),
+                "queries": [{ "op": "graph.modules" }],
+                "max_output_bytes": 128
+            }),
+            None,
+        )
+        .expect_err("nested max_output_bytes must reject oversized response");
+        assert_eq!(classify_host_error(&err), "output_limit", "{err}");
     }
 }

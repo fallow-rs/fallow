@@ -631,6 +631,10 @@ pub(crate) fn find_dead_code_full(
 
     let run_context = build_dead_code_run_context(graph, config, workspaces, modules);
     let class_member_rules = ClassMemberRules::new(config, plugin_result);
+    let expanded_contract_credits = contract_credits
+        .filter(|credits| !credits.is_empty())
+        .map(|credits| credits.expand_re_exports(graph));
+    let contract_credits = expanded_contract_credits.as_ref().or(contract_credits);
 
     let detect_input = SetupAndDetectInput {
         graph,

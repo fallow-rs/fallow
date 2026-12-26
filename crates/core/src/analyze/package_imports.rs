@@ -180,15 +180,18 @@ fn target_exists_or_is_build_output(
     target: &str,
     gitignored: &mut GitignoredTargets<'_>,
 ) -> bool {
-    let rel = target.trim_start_matches("./");
+    let pathname = target
+        .split_once(['?', '#'])
+        .map_or(target, |(path, _)| path);
+    let rel = pathname.trim_start_matches("./");
     let candidate = lexical_normalize(&pkg_dir.join(rel));
     if !candidate.starts_with(pkg_dir) {
         return true;
     }
-    if candidate.exists() {
+    if candidate.is_file() {
         return true;
     }
-    if output_entry_source_file(pkg_dir, target).is_some() {
+    if output_entry_source_file(pkg_dir, pathname).is_some() {
         return true;
     }
     gitignored.is_gitignored_path(&candidate)
@@ -335,6 +338,20 @@ fn dynamic_pattern_matches_key(prefix: &str, suffix: Option<&str>, key: &str) ->
     if !key.starts_with('#') {
         return false;
     }
+    if suffix.is_none()
+        && let Some(first_glob) = prefix.find(['*', '?', '[', '{'])
+    {
+        if let Some(star) = key.find('*') {
+            if key[star + 1..].contains('*') {
+                return false;
+            }
+            let glob_prefix = &prefix[..first_glob];
+            let key_prefix = &key[..star];
+            return glob_prefix.starts_with(key_prefix) || key_prefix.starts_with(glob_prefix);
+        }
+        return fallow_config::compile_path_glob(prefix)
+            .is_ok_and(|glob| glob.compile_matcher().is_match(key));
+    }
     let clean_prefix = prefix.strip_suffix("**/").unwrap_or(prefix);
     let suffix = suffix.unwrap_or("");
     if let Some(star) = key.find('*') {
@@ -404,11 +421,7 @@ fn collect_concrete_import_targets(imports: &Value) -> Vec<(String, Vec<String>)
     };
     let mut entries = Vec::new();
     for (key, value) in map {
-        if !key.starts_with('#')
-            || key.contains('*')
-            || value.is_null()
-            || matches!(value, Value::Bool(false))
-        {
+        if !key.starts_with('#') || value.is_null() || matches!(value, Value::Bool(false)) {
             continue;
         }
         let mut targets = Vec::new();
@@ -428,12 +441,18 @@ fn collect_concrete_export_targets(exports: &Value) -> Vec<(String, Vec<String>)
                 entries.push((".".to_owned(), vec![target.clone()]));
             }
         }
+        Value::Array(_) => {
+            let mut targets = Vec::new();
+            collect_local_target_strings(exports, &mut targets);
+            if !targets.is_empty() {
+                entries.push((".".to_owned(), targets));
+            }
+        }
         Value::Object(map) => {
             if map.keys().any(|key| key.starts_with('.')) {
                 for (key, value) in map {
                     if !key.starts_with('.')
                         || key == "./package.json"
-                        || key.contains('*')
                         || value.is_null()
                         || matches!(value, Value::Bool(false))
                     {
@@ -593,5 +612,96 @@ mod tests {
         );
         assert_eq!(entries[1].0, "./sub");
         assert_eq!(entries[1].1, vec!["./src/sub.ts".to_owned()]);
+    }
+
+    #[test]
+    fn dynamic_glob_pattern_matches_exact_hash_import_keys() {
+        assert!(dynamic_pattern_matches_key(
+            "#pages/*.ts",
+            None,
+            "#pages/en.ts"
+        ));
+        assert!(!dynamic_pattern_matches_key(
+            "#pages/*.ts",
+            None,
+            "#pages/en.js"
+        ));
+        assert!(dynamic_pattern_matches_key("#pages/*.ts", None, "#pages/*"));
+    }
+
+    #[test]
+    fn collects_top_level_array_exports_and_fixed_targets_under_wildcard_keys() {
+        let arr = json!(["./missing.js", "./index.js"]);
+        assert_eq!(
+            collect_concrete_export_targets(&arr),
+            vec![(
+                ".".to_owned(),
+                vec!["./missing.js".to_owned(), "./index.js".to_owned()]
+            )]
+        );
+
+        let imports = json!({
+            "#alias/*": "./missing.js",
+            "#glob/*": "./src/*.js"
+        });
+        assert_eq!(
+            collect_concrete_import_targets(&imports),
+            vec![("#alias/*".to_owned(), vec!["./missing.js".to_owned()])]
+        );
+
+        let exports = json!({
+            "./alias/*": "./missing.js",
+            "./glob/*": "./src/*.js"
+        });
+        assert_eq!(
+            collect_concrete_export_targets(&exports),
+            vec![("./alias/*".to_owned(), vec!["./missing.js".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn missing_package_target_strips_query_and_fragment_and_rejects_directories() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("target")).expect("mkdir target");
+        std::fs::write(root.join("ok.js"), "export const ok = 1;\n").expect("write ok.js");
+        std::fs::write(root.join("target/ok.js"), "export const x = 1;\n")
+            .expect("write target/ok.js");
+        std::fs::write(
+            root.join("package.json"),
+            r##"{"name":"app","private":true,"type":"module","main":"index.js","imports":{"#q":"./ok.js?a=1","#f":"./ok.js#active","#dir":"./target","#alias/*":"./missing.js"},"exports":["./missing-export.js","./ok.js"]}"##,
+        )
+        .expect("write package.json");
+        std::fs::write(
+            root.join("index.js"),
+            "import '#q'; import '#f'; import '#dir'; import '#alias/one';\n",
+        )
+        .expect("write index.js");
+
+        let mut fallow_config = fallow_config::FallowConfig::default();
+        fallow_config.rules.missing_package_targets = fallow_config::Severity::Warn;
+        let config = fallow_config.resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            2,
+            true,
+            false,
+            None,
+        );
+        let results = crate::test_config::analyze(config);
+        let missing: Vec<(&str, &str)> = results
+            .missing_package_targets
+            .iter()
+            .map(|f| (f.target.specifier.as_str(), f.target.target.as_str()))
+            .collect();
+        assert_eq!(
+            missing,
+            vec![
+                (".", "./missing-export.js"),
+                ("#alias/*", "./missing.js"),
+                ("#dir", "./target"),
+            ],
+            "query/fragment targets must resolve, directories and fixed wildcard/array targets must be checked"
+        );
     }
 }

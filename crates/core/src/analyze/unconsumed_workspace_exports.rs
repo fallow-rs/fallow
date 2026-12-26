@@ -28,6 +28,7 @@ struct WorkspaceExportCheckContext<'a> {
     config: &'a fallow_config::ResolvedConfig,
     workspace_index: &'a WorkspaceRootIndex<'a>,
     specifier_importers: FxHashMap<&'a str, FxHashSet<Option<&'a Path>>>,
+    resolved_by_file: FxHashMap<FileId, &'a crate::resolve::ResolvedModule>,
     path_to_file_id: FxHashMap<&'a Path, FileId>,
     plugin_referenced_packages: FxHashSet<&'a str>,
     canonical_root: std::path::PathBuf,
@@ -44,7 +45,17 @@ pub(super) fn run_unconsumed_workspace_export_detector(
     }
 
     let workspace_index = WorkspaceRootIndex::from_workspaces(input.workspaces);
-    let specifier_importers = collect_specifier_importers(input.resolved_modules, &workspace_index);
+    let specifier_importers = collect_specifier_importers(
+        input.resolved_modules,
+        input.modules,
+        input.graph,
+        &workspace_index,
+    );
+    let resolved_by_file: FxHashMap<FileId, &crate::resolve::ResolvedModule> = input
+        .resolved_modules
+        .iter()
+        .map(|resolved| (resolved.file_id, resolved))
+        .collect();
     let path_to_file_id: FxHashMap<&Path, FileId> = input
         .graph
         .modules()
@@ -59,6 +70,7 @@ pub(super) fn run_unconsumed_workspace_export_detector(
         config,
         workspace_index: &workspace_index,
         specifier_importers,
+        resolved_by_file,
         path_to_file_id,
         plugin_referenced_packages,
         canonical_root,
@@ -141,6 +153,10 @@ fn check_workspace_exports(
     let manifest_path = workspace.root.join("package.json");
     let manifest_content = read_pkg_json_content(&manifest_path);
     let output_map = crate::discover::LazyTsconfigOutputMap::new(&workspace.root);
+    let concrete_specifiers: FxHashSet<String> = subpaths
+        .iter()
+        .map(|(subpath, _)| expected_import_specifier(package_name, subpath))
+        .collect();
 
     for (subpath, targets) in subpaths {
         let expected_specifier = expected_import_specifier(package_name, &subpath);
@@ -153,12 +169,15 @@ fn check_workspace_exports(
             .all(|target| is_non_code_asset_target(target))
             || is_consumed_via_resolved_target(
                 ctx.graph,
+                &ctx.resolved_by_file,
                 &ctx.path_to_file_id,
                 ctx.workspace_index,
                 &workspace.root,
                 &ctx.canonical_root,
                 &output_map,
                 &targets,
+                &expected_specifier,
+                &concrete_specifiers,
             )
         {
             continue;
@@ -178,10 +197,12 @@ fn check_workspace_exports(
 }
 
 /// Map each bare/scoped import specifier to the set of workspace roots (or
-/// `None` for root-level files) that import, re-export, or dynamically import
-/// it.
+/// `None` for root-level files) that import, re-export, dynamically import, or
+/// resolve it via `import.meta.resolve` / `require.resolve`.
 fn collect_specifier_importers<'a>(
     resolved_modules: &'a [crate::resolve::ResolvedModule],
+    modules: &'a [fallow_types::extract::ModuleInfo],
+    graph: &ModuleGraph,
     workspace_index: &'a WorkspaceRootIndex<'a>,
 ) -> FxHashMap<&'a str, FxHashSet<Option<&'a Path>>> {
     let mut importers: FxHashMap<&'a str, FxHashSet<Option<&'a Path>>> = FxHashMap::default();
@@ -203,6 +224,21 @@ fn collect_specifier_importers<'a>(
                 continue;
             }
             importers.entry(source).or_default().insert(owner);
+        }
+    }
+    for module in modules {
+        let Some(node) = graph.module(module.file_id) else {
+            continue;
+        };
+        let owner = workspace_index.deepest_ancestor(&node.path);
+        for (specifier, _) in module.package_resolve_specifiers() {
+            if specifier.starts_with('.') || specifier.starts_with('/') {
+                continue;
+            }
+            importers
+                .entry(specifier.as_str())
+                .or_default()
+                .insert(owner);
         }
     }
     importers
@@ -239,12 +275,15 @@ fn is_non_code_asset_target(target: &str) -> bool {
 )]
 fn is_consumed_via_resolved_target(
     graph: &ModuleGraph,
+    resolved_by_file: &FxHashMap<FileId, &crate::resolve::ResolvedModule>,
     path_to_file_id: &FxHashMap<&Path, FileId>,
     workspace_index: &WorkspaceRootIndex<'_>,
     workspace_root: &Path,
     canonical_project_root: &Path,
     output_map: &crate::discover::LazyTsconfigOutputMap,
     targets: &[String],
+    expected_specifier: &str,
+    concrete_specifiers: &FxHashSet<String>,
 ) -> bool {
     let resolver = graph.package_entry_resolver(workspace_root);
     let file_id_for =
@@ -266,9 +305,18 @@ fn is_consumed_via_resolved_target(
             continue;
         };
         let has_external_importer = graph.reverse_deps(file_id).iter().any(|&dep_id| {
-            graph.module(dep_id).is_some_and(|dep_module| {
-                workspace_index.deepest_ancestor(&dep_module.path) != Some(workspace_root)
-            })
+            let Some(dep_module) = graph.module(dep_id) else {
+                return false;
+            };
+            if workspace_index.deepest_ancestor(&dep_module.path) == Some(workspace_root) {
+                return false;
+            }
+            importer_credits_subpath(
+                resolved_by_file.get(&dep_id).copied(),
+                file_id,
+                expected_specifier,
+                concrete_specifiers,
+            )
         });
         if has_external_importer {
             return true;
@@ -278,6 +326,55 @@ fn is_consumed_via_resolved_target(
     false
 }
 
+/// Whether `dep_resolved` imports `target_file_id` in a way that should credit
+/// `expected_specifier`. When every edge from `dep_resolved` to `target_file_id`
+/// uses an exact sibling export specifier (for example `kit/live` when checking
+/// `kit/old`), do not credit the unused sibling alias.
+fn importer_credits_subpath(
+    dep_resolved: Option<&crate::resolve::ResolvedModule>,
+    target_file_id: FileId,
+    expected_specifier: &str,
+    concrete_specifiers: &FxHashSet<String>,
+) -> bool {
+    let Some(resolved) = dep_resolved else {
+        return true;
+    };
+    if resolved
+        .resolved_dynamic_patterns
+        .iter()
+        .any(|(_, files)| files.contains(&target_file_id))
+    {
+        return true;
+    }
+    let mut saw_edge = false;
+    let sources = resolved
+        .resolved_imports
+        .iter()
+        .filter(|imp| imp.target.internal_file_id() == Some(target_file_id))
+        .map(|imp| imp.info.source.as_str())
+        .chain(
+            resolved
+                .re_exports
+                .iter()
+                .filter(|re| re.target.internal_file_id() == Some(target_file_id))
+                .map(|re| re.info.source.as_str()),
+        )
+        .chain(
+            resolved
+                .resolved_dynamic_imports
+                .iter()
+                .filter(|dyn_imp| dyn_imp.target.internal_file_id() == Some(target_file_id))
+                .map(|dyn_imp| dyn_imp.info.source.as_str()),
+        );
+    for source in sources {
+        saw_edge = true;
+        if source == expected_specifier || !concrete_specifiers.contains(source) {
+            return true;
+        }
+    }
+    !saw_edge
+}
+
 /// Extract concrete `(subpath, targets)` pairs from `package.json#exports`.
 ///
 /// Skips wildcard patterns (`*`), `"./package.json"`, and `null` restricted
@@ -285,37 +382,48 @@ fn is_consumed_via_resolved_target(
 fn collect_concrete_export_subpaths(exports: &serde_json::Value) -> Vec<(String, Vec<String>)> {
     let mut entries = Vec::new();
     match exports {
-        serde_json::Value::String(target) => {
-            if !target.contains('*') {
-                entries.push((".".to_owned(), vec![target.clone()]));
+        serde_json::Value::String(target) if !target.contains('*') => {
+            entries.push((".".to_owned(), vec![target.clone()]));
+        }
+        serde_json::Value::Array(_) => {
+            let mut targets = Vec::new();
+            collect_target_strings(exports, &mut targets);
+            if !targets.is_empty() {
+                entries.push((".".to_owned(), targets));
             }
         }
         serde_json::Value::Object(map) => {
-            if map.keys().any(|key| key.starts_with('.')) {
-                for (key, value) in map {
-                    if !key.starts_with('.') || key == "./package.json" || key.contains('*') {
-                        continue;
-                    }
-                    if value.is_null() {
-                        continue;
-                    }
-                    let mut targets = Vec::new();
-                    collect_target_strings(value, &mut targets);
-                    if !targets.is_empty() {
-                        entries.push((key.clone(), targets));
-                    }
-                }
-            } else {
-                let mut targets = Vec::new();
-                collect_target_strings(exports, &mut targets);
-                if !targets.is_empty() {
-                    entries.push((".".to_owned(), targets));
-                }
-            }
+            collect_object_export_subpaths(map, exports, &mut entries);
         }
         _ => {}
     }
     entries
+}
+
+fn collect_object_export_subpaths(
+    map: &serde_json::Map<String, serde_json::Value>,
+    exports: &serde_json::Value,
+    entries: &mut Vec<(String, Vec<String>)>,
+) {
+    if !map.keys().any(|key| key.starts_with('.')) {
+        let mut targets = Vec::new();
+        collect_target_strings(exports, &mut targets);
+        if !targets.is_empty() {
+            entries.push((".".to_owned(), targets));
+        }
+        return;
+    }
+    for (key, value) in map {
+        if !key.starts_with('.') || key == "./package.json" || key.contains('*') || value.is_null()
+        {
+            continue;
+        }
+        let mut targets = Vec::new();
+        collect_target_strings(value, &mut targets);
+        if !targets.is_empty() {
+            entries.push((key.clone(), targets));
+        }
+    }
 }
 
 fn collect_target_strings(value: &serde_json::Value, out: &mut Vec<String>) {
@@ -390,5 +498,68 @@ mod tests {
         );
         assert!(is_non_code_asset_target("./dist/styles.css"));
         assert!(!is_non_code_asset_target("./src/legacy.ts"));
+    }
+
+    #[test]
+    fn supports_top_level_array_exports() {
+        let arr = json!(["./missing.js", "./ok.js"]);
+        assert_eq!(
+            collect_concrete_export_subpaths(&arr),
+            vec![(
+                ".".to_owned(),
+                vec!["./missing.js".to_owned(), "./ok.js".to_owned()]
+            )]
+        );
+    }
+
+    #[test]
+    fn credits_import_meta_resolve_and_reports_unused_sibling_alias() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("packages/kit")).expect("mkdir kit");
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","private":true,"type":"module","main":"index.js","workspaces":["packages/*"],"dependencies":{"kit":"*"}}"#,
+        )
+        .expect("write root pkg");
+        std::fs::write(
+            root.join("packages/kit/package.json"),
+            r#"{"name":"kit","private":true,"exports":{"./version":"./version.json","./live":"./fn.js","./old":"./fn.js"}}"#,
+        )
+        .expect("write kit pkg");
+        std::fs::write(
+            root.join("packages/kit/version.json"),
+            r#"{"version":"1.0.0"}"#,
+        )
+        .expect("write version.json");
+        std::fs::write(root.join("packages/kit/fn.js"), "export const x = 1;\n")
+            .expect("write fn.js");
+        std::fs::write(
+            root.join("index.js"),
+            "import { x } from 'kit/live';\nconsole.log(x, import.meta.resolve('kit/version'));\n",
+        )
+        .expect("write index.js");
+
+        let mut fallow_config = fallow_config::FallowConfig::default();
+        fallow_config.rules.unconsumed_workspace_exports = fallow_config::Severity::Warn;
+        let config = fallow_config.resolve(
+            root.to_path_buf(),
+            fallow_config::OutputFormat::Human,
+            2,
+            true,
+            false,
+            None,
+        );
+        let results = crate::test_config::analyze(config);
+        let subpaths: Vec<&str> = results
+            .unconsumed_workspace_exports
+            .iter()
+            .map(|f| f.export.subpath.as_str())
+            .collect();
+        assert_eq!(
+            subpaths,
+            vec!["./old"],
+            "import.meta.resolve must credit ./version and sibling kit/live must not credit ./old"
+        );
     }
 }
