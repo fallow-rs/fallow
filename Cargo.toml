@@ -523,7 +523,7 @@ allow = [
     { path = "crates/core/src/analyze/members/class_member_allowlist.rs", max = 1 },
     { path = "crates/core/src/discover/default_index.rs", max = 1 },
     { path = "crates/core/src/plugins/graphql_config.rs", max = 1 },
-    { path = "crates/core/src/plugins/registry/helpers.rs", max = 2 },
+    { path = "crates/core/src/plugins/registry/helpers.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/mod.rs", max = 1 },
     { path = "crates/core/src/plugins/registry/tooling_evidence.rs", max = 1 },
     { path = "crates/core/src/plugins/rstest.rs", max = 1 },
