@@ -831,21 +831,10 @@ pub fn parse_host_args(
     } else {
         None
     };
-    let mut matches = match root.clone().try_get_matches_from(&argv) {
-        Ok(matches) => matches,
-        Err(err) => {
-            if matches!(
-                err.kind(),
-                clap::error::ErrorKind::DisplayVersion | clap::error::ErrorKind::DisplayHelp
-            ) && let Some(name) = first.as_deref()
-                && root.find_subcommand(name).is_none()
-                && let Some(unknown) = unknown_command_before_info_flag(&root, &argv, name)
-            {
-                return Err(unknown);
-            }
-            return Err(migration_error(err, &argv, first.as_deref()));
-        }
-    };
+    let mut matches = root
+        .clone()
+        .try_get_matches_from(&argv)
+        .map_err(|err| handle_root_parse_error(&root, &argv, first.as_deref(), err))?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
@@ -897,11 +886,55 @@ fn is_unknown_command_word(path: &Path, root: Option<&Path>) -> bool {
         && !root.is_some_and(|root| root.join(path).exists())
 }
 
+fn handle_root_parse_error(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    first: Option<&str>,
+    err: clap::Error,
+) -> clap::Error {
+    if matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayVersion | clap::error::ErrorKind::DisplayHelp
+    ) && let Some(name) = first
+        && root.find_subcommand(name).is_none()
+        && let Some(unknown) = unknown_command_before_info_flag(root, argv, name)
+    {
+        return unknown;
+    }
+    migration_error(err, argv, first)
+}
+
+fn is_short_value_option(short: char) -> bool {
+    global_value_options()
+        .iter()
+        .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
+}
+
+fn strip_short_info_cluster(text: &str) -> (Option<String>, bool) {
+    let mut kept = String::from("-");
+    let mut expect_value = false;
+    let mut chars = text.chars().skip(1);
+    while let Some(short) = chars.next() {
+        if is_short_value_option(short) {
+            kept.push(short);
+            let rest: String = chars.collect();
+            if rest.is_empty() {
+                expect_value = true;
+            } else {
+                kept.push_str(&rest);
+            }
+            break;
+        }
+        if !matches!(short, 'V' | 'v' | 'h') {
+            kept.push(short);
+        }
+    }
+    ((kept.len() > 1).then_some(kept), expect_value)
+}
+
 fn strip_info_flags(argv: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
     let mut stripped = Vec::with_capacity(argv.len());
-    if let Some(program) = argv.first() {
-        stripped.push(program.clone());
-    }
+    stripped.extend(argv.first().cloned());
     let mut after_double_dash = false;
     let mut expect_value = false;
     for arg in argv.iter().skip(1) {
@@ -923,37 +956,52 @@ fn strip_info_flags(argv: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
             continue;
         }
         if text.starts_with('-') && !text.starts_with("--") && text.len() > 2 {
-            let mut kept = String::from("-");
-            let mut chars = text.chars().skip(1);
-            while let Some(short) = chars.next() {
-                if global_value_options()
-                    .iter()
-                    .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
-                {
-                    kept.push(short);
-                    let rest: String = chars.collect();
-                    if rest.is_empty() {
-                        expect_value = true;
-                    } else {
-                        kept.push_str(&rest);
-                    }
-                    break;
-                }
-                if !matches!(short, 'V' | 'v' | 'h') {
-                    kept.push(short);
-                }
-            }
-            if kept.len() > 1 {
-                stripped.push(kept.into());
-            }
+            let (kept, takes_next) = strip_short_info_cluster(text);
+            stripped.extend(kept.map(Into::into));
+            expect_value = takes_next;
             continue;
         }
-        if text.starts_with('-') {
-            expect_value = global_flag_consumes_next(text);
-        }
+        expect_value = text.starts_with('-') && global_flag_consumes_next(text);
         stripped.push(arg.clone());
     }
     stripped
+}
+
+enum RootToken {
+    Value(PathBuf),
+    ExpectNext,
+    None,
+}
+
+fn short_cluster_root(text: &str) -> RootToken {
+    let mut chars = text.chars().skip(1);
+    while let Some(short) = chars.next() {
+        if short == 'r' {
+            let rest: String = chars.collect();
+            return if rest.is_empty() {
+                RootToken::ExpectNext
+            } else {
+                RootToken::Value(PathBuf::from(rest))
+            };
+        }
+        if is_short_value_option(short) {
+            break;
+        }
+    }
+    RootToken::None
+}
+
+fn root_option_token(text: &str) -> RootToken {
+    if text == "--root" {
+        return RootToken::ExpectNext;
+    }
+    if let Some(value) = text.strip_prefix("--root=") {
+        return RootToken::Value(PathBuf::from(value));
+    }
+    if text.starts_with('-') && !text.starts_with("--") {
+        return short_cluster_root(text);
+    }
+    RootToken::None
 }
 
 fn explicit_root_from_argv(argv: &[std::ffi::OsString]) -> Option<PathBuf> {
@@ -968,32 +1016,10 @@ fn explicit_root_from_argv(argv: &[std::ffi::OsString]) -> Option<PathBuf> {
         if text == "--" {
             break;
         }
-        if text == "--root" {
-            expect_root = true;
-            continue;
-        }
-        if let Some(value) = text.strip_prefix("--root=") {
-            return Some(PathBuf::from(value));
-        }
-        if text.starts_with('-') && !text.starts_with("--") {
-            let mut chars = text.chars().skip(1);
-            while let Some(short) = chars.next() {
-                if short == 'r' {
-                    let rest: String = chars.collect();
-                    if rest.is_empty() {
-                        expect_root = true;
-                    } else {
-                        return Some(PathBuf::from(rest));
-                    }
-                    break;
-                }
-                if global_value_options()
-                    .iter()
-                    .any(|name| name.strip_prefix('-').is_some_and(|s| s.starts_with(short)))
-                {
-                    break;
-                }
-            }
+        match root_option_token(text) {
+            RootToken::Value(path) => return Some(path),
+            RootToken::ExpectNext => expect_root = true,
+            RootToken::None => {}
         }
     }
     None
