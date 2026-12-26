@@ -139,6 +139,14 @@ fn active_code_failure_still_valid(
     true
 }
 
+fn is_unresolved_module_error(message: &str) -> bool {
+    message.contains("Cannot find module")
+        || message.contains("Cannot find package")
+        || message.contains("ERR_MODULE_NOT_FOUND")
+        || message.contains("Module not found")
+        || message.contains("Failed to resolve module")
+}
+
 fn build_code_config_failure(
     project_root: &Path,
     path: PathBuf,
@@ -188,7 +196,9 @@ fn build_code_config_failure(
         fallow_config::CodeConfigErrorKind::Timeout
         | fallow_config::CodeConfigErrorKind::Protocol => false,
         fallow_config::CodeConfigErrorKind::EvalFailed => {
-            code_inputs.is_some() && error.location.is_some()
+            code_inputs.is_some()
+                && error.location.is_some()
+                && !is_unresolved_module_error(&error.message)
         }
         fallow_config::CodeConfigErrorKind::InvalidExport => code_inputs.is_some(),
         _ => true,
@@ -1384,6 +1394,53 @@ mod code_config_tests {
         assert!(
             second.unmatched_config_patterns.is_empty(),
             "creating missing demo-settings.json must invalidate cached eval_failed: {:?}",
+            second.unmatched_config_patterns
+        );
+        assert_eq!(second.parse_work.sessions_loaded, 1);
+    }
+
+    #[test]
+    fn code_config_missing_dynamic_import_recovers_when_file_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-missing-dyn","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            r#"export default async () => {
+  const mod = await import("./missing-dynamic.mjs");
+  return mod.default;
+};
+"#,
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let first =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert_eq!(first.unmatched_config_patterns.len(), 1);
+        assert_eq!(
+            first.unmatched_config_patterns[0].code,
+            "FALLOW_CODE_CONFIG_EVAL_FAILED"
+        );
+
+        std::fs::write(
+            root.join("missing-dynamic.mjs"),
+            "export default { rules: { 'unused-file': 'off' } };\n",
+        )
+        .unwrap();
+        let second =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert!(
+            second.unmatched_config_patterns.is_empty(),
+            "creating missing dynamic import must recover from eval_failed: {:?}",
             second.unmatched_config_patterns
         );
         assert_eq!(second.parse_work.sessions_loaded, 1);

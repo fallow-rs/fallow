@@ -1345,9 +1345,13 @@ fn audit_base_replay_skips_git_symlinks_and_handles_renamed_base_multi_round_glo
     #[cfg(unix)]
     std::os::unix::fs::symlink("a.policy", root.join("policies/link.policy")).unwrap();
 
-    let cfg_body = r#"export default async (ctx: { fs: { glob: (p: string) => Promise<string[]> } }) => {
-  const markers = await ctx.fs.glob("markers/*.flag");
-  if (markers.length === 0) {
+    let cfg_body = r#"export default async (ctx: {
+  fs: {
+    exists: (p: string) => Promise<boolean>;
+    glob: (p: string) => Promise<string[]>;
+  };
+}) => {
+  if (!(await ctx.fs.exists("markers/enable.flag"))) {
     return { ignorePatterns: [] };
   }
   const policies = await ctx.fs.glob("policies/*.policy");
@@ -1358,7 +1362,16 @@ fn audit_base_replay_skips_git_symlinks_and_handles_renamed_base_multi_round_glo
 "#;
     std::fs::write(
         root.join("fallow.config.mjs"),
-        cfg_body.replace(": { fs: { glob: (p: string) => Promise<string[]> } }", ""),
+        r#"export default async (ctx) => {
+  if (!(await ctx.fs.exists("markers/enable.flag"))) {
+    return { ignorePatterns: [] };
+  }
+  const policies = await ctx.fs.glob("policies/*.policy");
+  return {
+    ignorePatterns: policies.map((f) => f.replace("policies/", "src/").replace(".policy", ".ts")),
+  };
+};
+"#,
     )
     .unwrap();
 

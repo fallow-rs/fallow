@@ -11,7 +11,7 @@ use super::extends_entry::{
 };
 use super::{
     ConfigFormat, ConfigLoadOptions, HTTP_PREFIX, HTTPS_PREFIX, MAX_EXTENDS_DEPTH, NPM_PREFIX,
-    RemoteExtendsFetcher, migration, normalize_url_for_dedup, parse_config_to_value_in,
+    RemoteExtendsFetcher, migration, normalize_url_for_dedup, parse_config_to_value_and_bytes_in,
     remote_config_display, resolve_npm_package, starts_with_url_prefix,
 };
 
@@ -42,6 +42,8 @@ pub(super) struct ExtendsResolver {
     /// Lexical local `extends` targets with their canonical targets and
     /// parse-time bytes, recorded before canonical deduplication or reuse.
     pub(super) local_extends_snapshots: Vec<crate::config::CodeExtendsSnapshot>,
+    /// Exact raw bytes read when parsing each canonical local config file.
+    parsed_local_bytes: FxHashMap<PathBuf, Vec<u8>>,
     /// The merge order of each source that is resolving now, innermost
     /// last. It is empty when the walk does not record the merge order. See
     /// [`MergeOrder`].
@@ -115,6 +117,7 @@ impl ExtendsResolver {
             resolved: FxHashMap::default(),
             local_files: Vec::new(),
             local_extends_snapshots: Vec::new(),
+            parsed_local_bytes: FxHashMap::default(),
             order_frames: Vec::new(),
             merge_order: MergeOrder::default(),
             record_merge_order: false,
@@ -189,7 +192,7 @@ impl ExtendsResolver {
         parent.append(&order.0);
     }
 
-    fn record_local_extends_snapshot(&mut self, path: &Path) {
+    fn record_local_extends_entry(&mut self, path: &Path) {
         let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         if self
             .local_extends_snapshots
@@ -199,17 +202,25 @@ impl ExtendsResolver {
             return;
         }
         let canonical = dunce::canonicalize(&abs).ok();
-        let bytes = fallow_io::read_guard::read_bytes_bounded(
-            &abs,
-            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
-        )
-        .ok();
+        let bytes = canonical
+            .as_ref()
+            .and_then(|canon| self.parsed_local_bytes.get(canon).cloned());
         self.local_extends_snapshots
             .push(crate::config::CodeExtendsSnapshot {
                 path: abs,
                 canonical,
                 bytes,
             });
+    }
+
+    fn record_parsed_local_bytes(&mut self, canonical: &Path, bytes: Vec<u8>) {
+        for entry in &mut self.local_extends_snapshots {
+            if entry.canonical.as_deref() == Some(canonical) {
+                entry.bytes = Some(bytes.clone());
+            }
+        }
+        self.parsed_local_bytes
+            .insert(canonical.to_path_buf(), bytes);
     }
 
     pub(super) fn resolve_local(
@@ -224,7 +235,7 @@ impl ExtendsResolver {
             ));
         }
         if depth > 0 {
-            self.record_local_extends_snapshot(path);
+            self.record_local_extends_entry(path);
         }
         let canonical = dunce::canonicalize(path).map_err(|e| {
             miette::miette!(
@@ -234,7 +245,7 @@ impl ExtendsResolver {
             )
         })?;
         if depth > 0 {
-            self.record_local_extends_snapshot(&canonical);
+            self.record_local_extends_entry(&canonical);
         }
         if let Some(confined) = &self.confined_root
             && depth > 0
@@ -347,7 +358,9 @@ impl ExtendsResolver {
                 }
             }
         } else {
-            parse_config_to_value_in(path, inside)?
+            let (parsed, bytes) = parse_config_to_value_and_bytes_in(path, inside)?;
+            self.record_parsed_local_bytes(path, bytes);
+            parsed
         };
         let extends = extract_extends(&mut value, &path.display().to_string())?;
         self.local_values
@@ -396,7 +409,7 @@ impl ExtendsResolver {
             .map_err(outside_error)?;
         for target in &targets {
             if let ExtendsTarget::Local(target_path) = target {
-                self.record_local_extends_snapshot(target_path);
+                self.record_local_extends_entry(target_path);
             }
         }
         let targets = keep_last_entries(targets, extends_target_key);

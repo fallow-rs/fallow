@@ -147,16 +147,39 @@ fn parse_config_to_value_in(
     path: &Path,
     inside: bool,
 ) -> Result<serde_json::Value, miette::Report> {
+    parse_config_to_value_and_bytes_in(path, inside).map(|(value, _)| value)
+}
+
+/// Reads `path` once and returns both the parsed JSON value and the exact raw
+/// bytes that were parsed.
+fn parse_config_to_value_and_bytes_in(
+    path: &Path,
+    inside: bool,
+) -> Result<(serde_json::Value, Vec<u8>), miette::Report> {
     // An `extends` target can be outside the project by design, so the read
     // has no root check. It still refuses devices and very large files, and
     // the parse errors below name a position but never quote the file.
-    let content = fallow_io::read_guard::read_to_string_bounded(
+    let bytes = fallow_io::read_guard::read_bytes_bounded(
         path,
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .map_err(|e| miette::miette!("Failed to read config file: {e}"))?;
+    let content = String::from_utf8(bytes.clone()).map_err(|e| {
+        miette::miette!(
+            "Failed to read config file {}: invalid UTF-8: {e}",
+            path.display()
+        )
+    })?;
     let content = content.trim_start_matches('\u{FEFF}');
+    let value = parse_config_str_to_value_in(path, content, inside)?;
+    Ok((value, bytes))
+}
 
+fn parse_config_str_to_value_in(
+    path: &Path,
+    content: &str,
+    inside: bool,
+) -> Result<serde_json::Value, miette::Report> {
     match ConfigFormat::from_path(path) {
         ConfigFormat::Toml => {
             let toml_value: toml::Value = crate::toml_input::from_str(content).map_err(|e| {

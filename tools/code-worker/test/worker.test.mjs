@@ -494,9 +494,7 @@ test("eval_failed error frame includes tracked inputs including missing ctx.fs p
     assert.ok(errorFrame, `expected error frame: ${JSON.stringify(frames)}`);
     assert.equal(errorFrame.code, "eval_failed");
     assert.ok(errorFrame.inputs, "error frame must carry tracked inputs");
-    const missingEntry = errorFrame.inputs.files.find((f) =>
-      f.path.endsWith("demo-settings.json"),
-    );
+    const missingEntry = errorFrame.inputs.files.find((f) => f.path.endsWith("demo-settings.json"));
     assert.ok(
       missingEntry && missingEntry.sha256 === null,
       `expected missing demo-settings.json with null sha256: ${JSON.stringify(errorFrame.inputs)}`,

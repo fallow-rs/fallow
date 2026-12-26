@@ -34,24 +34,38 @@ pub enum ConfigRead {
 /// Callback that evaluates an executable code config into a JSON object map.
 pub type CodeConfigEvalFn<'a> = &'a mut dyn FnMut(&Path, &str) -> Option<Map<String, Value>>;
 
-/// Callback that lists all tracked base-revision files under a root directory.
-pub(super) type BaseFileListFn<'a> = &'a dyn Fn(&Path) -> Option<Vec<PathBuf>>;
+/// Tracked base-revision tree entries under a root directory, separating
+/// regular file blobs from non-regular entries (`120000` symlinks, `160000` submodules).
+pub(super) struct BaseTreeIndex {
+    pub regular_files: Vec<PathBuf>,
+    pub non_regular_files: FxHashSet<PathBuf>,
+}
 
-/// List all regular tracked file blobs (`100644`/`100755`) in `commit` under
-/// `root`, returning absolute paths rooted at `git_root`. Symlinks (`120000`)
-/// and submodules (`160000`) are excluded. Returns `None` when `git ls-tree`
-/// fails or `root` is outside `git_root`.
+impl BaseTreeIndex {
+    fn is_non_regular(&self, abs_path: &Path) -> bool {
+        if self.non_regular_files.contains(abs_path) {
+            return true;
+        }
+        dunce::canonicalize(abs_path).is_ok_and(|canon| self.non_regular_files.contains(&canon))
+    }
+}
+
+/// Callback that lists tracked base-revision entries under a root directory.
+pub(super) type BaseFileListFn<'a> = &'a dyn Fn(&Path) -> Option<BaseTreeIndex>;
+
+/// List tracked entries in `commit` under `root`, separating regular file blobs
+/// (`100644`/`100755`) from symlinks (`120000`) and submodules (`160000`).
+/// Returns `None` when `git ls-tree` fails or `root` is outside `git_root`.
 pub(super) fn list_base_tree_files(
     git_root: &Path,
     commit: &str,
     root: &Path,
-) -> Option<Vec<PathBuf>> {
+) -> Option<BaseTreeIndex> {
+    let canon_git = dunce::canonicalize(git_root).unwrap_or_else(|_| git_root.to_path_buf());
     let rel_root = root
         .strip_prefix(git_root)
         .map(Path::to_path_buf)
         .or_else(|_| {
-            let canon_git =
-                dunce::canonicalize(git_root).unwrap_or_else(|_| git_root.to_path_buf());
             let canon_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
             canon_root.strip_prefix(&canon_git).map(Path::to_path_buf)
         })
@@ -67,7 +81,8 @@ pub(super) fn list_base_tree_files(
     if !output.status.success() {
         return None;
     }
-    let mut files = Vec::new();
+    let mut regular_files = Vec::new();
+    let mut non_regular_files = FxHashSet::default();
     for entry in output.stdout.split(|&b| b == 0) {
         if entry.is_empty() {
             continue;
@@ -80,10 +95,18 @@ pub(super) fn list_base_tree_files(
         let mode = parts.next();
         let kind = parts.next();
         if matches!(mode, Some("100644" | "100755")) && kind == Some("blob") {
-            files.push(git_root.join(rel));
+            regular_files.push(git_root.join(rel));
+        } else if matches!(mode, Some("120000" | "160000")) {
+            non_regular_files.insert(git_root.join(rel));
+            if canon_git != git_root {
+                non_regular_files.insert(canon_git.join(rel));
+            }
         }
     }
-    Some(files)
+    Some(BaseTreeIndex {
+        regular_files,
+        non_regular_files,
+    })
 }
 
 /// Parameters for resolving head and base config chains in `detect_config_changes`.
@@ -874,17 +897,22 @@ fn replay_base_code_config_in_tempdir(
         read_base,
         &mut staged,
     );
-    if let Some(head_code) = head_code {
-        for file in head_code
-            .inputs
-            .modules
-            .iter()
-            .chain(head_code.inputs.files.iter())
-        {
-            if file.path != head_path {
-                let _ = stage_base_file(anchor, temp.path(), &file.path, read_base, &mut staged);
-            }
-        }
+    let mut cached_base_tree: Option<BaseTreeIndex> = None;
+    let mut attempted_files: FxHashSet<PathBuf> = FxHashSet::default();
+    attempted_files.insert(head_path.to_path_buf());
+    if let Some(head_code) = head_code
+        && !stage_head_explicit_inputs(
+            input,
+            &target,
+            head_code,
+            head_path,
+            &mut cached_base_tree,
+            &mut attempted_files,
+            read_base,
+            &mut staged,
+        )
+    {
+        return BaseCodeEval::Unresolved(head_path.to_path_buf());
     }
     stage_base_workspace_manifests(
         anchor,
@@ -894,18 +922,20 @@ fn replay_base_code_config_in_tempdir(
         read_base,
         &mut staged,
     );
-    let mut cached_base_files: Option<Vec<PathBuf>> = None;
     let mut staged_glob_patterns: FxHashSet<String> = FxHashSet::default();
     if let Some(head_code) = head_code
         && !head_code.inputs.globs.is_empty()
     {
-        let Some(base_files) = input.list_base_files.and_then(|list| list(input.root)) else {
+        if cached_base_tree.is_none() {
+            cached_base_tree = input.list_base_files.and_then(|list| list(input.root));
+        }
+        let Some(base_tree) = &cached_base_tree else {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
         };
         if !stage_base_glob_matches(
             &head_code.inputs.globs,
             &target,
-            &base_files,
+            &base_tree.regular_files,
             read_base,
             &mut staged,
         ) {
@@ -914,21 +944,168 @@ fn replay_base_code_config_in_tempdir(
         for glob in &head_code.inputs.globs {
             staged_glob_patterns.insert(glob.pattern.clone());
         }
-        cached_base_files = Some(base_files);
     }
     eval_staged_base_code_config(
         input,
         &target,
         head_path,
         &staged_config,
-        cached_base_files,
+        cached_base_tree,
         &mut staged_glob_patterns,
+        &mut attempted_files,
         read_base,
         &mut staged,
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper splitting head explicit input staging"
+)]
+fn stage_head_explicit_inputs(
+    input: &ChainResolveInput<'_>,
+    target: &BaseStagingTarget<'_>,
+    head_code: &fallow_config::CodeConfigState,
+    head_path: &Path,
+    cached_base_tree: &mut Option<BaseTreeIndex>,
+    attempted_files: &mut FxHashSet<PathBuf>,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) -> bool {
+    let explicit_files: Vec<&PathBuf> = head_code
+        .inputs
+        .modules
+        .iter()
+        .chain(head_code.inputs.files.iter())
+        .map(|file| &file.path)
+        .filter(|path| path.as_path() != head_path)
+        .collect();
+    if !explicit_files.is_empty() && cached_base_tree.is_none() {
+        *cached_base_tree = input.list_base_files.and_then(|list| list(input.root));
+    }
+    for path in explicit_files {
+        attempted_files.insert(path.clone());
+        if cached_base_tree
+            .as_ref()
+            .is_some_and(|tree| tree.is_non_regular(path))
+        {
+            return false;
+        }
+        let _ = stage_base_file(target.anchor, target.temp_root, path, read_base, staged);
+    }
+    true
+}
+
 const MAX_BASE_GLOB_ROUNDS: usize = 4;
+
+fn map_temp_input_to_anchor(
+    temp_root: &Path,
+    canonical_temp: &Path,
+    anchor: &Path,
+    path: &Path,
+) -> Option<PathBuf> {
+    let rel = path
+        .strip_prefix(temp_root)
+        .or_else(|_| path.strip_prefix(canonical_temp))
+        .ok()?;
+    Some(anchor.join(rel))
+}
+
+fn collect_unattempted_discovered_files(
+    inputs: &fallow_config::CodeInputs,
+    target: &BaseStagingTarget<'_>,
+    canonical_temp: &Path,
+    attempted_files: &FxHashSet<PathBuf>,
+) -> Vec<PathBuf> {
+    inputs
+        .files
+        .iter()
+        .chain(inputs.modules.iter())
+        .filter_map(|entry| {
+            map_temp_input_to_anchor(target.temp_root, canonical_temp, target.anchor, &entry.path)
+        })
+        .filter(|base_abs| !attempted_files.contains(base_abs))
+        .collect()
+}
+
+fn stage_discovered_base_files(
+    discovered_files: Vec<PathBuf>,
+    target: &BaseStagingTarget<'_>,
+    base_tree: Option<&BaseTreeIndex>,
+    attempted_files: &mut FxHashSet<PathBuf>,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) -> Result<bool, ()> {
+    let mut staged_any = false;
+    for base_abs in discovered_files {
+        if !attempted_files.insert(base_abs.clone()) {
+            continue;
+        }
+        if base_tree.is_some_and(|tree| tree.is_non_regular(&base_abs)) {
+            return Err(());
+        }
+        if matches!(
+            stage_base_file(
+                target.anchor,
+                target.temp_root,
+                &base_abs,
+                read_base,
+                staged
+            ),
+            StageResult::Staged(..)
+        ) {
+            staged_any = true;
+        }
+    }
+    Ok(staged_any)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper splitting one base-replay discovery round"
+)]
+fn stage_round_discoveries(
+    input: &ChainResolveInput<'_>,
+    target: &BaseStagingTarget<'_>,
+    missing_globs: Vec<fallow_config::CodeGlobInput>,
+    discovered_files: Vec<PathBuf>,
+    cached_base_tree: &mut Option<BaseTreeIndex>,
+    staged_glob_patterns: &mut FxHashSet<String>,
+    attempted_files: &mut FxHashSet<PathBuf>,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+    staged: &mut FxHashSet<PathBuf>,
+) -> Result<bool, ()> {
+    if cached_base_tree.is_none() {
+        *cached_base_tree = input.list_base_files.and_then(|list| list(input.root));
+    }
+    let staged_any_file = stage_discovered_base_files(
+        discovered_files,
+        target,
+        cached_base_tree.as_ref(),
+        attempted_files,
+        read_base,
+        staged,
+    )?;
+    if missing_globs.is_empty() {
+        return Ok(staged_any_file);
+    }
+    let Some(base_tree) = cached_base_tree.as_ref() else {
+        return Err(());
+    };
+    if !stage_base_glob_matches(
+        &missing_globs,
+        target,
+        &base_tree.regular_files,
+        read_base,
+        staged,
+    ) {
+        return Err(());
+    }
+    for glob in missing_globs {
+        staged_glob_patterns.insert(glob.pattern);
+    }
+    Ok(true)
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -939,8 +1116,9 @@ fn eval_staged_base_code_config(
     target: &BaseStagingTarget<'_>,
     head_path: &Path,
     staged_config: &Path,
-    mut cached_base_files: Option<Vec<PathBuf>>,
+    mut cached_base_tree: Option<BaseTreeIndex>,
     staged_glob_patterns: &mut FxHashSet<String>,
+    attempted_files: &mut FxHashSet<PathBuf>,
     read_base: &mut dyn FnMut(&Path) -> Option<String>,
     staged: &mut FxHashSet<PathBuf>,
 ) -> BaseCodeEval {
@@ -955,6 +1133,8 @@ fn eval_staged_base_code_config(
         .unwrap_or_else(|_| Path::new(""));
     let staged_root = target.temp_root.join(rel_root);
     let _ = std::fs::create_dir_all(&staged_root);
+    let canonical_temp =
+        dunce::canonicalize(target.temp_root).unwrap_or_else(|_| target.temp_root.to_path_buf());
 
     let eval = crate::project_config::WorkerEvaluator::new(
         fallow_code_mode::WorkerInstallDir::Ephemeral,
@@ -976,33 +1156,43 @@ fn eval_staged_base_code_config(
             .filter(|g| !staged_glob_patterns.contains(&g.pattern))
             .cloned()
             .collect();
-        if missing_globs.is_empty() {
-            return match evaluated.config.as_object() {
-                Some(obj) => BaseCodeEval::Resolved(head_path.to_path_buf(), obj.clone()),
-                None => BaseCodeEval::Unresolved(head_path.to_path_buf()),
-            };
+        let discovered_files = collect_unattempted_discovered_files(
+            &evaluated.state.inputs,
+            target,
+            &canonical_temp,
+            attempted_files,
+        );
+        if missing_globs.is_empty() && discovered_files.is_empty() {
+            return resolved_or_unresolved(head_path, &evaluated.config);
         }
         if round == MAX_BASE_GLOB_ROUNDS {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
         }
-        let base_files = match &cached_base_files {
-            Some(files) => files.as_slice(),
-            None => {
-                let Some(files) = input.list_base_files.and_then(|list| list(input.root)) else {
-                    return BaseCodeEval::Unresolved(head_path.to_path_buf());
-                };
-                cached_base_files = Some(files);
-                cached_base_files.as_deref().unwrap_or(&[])
-            }
-        };
-        if !stage_base_glob_matches(&missing_globs, target, base_files, read_base, staged) {
+        let Ok(made_progress) = stage_round_discoveries(
+            input,
+            target,
+            missing_globs,
+            discovered_files,
+            &mut cached_base_tree,
+            staged_glob_patterns,
+            attempted_files,
+            read_base,
+            staged,
+        ) else {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
-        }
-        for glob in missing_globs {
-            staged_glob_patterns.insert(glob.pattern);
+        };
+        if !made_progress {
+            return resolved_or_unresolved(head_path, &evaluated.config);
         }
     }
     BaseCodeEval::Unresolved(head_path.to_path_buf())
+}
+
+fn resolved_or_unresolved(head_path: &Path, config: &Value) -> BaseCodeEval {
+    match config.as_object() {
+        Some(obj) => BaseCodeEval::Resolved(head_path.to_path_buf(), obj.clone()),
+        None => BaseCodeEval::Unresolved(head_path.to_path_buf()),
+    }
 }
 
 /// Evaluates a standalone base code config text in a temp dir using `head_root`
