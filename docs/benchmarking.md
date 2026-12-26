@@ -532,6 +532,10 @@ Fast PR shards:
   after one file changed, and a no-op save. Each case asserts its publish
   count. A fourth case converts the diagnostic columns of one 5,000-line
   file to UTF-16.
+- `fallow-benchmarks/realistic_monorepo`: deterministic 16-package pnpm
+  monorepo corpus covering default and `--production` dead-code analysis,
+  workspace and plugin discovery with `node_modules` pruning, and duplication
+  detection under token-cache pressure. See `crates/benchmarks/README.md`.
 
 Full main/manual shards:
 

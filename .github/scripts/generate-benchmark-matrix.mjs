@@ -190,6 +190,23 @@ export const FAST_BENCHMARKS = [
       "crates/types/",
     ],
   },
+  {
+    label: "realistic monorepo",
+    cache_key: "realistic-monorepo",
+    package: "fallow-benchmarks",
+    bench: "realistic_monorepo",
+    paths: [
+      "crates/benchmarks/src/",
+      "crates/benchmarks/benches/realistic_monorepo.rs",
+      "crates/config/",
+      "crates/core/",
+      "crates/engine/",
+      "crates/extract/",
+      "crates/graph/",
+      "crates/io/",
+      "crates/types/",
+    ],
+  },
 ];
 
 export const GLOBAL_BENCHMARK_FILES = [
