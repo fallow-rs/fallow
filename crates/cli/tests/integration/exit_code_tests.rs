@@ -2294,3 +2294,24 @@ fn typed_reports_carry_the_exit_code_of_a_skipped_stale_baseline_gate() {
         assert_eq!(brief["exit_code"], command.code, "{state}");
     }
 }
+
+#[test]
+fn unknown_command_with_version_flag_exits_2() {
+    let output = run_fallow_raw(&["no-such-command", "--version"]);
+    assert_eq!(output.code, 2, "stderr: {}", output.stderr);
+    assert!(
+        output.stderr.contains("no-such-command"),
+        "stderr: {}",
+        output.stderr
+    );
+    assert!(
+        !output.stdout.contains("fallow "),
+        "stdout must not print CLI version: {}",
+        output.stdout
+    );
+
+    let json_output = run_fallow_raw(&["no-such-command", "--format", "json", "--version"]);
+    assert_eq!(json_output.code, 2, "stderr: {}", json_output.stderr);
+    let json = parse_json(&json_output);
+    assert_eq!(json["code"], "FALLOW_INVALID_CLI_ARGUMENTS", "{json}");
+}

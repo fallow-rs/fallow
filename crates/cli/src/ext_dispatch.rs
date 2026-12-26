@@ -305,7 +305,21 @@ pub fn unknown(name: &str) -> clap::Error {
             );
         }
     };
-    if let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand)
+    if name == "mcp-server" {
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![
+                "This build does not start the MCP server from this command line. To start it, run `fallow-mcp`. The npm package, `cargo install fallow-mcp` and the GitHub release archive supply it.".into(),
+            ]),
+        );
+    } else if name == "lsp-server" {
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![
+                "This build does not start the language server from this command line. To start it, run `fallow-lsp`. The npm package and the GitHub release archive supply it.".into(),
+            ]),
+        );
+    } else if let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand)
         && names.iter().any(|suggestion| suggestion == "check")
     {
         error.insert(
@@ -397,8 +411,20 @@ pub fn host_context(cli: &Cli, fmt: &crate::FormatConfig) -> HostContext {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn server_command_names_point_to_their_standalone_binaries() {
+        let mcp = super::unknown("mcp-server").to_string();
+        assert!(mcp.contains("fallow-mcp"), "{mcp}");
+        assert!(mcp.contains("cargo install fallow-mcp"), "{mcp}");
+
+        let lsp = super::unknown("lsp-server").to_string();
+        assert!(lsp.contains("fallow-lsp"), "{lsp}");
+        assert!(lsp.contains("GitHub release archive"), "{lsp}");
+    }
+
+    #[cfg(unix)]
     #[test]
     fn signal_exit_reports_the_child_status_without_an_install_hint() {
         use std::os::unix::process::ExitStatusExt as _;

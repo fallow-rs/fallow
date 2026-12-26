@@ -129,7 +129,7 @@ fn discover_provider_from(
 fn standalone_missing_provider(install_dir: &Path) -> String {
     let version = env!("CARGO_PKG_VERSION");
     format!(
-        "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This Fallow binary is not the npm install (for example Homebrew or `cargo install`). No npm launcher passes the companion to it. Download the v{version} release archive of your platform: https://github.com/fallow-rs/fallow/releases/tag/v{version}. Copy `{SIDECAR_BINARY}{exe}` from the archive into `{dir}`. Or install Fallow and the companion from npm: `npm install --global fallow@{version} {SIDECAR_BINARY}@{version}`. Fallow does not search project-local executables or PATH.",
+        "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This Fallow binary is not the npm install (for example `cargo install fallow-cli` or a standalone release binary). No npm launcher passes the companion to it. Download the v{version} release archive of your platform: https://github.com/fallow-rs/fallow/releases/tag/v{version}. Copy `{SIDECAR_BINARY}{exe}` from the archive into `{dir}`. Or install Fallow and the companion from npm: `npm install --global fallow@{version} {SIDECAR_BINARY}@{version}`. Fallow does not search project-local executables or PATH.",
         exe = std::env::consts::EXE_SUFFIX,
         dir = install_dir.display(),
     )

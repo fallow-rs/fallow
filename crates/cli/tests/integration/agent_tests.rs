@@ -700,10 +700,9 @@ fn path_without_fallow_mcp() -> std::ffi::OsString {
     std::env::join_paths(kept).unwrap()
 }
 
-/// The plain CLI build has no `mcp-server` subcommand, although clap answers
-/// `fallow mcp-server --version` with exit code 0. Without another launcher,
-/// the MCP step must skip and must not name `fallow mcp-server`, which fails
-/// with this binary.
+/// The standalone CLI build has no `mcp-server` subcommand. Without another
+/// launcher, the MCP step must skip and must not name `fallow mcp-server`,
+/// which fails with this binary.
 #[test]
 fn plain_cli_binary_is_not_an_mcp_launcher() {
     let dir = agent_temp_dir("plain-cli-mcp");

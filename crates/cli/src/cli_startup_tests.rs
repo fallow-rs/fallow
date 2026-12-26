@@ -685,3 +685,69 @@ fn removed_ownership_emails_hash_names_anonymized() {
         "unexpected error: {rendered}"
     );
 }
+
+#[test]
+fn unknown_command_before_version_or_help_is_rejected() {
+    use clap::error::ErrorKind;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let existing = tmp.path().join("src");
+    std::fs::create_dir(&existing).expect("create existing dir");
+    let root_str = tmp.path().to_str().expect("utf8 path");
+
+    for args in [
+        vec!["fallow", "nope", "--version"],
+        vec!["fallow", "nope", "-V"],
+        vec!["fallow", "nope", "-v"],
+        vec!["fallow", "nope", "--help"],
+        vec!["fallow", "nope", "-h"],
+        vec!["fallow", "nope", "-qv"],
+        vec!["fallow", "nope", "--version", "extra"],
+        vec!["fallow", "nope", "--version", "--bogus"],
+        vec!["fallow", "nope", "--help", "extra"],
+        vec!["fallow", "mcp-server", "--version"],
+        vec!["fallow", "mcp-server", "--version", "--read-only"],
+        vec!["fallow", "mcp-server", "--help", "--toolsets", "trace"],
+        vec!["fallow", "lsp-server", "--version"],
+        vec!["fallow", "--root", root_str, "nope", "--version"],
+        vec!["fallow", "--root", root_str, "nope", "--version", "--bogus"],
+        vec!["fallow", "nope", "--format", "json", "--version"],
+        vec!["fallow", "nope", "--format", "json", "--help"],
+    ] {
+        let err = parse_host_args(args.iter().map(Into::into).collect(), &[])
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} should fail"));
+        assert_eq!(err.kind(), ErrorKind::InvalidSubcommand, "{args:?}: {err}");
+        assert_eq!(err.exit_code(), 2, "{args:?}: {err}");
+    }
+
+    for args in [
+        vec!["fallow", "--version"],
+        vec!["fallow", "-V"],
+        vec!["fallow", "-v"],
+        vec!["fallow", "--version", "dead-code"],
+        vec!["fallow", "--root", root_str, "src", "--version"],
+        vec!["fallow", "--root", root_str, "src", "--version", "extra"],
+        vec!["fallow", "--root", root_str, "src", "--version", "--bogus"],
+        vec!["fallow", "./nope", "--version"],
+        vec!["fallow", "nope.ts", "--version"],
+    ] {
+        let err = parse_host_args(args.iter().map(Into::into).collect(), &[])
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} should return DisplayVersion"));
+        assert_eq!(err.kind(), ErrorKind::DisplayVersion, "{args:?}: {err}");
+        assert_eq!(err.exit_code(), 0, "{args:?}: {err}");
+    }
+
+    let err = parse_host_args(
+        ["fallow", "--root", root_str, "src", "--help"]
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+        &[],
+    )
+    .err()
+    .expect("existing path with --help should return DisplayHelp");
+    assert_eq!(err.kind(), ErrorKind::DisplayHelp);
+    assert_eq!(err.exit_code(), 0);
+}

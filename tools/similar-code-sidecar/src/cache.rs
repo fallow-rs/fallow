@@ -113,7 +113,7 @@ pub fn inspect_cache(paths: &ModelPaths) -> CacheStatus {
             };
         }
     };
-    if manifest != expected_manifest() {
+    if !manifest_describes_pinned_model(&manifest) {
         return CacheStatus {
             ready: false,
             problem: Some(
@@ -140,6 +140,18 @@ pub fn inspect_cache(paths: &ModelPaths) -> CacheStatus {
         ready: true,
         problem: None,
     }
+}
+
+/// Check whether `manifest` identifies the pinned model files of this sidecar.
+/// Ignores `protocol_version` and `embedding_semantics_version` because those
+/// belong to wire framing and vector-cache keys, not the model files on disk
+/// (issue #7758). Artifact size and SHA-256 verification still run on every call.
+fn manifest_describes_pinned_model(manifest: &InstalledManifest) -> bool {
+    let expected = expected_manifest();
+    manifest.schema_version == expected.schema_version
+        && manifest.model_id == expected.model_id
+        && manifest.model_revision == expected.model_revision
+        && manifest.artifacts == expected.artifacts
 }
 
 pub fn expected_manifest() -> InstalledManifest {
@@ -350,19 +362,46 @@ mod tests {
     }
 
     #[test]
-    fn stale_installed_manifest_is_not_ready() {
+    fn manifest_check_ignores_protocol_and_embedding_semantics_versions() {
+        let mut earlier_semantics = expected_manifest();
+        earlier_semantics.embedding_semantics_version = earlier_semantics
+            .embedding_semantics_version
+            .saturating_sub(1);
+        assert!(manifest_describes_pinned_model(&earlier_semantics));
+
+        let mut other_protocol = expected_manifest();
+        other_protocol.protocol_version += 1;
+        assert!(manifest_describes_pinned_model(&other_protocol));
+
+        let mut other_schema = expected_manifest();
+        other_schema.schema_version += 1;
+        assert!(!manifest_describes_pinned_model(&other_schema));
+
+        let mut other_model = expected_manifest();
+        other_model.model_id = "other/model".to_string();
+        assert!(!manifest_describes_pinned_model(&other_model));
+
+        let mut other_revision = expected_manifest();
+        other_revision.model_revision = "0000000000000000000000000000000000000000".to_string();
+        assert!(!manifest_describes_pinned_model(&other_revision));
+
+        let mut other_artifact = expected_manifest();
+        other_artifact.artifacts[0].sha256 = "0".repeat(64);
+        assert!(!manifest_describes_pinned_model(&other_artifact));
+    }
+
+    #[test]
+    fn earlier_embedding_semantics_manifest_still_verifies_artifact_hashes() {
         let directory = tempfile::tempdir().expect("tempdir");
         let paths = ModelPaths::from_cache_root(directory.path());
         fs::create_dir_all(&paths.directory).expect("cache directory");
-        let mut stale = expected_manifest();
-        stale.protocol_version += 1;
+        let mut earlier = expected_manifest();
+        earlier.embedding_semantics_version = earlier.embedding_semantics_version.saturating_sub(1);
         fs::write(
             &paths.manifest,
-            serde_json::to_vec_pretty(&stale).expect("stale manifest"),
+            serde_json::to_vec_pretty(&earlier).expect("earlier manifest"),
         )
-        .expect("write stale manifest");
-        // The artifacts have the protocol sizes, so only the manifest
-        // comparison can reject this cache before content verification.
+        .expect("write earlier manifest");
         for artifact in ARTIFACTS {
             File::create(paths.artifact(artifact.path).expect("artifact path"))
                 .expect("artifact file")
@@ -375,34 +414,37 @@ mod tests {
         assert!(
             status
                 .problem
-                .expect("manifest error")
-                .contains("does not match this sidecar")
+                .expect("integrity error")
+                .contains("SHA-256 verification")
         );
     }
 
     #[test]
-    fn manifest_from_an_earlier_embedding_semantics_version_names_the_setup_command() {
+    fn mismatched_model_revision_manifest_is_not_ready() {
         let directory = tempfile::tempdir().expect("tempdir");
         let paths = ModelPaths::from_cache_root(directory.path());
         fs::create_dir_all(&paths.directory).expect("cache directory");
-        // An upgrade from the release before the semantics bump leaves this
-        // manifest on disk. The model files stay the same, so the problem must
-        // tell the user how to record the new version.
-        let mut earlier = expected_manifest();
-        earlier.embedding_semantics_version -= 1;
+        let mut mismatched = expected_manifest();
+        mismatched.model_revision = "0000000000000000000000000000000000000000".to_string();
         fs::write(
             &paths.manifest,
-            serde_json::to_vec_pretty(&earlier).expect("earlier manifest"),
+            serde_json::to_vec_pretty(&mismatched).expect("mismatched manifest"),
         )
-        .expect("write earlier manifest");
+        .expect("write mismatched manifest");
+        for artifact in ARTIFACTS {
+            File::create(paths.artifact(artifact.path).expect("artifact path"))
+                .expect("artifact file")
+                .set_len(artifact.size)
+                .expect("matching artifact size");
+        }
 
         let status = inspect_cache(&paths);
         assert!(!status.ready);
+        let problem = status.problem.expect("manifest error");
+        assert!(problem.contains("does not match this sidecar"), "{problem}");
         assert!(
-            status
-                .problem
-                .expect("manifest error")
-                .contains("run `fallow similar-code setup --local`")
+            problem.contains("run `fallow similar-code setup --local`"),
+            "{problem}"
         );
     }
 
