@@ -179,6 +179,12 @@ pub enum SemanticFact {
     /// An exported function that returns the result of an imported factory call.
     /// Appended because bitcode encodes enum variants by ordinal.
     ExportedFactoryPassThrough(ExportedFactoryPassThroughFact),
+    /// Start byte offset of an exported type-only namespace declaration
+    /// (`export declare namespace X`). Used by `creditMergedNamespaces` to
+    /// distinguish merged namespaces from same-name `export type` or
+    /// `export interface` declarations.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    TypeOnlyNamespaceExport(u32),
 }
 
 /// The byte range of the instance script of a Svelte component.

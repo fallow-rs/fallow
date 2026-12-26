@@ -173,6 +173,7 @@ fn config_with_rules(rules: RulesConfig) -> ResolvedConfig {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         ..Default::default()
@@ -471,6 +472,7 @@ fn config_with_test_override() -> ResolvedConfig {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         overrides: vec![fallow_config::ConfigOverride {
@@ -537,6 +539,7 @@ fn config_with_circular_override(pattern: &str, severity: Severity) -> ResolvedC
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         overrides: vec![fallow_config::ConfigOverride {
@@ -964,6 +967,7 @@ fn config_with_override_for_rule(
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         overrides: vec![fallow_config::ConfigOverride {

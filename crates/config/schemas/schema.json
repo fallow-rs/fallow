@@ -515,6 +515,10 @@
       "type": "boolean",
       "default": false
     },
+    "creditMergedNamespaces": {
+      "description": "Treat an exported type-only namespace (`export declare namespace X`) as used when a same-name value export (`X`) in the same file is used (default: `false`).\n\nWhen `false`, `export declare namespace X` is governed by type usage alone and reports as `unused-type` until another file reads a member such as `X.Options`. When `true`, using `X` as a value credits the merged namespace too. If `X` is unused as a value and as a type, both halves still report. Namespaces without a same-name exported value and non-namespace type exports (`export type X`, `export interface X`) do not change.",
+      "type": "boolean"
+    },
     "failOnParseError": {
       "description": "Fail the run with exit code 1 if fallow cannot parse a source file cleanly (default: `false`; CLI equivalent: `--fail-on-parse-error`).\n\nWhen `true`, any `source-parse-degraded` or `source-nesting-too-deep` diagnostic in `workspace_diagnostics[]` triggers the `parse-error` gate in `gate_outcomes` and lists the affected files. When `false`, parse errors only warn. Applies to `fallow dead-code`, `fallow health`, `fallow audit`, `fallow architecture`, and bare `fallow`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
       "type": "boolean",

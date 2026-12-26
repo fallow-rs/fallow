@@ -192,6 +192,12 @@ impl ModuleInfoExtractor {
                     self.structural_type_only_namespace_spans
                         .push(namespace.id.span);
                 }
+                if is_type_only {
+                    self.semantic_facts
+                        .push(SemanticFact::TypeOnlyNamespaceExport(
+                            namespace.id.span.start,
+                        ));
+                }
                 self.extract_module_declaration_export(
                     namespace.id.name.to_string(),
                     namespace.id.span,

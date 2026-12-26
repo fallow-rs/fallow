@@ -2,6 +2,14 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Optional `creditMergedNamespaces` configuration in v4.1 (2026-12-26)
+
+`FallowConfig` adds an optional `creditMergedNamespaces` boolean (default `false`).
+
+- When `false`, exported type-only namespaces (`export declare namespace X`) keep existing behavior and report as `unused-type` until a consumer references a type member.
+- When `true`, using a same-name value export (`X`) in the same file credits the merged namespace. Unused pairs, standalone namespaces, and non-namespace type exports (`export type X`, `export interface X`) keep existing behavior.
+- Existing configurations that omit `creditMergedNamespaces` keep identical findings.
+
 ## Vitest confirmation runs in `worker_modes` and `duration_ms` in v4.1 (2026-12-26)
 
 When the Vitest companion repeats a mutant run inside one request (for example an isolated confirmation run after a reused-worker kill), the `run_result` adds the optional `worker_runs` array listing each execution's `worker_mode` and `duration_ms`, and `run_result.duration_ms` sums all executions of the request.

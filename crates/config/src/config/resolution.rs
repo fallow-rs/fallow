@@ -288,6 +288,9 @@ fallow_types::flag_set! {
         /// `nuxt.config` does not explicitly declare; auto-import graph edges are
         /// synthesized regardless.
         AUTO_IMPORTS,
+        /// When true, credit an exported type-only namespace when a same-name
+        /// value export in the same file is used.
+        CREDIT_MERGED_NAMESPACES,
         /// When true, a source file that did not parse cleanly fails the run
         /// through the `parse-error` gate. The CLI flag `--fail-on-parse-error`
         /// arms the same gate.
@@ -1243,6 +1246,7 @@ impl FallowConfig {
                 INCLUDE_ENTRY_EXPORTS: self.include_entry_exports,
                 SHOW_CASCADE: self.show_cascade,
                 AUTO_IMPORTS: self.auto_imports,
+                CREDIT_MERGED_NAMESPACES: self.credit_merged_namespaces,
                 FAIL_ON_PARSE_ERROR: self.fail_on_parse_error,
             }),
             cache_max_size_mb: cache.max_size_mb,
@@ -1380,6 +1384,14 @@ impl ResolvedConfig {
     #[must_use]
     pub const fn show_cascade(&self) -> bool {
         self.runtime.contains(ResolvedConfigFlags::SHOW_CASCADE)
+    }
+
+    /// Whether to credit exported type-only namespaces whose same-name value
+    /// export in the same file is used.
+    #[must_use]
+    pub const fn credit_merged_namespaces(&self) -> bool {
+        self.runtime
+            .contains(ResolvedConfigFlags::CREDIT_MERGED_NAMESPACES)
     }
 
     /// Whether a parse error fails the run.

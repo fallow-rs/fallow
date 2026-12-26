@@ -53,6 +53,9 @@ pub(super) use test_only::find_test_only_export_candidates;
 #[path = "unused_exports_manual_mocks.rs"]
 mod manual_mocks;
 use manual_mocks::drop_manual_mocks_of_group_modules;
+#[path = "unused_exports_merged_namespaces.rs"]
+mod merged_namespaces;
+use merged_namespaces::MergedNamespaceExports;
 #[path = "unused_exports_types.rs"]
 mod types;
 use types::drop_types_paired_with_schemas;
@@ -121,6 +124,8 @@ struct UnusedExportModuleContext<'a> {
     entry_star_credit: &'a EntryStarCredit<'a>,
     /// Export credits derived from configured OpenAPI `contractConsumers`.
     contract_credits: Option<&'a super::contract_consumers::ContractConsumerCredits>,
+    /// Type-only namespace declarations credited by same-name value exports.
+    merged_namespaces: Option<&'a MergedNamespaceExports>,
     /// The import references that count as a use.
     references: ReferenceView<'a>,
     /// The test-side files of a default-scope run, or `None` in a production
@@ -606,6 +611,7 @@ fn with_unused_export_context<'a, R>(
         plugin_matchers: &plugin_matchers,
         config_export_credit: &config_export_credit,
     });
+    let merged_namespaces = MergedNamespaceExports::collect(config, modules);
     let module_context = UnusedExportModuleContext {
         graph,
         config,
@@ -622,6 +628,7 @@ fn with_unused_export_context<'a, R>(
         declaration_sibling_credit: &declaration_sibling_credit,
         entry_star_credit: &entry_star_credit,
         contract_credits,
+        merged_namespaces: merged_namespaces.as_ref(),
         references,
         test_side,
     };
@@ -895,9 +902,14 @@ fn unused_export_candidate_is_skipped(
         .contract_credits
         .is_some_and(|credits| credits.is_export_credited(module.file_id, export_str));
     let side_effect_use = module.is_reachable() && export.is_side_effect_used;
+    let merged_credit = |refs| {
+        ctx.merged_namespaces
+            .is_some_and(|m| m.credits(module, export, export_str, ctx, refs))
+    };
     let is_referenced = sibling_credit
         || contract_credit
         || side_effect_use
+        || merged_credit(ctx.references)
         || export_has_reachable_reference(ctx.graph, module, export, ctx.references);
     if matches!(
         export.visibility,
@@ -905,15 +917,12 @@ fn unused_export_candidate_is_skipped(
     ) {
         let used_outside_tests = match ctx.test_side {
             Some(test_side) => {
+                let prod = ReferenceView::Without(test_side);
                 sibling_credit
                     || contract_credit
                     || side_effect_use
-                    || export_has_reachable_reference(
-                        ctx.graph,
-                        module,
-                        export,
-                        ReferenceView::Without(test_side),
-                    )
+                    || merged_credit(prod)
+                    || export_has_reachable_reference(ctx.graph, module, export, prod)
             }
             None => is_referenced,
         };
