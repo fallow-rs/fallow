@@ -49,6 +49,7 @@ pub(super) struct HealthOutputBuildInput<'a, R> {
     config: &'a ResolvedConfig,
     modules: &'a [crate::source::ModuleInfo],
     file_paths: &'a rustc_hash::FxHashMap<crate::discover::FileId, &'a std::path::PathBuf>,
+    diff_index: Option<&'a fallow_output::DiffIndex>,
     group_resolver: Option<&'a R>,
     needs_file_scores: bool,
     report_coverage_gaps: bool,
@@ -112,6 +113,7 @@ pub(super) fn prepare_health_output_context<R>(
             config: input.config,
             modules: input.modules,
             file_paths: &input.scope.file_paths,
+            diff_index: input.scope.diff_index,
             group_resolver: input.scope.group_resolver.as_ref(),
             needs_file_scores: input.needs_file_scores,
             report_coverage_gaps: input.report_coverage_gaps,
@@ -180,27 +182,26 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         build.max_crap,
     );
 
-    let HealthOutputSupportingParts { grouping, timings } =
-        build_health_supporting_parts(HealthSupportingPartsInput {
-            opts,
-            build,
-            analysis_data: &analysis_data,
-            derived_sections: &derived_sections,
-            vital_data: &vital_data,
-            findings: group_findings.as_deref().unwrap_or(&findings),
-            action_ctx: &action_ctx,
-        });
-    let grouping = grouping.map(|mut built| {
-        if let Some(baseline) = vital_data.trend_baseline.as_ref() {
-            grouping::apply_group_trends(
-                &mut built,
-                baseline,
-                build.config,
-                opts.flags.contains(HealthExecutionFlags::QUIET),
-            );
-        }
-        built
+    let HealthOutputSupportingParts {
+        mut grouping,
+        timings,
+    } = build_health_supporting_parts(HealthSupportingPartsInput {
+        opts,
+        build,
+        analysis_data: &analysis_data,
+        derived_sections: &derived_sections,
+        vital_data: &vital_data,
+        findings: group_findings.as_deref().unwrap_or(&findings),
+        action_ctx: &action_ctx,
     });
+    if let (Some(built), Some(baseline)) = (grouping.as_mut(), vital_data.trend_baseline.as_ref()) {
+        grouping::apply_group_trends(
+            built,
+            baseline,
+            build.config,
+            opts.flags.contains(HealthExecutionFlags::QUIET),
+        );
+    }
     maybe_save_health_snapshot(&HealthSnapshotSaveInput {
         opts,
         vital_signs: &vital_data.vital_signs,
@@ -227,6 +228,9 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
             .stale_threshold_override_level(&build.config.health)
             .is_some())
     .then(|| build.threshold_overrides.config.clone());
+    let unmeasured_score_points =
+        unmeasured_score_points(opts, build, &derived_sections, &vital_data);
+
     let mut report = build_health_report_from_pipeline(
         opts,
         &action_ctx,
@@ -257,7 +261,33 @@ pub(super) fn build_health_output_parts<R: super::HealthGroupResolver>(
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
         findings_gate: build.findings_gate,
+        unmeasured_score_points,
     })
+}
+
+fn unmeasured_score_points<R>(
+    opts: &HealthOptions<'_>,
+    build: &HealthOutputBuildInput<'_, R>,
+    derived_sections: &HealthDerivedSections,
+    vital_data: &HealthVitalData,
+) -> f64 {
+    let has_in_scope_file = match build.diff_index {
+        Some(diff_index) => derived_sections
+            .candidate_paths
+            .iter()
+            .any(|path| super::filters::diff_keeps_path(diff_index, path, &build.config.root)),
+        None => !derived_sections.candidate_paths.is_empty(),
+    };
+    if !has_in_scope_file {
+        return 0.0;
+    }
+    let hotspots_asked = opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
+        || opts.flags.contains(HealthExecutionFlags::TARGETS);
+    crate::vital_signs::unmeasured_hotspot_points(
+        hotspots_asked,
+        derived_sections.hotspot_summary.as_ref(),
+        vital_data.health_score.as_ref(),
+    )
 }
 
 fn set_threshold_summary<R>(
@@ -359,12 +389,14 @@ fn build_health_output_grouping<R: super::HealthGroupResolver>(
         file_scores,
         findings: input.findings,
         threshold_findings: &input.build.threshold_overrides.threshold_findings,
-        hotspots: input
-            .derived_sections
-            .group_lists
-            .hotspots
-            .as_deref()
-            .unwrap_or(&input.derived_sections.hotspots),
+        hotspots: input.derived_sections.hotspot_summary.as_ref().map(|_| {
+            input
+                .derived_sections
+                .group_lists
+                .hotspots
+                .as_deref()
+                .unwrap_or(&input.derived_sections.hotspots)
+        }),
         vital_data: input.vital_data,
         targets: input
             .derived_sections
@@ -458,7 +490,7 @@ struct HealthGroupingContextInput<'a, R> {
     file_scores: &'a [FileHealthScore],
     findings: &'a [ComplexityViolation],
     threshold_findings: &'a [fallow_output::InvalidThresholdOverrideFinding],
-    hotspots: &'a [HotspotEntry],
+    hotspots: Option<&'a [HotspotEntry]>,
     vital_data: &'a HealthVitalData,
     targets: &'a [RefactoringTarget],
     duplication_report: Option<&'a crate::duplication::DuplicationReport>,
@@ -490,8 +522,6 @@ fn build_health_grouping_from_context<R: super::HealthGroupResolver>(
             flags: fallow_types::flag_set!(HealthGroupingInputFlags {
                 SCORE_REQUESTED: input.opts.flags.contains(HealthExecutionFlags::SCORE),
                 NEEDS_FILE_SCORES: input.needs_file_scores,
-                NEEDS_HOTSPOTS: input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
-                    || input.opts.flags.contains(HealthExecutionFlags::TARGETS),
                 SHOW_VITAL_SIGNS: !input
                     .opts
                     .flags

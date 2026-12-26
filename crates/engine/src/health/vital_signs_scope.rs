@@ -32,8 +32,7 @@ pub struct VitalSignsAndCountsInput<'a> {
         &'a rustc_hash::FxHashMap<crate::discover::FileId, &'a std::path::PathBuf>,
     pub(crate) needs_file_scores: bool,
     pub(crate) file_scores_slice: &'a [FileHealthScore],
-    pub(crate) needs_hotspots: bool,
-    pub(crate) hotspots: &'a [HotspotEntry],
+    pub(crate) hotspots: Option<&'a [HotspotEntry]>,
     pub(crate) total_files: usize,
     pub(crate) subset: &'a SubsetFilter<'a>,
 }
@@ -72,11 +71,7 @@ pub fn compute_vital_signs_and_counts(
         } else {
             None
         },
-        hotspots: if input.needs_hotspots {
-            Some(input.hotspots)
-        } else {
-            None
-        },
+        hotspots: input.hotspots,
         total_files: input.total_files,
         analysis_counts,
     };

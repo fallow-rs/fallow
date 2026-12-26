@@ -1196,3 +1196,48 @@ fn group_trend_compares_against_the_stored_group() {
     assert_eq!(trend.compared_to.timestamp, "2026-01-01T00:00:00Z");
     assert_eq!(trend.compared_to.score, Some(80.0));
 }
+
+#[test]
+fn unmeasured_hotspot_points_follow_the_history() {
+    let summary = |shallow_clone| fallow_output::HotspotSummary {
+        since: "6 months ago".to_owned(),
+        min_commits: 3,
+        files_analyzed: 1,
+        files_excluded: 0,
+        shallow_clone,
+        clock: None,
+    };
+    let score_with_hotspot_penalty = |penalty: Option<f64>| HealthScore {
+        formula_version: HEALTH_SCORE_FORMULA_VERSION,
+        score: 100.0 - penalty.unwrap_or(0.0),
+        grade: "A",
+        penalties: HealthScorePenalties {
+            dead_files: None,
+            dead_exports: None,
+            complexity: 0.0,
+            p90_complexity: 0.0,
+            maintainability: None,
+            hotspots: penalty,
+            unused_deps: None,
+            circular_deps: None,
+            unit_size: None,
+            coupling: None,
+            duplication: None,
+            prop_drilling: None,
+        },
+    };
+
+    let full = summary(false);
+    let shallow = summary(true);
+    let measured_4 = score_with_hotspot_penalty(Some(4.0));
+
+    assert_eq!(unmeasured_hotspot_points(false, None, None), 0.0);
+    assert_eq!(unmeasured_hotspot_points(true, Some(&full), None), 0.0);
+    assert_eq!(unmeasured_hotspot_points(true, None, None), 10.0);
+    assert_eq!(
+        unmeasured_hotspot_points(true, Some(&shallow), Some(&measured_4)),
+        6.0
+    );
+    assert_eq!(lowest_score(100.0, 10.0), 90.0);
+    assert_eq!(lowest_score(5.0, 10.0), 0.0);
+}

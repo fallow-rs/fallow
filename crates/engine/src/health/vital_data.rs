@@ -36,7 +36,7 @@ pub struct HealthVitalDataInput<'a> {
         &'a rustc_hash::FxHashMap<crate::discover::FileId, &'a std::path::PathBuf>,
     pub(crate) score_output: Option<&'a scoring::FileScoreOutput>,
     pub(crate) file_scores_slice: &'a [FileHealthScore],
-    pub(crate) hotspots: &'a [HotspotEntry],
+    pub(crate) hotspots: Option<&'a [HotspotEntry]>,
     pub(crate) duplication_report: Option<&'a crate::duplication::DuplicationReport>,
     pub(crate) candidate_paths: &'a rustc_hash::FxHashSet<std::path::PathBuf>,
     pub(crate) total_files: usize,
@@ -141,8 +141,6 @@ fn compute_scoped_vital_signs(
         file_paths: input.file_paths,
         needs_file_scores: input.needs_file_scores,
         file_scores_slice: input.file_scores_slice,
-        needs_hotspots: input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
-            || input.opts.flags.contains(HealthExecutionFlags::TARGETS),
         hotspots: input.hotspots,
         total_files: total_files_scoped,
         subset: project_subset,

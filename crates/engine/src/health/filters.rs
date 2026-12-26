@@ -55,16 +55,25 @@ pub(super) fn unit_overlaps_diff(
     )
 }
 
+/// Return true when `diff_index` touches `path` or cannot resolve a key for it.
+pub(super) fn diff_keeps_path(
+    diff_index: &fallow_output::DiffIndex,
+    path: &Path,
+    root: &Path,
+) -> bool {
+    match diff_index.key_for(path, root) {
+        Some(rel) => diff_index.touches_file(&rel),
+        None => true,
+    }
+}
+
 /// Drop hotspot entries whose file is not touched by the supplied diff.
 pub(super) fn filter_hotspots_by_diff(
     hotspots: &mut Vec<HotspotEntry>,
     diff_index: &fallow_output::DiffIndex,
     root: &Path,
 ) {
-    hotspots.retain(|hotspot| match diff_index.key_for(&hotspot.path, root) {
-        Some(rel) => diff_index.touches_file(&rel),
-        None => true,
-    });
+    hotspots.retain(|hotspot| diff_keeps_path(diff_index, &hotspot.path, root));
 }
 
 /// Drop refactoring targets whose file is not touched by the diff.

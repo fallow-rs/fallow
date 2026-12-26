@@ -683,6 +683,11 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
         );
     }
     let mut ctx = health_report_context(result, options);
+    let score_unjudged =
+        fallow_engine::programmatic::gates::min_score_unjudged(ctx.gate_outcomes.as_ref());
+    if score_unjudged {
+        crate::requests::incomplete_comparison();
+    }
     report::write_json_file(&mut ctx, |ctx| {
         report::print_health_report(
             &result.report,
@@ -701,6 +706,15 @@ pub fn print_health_result(result: &HealthResult, options: HealthPrintOptions<'_
     );
     if report_code != ExitCode::SUCCESS {
         return report_code;
+    }
+    if score_unjudged
+        && let (Some(hs), Some(threshold)) = (&result.report.health_score, options.gates.min_score)
+    {
+        errln!(
+            "--min-score {threshold} was not checked: score is {:.1}, but the run did not read the full Git history and the hotspot penalty can subtract up to {:.1} more points. Check out full history (`fetch-depth: 0` or `GIT_DEPTH: \"0\"`), pass `--churn-file`, or remove `--hotspots`, `--targets`, `--trend`, and `--save-snapshot`.",
+            hs.score,
+            result.unmeasured_score_points,
+        );
     }
 
     // The audit and the bare run print this note one time for all sections.
@@ -1247,6 +1261,7 @@ mod tests {
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
             findings_gate,
+            unmeasured_score_points: 0.0,
         };
         HealthResult {
             analysis,
@@ -1443,6 +1458,7 @@ mod tests {
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
             findings_gate: fallow_engine::health::HealthFindingsGate::default(),
+            unmeasured_score_points: 0.0,
         };
         HealthResult {
             analysis,

@@ -582,6 +582,27 @@ fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
+/// Return the maximum score points that an unmeasured or shallow hotspot pass can still subtract.
+pub(crate) fn unmeasured_hotspot_points(
+    asked: bool,
+    summary: Option<&fallow_output::HotspotSummary>,
+    score: Option<&HealthScore>,
+) -> f64 {
+    if !asked {
+        return 0.0;
+    }
+    if summary.is_some_and(|summary| !summary.shallow_clone) {
+        return 0.0;
+    }
+    let measured = score.and_then(|s| s.penalties.hotspots).unwrap_or(0.0);
+    round1((HOTSPOT_MAX_PENALTY - measured).max(0.0))
+}
+
+/// Return the lowest project health score possible once unmeasured penalties apply.
+pub(crate) fn lowest_score(score: f64, unmeasured_points: f64) -> f64 {
+    round1(score - unmeasured_points).max(0.0)
+}
+
 fn subtract_optional_penalty(score: &mut f64, penalty: Option<f64>) {
     if let Some(penalty) = penalty {
         *score -= penalty;

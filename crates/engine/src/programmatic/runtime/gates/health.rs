@@ -299,7 +299,17 @@ pub fn inputs<'a, R>(
         min_score: options.min_score.map(|threshold| {
             (
                 threshold,
-                result.report.health_score.as_ref().map(|score| score.score),
+                result
+                    .report
+                    .health_score
+                    .as_ref()
+                    .map(|score| super::ScoreRange {
+                        score: score.score,
+                        lowest: crate::vital_signs::lowest_score(
+                            score.score,
+                            result.unmeasured_score_points,
+                        ),
+                    }),
             )
         }),
         min_severity: options

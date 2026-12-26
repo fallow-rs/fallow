@@ -22,7 +22,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, parse_analysis, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, parse_json, run_fallow_raw};
 use serde_json::Value;
 use std::fmt::Write as _;
 use tempfile::TempDir;
@@ -709,4 +709,238 @@ fn programmatic_execute_health_matches_cli_gate_outcomes() {
     assert_eq!(adv_gate.status, GateStatus::Fail);
     assert!(!adv_gate.enforced);
     assert_eq!(adv_gate.observed, Some(1.0));
+}
+
+fn history_fixture_dirs() -> (
+    TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let base = TempDir::new().expect("temp workspace");
+    let full = base.path().join("full");
+    let shallow = base.path().join("shallow");
+    let plain = base.path().join("plain");
+    let pkg =
+        r#"{"name":"min-score-history","version":"1.0.0","private":true,"main":"src/index.ts"}"#;
+    let source = |n: usize| {
+        format!(
+            "export function step(x: number): number {{\n  return x > {n} ? x + {n} : x;\n}}\nconsole.log(step(1));\n"
+        )
+    };
+
+    std::fs::create_dir_all(full.join("src")).expect("full src");
+    std::fs::write(full.join("package.json"), pkg).expect("full package.json");
+    git(&full, &["init", "-q"]);
+    for commit in 1..=5 {
+        std::fs::write(full.join("src/index.ts"), source(commit)).expect("full source");
+        commit_all(&full, &format!("commit {commit}"));
+    }
+
+    git(
+        base.path(),
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--depth",
+            "1",
+            full.to_str().expect("full path"),
+            shallow.to_str().expect("shallow path"),
+        ],
+    );
+
+    std::fs::create_dir_all(plain.join("src")).expect("plain src");
+    std::fs::write(plain.join("package.json"), pkg).expect("plain package.json");
+    std::fs::write(plain.join("src/index.ts"), source(5)).expect("plain source");
+    (base, full, shallow, plain)
+}
+
+fn run_health_json_at(root: &std::path::Path, extra: &[&str]) -> (CommandOutput, Value) {
+    let root_str = root.to_str().expect("utf-8 root");
+    let mut args = vec![
+        "health",
+        "--root",
+        root_str,
+        "--no-cache",
+        "--quiet",
+        "--format",
+        "json",
+    ];
+    args.extend_from_slice(extra);
+    let output = run_fallow_raw(&args);
+    let envelope = parse_analysis(&output);
+    (output, envelope)
+}
+
+fn assert_min_score_history_case(
+    label: &str,
+    root: &std::path::Path,
+    limit: &str,
+    expected_code: i32,
+    expected_status: &str,
+    expected_penalty: Option<f64>,
+) {
+    let (output, envelope) = run_health_json_at(root, &["--hotspots", "--min-score", limit]);
+    assert_eq!(output.code, expected_code, "{label}: {}", output.stderr);
+    assert_eq!(
+        envelope["gate_outcomes"]["health-min-score"]["status"], expected_status,
+        "{label}: {}",
+        envelope["gate_outcomes"]
+    );
+    let penalties = envelope["health_score"]["penalties"]
+        .as_object()
+        .expect("penalties object");
+    match expected_penalty {
+        Some(expected) => {
+            assert_eq!(
+                penalties.get("hotspots").and_then(Value::as_f64),
+                Some(expected),
+                "{label}: {penalties:?}"
+            );
+        }
+        None => {
+            assert!(
+                !penalties.contains_key("hotspots"),
+                "{label} should omit penalties.hotspots: {penalties:?}"
+            );
+        }
+    }
+    if expected_code == 2 {
+        assert_eq!(
+            parse_json(&output)["exit_code"],
+            2,
+            "{label}: report exit_code should be 2"
+        );
+    }
+}
+
+#[test]
+fn a_score_limit_that_needs_the_history_is_not_a_pass_without_it() {
+    use fallow_engine::programmatic::gates::health::{HealthReportOptions, HealthRequest as _};
+    use fallow_engine::programmatic::{AnalysisOptions, ComplexityFlags, ComplexityOptions};
+
+    let (_base, full, shallow, plain) = history_fixture_dirs();
+
+    for (label, root, limit, expected_code, expected_status, expected_penalty) in [
+        ("full 95", full.as_path(), "95", 1, "fail", Some(10.0)),
+        ("full 90", full.as_path(), "90", 0, "pass", Some(10.0)),
+        (
+            "shallow 95",
+            shallow.as_path(),
+            "95",
+            2,
+            "skipped",
+            Some(0.0),
+        ),
+        ("shallow 90", shallow.as_path(), "90", 0, "pass", Some(0.0)),
+        ("plain 95", plain.as_path(), "95", 2, "skipped", None),
+        ("plain 90", plain.as_path(), "90", 0, "pass", None),
+    ] {
+        assert_min_score_history_case(
+            label,
+            root,
+            limit,
+            expected_code,
+            expected_status,
+            expected_penalty,
+        );
+    }
+
+    let (report_only_out, report_only_env) = run_health_json_at(
+        &plain,
+        &["--hotspots", "--min-score", "95", "--report-only"],
+    );
+    assert_eq!(report_only_out.code, 2, "{}", report_only_out.stderr);
+    assert_eq!(
+        report_only_env["gate_outcomes"]["health-min-score"]["enforced"],
+        false
+    );
+
+    let (no_hotspots_out, no_hotspots_env) = run_health_json_at(&plain, &["--min-score", "95"]);
+    assert_eq!(no_hotspots_out.code, 0, "{}", no_hotspots_out.stderr);
+    assert_eq!(
+        no_hotspots_env["gate_outcomes"]["health-min-score"]["status"],
+        "pass"
+    );
+
+    let human = run_fallow_raw(&[
+        "health",
+        "--root",
+        plain.to_str().expect("plain path"),
+        "--hotspots",
+        "--no-cache",
+        "--min-score",
+        "95",
+    ]);
+    assert_eq!(human.code, 2, "{}", human.stderr);
+    assert!(
+        human.stderr.contains("--min-score 95"),
+        "expected --min-score 95 in stderr: {}",
+        human.stderr
+    );
+
+    let mut analysis = AnalysisOptions {
+        root: Some(plain),
+        no_cache: true,
+        ..AnalysisOptions::default()
+    };
+    analysis.gates.report_only = false;
+    let programmatic = HealthReportOptions {
+        complexity: ComplexityOptions {
+            analysis,
+            flags: ComplexityFlags::SCORE.with(ComplexityFlags::HOTSPOTS),
+            ..ComplexityOptions::default()
+        },
+        min_score: Some(95.0),
+        ..HealthReportOptions::default()
+    }
+    .execute_health()
+    .expect("programmatic health succeeds");
+    assert_eq!(programmatic.exit_code, 2);
+}
+
+#[test]
+fn an_empty_diff_on_a_shallow_clone_still_passes_min_score() {
+    let (_base, _full, shallow, plain) = history_fixture_dirs();
+    std::fs::write(shallow.join("README.md"), "# docs only\n").expect("readme");
+    commit_all(&shallow, "docs only");
+
+    let (output, envelope) = run_health_json_at(
+        &shallow,
+        &[
+            "--hotspots",
+            "--min-score",
+            "95",
+            "--changed-since",
+            "HEAD~1",
+        ],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert_eq!(
+        envelope["gate_outcomes"]["health-min-score"]["status"],
+        "pass"
+    );
+
+    std::fs::write(plain.join("README.md"), "# docs only\n").expect("plain readme");
+    let diff_path = plain.join("docs-only.patch");
+    std::fs::write(
+        &diff_path,
+        "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -0,0 +1 @@\n+# docs only\n",
+    )
+    .expect("diff file");
+    let diff_str = diff_path.to_str().expect("utf-8 diff path");
+
+    for (label, root) in [("shallow", shallow.as_path()), ("plain", plain.as_path())] {
+        let (diff_out, diff_env) = run_health_json_at(
+            root,
+            &["--hotspots", "--min-score", "95", "--diff-file", diff_str],
+        );
+        assert_eq!(diff_out.code, 0, "{label}: {}", diff_out.stderr);
+        assert_eq!(
+            diff_env["gate_outcomes"]["health-min-score"]["status"], "pass",
+            "{label}: {}",
+            diff_env["gate_outcomes"]
+        );
+    }
 }

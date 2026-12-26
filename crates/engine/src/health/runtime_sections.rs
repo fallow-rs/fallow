@@ -104,11 +104,13 @@ fn prepare_health_vital_data_from_sections(
         file_paths: input.file_paths,
         score_output: input.analysis_data.score_output.as_ref(),
         file_scores_slice,
-        hotspots: derived_sections
-            .group_lists
-            .hotspots
-            .as_deref()
-            .unwrap_or(&derived_sections.hotspots),
+        hotspots: derived_sections.hotspot_summary.as_ref().map(|_| {
+            derived_sections
+                .group_lists
+                .hotspots
+                .as_deref()
+                .unwrap_or(&derived_sections.hotspots)
+        }),
         duplication_report: derived_sections.duplication_report.as_deref(),
         candidate_paths: &derived_sections.candidate_paths,
         total_files: input.files.len(),

@@ -795,12 +795,17 @@ fn assemble_health_programmatic_output(
             next_step_facts.audit_changed,
             None,
         ));
-    HealthProgrammaticOutput {
-        exit_code: gates::status_with_baseline(
+    let exit_code = if gates::min_score_unjudged(gate_outcomes.as_ref()) {
+        2
+    } else {
+        gates::status_with_baseline(
             gate_outcomes.as_ref(),
             analysis.report.summary.baseline_staleness.as_ref(),
             options.analysis.gates.fail_on_stale_baseline,
-        ),
+        )
+    };
+    HealthProgrammaticOutput {
+        exit_code,
         gate_outcomes,
         type_aware: analysis.type_aware,
         report: analysis.report,
