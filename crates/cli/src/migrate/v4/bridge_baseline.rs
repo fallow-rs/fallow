@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::config::{
-    PinnedTestFiles, TestOptInReason, V3_TEST_PATTERNS, apply_upgraded_duplication,
+    PinnedTestFiles, TestOptInReason, V3_TEST_PATTERNS, V3TestPatterns, apply_upgraded_duplication,
     has_test_patterns, pin_v3_duplication_files, section, set_tests_ignore_false,
 };
 use super::files::{Edit, Plan};
@@ -39,19 +39,48 @@ impl OwnerSettings {
     }
 }
 
+/// Scope for pinning v3 test files on a bridge baseline.
+#[derive(Clone, Copy)]
+pub(super) struct PinScope<'a> {
+    pub root: &'a Path,
+    pub package: Option<&'a Path>,
+    pub owners: &'a [OwnerSettings],
+    pub live: V3TestPatterns,
+}
+
+impl<'a> PinScope<'a> {
+    pub(super) fn new(
+        root: &'a Path,
+        package: Option<&'a Path>,
+        owners: &'a [OwnerSettings],
+        live: V3TestPatterns,
+    ) -> Self {
+        Self {
+            root,
+            package,
+            owners,
+            live,
+        }
+    }
+}
+
 /// `migrate v4` of Fallow 3.59 records `tests.ignore: false` in the baseline and
 /// leaves the test patterns of v3 out of the baseline and of the config. Pin
 /// the file set that v3 analyzed, unless a baseline accepts a clone in those
-/// test files. `package` is the package of this run. `owners` are the settings
-/// of the parent configs that name the baseline.
+/// test files. `scope.package` is the package of this run. `scope.owners` are
+/// the settings of the parent configs that name the baseline.
 pub(super) fn pin_test_files(
-    root: &Path,
-    package: Option<&Path>,
+    scope: PinScope<'_>,
     after: &mut Value,
     merged: &mut Value,
     pinned: &mut PinnedTestFiles,
-    owners: &[OwnerSettings],
 ) -> Result<(), String> {
+    let PinScope {
+        root,
+        package,
+        owners,
+        live,
+    } = scope;
     let current = &merged["duplication"];
     let explicit = current.pointer("/tests/ignore").is_some() && !pinned.set_tests_ignore_false;
     if current["ignoreDefaults"] == false || merged.pointer("/baselines/duplication").is_none() {
@@ -81,7 +110,10 @@ pub(super) fn pin_test_files(
         // `keep_recorded_files` restores the list of the config itself when a
         // baseline does not have the patterns.
         let has_patterns = |source: &Value| {
-            has_test_patterns(&duplication_section(source)["settings"]["thresholds"]["ignore"])
+            has_test_patterns(
+                &duplication_section(source)["settings"]["thresholds"]["ignore"],
+                live,
+            )
         };
         if !saved.iter().all(|(_, source)| has_patterns(source)) {
             *merged = own;
@@ -116,13 +148,13 @@ pub(super) fn pin_test_files(
             return Ok(());
         }
     }
-    if !has_test_patterns(&merged["duplication"]["ignore"]) {
+    if !has_test_patterns(&merged["duplication"]["ignore"], live) {
         let mut current = merged["duplication"].clone();
         if let Some(tests) = current.get_mut("tests").and_then(Value::as_object_mut) {
             tests.remove("ignore");
         }
         pinned.set_tests_ignore_false = false;
-        pin_v3_duplication_files(section(after, "duplication")?, &current, pinned)?;
+        pin_v3_duplication_files(section(after, "duplication")?, &current, live, pinned)?;
         apply_upgraded_duplication(after, merged);
     }
     pinned.opt_in_reason = TestOptInReason::SavedByFallow3;
@@ -234,6 +266,7 @@ pub(in crate::migrate) fn adopt_settings(
     source: &mut Value,
     config: &FallowConfig,
     owners: &[OwnerSettings],
+    live: V3TestPatterns,
 ) -> Result<Adoption, String> {
     let duplication = &config.duplication;
     let settings = &duplication_section(source)["settings"];
@@ -245,8 +278,8 @@ pub(in crate::migrate) fn adopt_settings(
             return Ok(Adoption::Uncertain);
         }
     } else if !duplication.ignore_defaults
-        || !has_test_patterns(&json!(duplication.ignore))
-        || has_test_patterns(&settings["thresholds"]["ignore"])
+        || !has_test_patterns(&json!(duplication.ignore), live)
+        || (!live.is_empty() && has_test_patterns(&settings["thresholds"]["ignore"], live))
         || !has_bridge_shape(
             settings,
             &duplication.mode.to_string(),
@@ -255,7 +288,7 @@ pub(in crate::migrate) fn adopt_settings(
     {
         return Ok(Adoption::NotNeeded);
     }
-    if !keeps_accepted_clones(root, source, config)? {
+    if !keeps_accepted_clones(root, source, config, live)? {
         return Ok(Adoption::LosesClones);
     }
     record_settings(source, duplication);
@@ -326,6 +359,7 @@ fn keeps_accepted_clones(
     root: &Path,
     source: &Value,
     config: &FallowConfig,
+    live: V3TestPatterns,
 ) -> Result<bool, String> {
     let section = duplication_section(source);
     let keys: Vec<String> =
@@ -337,9 +371,9 @@ fn keeps_accepted_clones(
     let mut search = config.clone();
     search.duplication = saved;
     let mut accepted = matching_clone_keys(root, &keys, &search, production)?;
-    if !has_test_patterns(&json!(search.duplication.ignore)) {
+    if !has_test_patterns(&json!(search.duplication.ignore), live) {
         let ignore = &mut search.duplication.ignore;
-        ignore.extend(V3_TEST_PATTERNS.map(str::to_owned));
+        ignore.extend(live.iter().map(str::to_owned));
         accepted.extend(matching_clone_keys(root, &keys, &search, production)?);
     }
     Ok(accepted.is_subset(&matching_clone_keys(root, &keys, config, production)?))
@@ -384,7 +418,8 @@ pub(super) fn align_named(
         if content == edit.before() {
             plan.notes.push(support::same_settings_note(&shown));
         }
-    } else if migrated && keeps_accepted_clones(&plan.root, &source, config)? {
+    } else if migrated && keeps_accepted_clones(&plan.root, &source, config, plan.v3_test_patterns)?
+    {
         record_settings(&mut source, &config.duplication);
         edit.after = serde_json::to_string_pretty(&source).map_err(|e| e.to_string())?;
         plan.replace(edit);

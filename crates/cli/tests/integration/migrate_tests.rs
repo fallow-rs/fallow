@@ -2965,6 +2965,69 @@ fn migrate_v4_preserves_duplication_test_file_matrix_for_gates_and_baselines() {
         assert_ne!(run.code, 2, "baseline {files:?}: {}", run.stderr);
         assert_eq!(clone_count(&run) > 0, expect_detected, "baseline {files:?}");
     }
+
+    // Only matching v3 test patterns are added to duplication.ignore, so the next run
+    // reports no duplication-ignore-unmatched diagnostic and a second migration stays clean.
+    let dir = setup_duplication_matrix_project(
+        ["src/a.spec.ts", "src/b.spec.ts"],
+        &serde_json::json!({ "duplicates": { "minTokens": 10, "minLines": 3, "threshold": 1.0 } }),
+        None,
+    );
+    let root = dir.path();
+    let mig = run_fallow_raw(&["migrate", "v4", "--write", "--root", root.to_str().unwrap()]);
+    assert_eq!(mig.code, 0, "spec-only migrate: {}", mig.stderr);
+    let migrated_cfg: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".fallowrc.json")).unwrap()).unwrap();
+    assert_eq!(
+        migrated_cfg["duplication"]["ignore"],
+        serde_json::json!(["**/*.spec.*"])
+    );
+    let dead_code_diags = |root: &std::path::Path| -> Vec<serde_json::Value> {
+        let out = run_fallow_raw(&[
+            "dead-code",
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ]);
+        parse_json(&out)["workspace_diagnostics"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| d["kind"] == "duplication-ignore-unmatched")
+            .collect()
+    };
+    assert!(
+        dead_code_diags(root).is_empty(),
+        "migrated ignore list must not trigger duplication-ignore-unmatched"
+    );
+    let second = parse_json(&run_fallow_raw(&[
+        "migrate",
+        "v4",
+        "--format",
+        "json",
+        "--quiet",
+        "--root",
+        root.to_str().unwrap(),
+    ]));
+    assert!(
+        second["changes"].as_array().unwrap().is_empty(),
+        "second migrate should be clean: {second}"
+    );
+    // Positive control: adding an unmatched glob produces duplication-ignore-unmatched.
+    let mut with_dead = migrated_cfg;
+    with_dead["duplication"]["ignore"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("**/__mocks__/**"));
+    fs::write(root.join(".fallowrc.json"), with_dead.to_string()).unwrap();
+    assert!(
+        !dead_code_diags(root).is_empty(),
+        "unmatched glob positive control must report duplication-ignore-unmatched"
+    );
 }
 
 #[test]

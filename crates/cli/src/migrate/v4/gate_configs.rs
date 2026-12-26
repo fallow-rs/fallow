@@ -1,7 +1,7 @@
 //! The config that each command of the project reads. A command can start in
 //! the directory of another config or name its config with an option.
 
-use super::config::DuplicationFiles;
+use super::config::{DuplicationFiles, V3TestPatterns};
 use super::files::Plan;
 use super::gates::{Command, GateSettings, duplication_gates};
 use super::health_gates::{HealthGateOptions, SecurityScope};
@@ -38,7 +38,7 @@ pub(super) fn add_steps(
     files: DuplicationFiles,
 ) -> Result<(), String> {
     let commands = std::mem::take(&mut plan.commands);
-    for group in by_config(&plan.root, gates, files, commands)? {
+    for group in by_config(&plan.root, gates, files, plan.v3_test_patterns, commands)? {
         for step in group
             .settings
             .steps(&group.commands, group.files, &plan.notes)
@@ -54,6 +54,7 @@ fn by_config<'a>(
     root: &Path,
     own: &'a GateSettings,
     files: DuplicationFiles,
+    live: V3TestPatterns,
     commands: Vec<Command>,
 ) -> Result<Vec<Group<'a>>, String> {
     let own_path = own
@@ -73,7 +74,7 @@ fn by_config<'a>(
             let index = match index {
                 Some(index) => index,
                 None => {
-                    let (settings, files) = load(root, &source)?;
+                    let (settings, files) = load(root, &source, live)?;
                     groups.push(Group {
                         source,
                         settings: std::borrow::Cow::Owned(settings),
@@ -177,11 +178,15 @@ fn source_of(root: &Path, own: Option<&Path>, run: &FallowRun) -> Source {
 }
 
 /// The settings of a config that this run does not change.
-fn load(root: &Path, source: &Source) -> Result<(GateSettings, DuplicationFiles), String> {
+fn load(
+    root: &Path,
+    source: &Source,
+    live: V3TestPatterns,
+) -> Result<(GateSettings, DuplicationFiles), String> {
     let Source::Other(path) = source else {
         let mut settings = GateSettings::new(&Value::Null, None, ConfigFormat::Json)?;
         settings.place = Some("the config that the command reads".to_owned());
-        return Ok((settings, DuplicationFiles::from_config(&Value::Null)));
+        return Ok((settings, DuplicationFiles::from_config(&Value::Null, live)));
     };
     let shown = super::shown_path(root, path);
     let mut config = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES)
@@ -192,5 +197,5 @@ fn load(root: &Path, source: &Source) -> Result<(GateSettings, DuplicationFiles)
     let _ = config_names::to_v4(&mut config);
     let mut settings = GateSettings::new(&config, Some(shown), config_format(path))?;
     settings.unpinned = !duplication_gates(&config).is_empty();
-    Ok((settings, DuplicationFiles::from_config(&config)))
+    Ok((settings, DuplicationFiles::from_config(&config, live)))
 }

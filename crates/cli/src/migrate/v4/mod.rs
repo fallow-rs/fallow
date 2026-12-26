@@ -3,7 +3,7 @@ mod analysis_selection;
 mod baseline_files;
 mod baseline_options;
 pub(super) mod bridge_baseline;
-mod config;
+pub(super) mod config;
 mod config_hints;
 mod config_names;
 mod config_paths;
@@ -280,7 +280,13 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
-        let pinned = config::upgrade_duplication(&mut defaults, &Value::Null, preserve, false)?;
+        let pinned = config::upgrade_duplication(
+            &mut defaults,
+            &Value::Null,
+            preserve,
+            false,
+            plan.v3_test_patterns,
+        )?;
         plan.notes.extend(config::test_patterns_note(&pinned));
         if defaults.pointer("/duplication/tests/ignore").is_some() {
             plan.note_v4_only_key("duplication.tests.ignore");
@@ -295,11 +301,12 @@ fn plan_without_config(
     let settings = support::load_upgraded_settings(&defaults)?;
     named.add_baseline(&mut plan, &settings, &mut support::CloneKeys::new(&root))?;
     named.align_baseline(&mut plan, &settings)?;
+    let live = plan.v3_test_patterns;
     invocation_files::add(
         &mut plan,
         &[],
         &invocation_files::Disabled::default(),
-        health_gates::HealthGateOptions::from_config(preserve, &defaults),
+        health_gates::HealthGateOptions::from_config(preserve, &defaults, live),
         &gates::GateSettings::new(&defaults, None, ConfigFormat::Json)?,
     )?;
     config_hints::add(&mut plan, &rustc_hash::FxHashSet::default());
@@ -352,14 +359,9 @@ fn settled_config(
         ..
     } = shared;
     let owners = local_extends.chain.baseline_owners(dir)?;
-    bridge_baseline::pin_test_files(
-        dir,
-        Some(package),
-        &mut after,
-        &mut merged,
-        &mut pinned,
-        &owners,
-    )?;
+    let live = config::V3TestPatterns::matching_in(dir);
+    let pin_scope = bridge_baseline::PinScope::new(dir, Some(package), &owners, live);
+    bridge_baseline::pin_test_files(pin_scope, &mut after, &mut merged, &mut pinned)?;
     let mut own = merged.clone();
     config_paths::retain_saved(dir, &mut own);
     let mut settings = support::load_upgraded_settings(&own)?;
@@ -371,7 +373,7 @@ fn settled_config(
             .kept;
         after["duplication"]["ignoredClones"] = json!(kept);
     }
-    let saved = support::recorded_duplication_scope(dir, &settings, &owners)?;
+    let saved = support::recorded_duplication_scope(dir, &settings, &owners, live)?;
     config::keep_recorded_files(&before, &mut after, &merged, &saved, &mut pinned);
     loaded_config(dir, path, &before, &after, merged, local_extends.overrides)
 }
@@ -425,8 +427,11 @@ fn plan_below_config(
         .push(config_paths::owner_note(&plan.root, &path, &settings));
     plan.shared.remember(path.clone(), settings);
     add_regressions(&mut plan, named.regression)?;
-    let health_gates =
-        health_gates::HealthGateOptions::from_config(preserve, &shared.effective.values);
+    let health_gates = health_gates::HealthGateOptions::from_config(
+        preserve,
+        &shared.effective.values,
+        plan.v3_test_patterns,
+    );
     let settings = shared_gates(&shared.effective.values, &plan.root, &path)?;
     if !preserve {
         rule_codes::note_lower_defaults(&shared.effective.values["rules"], &mut plan.notes)?;
@@ -522,7 +527,12 @@ fn upgrade_config(
         coverage_parent,
         has_v3_package,
     } = effective;
-    let unsettled_files = config::unsettled_files(&before, &effective, config_format(path))?;
+    let unsettled_files = config::unsettled_files(
+        &before,
+        &effective,
+        config_format(path),
+        plan.v3_test_patterns,
+    )?;
     let mut after = before.clone();
     // Strict v4 deserialization accepts only full keys. Keep the array in
     // place so the migration pins the mode even when the key list is empty.
@@ -535,7 +545,13 @@ fn upgrade_config(
             && !support::config_needs_v4_upgrade(&before),
     );
     let section = after.get("duplication").cloned();
-    let mut pinned = config::upgrade(&mut after, &effective, preserve, &mut plan.notes)?;
+    let mut pinned = config::upgrade(
+        &mut after,
+        &effective,
+        preserve,
+        plan.v3_test_patterns,
+        &mut plan.notes,
+    )?;
     restore.apply(&mut after, section);
     match restore {
         Restore::Nothing => {}
@@ -558,7 +574,13 @@ fn upgrade_config(
             take_ignored_clones(&mut merged)?;
         }
         let original = merged.clone();
-        config::upgrade(&mut merged, &original, preserve, &mut Vec::new())?;
+        config::upgrade(
+            &mut merged,
+            &original,
+            preserve,
+            plan.v3_test_patterns,
+            &mut Vec::new(),
+        )?;
         config::apply_upgraded_duplication(&after, &mut merged);
         config::drop_disabled_gate(&before, &after, &mut merged);
         restore.apply(&mut merged, original.get("duplication").cloned());
@@ -674,17 +696,13 @@ fn plan(
         rule_codes::note_lower_defaults(&merged["rules"], &mut plan.notes)?;
     }
     plan.baseline_owners = local_extends.chain.baseline_owners(&root)?;
-    bridge_baseline::pin_test_files(
-        &root,
-        None,
-        &mut after,
-        &mut merged,
-        &mut pinned,
-        &plan.baseline_owners,
-    )?;
+    let pin_scope =
+        bridge_baseline::PinScope::new(&root, None, &plan.baseline_owners, plan.v3_test_patterns);
+    bridge_baseline::pin_test_files(pin_scope, &mut after, &mut merged, &mut pinned)?;
     let private_leak_off = promoted::private_leak_off(&merged);
     let inherited_tests_ignore = merged.pointer("/duplication/tests/ignore").is_some();
-    let mut health_gates = health_gates::HealthGateOptions::from_config(preserve, &merged);
+    let mut health_gates =
+        health_gates::HealthGateOptions::from_config(preserve, &merged, plan.v3_test_patterns);
     let gates = gates::GateSettings::new(&merged, Some(shown_path(&root, &path)), format)?;
     config_paths::retain_saved(&root, &mut merged);
     let mut settings = support::load_upgraded_settings(&merged)?;

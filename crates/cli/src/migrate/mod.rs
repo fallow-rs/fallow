@@ -26,7 +26,7 @@ pub use baseline::convert_dead_code_baseline;
 
 use crate::exit_codes::exit_invalid_input;
 use crate::setup_hooks::symlink_guard::{check_refusal_message, refusal_message};
-use jscpd::migrate_jscpd;
+use jscpd::migrate_jscpd_with_patterns;
 use jsonc::{generate_json, generate_jsonc};
 use knip::migrate_knip;
 use stylelint::migrate_stylelint;
@@ -368,7 +368,12 @@ fn migrate_auto_detect(root: &Path) -> Result<MigrationResult, String> {
     let jscpd_path = root.join(".jscpd.json");
     if jscpd_path.exists() && detected_file_readable(root, &jscpd_path, "jscpd", &mut warnings) {
         let jscpd_value = load_json_or_jsonc(Some(root), &jscpd_path)?;
-        migrate_jscpd(&jscpd_value, &mut config, &mut warnings);
+        migrate_jscpd_with_patterns(
+            &jscpd_value,
+            &mut config,
+            &mut warnings,
+            v4::config::V3TestPatterns::matching_in(root),
+        );
         sources.push(".jscpd.json".to_string());
         found_jscpd_file = true;
     }
@@ -508,7 +513,12 @@ fn migrate_package_json_keys(
     if needs.jscpd
         && let Some(jscpd_config) = pkg_value.get("jscpd")
     {
-        migrate_jscpd(jscpd_config, config, warnings);
+        migrate_jscpd_with_patterns(
+            jscpd_config,
+            config,
+            warnings,
+            v4::config::V3TestPatterns::matching_in(root),
+        );
         sources.push("package.json (jscpd key)".to_string());
     }
     if needs.stylelint
@@ -557,7 +567,14 @@ fn migrate_from_file(path: &Path) -> Result<MigrationResult, String> {
         sources.push(path.display().to_string());
     } else if filename.contains("jscpd") {
         let jscpd_value = load_json_or_jsonc(None, path)?;
-        migrate_jscpd(&jscpd_value, &mut config, &mut warnings);
+        let live = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(
+                v4::config::V3TestPatterns::all,
+                v4::config::V3TestPatterns::matching_in,
+            );
+        migrate_jscpd_with_patterns(&jscpd_value, &mut config, &mut warnings, live);
         sources.push(path.display().to_string());
     } else if filename.contains("stylelint") || filename.starts_with(".stylelintrc") {
         let stylelint_value = load_stylelint_config(None, path)?;
@@ -591,7 +608,14 @@ fn migrate_package_json_file(
         sources.push(format!("{} (knip key)", path.display()));
     }
     if let Some(jscpd_config) = pkg_value.get("jscpd") {
-        migrate_jscpd(jscpd_config, config, warnings);
+        let live = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(
+                v4::config::V3TestPatterns::all,
+                v4::config::V3TestPatterns::matching_in,
+            );
+        migrate_jscpd_with_patterns(jscpd_config, config, warnings, live);
         sources.push(format!("{} (jscpd key)", path.display()));
     }
     if let Some(stylelint_config) = pkg_value.get("stylelint") {
@@ -621,7 +645,14 @@ fn migrate_unnamed_config_file(
         || value.get("threshold").is_some()
         || value.get("mode").is_some()
     {
-        migrate_jscpd(&value, config, warnings);
+        let live = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .map_or_else(
+                v4::config::V3TestPatterns::all,
+                v4::config::V3TestPatterns::matching_in,
+            );
+        migrate_jscpd_with_patterns(&value, config, warnings, live);
         sources.push(format!("{} (jscpd config)", path.display()));
     } else if stylelint::recognizes_config(&value) {
         migrate_stylelint(&value, config, warnings);

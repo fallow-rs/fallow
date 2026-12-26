@@ -115,6 +115,8 @@ pub(in crate::migrate) struct Plan {
     pub(super) shared: super::config_paths::SharedConfigs,
     /// The plan upgrades a config of another root in memory only.
     pub(super) dropped: bool,
+    /// The v3 test patterns that match at least one file under `root`.
+    pub(in crate::migrate) v3_test_patterns: super::config::V3TestPatterns,
 }
 
 impl Plan {
@@ -135,6 +137,7 @@ impl Plan {
             regression_source: None,
             shared: super::config_paths::SharedConfigs::default(),
             dropped: false,
+            v3_test_patterns: super::config::V3TestPatterns::matching_in(root),
         }
     }
 
