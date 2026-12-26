@@ -101,7 +101,7 @@ pub(super) fn run_test_only_export_detector(
 
 /// Whether `importer` sits in the directory of `declaring`, or in a
 /// `__tests__` directory directly below it.
-fn is_colocated(declaring: &Path, importer: &Path) -> bool {
+pub(super) fn is_colocated(declaring: &Path, importer: &Path) -> bool {
     let Some(dir) = declaring.parent() else {
         return false;
     };

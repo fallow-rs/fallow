@@ -108,6 +108,8 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -212,6 +214,10 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         (&f.escape.path, f.escape.line)
     });
     retain_lines(test_only_exports, scope, |f| {
+        (&f.export.path, f.export.line)
+    });
+    retain_files(test_only_files, scope, |f| &f.file.path);
+    retain_lines(unconsumed_workspace_exports, scope, |f| {
         (&f.export.path, f.export.line)
     });
     retain_lines(low_signal_tests, scope, |f| (&f.test.path, f.test.line));

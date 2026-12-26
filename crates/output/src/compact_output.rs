@@ -404,6 +404,21 @@ impl<'a> CompactLineBuilder<'a> {
                 export.export_name
             ));
         }
+        for finding in &self.results.test_only_files {
+            let file = &finding.file;
+            self.lines
+                .push(format!("test-only-file:{}", self.rel(&file.path)));
+        }
+        for finding in &self.results.unconsumed_workspace_exports {
+            let export = &finding.export;
+            self.lines.push(format!(
+                "unconsumed-workspace-export:{}:{}:{}:{}",
+                self.rel(&export.path),
+                export.line,
+                export.package_name,
+                export.subpath
+            ));
+        }
         for finding in &self.results.low_signal_tests {
             let test = &finding.test;
             self.lines.push(format!(

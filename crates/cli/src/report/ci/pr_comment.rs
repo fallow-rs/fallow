@@ -985,6 +985,8 @@ mod tests {
             "fallow/unused-protected-class-member",
             "fallow/namespace-escape",
             "fallow/test-only-export",
+            "fallow/test-only-file",
+            "fallow/unconsumed-workspace-export",
             "fallow/low-signal-test",
             "fallow/unused-store-member",
             "fallow/unresolved-import",

@@ -177,6 +177,22 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/test-only-export",
     },
     RuleDef {
+        id: "fallow/test-only-file",
+        category: "Dead code",
+        name: "Test-Only Files",
+        short: "Source file is reachable only from test-side files",
+        full: "A non-test, non-production-entry source file that is not reachable from any production entry point, while at least one test-side file reaches it. Because tests import it, default mode does not report it as `unused-file`. In `--production` mode, this rule does not run because `unused-file` already reports such files. Defaults to `off`.",
+        docs_path: "rules/test-only-file",
+    },
+    RuleDef {
+        id: "fallow/unconsumed-workspace-export",
+        category: "Dead code",
+        name: "Unconsumed Workspace Exports",
+        short: "Private workspace package.json#exports subpath is not imported by any other workspace",
+        full: "A concrete subpath declared in `package.json#exports` of a private workspace package (`private: true` and not matched by `publicPackages`) that no file outside that workspace imports. Wildcard patterns (`*`), `./package.json`, `null` restricted subpaths, and non-code static assets are skipped. Defaults to `off`.",
+        docs_path: "rules/unconsumed-workspace-export",
+    },
+    RuleDef {
         id: "fallow/low-signal-test",
         category: "Dead code",
         name: "Low-Signal Tests",
@@ -741,6 +757,14 @@ fn test_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/test-only-export" => RuleGuide {
             example: "`src/price.ts` exports `legacyFormat`, which only `src/price.test.ts` imports and no production file calls.",
             how_to_fix: "For a type, derive it from the public API or move it into test code. If a value is unused production code kept around only by its tests, remove both the export and those tests. If it is a test-only seam, test the behavior through the module's public functions and make the helper internal. If the export is intentional, add `// fallow-ignore-next-line test-only-export` above it. See also `unused-export`.",
+        },
+        "fallow/test-only-file" => RuleGuide {
+            example: "`src/legacy.ts` is not reachable from any production entry point, but `src/legacy.test.ts` still imports it.",
+            how_to_fix: "If the file is dead production code kept alive only by its tests, remove both the file and those tests. If it is a shared test helper, move it into a test directory or match it in `production.ignore`. To keep the file intentionally, add `// fallow-ignore-file test-only-file` at the top.",
+        },
+        "fallow/unconsumed-workspace-export" => RuleGuide {
+            example: "`packages/shared/package.json` is private and exports `./legacy`, which no other workspace imports.",
+            how_to_fix: "Remove the unused subpath entry from `package.json#exports`, or add the package to `publicPackages` if external consumers import it.",
         },
         "fallow/low-signal-test" => RuleGuide {
             example: "`src/price.test.ts` defines a test `applies the discount` that calls `applyDiscount(100)` with no assertion.",

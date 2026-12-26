@@ -42,15 +42,16 @@ use crate::output_dead_code::{
     MisplacedDirectiveFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
     PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
     ReExportCycleFinding, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
-    ThinWrapperFinding, TypeOnlyDependencyFinding, UnlistedBinaryFinding,
-    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
-    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
-    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
-    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
-    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
-    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
-    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
-    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
+    UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
+    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
+    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
+    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
+    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
+    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
+    UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -483,6 +484,8 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -573,6 +576,8 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(unused_protected_class_members);
     visitor.visit(namespace_escapes);
     visitor.visit(test_only_exports);
+    visitor.visit(test_only_files);
+    visitor.visit(unconsumed_workspace_exports);
     visitor.visit(low_signal_tests);
     visitor.visit(unused_store_members);
     visitor.visit(unresolved_imports);
@@ -888,6 +893,24 @@ identified!(
         parts
     },
     position: |g| (g.export.line, g.export.col, 0),
+);
+
+identified!(
+    TestOnlyFileFinding,
+    token: |_t| "test-only-file",
+    parts: |f, p| vec![p.key(&f.file.path)],
+    position: |_g| (0, 0, 0),
+);
+
+identified!(
+    UnconsumedWorkspaceExportFinding,
+    token: |_t| "unconsumed-workspace-export",
+    parts: |f, p| vec![
+        p.key(&f.export.path),
+        f.export.package_name.clone(),
+        f.export.subpath.clone(),
+    ],
+    position: |g| (g.export.line, 0, 0),
 );
 
 identified!(

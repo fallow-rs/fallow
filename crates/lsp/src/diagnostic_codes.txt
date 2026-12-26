@@ -11,6 +11,8 @@ unused-class-member
 unused-protected-class-member
 namespace-escape
 test-only-export
+test-only-file
+unconsumed-workspace-export
 low-signal-test
 unused-namespace-member
 unused-store-member

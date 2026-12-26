@@ -93,6 +93,8 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
         },
     );
     collect_test_only_exports(env, out);
+    collect_test_only_files(env, out);
+    collect_unconsumed_workspace_exports(env, out);
     collect_low_signal_tests(env, out);
 }
 
@@ -182,6 +184,42 @@ fn collect_test_only_exports(env: &Value, out: &mut Vec<Annotation>) {
             format!(
                 "{}.\n\n{advice} To keep it, suppress the line with // fallow-ignore-next-line test-only-export.",
                 test_only_export_message(it)
+            )
+        },
+    );
+}
+
+fn collect_test_only_files(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "test_only_files",
+        "Test-only file",
+        no_anchor,
+        |it| {
+            let importers = &it["test_importers"];
+            let count = importers["files"].as_array().map_or(0, Vec::len)
+                + usize::try_from(u(importers, "remaining")).unwrap_or(0);
+            let noun = if count == 1 { "file" } else { "files" };
+            format!(
+                "file is reachable only from {count} test-side {noun}.\n\nRemove the file and its tests, move it into a test directory, or suppress it with // fallow-ignore-file test-only-file."
+            )
+        },
+    );
+}
+
+fn collect_unconsumed_workspace_exports(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "unconsumed_workspace_exports",
+        "Unconsumed workspace export",
+        Anchor::line_only,
+        |it| {
+            format!(
+                "workspace export '{}' in {} is not consumed by any other workspace.\n\nRemove the unused subpath entry from package.json#exports, or add the package to publicPackages.",
+                s(it, "subpath"),
+                s(it, "package_name"),
             )
         },
     );

@@ -143,6 +143,12 @@ pub struct CheckCounts {
     /// Count of test only exports.
     pub test_only_exports: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
+    /// Count of test only files.
+    pub test_only_files: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    /// Count of unconsumed workspace exports.
+    pub unconsumed_workspace_exports: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
     /// Count of low signal tests.
     pub low_signal_tests: usize,
     #[serde(default)]
@@ -301,6 +307,8 @@ impl CheckCounts {
             unused_protected_class_members: results.unused_protected_class_members.len(),
             namespace_escapes: results.namespace_escapes.len(),
             test_only_exports: results.test_only_exports.len(),
+            test_only_files: results.test_only_files.len(),
+            unconsumed_workspace_exports: results.unconsumed_workspace_exports.len(),
             low_signal_tests: results.low_signal_tests.len(),
             unused_store_members: results.unused_store_members.len(),
             unprovided_injects: results.unprovided_injects.len(),
@@ -354,6 +362,8 @@ impl CheckCounts {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             // `fallow_config::RegressionBaseline` has no `unprovided_injects`
@@ -468,6 +478,8 @@ impl CheckCounts {
         push_delta!(unused_protected_class_members);
         push_delta!(namespace_escapes);
         push_delta!(test_only_exports);
+        push_delta!(test_only_files);
+        push_delta!(unconsumed_workspace_exports);
         push_delta!(low_signal_tests);
         push_delta!(unused_store_members);
         push_delta!(unprovided_injects);
@@ -671,6 +683,8 @@ mod tests {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
@@ -731,6 +745,8 @@ mod tests {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
@@ -798,6 +814,8 @@ mod tests {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
@@ -836,52 +854,7 @@ mod tests {
 
     #[test]
     fn deltas_all_categories_changed() {
-        let baseline = CheckCounts {
-            total_findings: 0,
-            unused_files: 0,
-            unused_exports: 0,
-            unused_types: 0,
-            unused_dependencies: 0,
-            unused_dev_dependencies: 0,
-            unused_optional_dependencies: 0,
-            unused_enum_members: 0,
-            unused_class_members: 0,
-            unused_namespace_members: 0,
-            unused_protected_class_members: 0,
-            namespace_escapes: 0,
-            test_only_exports: 0,
-            low_signal_tests: 0,
-            unused_store_members: 0,
-            unprovided_injects: 0,
-            unrendered_components: 0,
-            unused_component_props: 0,
-            absent_component_props: 0,
-            constant_parameters: 0,
-            unused_component_emits: 0,
-            unused_component_inputs: 0,
-            unused_component_outputs: 0,
-            unused_svelte_events: 0,
-            unused_effect_layers: 0,
-            unused_tagged_errors: 0,
-            unproduced_catch_tags: 0,
-            unused_server_actions: 0,
-            unused_load_data_keys: 0,
-            unresolved_imports: 0,
-            unlisted_dependencies: 0,
-            unlisted_binaries: 0,
-            duplicate_exports: 0,
-            duplicate_export_aliases: 0,
-            circular_dependencies: 0,
-            re_export_cycles: 0,
-            package_cycles: 0,
-            type_only_dependencies: 0,
-            test_only_dependencies: 0,
-            dev_dependencies_in_production: 0,
-            boundary_violations: 0,
-            boundary_coverage_violations: 0,
-            boundary_call_violations: 0,
-            policy_violations: 0,
-        };
+        let baseline = CheckCounts::from_results(&AnalysisResults::default());
         let current = CheckCounts {
             total_findings: 15,
             unused_files: 1,
@@ -896,6 +869,8 @@ mod tests {
             unused_protected_class_members: 0,
             namespace_escapes: 0,
             test_only_exports: 0,
+            test_only_files: 0,
+            unconsumed_workspace_exports: 0,
             low_signal_tests: 0,
             unused_store_members: 1,
             unprovided_injects: 1,

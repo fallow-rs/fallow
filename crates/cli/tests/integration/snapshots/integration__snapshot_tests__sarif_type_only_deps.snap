@@ -183,6 +183,32 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/test-only-file",
+              "shortDescription": {
+                "text": "Source file is reachable only from test-side files"
+              },
+              "fullDescription": {
+                "text": "A non-test, non-production-entry source file that is not reachable from any production entry point, while at least one test-side file reaches it. Because tests import it, default mode does not report it as `unused-file`. In `--production` mode, this rule does not run because `unused-file` already reports such files. Defaults to `off`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/test-only-file/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
+              "id": "fallow/unconsumed-workspace-export",
+              "shortDescription": {
+                "text": "Private workspace package.json#exports subpath is not imported by any other workspace"
+              },
+              "fullDescription": {
+                "text": "A concrete subpath declared in `package.json#exports` of a private workspace package (`private: true` and not matched by `publicPackages`) that no file outside that workspace imports. Wildcard patterns (`*`), `./package.json`, `null` restricted subpaths, and non-code static assets are skipped. Defaults to `off`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/unconsumed-workspace-export/",
+              "defaultConfiguration": {
+                "level": "none"
+              }
+            },
+            {
               "id": "fallow/low-signal-test",
               "shortDescription": {
                 "text": "Test provides weak or noisy verification signal"

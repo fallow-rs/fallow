@@ -21,14 +21,15 @@ use crate::output_dead_code::{
     LowSignalTestFinding, MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, ThinWrapperFinding,
-    TypeOnlyDependencyFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
-    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
-    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
-    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
-    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
-    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding,
+    ThinWrapperFinding, TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding,
+    UnlistedBinaryFinding, UnlistedDependencyFinding, UnprovidedInjectFinding,
+    UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding, UnresolvedImportFinding,
+    UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
+    UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
+    UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
+    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding,
+    UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
     UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
     UnusedSvelteEventFinding, UnusedTypeFinding,
 };
@@ -52,6 +53,12 @@ pub use security_finding::SecurityFinding;
 #[path = "results_test_only_export.rs"]
 mod test_only_export;
 pub use test_only_export::TestOnlyExport;
+#[path = "results_test_only_file.rs"]
+mod test_only_file;
+pub use test_only_file::TestOnlyFile;
+#[path = "results_unconsumed_workspace_export.rs"]
+mod unconsumed_workspace_export;
+pub use unconsumed_workspace_export::UnconsumedWorkspaceExport;
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
 pub use low_signal_test::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
@@ -196,6 +203,17 @@ pub struct AnalysisResults {
     /// turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub test_only_exports: Vec<TestOnlyExportFinding>,
+    /// Non-test source files reachable only from test-side files. Default-scope
+    /// runs only: a production run already reports these files as unused files.
+    /// The rule is `off` by default, so this array is empty unless a config
+    /// turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub test_only_files: Vec<TestOnlyFileFinding>,
+    /// Concrete `package.json#exports` subpaths of private workspace packages
+    /// that no other workspace imports. The rule is `off` by default, so this
+    /// array is empty unless a config turns it on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unconsumed_workspace_exports: Vec<UnconsumedWorkspaceExportFinding>,
     /// Low-signal test findings. The rule is `off` by default, so this array
     /// is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -693,6 +711,8 @@ struct AnalysisResultsCoreMergeParts {
     unused_protected_class_members: Vec<UnusedProtectedClassMemberFinding>,
     namespace_escapes: Vec<NamespaceEscapeFinding>,
     test_only_exports: Vec<TestOnlyExportFinding>,
+    test_only_files: Vec<TestOnlyFileFinding>,
+    unconsumed_workspace_exports: Vec<UnconsumedWorkspaceExportFinding>,
     low_signal_tests: Vec<LowSignalTestFinding>,
     unused_store_members: Vec<UnusedStoreMemberFinding>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
@@ -799,6 +819,8 @@ macro_rules! counted_analysis_result_fields {
             unused_protected_class_members => "unused_protected_class_members",
             namespace_escapes => "namespace_escapes",
             test_only_exports => "test_only_exports",
+            test_only_files => "test_only_files",
+            unconsumed_workspace_exports => "unconsumed_workspace_exports",
             low_signal_tests => "low_signal_tests",
             unused_store_members => "unused_store_members",
             unresolved_imports => "unresolved_imports",
@@ -876,6 +898,7 @@ impl_single_source_dead_code! {
     UnusedProtectedClassMemberFinding => member.path,
     NamespaceEscapeFinding => escape.path,
     TestOnlyExportFinding => export.path,
+    TestOnlyFileFinding => file.path,
     LowSignalTestFinding => test.path,
     UnusedStoreMemberFinding => member.path,
     UnresolvedImportFinding => import.path,
@@ -915,6 +938,7 @@ macro_rules! impl_never_ignored_finding {
 
 impl_never_ignored_finding! {
     UnusedDependencyFinding,
+    UnconsumedWorkspaceExportFinding,
     UnusedDevDependencyFinding,
     UnusedOptionalDependencyFinding,
     TypeOnlyDependencyFinding,
@@ -1201,6 +1225,9 @@ impl AnalysisResults {
             .extend(parts.unused_protected_class_members);
         self.namespace_escapes.extend(parts.namespace_escapes);
         self.test_only_exports.extend(parts.test_only_exports);
+        self.test_only_files.extend(parts.test_only_files);
+        self.unconsumed_workspace_exports
+            .extend(parts.unconsumed_workspace_exports);
         self.low_signal_tests.extend(parts.low_signal_tests);
         self.unused_store_members.extend(parts.unused_store_members);
         self.unresolved_imports.extend(parts.unresolved_imports);

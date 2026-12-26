@@ -1916,6 +1916,17 @@ export interface RulesConfig {
    */
   "test-only-export"?: "error" | "warn" | "off";
   /**
+   * Non-test source files reachable only from test-side files.
+   *
+   * Reported only in default-scope runs. Opt-in; defaults to `off`.
+   */
+  "test-only-file"?: "error" | "warn" | "off";
+  /**
+   * Concrete `package.json#exports` subpaths of private workspace packages
+   * that no other workspace imports. Opt-in; defaults to `off`.
+   */
+  "unconsumed-workspace-export"?: "error" | "warn" | "off";
+  /**
    * Tests with weak, empty, or noisy verification signal: empty test bodies,
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -3439,6 +3450,14 @@ export interface PartialRulesConfig {
    * Override severity for `test-only-export` on matching files. Omit to inherit from top-level `rules`.
    */
   "test-only-export"?: Severity | null;
+  /**
+   * Override severity for `test-only-file` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "test-only-file"?: Severity | null;
+  /**
+   * Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unconsumed-workspace-export"?: Severity | null;
   /**
    * Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5055,6 +5074,17 @@ export interface RulesConfig1 {
    */
   "test-only-export"?: "error" | "warn" | "off";
   /**
+   * Non-test source files reachable only from test-side files.
+   *
+   * Reported only in default-scope runs. Opt-in; defaults to `off`.
+   */
+  "test-only-file"?: "error" | "warn" | "off";
+  /**
+   * Concrete `package.json#exports` subpaths of private workspace packages
+   * that no other workspace imports. Opt-in; defaults to `off`.
+   */
+  "unconsumed-workspace-export"?: "error" | "warn" | "off";
+  /**
    * Tests with weak, empty, or noisy verification signal: empty test bodies,
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -6215,6 +6245,14 @@ export interface PartialRulesConfig1 {
    * Override severity for `test-only-export` on matching files. Omit to inherit from top-level `rules`.
    */
   "test-only-export"?: Severity | null;
+  /**
+   * Override severity for `test-only-file` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "test-only-file"?: Severity | null;
+  /**
+   * Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "unconsumed-workspace-export"?: Severity | null;
   /**
    * Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
    */

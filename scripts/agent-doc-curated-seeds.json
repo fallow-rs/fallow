@@ -508,6 +508,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "test-only-file",
+      "column": "Description",
+      "seed": "Source file is reachable only from test-side files"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "thin-wrapper",
       "column": "Description",
       "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining)"
@@ -517,6 +523,12 @@
       "row": "type-only-dependency",
       "column": "Description",
       "seed": "Production dependency only used via type-only imports"
+    },
+    {
+      "section": "flags:dead-code-filters",
+      "row": "unconsumed-workspace-export",
+      "column": "Description",
+      "seed": "Private workspace package.json#exports subpath is not imported by any other workspace"
     },
     {
       "section": "flags:dead-code-filters",
@@ -1396,6 +1408,12 @@
     },
     {
       "section": "rules",
+      "row": "test-only-file",
+      "column": "Description",
+      "seed": "Source file is reachable only from test-side files; Opt-in check for default-scope runs; the rule defaults to off. Production mode reports such files as unused-file."
+    },
+    {
+      "section": "rules",
       "row": "thin-wrapper",
       "column": "Description",
       "seed": "A React/Preact component whose whole body is a single spread-forwarded child render (a candidate for inlining); Opt-in: set rules.thin-wrapper to warn or error to enable. Defaults to off."
@@ -1411,6 +1429,12 @@
       "row": "type-only-dependency",
       "column": "Description",
       "seed": "Production dependency only used via type-only imports; --only-rules misplaced-deps reports this kind only in --production mode"
+    },
+    {
+      "section": "rules",
+      "row": "unconsumed-workspace-export",
+      "column": "Description",
+      "seed": "Private workspace package.json#exports subpath is not imported by any other workspace; Opt-in monorepo hygiene check for private workspace package.json#exports; the rule defaults to off."
     },
     {
       "section": "rules",

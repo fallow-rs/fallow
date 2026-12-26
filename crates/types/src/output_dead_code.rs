@@ -1184,6 +1184,12 @@ mod output_dead_code_class_member;
 #[path = "output_dead_code_test_only_export.rs"]
 mod output_dead_code_test_only_export;
 pub use output_dead_code_test_only_export::{LowSignalTestFinding, TestOnlyExportFinding};
+#[path = "output_dead_code_test_only_file.rs"]
+mod output_dead_code_test_only_file;
+pub use output_dead_code_test_only_file::TestOnlyFileFinding;
+#[path = "output_dead_code_unconsumed_workspace_export.rs"]
+mod output_dead_code_unconsumed_workspace_export;
+pub use output_dead_code_unconsumed_workspace_export::UnconsumedWorkspaceExportFinding;
 
 #[path = "output_dead_code_actions.rs"]
 mod output_dead_code_actions;

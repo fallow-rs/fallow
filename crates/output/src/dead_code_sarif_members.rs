@@ -131,6 +131,35 @@ fn push_test_only_export_sarif_results(
             properties: None,
         }
     });
+    push_sarif_results(sarif_results, &results.test_only_files, snippets, |t| {
+        let file = &t.file;
+        SarifFields {
+            rule_id: "fallow/test-only-file",
+            level: finding_level(t, rules.test_only_files),
+            message: file.message(),
+            uri: relative_uri(&file.path, root),
+            region: None,
+            source_path: None,
+            properties: None,
+        }
+    });
+    push_sarif_results(
+        sarif_results,
+        &results.unconsumed_workspace_exports,
+        snippets,
+        |u| {
+            let export = &u.export;
+            SarifFields {
+                rule_id: "fallow/unconsumed-workspace-export",
+                level: finding_level(u, rules.unconsumed_workspace_exports),
+                message: export.message(),
+                uri: relative_uri(&export.path, root),
+                region: Some((export.line, 1)),
+                source_path: Some(export.path.clone()),
+                properties: None,
+            }
+        },
+    );
 }
 
 fn push_low_signal_test_sarif_results(

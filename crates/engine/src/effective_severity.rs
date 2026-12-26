@@ -39,15 +39,16 @@ use fallow_types::output_dead_code::{
     MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
     PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
     ReachabilityCaveat, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
-    ThinWrapperFinding, TypeOnlyDependencyFinding, UnlistedBinaryFinding,
-    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
-    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
-    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
-    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
-    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
-    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
-    UnusedOptionalDependencyFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
-    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
+    UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
+    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
+    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
+    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
+    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
+    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
+    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
+    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
+    UnusedSvelteEventFinding, UnusedTypeFinding,
 };
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -273,6 +274,7 @@ file_scoped! {
     DeprecatedExportInUseFinding => export.path, deprecated_exports_in_use;
     NamespaceEscapeFinding => escape.path, namespace_escapes;
     TestOnlyExportFinding => export.path, test_only_exports;
+    TestOnlyFileFinding => file.path, test_only_files;
     LowSignalTestFinding => test.path, low_signal_tests;
     UnprovidedInjectFinding => inject.path, unprovided_injects;
     UnresolvedImportFinding => import.path, unresolved_imports;
@@ -306,6 +308,7 @@ file_scoped! {
 
 project_level! {
     UnusedDependencyFinding => unused_dependencies @ caveated;
+    UnconsumedWorkspaceExportFinding => unconsumed_workspace_exports;
     UnusedDevDependencyFinding => unused_dev_dependencies @ caveated;
     UnusedOptionalDependencyFinding => unused_optional_dependencies @ caveated;
     UnlistedDependencyFinding => unlisted_dependencies;
@@ -707,6 +710,8 @@ fn for_each_gated_finding(
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -796,6 +801,8 @@ fn for_each_gated_finding(
     visit(unused_protected_class_members, f);
     visit(namespace_escapes, f);
     visit(test_only_exports, f);
+    visit(test_only_files, f);
+    visit(unconsumed_workspace_exports, f);
     visit(low_signal_tests, f);
     visit(unused_store_members, f);
     visit(unresolved_imports, f);
@@ -865,6 +872,8 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_protected_class_members,
         namespace_escapes,
         test_only_exports,
+        test_only_files,
+        unconsumed_workspace_exports,
         low_signal_tests,
         unused_store_members,
         unresolved_imports,
@@ -950,6 +959,8 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_protected_class_members)
         || tally.add(namespace_escapes)
         || tally.add(test_only_exports)
+        || tally.add(test_only_files)
+        || tally.add(unconsumed_workspace_exports)
         || tally.add(low_signal_tests)
         || tally.add(unused_store_members)
         || tally.add(unresolved_imports)
@@ -1023,6 +1034,8 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_protected_class_members,
         &mut rules.namespace_escapes,
         &mut rules.test_only_exports,
+        &mut rules.test_only_files,
+        &mut rules.unconsumed_workspace_exports,
         &mut rules.low_signal_tests,
         &mut rules.unused_store_members,
         &mut rules.unprovided_injects,

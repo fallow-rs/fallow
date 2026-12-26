@@ -259,6 +259,10 @@ macro_rules! for_each_check_family_key {
                 $on_slice!(meta, &$results.dev_dependencies_in_production)
             }
             "test_only_exports" => $on_slice!(meta, &$results.test_only_exports),
+            "test_only_files" => $on_slice!(meta, &$results.test_only_files),
+            "unconsumed_workspace_exports" => {
+                $on_slice!(meta, &$results.unconsumed_workspace_exports)
+            }
             "low_signal_tests" => $on_slice!(meta, &$results.low_signal_tests),
             "circular_dependencies" => $on_slice!(meta, &$results.circular_dependencies),
             "re_export_cycles" => $on_slice!(meta, &$results.re_export_cycles),

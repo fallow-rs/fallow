@@ -325,6 +325,12 @@ const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
     ),
     ("Namespace escapes", "namespace_escapes", "namespace-escape"),
     ("Test-only exports", "test_only_exports", "test-only-export"),
+    ("Test-only files", "test_only_files", "test-only-file"),
+    (
+        "Unconsumed workspace exports",
+        "unconsumed_workspace_exports",
+        "unconsumed-workspace-export",
+    ),
     ("Low-signal tests", "low_signal_tests", "low-signal-test"),
     (
         "Unresolved imports",

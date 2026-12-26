@@ -161,6 +161,14 @@ pub struct CheckSummary {
     /// because the rule is `off` by default.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub test_only_exports: usize,
+    /// Non-test source files reachable only from test-side files. Omitted when
+    /// zero, because the rule is `off` by default.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub test_only_files: usize,
+    /// Unconsumed private workspace `package.json#exports` subpaths. Omitted
+    /// when zero, because the rule is `off` by default.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub unconsumed_workspace_exports: usize,
     /// Low-signal test findings. Omitted when zero, because the rule is `off`
     /// by default.
     #[serde(default, skip_serializing_if = "zero_count")]

@@ -172,6 +172,37 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Test-only files",
+            key: "test_only_files",
+            header: "Non-test source files reachable only from test-side files.\n\n| File | Colocated |\n|------|-----------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} |",
+                    path_cell(it, "path"),
+                    if it["colocated_only"].as_bool() == Some(true) {
+                        "yes"
+                    } else {
+                        "no"
+                    },
+                )
+            },
+        },
+        SectionSpec {
+            name: "Unconsumed workspace exports",
+            key: "unconsumed_workspace_exports",
+            header: "Private workspace `package.json#exports` subpaths not imported by any other workspace.\n\n| File | Line | Package | Subpath | Target |\n|------|-----:|---------|---------|--------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} | {} | {} |",
+                    path_cell(it, "path"),
+                    num(it, "line"),
+                    code_cell(it, "package_name"),
+                    code_cell(it, "subpath"),
+                    code_cell(it, "target"),
+                )
+            },
+        },
+        SectionSpec {
             name: "Low-signal tests",
             key: "low_signal_tests",
             header: "Tests that provide weak or noisy verification signal.\n\n| File | Line | Category | Evidence |\n|------|-----:|----------|----------|\n",

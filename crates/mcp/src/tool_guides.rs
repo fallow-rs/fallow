@@ -178,6 +178,16 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"This rule is off by default. Set only_rules to ["test-only-export"] to enable it. Set testOnlyExports.includeTypes to true in the project config to include type-only exports. With production=true, check unused-export and unused-type instead. Each finding includes the export, test_importers (up to five files and the remaining count) and colocated_only. If is_type_only is true, derive the type from the public API or move it into test code. For a value, remove the export and its tests together, or test the public interface and make the value internal. An automatic fix cannot remove the export safely because the test files import it."#,
     },
     ToolGuideSection {
+        topic: "test_only_files",
+        summary: "Non-test source files reachable only from test files.",
+        detail: r#"This rule is off by default. Set only_rules to ["test-only-file"] to enable it. With production=true, check unused-file instead. Each finding includes path, test_importers (up to five files and the remaining count), and colocated_only. Remove the file and its tests together, move it into a test directory, or add // fallow-ignore-file test-only-file at the top."#,
+    },
+    ToolGuideSection {
+        topic: "unconsumed_workspace_exports",
+        summary: "Private workspace package.json#exports subpaths not imported by any other workspace.",
+        detail: r#"This rule is off by default. Set only_rules to ["unconsumed-workspace-export"] to enable it. Inspects concrete subpaths in package.json#exports of private workspaces (not matched by publicPackages). Remove unused subpaths or add the package to publicPackages."#,
+    },
+    ToolGuideSection {
         topic: "low_signal_tests",
         summary: "Tests that provide weak or noisy verification signal.",
         detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for eight default categories: empty-test-body, smoke, discarded-test-result, no-production-reach, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case, plus opt-in unguarded-assertion-loop (enabled only when listed in lowSignalTests.categories). Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,

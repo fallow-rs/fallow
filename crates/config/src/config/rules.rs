@@ -194,6 +194,21 @@ pub struct RulesConfig {
         rename = "test-only-export"
     )]
     pub test_only_exports: Severity,
+    /// Non-test source files reachable only from test-side files.
+    ///
+    /// Reported only in default-scope runs. Opt-in; defaults to `off`.
+    #[serde(
+        default = "RulesConfig::default_test_only_files",
+        rename = "test-only-file"
+    )]
+    pub test_only_files: Severity,
+    /// Concrete `package.json#exports` subpaths of private workspace packages
+    /// that no other workspace imports. Opt-in; defaults to `off`.
+    #[serde(
+        default = "RulesConfig::default_unconsumed_workspace_exports",
+        rename = "unconsumed-workspace-export"
+    )]
+    pub unconsumed_workspace_exports: Severity,
     /// Tests with weak, empty, or noisy verification signal: empty test bodies,
     /// smoke tests, discarded test results, test files reaching zero production
     /// modules, mock-call mirrors, real timer waits, wall-clock performance
@@ -714,6 +729,8 @@ impl Default for RulesConfig {
             unused_protected_class_members: Severity::Off,
             namespace_escapes: Self::NAMESPACE_ESCAPES_DEFAULT,
             test_only_exports: Self::TEST_ONLY_EXPORTS_DEFAULT,
+            test_only_files: Self::TEST_ONLY_FILES_DEFAULT,
+            unconsumed_workspace_exports: Self::UNCONSUMED_WORKSPACE_EXPORTS_DEFAULT,
             low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
@@ -851,6 +868,8 @@ rule_severities! {
     Rule::UnusedProtectedClassMember => unused_protected_class_members,
     Rule::NamespaceEscape => namespace_escapes,
     Rule::TestOnlyExport => test_only_exports,
+    Rule::TestOnlyFile => test_only_files,
+    Rule::UnconsumedWorkspaceExport => unconsumed_workspace_exports,
     Rule::LowSignalTest => low_signal_tests,
     Rule::UnusedStoreMember => unused_store_members,
     Rule::UnprovidedInject => unprovided_injects,
@@ -933,6 +952,20 @@ impl RulesConfig {
         Self::TEST_ONLY_EXPORTS_DEFAULT
     }
 
+    /// Default severity of the `test-only-file` rule.
+    pub const TEST_ONLY_FILES_DEFAULT: Severity = Severity::Off;
+
+    const fn default_test_only_files() -> Severity {
+        Self::TEST_ONLY_FILES_DEFAULT
+    }
+
+    /// Default severity of the `unconsumed-workspace-export` rule.
+    pub const UNCONSUMED_WORKSPACE_EXPORTS_DEFAULT: Severity = Severity::Off;
+
+    const fn default_unconsumed_workspace_exports() -> Severity {
+        Self::UNCONSUMED_WORKSPACE_EXPORTS_DEFAULT
+    }
+
     /// Default severity of the `low-signal-test` rule.
     pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
 
@@ -1002,6 +1035,8 @@ impl RulesConfig {
                 unused_protected_class_members,
                 namespace_escapes,
                 test_only_exports,
+                test_only_files,
+                unconsumed_workspace_exports,
                 low_signal_tests,
                 unused_store_members,
                 unprovided_injects,
@@ -1316,6 +1351,20 @@ pub struct PartialRulesConfig {
         rename = "test-only-export"
     )]
     pub test_only_exports: Option<Severity>,
+    /// Override severity for `test-only-file` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "test-only-file"
+    )]
+    pub test_only_files: Option<Severity>,
+    /// Override severity for `unconsumed-workspace-export` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "unconsumed-workspace-export"
+    )]
+    pub unconsumed_workspace_exports: Option<Severity>,
     /// Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,
@@ -1772,9 +1821,11 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "test-only-branch",
     "test-only-dependency",
     "test-only-export",
+    "test-only-file",
     "thin-wrapper",
     "tls-validation-disabled",
     "type-only-dependency",
+    "unconsumed-workspace-export",
     "unlisted-binary",
     "unlisted-dependency",
     "unproduced-catch-tag",

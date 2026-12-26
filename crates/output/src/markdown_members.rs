@@ -73,6 +73,28 @@ pub(super) fn push_markdown_member_sections(
     );
     markdown_grouped_section(
         out,
+        &results.test_only_files,
+        "Test-only files",
+        root,
+        |t| t.file.path.as_path(),
+        |t: &TestOnlyFileFinding| format!(" {}", escape_markdown_inline(&t.file.message())),
+    );
+    markdown_grouped_section(
+        out,
+        &results.unconsumed_workspace_exports,
+        "Unconsumed workspace exports",
+        root,
+        |u| u.export.path.as_path(),
+        |u: &UnconsumedWorkspaceExportFinding| {
+            format!(
+                ":{} {}",
+                u.export.line,
+                escape_markdown_inline(&u.export.message())
+            )
+        },
+    );
+    markdown_grouped_section(
+        out,
         &results.low_signal_tests,
         "Low-signal tests",
         root,

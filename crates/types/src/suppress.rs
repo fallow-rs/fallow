@@ -166,6 +166,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::CssDeadSurface,
     Rule::CssBrokenReference,
     Rule::UnusedDependency,
+    Rule::UnconsumedWorkspaceExport,
     Rule::UnusedDevDependency,
     Rule::UnlistedDependency,
     Rule::UnlistedBinary,

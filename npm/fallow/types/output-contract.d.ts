@@ -1666,6 +1666,32 @@ attribution?: {
 }
 details: TestOnlyExportFindingDetails
 } | {
+rule: "test-only-file"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: TestOnlyFileFindingDetails
+} | {
+rule: "unconsumed-workspace-export"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: UnconsumedWorkspaceExportFindingDetails
+} | {
 rule: "low-signal-test"
 finding_id: string
 location: FindingLocation
@@ -6547,6 +6573,16 @@ namespace_escapes?: number
  */
 test_only_exports?: number
 /**
+ * Non-test source files reachable only from test-side files. Omitted when
+ * zero, because the rule is `off` by default.
+ */
+test_only_files?: number
+/**
+ * Unconsumed private workspace `package.json#exports` subpaths. Omitted
+ * when zero, because the rule is `off` by default.
+ */
+unconsumed_workspace_exports?: number
+/**
  * Low-signal test findings. Omitted when zero, because the rule is `off`
  * by default.
  */
@@ -8115,6 +8151,71 @@ introduced?: (AuditIntroduced | null)
  * resolve for its path. CI formats read it for the annotation, SARIF
  * and CodeClimate level. Absent in output from older versions. Not
  * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyFile`] finding under the
+ * `test_only_files` key.
+ *
+ * Fix actions are manual. Removing the file breaks the test-side files that
+ * import it, so `fallow fix` never deletes it automatically.
+ */
+export interface TestOnlyFileFindingDetails {
+/**
+ * Non-test source file reachable only from tests.
+ */
+path: string
+test_importers: TestImporters
+/**
+ * True when each test-side importer is in the directory of this file or
+ * in a `__tests__` directory directly below it.
+ */
+colocated_only: boolean
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnconsumedWorkspaceExport`] finding under the
+ * `unconsumed_workspace_exports` key.
+ */
+export interface UnconsumedWorkspaceExportFindingDetails {
+/**
+ * Path to the workspace `package.json` declaring the subpath export.
+ */
+path: string
+/**
+ * Package name from the workspace `package.json`.
+ */
+package_name: string
+/**
+ * Concrete subpath key in `package.json#exports` (for example `"."` or `"./legacy"`).
+ */
+subpath: string
+/**
+ * First target path string from the subpath entry in `package.json#exports`.
+ */
+target: string
+/**
+ * 1-based line number of the subpath key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
  */
 effective_severity?: (EffectiveSeverity | null)
 }
@@ -36257,6 +36358,87 @@ problem: InlineThresholdProblemKind
  * The token with the problem, when one token has it.
  */
 token?: (string | null)
+}
+/**
+ * Wire-shape envelope for a [`TestOnlyFile`] finding under the
+ * `test_only_files` key.
+ *
+ * Fix actions are manual. Removing the file breaks the test-side files that
+ * import it, so `fallow fix` never deletes it automatically.
+ */
+export interface TestOnlyFileFinding {
+/**
+ * Non-test source file reachable only from tests.
+ */
+path: string
+test_importers: TestImporters
+/**
+ * True when each test-side importer is in the directory of this file or
+ * in a `__tests__` directory directly below it.
+ */
+colocated_only: boolean
+/**
+ * Stable id of this finding: `dc1:test-only-file:<16 hex digits>`.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for an [`UnconsumedWorkspaceExport`] finding under the
+ * `unconsumed_workspace_exports` key.
+ */
+export interface UnconsumedWorkspaceExportFinding {
+/**
+ * Path to the workspace `package.json` declaring the subpath export.
+ */
+path: string
+/**
+ * Package name from the workspace `package.json`.
+ */
+package_name: string
+/**
+ * Concrete subpath key in `package.json#exports` (for example `"."` or `"./legacy"`).
+ */
+subpath: string
+/**
+ * First target path string from the subpath entry in `package.json#exports`.
+ */
+target: string
+/**
+ * 1-based line number of the subpath key in `package.json`, defaulting to 1.
+ */
+line: number
+/**
+ * Stable id of this finding: `dc1:unconsumed-workspace-export:<16 hex digits>`.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps.
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 
 /**

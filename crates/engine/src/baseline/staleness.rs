@@ -162,6 +162,8 @@ impl super::BaselineData {
             + self.unused_protected_class_members.len()
             + self.namespace_escapes.len()
             + self.test_only_exports.len()
+            + self.test_only_files.len()
+            + self.unconsumed_workspace_exports.len()
             + self.low_signal_tests.len()
             + self.unprovided_injects.len()
             + self.unrendered_components.len()

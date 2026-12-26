@@ -1,0 +1,340 @@
+//! Report concrete `package.json#exports` subpaths of private workspace
+//! packages that no file outside that workspace imports.
+
+use std::path::Path;
+
+use fallow_config::Severity;
+use fallow_types::output_dead_code::UnconsumedWorkspaceExportFinding;
+use fallow_types::results::UnconsumedWorkspaceExport;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::discover::FileId;
+use crate::graph::ModuleGraph;
+
+use super::DeadCodeDetectorInput;
+use super::package_json_utils::dep_line;
+use super::workspace_index::WorkspaceRootIndex;
+
+/// Non-code asset extensions that may be imported from CSS, HTML, or bundler
+/// configs not represented in the JS/TS module graph.
+const NON_CODE_ASSET_EXTENSIONS: &[&str] = &[
+    ".css", ".scss", ".sass", ".less", ".styl", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp",
+    ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".wasm",
+];
+
+/// Find concrete `package.json#exports` subpaths declared by private workspace
+/// packages that no other workspace (or root file) imports.
+pub(super) fn run_unconsumed_workspace_export_detector(
+    input: DeadCodeDetectorInput<'_>,
+) -> Vec<UnconsumedWorkspaceExportFinding> {
+    let config = input.config;
+    if config.rules.unconsumed_workspace_exports == Severity::Off || input.workspaces.is_empty() {
+        return Vec::new();
+    }
+
+    let workspace_index = WorkspaceRootIndex::from_workspaces(input.workspaces);
+    let specifier_importers = collect_specifier_importers(input.resolved_modules, &workspace_index);
+    let path_to_file_id: FxHashMap<&Path, FileId> = input
+        .graph
+        .modules()
+        .iter()
+        .map(|module| (module.path.as_path(), module.file_id))
+        .collect();
+    let canonical_root = dunce::canonicalize(&config.root).unwrap_or_else(|_| config.root.clone());
+
+    let mut findings = Vec::new();
+
+    for workspace in input.workspaces {
+        if workspace.root == config.root {
+            continue;
+        }
+        if fallow_config::workspace_is_public(&workspace.name, &config.public_packages) {
+            continue;
+        }
+        let Some(pkg) = fallow_config::load_dir_package_json(&workspace.root) else {
+            continue;
+        };
+        if pkg.private != Some(true) {
+            continue;
+        }
+        let Some(exports) = pkg.exports.as_ref() else {
+            continue;
+        };
+
+        let package_name = pkg
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&workspace.name);
+
+        let subpaths = collect_concrete_export_subpaths(exports);
+        if subpaths.is_empty() {
+            continue;
+        }
+
+        let manifest_path = workspace.root.join("package.json");
+        let manifest_content = std::fs::read_to_string(&manifest_path).ok();
+        let output_map = crate::discover::LazyTsconfigOutputMap::new(&workspace.root);
+
+        for (subpath, targets) in subpaths {
+            let expected_specifier = expected_import_specifier(package_name, &subpath);
+            if is_consumed_by_specifier(&specifier_importers, &expected_specifier, &workspace.root)
+            {
+                continue;
+            }
+            if targets
+                .iter()
+                .all(|target| is_non_code_asset_target(target))
+            {
+                continue;
+            }
+            if is_consumed_via_resolved_target(
+                input.graph,
+                &path_to_file_id,
+                &workspace_index,
+                &workspace.root,
+                &canonical_root,
+                &output_map,
+                &targets,
+            ) {
+                continue;
+            }
+
+            let line = dep_line(manifest_content.as_deref(), &subpath, "exports");
+            findings.push(UnconsumedWorkspaceExportFinding::with_actions(
+                UnconsumedWorkspaceExport {
+                    path: manifest_path.clone(),
+                    package_name: package_name.to_owned(),
+                    subpath,
+                    target: targets[0].clone(),
+                    line,
+                },
+            ));
+        }
+    }
+
+    fallow_types::sort_rows(&mut findings, |a, b| {
+        a.export
+            .path
+            .cmp(&b.export.path)
+            .then(a.export.line.cmp(&b.export.line))
+            .then(a.export.subpath.cmp(&b.export.subpath))
+    });
+    findings
+}
+
+/// Map each bare/scoped import specifier to the set of workspace roots (or
+/// `None` for root-level files) that import, re-export, or dynamically import
+/// it.
+fn collect_specifier_importers<'a>(
+    resolved_modules: &'a [crate::resolve::ResolvedModule],
+    workspace_index: &'a WorkspaceRootIndex<'a>,
+) -> FxHashMap<&'a str, FxHashSet<Option<&'a Path>>> {
+    let mut importers: FxHashMap<&'a str, FxHashSet<Option<&'a Path>>> = FxHashMap::default();
+    for resolved in resolved_modules {
+        let owner = workspace_index.deepest_ancestor(&resolved.path);
+        let sources = resolved
+            .resolved_imports
+            .iter()
+            .map(|imp| imp.info.source.as_str())
+            .chain(resolved.re_exports.iter().map(|re| re.info.source.as_str()))
+            .chain(
+                resolved
+                    .resolved_dynamic_imports
+                    .iter()
+                    .map(|dyn_imp| dyn_imp.info.source.as_str()),
+            );
+        for source in sources {
+            if source.starts_with('.') || source.starts_with('/') {
+                continue;
+            }
+            importers.entry(source).or_default().insert(owner);
+        }
+    }
+    importers
+}
+
+fn expected_import_specifier(package_name: &str, subpath: &str) -> String {
+    if subpath == "." {
+        package_name.to_owned()
+    } else {
+        format!("{package_name}/{}", subpath.trim_start_matches("./"))
+    }
+}
+
+fn is_consumed_by_specifier(
+    specifier_importers: &FxHashMap<&str, FxHashSet<Option<&Path>>>,
+    specifier: &str,
+    workspace_root: &Path,
+) -> bool {
+    specifier_importers
+        .get(specifier)
+        .is_some_and(|owners| owners.iter().any(|owner| *owner != Some(workspace_root)))
+}
+
+fn is_non_code_asset_target(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    NON_CODE_ASSET_EXTENSIONS
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each lookup context is borrowed separately to avoid allocation"
+)]
+fn is_consumed_via_resolved_target(
+    graph: &ModuleGraph,
+    path_to_file_id: &FxHashMap<&Path, FileId>,
+    workspace_index: &WorkspaceRootIndex<'_>,
+    workspace_root: &Path,
+    canonical_project_root: &Path,
+    output_map: &crate::discover::LazyTsconfigOutputMap,
+    targets: &[String],
+) -> bool {
+    let resolver = graph.package_entry_resolver(workspace_root);
+    let file_id_for =
+        |path: &Path| resolver.file_id(path, |candidate| path_to_file_id.get(candidate).copied());
+    let is_discovered = |path: &Path| file_id_for(path).is_some();
+
+    for target in targets {
+        let Some(entry_point) = crate::discover::resolve_entry_path_with_discovered_and_output_map(
+            workspace_root,
+            target,
+            canonical_project_root,
+            crate::discover::EntryPointSource::PackageJsonExports,
+            &is_discovered,
+            output_map,
+        ) else {
+            continue;
+        };
+        let Some(file_id) = file_id_for(&entry_point.path) else {
+            continue;
+        };
+        let has_external_importer = graph.reverse_deps(file_id).iter().any(|&dep_id| {
+            graph.module(dep_id).is_some_and(|dep_module| {
+                workspace_index.deepest_ancestor(&dep_module.path) != Some(workspace_root)
+            })
+        });
+        if has_external_importer {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Extract concrete `(subpath, targets)` pairs from `package.json#exports`.
+///
+/// Skips wildcard patterns (`*`), `"./package.json"`, and `null` restricted
+/// subpaths.
+fn collect_concrete_export_subpaths(exports: &serde_json::Value) -> Vec<(String, Vec<String>)> {
+    let mut entries = Vec::new();
+    match exports {
+        serde_json::Value::String(target) => {
+            if !target.contains('*') {
+                entries.push((".".to_owned(), vec![target.clone()]));
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if map.keys().any(|key| key.starts_with('.')) {
+                for (key, value) in map {
+                    if !key.starts_with('.') || key == "./package.json" || key.contains('*') {
+                        continue;
+                    }
+                    if value.is_null() {
+                        continue;
+                    }
+                    let mut targets = Vec::new();
+                    collect_target_strings(value, &mut targets);
+                    if !targets.is_empty() {
+                        entries.push((key.clone(), targets));
+                    }
+                }
+            } else {
+                let mut targets = Vec::new();
+                collect_target_strings(exports, &mut targets);
+                if !targets.is_empty() {
+                    entries.push((".".to_owned(), targets));
+                }
+            }
+        }
+        _ => {}
+    }
+    entries
+}
+
+fn collect_target_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(s) => {
+            if !s.contains('*') && !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_target_strings(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for val in map.values() {
+                collect_target_strings(val, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{
+        collect_concrete_export_subpaths, expected_import_specifier, is_non_code_asset_target,
+    };
+
+    #[test]
+    fn collects_concrete_subpaths_and_skips_wildcards_null_and_package_json() {
+        let exports = json!({
+            ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+            "./legacy": "./src/legacy.ts",
+            "./utils/*": "./src/utils/*.ts",
+            "./internal": null,
+            "./package.json": "./package.json"
+        });
+        let subpaths = collect_concrete_export_subpaths(&exports);
+        assert_eq!(subpaths.len(), 2);
+        assert_eq!(subpaths[0].0, ".");
+        assert_eq!(subpaths[1].0, "./legacy");
+        assert_eq!(subpaths[1].1, vec!["./src/legacy.ts".to_owned()]);
+    }
+
+    #[test]
+    fn supports_shorthand_string_and_condition_object_exports() {
+        let string_exports = json!("./src/index.ts");
+        assert_eq!(
+            collect_concrete_export_subpaths(&string_exports),
+            vec![(".".to_owned(), vec!["./src/index.ts".to_owned()])]
+        );
+
+        let cond_exports = json!({ "import": "./dist/index.js" });
+        assert_eq!(
+            collect_concrete_export_subpaths(&cond_exports),
+            vec![(".".to_owned(), vec!["./dist/index.js".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn builds_expected_import_specifier_and_detects_non_code_assets() {
+        assert_eq!(
+            expected_import_specifier("@mono/shared", "."),
+            "@mono/shared"
+        );
+        assert_eq!(
+            expected_import_specifier("@mono/shared", "./legacy"),
+            "@mono/shared/legacy"
+        );
+        assert!(is_non_code_asset_target("./dist/styles.css"));
+        assert!(!is_non_code_asset_target("./src/legacy.ts"));
+    }
+}

@@ -620,6 +620,8 @@ fn mixed_severity_rules() -> RulesConfig {
         unused_protected_class_members: fallow_config::Severity::Off,
         namespace_escapes: fallow_config::Severity::Off,
         test_only_exports: fallow_config::Severity::Off,
+        test_only_files: fallow_config::Severity::Off,
+        unconsumed_workspace_exports: fallow_config::Severity::Off,
         low_signal_tests: fallow_config::Severity::Off,
         unused_store_members: fallow_config::Severity::Warn,
         unprovided_injects: fallow_config::Severity::Warn,
