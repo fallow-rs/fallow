@@ -1194,7 +1194,8 @@ fn site_key(site: &UsageSite) -> SiteKey<'_> {
     )
 }
 
-/// A decoded cursor: the key of the last item of the previous page.
+/// A decoded cursor: the key of the last item of the previous page plus its
+/// 0-based ordinal among rows sharing the same [`SiteKey`].
 struct CursorKey {
     file: String,
     line: u32,
@@ -1204,6 +1205,7 @@ struct CursorKey {
     via: String,
     local_name: String,
     member: String,
+    occurrence: usize,
 }
 
 impl CursorKey {
@@ -1241,24 +1243,39 @@ fn site_page(
         })
         .collect();
     sort_rows(&mut matching, |a, b| site_key(a).cmp(&site_key(b)));
-    let total = matching.len();
+    // Pair each sorted row with its 0-based occurrence index among rows with an
+    // equal `site_key` so pagination never skips distinct sites sharing a span.
+    let mut indexed: Vec<(&UsageSite, usize)> = Vec::with_capacity(matching.len());
+    let mut prev_key: Option<SiteKey<'_>> = None;
+    let mut occurrence = 0usize;
+    for site in matching {
+        let key = site_key(site);
+        if prev_key == Some(key) {
+            occurrence += 1;
+        } else {
+            prev_key = Some(key);
+            occurrence = 0;
+        }
+        indexed.push((site, occurrence));
+    }
+    let total = indexed.len();
     let start = match cursor {
         Some(token) => {
             let after = decode_cursor(token, hash)?;
-            let after = after.key();
-            matching.partition_point(|site| site_key(site) <= after)
+            let after_key = (after.key(), after.occurrence);
+            indexed.partition_point(|(site, occ)| (site_key(site), *occ) <= after_key)
         }
         None => 0,
     };
     let end = start.saturating_add(usize::from(limit)).min(total);
-    let items: Vec<UsageSite> = matching
-        .get(start..end)
-        .unwrap_or_default()
-        .iter()
-        .map(|site| (*site).clone())
-        .collect();
+    let page_slice = indexed.get(start..end).unwrap_or_default();
+    let items: Vec<UsageSite> = page_slice.iter().map(|(site, _)| (*site).clone()).collect();
     let next_cursor = (end < total)
-        .then(|| items.last().map(|last| encode_cursor(hash, last)))
+        .then(|| {
+            page_slice
+                .last()
+                .map(|(last, occ)| encode_cursor(hash, last, *occ))
+        })
         .flatten();
     Ok(UsageSitePage {
         items,
@@ -1285,7 +1302,7 @@ fn query_hash(package_name: &str, selected: &[String]) -> u64 {
     hash
 }
 
-fn encode_cursor(hash: u64, site: &UsageSite) -> String {
+fn encode_cursor(hash: u64, site: &UsageSite, occurrence: usize) -> String {
     let payload = [
         format!("{hash:016x}"),
         site.file.clone(),
@@ -1296,6 +1313,7 @@ fn encode_cursor(hash: u64, site: &UsageSite) -> String {
         site.via.clone().unwrap_or_default(),
         site.local_name.clone().unwrap_or_default(),
         site.member.clone().unwrap_or_default(),
+        occurrence.to_string(),
     ]
     .join(&CURSOR_SEPARATOR.to_string());
     let mut token = String::with_capacity(CURSOR_PREFIX.len() + payload.len() * 2);
@@ -1323,32 +1341,68 @@ fn decode_cursor(token: &str, expected_hash: u64) -> Result<CursorKey, UsageErro
         .ok_or(UsageError::InvalidCursor)?;
     let payload = String::from_utf8(bytes).map_err(|_| UsageError::InvalidCursor)?;
     let fields: Vec<&str> = payload.split(CURSOR_SEPARATOR).collect();
-    let [
-        hash,
-        file,
-        line,
-        col,
-        kind,
-        specifier,
-        via,
-        local_name,
-        member,
-    ] = fields.as_slice()
-    else {
-        return Err(UsageError::InvalidCursor);
-    };
+    let (hash, file, line, col, kind, specifier, via, local_name, member, occurrence) =
+        match fields.as_slice() {
+            [
+                hash,
+                file,
+                line,
+                col,
+                kind,
+                specifier,
+                via,
+                local_name,
+                member,
+                occ,
+            ] => (
+                *hash,
+                *file,
+                *line,
+                *col,
+                *kind,
+                *specifier,
+                *via,
+                *local_name,
+                *member,
+                occ.parse().map_err(|_| UsageError::InvalidCursor)?,
+            ),
+            [
+                hash,
+                file,
+                line,
+                col,
+                kind,
+                specifier,
+                via,
+                local_name,
+                member,
+            ] => (
+                *hash,
+                *file,
+                *line,
+                *col,
+                *kind,
+                *specifier,
+                *via,
+                *local_name,
+                *member,
+                0,
+            ),
+            _ => return Err(UsageError::InvalidCursor),
+        };
     if u64::from_str_radix(hash, 16).ok() != Some(expected_hash) {
         return Err(UsageError::InvalidCursor);
     }
     Ok(CursorKey {
-        file: (*file).to_owned(),
+        file: file.to_owned(),
         line: line.parse().map_err(|_| UsageError::InvalidCursor)?,
         col: col.parse().map_err(|_| UsageError::InvalidCursor)?,
         kind: site_kind_from_str(kind).ok_or(UsageError::InvalidCursor)?,
-        specifier: (*specifier).to_owned(),
-        via: (*via).to_owned(),
-        local_name: (*local_name).to_owned(),
-        member: (*member).to_owned(),
+        specifier: specifier.to_owned(),
+        via: via.to_owned(),
+        local_name: local_name.to_owned(),
+        member: member.to_owned(),
+        occurrence,
     })
 }
 

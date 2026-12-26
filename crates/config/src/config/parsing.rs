@@ -952,7 +952,19 @@ impl FallowConfig {
         resolver.project_root = Some(source_root);
         let mut merged = resolver.resolve_local(path, 0)?;
         let production_sources = std::mem::take(&mut resolver.production_sources);
-        let code_state = resolver.code_state.take();
+        let mut code_state = resolver.code_state.take();
+        if let Some(state) = &mut code_state {
+            let mut extends_files: Vec<PathBuf> = resolver
+                .local_files
+                .iter()
+                .chain(resolver.local_entry_paths.iter())
+                .filter(|p| p.as_path() != state.config_path.as_path())
+                .cloned()
+                .collect();
+            extends_files.sort();
+            extends_files.dedup();
+            state.extends_files = extends_files;
+        }
         if base == root {
             super::path_base::normalize_anchors(&mut merged);
             let mut config =

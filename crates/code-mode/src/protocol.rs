@@ -226,6 +226,8 @@ pub enum WorkerPayload {
         hint: Option<String>,
         #[serde(default)]
         location: Option<WireErrorLocation>,
+        #[serde(default)]
+        inputs: Option<WorkerInputs>,
     },
     Log {
         level: String,

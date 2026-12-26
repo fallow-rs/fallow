@@ -39,6 +39,9 @@ pub(super) struct ExtendsResolver {
     pub(super) resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
     /// The canonical local files that the walk reads, in read order.
     pub(super) local_files: Vec<PathBuf>,
+    /// Uncanonicalized absolute entry paths for local `extends` targets,
+    /// preserving symlinks alongside their canonical targets in `local_files`.
+    pub(super) local_entry_paths: Vec<PathBuf>,
     /// The merge order of each source that is resolving now, innermost
     /// last. It is empty when the walk does not record the merge order. See
     /// [`MergeOrder`].
@@ -111,6 +114,7 @@ impl ExtendsResolver {
             active: FxHashSet::default(),
             resolved: FxHashMap::default(),
             local_files: Vec::new(),
+            local_entry_paths: Vec::new(),
             order_frames: Vec::new(),
             merge_order: MergeOrder::default(),
             record_merge_order: false,
@@ -230,6 +234,12 @@ impl ExtendsResolver {
             ));
         }
 
+        if depth > 0 {
+            let entry_abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            if entry_abs != canonical {
+                self.local_entry_paths.push(entry_abs);
+            }
+        }
         // The list holds the files that the walk reads, so a file that the
         // bounded read refuses for its type or size is not in it.
         if fallow_io::read_guard::is_bounded_regular_file(

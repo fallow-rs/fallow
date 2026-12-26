@@ -447,7 +447,12 @@ struct FallowLspServer {
     /// later skips do not repeat the line. A run clears it.
     logged_missing_config: Arc<AtomicBool>,
     analysis_runner: AnalysisRunner,
+    #[cfg(test)]
+    code_lens_build_hook: CodeLensBuildHook,
 }
+
+#[cfg(test)]
+type CodeLensBuildHook = Arc<StdMutex<Option<Box<dyn Fn() + Send + Sync>>>>;
 
 impl LanguageServer for FallowLspServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
@@ -794,12 +799,34 @@ impl LanguageServer for FallowLspServer {
         if !self.ensure_workspace_alias_intact().await {
             return Ok(None);
         }
-        let Some(snapshot) = self.code_lens_snapshot(&params.text_document.uri).await else {
+        let Some((snapshot, key, expected_version)) =
+            self.code_lens_snapshot(&params.text_document.uri).await
+        else {
             return Ok(None);
         };
-        let Ok(lenses) = tokio::task::spawn_blocking(move || snapshot.build()).await else {
+        #[cfg(test)]
+        let hook = Arc::clone(&self.code_lens_build_hook);
+        let Ok(lenses) = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(f) = hook
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+            {
+                f();
+            }
+            snapshot.build()
+        })
+        .await
+        else {
             return Ok(None);
         };
+        if !self
+            .code_lens_snapshot_still_current(&params.text_document.uri, &key, expected_version)
+            .await
+        {
+            return Ok(None);
+        }
         if lenses.is_empty() {
             Ok(None)
         } else {
@@ -892,6 +919,8 @@ impl FallowLspServer {
             logged_config_patterns: Arc::default(),
             logged_missing_config: Arc::new(AtomicBool::new(false)),
             analysis_runner: Arc::new(run_blocking_analysis),
+            #[cfg(test)]
+            code_lens_build_hook: Arc::new(StdMutex::new(None)),
         }
     }
 

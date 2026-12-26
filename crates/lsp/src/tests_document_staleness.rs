@@ -586,6 +586,64 @@ async fn concurrent_code_lens_requests_and_edits_stay_consistent() {
     assert_eq!(code_lens_count(&server, &uri).await, first.len());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_lens_drops_stale_result_when_document_changes_during_spawn_blocking() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = StdMutex::new(Some(entered_tx));
+    let release_rx = StdMutex::new(release_rx);
+    *server.backend().code_lens_build_hook.lock().unwrap() = Some(Box::new(move || {
+        let tx = entered_tx.lock().unwrap().take();
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+        let _ = release_rx.lock().unwrap().recv_timeout(GATE_LIMIT);
+    }));
+
+    let backend = server.backend();
+    let uri_for_lens = uri.clone();
+    let lens_fut = async {
+        backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier::new(uri_for_lens),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("code_lens succeeds")
+    };
+    let edit_fut = async {
+        tokio::time::timeout(GATE_LIMIT, entered_rx)
+            .await
+            .expect("code_lens should enter spawn_blocking")
+            .expect("entered channel open");
+
+        // Overlapping edit arrives while spawn_blocking is building lenses for version 1.
+        backend
+            .did_change(DidChangeTextDocumentParams {
+                text_document: VersionedTextDocumentIdentifier::new(uri.clone(), 2),
+                content_changes: vec![TextDocumentContentChangeEvent {
+                    range: None,
+                    range_length: None,
+                    text: format!("{PREFIX}{LIB_DISK}"),
+                }],
+            })
+            .await;
+        let _ = release_tx.send(());
+    };
+
+    let (lenses, ()) = tokio::join!(lens_fut, edit_fut);
+    assert!(
+        lenses.is_none(),
+        "stale code lenses computed before an overlapping edit must be dropped: {lenses:?}"
+    );
+}
+
 async fn code_lens_count(server: &GatedServer, uri: &Uri) -> usize {
     server
         .backend()

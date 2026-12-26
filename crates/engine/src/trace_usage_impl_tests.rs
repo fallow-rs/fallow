@@ -1013,7 +1013,40 @@ fn dynamic_import_dedup_keeps_empty_spans_and_distinct_sources() {
         None,
     )
     .unwrap();
-    let usage = dependency_usage(&graph, &[module], root, PACKAGE, &[], &query).unwrap();
+    let modules = [module];
+    let usage = dependency_usage(&graph, &modules, root, PACKAGE, &[], &query).unwrap();
     assert_eq!(usage.unresolved.dynamic_import, 5, "{usage:#?}");
-    assert_eq!(usage.sites.unwrap().total, 5);
+    let unpaginated = usage.sites.unwrap();
+    assert_eq!(unpaginated.total, 5);
+
+    // Paginating with limit=1 must yield every row without skipping sites that
+    // share equal `(file, line, col, kind, ...)` cursor keys.
+    let mut collected = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let page_query = DependencyUsageQuery::new(
+            Vec::new(),
+            Some(SitePageRequest {
+                limit: 1,
+                cursor: cursor.clone(),
+            }),
+            None,
+        )
+        .unwrap();
+        let page = dependency_usage(&graph, &modules, root, PACKAGE, &[], &page_query)
+            .unwrap()
+            .sites
+            .unwrap();
+        assert_eq!(page.total, 5);
+        collected.extend(page.items);
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(cursor.is_none(), "pagination should terminate");
+    assert_eq!(
+        collected, unpaginated.items,
+        "concatenated limit=1 pages must equal the unpaginated result"
+    );
 }

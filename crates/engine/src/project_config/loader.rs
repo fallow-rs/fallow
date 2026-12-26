@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use fallow_code_mode::WorkerInstallDir;
 use fallow_config::{
-    CodeConfigAccess, CodeConfigError, CodeConfigTrust, CodeInputs, ConfigLoadOptions, EnvSnapshot,
-    FallowConfig,
+    CodeConfigAccess, CodeConfigError, CodeConfigState, CodeConfigTrust, CodeInputs,
+    ConfigLoadOptions, EnvSnapshot, FallowConfig,
 };
 use fallow_types::MIGRATE_V4_HINT;
 
@@ -112,8 +112,9 @@ pub struct ConfigFile {
 /// long-lived caller can see that the parsed config is out of date.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConfigChainSnapshot {
-    /// Each file with its bytes, or `None` when the file did not read.
-    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// Each file with its canonical target (when resolvable) and bytes, or
+    /// `None` when the file did not read.
+    files: Vec<(PathBuf, Option<PathBuf>, Option<Vec<u8>>)>,
     /// A file of the chain changed while the loader parsed it.
     changed_during_load: bool,
     /// Project root and read-time hashes for an evaluated code config.
@@ -129,8 +130,9 @@ impl ConfigChainSnapshot {
             .into_iter()
             .flat_map(FallowConfig::local_source_files)
             .map(|file| {
+                let target = dunce::canonicalize(&file).ok();
                 let bytes = read_chain_file(&file);
-                (file, bytes)
+                (file, target, bytes)
             })
             .collect();
         Self {
@@ -150,23 +152,30 @@ impl ConfigChainSnapshot {
         }
     }
 
-    /// Attaches read-time module, `ctx.fs`, and glob hashes from an evaluated code config.
-    fn with_code_inputs(mut self, root: &Path, inputs: CodeInputs) -> Self {
+    /// Attaches read-time module, `ctx.fs`, glob, and local `extends`
+    /// snapshots from an evaluated code config.
+    fn with_code_state(mut self, root: &Path, code: &CodeConfigState) -> Self {
         let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         self.code_root = Some(canonical_root);
-        self.code_inputs = Some(inputs);
+        self.code_inputs = Some(code.inputs.clone());
+        for ext_path in &code.extends_files {
+            if !self.files.iter().any(|(path, _, _)| path == ext_path) {
+                let target = dunce::canonicalize(ext_path).ok();
+                let bytes = read_chain_file(ext_path);
+                self.files.push((ext_path.clone(), target, bytes));
+            }
+        }
         self
     }
 
     /// Whether a file of the chain changed while the loader parsed it, or
-    /// has other bytes now.
+    /// has other bytes or symlink target now.
     #[must_use]
     pub fn changed(&self) -> bool {
         if self.changed_during_load
-            || self
-                .files
-                .iter()
-                .any(|(path, bytes)| read_chain_file(path) != *bytes)
+            || self.files.iter().any(|(path, target, bytes)| {
+                dunce::canonicalize(path).ok() != *target || read_chain_file(path) != *bytes
+            })
         {
             return true;
         }
@@ -457,7 +466,7 @@ fn load_config_file_unchecked(
                     ConfigChainSnapshot::read(Some(path)),
                 );
                 if let Some(code) = &config.code {
-                    chain = chain.with_code_inputs(root, code.inputs.clone());
+                    chain = chain.with_code_state(root, code);
                 }
                 ConfigFile {
                     config,
@@ -487,7 +496,7 @@ fn load_config_file_unchecked(
             let mut chain =
                 ConfigChainSnapshot::around_load(&before, ConfigChainSnapshot::read(Some(&path)));
             if let Some(code) = &config.code {
-                chain = chain.with_code_inputs(root, code.inputs.clone());
+                chain = chain.with_code_state(root, code);
             }
             Ok(ConfigFile {
                 config,

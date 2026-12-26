@@ -14,8 +14,8 @@ use fallow_code_mode::{
 use fallow_config::{
     CodeConfigError, CodeConfigErrorKind, CodeConfigErrorLocation, CodeConfigEvaluation,
     CodeConfigEvaluator, CodeConfigRequest, CodeConfigState, CodeEnvInput, CodeFileInput,
-    CodeGlobInput, CodeInputs, CodeManifest, CodeRuleMeta, CodeRuntimeInfo, Severity,
-    compile_path_glob,
+    CodeGlobInput, CodeInputs, CodeManifest, CodeRuleMeta, CodeRuntimeInfo, CodeWorkspaceInput,
+    Severity, compile_path_glob,
 };
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Expression, Statement};
@@ -94,6 +94,13 @@ impl CodeConfigEvaluator for WorkerEvaluator {
         eval_count::record(&canonical_root);
 
         let workspaces = discover_workspace_hints(&canonical_root);
+        let tracked_workspaces: Vec<CodeWorkspaceInput> = workspaces
+            .iter()
+            .map(|ws| CodeWorkspaceInput {
+                name: ws.name.clone(),
+                root: ws.root.clone(),
+            })
+            .collect();
         let manifest_files = collect_workspace_manifest_hashes(&canonical_root);
 
         let mut worker_req = EvalConfigRequest::new(
@@ -105,10 +112,18 @@ impl CodeConfigEvaluator for WorkerEvaluator {
         worker_req.workspaces = workspaces;
         worker_req.fallback_roots.clone_from(&self.fallback_roots);
 
-        let result = evaluate_config_once(&worker_req)
-            .map_err(|err| Box::new(map_worker_error(&canonical_config, err)))?;
+        let result = evaluate_config_once(&worker_req).map_err(|err| {
+            Box::new(map_worker_error(
+                &canonical_config,
+                &canonical_root,
+                tracked_workspaces.clone(),
+                manifest_files.clone(),
+                err,
+            ))
+        })?;
 
         let mut inputs = convert_inputs(result.inputs);
+        inputs.workspaces = tracked_workspaces;
         merge_static_local_modules(&canonical_config, &canonical_root, &mut inputs.modules);
         merge_file_inputs(&mut inputs.files, manifest_files);
 
@@ -137,6 +152,7 @@ impl CodeConfigEvaluator for WorkerEvaluator {
                 },
                 config_path: canonical_config,
                 fallback_roots: self.fallback_roots.clone(),
+                extends_files: Vec::new(),
                 load_hook: result.load_hook,
             },
         };
@@ -183,7 +199,14 @@ fn code_inputs_changed_with_env(
             return true;
         }
     }
-    false
+    let current_workspaces: Vec<CodeWorkspaceInput> = discover_workspace_hints(root)
+        .into_iter()
+        .map(|ws| CodeWorkspaceInput {
+            name: ws.name,
+            root: ws.root,
+        })
+        .collect();
+    current_workspaces != inputs.workspaces
 }
 
 fn discover_workspace_hints(root: &Path) -> Vec<WorkspaceHint> {
@@ -573,6 +596,7 @@ fn convert_inputs(inputs: fallow_code_mode::WorkerInputs) -> CodeInputs {
                 sha256: e.sha256,
             })
             .collect(),
+        workspaces: Vec::new(),
         bare_imports: inputs.bare_imports,
     }
 }
@@ -585,7 +609,13 @@ fn parse_severity(raw: &str) -> Severity {
     }
 }
 
-fn map_worker_error(config_path: &Path, err: WorkerError) -> CodeConfigError {
+fn map_worker_error(
+    config_path: &Path,
+    canonical_root: &Path,
+    tracked_workspaces: Vec<CodeWorkspaceInput>,
+    manifest_files: Vec<CodeFileInput>,
+    err: WorkerError,
+) -> CodeConfigError {
     let kind = match err.kind {
         WorkerErrorKind::RuntimeNotFound => CodeConfigErrorKind::RuntimeNotFound,
         WorkerErrorKind::RuntimeTooOld => CodeConfigErrorKind::RuntimeTooOld,
@@ -595,6 +625,13 @@ fn map_worker_error(config_path: &Path, err: WorkerError) -> CodeConfigError {
         WorkerErrorKind::Protocol => CodeConfigErrorKind::Protocol,
         WorkerErrorKind::RuleFailed => CodeConfigErrorKind::RuleFailed,
     };
+    let inputs = err.inputs.map(|raw| {
+        let mut inputs = convert_inputs(*raw);
+        inputs.workspaces = tracked_workspaces;
+        merge_static_local_modules(config_path, canonical_root, &mut inputs.modules);
+        merge_file_inputs(&mut inputs.files, manifest_files);
+        Box::new(inputs)
+    });
     CodeConfigError {
         kind,
         path: config_path.to_path_buf(),
@@ -606,6 +643,7 @@ fn map_worker_error(config_path: &Path, err: WorkerError) -> CodeConfigError {
             col: loc.col,
         }),
         stderr_tail: err.stderr_tail,
+        inputs,
     }
 }
 

@@ -72,7 +72,7 @@ pub use code_config::{
     CODE_CONFIG_ENV, CodeConfigAccess, CodeConfigError, CodeConfigErrorKind,
     CodeConfigErrorLocation, CodeConfigEvaluation, CodeConfigEvaluator, CodeConfigRequest,
     CodeConfigState, CodeConfigTrust, CodeEnvInput, CodeFileInput, CodeGlobInput, CodeInputs,
-    CodeManifest, CodeRuleMeta, CodeRuntimeInfo, code_error_from_report,
+    CodeManifest, CodeRuleMeta, CodeRuntimeInfo, CodeWorkspaceInput, code_error_from_report,
     parse_code_config_trust_value, validate_code_custom_rules,
 };
 pub use config_globs::{ConfigGlobs, path_below};

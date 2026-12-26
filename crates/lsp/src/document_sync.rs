@@ -356,7 +356,7 @@ impl FallowLspServer {
     pub(super) async fn code_lens_snapshot(
         &self,
         uri: &Uri,
-    ) -> Option<crate::code_lens::CodeLensSnapshot> {
+    ) -> Option<(crate::code_lens::CodeLensSnapshot, Uri, Option<i32>)> {
         let key = self.document_key(uri).await;
         let file_path = crate::document_path(&key)?;
         let analysis = self.analysis.read().await;
@@ -368,6 +368,7 @@ impl FallowLspServer {
         {
             return None;
         }
+        let expected_version = open_document.as_ref().map(|doc| doc.version);
         let alias = self.root_alias.read().await.clone();
         let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
@@ -383,7 +384,28 @@ impl FallowLspServer {
             .with_commands(commands),
             open_document.map(|doc| doc.text),
         );
-        (!snapshot.is_empty()).then_some(snapshot)
+        (!snapshot.is_empty()).then_some((snapshot, key, expected_version))
+    }
+
+    /// Re-verify after `spawn_blocking` completes that the open document
+    /// version has not changed and the current analysis still proves it.
+    pub(super) async fn code_lens_snapshot_still_current(
+        &self,
+        uri: &Uri,
+        key: &Uri,
+        expected_version: Option<i32>,
+    ) -> bool {
+        let current = self.document_for_request(uri, key).await;
+        if current.as_ref().map(|doc| doc.version) != expected_version {
+            return false;
+        }
+        if let Some(document) = &current {
+            let analysis = self.analysis.read().await;
+            return analysis
+                .as_ref()
+                .is_some_and(|a| a.evidence.proves(key, document));
+        }
+        true
     }
 
     /// Whether the buffer for `uri` (or `key`) has the content that the run of

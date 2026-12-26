@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 
 use fallow_code_mode::{
     EvalConfigRequest, RuleTarget, RunRulesRequest, WorkerError, WorkerErrorKind, WorkerInstallDir,
-    WorkspaceHint, run_custom_rules_once,
+    WorkerManifest, WorkerRuleMeta, WorkspaceHint, run_custom_rules_once,
 };
 use fallow_config::{
     CodeConfigErrorKind, ResolvedConfig, ResolvedConfigFlags, Severity, WorkspaceInfo,
@@ -78,20 +78,38 @@ pub fn run_custom_rules(
         install_dir,
     );
     eval_req.fallback_roots.clone_from(&code.fallback_roots);
-    eval_req.workspaces = workspaces
+    eval_req.workspaces = code
+        .inputs
+        .workspaces
         .iter()
         .map(|ws| WorkspaceHint {
             name: ws.name.clone(),
-            root: ws
-                .root
-                .strip_prefix(&config.root)
-                .unwrap_or(&ws.root)
-                .to_string_lossy()
-                .replace('\\', "/"),
+            root: ws.root.clone(),
         })
         .collect();
 
-    let run_req = RunRulesRequest::new(eval_req, targets).with_cancellation(cancellation);
+    let expected_manifest = WorkerManifest {
+        rules: code
+            .manifest
+            .rules
+            .iter()
+            .map(|rule| WorkerRuleMeta {
+                namespace: rule.namespace.clone(),
+                id: rule.id.clone(),
+                severity: rule.severity.map(|s| match s {
+                    Severity::Error => "error".to_owned(),
+                    Severity::Warn => "warn".to_owned(),
+                    Severity::Off => "off".to_owned(),
+                }),
+                files: rule.files.clone(),
+                exclude: rule.exclude.clone(),
+            })
+            .collect(),
+    };
+
+    let run_req = RunRulesRequest::new(eval_req, targets)
+        .with_expected_manifest(expected_manifest)
+        .with_cancellation(cancellation);
     let index = QueryIndex::new(config, graph, resolved, modules, workspaces);
     let result = run_custom_rules_once(&run_req, |query| index.answer_query(query))
         .map_err(map_rule_worker_error)?;
