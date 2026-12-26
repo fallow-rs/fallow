@@ -52,11 +52,13 @@ const PNPM_INSTALL_STATE: &str = "node_modules/.modules.yaml";
 /// project in `project_root`, so an install command cannot repair a companion
 /// that Fallow did not find.
 ///
-/// With the global virtual store of pnpm 12, a direct call of `node_modules/.bin/fallow`
-/// does not find the companion of the project. `pnpm exec` finds it through
-/// `NODE_PATH`, where the first directory with the package decides. The
-/// lookup for the pnpm install stops at the repository root. Use the result
-/// for a hint only, never to select a companion that Fallow runs.
+/// With pnpm 12 in a global virtual store, a direct call of
+/// `node_modules/.bin/fallow` does not find the companion when `extendNodePath`
+/// is false, or in a Windows monorepo workspace package without a root `fallow`
+/// link. `pnpm exec` finds it through `NODE_PATH`, where the first directory
+/// with the package decides. The lookup for the pnpm install stops at the
+/// repository root. Use the result for a hint only, never to select a companion
+/// that Fallow runs.
 #[must_use]
 pub fn pnpm_exec_finds(project_root: &Path, package: &str, version: &str) -> bool {
     let repo_depth = project_root

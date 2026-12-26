@@ -156,7 +156,7 @@ pub(super) fn missing_sidecar_install_hint(
         companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
     }) {
         return format!(
-            "This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With the global virtual store of pnpm 12, a direct call of `node_modules/.bin/fallow` does not find it. Run `{}` instead, or set FALLOW_TYPE_AWARE_BIN to a trusted executable path.",
+            "This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With pnpm 12 (`extendNodePath: false`, or a Windows monorepo workspace package without a root `fallow` link), a direct call of `node_modules/.bin/fallow` does not pass the workspace package path. Run `{}` instead, or set FALLOW_TYPE_AWARE_BIN to a trusted executable path.",
             env!("CARGO_PKG_VERSION"),
             companion_install::PNPM_EXEC_FALLOW,
         );

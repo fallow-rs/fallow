@@ -653,6 +653,109 @@ test("resolveTypeAwareCompanion finds a companion in the pnpm global virtual sto
   }
 });
 
+test("resolveTypeAwareCompanion finds a companion from the pnpm 12 shim NODE_PATH", (t) => {
+  const { resolveTypeAwareCompanion } = require(RUN_BINARY);
+  const { launcherDir, companion, own, withoutCompanion, foreignCompanion } =
+    writePnpmGlobalVirtualStoreProjects(t, "4.0.1", { nestedAt: true });
+  // pnpm 12 starts the bin entry directly inside the global virtual store, so
+  // `process.argv[1]` loses the project path, while `NODE_PATH` keeps
+  // `<project>/node_modules/.bin/../.pnpm/node_modules`.
+  const storeBinPath = path.join(path.dirname(launcherDir), "bin", "fallow");
+  const shimNodePath = (project) =>
+    [
+      path.join(path.dirname(launcherDir), "node_modules"),
+      path.join(path.dirname(path.dirname(launcherDir))),
+      `${path.join(project.root, "node_modules", ".bin")}${path.sep}..${path.sep}.pnpm${path.sep}node_modules`,
+    ].join(path.delimiter);
+  const resolve = (version, cwd, nodePath) =>
+    resolveTypeAwareCompanion(
+      version,
+      undefined,
+      undefined,
+      cwd.root,
+      launcherDir,
+      storeBinPath,
+      nodePath,
+    );
+
+  assert.equal(resolve("4.0.1", own, shimNodePath(own)), companion);
+  assert.equal(resolve("4.0.2", own, shimNodePath(own)), undefined, "another version");
+  assert.equal(
+    resolve("4.0.1", own, ""),
+    undefined,
+    "missing NODE_PATH (for example extendNodePath: false) does not use cwd",
+  );
+  assert.equal(
+    resolve("4.0.1", own, shimNodePath(withoutCompanion)),
+    undefined,
+    "a global or other-project pnpm 12 install in this project",
+  );
+  assert.equal(
+    resolve("4.0.1", foreignCompanion, shimNodePath(foreignCompanion)),
+    undefined,
+    "a companion in a different pnpm store",
+  );
+
+  // Monorepo workspace package: `fallow` is in `packages/app/node_modules`,
+  // and `fallow-type-aware` can be either in `packages/app/node_modules` or
+  // hoisted in the workspace root `node_modules`.
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "fallow-pnpm12-mono-"));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const monoRootModules = path.join(work, "mono", "node_modules");
+  const appModules = path.join(work, "mono", "packages", "app", "node_modules");
+  fs.mkdirSync(monoRootModules, { recursive: true });
+  fs.mkdirSync(path.join(appModules, ".bin"), { recursive: true });
+  fs.symlinkSync(path.dirname(launcherDir), path.join(appModules, "fallow"), "junction");
+  fs.symlinkSync(
+    path.dirname(companion),
+    path.join(monoRootModules, "fallow-type-aware"),
+    "junction",
+  );
+  const monoNodePath = `${path.join(appModules, ".bin")}${path.sep}..${path.sep}..${path.sep}..${path.sep}..${path.sep}node_modules${path.sep}.pnpm${path.sep}node_modules`;
+  assert.equal(
+    resolve("4.0.1", { root: path.join(work, "mono", "packages", "app") }, monoNodePath),
+    companion,
+    "monorepo workspace package finds companion hoisted to workspace root",
+  );
+
+  // A sibling directory traversal in NODE_PATH must not cross to an unrelated project.
+  const siblingNodePath = `${path.join(withoutCompanion.root, "node_modules", ".bin")}${path.sep}..${path.sep}..${path.sep}..${path.sep}own${path.sep}node_modules${path.sep}.pnpm${path.sep}node_modules`;
+  assert.equal(
+    resolve("4.0.1", own, siblingNodePath),
+    undefined,
+    "sibling traversal in NODE_PATH is rejected",
+  );
+
+  // A global fallow started inside a project tool keeps its own shim entry
+  // first in NODE_PATH and inherits the project's entry after it. Stop at the
+  // first `.pnpm/node_modules` entry so the inherited entry cannot supply a
+  // companion.
+  const inheritedNodePath = [shimNodePath(withoutCompanion), shimNodePath(own)].join(
+    path.delimiter,
+  );
+  assert.equal(
+    resolve("4.0.1", own, inheritedNodePath),
+    undefined,
+    "inherited NODE_PATH entry from an outer project tool is ignored",
+  );
+
+  // Windows shims pass the resolved `<root>/node_modules/.pnpm/node_modules`
+  // path without `.bin/..`. A single-package install resolves; a nested
+  // workspace package without a root `fallow` link returns undefined.
+  const absoluteSingleNodePath = path.join(own.root, "node_modules", ".pnpm", "node_modules");
+  assert.equal(
+    resolve("4.0.1", own, absoluteSingleNodePath),
+    companion,
+    "absolute NODE_PATH form resolves in a single-package project",
+  );
+  const absoluteMonoNodePath = path.join(monoRootModules, ".pnpm", "node_modules");
+  assert.equal(
+    resolve("4.0.1", { root: path.join(work, "mono", "packages", "app") }, absoluteMonoNodePath),
+    undefined,
+    "absolute NODE_PATH form returns undefined when only a workspace package links fallow",
+  );
+});
+
 // A pnpm-style project with a stand-in `fallow-similar-code` package. Its
 // scripts follow the exports of npm/fallow-similar-code/scripts and report the
 // given verification result.

@@ -269,6 +269,7 @@ function resolveCompanionManifest(
     projectRoot = process.cwd(),
     launcherDir = __dirname,
     startedPath = process.argv[1],
+    nodePath = process.env.NODE_PATH,
   } = {},
 ) {
   const local = matchingManifest(packageName, fallowVersion, resolvePackage, readFile, undefined);
@@ -278,7 +279,12 @@ function resolveCompanionManifest(
   });
   const tree = installTree(launcherDir);
   if (project !== undefined && tree !== null && tree === installTree(project)) return project;
-  return sharedStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath });
+  return sharedStoreCompanion(packageName, fallowVersion, {
+    readFile,
+    launcherDir,
+    startedPath,
+    nodePath,
+  });
 }
 
 // With Bun (`linker = "isolated"` and `globalStore = true`) or pnpm
@@ -287,18 +293,107 @@ function resolveCompanionManifest(
 // shared store, so their real paths have no common node_modules (issues #7410,
 // #7363). The store also serves other projects. Thus this lookup uses the
 // node_modules tree of the path that started this process, before store links
-// are resolved, and not the working directory. The companion must also be in
-// the same store as the running `fallow`.
-function sharedStoreCompanion(packageName, fallowVersion, { readFile, launcherDir, startedPath }) {
-  const tree = typeof startedPath === "string" ? startedNodeModules(startedPath) : null;
-  if (tree === null) return undefined;
-  const inTree = (request) => path.join(tree, request);
-  const linked = matchingManifest(packageName, fallowVersion, inTree, readFile, undefined);
-  if (linked === undefined) return undefined;
-  const store = sharedStore(path.dirname(launcherDir), "fallow");
-  return store !== null && store === sharedStore(path.dirname(linked), packageName)
-    ? fs.realpathSync.native(linked)
-    : undefined;
+// are resolved, or the `node_modules` tree named by a pnpm `.bin` shim in
+// `NODE_PATH` (pnpm 12), and never the working directory. The companion must
+// also be in the same store as the running `fallow`.
+function sharedStoreCompanion(
+  packageName,
+  fallowVersion,
+  { readFile, launcherDir, startedPath, nodePath },
+) {
+  let realFallow;
+  try {
+    realFallow = fs.realpathSync.native(path.dirname(launcherDir));
+  } catch {
+    return undefined;
+  }
+  const pnpmStore = pnpmVirtualStore(realFallow, "fallow");
+  const store = bunStore(realFallow, "fallow") ?? pnpmStore;
+  if (store === null) return undefined;
+
+  const candidates = [];
+  const startedTree = typeof startedPath === "string" ? startedNodeModules(startedPath) : null;
+  if (startedTree !== null) candidates.push(startedTree);
+  if (pnpmStore !== null) {
+    for (const tree of pnpmShimNodeModules(nodePath, realFallow)) {
+      if (!candidates.includes(tree)) candidates.push(tree);
+    }
+  }
+
+  for (const tree of candidates) {
+    const inTree = (request) => path.join(tree, request);
+    const linked = matchingManifest(packageName, fallowVersion, inTree, readFile, undefined);
+    if (linked === undefined) continue;
+    if (store === sharedStore(path.dirname(linked), packageName)) {
+      return fs.realpathSync.native(linked);
+    }
+  }
+  return undefined;
+}
+
+// Extract the project `node_modules` directories from the `NODE_PATH` that a
+// pnpm `.bin` shim exports. With pnpm 12 and `enableGlobalVirtualStore`, the
+// shim starts `<store>/links/@/fallow/.../bin/fallow` directly, so `argv[1]`
+// loses the project path, while `NODE_PATH` prepends
+// `<invoked>/node_modules/.bin/<..s>/.pnpm/node_modules` (or the resolved
+// `<root>/node_modules/.pnpm/node_modules` on Windows). Stop after the first
+// `.pnpm/node_modules` entry so an inherited `NODE_PATH` from an outer project
+// tool cannot supply a companion to a global `fallow`. Only a tree that links
+// `fallow` to the running package is accepted.
+function pnpmShimNodeModules(nodePath, realFallow) {
+  if (typeof nodePath !== "string" || nodePath.length === 0) return [];
+  const trees = [];
+  const add = (tree) => {
+    if (tree !== null && !trees.includes(tree)) trees.push(tree);
+  };
+  for (const rawEntry of nodePath.split(path.delimiter)) {
+    if (!rawEntry || !path.isAbsolute(rawEntry)) continue;
+    const resolved = path.resolve(rawEntry);
+    const rootTree = pnpmHiddenNodeModulesParent(resolved);
+    if (rootTree === null) continue;
+    const binTree = binPrefixNodeModules(rawEntry);
+    if (binTree !== null && linksToPackage(binTree, "fallow", realFallow)) {
+      add(binTree);
+      if (rootTree !== binTree && isAncestorDir(path.dirname(rootTree), binTree)) {
+        add(rootTree);
+      }
+    } else if (linksToPackage(rootTree, "fallow", realFallow)) {
+      add(rootTree);
+    }
+    break;
+  }
+  return trees;
+}
+
+function pnpmHiddenNodeModulesParent(resolved) {
+  if (path.basename(resolved) !== "node_modules") return null;
+  const pnpmDir = path.dirname(resolved);
+  if (path.basename(pnpmDir) !== ".pnpm") return null;
+  const parent = path.dirname(pnpmDir);
+  return path.basename(parent) === "node_modules" ? parent : null;
+}
+
+function binPrefixNodeModules(rawEntry) {
+  const parts = rawEntry.split(/[\\/]/u);
+  for (let i = 1; i + 1 < parts.length; i += 1) {
+    if (parts[i - 1] === "node_modules" && parts[i] === ".bin" && parts[i + 1] === "..") {
+      return path.resolve(parts.slice(0, i).join(path.sep));
+    }
+  }
+  return null;
+}
+
+function linksToPackage(tree, name, realTarget) {
+  try {
+    return fs.realpathSync.native(path.join(tree, name)) === realTarget;
+  } catch {
+    return false;
+  }
+}
+
+function isAncestorDir(ancestor, child) {
+  const rel = path.relative(ancestor, child);
+  return rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
 // The outermost node_modules directory of the started path. The command of a
@@ -400,6 +495,7 @@ function resolveTypeAwareCompanion(
   projectRoot = process.cwd(),
   launcherDir = __dirname,
   startedPath = process.argv[1],
+  nodePath = process.env.NODE_PATH,
 ) {
   const manifestPath = resolveCompanionManifest("fallow-type-aware", fallowVersion, {
     resolvePackage,
@@ -407,6 +503,7 @@ function resolveTypeAwareCompanion(
     projectRoot,
     launcherDir,
     startedPath,
+    nodePath,
   });
   if (manifestPath === undefined) return undefined;
   const companion = path.join(path.dirname(manifestPath), "fallow-type-aware.mjs");

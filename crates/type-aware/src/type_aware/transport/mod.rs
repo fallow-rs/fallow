@@ -897,9 +897,10 @@ mod tests {
         );
     }
 
-    /// With the global virtual store of pnpm 12, a direct call of `node_modules/.bin/fallow`
-    /// does not find the companion, so an install command does not help
-    /// (fallow-rs/fallow#7363).
+    /// With pnpm 12 (`extendNodePath: false`, or a Windows monorepo workspace
+    /// package without a root `fallow` link) in a global virtual store, a
+    /// direct call of `node_modules/.bin/fallow` does not find the companion,
+    /// so an install command does not help (fallow-rs/fallow#7363).
     #[test]
     fn a_pnpm_project_with_the_companion_gets_the_exec_command() {
         let version = env!("CARGO_PKG_VERSION");

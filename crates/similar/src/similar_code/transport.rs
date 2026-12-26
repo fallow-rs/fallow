@@ -109,7 +109,7 @@ fn discover_provider_from(
         companion_install::pnpm_exec_finds(root, SIDECAR_BINARY, env!("CARGO_PKG_VERSION"))
     }) {
         return Err(format!(
-            "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With the global virtual store of pnpm 12, a direct call of `node_modules/.bin/fallow` does not find it. Run `{} similar-code status` instead.",
+            "Similar-code companion `{SIDECAR_BINARY}` was not found next to the active Fallow executable. This project has {SIDECAR_BINARY}@{}, but the active Fallow executable did not get it. With pnpm 12 (`extendNodePath: false`, or a Windows monorepo workspace package without a root `fallow` link), a direct call of `node_modules/.bin/fallow` does not pass the workspace package path. Run `{} similar-code status` instead.",
             env!("CARGO_PKG_VERSION"),
             companion_install::PNPM_EXEC_FALLOW,
         ));
