@@ -23,6 +23,7 @@ use crate::suppress::{Rule, SuppressionContext};
 
 use crate::plugins::{ConfigExportCredit, is_export_ignored};
 
+use super::public_packages::SurfaceDeclarations;
 use super::{LineOffsetsMap, byte_offset_to_line_col, read_source};
 
 #[path = "unused_exports_adapter.rs"]
@@ -49,6 +50,7 @@ mod svelte;
 use svelte::SvelteInstanceScripts;
 #[path = "unused_exports_test_only.rs"]
 mod test_only;
+use test_only::export_has_kept_entry_credit;
 pub(super) use test_only::find_test_only_export_candidates;
 #[path = "unused_exports_manual_mocks.rs"]
 mod manual_mocks;
@@ -132,6 +134,8 @@ struct UnusedExportModuleContext<'a> {
     /// run. An `@expected-unused` export that only these files use is still
     /// unused, so its tag is not stale.
     test_side: Option<&'a FxHashSet<FileId>>,
+    /// Kept entry and `@public` barrel surface for `ReferenceView::Without`.
+    kept_entry_surface: OnceLock<SurfaceDeclarations>,
 }
 
 /// The import references that the unused-export pass counts as a use.
@@ -631,6 +635,7 @@ fn with_unused_export_context<'a, R>(
         merged_namespaces: merged_namespaces.as_ref(),
         references,
         test_side,
+        kept_entry_surface: OnceLock::new(),
     };
     run(&module_context)
 }
@@ -906,24 +911,21 @@ fn unused_export_candidate_is_skipped(
         ctx.merged_namespaces
             .is_some_and(|m| m.credits(module, export, export_str, ctx, refs))
     };
-    let is_referenced = sibling_credit
-        || contract_credit
-        || side_effect_use
-        || merged_credit(ctx.references)
-        || export_has_reachable_reference(ctx.graph, module, export, ctx.references);
+    let referenced = |refs| {
+        sibling_credit
+            || contract_credit
+            || side_effect_use
+            || merged_credit(refs)
+            || export_has_kept_entry_credit(ctx, module, export, export_str, refs)
+            || export_has_reachable_reference(ctx.graph, module, export, refs)
+    };
+    let is_referenced = referenced(ctx.references);
     if matches!(
         export.visibility,
         fallow_types::extract::VisibilityTag::ExpectedUnused
     ) {
         let used_outside_tests = match ctx.test_side {
-            Some(test_side) => {
-                let prod = ReferenceView::Without(test_side);
-                sibling_credit
-                    || contract_credit
-                    || side_effect_use
-                    || merged_credit(prod)
-                    || export_has_reachable_reference(ctx.graph, module, export, prod)
-            }
+            Some(test_side) => referenced(ReferenceView::Without(test_side)),
             None => is_referenced,
         };
         record_expected_unused_stale(

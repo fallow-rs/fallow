@@ -4,23 +4,106 @@
 //! from test-side files left out. An export that this run reports, and that
 //! a test-side file references in its namespace, is test-only. The pass uses
 //! `ignoreExportsUsedInFile.testOnlyExports` for same-file references.
-//! Entry exports, `keepExportTags`, `ignoreExports` and plugin `usedExports`
-//! rules keep the export as they do in a production run. Only a
-//! `test-only-export` marker suppresses this finding.
+//! Entry exports, declarations re-exported by kept entry points or `@public`
+//! barrels, `publicPackages` surfaces, `keepExportTags`, `ignoreExports` and
+//! plugin `usedExports` rules keep the export as they do in a production run.
+//! Only a `test-only-export` marker suppresses this finding.
 
 use fallow_config::Severity;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 use crate::discover::FileId;
-use crate::graph::{ExportNamespace, ModuleNode};
+use crate::graph::{ExportNamespace, ExportSymbol, ModuleGraph, ModuleNode};
 use crate::suppress::SuppressionContext;
 
+use super::super::public_packages::SurfaceDeclarations;
 use super::namespace_escapes::export_index;
 use super::{
-    ReferenceView, UnusedExportInput, export_name_str, find_unused_exports_for_module,
-    with_unused_export_context,
+    ReferenceView, UnusedExportInput, UnusedExportModuleContext, export_name_str,
+    find_unused_exports_for_module, matchers_for_module, with_unused_export_context,
 };
+
+/// Whether `export` receives public-surface credit from a kept entry point or
+/// a visibility-tagged barrel export when `references` excludes test-side
+/// files.
+///
+/// During graph construction, an entry point or `@public` barrel adds a
+/// synthetic re-export reference only when the forwarded binding has no
+/// consumer in that namespace. A test that imports through the entry supplies
+/// that consumer, so removing test-side references drops the only reference
+/// unless the kept surface restores the credit that a production run gives.
+pub(super) fn export_has_kept_entry_credit(
+    ctx: &UnusedExportModuleContext<'_>,
+    module: &ModuleNode,
+    export: &ExportSymbol,
+    export_str: &str,
+    references: ReferenceView<'_>,
+) -> bool {
+    let ReferenceView::Without(test_side) = references else {
+        return false;
+    };
+    ctx.kept_entry_surface
+        .get_or_init(|| build_kept_entry_surface(ctx, test_side))
+        .contains_export(module, export_str, export.is_type_only)
+}
+
+fn build_kept_entry_surface(
+    ctx: &UnusedExportModuleContext<'_>,
+    test_side: &FxHashSet<FileId>,
+) -> SurfaceDeclarations {
+    let mut kept_entries = FxHashSet::default();
+    for module in ctx.graph.modules() {
+        if !module.is_entry_point() || test_side.contains(&module.file_id) {
+            continue;
+        }
+        if module.is_consumer_checked() || ctx.config.include_entry_exports_for(&module.path) {
+            continue;
+        }
+        let (_, matching_plugin) =
+            matchers_for_module(&module.path, &ctx.config.root, &[], ctx.plugin_matchers);
+        if matching_plugin.is_empty() {
+            kept_entries.insert(module.file_id);
+        }
+    }
+    let mut surface = SurfaceDeclarations::from_entries(ctx.graph, &kept_entries);
+    add_public_barrel_re_exports(ctx.graph, test_side, &kept_entries, &mut surface);
+    surface
+}
+
+fn add_public_barrel_re_exports(
+    graph: &ModuleGraph,
+    test_side: &FxHashSet<FileId>,
+    kept_entries: &FxHashSet<FileId>,
+    surface: &mut SurfaceDeclarations,
+) {
+    for module in graph.modules() {
+        if !module.is_reachable()
+            || test_side.contains(&module.file_id)
+            || kept_entries.contains(&module.file_id)
+            || module.re_exports.is_empty()
+        {
+            continue;
+        }
+        for export in &module.exports {
+            if !export.visibility.suppresses_unused() {
+                continue;
+            }
+            let name = export_name_str(&export.name);
+            for namespace in [ExportNamespace::Value, ExportNamespace::Type] {
+                if namespace == ExportNamespace::Value && export.is_type_only {
+                    continue;
+                }
+                if graph
+                    .resolve_export_origin(module.file_id, name, namespace)
+                    .is_some_and(|origin| origin.file_id() != module.file_id)
+                {
+                    surface.add_re_export_chain(graph, module.file_id, name, namespace);
+                }
+            }
+        }
+    }
+}
 
 /// An export that only test-side files use.
 #[derive(Debug, Clone, PartialEq, Eq)]

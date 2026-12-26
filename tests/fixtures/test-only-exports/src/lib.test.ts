@@ -7,11 +7,29 @@ import {
   type SharedShape,
   type TestOnlyShape,
 } from "./lib";
-import { publicApi } from "./index";
+import {
+  EntryPublicGreeter,
+  publicApi,
+  type EntryBarrelShape,
+  type EntryPublicShape,
+} from "./index";
 
 describe("lib", () => {
   it("works", () => {
     const shape: TestOnlyShape & SharedShape = { id: "a" };
-    expect([testOnly(), usedInProd(), internalTestOnly(), expectedUnusedTestOnly(), publicApi(), shape.id]).toBeTruthy();
+    const pub: EntryPublicShape = { ok: true };
+    const viaBarrelEntry: EntryBarrelShape = { via: "barrel" };
+    const greeter: EntryPublicGreeter = new EntryPublicGreeter();
+    expect([
+      testOnly(),
+      usedInProd(),
+      internalTestOnly(),
+      expectedUnusedTestOnly(),
+      publicApi(),
+      shape.id,
+      pub.ok,
+      viaBarrelEntry.via,
+      greeter.greet(),
+    ]).toBeTruthy();
   });
 });

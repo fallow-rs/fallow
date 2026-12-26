@@ -2214,8 +2214,13 @@ unused-export rules again with `ReferenceView::Without(test_side)`, so the
 references from test-side files do not count. An export that this run
 reports is test-only. The pass reads `ignoreExportsUsedInFile.testOnlyExports`
 independently of `unusedExports`. A boolean applies to both passes. Entry
-exports, `keepExportTags`, `ignoreExports` and plugin `usedExports` rules
-keep the export in both passes.
+exports, declarations re-exported by kept entry points or `@public` barrels,
+`publicPackages` surfaces, `keepExportTags`, `ignoreExports` and plugin
+`usedExports` rules keep the export in both passes. Because graph re-export
+propagation omits synthetic entry references when a test consumer already
+imports through the entry, `ReferenceView::Without` restores credit for
+declarations on the kept entry surface, and `publicPackages` post-filtering
+drops `test-only-export` findings on the selected package surfaces.
 
 Preserve these properties:
 

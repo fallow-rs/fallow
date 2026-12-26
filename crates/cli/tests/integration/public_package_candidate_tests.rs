@@ -170,6 +170,51 @@ fn a_listed_package_gets_no_hint() {
     );
 }
 
+#[test]
+fn public_package_keeps_entry_re_exported_types_out_of_test_only_export() {
+    let dir = project();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"mono","private":true,"workspaces":["packages/*","apps/*"],"devDependencies":{"vitest":"^3.2.4"}}"#,
+    );
+    write(
+        root,
+        ".fallowrc.json",
+        r#"{"publicPackages":["@x/sdk"],"rules":{"test-only-export":"error"},"testOnlyExports":{"includeTypes":true}}"#,
+    );
+    write(
+        root,
+        "packages/sdk/src/index.ts",
+        "export * from './enums';\nexport type { PublicShape } from './types';\n",
+    );
+    write(
+        root,
+        "packages/sdk/src/types.ts",
+        "export type PublicShape = { id: string };\nexport type InternalShape = { id: string };\n",
+    );
+    write(
+        root,
+        "packages/sdk/src/types.test.ts",
+        "import type { PublicShape } from './index';\nimport type { InternalShape } from './types';\nconst a: PublicShape = { id: 'a' };\nconst b: InternalShape = { id: 'b' };\nconsole.log(a, b);\n",
+    );
+
+    let envelope =
+        crate::common::parse_analysis(&run(root, &["dead-code", "--format", "json", "--quiet"]));
+    let reported: Vec<&str> = envelope["test_only_exports"]
+        .as_array()
+        .expect("test_only_exports array")
+        .iter()
+        .filter_map(|finding| finding["export_name"].as_str())
+        .collect();
+    assert_eq!(
+        reported,
+        vec!["InternalShape"],
+        "entry-re-exported type stays silent on publicPackages surface; internal type stays reported: {envelope}"
+    );
+}
+
 fn packages(root: &Path, extra: &[&str]) -> Vec<String> {
     let mut args = vec!["dead-code", "--format", "json", "--quiet"];
     args.extend_from_slice(extra);
