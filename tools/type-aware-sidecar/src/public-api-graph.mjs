@@ -341,6 +341,7 @@ const declarationGapInfo = (project, state, declaration) => {
   const { typeNames, typeofNodes } = typeReferenceNodes(declaration);
   const symbols = project.checker.getSymbolAtLocation(typeNames);
   typeNames.forEach((node, index) => {
+    if (isInInitializer(declaration, node)) return;
     const target = resolveAlias(project.checker, symbols[index]);
     if (isUnresolvedTypeName(declaration, node, target)) {
       hasDirectGap = true;
@@ -363,17 +364,28 @@ const declarationGapInfo = (project, state, declaration) => {
 
 const hasReachableTypeGap = (project, state, exportedKey, directReferencedDecls) => {
   const visited = new Set([exportedKey]);
+  const visitedTypeKeys = [];
   const pending = [...directReferencedDecls];
   while (pending.length > 0) {
     const candidate = pending.pop();
     const key = stableDeclarationKey(candidate, "type");
     if (visited.has(key)) continue;
+    const cached = state.reachableGapCache.get(key);
+    if (cached === true) return true;
+    if (cached === false) continue;
     visited.add(key);
+    visitedTypeKeys.push(key);
     const info = declarationGapInfo(project, state, candidate);
-    if (info.hasDirectGap) return true;
+    if (info.hasDirectGap) {
+      state.reachableGapCache.set(key, true);
+      return true;
+    }
     for (const next of info.referencedDecls) {
       pending.push(next);
     }
+  }
+  for (const key of visitedTypeKeys) {
+    state.reachableGapCache.set(key, false);
   }
   return false;
 };
@@ -384,6 +396,7 @@ const scanPublicExport = (root, project, state, exported) => {
   const symbols = project.checker.getSymbolAtLocation(typeNames);
   typeNames.forEach((node, index) => {
     const target = resolveAlias(project.checker, symbols[index]);
+    const inInitializer = isInInitializer(exported.declaration, node);
     if (isUnresolvedTypeName(exported.declaration, node, target)) {
       state.untypedExports.add(exported.key);
     }
@@ -391,7 +404,9 @@ const scanPublicExport = (root, project, state, exported) => {
       .filter((declaration) => publicTypeDeclaration(project, declaration))
       .forEach((declaration) => {
         recordPublicApiEdge(root, project, state, exported, declaration, location(root, node));
-        directReferencedDecls.push(declaration);
+        if (!inInitializer) {
+          directReferencedDecls.push(declaration);
+        }
       });
   });
   if (hasUntypedTypeof(project, exported.declaration, typeofNodes)) {
@@ -416,6 +431,7 @@ const collectPublicApiEdges = (root, project, exports, { publicKeys, untypedExpo
     untypedExports,
     moduleExportsCache: new Map(),
     declarationGapCache: new Map(),
+    reachableGapCache: new Map(),
   };
   exports.forEach((exported) => scanPublicExport(root, project, state, exported));
   return state;

@@ -12,7 +12,10 @@ use crate::MemberKind;
 /// extraction semantics change, and give the reason in the commit message and
 /// the CHANGELOG. A stale version serves old extraction results from a warm
 /// cache. The `assert_cached_type_size!` guards below catch shape changes.
-pub(super) const CACHE_VERSION: u32 = 4063;
+///
+/// 4064: track lexical shadowing for named tRPC and oRPC callbacks, including
+/// local function declarations and separate parameter/switch-discriminant scopes.
+pub(super) const CACHE_VERSION: u32 = 4064;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

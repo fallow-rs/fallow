@@ -221,4 +221,30 @@ for (const operation of ["api-surface", "type-coupling"]) {
     assert.equal(result.status, "complete");
     assert.equal(result.input_gaps, undefined);
   });
+
+  test(`${operation}: initializer-only named type reference on explicitly typed export gives no untyped exports`, () => {
+    const result = analyze(
+      {
+        "src/b.ts": 'import type { Foo } from "absent";\nexport interface B {\n  x: Foo;\n}\n',
+        "src/index.ts":
+          'import type { B } from "./b.js";\nexport const ok: boolean = Boolean(null as B | null);\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.equal(result.input_gaps, undefined);
+  });
+
+  test(`${operation}: inferred return type referencing an unresolved named interface gives 1 untyped export`, () => {
+    const result = analyze(
+      {
+        "src/b.ts":
+          'import type { Foo } from "absent";\nexport interface B {\n  x: Foo;\n}\nexport function makeB(): B {\n  return null as any;\n}\n',
+        "src/index.ts": 'import { makeB } from "./b.js";\nexport const inferred = makeB();\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.input_gaps, [{ kind: "untyped-public-signature", count: 1 }]);
+  });
 }

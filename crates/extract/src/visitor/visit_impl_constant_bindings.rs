@@ -129,7 +129,6 @@ impl ProgramNameFacts<'_> {
         &mut self,
         func_id: Option<&BindingIdentifier<'_>>,
         params: &FormalParameters<'_>,
-        body_statements: Option<&[Statement<'_>]>,
     ) {
         let mut names = FxHashSet::default();
         if let Some(id) = func_id {
@@ -144,9 +143,6 @@ impl ProgramNameFacts<'_> {
             for id in rest.rest.argument.get_binding_identifiers() {
                 names.insert(id.name.to_string());
             }
-        }
-        if let Some(statements) = body_statements {
-            collect_statement_declarations(statements, &mut names);
         }
         self.shadowed.push(ShadowFrame {
             names,
@@ -225,19 +221,25 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
         let shadow_func_id = (!func.is_declaration() || !self.shadowed.is_empty())
             .then_some(func.id.as_ref())
             .flatten();
-        let body_statements = func.body.as_ref().map(|body| body.statements.as_slice());
-        self.push_param_frame(shadow_func_id, &func.params, body_statements);
+        self.push_param_frame(shadow_func_id, &func.params);
         walk::walk_function(self, func, flags);
         self.shadowed.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, expr: &ArrowFunctionExpression<'a>) {
-        let body_statements = expr
-            .body
-            .as_function_body()
-            .map(|body| body.statements.as_slice());
-        self.push_param_frame(None, &expr.params, body_statements);
+        self.push_param_frame(None, &expr.params);
         walk::walk_arrow_function_expression(self, expr);
+        self.shadowed.pop();
+    }
+
+    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
+        let mut names = FxHashSet::default();
+        collect_statement_declarations(&body.statements, &mut names);
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: true,
+        });
+        walk::walk_function_body(self, body);
         self.shadowed.pop();
     }
 
@@ -280,6 +282,7 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
     }
 
     fn visit_switch_statement(&mut self, stmt: &SwitchStatement<'a>) {
+        self.visit_expression(&stmt.discriminant);
         let mut names = FxHashSet::default();
         for case in &stmt.cases {
             collect_statement_declarations(&case.consequent, &mut names);
@@ -288,7 +291,9 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
             names,
             is_function: false,
         });
-        walk::walk_switch_statement(self, stmt);
+        for case in &stmt.cases {
+            self.visit_switch_case(case);
+        }
         self.shadowed.pop();
     }
 

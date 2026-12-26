@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
+import { isWithin } from "./read-scope.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
@@ -147,8 +148,27 @@ const TYPESCRIPT_EXTENSIONS = new Map([
   [".cjs", [".cts", ".d.cts"]],
 ]);
 
+const RESOLUTION_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".d.ts",
+  ".d.mts",
+  ".d.cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+];
+
 const matchesTarget = (file, target) => {
-  if (file === target || file.startsWith(`${target}.`) || file.startsWith(`${target}/`)) {
+  if (file === target) return true;
+  if (
+    RESOLUTION_EXTENSIONS.some(
+      (ext) => file === `${target}${ext}` || file === `${target}/index${ext}`,
+    )
+  ) {
     return true;
   }
   const extension = path.posix.extname(target);
@@ -163,7 +183,7 @@ const ancestorPackageDirs = (fromDir, root, pkgName) => {
   const resolvedRoot = path.resolve(root);
   const dirs = [];
   let dir = path.resolve(fromDir);
-  while (true) {
+  while (isWithin(resolvedRoot, dir)) {
     dirs.push(path.join(dir, "node_modules", pkgName));
     if (dir === resolvedRoot) break;
     const parent = path.dirname(dir);
@@ -173,7 +193,14 @@ const ancestorPackageDirs = (fromDir, root, pkgName) => {
   return dirs;
 };
 
-const packageOversizedTargets = (root, sourceDir, pkgName, specifier, compilerOptions) => {
+const packageOversizedTargets = (
+  root,
+  sourceDir,
+  pkgName,
+  specifier,
+  compilerOptions,
+  readManifest,
+) => {
   const subpath = `.${specifier.slice(pkgName.length)}`;
   const customConditions = compilerOptions?.customConditions ?? [];
   const installedDirs = [
@@ -193,7 +220,7 @@ const packageOversizedTargets = (root, sourceDir, pkgName, specifier, compilerOp
 
   if (installedDirs.length > 0) {
     for (const installedDir of installedDirs) {
-      const manifest = readJsonQuiet(path.join(installedDir, "package.json"));
+      const manifest = readManifest(path.join(installedDir, "package.json"));
       const dirs = [installedDir];
       const realDir = resolveRealOrLexical(installedDir);
       if (realDir !== installedDir.replaceAll("\\", "/")) dirs.push(realDir);
@@ -203,6 +230,7 @@ const packageOversizedTargets = (root, sourceDir, pkgName, specifier, compilerOp
           manifest,
           subpath,
           customConditions,
+          readManifest,
         )) {
           pushTarget(target);
         }
@@ -229,6 +257,7 @@ const matchingOversizedEntries = (
   specifier,
   sourceFileDir,
   compilerOptions,
+  readManifest,
   pathTargets = [],
 ) => {
   if (!files || files.length === 0) return [];
@@ -246,6 +275,7 @@ const matchingOversizedEntries = (
       pkgName,
       specifier,
       compilerOptions,
+      readManifest,
     );
     return files.filter((entry) => {
       const normalized = (entry.file ?? "").replaceAll("\\", "/");
@@ -315,6 +345,7 @@ const classifyUnresolvedSpecifier = (
   compilerOptions,
   configDir,
   options,
+  readManifest,
 ) => {
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
@@ -326,6 +357,7 @@ const classifyUnresolvedSpecifier = (
     specifier,
     sourceDir,
     compilerOptions,
+    readManifest,
     pathTargets,
   );
   if (oversizedMatches.length > 0) {
@@ -358,7 +390,7 @@ const classifyUnresolvedSpecifier = (
   }
   const cause = classifyInstalledPackage(
     installedDir,
-    readJsonQuiet(path.join(installedDir, "package.json")),
+    readManifest(path.join(installedDir, "package.json")),
     `.${specifier.slice(pkgName.length)}`,
     compilerOptions?.customConditions,
   );
@@ -453,6 +485,13 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
   const seen = new Set();
   const matchedOversizedByFile = new Map();
   const warningSpecifiersSet = new Set();
+  const manifestCache = new Map();
+  const readManifest = (manifestPath) => {
+    if (!manifestCache.has(manifestPath)) {
+      manifestCache.set(manifestPath, readJsonQuiet(manifestPath));
+    }
+    return manifestCache.get(manifestPath);
+  };
 
   for (let index = 0; index < candidates.length; index += 1) {
     if (symbols[index] != null) continue;
@@ -468,6 +507,7 @@ export const collectProjectUnresolvedRequests = (root, project, options = {}) =>
       compilerOptions,
       configDir,
       options,
+      readManifest,
     );
     for (const entry of oversizedMatches) {
       matchedOversizedByFile.set(entry.file, entry);

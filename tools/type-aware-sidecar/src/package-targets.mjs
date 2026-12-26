@@ -152,6 +152,44 @@ export const resolvePackageImportsTargets = (importsField, specifier) => {
     : rawTargets.map((target) => target.replaceAll("*", () => match.wildcard));
 };
 
+const expandTypesVersionsTargets = (packageDir, typesVersions, lookupKeys) => {
+  if (!typesVersions || typeof typesVersions !== "object" || Array.isArray(typesVersions)) {
+    return [];
+  }
+  const targets = [];
+  for (const mapping of Object.values(typesVersions)) {
+    if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) continue;
+    for (const lookup of lookupKeys) {
+      for (const [pattern, replacements] of Object.entries(mapping)) {
+        if (!Array.isArray(replacements)) continue;
+        const star = pattern.indexOf("*");
+        let wildcard = null;
+        if (star < 0) {
+          if (lookup !== pattern) continue;
+        } else {
+          const prefix = pattern.slice(0, star);
+          const suffix = pattern.slice(star + 1);
+          if (
+            lookup.length < prefix.length + suffix.length ||
+            !lookup.startsWith(prefix) ||
+            !lookup.endsWith(suffix)
+          ) {
+            continue;
+          }
+          wildcard = lookup.slice(prefix.length, lookup.length - suffix.length);
+        }
+        for (const replacement of replacements) {
+          if (typeof replacement !== "string" || replacement.length === 0) continue;
+          const expanded =
+            wildcard === null ? replacement : replacement.replaceAll("*", () => wildcard);
+          targets.push(path.resolve(packageDir, expanded));
+        }
+      }
+    }
+  }
+  return targets;
+};
+
 /**
  * Resolve the candidate target paths inside `packageDir` for a package
  * `subpath` (`.` or `./name`).
@@ -161,6 +199,7 @@ export const resolvePackageSubpathTargets = (
   manifest,
   subpath,
   customConditions = [],
+  readManifest = null,
 ) => {
   if (
     manifest &&
@@ -182,15 +221,38 @@ export const resolvePackageSubpathTargets = (
     });
   }
   if (subpath !== ".") {
-    return [path.resolve(packageDir, subpath)];
+    const direct = path.resolve(packageDir, subpath);
+    const candidates = [direct];
+    const lookupKey = subpath.startsWith("./") ? subpath.slice(2) : subpath;
+    if (manifest && typeof manifest === "object") {
+      candidates.push(
+        ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [lookupKey]),
+      );
+    }
+    if (readManifest) {
+      const nestedManifest = readManifest(path.join(direct, "package.json"));
+      if (nestedManifest && typeof nestedManifest === "object") {
+        for (const field of [nestedManifest.types, nestedManifest.typings, nestedManifest.main]) {
+          if (typeof field === "string" && field.length > 0) {
+            candidates.push(path.resolve(direct, field));
+          }
+        }
+      }
+    }
+    return candidates;
   }
   const candidates = [];
+  const lookupKeys = new Set([".", "index", "index.d.ts"]);
   if (manifest && typeof manifest === "object") {
     for (const field of [manifest.types, manifest.typings, manifest.main]) {
       if (typeof field === "string" && field.length > 0) {
         candidates.push(path.resolve(packageDir, field));
+        lookupKeys.add(field.replace(/^\.\//u, ""));
       }
     }
+    candidates.push(
+      ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [...lookupKeys]),
+    );
   }
   candidates.push(path.resolve(packageDir, "index"));
   return candidates;

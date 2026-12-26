@@ -681,6 +681,34 @@ fn shadowed_trpc_named_handler_does_not_taint_module_helper() {
 }
 
 #[test]
+fn trpc_named_handler_respects_default_param_and_switch_discriminant_scopes() {
+    let header = "import { initTRPC } from '@trpc/server';\nimport { readFileSync } from 'node:fs';\nconst t = initTRPC.create();\nfunction readLocal(opts) { return readFileSync(opts.input.path, 'utf8'); }\n";
+
+    for (form, body) in [
+        (
+            "default parameter initializer before body function declaration",
+            "export function make(p = t.procedure.query(readLocal)) { function readLocal(opts) { return opts; } return p; }",
+        ),
+        (
+            "arrow default parameter initializer before body function declaration",
+            "export const make = (p = t.procedure.query(readLocal)) => { function readLocal(opts) { return opts; } return p; };",
+        ),
+        (
+            "switch discriminant before case declaration",
+            "export function make(x) { switch (t.procedure.query(readLocal)) { case x: const readLocal = (opts) => opts; return readLocal; } }",
+        ),
+    ] {
+        let info = parse_ts(&format!("{header}{body}"));
+        assert!(
+            info.security_sinks()
+                .iter()
+                .any(|s| s.arg_source_paths.iter().any(|p| p == "trpc.input")),
+            "{form}: outer readLocal in parameter or switch discriminant scope must remain tainted"
+        );
+    }
+}
+
+#[test]
 fn trpc_procedure_param_object_shadow_ends_with_its_scope() {
     // Each inner `opts` is a safe binding. Only a read of the parameter counts.
     let cases = [

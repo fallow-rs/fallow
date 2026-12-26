@@ -188,6 +188,30 @@ const CASES = [
     },
   ],
   [
+    "an unnamed manifest with package.json imports pointing to a workspace package",
+    BOTH,
+    {
+      ...app('import { spare } from "#lib"; export const n = spare;'),
+      "packages/app/package.json": JSON.stringify({
+        private: true,
+        imports: { "#lib": "@x/lib" },
+        dependencies: { "@x/lib": "workspace:*", external: "1.0.0" },
+      }),
+    },
+  ],
+  [
+    "an unnamed manifest with package.json imports pointing only to a local file",
+    CLEAR,
+    {
+      ...app('import { local } from "#local"; export const n = local;'),
+      "packages/app/package.json": JSON.stringify({
+        private: true,
+        imports: { "#local": "./dist/local.js" },
+        dependencies: { "@x/lib": "workspace:*", external: "1.0.0" },
+      }),
+    },
+  ],
+  [
     "a local dependency with another name",
     BOTH,
     {

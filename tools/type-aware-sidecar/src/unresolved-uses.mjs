@@ -53,7 +53,7 @@ const isPathSpecifier = (specifier) => specifier.startsWith(".") || path.isAbsol
 
 /** Answer which modules an unresolved request of the project at `root` can name. */
 const createRequestReach = (root, packages) => {
-  const { dependencySpecifiers, holders, ownPackageDir } = packages;
+  const { dependencySpecifiers, nearestManifest, ownPackageDir } = packages;
   const addBareTarget = (fileName, target, names, dirs) => {
     const name = packageNameFromSpecifier(target);
     if (name === null || isBuiltin(target)) return false;
@@ -81,14 +81,14 @@ const createRequestReach = (root, packages) => {
       }
       const paths = pathTargets.map(realPath);
       if (specifier.startsWith("#")) {
-        const { nearest, manifest } = holders(fileName);
-        const importsTargets = resolvePackageImportsTargets(manifest?.imports, specifier);
+        const nearest = nearestManifest(fileName);
+        const importsTargets = resolvePackageImportsTargets(nearest?.manifest?.imports, specifier);
         const names = [];
         const dirs = [];
         let any = false;
         for (const target of importsTargets) {
           if (isPathSpecifier(target)) {
-            paths.push(realPath(path.resolve(nearest, target)));
+            paths.push(realPath(path.resolve(nearest.dir, target)));
           } else if (!target.startsWith("#") && addBareTarget(fileName, target, names, dirs)) {
             any = true;
           }
