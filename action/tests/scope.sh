@@ -495,6 +495,12 @@ ARGS=$(cat "$SC_TMP/scope-config-section-no-baseline-flag/mock-args")
 BASE=$(cat "$SC_TMP/scope-config-section-no-baseline-flag.base")
 assert_contains "$ARGS" "--changed-since $BASE" "scope: --no-baseline keeps changed-since with a config section baseline"
 
+OUT=$(MOCK_CONFIG_JSON='{"baselines":{"deadCode":"fallow-baselines/dead-code.json"}}' \
+  run_scope_case "config-section-multiline" ".fallowrc.json" "" "" "" "." "" $'--no-cache\n--no-baseline')
+ARGS=$(cat "$SC_TMP/scope-config-section-multiline/mock-args")
+BASE=$(cat "$SC_TMP/scope-config-section-multiline.base")
+assert_contains "$ARGS" "--changed-since $BASE" "scope: a later --no-baseline keeps changed-since with a config section baseline"
+
 OUT=$(run_scope_case "config-no-baseline" ".fallowrc.json" "" "" "")
 ARGS=$(cat "$SC_TMP/scope-config-no-baseline/mock-args")
 OUTPUTS=$(cat "$SC_TMP/scope-config-no-baseline.output")

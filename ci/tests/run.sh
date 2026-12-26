@@ -835,6 +835,25 @@ ONLY_ANALYSES --only-analyses dead-code,duplication
 SKIP_ANALYSES --skip-analyses duplication,health audit
 SELECTIONS
 
+for args in $'--no-cache\n--fail-on-parse-error' $'--no-cache\r\n\r\n  --fail-on-parse-error' $'\n  --no-cache\n\t--fail-on-parse-error\n'; do
+  rm -f "$RUNNER_TMP/argv"
+  args="$args *"
+  out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_ARGS="$args" MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json")
+  if [ "$?" = 0 ]; then
+    assert_contains "$(cat "$RUNNER_TMP/argv")" $'--no-cache\n--fail-on-parse-error\n*' "pass each line and keep a literal star"
+  else
+    fail "pass each line and keep a literal star" "$out"
+  fi
+done
+
+rm -f "$RUNNER_TMP/argv"
+out=$(run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_ARGS=$'--no-cache\n--summary' MOCK_GATE_ENVELOPE="$RUNNER_TMP/0.json")
+if [ "$?" = 2 ] && [ ! -e "$RUNNER_TMP/argv" ]; then
+  assert_contains "$out" "Remove --summary." "reject --summary on a later line"
+else
+  fail "reject --summary before analysis" "$out"
+fi
+
 run_fix_preview() {
   rm -f "$RUNNER_TMP/argv"
   run_generated_gitlab_fixture "$RUNNER_TMP" FALLOW_COMMAND=fix FALLOW_DRY_RUN="$1" \
@@ -846,7 +865,7 @@ if [ "$?" = 0 ] && grep -qx -- '--dry-run' "$RUNNER_TMP/argv" && ! grep -Eq '^--
 else
   fail "fix requests a preview" "$out"
 fi
-for option in "" "--yes" "--force" "--plan preview.json" "--plan=preview.json"; do
+for option in "" "--yes" $'--no-cache\n--yes' "--force" "--plan preview.json" "--plan=preview.json"; do
   dry_run=true
   [ -n "$option" ] || dry_run=false
   out=$(run_fix_preview "$dry_run" "$option")

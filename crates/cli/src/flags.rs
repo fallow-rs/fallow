@@ -303,6 +303,14 @@ fn run_regression_gate(
     report.regression = compare_flags_regression(&regression, &counts, &reasons)?;
     match regression.save_target {
         SaveRegressionTarget::None => Ok(()),
+        SaveRegressionTarget::File(path)
+            if report.regression.as_ref().is_some_and(|gate| {
+                gate.status != fallow_types::envelope::RegressionStatus::Pass
+            }) =>
+        {
+            crate::regression::note_kept_regression_baseline(path);
+            Ok(())
+        }
         SaveRegressionTarget::File(_) if regression.scoped => {
             if !opts.quiet {
                 errln!(

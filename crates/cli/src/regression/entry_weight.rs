@@ -201,6 +201,9 @@ pub fn save_entry_weight_baseline(
             .as_ref()
             .map(|existing| existing.analysis_identity.clone())
             .unwrap_or_default(),
+        count_settings: existing
+            .as_ref()
+            .and_then(|saved| saved.count_settings.clone()),
         dead_code: existing
             .as_ref()
             .and_then(|existing| existing.dead_code.clone()),

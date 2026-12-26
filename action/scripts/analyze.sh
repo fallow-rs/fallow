@@ -244,7 +244,7 @@ esac
 
 EXTRA_ARGS=()
 if [ -n "${INPUT_ARGS:-}" ]; then
-  read -ra EXTRA_ARGS <<< "$INPUT_ARGS"
+  read -ra EXTRA_ARGS <<< "${INPUT_ARGS//[$'\r\n']/ }"
 fi
 # Events outside the trusted allowlist (for example pull_request_target,
 # issue_comment, or workflow_run) run with base-repository secrets and can
