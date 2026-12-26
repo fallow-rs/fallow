@@ -1,7 +1,7 @@
 //! Reports that reject only a subset of the shared analysis options covered
 //! by this migration. Other options follow their own migration rules.
 
-use super::Migration;
+use super::{CiFormat, Migration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Report {
@@ -162,6 +162,10 @@ const REPORTS: &[(Report, &[&str])] = &[
 pub struct Options {
     pub report: Report,
     findings_gate: Option<Migration>,
+    parse_error_gate: Option<Migration>,
+    stale_baseline_gate: Option<Migration>,
+    findings_option: Option<Migration>,
+    ci_option: Option<Migration>,
     bare: bool,
 }
 
@@ -195,16 +199,27 @@ impl Options {
             _ if accepted_without_gate(command) => Some(Migration::Remove),
             _ => None,
         };
+        let (parse_error_gate, stale_baseline_gate, findings_option, ci_option) =
+            gate_migrations(command, report);
         Some(Self {
             report,
             findings_gate,
+            parse_error_gate,
+            stale_baseline_gate,
+            findings_option,
+            ci_option,
             bare: command == "fallow",
         })
     }
 
     pub fn classify(self, option: &str) -> Option<Migration> {
-        if option == "--no-findings-gate" {
-            return self.findings_gate;
+        match option {
+            "--no-findings-gate" => return self.findings_gate,
+            "--fail-on-parse-error" => return self.parse_error_gate,
+            "--fail-on-stale-baseline" => return self.stale_baseline_gate,
+            "--fail-on-findings" => return self.findings_option,
+            "--ci" => return self.ci_option,
+            _ => {}
         }
         if self.bare {
             match option {
@@ -228,6 +243,89 @@ impl Options {
         }
         self.report.classify(option)
     }
+}
+
+fn gate_migrations(
+    command: &str,
+    report: Report,
+) -> (
+    Option<Migration>,
+    Option<Migration>,
+    Option<Migration>,
+    Option<Migration>,
+) {
+    let reads_parse_error = matches!(
+        command,
+        "fallow"
+            | "dead-code"
+            | "check"
+            | "architecture"
+            | "health"
+            | "audit"
+            | "review"
+            | "decision-surface"
+    );
+    let reads_stale_baseline = reads_parse_error || matches!(command, "duplication" | "dupes");
+    let accepted_findings_without_gate = matches!(
+        command,
+        "workspaces" | "project workspaces" | "trace-error" | "trace error"
+    ) || matches!(
+        report,
+        Report::Fix
+            | Report::Watch
+            | Report::Suppressions
+            | Report::Prune
+            | Report::Mutation
+            | Report::VerifyTests
+            | Report::MutationArtifact
+    ) || accepted_without_gate(command);
+    let parse_error_gate = if reads_parse_error {
+        None
+    } else if matches!(
+        command,
+        "duplication" | "dupes" | "fix" | "doctor" | "security blind-spots" | "security survivors"
+    ) {
+        Some(Migration::Unavailable)
+    } else {
+        Some(Migration::Remove)
+    };
+    let stale_baseline_gate = if reads_stale_baseline {
+        None
+    } else if matches!(
+        command,
+        "doctor" | "security blind-spots" | "security survivors"
+    ) {
+        Some(Migration::Unavailable)
+    } else {
+        Some(Migration::Remove)
+    };
+    let findings_option = if reads_stale_baseline {
+        None
+    } else if accepted_findings_without_gate || report == Report::Render {
+        Some(Migration::Remove)
+    } else {
+        Some(Migration::Unavailable)
+    };
+    let ci_format = if matches!(report, Report::Watch | Report::Mutation) {
+        CiFormat::Sarif
+    } else if matches!(command, "recommend" | "setup recommend") {
+        CiFormat::Json
+    } else {
+        CiFormat::QuietOnly
+    };
+    let ci_option = if reads_stale_baseline || command == "report" {
+        None
+    } else if accepted_findings_without_gate {
+        Some(Migration::CiOutput(ci_format))
+    } else {
+        Some(Migration::Unavailable)
+    };
+    (
+        parse_error_gate,
+        stale_baseline_gate,
+        findings_option,
+        ci_option,
+    )
 }
 
 fn accepted_without_gate(command: &str) -> bool {

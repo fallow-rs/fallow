@@ -157,6 +157,41 @@ fn fail_on_stale_baseline_is_a_global_flag() {
     );
 }
 
+#[test]
+fn commands_without_a_gate_refuse_the_gate_options() {
+    for (subcommand, args, option) in [
+        (
+            "flags",
+            &["--fail-on-stale-baseline"][..],
+            "--fail-on-stale-baseline",
+        ),
+        (
+            "fix",
+            &["--dry-run", "--fail-on-findings"][..],
+            "--fail-on-findings",
+        ),
+        (
+            "fix",
+            &["--dry-run", "--fail-on-stale-baseline"][..],
+            "--fail-on-stale-baseline",
+        ),
+        (
+            "fix",
+            &["--dry-run", "--ci", "--format", "json"][..],
+            "--ci",
+        ),
+    ] {
+        let out = run_fallow(subcommand, "basic-project", args);
+        assert_eq!(out.code, 2, "{subcommand} {args:?} stderr: {}", out.stderr);
+        assert!(
+            out.stderr.contains(option) || out.stdout.contains(option),
+            "{subcommand} {args:?} stdout: {}\nstderr: {}",
+            out.stdout,
+            out.stderr
+        );
+    }
+}
+
 fn retirement_json(args: &[&str]) -> serde_json::Value {
     let mut all = vec!["--no-cache", "--format", "json", "--quiet", "--retirement"];
     all.extend_from_slice(args);

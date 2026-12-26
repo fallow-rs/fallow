@@ -161,6 +161,10 @@ fn a_command_without_a_baseline_rejects_the_baseline_options() {
         (&["fix", "--baseline", "b.json"][..], "--baseline"),
         (&["watch", "--save-baseline", "b.json"], "--save-baseline"),
         (
+            &["watch", "--fail-on-stale-baseline"],
+            "--fail-on-stale-baseline",
+        ),
+        (
             &["init", "--fail-on-baseline-growth"],
             "--fail-on-baseline-growth",
         ),
@@ -447,10 +451,11 @@ fn the_impact_statusline_rejects_the_output_and_gate_options() {
             Some(gate),
             "{option}"
         );
-        assert_eq!(
-            rejection(&["project", "impact", "status", option]),
-            None,
-            "{option}"
+        let status_rejection = rejection(&["project", "impact", "status", option])
+            .unwrap_or_else(|| panic!("project impact status should reject {option}"));
+        assert!(
+            status_rejection.contains("`fallow project impact` has no findings gate"),
+            "{option}: {status_rejection}"
         );
     }
     assert_eq!(
@@ -757,7 +762,13 @@ fn decision_report_preserves_the_standalone_options() {
         let expected = modes::analysis_option(row.option)
             || matches!(
                 row.option,
-                "--report-only" | "--type-aware-project" | "--diff-stdin"
+                "--report-only"
+                    | "--type-aware-project"
+                    | "--diff-stdin"
+                    | "--ci"
+                    | "--fail-on-findings"
+                    | "--fail-on-stale-baseline"
+                    | "--fail-on-parse-error"
             )
             || !matches!(row.default, Support::Rejected { .. });
         assert_eq!(
@@ -1358,4 +1369,81 @@ fn env_selected_format_is_validated_before_dispatch_while_preserving_coerced_and
         ),
         None
     );
+}
+
+#[test]
+fn only_the_commands_that_read_a_gate_option_accept_it() {
+    fn collect_commands(cmd: &clap::Command, path: &str, out: &mut Vec<String>) {
+        out.push(path.to_owned());
+        for child in cmd
+            .get_subcommands()
+            .filter(|child| child.get_name() != "help")
+        {
+            let name = child.get_name();
+            let next = if path == BARE_RUN {
+                name.to_owned()
+            } else {
+                format!("{path} {name}")
+            };
+            collect_commands(child, &next, out);
+        }
+    }
+
+    let mut root = Cli::command();
+    root.build();
+    let mut commands = Vec::new();
+    collect_commands(&root, BARE_RUN, &mut commands);
+
+    for (option, readers) in [
+        (
+            "--fail-on-parse-error",
+            &[BARE_RUN, "dead-code", "architecture", "health", "audit"][..],
+        ),
+        (
+            "--fail-on-stale-baseline",
+            &[
+                BARE_RUN,
+                "dead-code",
+                "architecture",
+                "duplication",
+                "health",
+                "audit",
+            ][..],
+        ),
+        (
+            "--fail-on-findings",
+            &[
+                BARE_RUN,
+                "dead-code",
+                "architecture",
+                "duplication",
+                "health",
+                "audit",
+                "security",
+            ][..],
+        ),
+        (
+            "--ci",
+            &[
+                BARE_RUN,
+                "dead-code",
+                "architecture",
+                "duplication",
+                "health",
+                "audit",
+                "security",
+                "report",
+            ][..],
+        ),
+    ] {
+        let row = option_support(option).unwrap_or_else(|| panic!("missing row for {option}"));
+        for path in &commands {
+            assert_eq!(
+                matches!(row.support_for(path), Support::Supported),
+                readers.contains(&path.as_str()),
+                "{option} on `{path}`: got {:?}",
+                row.support_for(path)
+            );
+        }
+    }
 }

@@ -2360,9 +2360,42 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` has no findings gate, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, security, audit or the bare run."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
+          {
+            "status": "supported",
+            "command": "report"
+          },
           {
             "status": "rejected",
             "message": "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file",
@@ -2499,9 +2532,38 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` has no findings gate, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, security, audit or the bare run."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "supported",
+            "command": "security"
+          },
           {
             "status": "rejected",
             "message": "This command does not accept --ci, --fail-on-findings, --sarif-file, or --output-file",
@@ -3336,9 +3398,39 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "`fallow <command>` does not compare a baseline, so `<option>` has no effect. Use it with dead-code, architecture, duplication, health, audit or the bare run."
         },
         "commands": [
+          {
+            "status": "supported",
+            "command": "fallow"
+          },
+          {
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow watch` loads a baseline but does not save or gate one, so `<option>` has no effect. Use `<option>` with `fallow dead-code`.",
+            "command": "watch"
+          },
           {
             "status": "rejected",
             "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
@@ -3358,6 +3450,11 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
           }
         ],
         "mode_restrictions": {
@@ -3526,18 +3623,29 @@
       ],
       "command_support": {
         "default": {
-          "status": "supported"
+          "status": "rejected",
+          "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run."
         },
         "commands": [
           {
-            "status": "rejected",
-            "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.",
-            "command": "duplication"
+            "status": "supported",
+            "command": "fallow"
           },
           {
-            "status": "rejected",
-            "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run.",
-            "command": "fix"
+            "status": "supported",
+            "command": "dead-code"
+          },
+          {
+            "status": "supported",
+            "command": "architecture"
+          },
+          {
+            "status": "supported",
+            "command": "health"
+          },
+          {
+            "status": "supported",
+            "command": "audit"
           },
           {
             "status": "rejected",
@@ -3558,6 +3666,11 @@
             "status": "rejected",
             "message": "<option> is not valid with `fallow doctor`.",
             "command": "doctor"
+          },
+          {
+            "status": "rejected",
+            "message": "<option> is not valid with this `fallow similar-code` command.",
+            "command": "similar-code"
           }
         ],
         "mode_restrictions": {
