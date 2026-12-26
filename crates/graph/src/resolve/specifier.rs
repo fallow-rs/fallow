@@ -7,6 +7,10 @@ use fallow_config::{MergedTsconfig, TsconfigPaths};
 use oxc_resolver::{Resolution, ResolveError, ResolveOptions};
 use serde_json::Value;
 
+#[path = "specifier_alias_dir.rs"]
+mod alias_dir;
+use alias_dir::try_tsconfig_alias_target;
+
 use fallow_types::extract::StyleImport;
 
 use super::css_style_subpath::{
@@ -14,13 +18,12 @@ use super::css_style_subpath::{
     resolve_failed_css_style_subpath, try_css_bare_name_fallback,
 };
 use super::extension_alias::{build_extension_aliases, extension_alias_matches};
-#[cfg(test)]
-use super::fallbacks::normalize_path_lexically;
 use super::fallbacks::{
     lookup_internal_file_id, matches_plugin_path_alias, nearest_package_manifest,
-    package_imports_workspace_target, try_canonical_source_fallbacks, try_package_imports_fallback,
-    try_path_alias_fallback, try_pnpm_workspace_fallback, try_relative_output_source_fallbacks,
-    try_relative_package_root_source_fallback, try_source_fallback, try_workspace_package_fallback,
+    normalize_path_lexically, package_imports_workspace_target, try_canonical_source_fallbacks,
+    try_package_imports_fallback, try_path_alias_fallback, try_pnpm_workspace_fallback,
+    try_relative_output_source_fallbacks, try_relative_package_root_source_fallback,
+    try_source_fallback, try_workspace_package_fallback,
 };
 use super::file_attempt::{
     ResolveFileAttempt, resolve_file_with_resolver_and_tsconfig_fallback,
@@ -384,87 +387,6 @@ fn try_tsconfig_base_url_from_config(
     }
     let base_dir = merged.path_option("baseUrl")?;
     try_tsconfig_alias_target(ctx, &base_dir.join(specifier), lookup)
-}
-
-fn try_tsconfig_alias_target(
-    ctx: &ResolveContext<'_>,
-    target: &Path,
-    lookup: StyleLookup,
-) -> Option<ResolveResult> {
-    if let Some(result) = resolve_tsconfig_alias_candidate(ctx, target, lookup) {
-        return Some(result);
-    }
-
-    if let Some(result) = try_tsconfig_alias_extension_alias(ctx, target, lookup) {
-        return Some(result);
-    }
-
-    if let Some(result) = stylesheet_candidates(target, lookup)
-        .iter()
-        .find_map(|candidate| resolve_tsconfig_alias_candidate(ctx, candidate, lookup))
-    {
-        return Some(result);
-    }
-
-    if let Some(result) = try_tsconfig_alias_directory(ctx, target, lookup) {
-        return Some(result);
-    }
-
-    if should_probe_extensions(ctx, target) {
-        for ext in ctx.extensions {
-            if let Some(result) =
-                resolve_tsconfig_alias_candidate(ctx, &with_appended_extension(target, ext), lookup)
-            {
-                return Some(result);
-            }
-        }
-    }
-
-    if target.extension().is_none() {
-        for ext in ctx.extensions {
-            let index = target.join(format!("index{ext}"));
-            if let Some(result) = resolve_tsconfig_alias_candidate(ctx, &index, lookup) {
-                return Some(result);
-            }
-        }
-    }
-
-    None
-}
-
-fn should_probe_extensions(ctx: &ResolveContext<'_>, target: &Path) -> bool {
-    target
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_none_or(|ext| {
-            !ctx.extensions
-                .iter()
-                .any(|known| known.trim_start_matches('.') == ext)
-        })
-}
-
-fn try_tsconfig_alias_directory(
-    ctx: &ResolveContext<'_>,
-    target: &Path,
-    lookup: StyleLookup,
-) -> Option<ResolveResult> {
-    if !target.traced_is_dir() {
-        return None;
-    }
-    if let Some(package_json) = read_json_file(&target.join("package.json")) {
-        for field in ["module", "main"] {
-            if let Some(entry) = package_json.get(field).and_then(Value::as_str)
-                && let Some(result) = try_tsconfig_alias_target(ctx, &target.join(entry), lookup)
-            {
-                return Some(result);
-            }
-        }
-    }
-    let parent = target.parent()?;
-    let name = target.file_name()?.to_str()?;
-    let relative = format!("./{name}");
-    let resolved = resolve_with_extension_policy(ctx, parent, &relative, lookup).ok()?;
-    resolve_tsconfig_alias_candidate(ctx, resolved.path(), lookup)
 }
 
 fn try_tsconfig_alias_extension_alias(

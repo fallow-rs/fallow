@@ -40,7 +40,7 @@ fn collect_leaves(
     visited: &mut FxHashSet<PathBuf>,
     leaves: &mut Vec<PathBuf>,
 ) {
-    if depth > MAX_SOLUTION_DEPTH || !visited.insert(config.to_path_buf()) {
+    if depth > MAX_SOLUTION_DEPTH || !visited.insert(fallow_config::tsconfig_dedup_key(config)) {
         return;
     }
     let Some(references) = solution_references(config, root) else {
@@ -184,4 +184,69 @@ fn glob_set(patterns: &[(PathBuf, String)]) -> Option<GlobSet> {
 /// a config that the compiler checks strictly.
 pub(super) fn unset_strict_is_on(config_dir: &Path, root: &Path) -> bool {
     package_major("typescript", config_dir, root).is_none_or(|major| major >= STRICT_DEFAULT_MAJOR)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use super::solution_leaves;
+
+    /// Directory symlinks pointing to `.` in solution-style `references` must
+    /// collapse by canonical parent directory instead of expanding exponentially.
+    #[test]
+    fn solution_leaves_terminates_on_directory_symlink_cycle() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        symlink(".", root.join("a")).expect("symlink a");
+        symlink(".", root.join("b")).expect("symlink b");
+        symlink(".", root.join("c")).expect("symlink c");
+        let tsconfig = root.join("tsconfig.json");
+        fs::write(
+            &tsconfig,
+            r#"{"files":[],"references":[{"path":"./a"},{"path":"./b"},{"path":"./c"}]}"#,
+        )
+        .expect("write tsconfig");
+
+        let leaves = solution_leaves(&tsconfig, root);
+        assert!(leaves.is_empty(), "got {leaves:?}");
+    }
+
+    /// Two package directories sharing one symlinked `tsconfig.json` must stay
+    /// distinct leaves in `solution_leaves`.
+    #[test]
+    fn solution_leaves_keeps_distinct_dirs_sharing_symlinked_tsconfig() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        fs::create_dir_all(root.join("shared")).expect("shared dir");
+        fs::create_dir_all(root.join("pkg-a")).expect("pkg-a dir");
+        fs::create_dir_all(root.join("pkg-b")).expect("pkg-b dir");
+        fs::write(root.join("shared/tsconfig.base.json"), r"{}").expect("write base");
+        symlink(
+            "../shared/tsconfig.base.json",
+            root.join("pkg-a/tsconfig.json"),
+        )
+        .expect("symlink pkg-a");
+        symlink(
+            "../shared/tsconfig.base.json",
+            root.join("pkg-b/tsconfig.json"),
+        )
+        .expect("symlink pkg-b");
+        let tsconfig = root.join("tsconfig.json");
+        fs::write(
+            &tsconfig,
+            r#"{"files":[],"references":[{"path":"./pkg-a"},{"path":"./pkg-b"}]}"#,
+        )
+        .expect("write root tsconfig");
+
+        let leaves = solution_leaves(&tsconfig, root);
+        assert_eq!(
+            leaves,
+            vec![
+                root.join("pkg-a/tsconfig.json"),
+                root.join("pkg-b/tsconfig.json"),
+            ]
+        );
+    }
 }

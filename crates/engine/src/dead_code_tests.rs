@@ -1104,3 +1104,82 @@ fn the_fingerprint_tracks_referenced_hidden_tsconfig_and_its_extends_parent() {
     let after_ref = analysis_fingerprint_for_version(&config, "1.0.0");
     assert_ne!(after_ref, after_parent);
 }
+
+#[cfg(unix)]
+#[test]
+fn add_extends_chain_terminates_on_directory_symlink_cycle() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::os::unix::fs::symlink(".", root.join("a")).expect("symlink a");
+    std::os::unix::fs::symlink(".", root.join("b")).expect("symlink b");
+    std::os::unix::fs::symlink(".", root.join("c")).expect("symlink c");
+    let tsconfig = root.join("tsconfig.json");
+    std::fs::write(
+        &tsconfig,
+        r#"{"extends":["./a/tsconfig.json","./b/tsconfig.json","./c/tsconfig.json"],"references":[{"path":"./a"},{"path":"./b"},{"path":"./c"}]}"#,
+    )
+    .expect("write tsconfig");
+
+    let mut files = std::collections::BTreeMap::new();
+    super::add_extends_chain(root, &tsconfig, &mut files);
+    assert!(
+        files.is_empty(),
+        "self-referential directory symlinks must not add duplicate entries, got {} entries",
+        files.len()
+    );
+}
+
+#[test]
+fn add_extends_chain_collapses_non_symlink_parent_dir_fan_out() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("x")).expect("create x");
+    std::fs::create_dir_all(root.join("y")).expect("create y");
+    let tsconfig = root.join("tsconfig.json");
+    std::fs::write(
+        &tsconfig,
+        r#"{"extends":["./x/../tsconfig.json","./y/../tsconfig.json"]}"#,
+    )
+    .expect("write tsconfig");
+
+    let mut files = std::collections::BTreeMap::new();
+    super::add_extends_chain(root, &tsconfig, &mut files);
+    assert!(
+        files.is_empty(),
+        "non-symlink parent-dir aliases back to tsconfig.json must collapse, got {} entries",
+        files.len()
+    );
+}
+
+#[test]
+fn add_extends_chain_refused_outside_reference_does_not_block_later_extends() {
+    let outer = tempfile::tempdir().expect("outer temp dir");
+    let shared = outer.path().join("shared");
+    let root = outer.path().join("app");
+    std::fs::create_dir_all(&shared).expect("create shared");
+    std::fs::create_dir_all(root.join(".config")).expect("create .config");
+    let shared_tsconfig = shared.join("tsconfig.json");
+    std::fs::write(&shared_tsconfig, r#"{"compilerOptions":{"strict":true}}"#)
+        .expect("write shared tsconfig");
+    let app_tsconfig = root.join(".config/app.json");
+    std::fs::write(&app_tsconfig, r#"{"extends":"../../shared/tsconfig.json"}"#)
+        .expect("write app tsconfig");
+    let root_tsconfig = root.join("tsconfig.json");
+    std::fs::write(
+        &root_tsconfig,
+        r#"{"files":[],"references":[{"path":"../shared"},{"path":"./.config/app.json"}]}"#,
+    )
+    .expect("write root tsconfig");
+
+    let mut files = std::collections::BTreeMap::new();
+    super::add_extends_chain(&root, &root_tsconfig, &mut files);
+    let keys: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert!(
+        keys.iter().any(|key| key.ends_with(".config/app.json")),
+        "expected .config/app.json in files, got {keys:?}"
+    );
+    assert!(
+        keys.iter().any(|key| key.ends_with("shared/tsconfig.json")),
+        "expected shared/tsconfig.json via later extends, got {keys:?}"
+    );
+}
