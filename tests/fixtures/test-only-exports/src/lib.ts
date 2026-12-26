@@ -23,3 +23,11 @@ export type TestOnlyShape = { id: string };
 export type SharedShape = { id: string };
 export type AmbientShape = { id: string };
 export type UnusedShape = { id: string };
+
+export type EntryPublicShape = { ok: boolean };
+
+export class EntryPublicGreeter {
+  greet(): string {
+    return "hi";
+  }
+}
