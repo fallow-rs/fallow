@@ -105,6 +105,7 @@ fn killed_by(run: &RunRequest, killers: &[String]) -> Response {
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        worker_runs: Vec::new(),
         isolated_after_pass: false,
         shared_process: false,
     })

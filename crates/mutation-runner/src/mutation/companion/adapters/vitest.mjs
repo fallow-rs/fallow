@@ -547,7 +547,6 @@ const createVitestInstance = async ({
         fileParallelism: false,
         maxWorkers: 1,
         bail: 0,
-        includeTaskLocation: true,
         coverage: { enabled: false },
         ...cacheOptions,
         ...projectFilter(init.options?.projects),
@@ -899,8 +898,8 @@ const createReuseControl = (projects, workers) => {
       for (const entry of entries) {
         const { project, reused: pool } = entry;
         if (reused) {
-          const { testTimeout, hookTimeout, bail } = project.config;
-          await pool.prepare(JSON.stringify([testTimeout, hookTimeout, bail]));
+          const { testTimeout, hookTimeout, bail, includeTaskLocation } = project.config;
+          await pool.prepare(JSON.stringify([testTimeout, hookTimeout, bail, includeTaskLocation]));
         }
         project.config.pool = reused ? pool.name : entry.pool;
         project.config.poolRunner = reused ? pool : entry.poolRunner;
@@ -944,6 +943,29 @@ const setBail = (vitest, bail) => {
   for (const project of vitest.projects) {
     project.config.bail = value;
   }
+};
+
+/**
+ * Controls task location collection for each run. Dry runs always enable
+ * `includeTaskLocation` so test line numbers are reported. Mutant runs and
+ * worker checks restore each project's configured setting (defaulting to
+ * `false` when unset), so projects whose tests read `task.location` keep
+ * working while other projects avoid per-test stack-trace overhead.
+ */
+const createTaskLocationControl = (vitest) => {
+  const rootOriginal = vitest.config.includeTaskLocation === true;
+  const projectOriginal = new Map(
+    vitest.projects.map((project) => [
+      project,
+      (project.config.includeTaskLocation ?? vitest.config.includeTaskLocation) === true,
+    ]),
+  );
+  return (forDryRun) => {
+    vitest.config.includeTaskLocation = forDryRun ? true : rootOriginal;
+    for (const [project, original] of projectOriginal) {
+      project.config.includeTaskLocation = forDryRun ? true : original;
+    }
+  };
 };
 
 const groupByFile = (specifications, root) => {
@@ -1275,6 +1297,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
   const freshModulesPerRun = vitest.projects.every(isProjectIsolated);
   const reloadInvalidates = !freshModulesPerRun && canInvalidateOnReload(vitest);
   const setTimeouts = createTimeoutControl(vitest.projects);
+  const setTaskLocation = createTaskLocationControl(vitest);
 
   const allSpecifications = await vitest.globTestSpecifications();
   const fileOrder = await fileOrderSwitch(vitest, allSpecifications, !freshModulesPerRun);
@@ -1314,6 +1337,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
       reusable = false,
       reuseProcess = null,
       recordArgs = false,
+      includeTaskLocation = false,
     },
   ) => {
     provideActiveMutant(vitest, mutantId, loopBudgetMs);
@@ -1325,6 +1349,7 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     const reused = reuseProcess ?? (reusable && shared && bail && mutantId !== null);
     setTimeouts(reused ? reusedTimeout(timeoutMs) : timeoutMs);
     setBail(vitest, bail);
+    setTaskLocation(includeTaskLocation);
     setShared(shared);
     fileOrder.fixed = shared;
     await reuse.select(reused);
@@ -1413,7 +1438,11 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
     };
     let result;
     try {
-      result = await runSpecifications(specifications, { mutantId: null, bail: false });
+      result = await runSpecifications(specifications, {
+        mutantId: null,
+        bail: false,
+        includeTaskLocation: true,
+      });
     } finally {
       onDryRunModuleEnd = null;
     }
@@ -1704,18 +1733,32 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
       reusable &&
       processSet !== null &&
       (processSet !== set || request.confirm_reused_kills === true);
-    const outcome = await runRequested(request, requested, { shared, reusable });
+    const runs = [];
+    const execute = async (testIds, mode) => {
+      const result = await runRequested(request, testIds, mode);
+      runs.push({
+        worker_mode: result.body.worker_mode,
+        duration_ms: result.body.duration_ms,
+      });
+      return result;
+    };
+    const finish = (selected) => {
+      if (runs.length <= 1) return selected.body;
+      const totalMs = runs.reduce((sum, entry) => sum + entry.duration_ms, 0);
+      return { ...selected.body, duration_ms: totalMs, worker_runs: runs };
+    };
+    const outcome = await execute(requested, { shared, reusable });
     const polluted = outcome.testCases.some((testCase) => testCase.meta().fallowPolluted);
     // A timeout can leave a pending promise that the worker state check
     // cannot see. Close the worker before confirmation or the next mutant.
     if (polluted || (outcome.body.worker_mode === "reused" && hasTimeout(outcome))) {
       await recycle();
     } else if (reusable) processSet = set;
-    if (!shared || !DETECTED.has(outcome.body.status)) return outcome.body;
+    if (!shared || !DETECTED.has(outcome.body.status)) return finish(outcome);
     // A kill with no failing test (an error outside each test) can come from
     // a timer or a promise of an earlier run of a reused process.
     if (reusable && outcome.firstFailure === undefined) {
-      return (await runRequested(request, requested, isolated)).body;
+      return finish(await execute(requested, isolated));
     }
     // A mutant can leave state in a module that a later test file of the
     // shared worker reads, which an isolated run never shows. A kill in a
@@ -1728,12 +1771,12 @@ export const createAdapter = async (init, loadVitest = loadProjectVitest) => {
       outcome.firstFailure,
       polluted || crossed,
     );
-    if (later === null) return outcome.body;
-    const alone = await runRequested(request, later, isolated);
-    if (DETECTED.has(alone.body.status)) return outcome.body;
+    if (later === null) return finish(outcome);
+    const alone = await execute(later, isolated);
+    if (DETECTED.has(alone.body.status)) return finish(outcome);
     if (reusable) await recycle();
-    if (later.length === requested.length) return alone.body;
-    return (await runRequested(request, requested, isolated)).body;
+    if (later.length === requested.length) return finish(alone);
+    return finish(await execute(requested, isolated));
   };
 
   /**

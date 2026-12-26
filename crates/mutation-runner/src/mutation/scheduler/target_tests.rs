@@ -55,6 +55,7 @@ fn killed_by_each_always(run: &RunRequest, killers: &[String]) -> Response {
         unhandled_errors: Vec::new(),
         loop_timeout: false,
         worker_mode: None,
+        worker_runs: Vec::new(),
         isolated_after_pass: false,
         shared_process: false,
     })

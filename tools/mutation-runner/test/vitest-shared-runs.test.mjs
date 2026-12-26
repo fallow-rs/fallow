@@ -325,10 +325,21 @@ test("resets counter", () => {
         const second = await runSubsetA();
         assert.equal(second.status, "survived", JSON.stringify(second));
         assert.equal(second.worker_mode, "isolated", JSON.stringify(second));
+        assert.deepEqual(
+          second.worker_runs.map((entry) => entry.worker_mode),
+          ["reused", "isolated"],
+          JSON.stringify(second),
+        );
+        assert.equal(
+          second.duration_ms,
+          second.worker_runs.reduce((sum, entry) => sum + entry.duration_ms, 0),
+          JSON.stringify(second),
+        );
         // The stale process was recycled, so the next run succeeds in a fresh reused process.
         const third = await runSubsetA();
         assert.equal(third.status, "survived", JSON.stringify(third));
         assert.equal(third.worker_mode, "reused", JSON.stringify(third));
+        assert.equal(third.worker_runs, undefined, JSON.stringify(third));
       } finally {
         companion.stop();
         fixture.cleanup();
@@ -353,6 +364,16 @@ test("resets counter", () => {
       const result = await storeLeak.run("m30", [STORE_A, STORE_B], { worker_mode: mode });
       assert.equal(result.status, "survived", JSON.stringify(result));
       assert.equal(result.worker_mode, "isolated", "the result comes from the isolated run again");
+      assert.deepEqual(
+        result.worker_runs.map((entry) => entry.worker_mode),
+        [mode, "isolated", "isolated"],
+        JSON.stringify(result),
+      );
+      assert.equal(
+        result.duration_ms,
+        result.worker_runs.reduce((sum, entry) => sum + entry.duration_ms, 0),
+        JSON.stringify(result),
+      );
     });
 
     test("a module cache of an earlier mutant run does not hide a later mutant", async () => {
@@ -362,7 +383,24 @@ test("resets counter", () => {
       assert.equal(first.status, "survived", JSON.stringify(first));
       const later = await reuse.run("m40", [MEMO], { worker_mode: "reused" });
       assert.equal(later.status, "killed", JSON.stringify(later));
+      assert.equal(later.worker_runs, undefined, JSON.stringify(later));
       assert.equal(new Set(pidsOf(pidLog)).size, 1, "both runs used one reused process");
+      const confirmed = await reuse.run("m40", [MEMO], {
+        worker_mode: "reused",
+        confirm_reused_kills: true,
+      });
+      assert.equal(confirmed.status, "killed", JSON.stringify(confirmed));
+      assert.equal(confirmed.worker_mode, "reused", JSON.stringify(confirmed));
+      assert.deepEqual(
+        confirmed.worker_runs.map((entry) => entry.worker_mode),
+        ["reused", "isolated"],
+        JSON.stringify(confirmed),
+      );
+      assert.equal(
+        confirmed.duration_ms,
+        confirmed.worker_runs.reduce((sum, entry) => sum + entry.duration_ms, 0),
+        JSON.stringify(confirmed),
+      );
     });
 
     test("a module that fails on a second load allows only the shared mode", async () => {
@@ -397,6 +435,52 @@ test("resets counter", () => {
     test("a deliberate process.exit in a test kills the mutant", async () => {
       const exited = await reuse.run("m42", [EXIT]);
       assert.equal(exited.status, "killed", JSON.stringify(exited));
+    });
+
+    test("a project with explicit includeTaskLocation: true keeps task.location on mutant runs", async () => {
+      const fixture = createFixtureProject({ packageName });
+      writeFileSync(
+        join(fixture.root, "loc.test.ts"),
+        `import { expect, test } from "vitest";
+import { add } from "./src/math";
+test("reads task location", ({ task }) => {
+  expect(task.location?.line).toBeGreaterThan(0);
+  expect(add(2, 3)).toBe(5);
+});
+`,
+      );
+      writeFileSync(
+        join(fixture.root, "vitest.loc.config.mjs"),
+        `export default { test: { include: ["loc.test.ts"], includeTaskLocation: true } };\n`,
+      );
+      const companion = startCompanion();
+      let nextId = 1;
+      const req = (message) => companion.request({ id: nextId++, ...message });
+      try {
+        const ready = await req({
+          type: "init",
+          root: fixture.root,
+          runner: "vitest",
+          config_path: "vitest.loc.config.mjs",
+          run_dir: fixture.runDir,
+          path_map: fixture.pathMap,
+        });
+        assert.equal(ready.type, "ready", JSON.stringify(ready));
+        const dryRun = await req({ type: "dry_run", test_files: [] });
+        assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
+        const locTest = "loc.test.ts::reads task location";
+        const result = await req({
+          type: "run",
+          mutant_id: "m9",
+          test_ids: [locTest],
+          timeout_ms: 10_000,
+          bail: true,
+        });
+        assert.equal(result.status, "survived", JSON.stringify(result));
+      } finally {
+        companion.stop();
+        fixture.cleanup();
+      }
     });
 
     test("a check request with an unknown test is a bad request", async () => {

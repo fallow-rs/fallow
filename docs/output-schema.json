@@ -44234,7 +44234,7 @@
       "properties": {
         "runs": {
           "type": "integer",
-          "description": "The number of mutant runs in this mode."
+          "description": "The number of runner executions in this mode."
         },
         "duration_ms": {
           "type": "integer",
@@ -44245,7 +44245,7 @@
         "runs",
         "duration_ms"
       ],
-      "description": "The mutant runs of one worker mode."
+      "description": "The runner executions of one worker mode."
     },
     "MutationReachSelectionOutput": {
       "type": "object",

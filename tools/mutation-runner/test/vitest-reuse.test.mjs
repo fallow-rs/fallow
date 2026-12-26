@@ -146,6 +146,14 @@ test("test and suite hook timeouts end reused workers with pending promises", as
   const confirmed = await run("hook");
   assert.equal(confirmed.worker_mode, "isolated");
   assert.equal(confirmed.status, "survived");
+  assert.deepEqual(
+    confirmed.worker_runs.map((entry) => entry.worker_mode),
+    ["reused", "isolated"],
+  );
+  assert.equal(
+    confirmed.duration_ms,
+    confirmed.worker_runs.reduce((sum, entry) => sum + entry.duration_ms, 0),
+  );
   assert.equal(processes[1].stopped, true);
   assert.equal((await run("renamed")).status, "runtime_error");
   assert.equal(processes[2].stopped, true);
@@ -268,4 +276,171 @@ test("a message between runs makes the next run use a new process", async () => 
   assert.equal(processes.length, 2);
   assert.equal(processes[0].stopped, true);
   await pool.close();
+});
+
+test("includeTaskLocation is enabled only for dry runs and confirmation runs report worker_runs", async (t) => {
+  processes = [];
+  const root = process.cwd();
+  const moduleId = join(root, "loc.test.js");
+  const testId = "loc.test.js::adds";
+  const observedLocations = [];
+  let mutant = null;
+  const project = {
+    name: "",
+    config: { pool: "forks", setupFiles: [] },
+    vite: { config: { plugins: [{ name: "fallow-mutation-overlay" }] } },
+    provide(key, value) {
+      if (key === "fallowActiveMutant") mutant = value;
+    },
+    createSpecification: (id) => ({ project, moduleId: id }),
+  };
+  const spec = { project, moduleId };
+  const vitest = {
+    config: {},
+    projects: [project],
+    globTestSpecifications: () => [spec],
+    close() {},
+    async runTestSpecifications(specs) {
+      observedLocations.push({
+        root: vitest.config.includeTaskLocation,
+        project: project.config.includeTaskLocation,
+        pool: project.config.pool,
+      });
+      const failed = mutant === "m1";
+      const task = {
+        id: "t1",
+        fullName: "adds",
+        project,
+        options: {},
+        location: project.config.includeTaskLocation ? { line: 4 } : undefined,
+        diagnostic: () => ({ duration: 1 }),
+        meta: () => ({ fallowHits: ["m1"], fallowStaticHits: [], fallowLoaded: [] }),
+        result: () =>
+          failed
+            ? {
+                state: "failed",
+                errors: [Object.assign(new Error("boom"), { name: "AssertionError" })],
+              }
+            : { state: "passed" },
+      };
+      const children = { allTests: () => [task], allSuites: () => [] };
+      return {
+        testModules: specs.map((s) => ({
+          ...s,
+          children,
+          diagnostic: () => ({ duration: 1 }),
+          meta: () => ({}),
+          errors: () => [],
+        })),
+      };
+    },
+  };
+  const adapter = await createAdapter({ root, run_dir: root, path_map: {} }, () => ({
+    version: "5.1.2",
+    createVitest: () => vitest,
+    workers: { forks: FakeWorker },
+  }));
+  t.after(() => adapter.close());
+
+  const dry = await adapter.dryRun({ test_files: [] });
+  assert.equal(dry.tests[0].line, 4);
+  assert.equal(observedLocations[0].root, true);
+  assert.equal(observedLocations[0].project, true);
+
+  const mode = await adapter.checkWorkers({ test_ids: [testId], timeout_ms: 1000 });
+  assert.equal(mode.worker_mode, "reused");
+  assert.equal(observedLocations[1].root, false);
+  assert.equal(observedLocations[1].project, false);
+
+  const killed = await adapter.run({
+    mutant_id: "m1",
+    test_ids: [testId],
+    timeout_ms: 1000,
+    bail: true,
+    worker_mode: "reused",
+    confirm_reused_kills: true,
+  });
+  assert.equal(killed.status, "killed");
+  assert.equal(killed.worker_mode, "reused");
+  assert.deepEqual(
+    killed.worker_runs.map((entry) => entry.worker_mode),
+    ["reused", "isolated"],
+  );
+  assert.equal(
+    killed.duration_ms,
+    killed.worker_runs.reduce((sum, entry) => sum + entry.duration_ms, 0),
+  );
+  for (const entry of observedLocations.slice(1)) {
+    assert.equal(entry.root, false);
+    assert.equal(entry.project, false);
+  }
+});
+
+test("explicit project includeTaskLocation: true is preserved on mutant runs", async (t) => {
+  processes = [];
+  const root = process.cwd();
+  const moduleId = join(root, "loc-explicit.test.js");
+  const testId = "loc-explicit.test.js::reads location";
+  const observedLocations = [];
+  const project = {
+    name: "",
+    config: { pool: "forks", setupFiles: [], includeTaskLocation: true },
+    vite: { config: { plugins: [{ name: "fallow-mutation-overlay" }] } },
+    provide() {},
+    createSpecification: (id) => ({ project, moduleId: id }),
+  };
+  const spec = { project, moduleId };
+  const vitest = {
+    config: { includeTaskLocation: true },
+    projects: [project],
+    globTestSpecifications: () => [spec],
+    close() {},
+    async runTestSpecifications(specs) {
+      observedLocations.push({
+        root: vitest.config.includeTaskLocation,
+        project: project.config.includeTaskLocation,
+      });
+      const task = {
+        id: "t1",
+        fullName: "reads location",
+        project,
+        options: {},
+        location: project.config.includeTaskLocation ? { line: 7 } : undefined,
+        diagnostic: () => ({ duration: 1 }),
+        meta: () => ({ fallowHits: ["m1"], fallowStaticHits: [], fallowLoaded: [] }),
+        result: () => ({ state: "passed" }),
+      };
+      const children = { allTests: () => [task], allSuites: () => [] };
+      return {
+        testModules: specs.map((s) => ({
+          ...s,
+          children,
+          diagnostic: () => ({ duration: 1 }),
+          meta: () => ({}),
+          errors: () => [],
+        })),
+      };
+    },
+  };
+  const adapter = await createAdapter({ root, run_dir: root, path_map: {} }, () => ({
+    version: "5.1.2",
+    createVitest: () => vitest,
+    workers: { forks: FakeWorker },
+  }));
+  t.after(() => adapter.close());
+
+  const dry = await adapter.dryRun({ test_files: [] });
+  assert.equal(dry.tests[0].line, 7);
+  const result = await adapter.run({
+    mutant_id: "m1",
+    test_ids: [testId],
+    timeout_ms: 1000,
+    bail: true,
+    worker_mode: "isolated",
+  });
+  assert.equal(result.status, "survived");
+  assert.deepEqual(observedLocations, [
+    { root: true, project: true },
+    { root: true, project: true },
+  ]);
 });

@@ -33,11 +33,11 @@ pub struct MutationWorkerChecks {
     pub timeouts: usize,
 }
 
-/// The mutant runs of one worker mode.
+/// The runner executions of one worker mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MutationWorkerModeUse {
-    /// The number of mutant runs in this mode.
+    /// The number of runner executions in this mode.
     pub runs: usize,
     /// The sum of the run times that the runner reported, in milliseconds.
     pub duration_ms: u64,

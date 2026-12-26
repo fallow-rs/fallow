@@ -7,7 +7,7 @@ use super::super::protocol::{RunResult, RunWorkerMode};
 use super::Job;
 use super::classification::{AttemptEvidence, classify};
 
-/// The mutant runs of one worker mode and the sum of their run times.
+/// The runner executions of one worker mode and the sum of their run times.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModeUse {
     pub runs: usize,
@@ -99,6 +99,17 @@ impl WorkerModeTally {
         );
     }
 
+    /// Counts the worker mode of each execution in `result`.
+    fn record_result(&self, result: &RunResult) {
+        if result.worker_runs.is_empty() {
+            self.record(result.worker_mode, result.duration_ms);
+        } else {
+            for run in &result.worker_runs {
+                self.record(Some(run.worker_mode), Some(run.duration_ms));
+            }
+        }
+    }
+
     /// Counts the worker mode of a mutant run, also when the scheduler then
     /// rejects its result, and classifies the result.
     pub(super) fn classified(
@@ -107,7 +118,7 @@ impl WorkerModeTally {
         tests: &[String],
         result: &RunResult,
     ) -> AttemptEvidence {
-        self.record(result.worker_mode, result.duration_ms);
+        self.record_result(result);
         classify(job, tests, result)
     }
 
@@ -183,5 +194,51 @@ mod tests {
         );
         assert_eq!(counts.check_timeouts, 1);
         assert_eq!(counts.isolated, ModeUse::default());
+    }
+
+    #[test]
+    fn counts_each_sub_run_when_worker_runs_is_present() {
+        use super::super::super::protocol::{RunStatus, WorkerRun};
+        let tally = WorkerModeTally::default();
+        let result = RunResult {
+            switch_visit: None,
+            mutant_id: Some("m1".to_owned()),
+            status: RunStatus::Killed,
+            killed_by: Some("t1".to_owned()),
+            duration_ms: Some(250.0),
+            tests_executed: 1,
+            tests: Vec::new(),
+            unhandled_errors: Vec::new(),
+            loop_timeout: false,
+            worker_mode: Some(RunWorkerMode::Reused),
+            worker_runs: vec![
+                WorkerRun {
+                    worker_mode: RunWorkerMode::Reused,
+                    duration_ms: 70.0,
+                },
+                WorkerRun {
+                    worker_mode: RunWorkerMode::Isolated,
+                    duration_ms: 180.0,
+                },
+            ],
+            isolated_after_pass: false,
+            shared_process: false,
+        };
+        tally.record_result(&result);
+        let counts = tally.counts().expect("worker_runs counts");
+        assert_eq!(
+            counts.reused,
+            ModeUse {
+                runs: 1,
+                duration_ms: 70,
+            }
+        );
+        assert_eq!(
+            counts.isolated,
+            ModeUse {
+                runs: 1,
+                duration_ms: 180,
+            }
+        );
     }
 }

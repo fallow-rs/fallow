@@ -443,6 +443,7 @@ fn a_staged_timeout_retry_kill_under_kill_matrix_is_incomplete_and_uncached() {
                 unhandled_errors: Vec::new(),
                 loop_timeout: false,
                 worker_mode: None,
+                worker_runs: Vec::new(),
                 isolated_after_pass: false,
                 shared_process: false,
             }))

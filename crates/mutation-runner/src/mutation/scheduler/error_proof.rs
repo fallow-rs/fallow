@@ -649,7 +649,7 @@ impl Worker<'_> {
         let kills = errors.kills(&attempt, tests, facts);
         let (killers, files): (Vec<Killer>, BTreeSet<String>) =
             kills.errors.iter().cloned().unzip();
-        let attempt_ms = attempt.duration_ms.unwrap_or(0);
+        let attempt_ms = attempt.single_run_duration_ms().unwrap_or(0);
         let memo = self.memo;
         attempt.kill = KillState::Observed(memo.error_kills.note(
             kills,

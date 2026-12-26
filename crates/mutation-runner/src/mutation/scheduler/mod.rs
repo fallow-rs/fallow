@@ -692,6 +692,9 @@ struct Attempt {
     kill: KillState,
     flags: AttemptFlags,
     duration_ms: Option<u64>,
+    /// The longest single execution in `worker_runs`, when a request ran more
+    /// than once. Used for slow-run host-load checks instead of summed `duration_ms`.
+    max_run_duration_ms: Option<u64>,
     /// How the run detected the mutant, when the runner states it.
     failure_kind: Option<MutantFailureKind>,
     finding: Option<Box<ScheduleFinding>>,

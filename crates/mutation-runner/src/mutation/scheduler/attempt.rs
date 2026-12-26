@@ -47,6 +47,7 @@ impl Attempt {
             kill: KillState::NONE,
             flags: AttemptFlags::empty(),
             duration_ms: None,
+            max_run_duration_ms: None,
             failure_kind: None,
             finding: Some(Box::new(ScheduleFinding {
                 code: "runtime-error",
@@ -114,6 +115,7 @@ impl Attempt {
             kill: KillState::NoTest,
             flags: AttemptFlags::SETTLED,
             duration_ms: None,
+            max_run_duration_ms: None,
             failure_kind: None,
             finding: None,
             dropped_tests,
@@ -142,6 +144,7 @@ impl Attempt {
             kill: KillState::NONE,
             flags: AttemptFlags::empty(),
             duration_ms,
+            max_run_duration_ms: None,
             failure_kind,
             finding: None,
             dropped_tests: Vec::new(),
@@ -182,6 +185,12 @@ impl Attempt {
                 && job.confirmation.is_some())
     }
 
+    /// The longest single-execution duration of this attempt, falling back to
+    /// `duration_ms` when the request ran once.
+    pub(super) fn single_run_duration_ms(&self) -> Option<u64> {
+        self.max_run_duration_ms.or(self.duration_ms)
+    }
+
     /// Add timing and matrix evidence from the companion to the decision.
     pub(super) fn of_run(
         job: &Job,
@@ -191,6 +200,7 @@ impl Attempt {
         bail: bool,
     ) -> Self {
         decided.duration_ms = round_ms(result.duration_ms);
+        decided.max_run_duration_ms = result.max_worker_run_ms().and_then(|ms| round_ms(Some(ms)));
         let (killing_tests, kill_matrix_complete) = if bail {
             (Vec::new(), false)
         } else {
