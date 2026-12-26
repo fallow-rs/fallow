@@ -1,6 +1,6 @@
 {
   "name": "@fallow-cli/win32-x64-msvc",
-  "version": "4.0.1",
+  "version": "4.1.0",
   "description": "Fallow CLI binary for Windows x64 (MSVC)",
   "license": "MIT",
   "repository": {

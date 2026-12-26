@@ -1,4 +1,0 @@
-### Fixed
-
-- **Build and lint tool plugins now credit the packages, local modules, and hook scripts named in their configs.** remark (`plugins` with `remark-` short names, local files, YAML, and `remarkConfig`), release-it (YAML/TOML configs and `hooks` commands), Prettier (local plugin files across all config formats), PostCSS (`parser`, `syntax`, `stringifier`, local plugins, and `package.json#postcss`), semantic-release (YAML, `.releaserc`, `package.json#release`, `extends`, local plugins, and `@semantic-release/exec` commands), SWC (`jsc.experimental.plugins` and `jsc.externalHelpers`), SVGR (`plugins`), TypeDoc (`plugin`, `entryPoints`, `.config/`, and `typedocOptions`), and Stylelint (`processors`, `formatter`, `.stylelintrc.ts`, and `.config/stylelintrc.*`) now mark their referenced files and packages as used.
-  (Closes [#7433](https://github.com/fallow-rs/fallow/issues/7433))
