@@ -147,7 +147,7 @@ fn tokenize_with_cache(
     read_started_ns: u64,
     can_compact: bool,
 ) -> Vec<TokenizeOutcome> {
-    let steps: Vec<FileStep<'_>> = files
+    let mut steps: Vec<FileStep<'_>> = files
         .par_iter()
         .filter_map(|&file| {
             let metadata = match std::fs::metadata(&file.path) {
@@ -167,13 +167,15 @@ fn tokenize_with_cache(
         })
         .collect();
 
-    for step in &steps {
+    for step in &mut steps {
         match step {
             FileStep::Cached(file, metadata) => {
                 cache.refresh_fingerprint(&file.path, metadata, read_started_ns);
             }
-            FileStep::Done(TokenizeOutcome::Tokenized(file)) => {
-                if let Some(metadata) = &file.metadata {
+            FileStep::Done(outcome) => {
+                if let TokenizeOutcome::Tokenized(file) = outcome
+                    && let Some(metadata) = &file.metadata
+                {
                     cache.insert(
                         &file.path,
                         metadata,
@@ -188,8 +190,10 @@ fn tokenize_with_cache(
                         },
                     );
                 }
+                if can_compact {
+                    compact(outcome);
+                }
             }
-            FileStep::Done(TokenizeOutcome::TooSmall(_)) => {}
         }
     }
     cache.retain_paths(input.files);
@@ -234,12 +238,7 @@ fn tokenize_with_cache(
         .zip(restored)
         .filter_map(|(step, restored)| match step {
             FileStep::Cached(..) => restored,
-            FileStep::Done(mut outcome) => {
-                if can_compact {
-                    compact(&mut outcome);
-                }
-                Some(outcome)
-            }
+            FileStep::Done(outcome) => Some(outcome),
         })
         .collect()
 }

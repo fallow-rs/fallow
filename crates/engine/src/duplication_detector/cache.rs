@@ -1,6 +1,7 @@
 //! Persistent token cache for duplication analysis.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bitcode::{Decode, Encode};
 use fallow_io::path_guard::CacheTarget;
@@ -10,6 +11,7 @@ use fallow_types::suppress::{
     SuppressionTarget,
 };
 use oxc_span::Span;
+use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
@@ -23,7 +25,14 @@ use super::{SourceDigest, TokenDetail, TokenizeOutcome, TokenizedFile};
 use crate::suppress::{self, Rule, Suppression};
 use fallow_extract::cache::DUPLICATION_CACHE_VERSION;
 
+/// Number of shards per duplication token cache file. Must be a power of two.
+const SHARD_COUNT: usize = 32;
+
+/// Maximum serialized size accepted across all shards of one cache load.
 const MAX_DUPLICATION_CACHE_SIZE: u64 = 512 * 1024 * 1024;
+
+/// Maximum serialized size accepted for one shard file on load.
+const MAX_DUPLICATION_CACHE_SHARD_SIZE: u64 = 64 * 1024 * 1024;
 
 /// Extracted token payload cached for one file.
 pub(super) struct TokenPayload<'a> {
@@ -106,11 +115,14 @@ impl CachedTokenFile {
 }
 
 impl CacheStore {
-    /// True when every entry passes [`CachedTokenFile::is_well_formed`]. A
-    /// cache directory is a path in the checkout, so the loader drops a store
-    /// that fails the check and the run tokenizes the files again.
-    fn is_well_formed(&self) -> bool {
-        self.entries.values().all(CachedTokenFile::is_well_formed)
+    /// True when every entry belongs to `shard` and passes
+    /// [`CachedTokenFile::is_well_formed`]. A cache directory is a path in the
+    /// checkout, so the loader drops a shard that fails the check and the run
+    /// tokenizes those files again.
+    fn is_well_formed_for_shard(&self, shard: usize) -> bool {
+        self.entries
+            .iter()
+            .all(|(key, entry)| shard_index(key) == shard && entry.is_well_formed())
     }
 }
 
@@ -141,14 +153,71 @@ pub(super) struct TokenCacheEntry {
 }
 
 #[derive(Debug)]
+struct CacheShard {
+    store: CacheStore,
+    dirty: bool,
+    on_disk: bool,
+}
+
+impl CacheShard {
+    fn empty() -> Self {
+        Self {
+            store: CacheStore::new(),
+            dirty: false,
+            on_disk: false,
+        }
+    }
+
+    fn load(
+        dir: &Path,
+        write_base: &Path,
+        file: TokenCacheFile,
+        shard: usize,
+        remaining_bytes: &AtomicU64,
+    ) -> Self {
+        let limit = remaining_bytes
+            .load(Ordering::Relaxed)
+            .min(MAX_DUPLICATION_CACHE_SHARD_SIZE);
+        if limit == 0 {
+            return Self::empty();
+        }
+        let name = file.shard_name(shard);
+        let Ok(data) = CacheTarget::inside(write_base)
+            .with_dir(dir)
+            .read_file(&name, limit)
+        else {
+            return Self::empty();
+        };
+        let len = data.len() as u64;
+        if remaining_bytes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(len)
+            })
+            .is_err()
+        {
+            return Self::empty();
+        }
+        match bitcode::decode::<CacheStore>(&data).ok().filter(|store| {
+            store.version == DUPLICATION_CACHE_VERSION && store.is_well_formed_for_shard(shard)
+        }) {
+            Some(store) => Self {
+                store,
+                dirty: false,
+                on_disk: true,
+            },
+            None => Self::empty(),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub(super) struct TokenCache {
     dir: PathBuf,
     file: TokenCacheFile,
     /// The directory that the writes must stay in, from
     /// `fallow_io::path_guard::cache_write_base`.
     write_base: PathBuf,
-    store: CacheStore,
-    dirty: bool,
+    shards: Vec<CacheShard>,
 }
 
 /// A span of the entry is not a range of its source. The entry comes from a
@@ -157,12 +226,13 @@ pub(super) struct TokenCache {
 pub(super) struct MalformedEntry;
 
 /// The entries of a consumed [`TokenCache`].
-pub(super) struct TokenCacheEntries(FxHashMap<Vec<u8>, CachedTokenFile>);
+pub(super) struct TokenCacheEntries(Vec<FxHashMap<Vec<u8>, CachedTokenFile>>);
 
 impl TokenCacheEntries {
     /// Move the tokens of `path` out of the entries.
     pub(super) fn take(&mut self, path: &Path) -> Option<CachedTokenFile> {
-        self.0.remove(cache_key(path))
+        let key = cache_key(path);
+        self.0[shard_index(key)].remove(key)
     }
 }
 
@@ -202,42 +272,54 @@ pub(super) enum TokenCacheFile {
 }
 
 impl TokenCacheFile {
-    const fn name(self) -> &'static str {
+    const fn prefix(self) -> &'static str {
         match self {
-            Self::Main => "cache.bin",
-            Self::ExactCopies => "exact-copies.bin",
+            Self::Main => "cache",
+            Self::ExactCopies => "exact-copies",
         }
+    }
+
+    fn shard_name(self, shard: usize) -> String {
+        format!("{}-{shard:02}.bin", self.prefix())
     }
 }
 
 impl TokenCache {
-    /// Load `file` below `cache_root`. A file that does not exist,
-    /// that the guard refuses, or that does not decode gives an empty cache.
+    /// Load `file` below `cache_root`. Shards that do not exist, that the guard
+    /// refuses, or that do not decode load as empty.
     #[must_use]
     pub(super) fn load(cache_root: &Path, write_base: &Path, file: TokenCacheFile) -> Self {
         let dir = cache_root
             .join("cache")
             .join(format!("duplication-tokens-v{DUPLICATION_CACHE_VERSION}"));
-        let store = CacheTarget::inside(write_base)
-            .with_dir(&dir)
-            .read_file(file.name(), MAX_DUPLICATION_CACHE_SIZE)
-            .ok()
-            .and_then(|data| bitcode::decode::<CacheStore>(&data).ok())
-            .filter(|store| store.version == DUPLICATION_CACHE_VERSION && store.is_well_formed())
-            .unwrap_or_else(CacheStore::new);
+        let shards = if dir.is_dir() {
+            let remaining_bytes = AtomicU64::new(MAX_DUPLICATION_CACHE_SIZE);
+            (0..SHARD_COUNT)
+                .into_par_iter()
+                .map(|shard| CacheShard::load(&dir, write_base, file, shard, &remaining_bytes))
+                .collect()
+        } else {
+            std::iter::repeat_with(CacheShard::empty)
+                .take(SHARD_COUNT)
+                .collect()
+        };
         Self {
             dir,
             file,
             write_base: write_base.to_path_buf(),
-            store,
-            dirty: false,
+            shards,
         }
     }
 
     /// The stored tokens. This consumes the cache, so no save can follow that
     /// writes a cache with missing entries.
     pub(super) fn into_entries(self) -> TokenCacheEntries {
-        TokenCacheEntries(self.store.entries)
+        TokenCacheEntries(
+            self.shards
+                .into_iter()
+                .map(|shard| shard.store.entries)
+                .collect(),
+        )
     }
 
     #[must_use]
@@ -274,7 +356,8 @@ impl TokenCache {
         fingerprint: SourceFingerprint,
         mode: TokenCacheMode,
     ) -> Option<&CachedTokenFile> {
-        let entry = self.store.entries.get(cache_key(path))?;
+        let key = cache_key(path);
+        let entry = self.shards[shard_index(key)].store.entries.get(key)?;
         if entry.normalization_hash != mode.hash {
             return None;
         }
@@ -312,11 +395,13 @@ impl TokenCache {
     ) {
         let fingerprint =
             SourceFingerprint::from_metadata(metadata).for_content_read_at(read_started_ns);
-        self.store.entries.insert(
-            cache_key(path).to_vec(),
+        let key = cache_key(path);
+        let shard = &mut self.shards[shard_index(key)];
+        shard.store.entries.insert(
+            key.to_vec(),
             CachedTokenFile::from_tokens(fingerprint, mode.hash, payload),
         );
-        self.dirty = true;
+        shard.dirty = true;
     }
 
     /// Store the current fingerprint of a cache hit, when it differs from the
@@ -331,7 +416,9 @@ impl TokenCache {
     ) {
         let fingerprint =
             SourceFingerprint::from_metadata(metadata).for_content_read_at(read_started_ns);
-        let Some(entry) = self.store.entries.get_mut(cache_key(path)) else {
+        let key = cache_key(path);
+        let shard = &mut self.shards[shard_index(key)];
+        let Some(entry) = shard.store.entries.get_mut(key) else {
             return;
         };
         if entry.source_fingerprint() == fingerprint {
@@ -340,38 +427,63 @@ impl TokenCache {
         entry.mtime_ns = fingerprint.mtime_ns;
         entry.ctime_ns = fingerprint.ctime_ns;
         entry.file_size = fingerprint.file_size;
-        self.dirty = true;
+        shard.dirty = true;
     }
 
     pub(super) fn retain_paths(&mut self, files: &[crate::discover::DiscoveredFile]) {
         let current: rustc_hash::FxHashSet<&[u8]> =
             files.iter().map(|file| cache_key(&file.path)).collect();
-        let before = self.store.entries.len();
-        self.store
-            .entries
-            .retain(|path, _| current.contains(path.as_slice()));
-        if self.store.entries.len() != before {
-            self.dirty = true;
+        for shard in &mut self.shards {
+            let before = shard.store.entries.len();
+            shard
+                .store
+                .entries
+                .retain(|path, _| current.contains(path.as_slice()));
+            if shard.store.entries.len() != before {
+                shard.dirty = true;
+            }
         }
     }
 
     pub(super) fn save_if_dirty(&self) -> Result<bool, String> {
-        for name in [".gitignore", self.file.name()] {
-            fallow_io::path_guard::ensure_no_outside_link(&self.write_base, &self.dir.join(name))
-                .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
-        }
+        fallow_io::path_guard::ensure_no_outside_link(
+            &self.write_base,
+            &self.dir.join(".gitignore"),
+        )
+        .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
         ensure_cache_gitignore(&self.dir)?;
-        if !self.dirty {
+        if !self.shards.iter().any(|shard| shard.dirty) {
             return Ok(false);
         }
 
-        let data = bitcode::encode(&self.store);
-        let mut tmp = NamedTempFile::new_in(&self.dir)
-            .map_err(|e| format!("Failed to create duplication cache temp file: {e}"))?;
-        std::io::Write::write_all(&mut tmp, &data)
-            .map_err(|e| format!("Failed to write duplication cache temp file: {e}"))?;
-        tmp.persist(self.dir.join(self.file.name()))
-            .map_err(|e| format!("Failed to persist duplication cache: {}", e.error))?;
+        // Encode and persist one dirty shard at a time so peak memory stays
+        // proportional to a single shard rather than the whole corpus.
+        for (index, shard) in self.shards.iter().enumerate() {
+            if !shard.dirty {
+                continue;
+            }
+            let shard_path = self.dir.join(self.file.shard_name(index));
+            fallow_io::path_guard::ensure_no_outside_link(&self.write_base, &shard_path)
+                .map_err(|e| format!("Skipped the duplication cache save: {e}"))?;
+            if shard.store.entries.is_empty() {
+                if shard.on_disk
+                    && let Err(error) = std::fs::remove_file(&shard_path)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(format!(
+                        "Failed to remove empty duplication cache shard: {error}"
+                    ));
+                }
+                continue;
+            }
+            let data = bitcode::encode(&shard.store);
+            let mut tmp = NamedTempFile::new_in(&self.dir)
+                .map_err(|e| format!("Failed to create duplication cache temp file: {e}"))?;
+            std::io::Write::write_all(&mut tmp, &data)
+                .map_err(|e| format!("Failed to write duplication cache temp file: {e}"))?;
+            tmp.persist(&shard_path)
+                .map_err(|e| format!("Failed to persist duplication cache: {}", e.error))?;
+        }
         Ok(true)
     }
 
@@ -709,6 +821,13 @@ fn cache_key(path: &Path) -> &[u8] {
     path.as_os_str().as_encoded_bytes()
 }
 
+/// Deterministic shard index for `key` in `0..SHARD_COUNT`.
+fn shard_index(key: &[u8]) -> usize {
+    const { assert!(SHARD_COUNT.is_power_of_two()) };
+    let hash = xxh3_64(key);
+    usize::try_from(hash & ((SHARD_COUNT as u64) - 1)).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -861,7 +980,8 @@ mod tests {
             .join(".fallow")
             .join(cache.dir.strip_prefix(&outside).expect("rel"));
         std::fs::create_dir_all(&linked).expect("cache dir");
-        std::os::unix::fs::symlink(cache.dir.join("cache.bin"), linked.join("cache.bin"))
+        let shard_name = TokenCacheFile::Main.shard_name(shard_index(cache_key(&file)));
+        std::os::unix::fs::symlink(cache.dir.join(&shard_name), linked.join(&shard_name))
             .expect("link");
 
         let loaded = TokenCache::load(&root.join(".fallow"), &root, TokenCacheFile::Main);
@@ -996,7 +1116,8 @@ mod tests {
                 &payload(&entry),
             ),
         );
-        std::fs::write(cache_dir.join("cache.bin"), bitcode::encode(&store)).expect("write cache");
+        let shard_name = TokenCacheFile::Main.shard_name(shard_index(cache_key(&file)));
+        std::fs::write(cache_dir.join(shard_name), bitcode::encode(&store)).expect("write cache");
 
         let loaded = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         assert!(loaded.get(&file, &metadata, mode()).is_none());
@@ -1055,15 +1176,23 @@ mod tests {
             "duplication-tokens-v{}",
             DUPLICATION_CACHE_VERSION - 1
         ));
-        let bytes = std::fs::read(current.join("cache.bin")).expect("read cache");
-        let mut store: CacheStore = bitcode::decode(&bytes).expect("decode cache");
-        store.version = DUPLICATION_CACHE_VERSION - 1;
-        for entry in store.entries.values_mut() {
-            entry.suppressions.clear();
-            entry.range_problems.clear();
-        }
         std::fs::create_dir_all(&previous).expect("previous cache dir");
-        std::fs::write(previous.join("cache.bin"), bitcode::encode(&store)).expect("write cache");
+        for entry in std::fs::read_dir(&current).expect("read current cache dir") {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("read cache shard");
+            let mut store: CacheStore = bitcode::decode(&bytes).expect("decode cache shard");
+            store.version = DUPLICATION_CACHE_VERSION - 1;
+            for cached in store.entries.values_mut() {
+                cached.suppressions.clear();
+                cached.range_problems.clear();
+            }
+            let file_name = path.file_name().expect("shard file name");
+            std::fs::write(previous.join(file_name), bitcode::encode(&store))
+                .expect("write previous cache shard");
+        }
         std::fs::remove_dir_all(&current).expect("remove current cache");
 
         assert!(
@@ -1114,9 +1243,9 @@ mod tests {
             assert!(!report.clone_groups.is_empty(), "the copies are clones");
             let mut tokens: Vec<(Vec<u8>, Vec<u64>, u64)> =
                 TokenCache::load(cache_root, cache_root, TokenCacheFile::Main)
-                    .store
-                    .entries
+                    .shards
                     .into_iter()
+                    .flat_map(|shard| shard.store.entries)
                     .map(|(path, entry)| (path, entry.token_hashes, entry.source_hash))
                     .collect();
             tokens.sort();
@@ -1358,11 +1487,20 @@ mod tests {
             let root = tempfile::tempdir().expect("cache root");
             run(Some(root.path()));
             let mut cache = TokenCache::load(root.path(), root.path(), TokenCacheFile::Main);
-            assert_eq!(cache.store.entries.len(), files.len());
-            for entry in cache.store.entries.values_mut() {
-                damage(entry);
+            let total: usize = cache
+                .shards
+                .iter()
+                .map(|shard| shard.store.entries.len())
+                .sum();
+            assert_eq!(total, files.len());
+            for shard in &mut cache.shards {
+                if !shard.store.entries.is_empty() {
+                    for entry in shard.store.entries.values_mut() {
+                        damage(entry);
+                    }
+                    shard.dirty = true;
+                }
             }
-            cache.dirty = true;
             cache.save().expect("save cache");
             assert_eq!(run(Some(root.path())), expected, "{name}");
         }
@@ -1394,9 +1532,10 @@ mod tests {
         }
         assert_eq!(
             TokenCache::load(cache.path(), cache.path(), TokenCacheFile::Main)
-                .store
-                .entries
-                .len(),
+                .shards
+                .iter()
+                .map(|shard| shard.store.entries.len())
+                .sum::<usize>(),
             2
         );
     }
@@ -1469,10 +1608,11 @@ mod tests {
         let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
-        let cached = cache
+        let key = cache_key(&file);
+        let cached = cache.shards[shard_index(key)]
             .store
             .entries
-            .get_mut(cache_key(&file))
+            .get_mut(key)
             .expect("cached token entry");
         cached.mtime_ns = cached.mtime_ns.saturating_add(1);
 
@@ -1492,10 +1632,11 @@ mod tests {
         let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         let entry = entry("const value = 1;\n");
         insert_entry(&mut cache, &file, &metadata, mode(), &entry);
-        let cached = cache
+        let key = cache_key(&file);
+        let cached = cache.shards[shard_index(key)]
             .store
             .entries
-            .get_mut(cache_key(&file))
+            .get_mut(key)
             .expect("cached token entry");
         cached.mtime_ns = cached.mtime_ns.saturating_add(1);
 
@@ -1604,8 +1745,9 @@ mod tests {
         let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         let entry = entry("const value = 1;\n");
         let stale_fingerprint = SourceFingerprint::new(1, metadata.len());
-        cache.store.entries.insert(
-            cache_key(&file).to_vec(),
+        let key = cache_key(&file);
+        cache.shards[shard_index(key)].store.entries.insert(
+            key.to_vec(),
             CachedTokenFile::from_tokens(stale_fingerprint, mode().hash, &payload(&entry)),
         );
 
@@ -1632,8 +1774,9 @@ mod tests {
 
         let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         let entry = entry("const value = 1;\n");
-        cache.store.entries.insert(
-            cache_key(&file).to_vec(),
+        let key = cache_key(&file);
+        cache.shards[shard_index(key)].store.entries.insert(
+            key.to_vec(),
             CachedTokenFile::from_tokens(
                 SourceFingerprint::new(1, metadata.len()),
                 mode().hash,
@@ -1666,8 +1809,9 @@ mod tests {
         let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
         let entry = entry("const value = 1;\n");
         let no_ctime_fingerprint = SourceFingerprint::new(real_mtime_ns, metadata.len());
-        cache.store.entries.insert(
-            cache_key(&file).to_vec(),
+        let key = cache_key(&file);
+        cache.shards[shard_index(key)].store.entries.insert(
+            key.to_vec(),
             CachedTokenFile::from_tokens(no_ctime_fingerprint, mode().hash, &payload(&entry)),
         );
 
@@ -1730,10 +1874,11 @@ mod tests {
         let entry = entry("const value = 1;\n");
         cache.insert(&file, &metadata, 0, mode(), &payload(&entry));
         let stored = |cache: &TokenCache| {
-            cache
+            let key = cache_key(&file);
+            cache.shards[shard_index(key)]
                 .store
                 .entries
-                .get(cache_key(&file))
+                .get(key)
                 .expect("cached token entry")
                 .source_fingerprint()
         };
@@ -1742,5 +1887,87 @@ mod tests {
         cache.refresh_fingerprint(&file, &metadata, u64::MAX);
 
         assert_eq!(stored(&cache), SourceFingerprint::from_metadata(&metadata));
+    }
+
+    #[test]
+    fn dirty_save_rewrites_only_the_changed_shard_and_removes_emptied_shards() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for index in 0..128 {
+            let candidate = dir.path().join(format!("file_{index}.ts"));
+            if paths.is_empty()
+                || shard_index(cache_key(&candidate)) != shard_index(cache_key(&paths[0]))
+            {
+                std::fs::write(&candidate, format!("const value = {index};\n"))
+                    .expect("write source");
+                paths.push(candidate);
+                if paths.len() == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(paths.len(), 2, "must find two paths in distinct shards");
+        let shard_a = shard_index(cache_key(&paths[0]));
+        let shard_b = shard_index(cache_key(&paths[1]));
+        assert_ne!(shard_a, shard_b);
+
+        let meta_a = std::fs::metadata(&paths[0]).expect("meta a");
+        let meta_b = std::fs::metadata(&paths[1]).expect("meta b");
+        let mut cache = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
+        insert_entry(
+            &mut cache,
+            &paths[0],
+            &meta_a,
+            mode(),
+            &entry("const value = 0;\n"),
+        );
+        insert_entry(
+            &mut cache,
+            &paths[1],
+            &meta_b,
+            mode(),
+            &entry("const value = 1;\n"),
+        );
+        assert!(cache.save_if_dirty().expect("initial save"));
+
+        let path_a = cache.dir.join(TokenCacheFile::Main.shard_name(shard_a));
+        let path_b = cache.dir.join(TokenCacheFile::Main.shard_name(shard_b));
+        assert!(path_a.is_file() && path_b.is_file());
+        let mtime_b_before = std::fs::metadata(&path_b)
+            .expect("meta shard b")
+            .modified()
+            .expect("mtime shard b");
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        // Modifying only paths[0] must leave shard B untouched on disk.
+        let mut warm = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
+        insert_entry(
+            &mut warm,
+            &paths[0],
+            &meta_a,
+            mode(),
+            &entry("const value = 99;\n"),
+        );
+        assert!(warm.save_if_dirty().expect("partial save"));
+        let mtime_b_after = std::fs::metadata(&path_b)
+            .expect("meta shard b after")
+            .modified()
+            .expect("mtime shard b after");
+        assert_eq!(
+            mtime_b_before, mtime_b_after,
+            "untouched shard must not be rewritten"
+        );
+
+        // Retaining only paths[0] empties shard B and must remove its file.
+        let mut pruned = TokenCache::load(dir.path(), dir.path(), TokenCacheFile::Main);
+        pruned.retain_paths(&[crate::discover::DiscoveredFile {
+            id: crate::discover::FileId(0),
+            path: paths[0].clone(),
+            size_bytes: meta_a.len(),
+        }]);
+        assert!(pruned.save_if_dirty().expect("prune save"));
+        assert!(path_a.is_file());
+        assert!(!path_b.exists(), "emptied shard must be removed from disk");
     }
 }

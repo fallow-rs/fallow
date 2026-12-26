@@ -39,11 +39,22 @@ fn source_entries(root: &Path, args: &[&str]) -> Vec<(String, String)> {
     entries
 }
 
-/// The content of each `cache.bin` one level below `dir`.
+/// The content of each token cache shard file one level below `dir`.
 fn cache_files(dir: &Path) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir)
         .expect("the cache folder")
-        .filter_map(|entry| std::fs::read(entry.expect("an entry").path().join("cache.bin")).ok())
+        .flat_map(|entry| {
+            let path = entry.expect("an entry").path();
+            std::fs::read_dir(path)
+                .into_iter()
+                .flatten()
+                .filter_map(|shard| {
+                    let shard_path = shard.ok()?.path();
+                    (shard_path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+                        .then(|| std::fs::read(shard_path).ok())
+                        .flatten()
+                })
+        })
         .collect()
 }
 

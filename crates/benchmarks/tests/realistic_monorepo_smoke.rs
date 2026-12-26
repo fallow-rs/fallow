@@ -164,19 +164,28 @@ fn realistic_monorepo_dead_code_is_deterministic_and_production_filters_tests_an
     );
 }
 
-fn find_duplication_token_cache(root: &Path) -> Option<PathBuf> {
+fn find_duplication_token_cache_shards(root: &Path) -> Vec<PathBuf> {
     let cache_dir = root.join(".fallow").join("cache");
-    let entries = fs::read_dir(cache_dir).ok()?;
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return Vec::new();
+    };
+    let mut shards = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_string_lossy().starts_with("duplication-tokens-v") {
-            let candidate = entry.path().join("cache.bin");
-            if candidate.is_file() {
-                return Some(candidate);
+        if name.to_string_lossy().starts_with("duplication-tokens-v")
+            && let Ok(files) = fs::read_dir(entry.path())
+        {
+            for file in files.flatten() {
+                let file_name = file.file_name();
+                let file_name = file_name.to_string_lossy();
+                if file_name.starts_with("cache-") && file_name.ends_with(".bin") {
+                    shards.push(file.path());
+                }
             }
         }
     }
-    None
+    shards.sort();
+    shards
 }
 
 #[test]
@@ -188,7 +197,7 @@ fn realistic_monorepo_duplication_exercises_token_cache_and_clone_groups() {
     };
 
     // Wait past the fingerprint settle window so priming writes settled entries
-    // and the warm run hits the metadata-only path without rewriting cache.bin.
+    // and the warm run hits the metadata-only path without rewriting cache shards.
     thread::sleep(Duration::from_nanos(TIMESTAMP_SETTLE_WINDOW_NS) + Duration::from_millis(200));
 
     let cold = run_duplication(&options).expect("cold duplication run succeeds");
@@ -198,27 +207,41 @@ fn realistic_monorepo_duplication_exercises_token_cache_and_clone_groups() {
         cold.clone_groups().len()
     );
 
-    let cache_file = find_duplication_token_cache(fixture.root())
-        .expect("priming run must write duplication token cache.bin");
-    let before_meta = fs::metadata(&cache_file).expect("cache.bin metadata readable");
-    assert!(before_meta.len() > 0, "cache.bin must be non-empty");
-    let before_modified = before_meta.modified().expect("cache.bin mtime readable");
+    let shard_files = find_duplication_token_cache_shards(fixture.root());
+    assert!(
+        !shard_files.is_empty(),
+        "priming run must write duplication token cache shard files"
+    );
+    let before_stats: Vec<_> = shard_files
+        .iter()
+        .map(|path| {
+            let meta = fs::metadata(path).expect("shard metadata readable");
+            assert!(meta.len() > 0, "shard {} must be non-empty", path.display());
+            (
+                path.clone(),
+                meta.len(),
+                meta.modified().expect("shard mtime readable"),
+            )
+        })
+        .collect();
 
     thread::sleep(Duration::from_millis(20));
 
     let warm = run_duplication(&options).expect("warm token-cache duplication run succeeds");
-    let after_meta = fs::metadata(&cache_file).expect("cache.bin metadata still readable");
-    let after_modified = after_meta
-        .modified()
-        .expect("cache.bin mtime still readable");
+    let after_stats: Vec<_> = find_duplication_token_cache_shards(fixture.root())
+        .into_iter()
+        .map(|path| {
+            let meta = fs::metadata(&path).expect("shard metadata still readable");
+            (
+                path,
+                meta.len(),
+                meta.modified().expect("shard mtime still readable"),
+            )
+        })
+        .collect();
     assert_eq!(
-        before_modified, after_modified,
-        "warm token-cache run must not rewrite settled cache.bin"
-    );
-    assert_eq!(
-        before_meta.len(),
-        after_meta.len(),
-        "warm token-cache run must preserve cache.bin size"
+        before_stats, after_stats,
+        "warm token-cache run must not rewrite settled cache shards"
     );
     assert_eq!(
         cold.clone_groups().len(),
