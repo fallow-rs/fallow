@@ -526,6 +526,7 @@ fn manifest<'a>(
         root: Path::new(root),
         name: root.to_string(),
         is_private,
+        stays_in_repository: is_private,
         is_unnamed: false,
         shipped: declared.clone(),
         installed: declared.clone(),
