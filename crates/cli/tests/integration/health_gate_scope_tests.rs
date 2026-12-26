@@ -22,7 +22,7 @@
     reason = "tests and benches use unwrap and expect to keep fixture setup concise"
 )]
 
-use crate::common::{CommandOutput, parse_analysis, parse_json, run_fallow_raw};
+use crate::common::{CommandOutput, commit_all, git, parse_analysis, parse_json, run_fallow_raw};
 use serde_json::Value;
 use std::fmt::Write as _;
 use tempfile::TempDir;
@@ -711,19 +711,6 @@ fn programmatic_execute_health_matches_cli_gate_outcomes() {
     assert_eq!(adv_gate.observed, Some(1.0));
 }
 
-fn run_git(dir: &std::path::Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.com")
-        .status()
-        .expect("git command starts");
-    assert!(status.success(), "git {args:?} failed with {status}");
-}
-
 fn history_fixture_dirs() -> (
     TempDir,
     std::path::PathBuf,
@@ -744,14 +731,13 @@ fn history_fixture_dirs() -> (
 
     std::fs::create_dir_all(full.join("src")).expect("full src");
     std::fs::write(full.join("package.json"), pkg).expect("full package.json");
-    run_git(&full, &["init", "-q"]);
+    git(&full, &["init", "-q"]);
     for commit in 1..=5 {
         std::fs::write(full.join("src/index.ts"), source(commit)).expect("full source");
-        run_git(&full, &["add", "."]);
-        run_git(&full, &["commit", "-q", "-m", &format!("commit {commit}")]);
+        commit_all(&full, &format!("commit {commit}"));
     }
 
-    run_git(
+    git(
         base.path(),
         &[
             "clone",
@@ -918,8 +904,7 @@ fn a_score_limit_that_needs_the_history_is_not_a_pass_without_it() {
 fn an_empty_diff_on_a_shallow_clone_still_passes_min_score() {
     let (_base, _full, shallow, plain) = history_fixture_dirs();
     std::fs::write(shallow.join("README.md"), "# docs only\n").expect("readme");
-    run_git(&shallow, &["add", "README.md"]);
-    run_git(&shallow, &["commit", "-q", "-m", "docs only"]);
+    commit_all(&shallow, "docs only");
 
     let (output, envelope) = run_health_json_at(
         &shallow,
