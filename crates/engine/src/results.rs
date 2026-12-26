@@ -452,6 +452,8 @@ pub struct HealthAnalysisResult<GroupResolver = ()> {
     pub judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
     /// Blocking findings before `--top` and section selection limit the lists.
     pub findings_gate: HealthFindingsGate,
+    /// Maximum score points that unmeasured penalties can still subtract.
+    pub unmeasured_score_points: f64,
 }
 
 impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
@@ -476,6 +478,7 @@ impl<GroupResolver> HealthAnalysisResult<GroupResolver> {
             changed_files_analyzed: self.changed_files_analyzed,
             judged_threshold_overrides: self.judged_threshold_overrides,
             findings_gate: self.findings_gate,
+            unmeasured_score_points: self.unmeasured_score_points,
         }
     }
 }
@@ -522,6 +525,7 @@ mod tests {
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
             findings_gate: HealthFindingsGate::default(),
+            unmeasured_score_points: 0.0,
         };
 
         let neutral = result.without_group_resolver();

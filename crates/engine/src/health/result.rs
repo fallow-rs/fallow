@@ -25,6 +25,7 @@ pub(super) struct HealthOutputParts {
     pub(super) coverage_gaps_has_error_findings: bool,
     pub(super) judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
     pub(super) findings_gate: crate::results::HealthFindingsGate,
+    pub(super) unmeasured_score_points: f64,
 }
 
 struct HealthReportSideEffectsInput<'a> {
@@ -76,6 +77,7 @@ struct HealthResultInput<R> {
     workspace_diagnostics: Vec<WorkspaceDiagnostic>,
     judged_threshold_overrides: Option<Vec<fallow_output::ThresholdOverrideState>>,
     findings_gate: crate::results::HealthFindingsGate,
+    unmeasured_score_points: f64,
 }
 
 pub(super) fn finalize_health_result<R>(
@@ -104,6 +106,7 @@ pub(super) fn finalize_health_result<R>(
         coverage_gaps_has_error_findings,
         judged_threshold_overrides,
         mut findings_gate,
+        unmeasured_score_points,
     } = output;
 
     // The caller captured `workspace_diagnostics` before the analysis started,
@@ -175,6 +178,7 @@ pub(super) fn finalize_health_result<R>(
         workspace_diagnostics,
         judged_threshold_overrides,
         findings_gate,
+        unmeasured_score_points,
     })
 }
 
@@ -1452,6 +1456,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         workspace_diagnostics,
         judged_threshold_overrides,
         findings_gate,
+        unmeasured_score_points,
     } = input;
 
     HealthAnalysisResult {
@@ -1471,6 +1476,7 @@ fn build_health_result<R>(input: HealthResultInput<R>) -> HealthAnalysisResult<R
         changed_files_analyzed: None,
         judged_threshold_overrides,
         findings_gate,
+        unmeasured_score_points,
     }
 }
 

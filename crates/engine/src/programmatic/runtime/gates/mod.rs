@@ -593,14 +593,23 @@ pub fn duplication_gate_outcomes(
     finish(gates, advisory)
 }
 
+/// Measured score and lowest possible score when penalties are missing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScoreRange {
+    /// Score measured from the available inputs.
+    pub score: f64,
+    /// Lowest score possible once unmeasured penalties apply.
+    pub lowest: f64,
+}
+
 /// What a health run armed, for [`health_gate_outcomes`].
 pub struct HealthGateInputs<'a> {
     /// `--report-only`: every entry keeps its verdict with `enforced: false`.
     pub report_only: bool,
-    /// `--min-score` with the computed score, when the gate is armed. A
+    /// `--min-score` with the computed score range, when the gate is armed. A
     /// missing score means that the caller asked for the gate without the
     /// score it compares.
-    pub min_score: Option<(f64, Option<f64>)>,
+    pub min_score: Option<(f64, Option<ScoreRange>)>,
     /// `--min-severity` with the number of blocking findings at or above the
     /// floor.
     pub min_severity: Option<(fallow_output::FindingSeverity, usize)>,
@@ -648,12 +657,21 @@ pub fn health_gate_outcomes(
         meta_unresolved_types_outcome(input.type_aware_meta),
     );
 
-    if let Some((threshold, score)) = input.min_score {
+    if let Some((threshold, range)) = input.min_score {
         gates.insert(
             GateName::HealthMinScore,
-            score.map_or_else(
+            range.map_or_else(
                 || GateOutcome::new(GateStatus::Skipped, false),
-                |score| GateOutcome::measured(status_of(score < threshold), true, score, threshold),
+                |range| {
+                    let status = if range.score < threshold {
+                        GateStatus::Fail
+                    } else if range.lowest < threshold {
+                        GateStatus::Skipped
+                    } else {
+                        GateStatus::Pass
+                    };
+                    GateOutcome::measured(status, true, range.score, threshold)
+                },
             ),
         );
     }
@@ -972,6 +990,14 @@ pub(super) fn apply_regression(
 /// Reason for a skipped project-wide comparison.
 pub const SCOPED_REGRESSION: &str = "--changed-since or --workspace is active; regression check skipped \
                       (counts not comparable to full-project baseline)";
+
+/// Return true when `health-min-score` stood down because a penalty was not fully measured.
+#[must_use]
+pub fn min_score_unjudged(gates: Option<&GateOutcomes>) -> bool {
+    gates
+        .and_then(|gates| gates.get(&GateName::HealthMinScore))
+        .is_some_and(|gate| gate.status == GateStatus::Skipped && gate.observed.is_some())
+}
 
 /// Whether the run cannot judge the loaded baseline. An armed stale-baseline
 /// gate then fails the run with exit code 2, because the required comparison

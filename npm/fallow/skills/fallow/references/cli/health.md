@@ -72,6 +72,8 @@ Section flags (`--score`, `--trend`, `--file-scores`, `--hotspots`, `--ownership
 
 `--no-findings-gate` (`findings-gate: false` in the GitHub Action, `FALLOW_FINDINGS_GATE: "false"` in GitLab CI) reports `health-findings` with `enforced: false` while leaving explicit gates such as `--min-score` active. `--report-only` keeps every gate verdict with `enforced: false`. Input and comparison errors still exit 2. `--fail-on-findings` and `--ci` promote configured `warn` rules (including `untested-file` and `untested-export`) while rules set to `off` never gate. `--min-score` only adds `health-min-score` and does not disable `health-findings`, `--runtime-coverage`, or coverage-gap gates. When a failing run displays no finding row, stderr names the failed gate, blocking count, and `fallow health --complexity`. For gating only newly-introduced complexity, use `fallow audit --gate new-only`.
 
+`--min-score` with `--hotspots`, `--targets`, `--trend`, or `--save-snapshot` needs full Git history. Without Git history or on a shallow clone, the missing hotspot penalty (up to 10 points) can move the score below the limit. When that missing penalty can change the result, `health-min-score` reports `skipped` and the run exits 2 (also with `--report-only`). Check out full history (`fetch-depth: 0` or `GIT_DEPTH: "0"`), pass `--churn-file`, or remove `--hotspots`, `--targets`, `--trend`, and `--save-snapshot`.
+
 ## Examples
 
 ```bash

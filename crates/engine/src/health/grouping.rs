@@ -35,7 +35,6 @@ fallow_types::flag_set! {
     pub(super) struct HealthGroupingInputFlags {
         SCORE_REQUESTED,
         NEEDS_FILE_SCORES,
-        NEEDS_HOTSPOTS,
         SHOW_VITAL_SIGNS,
     }
 }
@@ -48,8 +47,8 @@ pub(super) struct HealthGroupingInput<'a> {
     /// Findings after the baseline filter and before `--top`.
     pub findings: &'a [ComplexityViolation],
     pub threshold_findings: &'a [fallow_output::InvalidThresholdOverrideFinding],
-    /// Ranked hotspots before `--top`.
-    pub hotspots: &'a [HotspotEntry],
+    /// Ranked hotspots before `--top`, when history was measured.
+    pub hotspots: Option<&'a [HotspotEntry]>,
     pub large_functions: &'a [LargeFunctionEntry],
     /// Refactoring targets before `--top`.
     pub targets: &'a [RefactoringTarget],
@@ -321,13 +320,15 @@ fn partition_lists<'a>(
             |p| &mut p.file_scores,
         );
     }
-    partition_into(
-        input.hotspots,
-        path_to_group,
-        partitions,
-        |h| &h.path,
-        |p| &mut p.hotspots,
-    );
+    if let Some(hotspots) = input.hotspots {
+        partition_into(
+            hotspots,
+            path_to_group,
+            partitions,
+            |h| &h.path,
+            |p| &mut p.hotspots,
+        );
+    }
     if input.lists.contains(GroupListSections::TARGETS) {
         partition_into(
             input.targets,
@@ -614,10 +615,7 @@ fn compute_partition_vital_signs(
             .flags
             .contains(HealthGroupingInputFlags::NEEDS_FILE_SCORES)
             .then_some(group_file_scores),
-        input
-            .flags
-            .contains(HealthGroupingInputFlags::NEEDS_HOTSPOTS)
-            .then_some(group_hotspots),
+        input.hotspots.is_some().then_some(group_hotspots),
         total_files,
         analysis_counts,
     );
@@ -1167,13 +1165,12 @@ mod tests {
             file_scores: &[],
             findings: &findings,
             threshold_findings: &[],
-            hotspots: &[],
+            hotspots: None,
             large_functions: &[],
             targets: &[],
             flags: fallow_types::flag_set!(HealthGroupingInputFlags {
                 SCORE_REQUESTED: true,
                 NEEDS_FILE_SCORES: false,
-                NEEDS_HOTSPOTS: false,
                 SHOW_VITAL_SIGNS: true,
             }),
             duplication_report: Some(&dup_report),

@@ -1661,6 +1661,7 @@ mod tests {
             changed_files_analyzed: None,
             judged_threshold_overrides: None,
             findings_gate: fallow_engine::health::HealthFindingsGate::default(),
+            unmeasured_score_points: 0.0,
         };
         crate::health::HealthResult {
             analysis,

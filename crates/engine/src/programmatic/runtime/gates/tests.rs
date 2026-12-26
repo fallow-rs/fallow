@@ -413,3 +413,45 @@ fn the_unresolved_types_note_counts_complete_queries_with_a_gap() {
     let clean = [meta(vec![query(0, SemanticCompleteness::Complete, 0)])];
     assert_eq!(super::unresolved_types_outcome(true, &clean), None);
 }
+
+#[test]
+fn health_min_score_uses_score_range_to_pass_skip_or_fail() {
+    use fallow_output::{GateName, GateStatus};
+
+    let check = |score, lowest| {
+        super::health_gate_outcomes(
+            &super::HealthGateInputs {
+                report_only: false,
+                min_score: Some((95.0, Some(super::ScoreRange { score, lowest }))),
+                min_severity: None,
+                coverage_gaps: None,
+                runtime_coverage: None,
+                baseline_staleness: None,
+                fail_on_stale_baseline: false,
+                blocking_findings: 0,
+                type_aware_meta: None,
+                parse_error: None,
+                stale_threshold_override: None,
+                unmatched_coverage: None,
+            },
+            None,
+            false,
+        )
+        .expect("health gates")
+    };
+
+    for (score, lowest, expected_status, expected_unjudged) in [
+        (100.0, 100.0, GateStatus::Pass, false),
+        (100.0, 90.0, GateStatus::Skipped, true),
+        (94.0, 84.0, GateStatus::Fail, false),
+    ] {
+        let gates = check(score, lowest);
+        let outcome = gates
+            .get(&GateName::HealthMinScore)
+            .expect("health-min-score");
+        assert_eq!(outcome.status, expected_status);
+        assert_eq!(outcome.observed, Some(score));
+        assert_eq!(outcome.threshold, Some(95.0));
+        assert_eq!(super::min_score_unjudged(Some(&gates)), expected_unjudged);
+    }
+}
