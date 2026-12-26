@@ -146,6 +146,7 @@ mod duplication_range_suppression_tests;
 mod duplication_sarif_parity_tests;
 mod duplication_source_diagnostics_tests;
 mod duplication_stale_suppression_tests;
+mod duplication_test_profile_tests;
 mod duplication_tests;
 mod duplication_trace_forms_tests;
 mod duplication_workspace_tests;

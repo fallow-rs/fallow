@@ -513,12 +513,6 @@ fn make_clone_group_with_fragment(
 pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationReport {
     DuplicationReport {
         clone_groups: groups,
-        near_clone_groups: Vec::new(),
-        test_harness_profile: None,
-        clone_families: vec![],
-        mirrored_directories: vec![],
-        range_marker_problems: Vec::new(),
-        stale_suppressions: Vec::new(),
         stats: DuplicationStats {
             total_files: 10,
             files_with_clones: 2,
@@ -535,6 +529,7 @@ pub(super) fn make_duplication_report(groups: Vec<CloneGroup>) -> DuplicationRep
             clone_groups_ignored: 0,
             near_candidates_skipped: 0,
         },
+        ..DuplicationReport::default()
     }
 }
 

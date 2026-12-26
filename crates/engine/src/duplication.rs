@@ -304,17 +304,28 @@ pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
 /// keeps describing the corpus the run measured.
 #[must_use]
 pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
-    duplication_stats(
-        &report.clone_groups,
-        CorpusTotals::of(&report.stats),
-        CarriedCounters {
-            clone_families: report.clone_families.len(),
-            clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
-            clone_groups_below_test_minimum: report.stats.clone_groups_below_test_minimum,
-            clone_groups_ignored: report.stats.clone_groups_ignored,
-            near_candidates_skipped: report.stats.near_candidates_skipped,
-        },
-    )
+    let carried = CarriedCounters {
+        clone_families: report.clone_families.len(),
+        clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
+        clone_groups_below_test_minimum: report.stats.clone_groups_below_test_minimum,
+        clone_groups_ignored: report.stats.clone_groups_ignored,
+        near_candidates_skipped: report.stats.near_candidates_skipped,
+    };
+    let totals = CorpusTotals::of(&report.stats);
+    let Some(profile) = &report.test_harness_profile else {
+        return duplication_stats(&report.clone_groups, totals, carried);
+    };
+    let mut coverage = CloneCoverage::default();
+    for group in &report.clone_groups {
+        coverage.add_group(
+            group
+                .instances
+                .iter()
+                .filter(|instance| !profile.test_files.contains(&instance.file)),
+            group.token_count,
+        );
+    }
+    coverage.into_stats(totals, carried)
 }
 
 /// Compare JS/TS sources for audit-safe reuse of the current analysis at base.

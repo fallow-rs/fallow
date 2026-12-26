@@ -715,6 +715,11 @@ pub struct TestHarnessDuplicationProfile {
     pub near_clone_groups: Vec<CloneGroup>,
     /// Aggregate duplication statistics measured across test files only.
     pub stats: DuplicationStats,
+    /// Test-side file paths in the analyzed corpus, used to exclude test
+    /// instances of `mixed` clone groups when recomputing production coverage.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub test_files: rustc_hash::FxHashSet<PathBuf>,
 }
 
 impl Default for TestHarnessDuplicationProfile {
@@ -724,6 +729,7 @@ impl Default for TestHarnessDuplicationProfile {
             clone_groups: Vec::new(),
             near_clone_groups: Vec::new(),
             stats: DuplicationStats::default(),
+            test_files: rustc_hash::FxHashSet::default(),
         }
     }
 }
@@ -757,7 +763,7 @@ pub struct DuplicationReport {
     /// Report-only, non-gating test-harness duplication summary and clone
     /// groups. Present only when `duplication.tests.profile` is `"report-only"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test_harness_profile: Option<TestHarnessDuplicationProfile>,
+    pub test_harness_profile: Option<Box<TestHarnessDuplicationProfile>>,
 }
 
 /// A `fallow-ignore-start` or `fallow-ignore-end` marker with a problem, in
@@ -793,6 +799,22 @@ impl DuplicationReport {
             )
             .filter(|level| *level == Some(crate::output_dead_code::EffectiveSeverity::Error))
             .count()
+    }
+
+    /// Iterate every clone-group slice in the report: production groups,
+    /// near-miss groups, and any report-only test-harness groups.
+    pub fn all_group_slices(&self) -> impl Iterator<Item = &[CloneGroup]> {
+        [
+            self.clone_groups.as_slice(),
+            self.near_clone_groups.as_slice(),
+        ]
+        .into_iter()
+        .chain(self.test_harness_profile.iter().flat_map(|profile| {
+            [
+                profile.clone_groups.as_slice(),
+                profile.near_clone_groups.as_slice(),
+            ]
+        }))
     }
 
     /// Apply a report scope to both counted and advisory groups.

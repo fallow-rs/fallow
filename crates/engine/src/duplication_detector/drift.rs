@@ -100,20 +100,17 @@ fn tokenize_instance_raw(
     exact: ResolvedNormalization,
 ) -> Vec<u64> {
     let fragment = instance.identity_fragment();
-    let mut tokens = tokenize_fragment(&instance.file, fragment, strategy);
-    if tokens.tokens.is_empty() && !fragment.trim().is_empty() {
+    let mut tokens = tokenize_fragment(&instance.file, fragment, strategy).tokens;
+    if tokens.is_empty() && !fragment.trim().is_empty() {
         let wrapped = format!("function __fallow_drift__() {{\n{fragment}\n}}");
-        tokens = tokenize_fragment(&instance.file, &wrapped, strategy);
+        tokens = tokenize_fragment(&instance.file, &wrapped, strategy).tokens;
     }
-    if !tokens.tokens.is_empty() {
-        return normalize_and_hash_resolved(&tokens.tokens, exact)
-            .into_iter()
-            .map(|token| token.hash)
-            .collect();
+    if tokens.is_empty() && !fragment.trim().is_empty() {
+        tokens = super::tokenize::tokenize_unparsed_fragment(fragment);
     }
-    fragment
-        .split_whitespace()
-        .map(|part| xxhash_rust::xxh3::xxh3_64(part.as_bytes()))
+    normalize_and_hash_resolved(&tokens, exact)
+        .into_iter()
+        .map(|token| token.hash)
         .collect()
 }
 
@@ -210,6 +207,28 @@ mod tests {
             ],
             token_count: 10,
             line_count: 4,
+            ..CloneGroup::default()
+        };
+        annotate_group_drift(&mut group);
+        assert!(!group.drifted);
+        assert_eq!(group.drift_score, None);
+    }
+
+    #[test]
+    fn identical_class_methods_differing_only_by_comment_are_not_drifted() {
+        let mut group = CloneGroup {
+            instances: vec![
+                instance(
+                    "src/a.ts",
+                    "async load(id: string): Promise<number> {\n  // fetch from store\n  const item = await this.fetch(id);\n  return item.value + 1;\n}",
+                ),
+                instance(
+                    "src/b.ts",
+                    "async load(id: string): Promise<number> {\n  /* different comment */\n  const item = await this.fetch(id);\n  return item.value + 1;\n}",
+                ),
+            ],
+            token_count: 20,
+            line_count: 5,
             ..CloneGroup::default()
         };
         annotate_group_drift(&mut group);
