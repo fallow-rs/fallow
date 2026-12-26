@@ -14,8 +14,7 @@
 use rustc_hash::FxHashMap;
 use syn::visit::{self, Visit};
 
-use super::selection_key_guard_tests::{is_cfg_test, test_sources};
-use crate::architecture_boundaries::rust_sources_under;
+use super::selection_key_guard_tests::is_cfg_test;
 
 /// A production file that still loads the config outside the resolver.
 struct OpenSite {
@@ -106,41 +105,21 @@ fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
     }
 }
 
-fn load_calls(source_path: &str) -> usize {
-    let root = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .join("../..");
-    let source = std::fs::read_to_string(root.join(source_path))
-        .unwrap_or_else(|error| panic!("read {source_path}: {error}"));
-    if !["load_config", "from_resolved_config", "config_for_project"]
+pub(super) fn may_match(source: &str) -> bool {
+    ["load_config", "from_resolved_config", "config_for_project"]
         .iter()
         .any(|needle| source.contains(needle))
-    {
-        return 0;
-    }
-    let file =
-        syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {source_path}: {error}"));
+}
+
+pub(super) fn load_calls_in_file(file: &syn::File) -> usize {
     let mut visitor = LoadCallVisitor::default();
-    visitor.visit_file(&file);
+    visitor.visit_file(file);
     visitor.calls
 }
 
-#[test]
-fn no_cli_production_file_loads_config_outside_the_resolver() {
-    let test_sources = test_sources();
-    let mut found = FxHashMap::default();
-    for source_path in rust_sources_under(["crates/cli/src"]) {
-        if test_sources.contains(&source_path) {
-            continue;
-        }
-        let calls = load_calls(&source_path);
-        if calls > 0 {
-            found.insert(source_path, calls);
-        }
-    }
+pub(super) fn verify_open_sites(found: &FxHashMap<String, usize>) -> Vec<String> {
     let mut mismatches = Vec::new();
-    for (path, calls) in &found {
+    for (path, calls) in found {
         match OPEN_SITES.iter().find(|site| site.path == path) {
             Some(site) if site.calls == *calls => {}
             Some(site) => mismatches.push(format!(
@@ -161,5 +140,23 @@ fn no_cli_production_file_loads_config_outside_the_resolver() {
         }
     }
     mismatches.sort();
-    assert!(mismatches.is_empty(), "{mismatches:#?}");
+    mismatches
+}
+
+#[test]
+fn the_visitor_counts_config_loads_in_production_code_only() {
+    let source = r"
+        fn load() {
+            let _ = load_config();
+            let _ = AnalysisSession::from_resolved_config(cfg);
+            let _ = config_for_project_with_root(root);
+        }
+        #[cfg(test)]
+        fn in_test() {
+            let _ = load_config_file();
+        }
+    ";
+    assert!(may_match(source));
+    let file = syn::parse_file(source).expect("parse");
+    assert_eq!(load_calls_in_file(&file), 3);
 }

@@ -22,8 +22,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use rustc_hash::FxHashMap;
 use syn::visit::{self, Visit};
 
-use super::selection_key_guard_tests::{is_cfg_test, test_sources};
-use crate::architecture_boundaries::rust_sources_under;
+use super::selection_key_guard_tests::is_cfg_test;
 
 /// A production file that may name a run variable.
 struct NameOwner {
@@ -166,8 +165,12 @@ const NAME_CONSTANTS: &[&str] = &[
 const NAME_PATHS: &[[&str; 2]] = &[["EnvVar", "name"], ["ProductionEnv", "from_lookup"]];
 
 /// The name of each run variable.
-fn run_variable_names() -> Vec<&'static str> {
+pub(super) fn run_variable_names() -> Vec<&'static str> {
     EnvVar::ALL.into_iter().map(EnvVar::name).collect()
+}
+
+pub(super) fn quoted_variable_names(variables: &[&'static str]) -> Vec<String> {
+    variables.iter().map(|name| format!("\"{name}\"")).collect()
 }
 
 struct NameVisitor {
@@ -326,57 +329,37 @@ fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
     }
 }
 
-/// The number of run variable names in the production code of `source`.
-fn variable_names(source: &str) -> usize {
-    variable_names_with(source, &run_variable_names())
+pub(super) fn may_match(source: &str, quoted_variables: &[String]) -> bool {
+    quoted_variables.iter().any(|name| source.contains(name))
+        || NAME_CONSTANTS.iter().any(|name| source.contains(name))
+        || NAME_PATHS
+            .iter()
+            .any(|[owner, item]| source.contains(owner) && source.contains(item))
 }
 
-fn variable_names_with(source: &str, variables: &[&'static str]) -> usize {
-    let may_name_variable = variables.iter().any(|name| source.contains(name))
-        || NAME_CONSTANTS.iter().any(|name| source.contains(name))
-        || NAME_PATHS.iter().any(|[owner, _]| source.contains(owner));
-    if !may_name_variable {
-        return 0;
-    }
-    let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse: {error}"));
+pub(super) fn variable_names_in_file(file: &syn::File, variables: &[&'static str]) -> usize {
     let mut visitor = NameVisitor {
         variables: variables.to_vec(),
         names: 0,
     };
-    visitor.visit_file(&file);
+    visitor.visit_file(file);
     visitor.names
 }
 
-fn production_sources() -> Vec<String> {
-    let test_sources = test_sources();
-    rust_sources_under(["crates"])
-        .into_iter()
-        .filter(|path| path.split('/').nth(2) == Some("src"))
-        .filter(|path| !test_sources.contains(path))
-        .collect()
-}
-
-fn read_source(source_path: &str) -> String {
-    let root = std::path::PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
-    )
-    .join("../..");
-    std::fs::read_to_string(root.join(source_path))
-        .unwrap_or_else(|error| panic!("read {source_path}: {error}"))
-}
-
-#[test]
-fn only_the_owners_name_a_run_variable() {
+/// The number of run variable names in the production code of `source`.
+fn variable_names(source: &str) -> usize {
     let variables = run_variable_names();
-    let mut found = FxHashMap::default();
-    for source_path in production_sources() {
-        let names = variable_names_with(&read_source(&source_path), &variables);
-        if names > 0 {
-            found.insert(source_path, names);
-        }
+    let quoted = quoted_variable_names(&variables);
+    if !may_match(source, &quoted) {
+        return 0;
     }
+    let file = syn::parse_file(source).unwrap_or_else(|error| panic!("parse: {error}"));
+    variable_names_in_file(&file, &variables)
+}
+
+pub(super) fn verify_name_owners(found: &FxHashMap<String, usize>) -> Vec<String> {
     let mut mismatches = Vec::new();
-    for (path, names) in &found {
+    for (path, names) in found {
         match NAME_OWNERS.iter().find(|owner| owner.path == path) {
             Some(owner) if owner.names == *names => {}
             Some(owner) => mismatches.push(format!(
@@ -397,7 +380,7 @@ fn only_the_owners_name_a_run_variable() {
         }
     }
     mismatches.sort();
-    assert!(mismatches.is_empty(), "{mismatches:#?}");
+    mismatches
 }
 
 #[test]
