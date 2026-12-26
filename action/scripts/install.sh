@@ -94,12 +94,45 @@ parse_fallow_version() {
   fi
 }
 
+CONFIG_SHOW_CAUSE=""
+
+extract_config_show_cause() {
+  local stdout_text="$1" err_file="$2"
+  node -e '
+const fs = require("node:fs");
+const stdout = process.argv[1] || "";
+const errFile = process.argv[2] || "";
+let cause = "";
+try {
+  const parsed = JSON.parse(stdout);
+  if (parsed && typeof parsed === "object" && parsed.error === true && typeof parsed.message === "string") {
+    cause = parsed.message;
+  }
+} catch {}
+if (!cause && errFile) {
+  try {
+    cause = fs.readFileSync(errFile, "utf8");
+  } catch {}
+}
+const cleaned = cause.replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "").trim().slice(0, 2000);
+process.stdout.write(cleaned);
+' "$stdout_text" "$err_file"
+}
+
 resolved_type_aware_enabled() {
-  local root="$1" explicit="$2" resolved=""
+  local root="$1" explicit="$2" resolved="" err_file="" rc=0
+  CONFIG_SHOW_CAUSE=""
   command -v fallow > /dev/null 2>&1 || return 2
   local args=(config show --root "$root" --quiet)
   [ -n "$explicit" ] && args+=(--config "$explicit")
-  resolved="$(fallow "${args[@]}" 2> /dev/null)" || return 2
+  err_file="$(mktemp "${RUNNER_TEMP:-/tmp}/fallow-config-show.XXXXXX")"
+  resolved="$(fallow "${args[@]}" 2> "$err_file")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    CONFIG_SHOW_CAUSE="$(extract_config_show_cause "$resolved" "$err_file" || true)"
+    rm -f "$err_file"
+    return 2
+  fi
+  rm -f "$err_file"
   printf '%s' "$resolved" | node -e '
 let input = "";
 process.stdin.on("data", (chunk) => { input += chunk; });
@@ -122,7 +155,14 @@ auto_type_aware_enabled() {
   case "$status" in
     0) return 0 ;;
     1) return 1 ;;
-    *) echo "::error::fallow config show could not resolve the project config."; exit 2 ;;
+    *)
+      if [ -n "$CONFIG_SHOW_CAUSE" ]; then
+        echo "::error::Fallow cannot load the project config. $(escape_command_data "$CONFIG_SHOW_CAUSE")"
+      else
+        echo "::error::Fallow cannot load the project config. Run 'fallow config show' in the project to see the error."
+      fi
+      exit 2
+      ;;
   esac
 }
 

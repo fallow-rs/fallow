@@ -86,8 +86,8 @@ const NAME_OWNERS: &[NameOwner] = &[
     },
     NameOwner {
         path: "crates/cli/src/removed_options.rs",
-        names: 2,
-        why: "the migration table of removed names does not read the process environment",
+        names: 4,
+        why: "the migration table of removed names and replacements does not read the process environment",
     },
     NameOwner {
         path: "crates/cli/src/schema/environment.rs",
