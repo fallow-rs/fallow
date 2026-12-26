@@ -328,6 +328,16 @@ impl ModuleInfoExtractor {
         name: &str,
         init: &Expression<'_>,
     ) {
+        if let Expression::Identifier(alias) = init.get_inner_expression()
+            && let Some((origin_span, path)) =
+                self.bound_module_relative_path_with_span(alias.name.as_str())
+        {
+            let depth = self.nested_declaration_stack.len();
+            self.const_specifiers
+                .module_paths
+                .insert(name.to_string(), (depth, origin_span, path));
+            return;
+        }
         if let Some(path) = self
             .module_relative_path(init)
             .or_else(|| self.module_relative_url(init))
@@ -667,5 +677,38 @@ mod tests {
             kinds.contains(&ImportLoadKind::AssetReference),
             "readFileSync reference must be AssetReference: {kinds:?}"
         );
+    }
+
+    #[test]
+    fn file_read_on_aliased_path_binding_replaces_origin_reference() {
+        let source = r#"
+            import { readFileSync } from "node:fs";
+            import { join } from "node:path";
+            const p = join(__dirname, "run.js");
+            const q = p;
+            readFileSync(q, "utf8");
+        "#;
+        let info = parse_source_to_module(
+            fallow_types::discover::FileId(0),
+            Path::new("test.ts"),
+            source,
+            0,
+            false,
+        );
+        let run_imports: Vec<_> = info
+            .dynamic_imports
+            .iter()
+            .filter(|imp| imp.source == "./run.js")
+            .collect();
+        assert_eq!(run_imports.len(), 1, "got: {run_imports:?}");
+        let kind = info.semantic_facts.iter().find_map(|fact| match fact {
+            SemanticFact::ImportLoadKindOverride(ov)
+                if ov.span_start == run_imports[0].span.start =>
+            {
+                Some(ov.kind)
+            }
+            _ => None,
+        });
+        assert_eq!(kind, Some(ImportLoadKind::AssetReference));
     }
 }

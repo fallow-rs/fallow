@@ -63,7 +63,9 @@ pub(super) fn credit_config_modules(
             values.extend(ast.string(&[option.key]));
         }
         for value in values {
-            if value.starts_with(ROOT_DIR_TOKEN) {
+            if value.starts_with(ROOT_DIR_TOKEN)
+                || (is_local_module_specifier(&value) && !Path::new(&value).is_absolute())
+            {
                 for dir in effective_roots {
                     credit_module(option, &value, dir, result);
                 }
@@ -315,10 +317,16 @@ mod tests {
         let config_path = root.join("jest.config.cjs");
         let config_source = r#"module.exports = {
                 rootDir: "./other",
-                snapshotSerializers: ["<rootDir>/serializer.js"],
+                snapshotSerializers: ["<rootDir>/serializer.js", "./relative-serializer.js"],
             };"#;
         std::fs::write(&config_path, config_source).expect("write jest.config.cjs");
         let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
-        assert_eq!(result.setup_files, [root.join("live/serializer.js")]);
+        assert_eq!(
+            result.setup_files,
+            [
+                root.join("live/serializer.js"),
+                root.join("live/relative-serializer.js"),
+            ]
+        );
     }
 }

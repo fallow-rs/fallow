@@ -1683,6 +1683,7 @@ gate_write_finish_token() {
   tok_seen=0
   tok_quoted=0
   [ "$seen" -eq 1 ] || return 0
+  gw_pipe_pending=0
 
   if [ "$seg_after_redir" -eq 2 ]; then
     seg_after_redir=0
@@ -2110,7 +2111,7 @@ gate_quoted_write() {
   local quote="" param_depth=0 case_depth=0
   local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0
   local seg_state=cmd seg_wrapper="" seg_skip=0 seg_need_arg=0 seg_after_redir=0
-  local cmd_has_write=0 cmd_has_git=0 gw_hit=0 gw_deferred_write=0
+  local cmd_has_write=0 cmd_has_git=0 gw_hit=0 gw_deferred_write=0 gw_pipe_pending=0
   local in_hd=0 hd_idx=0 gw_hd_next_strip=0 hd_line_end hd_line hd_body_end hd_prefix hd_matched
   local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
   local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
@@ -2342,7 +2343,9 @@ gate_quoted_write() {
         seg_skip=0
         seg_need_arg=0
         seg_after_redir=0
-        gw_deferred_write=0
+        if [ "$gw_pipe_pending" -eq 0 ]; then
+          gw_deferred_write=0
+        fi
         if [ "${#gw_hd_delim[@]}" -gt 0 ] && [ "${#quote_stack[@]}" -eq 0 ]; then
           in_hd=1
           hd_idx=0
@@ -2361,6 +2364,7 @@ gate_quoted_write() {
         seg_need_arg=0
         seg_after_redir=0
         gw_deferred_write=0
+        gw_pipe_pending=0
         ;;
       '&')
         gate_write_finish_token
@@ -2370,12 +2374,19 @@ gate_quoted_write() {
         seg_need_arg=0
         seg_after_redir=0
         gw_deferred_write=0
+        gw_pipe_pending=0
         ;;
       '|')
         gate_write_finish_token
         if [ "${cmd:i+1:1}" = '|' ]; then
           i=$((i + 1))
           gw_deferred_write=0
+          gw_pipe_pending=0
+        elif [ "${cmd:i+1:1}" = '&' ]; then
+          i=$((i + 1))
+          gw_pipe_pending=1
+        else
+          gw_pipe_pending=1
         fi
         seg_state=cmd
         seg_wrapper=""

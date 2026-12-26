@@ -198,7 +198,7 @@ fn resolve_exports_target<'a>(
         let Some((prefix, suffix)) = pattern.split_once('*') else {
             continue;
         };
-        if suffix.contains('*') || key.len() < prefix.len() + suffix.len() {
+        if suffix.contains('*') || key.len() <= prefix.len() + suffix.len() {
             continue;
         }
         if key.starts_with(prefix) && key.ends_with(suffix) {
@@ -612,6 +612,22 @@ mod tests {
                 ("node_modules/pkg/index.js", "exports.foo = 2;"),
                 (
                     "node_modules/pkg/types/foo.d.ts",
+                    "export interface Item { id: number }",
+                ),
+                ("node_modules/pkg/dist/foo.js", "export const Item = 1;"),
+            ],
+            false,
+        ),
+        (
+            "wildcard exports pattern requires non-empty capture",
+            "pkg/foo",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "exports": { "./foo*": "./types/index.d.ts", "./*": "./dist/*.js" } }"#,
+                ),
+                (
+                    "node_modules/pkg/types/index.d.ts",
                     "export interface Item { id: number }",
                 ),
                 ("node_modules/pkg/dist/foo.js", "export const Item = 1;"),
