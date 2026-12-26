@@ -3441,6 +3441,27 @@ fn run_with_baseline(root: &std::path::Path, extra: &[&str]) -> crate::common::C
 }
 
 #[test]
+fn a_shared_baseline_path_reports_new_findings_then_accepts_the_full_set() {
+    let dir = rotted_baseline_project(1, 2);
+    let path = dir.path().join("baseline.json");
+    let args = [
+        "--format",
+        "json",
+        "--quiet",
+        "--save-baseline",
+        path.to_str().unwrap(),
+    ];
+    for (code, count) in [(1, 1), (0, 0)] {
+        let output = run_with_baseline(dir.path(), &args);
+        assert_eq!(output.code, code, "{}", output.stdout);
+        assert_eq!(parse_json(&output)["total_findings"], count);
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(run_with_baseline(dir.path(), &args).code, 2);
+    assert!(!path.exists());
+}
+
+#[test]
 fn partially_stale_dead_code_baseline_warns_on_human_output() {
     let project = rotted_baseline_project(4, 2);
     let output = run_with_baseline(project.path(), &[]);

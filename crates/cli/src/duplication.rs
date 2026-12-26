@@ -7,12 +7,11 @@ use fallow_engine::duplication::apply_clone_severities;
 use fallow_types::duplication::{DefaultIgnoreSkips, DuplicationReport};
 
 use self::baseline_file::apply_duplication_baseline;
-use crate::baseline::DuplicationBaselineData;
 use crate::baseline_gate::refuse_save_before_analysis;
 use crate::check::resolve_workspace_scope;
 use crate::report::{self, ReportContextFlags};
 use crate::{error::emit_input_error, exit_codes::INVALID_INPUT};
-use fallow_engine::baseline::{BaselineFile, BaselineKind, BaselineSettings};
+use fallow_engine::baseline::BaselineKind;
 use fallow_engine::{duplication::apply_top, workspace_scope::WorkspaceScope};
 
 #[path = "duplication_flags.rs"]
@@ -374,7 +373,6 @@ fn execute_duplication_inner(
 
     let unfiltered_report =
         analysis::unfiltered_for_health(&report, opts, effective_changed_files, &change_scope);
-    save_duplication_baseline(&report, &config, opts)?;
     let baseline_staleness =
         apply_duplication_baseline(&mut report, &config, opts, effective_changed_files)?;
     apply_clone_severities(&mut report, &config, opts.run.run().command());
@@ -399,52 +397,6 @@ fn execute_duplication_inner(
         baseline_staleness,
         unfiltered_report,
     })
-}
-
-fn save_duplication_baseline(
-    report: &DuplicationReport,
-    config: &ResolvedConfig,
-    opts: &DuplicationOptions<'_>,
-) -> Result<(), ExitCode> {
-    let Some(path) = opts.save_baseline_path else {
-        return Ok(());
-    };
-
-    let mut file = BaselineFile::for_update(&config.root, path, BaselineKind::Duplication)
-        .map_err(|message| emit_input_error(&message, opts.output))?;
-    let mut data = DuplicationBaselineData::from_report(report, &config.root);
-    data.settings = BaselineSettings::duplication(&config.duplication, config.production());
-    file.duplication = Some(data);
-    let json = serde_json::to_string_pretty(&file).map_err(|error| {
-        emit_input_error(
-            &format!("failed to serialize duplication baseline: {error}"),
-            opts.output,
-        )
-    })?;
-    match fallow_engine::write_guard::replace_file(
-        path,
-        json.as_bytes(),
-        fallow_engine::write_guard::WriteTarget::Path,
-    ) {
-        Ok(()) => {}
-        Err(e) if e.is_directory() => {
-            return Err(emit_input_error(
-                &format!("failed to create duplication baseline directory: {e}"),
-                opts.output,
-            ));
-        }
-        Err(e) => {
-            return Err(emit_input_error(
-                &format!("failed to write duplication baseline: {e}"),
-                opts.output,
-            ));
-        }
-    }
-    if !opts.flags.contains(DuplicationFlags::QUIET) {
-        errln!("Saved duplication baseline to {}", path.display());
-    }
-    fallow_engine::baseline_location::warn_if_in_cache_dir(path, &config.cache_dir, &config.root);
-    Ok(())
 }
 
 #[path = "duplication_analysis.rs"]

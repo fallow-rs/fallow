@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use fallow_config::OutputFormat;
-use fallow_engine::programmatic::ArchitectureSelection;
+use fallow_engine::programmatic::gates::CountScope;
 use fallow_types::results::AnalysisResults;
 
 use super::counts::{
@@ -69,7 +69,7 @@ fn save_regression_baseline(
     save_regression_baseline_with_identity(
         path,
         root,
-        check_counts,
+        check_counts.map(|counts| (counts.clone(), &[][..])),
         duplication_counts,
         output,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
@@ -85,7 +85,7 @@ fn save_regression_baseline(
 pub fn save_regression_baseline_with_identity(
     path: &Path,
     root: &Path,
-    check_counts: Option<&CheckCounts>,
+    check: Option<(CheckCounts, &[String])>,
     duplication_counts: Option<&DuplicationCounts>,
     output: OutputFormat,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
@@ -102,7 +102,8 @@ pub fn save_regression_baseline_with_identity(
         timestamp: chrono_now(),
         git_sha: current_git_sha(root),
         analysis_identity: analysis_identity.clone(),
-        dead_code: check_counts.cloned(),
+        count_settings: check.as_ref().map(|(_, settings)| settings.to_vec()),
+        dead_code: check.map(|(counts, _)| counts),
         duplication: duplication_counts.cloned(),
         entry_weight,
         flags,
@@ -134,6 +135,9 @@ pub fn save_flags_regression_baseline(
             fallow_types::semantic::SemanticAnalysisIdentity::syntactic,
             |existing| existing.analysis_identity.clone(),
         ),
+        count_settings: existing
+            .as_ref()
+            .and_then(|saved| saved.count_settings.clone()),
         dead_code: existing
             .as_ref()
             .and_then(|existing| existing.dead_code.clone()),
@@ -369,8 +373,8 @@ fn compare_check_regression(
         opts,
         config_baseline,
         &fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-        "dead-code",
-        ArchitectureSelection::All,
+        Some("dead-code"),
+        &CountScope::from(fallow_engine::programmatic::ArchitectureSelection::All),
     )
 }
 
@@ -379,8 +383,8 @@ pub fn compare_check_regression_with_identity(
     opts: &RegressionOpts<'_>,
     config_baseline: Option<&fallow_config::RegressionBaseline>,
     analysis_identity: &fallow_types::semantic::SemanticAnalysisIdentity,
-    command: &str,
-    architecture: ArchitectureSelection,
+    command: Option<&str>,
+    scope: &CountScope,
 ) -> Result<Option<RegressionOutcome>, ExitCode> {
     if !opts.fail_on_regression {
         return Ok(None);
@@ -404,7 +408,7 @@ pub fn compare_check_regression_with_identity(
         },
         args: opts.args,
     };
-    let baseline_counts = if let Some(baseline_path) = opts.regression_baseline_file {
+    let (baseline_counts, settings) = if let Some(baseline_path) = opts.regression_baseline_file {
         let baseline = load_regression_baseline_for(baseline_path, opts.output, command)?;
         ensure_regression_identity(
             &baseline.analysis_identity,
@@ -423,7 +427,12 @@ pub fn compare_check_regression_with_identity(
                 opts.output,
             ));
         };
-        counts
+        if baseline.count_settings.is_none() && !opts.quiet {
+            errln!(
+                "Note: the regression baseline has no count_settings. Fallow cannot verify that the count settings match."
+            );
+        }
+        (counts, baseline.count_settings)
     } else if let Some(config_baseline) = config_baseline {
         ensure_regression_identity(
             &config_baseline.analysis_identity,
@@ -432,7 +441,7 @@ pub fn compare_check_regression_with_identity(
             opts.output,
             command,
         )?;
-        CheckCounts::from_config_baseline(config_baseline)
+        (CheckCounts::from_config_baseline(config_baseline), None)
     } else {
         return Err(emit_input_error(
             &format!(
@@ -450,15 +459,19 @@ pub fn compare_check_regression_with_identity(
         ));
     };
 
-    fallow_engine::programmatic::gates::compare_counts(
-        results,
-        baseline_counts,
-        opts.tolerance,
-        opts.regression_baseline_file.is_none(),
-        architecture,
-    )
-    .map(Some)
-    .map_err(|message| emit_input_error(message, opts.output))
+    scope
+        .compare(
+            results,
+            baseline_counts,
+            settings.as_deref(),
+            opts.tolerance,
+            opts.regression_baseline_file.is_none(),
+        )
+        .map(Some)
+        .map_err(|message| {
+            let hint = command.save_hint("Save the counts with", opts.regression_baseline_file);
+            emit_input_error(&format!("{message} {hint}"), opts.output)
+        })
 }
 
 fn ensure_regression_identity(
@@ -524,7 +537,7 @@ mod tests {
 
     fn check_command(name: &str) -> BaselineCommand<'_> {
         BaselineCommand::Check {
-            name,
+            name: Some(name),
             mode: fallow_types::semantic::SemanticAnalysisMode::Syntactic,
             args: RegressionArgs::default(),
         }
@@ -556,6 +569,7 @@ mod tests {
             timestamp: chrono_now(),
             git_sha: None,
             analysis_identity: fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
+            count_settings: None,
             dead_code: None,
             duplication: None,
             entry_weight: None,
@@ -635,6 +649,7 @@ mod tests {
             boundary_coverage_violations: 0,
             boundary_call_violations: 0,
             policy_violations: 0,
+            ..CheckCounts::default()
         };
         let duplication = DuplicationCounts {
             clone_groups: 4,
@@ -1233,7 +1248,7 @@ mod tests {
             0,
             "2.0.0",
             BaselineCommand::Check {
-                name: "dead-code",
+                name: Some("dead-code"),
                 mode: fallow_types::semantic::SemanticAnalysisMode::TypeAware,
                 args: RegressionArgs::from(&cli),
             },

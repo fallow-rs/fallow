@@ -526,7 +526,9 @@ ensure_changed_since_merge_base() {
 fallow_scope_check_config_change() {
   local root="${INPUT_ROOT:-.}" config changed_config limit
   local -a words=()
-  read -ra words <<< "${INPUT_ARGS:-}"
+  if [ -n "${INPUT_ARGS:-}" ]; then
+    read -ra words <<< "${INPUT_ARGS//[$'\r\n']/ }"
+  fi
   read_run_args --only-analyses "${INPUT_ONLY_ANALYSES:-}" --skip-analyses "${INPUT_SKIP_ANALYSES:-}" \
     ${INPUT_SAVE_BASELINE:+--save-baseline} ${words[@]+"${words[@]}"}
   config="${INPUT_CONFIG:-$RUN_CONFIG}"

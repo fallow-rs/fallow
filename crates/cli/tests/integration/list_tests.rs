@@ -1147,7 +1147,15 @@ fn entry_weight_growth_is_report_only_unless_fail_on_regression_is_set() {
     );
     assert_eq!(row["new_eager_packages"], serde_json::json!(["react"]));
 
-    let gated = run_entry_weight(&["--regression-baseline", &baseline, "--fail-on-regression"]);
+    let before = std::fs::read(&baseline).unwrap();
+    let gated = run_entry_weight(&[
+        "--regression-baseline",
+        &baseline,
+        "--fail-on-regression",
+        "--save-regression-baseline",
+        &baseline,
+    ]);
+    assert_eq!(std::fs::read(&baseline).unwrap(), before);
     assert_eq!(gated.code, 1, "stderr: {}", gated.stderr);
     assert_eq!(parse_json(&gated)["exit_code"], gated.code);
 
@@ -1170,6 +1178,25 @@ fn entry_weight_growth_is_report_only_unless_fail_on_regression_is_set() {
         "5%",
     ]);
     assert_eq!(percent.code, 0, "5% of the baseline bytes allows 100 bytes");
+
+    let update = [
+        "--regression-baseline",
+        &baseline,
+        "--save-regression-baseline",
+        &baseline,
+    ];
+    let advisory =
+        run_entry_weight(&[&update[..], &["--fail-on-regression", "--report-only"]].concat());
+    assert_eq!(advisory.code, 0, "{}", advisory.stderr);
+    assert_eq!(fs::read(&baseline).unwrap(), before);
+    let accepted = run_entry_weight(&update);
+    assert_eq!(accepted.code, 0, "{}", accepted.stderr);
+    let next = run_entry_weight(&["--regression-baseline", &baseline, "--fail-on-regression"]);
+    assert_eq!(next.code, 0, "{}", next.stderr);
+    assert_eq!(
+        parse_json(&next)["entry_weight"]["regression"]["exceeded"],
+        false
+    );
 }
 
 #[test]
@@ -1178,7 +1205,7 @@ fn entry_weight_baseline_save_keeps_the_saved_finding_counts() {
     let path = dir.path().join("regression-baseline.json");
     fs::write(
         &path,
-        r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","dead_code":{"total_findings":3,"unused_files":3}}"#,
+        r#"{"schema_version":3,"fallow_version":"0.0.0","timestamp":"t","count_settings":["production"],"dead_code":{"total_findings":3,"unused_files":3}}"#,
     )
     .unwrap();
     let save = run_entry_weight(&["--save-regression-baseline", &path.to_string_lossy()]);
@@ -1186,6 +1213,7 @@ fn entry_weight_baseline_save_keeps_the_saved_finding_counts() {
     let saved: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["dead_code"]["total_findings"], 3);
+    assert_eq!(saved["count_settings"], serde_json::json!(["production"]));
     assert!(saved["entry_weight"]["entries"].is_array());
 }
 

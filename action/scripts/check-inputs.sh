@@ -15,7 +15,10 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/input-rules.sh"
 check_input_rules action "${INPUT_COMMAND:-}"
 
 # An argument after `--` is a path, not an option.
-read -ra CHECKED_ARGS <<< "${INPUT_ARGS:-}"
+CHECKED_ARGS=()
+if [ -n "${INPUT_ARGS:-}" ]; then
+  read -ra CHECKED_ARGS <<< "${INPUT_ARGS//[$'\r\n']/ }"
+fi
 for checked_arg in ${CHECKED_ARGS[@]+"${CHECKED_ARGS[@]}"}; do
   case "$checked_arg" in
     --) break ;;

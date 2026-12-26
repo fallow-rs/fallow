@@ -562,7 +562,7 @@ fn recovery_keeps_the_selected_rules_and_entry_exports() {
 /// A v3 regression total can include used packages. That allowance can hide
 /// a new unused package even when the current run has no misplaced packages.
 #[test]
-fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
+fn unused_deps_ignores_saved_misplaced_packages() {
     let dir = crate::common::copy_fixture("type-only-deps");
     let root = dir.path();
     let both = [
@@ -585,8 +585,10 @@ fn unused_deps_rejects_regression_counts_that_include_misplaced_packages() {
     assert_eq!(compatible.code, 0, "{}", compatible.stdout);
     std::fs::write(root.join("src/index.ts"), "import 'express';\n").unwrap();
     let narrow = run(root, &both[..3], &gate);
-    assert_eq!(narrow.code, 2, "{}", narrow.stdout);
-    assert!(error_message(&narrow).contains("--only-rules unused-deps,misplaced-deps"));
+    assert_eq!(narrow.code, 1, "{}", narrow.stdout);
+    let json = parse_json(&narrow);
+    assert_eq!(json["regression"]["baseline_total"], 0);
+    assert_eq!(json["regression"]["current_total"], 1);
 }
 
 #[test]
@@ -695,4 +697,171 @@ fn schema_two_recovery_from_another_directory_targets_the_file_that_was_read() {
     let upgraded: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(upgraded["schema_version"], 3);
+}
+
+const COMPARE: [&str; 3] = [
+    "--fail-on-regression",
+    "--regression-baseline",
+    "counts.json",
+];
+const SAVE: [&str; 2] = ["--save-regression-baseline", "counts.json"];
+
+#[test]
+fn a_failed_or_skipped_gate_keeps_the_saved_counts() {
+    for command in [&["dead-code"][..], &[]] {
+        let (_dir, root) = write_project();
+        let path = root.join("counts.json");
+        let both = [COMPARE.as_slice(), &SAVE].concat();
+        assert_eq!(run(&root, command, &both).code, 2);
+        assert!(!path.exists());
+        let missing = run(&root, command, &["--fail-on-regression", SAVE[0], SAVE[1]]);
+        assert_eq!(missing.code, 2, "{}", missing.stdout);
+        assert!(!path.exists());
+
+        assert_eq!(run(&root, command, &SAVE).code, 0);
+        std::fs::write(root.join("src/two.ts"), "export const b = 2;").unwrap();
+        // Extra whitespace makes a rewrite visible even if the counts and timestamp match.
+        let mut saved = std::fs::read(&path).unwrap();
+        saved.push(b'\n');
+        std::fs::write(&path, &saved).unwrap();
+        assert_eq!(run(&root, command, &COMPARE).code, 1);
+        for (extra, code) in [(&[][..], 1), (&["--report-only"][..], 0)] {
+            let output = run(&root, command, &[both.as_slice(), extra].concat());
+            assert_eq!(output.code, code, "{}", output.stdout);
+            assert_eq!(
+                parse_json(&output)["gate_outcomes"]["regression"]["status"],
+                "fail"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+        if !command.is_empty() {
+            let scoped = run(
+                &root,
+                command,
+                &[both.as_slice(), &["--file", "src/index.ts"]].concat(),
+            );
+            assert_eq!(scoped.code, 2, "{}", scoped.stdout);
+            assert_eq!(std::fs::read(&path).unwrap(), saved);
+        }
+        let passed = run(
+            &root,
+            command,
+            &[both.as_slice(), &["--tolerance", "1"]].concat(),
+        );
+        assert_eq!(passed.code, 0, "{}", passed.stdout);
+        assert_eq!(run(&root, command, &COMPARE).code, 0);
+    }
+}
+
+#[test]
+fn a_run_with_selected_rules_uses_only_their_saved_counts() {
+    let (_dir, root) = write_project();
+    std::fs::write(root.join("src/index.ts"), "import './lib';").unwrap();
+    std::fs::write(root.join("src/lib.ts"), "export const a = 1, b = 2;").unwrap();
+    let command = &["dead-code", "--no-findings-gate"];
+    let saved = run(&root, command, &SAVE);
+    assert_eq!(parse_json(&saved)["total_findings"], 2, "{}", saved.stdout);
+    std::fs::write(root.join("src/orphan.ts"), "export const c = 3;").unwrap();
+    for (extra, before, after, code) in [
+        (
+            &["--only-rules=unused-file", "--tolerance=50%"][..],
+            0,
+            1,
+            1,
+        ),
+        (&["--skip-rules=unused-file"][..], 2, 2, 0),
+        (&[][..], 2, 3, 1),
+    ] {
+        let output = run(&root, command, &[COMPARE.as_slice(), extra].concat());
+        let json = parse_json(&output);
+        assert_eq!(output.code, code, "{json}");
+        assert_eq!(json["regression"]["baseline_total"], before);
+        assert_eq!(json["regression"]["current_total"], after);
+    }
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"rules":{"unused-export":"off"}}"#,
+    )
+    .unwrap();
+    let output = run(&root, command, &COMPARE);
+    assert_eq!(output.code, 1, "{}", output.stdout);
+    assert_eq!(parse_json(&output)["regression"]["baseline_total"], 0);
+}
+
+#[test]
+fn bare_recovery_preserves_the_architecture_counts() {
+    let (_dir, root) = write_project();
+    std::fs::write(root.join("src/index.ts"), "import './lib';").unwrap();
+    std::fs::write(root.join("src/lib.ts"), "import './index';").unwrap();
+    let bare = |args: &[&str]| {
+        run_fallow_raw_in_dir(
+            &root,
+            &[args, &["--format", "json", "--quiet", "--no-findings-gate"]].concat(),
+        )
+    };
+    assert_eq!(bare(&SAVE).code, 0);
+    let compare = [COMPARE.as_slice(), &["--show-cascade"]].concat();
+    let mismatch = bare(&compare);
+    assert_eq!(mismatch.code, 2);
+    let message = error_message(&mismatch);
+    let (_, hint) = message.rsplit_once(": fallow ").expect("recovery command");
+    assert_eq!(bare(&hint.split_whitespace().collect::<Vec<_>>()).code, 0);
+    let replay = bare(&compare);
+    assert_eq!(replay.code, 0, "{hint}: {}", replay.stdout);
+    assert_eq!(
+        parse_json(&replay)["gate_outcomes"]["regression"]["status"],
+        "pass"
+    );
+}
+
+#[test]
+fn counts_require_compatible_settings() {
+    let (_dir, root) = write_project();
+    let command = &["dead-code"];
+    run(&root, command, &["--save-baseline", "ids.json"]);
+    for setting in [
+        "--production",
+        "--include-entry-exports",
+        "--show-cascade",
+        "--baseline=ids.json",
+    ] {
+        assert_eq!(run(&root, command, &SAVE).code, 0);
+        let args = [COMPARE.as_slice(), &[setting]].concat();
+        let output = run(&root, command, &args);
+        assert_eq!(output.code, 2, "{setting}: {}", output.stdout);
+        assert!(error_message(&output).contains("--save-regression-baseline"));
+        run(&root, command, &[SAVE.as_slice(), &[setting]].concat());
+        let matching = run(
+            &root,
+            command,
+            &[args.as_slice(), &["--no-findings-gate"]].concat(),
+        );
+        assert_eq!(matching.code, 0, "{}", matching.stdout);
+    }
+}
+
+#[test]
+fn a_legacy_total_with_unnamed_findings_requires_all_rules() {
+    let (_dir, root) = write_project();
+    std::fs::write(
+        root.join("counts.json"),
+        r#"{
+        "schema_version":3, "fallow_version":"4", "timestamp":"t",
+        "dead_code":{"total_findings":3,"unused_files":1}
+    }"#,
+    )
+    .unwrap();
+    let full = run(&root, &["dead-code"], &COMPARE);
+    assert_eq!(full.code, 0, "{}", full.stdout);
+    assert_eq!(parse_json(&full)["regression"]["baseline_total"], 3);
+    assert!(!full.stderr.contains("count_settings"));
+    let verbose = run_fallow_raw_in_dir(&root, &[&["dead-code"][..], &COMPARE].concat());
+    assert!(
+        verbose.stderr.contains("count_settings"),
+        "{}",
+        verbose.stderr
+    );
+    let narrow = run(&root, &["dead-code", "--only-rules=unused-file"], &COMPARE);
+    assert_eq!(narrow.code, 2, "{}", narrow.stdout);
+    assert!(error_message(&narrow).contains("--save-regression-baseline"));
 }

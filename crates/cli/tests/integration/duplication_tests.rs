@@ -1000,6 +1000,7 @@ fn duplication_baseline_survives_line_shift_and_reports_extra_copy() {
     );
 
     std::fs::write(dir.path().join("src/three.ts"), clone).unwrap();
+    compare_args.extend(["--save-baseline", baseline_path.to_str().unwrap()]);
     let copied = run_fallow_in_root("duplication", dir.path(), &compare_args);
     let copied_json = parse_analysis(&copied);
     assert!(
@@ -1007,6 +1008,13 @@ fn duplication_baseline_survives_line_shift_and_reports_extra_copy() {
         "a fresh copy in a third file must be reported. stdout: {} stderr: {}",
         copied.stdout,
         copied.stderr
+    );
+    let accepted = run_fallow_in_root("duplication", dir.path(), &compare_args);
+    assert!(
+        parse_analysis(&accepted)["clone_groups"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
 }
 

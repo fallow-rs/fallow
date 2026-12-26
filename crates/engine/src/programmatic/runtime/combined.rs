@@ -356,7 +356,7 @@ fn run_typed_combined(
         let production_modes = run.production_modes();
         let prepared = prepare_combined_options(options, production_modes);
         let changed_files = changed_files_for_run(&resolved)?;
-        let mut sections = run_combined_sections(
+        let sections = run_combined_sections(
             &CombinedRun {
                 options,
                 resolved: &resolved,
@@ -367,19 +367,6 @@ fn run_typed_combined(
             production_modes,
         )?;
 
-        if let (Some(request), Some(output)) = (
-            &options.analysis.gates.fail_on_regression,
-            &mut sections.dead_code,
-        ) {
-            super::gates::apply_regression(
-                output,
-                request,
-                &resolved,
-                options.analysis.gates.architecture,
-                &[],
-                options.analysis.gates.report_only,
-            )?;
-        }
         let next_steps = combined_next_steps(
             sections.dead_code.as_ref(),
             sections.duplication.as_ref(),
@@ -623,7 +610,7 @@ fn run_combined_sections(
         session,
     });
     let shared = project.map(|ctx| move || run_combined_with_project_artifacts(ctx));
-    let results = run_combined(CombinedPasses {
+    let mut results = run_combined(CombinedPasses {
         plan,
         shared: shared.as_ref().map(|pass| pass as &SharedPass<'_, _, _, _>),
         check: &|| {
@@ -679,6 +666,9 @@ fn run_combined_sections(
             Ok(())
         },
     })?;
+    if let (Some(ctx), Some(check)) = (project, &mut results.check) {
+        ctx.apply_regression(check)?;
+    }
     Ok(CombinedSectionRun {
         dead_code: results.check.map(|check| check.output),
         duplication: results.duplication.map(|duplication| duplication.output),
@@ -698,6 +688,19 @@ struct CombinedProjectArtifactRun<'a> {
     changed_files: Option<&'a FxHashSet<PathBuf>>,
     share_health: bool,
     session: &'a AnalysisSession,
+}
+
+impl CombinedProjectArtifactRun<'_> {
+    /// A separate pass checks its own session in `run_dead_code_in_context`.
+    fn apply_regression(&self, check: &mut CombinedCheck) -> ProgrammaticResult<()> {
+        super::dead_code::apply_run_regression(
+            &mut check.output,
+            &self.prepared.dead_code,
+            self.resolved,
+            self.session,
+            self.options.analysis.gates.architecture,
+        )
+    }
 }
 
 fn run_combined_with_project_artifacts(

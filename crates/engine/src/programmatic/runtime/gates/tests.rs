@@ -455,3 +455,103 @@ fn health_min_score_uses_score_range_to_pass_skip_or_fail() {
         assert_eq!(super::min_score_unjudged(Some(&gates)), expected_unjudged);
     }
 }
+
+#[test]
+fn api_runs_compare_only_counts_that_belong_together() {
+    use fallow_types::finding_filter_set::Selection;
+    use fallow_types::rules::{Rule, RuleSet};
+    let (dir, mut analysis) = project();
+    let path = dir.path().join("counts.json");
+    let baseline = serde_json::json!({
+        "schema_version": counts::REGRESSION_SCHEMA_VERSION,
+        "fallow_version": env!("CARGO_PKG_VERSION"), "timestamp": "t",
+        "count_settings": [],
+        "dead_code": {"total_findings": 2, "unused_exports": 2}
+    });
+    fs::write(&path, baseline.to_string()).expect("write baseline");
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: path,
+        tolerance: Tolerance::Absolute(0),
+    });
+    let mut options = DeadCodeOptions {
+        analysis,
+        selection: Selection::Only(RuleSet::empty().with(Rule::UnusedFile)),
+        ..Default::default()
+    };
+    let report = crate::programmatic::run_dead_code(&options).expect("compare selected counts");
+    assert_eq!(report.exit_code, 1);
+    let comparison = report.output.regression.expect("comparison");
+    assert_eq!(comparison.baseline_total, Some(0));
+    assert_eq!(comparison.current_total, Some(1));
+    options.show_cascade = true;
+    let err = crate::programmatic::run_dead_code(&options).expect_err("settings differ");
+    assert_eq!(err.exit_code, 2);
+
+    let architecture = crate::programmatic::ArchitectureOptions {
+        analysis: options.analysis,
+        ..Default::default()
+    };
+    let report =
+        crate::programmatic::run_architecture(&architecture).expect("compare architecture");
+    let comparison = report.output.regression.expect("architecture gate");
+    assert_eq!(comparison.baseline_total, Some(0));
+    assert_eq!(comparison.current_total, Some(0));
+}
+
+#[test]
+fn every_counted_result_key_has_a_saved_count() {
+    use fallow_types::results::TOTAL_FINDING_RESULT_KEYS;
+    let mut json = serde_json::json!({});
+    for &key in TOTAL_FINDING_RESULT_KEYS {
+        json[key] = 1.into();
+        assert!(
+            fallow_types::rules::RuleSet::for_result_key(key).is_some(),
+            "{key}"
+        );
+    }
+    let counts: counts::CheckCounts = serde_json::from_value(json).expect("read counts");
+    let deltas = counts::CheckCounts::default().deltas(&counts);
+    for &key in TOTAL_FINDING_RESULT_KEYS {
+        assert!(deltas.contains(&(key, 1)), "missing count for {key}");
+    }
+}
+
+#[test]
+fn combined_runs_check_the_settings_of_the_dead_code_session() {
+    use crate::programmatic::{CombinedFlags, CombinedOptions, run_combined};
+
+    let (dir, mut analysis) = project();
+    let path = dir.path().join("counts.json");
+    fs::write(
+        &path,
+        r#"{
+        "schema_version":3, "fallow_version":"4", "timestamp":"t",
+        "count_settings":["show-cascade"], "dead_code":{"total_findings":0}
+    }"#,
+    )
+    .expect("write baseline");
+    analysis.gates.fail_on_regression = Some(RegressionOptions {
+        regression_baseline: path,
+        tolerance: Tolerance::Absolute(0),
+    });
+    for flags in [CombinedFlags::DEAD_CODE, CombinedFlags::ALL_DOMAINS] {
+        let mut options = CombinedOptions {
+            analysis: analysis.clone(),
+            flags,
+            ..Default::default()
+        };
+        let err = run_combined(&options).expect_err("settings differ");
+        assert_eq!(err.exit_code, 2);
+        options.flags = flags.with(CombinedFlags::SHOW_CASCADE);
+        let run = run_combined(&options).expect("same settings");
+        assert_eq!(run.exit_code, 1);
+        assert!(
+            run.dead_code
+                .expect("dead code")
+                .output
+                .regression
+                .expect("comparison")
+                .exceeded
+        );
+    }
+}
