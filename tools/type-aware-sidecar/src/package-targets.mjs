@@ -100,6 +100,102 @@ const classifyExportsSubpath = (packageDir, exportsField, subpath, customConditi
 const legacyEntryTarget = ({ types, typings, main }) =>
   [types, typings, main].find((target) => typeof target === "string" && target.length > 0);
 
+const collectAllStringTargets = (entry, out) => {
+  if (typeof entry === "string" && entry.length > 0) {
+    out.push(entry);
+  } else if (Array.isArray(entry)) {
+    for (const item of entry) collectAllStringTargets(item, out);
+  } else if (entry && typeof entry === "object") {
+    for (const value of Object.values(entry)) collectAllStringTargets(value, out);
+  }
+  return out;
+};
+
+/**
+ * Resolve the target strings of a `package.json` `imports` field for a `#`
+ * subpath import specifier.
+ */
+export const resolvePackageImportsTargets = (importsField, specifier) => {
+  if (
+    importsField === null ||
+    typeof importsField !== "object" ||
+    Array.isArray(importsField) ||
+    !specifier.startsWith("#")
+  ) {
+    return [];
+  }
+  let match = null;
+  if (Object.hasOwn(importsField, specifier) && !specifier.includes("*")) {
+    match = { entry: importsField[specifier], wildcard: null };
+  } else {
+    for (const [key, entry] of Object.entries(importsField)) {
+      const star = key.indexOf("*");
+      if (star < 0) continue;
+      const suffix = key.slice(star + 1);
+      if (
+        specifier.length >= star + suffix.length &&
+        specifier.startsWith(key.slice(0, star)) &&
+        specifier.endsWith(suffix) &&
+        (match === null ||
+          star > match.star ||
+          (star === match.star && suffix.length > match.suffixLength))
+      ) {
+        const wildcard = specifier.slice(star, specifier.length - suffix.length);
+        match = { entry, star, suffixLength: suffix.length, wildcard };
+      }
+    }
+  }
+  if (match === null || match.entry === null) return [];
+  const rawTargets = collectAllStringTargets(match.entry, []);
+  return match.wildcard === null
+    ? rawTargets
+    : rawTargets.map((target) => target.replaceAll("*", () => match.wildcard));
+};
+
+/**
+ * Resolve the candidate target paths inside `packageDir` for a package
+ * `subpath` (`.` or `./name`).
+ */
+export const resolvePackageSubpathTargets = (
+  packageDir,
+  manifest,
+  subpath,
+  customConditions = [],
+) => {
+  if (
+    manifest &&
+    typeof manifest === "object" &&
+    manifest.exports !== undefined &&
+    manifest.exports !== null
+  ) {
+    const match = exportsEntry(manifest.exports, subpath);
+    if (match === null || match.entry === null) return [];
+    const { declarations, implementations } = collectTargets(match.entry, customConditions, false, {
+      declarations: [],
+      implementations: [],
+    });
+    const targets = [...declarations, ...implementations];
+    return targets.map((target) => {
+      const expanded =
+        match.wildcard === null ? target : target.replaceAll("*", () => match.wildcard);
+      return path.resolve(packageDir, expanded);
+    });
+  }
+  if (subpath !== ".") {
+    return [path.resolve(packageDir, subpath)];
+  }
+  const candidates = [];
+  if (manifest && typeof manifest === "object") {
+    for (const field of [manifest.types, manifest.typings, manifest.main]) {
+      if (typeof field === "string" && field.length > 0) {
+        candidates.push(path.resolve(packageDir, field));
+      }
+    }
+  }
+  candidates.push(path.resolve(packageDir, "index"));
+  return candidates;
+};
+
 /**
  * Classify a request that does not resolve to an installed package.
  * `subpath` is `.` for the package itself, and `./name` for a subpath.

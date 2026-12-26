@@ -26670,8 +26670,8 @@ backend_version?: (string | null)
  * How to make the companion available, when it is not.
  */
 remediation?: (string | null)
-require: TypeAwareRequire
-unresolved_types: TypeAwareUnresolvedTypes
+require?: TypeAwareRequire
+unresolved_types?: TypeAwareUnresolvedTypes
 /**
  * Output discriminator. The root envelope always has the value `type-aware-status`. An envelope nested in another envelope has no `kind`.
  */

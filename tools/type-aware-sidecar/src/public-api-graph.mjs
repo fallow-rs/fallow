@@ -277,41 +277,109 @@ const inferredMemberTypes = (project, { declaration }) =>
         )
     : [];
 
-const scanCheckerType = (root, project, state, exported) => {
-  const symbol = symbolForDeclaration(project, exported.declaration);
-  if (!symbol) return;
+const inspectDeclarationCheckerType = (project, declaration, onNamedDeclaration) => {
+  const symbol = symbolForDeclaration(project, declaration);
+  if (!symbol) return false;
   const target = resolveAlias(project.checker, symbol);
   const initial = safeCheckerValue(
-    () => project.checker.getTypeOfSymbolAtLocation(target, exported.declaration),
+    () => project.checker.getTypeOfSymbolAtLocation(target, declaration),
     undefined,
   );
-  if (!initial) return;
+  if (!initial) return false;
   // The checker gives the error type as the value type of a symbol without a
   // value: an interface, a type alias, or a namespace that holds only types.
   const isTypeOnly =
     (target.flags & SymbolFlags.Value) === 0 && !isUnresolvedAlias(target) && initial.isErrorType();
-  const pending = [...(isTypeOnly ? [] : [initial]), ...inferredMemberTypes(project, exported)];
+  const pending = [
+    ...(isTypeOnly ? [] : [initial]),
+    ...inferredMemberTypes(project, { declaration }),
+  ];
   const seen = new Set();
-  const evidence = location(root, exported.declaration);
+  let hasErrorType = false;
   while (pending.length > 0) {
     const type = pending.pop();
     if (!type || seen.has(type.id)) continue;
     seen.add(type.id);
-    if (type.isErrorType()) state.untypedExports.add(exported.key);
+    if (type.isErrorType()) hasErrorType = true;
     const namedDeclarations = checkerNamedTypeDeclarations(project, type);
-    const declarations = namedDeclarations.filter((declaration) =>
-      isProjectSource(project, declaration.getSourceFile()),
+    const declarations = namedDeclarations.filter((candidate) =>
+      isProjectSource(project, candidate.getSourceFile()),
     );
-    declarations.forEach((declaration) =>
-      recordPublicApiEdge(root, project, state, exported, declaration, evidence),
-    );
-    pending.push(
-      ...checkerTypeChildren(project, type, exported.declaration, namedDeclarations.length > 0),
-    );
+    declarations.forEach(onNamedDeclaration);
+    pending.push(...checkerTypeChildren(project, type, declaration, namedDeclarations.length > 0));
   }
+  return hasErrorType;
+};
+
+const scanCheckerType = (root, project, state, exported, directReferencedDecls) => {
+  const evidence = location(root, exported.declaration);
+  const hasErrorType = inspectDeclarationCheckerType(
+    project,
+    exported.declaration,
+    (declaration) => {
+      recordPublicApiEdge(root, project, state, exported, declaration, evidence);
+      directReferencedDecls.push(declaration);
+    },
+  );
+  if (hasErrorType) state.untypedExports.add(exported.key);
+};
+
+const declarationGapInfo = (project, state, declaration) => {
+  const key = stableDeclarationKey(declaration, "type");
+  const cached = state.declarationGapCache.get(key);
+  if (cached) return cached;
+
+  let hasDirectGap = false;
+  const referencedByKey = new Map();
+  const addReferenced = (candidate) => {
+    const candidateKey = stableDeclarationKey(candidate, "type");
+    if (candidateKey !== key && !referencedByKey.has(candidateKey)) {
+      referencedByKey.set(candidateKey, candidate);
+    }
+  };
+
+  const { typeNames, typeofNodes } = typeReferenceNodes(declaration);
+  const symbols = project.checker.getSymbolAtLocation(typeNames);
+  typeNames.forEach((node, index) => {
+    const target = resolveAlias(project.checker, symbols[index]);
+    if (isUnresolvedTypeName(declaration, node, target)) {
+      hasDirectGap = true;
+    }
+    declarationsForSymbol(project, target)
+      .filter((candidate) => publicTypeDeclaration(project, candidate))
+      .forEach(addReferenced);
+  });
+  if (hasUntypedTypeof(project, declaration, typeofNodes)) {
+    hasDirectGap = true;
+  }
+  if (inspectDeclarationCheckerType(project, declaration, addReferenced)) {
+    hasDirectGap = true;
+  }
+
+  const info = { hasDirectGap, referencedDecls: [...referencedByKey.values()] };
+  state.declarationGapCache.set(key, info);
+  return info;
+};
+
+const hasReachableTypeGap = (project, state, exportedKey, directReferencedDecls) => {
+  const visited = new Set([exportedKey]);
+  const pending = [...directReferencedDecls];
+  while (pending.length > 0) {
+    const candidate = pending.pop();
+    const key = stableDeclarationKey(candidate, "type");
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const info = declarationGapInfo(project, state, candidate);
+    if (info.hasDirectGap) return true;
+    for (const next of info.referencedDecls) {
+      pending.push(next);
+    }
+  }
+  return false;
 };
 
 const scanPublicExport = (root, project, state, exported) => {
+  const directReferencedDecls = [];
   const { typeNames, typeofNodes } = typeReferenceNodes(exported.declaration);
   const symbols = project.checker.getSymbolAtLocation(typeNames);
   typeNames.forEach((node, index) => {
@@ -321,14 +389,22 @@ const scanPublicExport = (root, project, state, exported) => {
     }
     declarationsForSymbol(project, target)
       .filter((declaration) => publicTypeDeclaration(project, declaration))
-      .forEach((declaration) =>
-        recordPublicApiEdge(root, project, state, exported, declaration, location(root, node)),
-      );
+      .forEach((declaration) => {
+        recordPublicApiEdge(root, project, state, exported, declaration, location(root, node));
+        directReferencedDecls.push(declaration);
+      });
   });
   if (hasUntypedTypeof(project, exported.declaration, typeofNodes)) {
     state.untypedExports.add(exported.key);
   }
-  scanCheckerType(root, project, state, exported);
+  scanCheckerType(root, project, state, exported, directReferencedDecls);
+  if (
+    !state.untypedExports.has(exported.key) &&
+    directReferencedDecls.length > 0 &&
+    hasReachableTypeGap(project, state, exported.key, directReferencedDecls)
+  ) {
+    state.untypedExports.add(exported.key);
+  }
 };
 
 const collectPublicApiEdges = (root, project, exports, { publicKeys, untypedExports }) => {
@@ -339,6 +415,7 @@ const collectPublicApiEdges = (root, project, exports, { publicKeys, untypedExpo
     publicKeys,
     untypedExports,
     moduleExportsCache: new Map(),
+    declarationGapCache: new Map(),
   };
   exports.forEach((exported) => scanPublicExport(root, project, state, exported));
   return state;

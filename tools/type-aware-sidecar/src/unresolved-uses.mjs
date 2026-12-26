@@ -10,6 +10,7 @@ import { ast } from "./backend.mjs";
 import { canonicalFileIdentity } from "./file-identity.mjs";
 import { hasUntypedHeritage } from "./heritage-provenance.mjs";
 import { isInPackage, realPath } from "./package-lookup.mjs";
+import { resolvePackageImportsTargets } from "./package-targets.mjs";
 import { ownerDeclaration, sourceFileIdentity } from "./semantic-identity.mjs";
 import { isLiteralMemberName, isRenamingKey, patternOfKey } from "./shorthand-references.mjs";
 import {
@@ -52,11 +53,23 @@ const isPathSpecifier = (specifier) => specifier.startsWith(".") || path.isAbsol
 
 /** Answer which modules an unresolved request of the project at `root` can name. */
 const createRequestReach = (root, packages) => {
-  const { dependencySpecifiers, ownPackageDir } = packages;
+  const { dependencySpecifiers, holders, ownPackageDir } = packages;
+  const addBareTarget = (fileName, target, names, dirs) => {
+    const name = packageNameFromSpecifier(target);
+    if (name === null || isBuiltin(target)) return false;
+    names.push(name);
+    const installed = findInstalledPackageDir(path.dirname(fileName), root, name);
+    if (installed) {
+      dirs.push(realPath(installed));
+      return false;
+    }
+    const specifiers = dependencySpecifiers(fileName, name);
+    return specifiers.some((text) => RENAMED_LOCAL_DEPENDENCY.test(text));
+  };
   return {
     /**
-     * The modules that a request can name: `paths`, a package `name` with its
-     * installed directory `dir`, or `any` module. A name that no manifest
+     * The modules that a request can name: `paths`, package `names` with their
+     * installed directories `dirs`, or `any` module. A name that no manifest
      * declares can be an alias of a bundler, so it can name each module of the
      * package that holds the importing file.
      */
@@ -66,17 +79,35 @@ const createRequestReach = (root, packages) => {
         const target = path.resolve(path.dirname(realPath(fileName)), specifier);
         return { paths: canHideUse(cause, target) ? [target] : [] };
       }
-      if (specifier.startsWith("#")) {
-        return { paths: [ownPackageDir(fileName)] };
-      }
       const paths = pathTargets.map(realPath);
+      if (specifier.startsWith("#")) {
+        const { nearest, manifest } = holders(fileName);
+        const importsTargets = resolvePackageImportsTargets(manifest?.imports, specifier);
+        const names = [];
+        const dirs = [];
+        let any = false;
+        for (const target of importsTargets) {
+          if (isPathSpecifier(target)) {
+            paths.push(realPath(path.resolve(nearest, target)));
+          } else if (!target.startsWith("#") && addBareTarget(fileName, target, names, dirs)) {
+            any = true;
+          }
+        }
+        if (paths.length === 0 && names.length === 0) paths.push(ownPackageDir(fileName));
+        return { paths, names, dirs, any };
+      }
       const name = packageNameFromSpecifier(specifier);
       if (name === null || isBuiltin(specifier)) return { paths };
       const installed = findInstalledPackageDir(path.dirname(fileName), root, name);
-      if (installed) return { paths, name, dir: realPath(installed) };
+      if (installed) return { paths, names: [name], dirs: [realPath(installed)] };
       const specifiers = dependencySpecifiers(fileName, name);
       if (specifiers.length === 0 && paths.length === 0) paths.push(ownPackageDir(fileName));
-      return { paths, name, any: specifiers.some((text) => RENAMED_LOCAL_DEPENDENCY.test(text)) };
+      return {
+        paths,
+        names: [name],
+        dirs: [],
+        any: specifiers.some((text) => RENAMED_LOCAL_DEPENDENCY.test(text)),
+      };
     },
   };
 };
@@ -100,10 +131,10 @@ const createModuleGapCount = (root, states, packages) => {
     const { names, nearest, dirs } = packages.holders(file);
     if (!results.has(nearest)) {
       const matched = reaches.filter(
-        ({ any, paths, name, dir }) =>
+        ({ any, paths, names: targetNames, dirs: targetDirs }) =>
           any ||
-          names.has(name) ||
-          (dir !== undefined && dirs.some((holder) => isSameDirectory(holder, dir))) ||
+          targetNames?.some((name) => names.has(name)) ||
+          targetDirs?.some((dir) => dirs.some((holder) => isSameDirectory(holder, dir))) ||
           paths.some((target) => isInPackage(nearest, target)),
       );
       results.set(nearest, new Set(matched.map(({ key }) => key)).size);

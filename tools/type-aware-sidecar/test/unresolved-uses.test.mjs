@@ -151,6 +151,43 @@ const CASES = [
     { ...app("export {};"), "packages/lib/src/alias.ts": 'export { s } from "@/gone";\n' },
   ],
   [
+    "a # TypeScript paths alias pointing to another package",
+    BOTH,
+    {
+      ...app('import { spare } from "#lib"; export const n = spare;'),
+      "packages/app/tsconfig.json": config({ paths: { "#lib": ["../lib/dist/node.js"] } }),
+    },
+  ],
+  [
+    "a package.json imports mapping pointing to a workspace package",
+    BOTH,
+    {
+      ...app('import { spare } from "#lib"; export const n = spare;'),
+      "packages/app/package.json": JSON.stringify({
+        name: "@x/app",
+        imports: { "#lib": "@x/lib" },
+        dependencies: { "@x/lib": "workspace:*", external: "1.0.0" },
+      }),
+    },
+  ],
+  [
+    "a wildcard conditional package.json imports mapping pointing to a workspace package",
+    BOTH,
+    {
+      ...app('import { spare } from "#lib/store"; export const n = spare;'),
+      "packages/app/package.json": JSON.stringify({
+        name: "@x/app",
+        imports: {
+          "#lib/*": {
+            node: "@x/lib/*",
+            default: "./src/fallback.js",
+          },
+        },
+        dependencies: { "@x/lib": "workspace:*", external: "1.0.0" },
+      }),
+    },
+  ],
+  [
     "a local dependency with another name",
     BOTH,
     {

@@ -48,10 +48,16 @@ pub struct TypeAwareStatusOutput {
     pub remediation: Option<String>,
     /// The completeness policy of a run without type-aware flags: the
     /// `FALLOW_TYPE_AWARE_REQUIRE` variable, else `typeAware.require`.
+    /// Producers always emit the field; the schema permits omission by
+    /// payloads created before this field was added.
+    #[cfg_attr(feature = "schema", schemars(default))]
     pub require: TypeAwareRequire,
     /// `typeAware.unresolvedTypes` in the config. With `require: complete` and
     /// `warn`, the completeness gate passes a query that an unresolved import
     /// can affect, and the run adds the `type-aware-unresolved-types` note.
+    /// Producers always emit the field; the schema permits omission by
+    /// payloads created before this field was added.
+    #[cfg_attr(feature = "schema", schemars(default))]
     pub unresolved_types: TypeAwareUnresolvedTypes,
 }
 

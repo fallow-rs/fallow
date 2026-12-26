@@ -1318,3 +1318,30 @@ fn impact_mutation_json_conforms_to_output_schema() {
         assert_conforms(&schema, "impact", &value);
     }
 }
+
+/// A v4.0.1 `type-aware-status` document predates `require` and
+/// `unresolved_types`, so schema version 1 must accept it without those keys.
+#[test]
+fn type_aware_status_schema_accepts_v4_0_1_payload() {
+    let schema = load_schema_root();
+    let v4_0_1_payload = serde_json::json!({
+        "kind": "type-aware-status",
+        "schema_version": 1,
+        "version": "4.0.1",
+        "available": true,
+        "discovery_source": "installed-sibling",
+        "companion_path": "node_modules/.bin/fallow-type-aware",
+        "package_version": "4.0.1",
+        "companion_protocol_version": 7,
+        "backend_family": "typescript-go",
+        "backend_version": "7.0.2",
+        "remediation": null,
+        "protocol_version": 1,
+        "type_aware": {
+            "enabled": true,
+            "version": "4.0.1"
+        },
+        "exit_code": 0
+    });
+    assert_conforms(&schema, "type-aware-status", &v4_0_1_payload);
+}

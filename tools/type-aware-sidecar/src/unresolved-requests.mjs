@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
-import { classifyInstalledPackage } from "./package-targets.mjs";
+import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
 import { projectSourceFiles, relativePath } from "./semantic-identity.mjs";
 
@@ -156,6 +156,115 @@ const matchesTarget = (file, target) => {
   return (TYPESCRIPT_EXTENSIONS.get(extension) ?? []).some((ext) => file === `${stem}${ext}`);
 };
 
+const typesPackageName = (pkgName) =>
+  `@types/${pkgName.startsWith("@") ? pkgName.slice(1).replace("/", "__") : pkgName}`;
+
+const ancestorPackageDirs = (fromDir, root, pkgName) => {
+  const resolvedRoot = path.resolve(root);
+  const dirs = [];
+  let dir = path.resolve(fromDir);
+  while (true) {
+    dirs.push(path.join(dir, "node_modules", pkgName));
+    if (dir === resolvedRoot) break;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return dirs;
+};
+
+const packageOversizedTargets = (root, sourceDir, pkgName, specifier, compilerOptions) => {
+  const subpath = `.${specifier.slice(pkgName.length)}`;
+  const customConditions = compilerOptions?.customConditions ?? [];
+  const installedDirs = [
+    findInstalledPackageDir(sourceDir, root, pkgName),
+    pkgName.startsWith("@types/")
+      ? null
+      : findInstalledPackageDir(sourceDir, root, typesPackageName(pkgName)),
+  ].filter(Boolean);
+
+  const targets = [];
+  const pushTarget = (targetPath) => {
+    const normalized = targetPath.replaceAll("\\", "/");
+    targets.push(normalized);
+    const real = resolveRealOrLexical(targetPath);
+    if (real !== normalized) targets.push(real);
+  };
+
+  if (installedDirs.length > 0) {
+    for (const installedDir of installedDirs) {
+      const manifest = readJsonQuiet(path.join(installedDir, "package.json"));
+      const dirs = [installedDir];
+      const realDir = resolveRealOrLexical(installedDir);
+      if (realDir !== installedDir.replaceAll("\\", "/")) dirs.push(realDir);
+      for (const dir of dirs) {
+        for (const target of resolvePackageSubpathTargets(
+          dir,
+          manifest,
+          subpath,
+          customConditions,
+        )) {
+          pushTarget(target);
+        }
+      }
+    }
+    return targets;
+  }
+
+  const pkgNames = pkgName.startsWith("@types/") ? [pkgName] : [pkgName, typesPackageName(pkgName)];
+  for (const name of pkgNames) {
+    for (const candidateDir of ancestorPackageDirs(sourceDir, root, name)) {
+      const target =
+        subpath === "." ? path.join(candidateDir, "index") : path.resolve(candidateDir, subpath);
+      pushTarget(target);
+    }
+  }
+  return targets;
+};
+
+const matchingOversizedEntries = (
+  files,
+  root,
+  pkgName,
+  specifier,
+  sourceFileDir,
+  compilerOptions,
+  pathTargets = [],
+) => {
+  if (!files || files.length === 0) return [];
+  if (pathTargets.length > 0) {
+    const byPath = files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      return pathTargets.some((target) => matchesTarget(normalized, target));
+    });
+    if (byPath.length > 0) return byPath;
+  }
+  if (pkgName) {
+    const pkgTargets = packageOversizedTargets(
+      root,
+      sourceFileDir,
+      pkgName,
+      specifier,
+      compilerOptions,
+    );
+    return files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      const real = resolveRealOrLexical(entry.file ?? "");
+      return pkgTargets.some(
+        (target) => matchesTarget(normalized, target) || matchesTarget(real, target),
+      );
+    });
+  }
+  if (specifier.startsWith(".")) {
+    const resolved = path.resolve(sourceFileDir, specifier).replaceAll("\\", "/");
+    return files.filter((entry) => {
+      const normalized = (entry.file ?? "").replaceAll("\\", "/");
+      return matchesTarget(normalized, resolved);
+    });
+  }
+  return [];
+};
+
 const matchingEntries = (files, pkgName, specifier, sourceFileDir, pathTargets = []) => {
   if (!files || files.length === 0) return [];
   if (pathTargets.length > 0) {
@@ -210,11 +319,13 @@ const classifyUnresolvedSpecifier = (
   const sourceDir = path.dirname(sourceFileName);
   const pkgName = packageNameFromSpecifier(specifier);
   const pathTargets = expandTsconfigPathTargets(specifier, compilerOptions, configDir);
-  const oversizedMatches = matchingEntries(
+  const oversizedMatches = matchingOversizedEntries(
     options.oversizedFiles,
+    root,
     pkgName,
     specifier,
     sourceDir,
+    compilerOptions,
     pathTargets,
   );
   if (oversizedMatches.length > 0) {
@@ -262,9 +373,9 @@ const hasImportOrExportBinding = (node) => {
   return isExportDeclaration(node);
 };
 
-// A file without this text has no request outside its import and export
-// declarations, so the collection does not visit its nodes.
-const EXPRESSION_REQUEST = /\b(?:import|require)\s*\(/u;
+// A file without `import` or `require` and a call parenthesis has no
+// expression-level request, so the collection does not visit its nodes.
+const EXPRESSION_REQUEST_KEYWORD = /\b(?:import|require)\b/u;
 
 const expressionRequestSpecifier = (node, sourceFile) => {
   if (isImportTypeNode(node)) {
@@ -284,7 +395,9 @@ const expressionRequestSpecifier = (node, sourceFile) => {
 };
 
 const expressionRequestSpecifiers = (sourceFile) => {
-  if (!EXPRESSION_REQUEST.test(sourceFile.text)) return [];
+  if (!sourceFile.text.includes("(") || !EXPRESSION_REQUEST_KEYWORD.test(sourceFile.text)) {
+    return [];
+  }
   const specifiers = [];
   const visit = (node) => {
     const specifier = expressionRequestSpecifier(node, sourceFile);

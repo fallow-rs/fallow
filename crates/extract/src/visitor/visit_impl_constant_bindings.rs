@@ -77,6 +77,11 @@ impl ConstantBindings {
     }
 }
 
+struct ShadowFrame {
+    names: FxHashSet<String>,
+    is_function: bool,
+}
+
 /// Collects the names that a program writes: an assignment, an update, a
 /// `for...in` or `for...of` head, a destructuring assignment, a write through
 /// a TypeScript wrapper such as `(x as T) = v`, or a `var` declaration.
@@ -87,29 +92,66 @@ struct ProgramNameFacts<'s> {
     written: &'s mut FxHashSet<String>,
     named_rpc_handlers: &'s mut FxHashMap<String, NamedRpcHandlerKind>,
     orpc_bindings: &'s FxHashMap<String, Vec<ScopedApiBinding<OrpcBindingKind>>>,
-    shadowed: Vec<FxHashSet<String>>,
+    shadowed: Vec<ShadowFrame>,
+}
+
+fn collect_statement_declarations(statements: &[Statement<'_>], names: &mut FxHashSet<String>) {
+    for stmt in statements {
+        match stmt {
+            Statement::FunctionDeclaration(func) => {
+                if let Some(id) = &func.id {
+                    names.insert(id.name.to_string());
+                }
+            }
+            Statement::ClassDeclaration(class) => {
+                if let Some(id) = &class.id {
+                    names.insert(id.name.to_string());
+                }
+            }
+            Statement::VariableDeclaration(decl) => {
+                for declarator in &decl.declarations {
+                    for id in declarator.id.get_binding_identifiers() {
+                        names.insert(id.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl ProgramNameFacts<'_> {
     fn is_shadowed(&self, name: &str) -> bool {
-        self.shadowed.iter().any(|frame| frame.contains(name))
+        self.shadowed.iter().any(|frame| frame.names.contains(name))
     }
 
     fn push_param_frame(
         &mut self,
         func_id: Option<&BindingIdentifier<'_>>,
         params: &FormalParameters<'_>,
+        body_statements: Option<&[Statement<'_>]>,
     ) {
-        let mut frame = FxHashSet::default();
+        let mut names = FxHashSet::default();
         if let Some(id) = func_id {
-            frame.insert(id.name.to_string());
+            names.insert(id.name.to_string());
         }
         for param in &params.items {
             for id in param.pattern.get_binding_identifiers() {
-                frame.insert(id.name.to_string());
+                names.insert(id.name.to_string());
             }
         }
-        self.shadowed.push(frame);
+        if let Some(rest) = &params.rest {
+            for id in rest.rest.argument.get_binding_identifiers() {
+                names.insert(id.name.to_string());
+            }
+        }
+        if let Some(statements) = body_statements {
+            collect_statement_declarations(statements, &mut names);
+        }
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: true,
+        });
     }
 }
 
@@ -153,17 +195,26 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
     }
 
     fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
-        if declaration.kind == VariableDeclarationKind::Var {
+        let is_var = declaration.kind == VariableDeclarationKind::Var;
+        if is_var {
             for declarator in &declaration.declarations {
                 for id in declarator.id.get_binding_identifiers() {
                     self.written.insert(id.name.to_string());
                 }
             }
         }
-        if let Some(frame) = self.shadowed.last_mut() {
+        let target_frame = if is_var {
+            self.shadowed
+                .iter_mut()
+                .rev()
+                .find(|frame| frame.is_function)
+        } else {
+            self.shadowed.last_mut()
+        };
+        if let Some(frame) = target_frame {
             for declarator in &declaration.declarations {
                 for id in declarator.id.get_binding_identifiers() {
-                    frame.insert(id.name.to_string());
+                    frame.names.insert(id.name.to_string());
                 }
             }
         }
@@ -171,47 +222,98 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
     }
 
     fn visit_function(&mut self, func: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
-        if self.orpc_bindings.is_empty() {
-            walk::walk_function(self, func, flags);
-            return;
-        }
-        self.push_param_frame(func.id.as_ref(), &func.params);
+        let shadow_func_id = (!func.is_declaration() || !self.shadowed.is_empty())
+            .then_some(func.id.as_ref())
+            .flatten();
+        let body_statements = func.body.as_ref().map(|body| body.statements.as_slice());
+        self.push_param_frame(shadow_func_id, &func.params, body_statements);
         walk::walk_function(self, func, flags);
         self.shadowed.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, expr: &ArrowFunctionExpression<'a>) {
-        if self.orpc_bindings.is_empty() {
-            walk::walk_arrow_function_expression(self, expr);
-            return;
-        }
-        self.push_param_frame(None, &expr.params);
+        let body_statements = expr
+            .body
+            .as_function_body()
+            .map(|body| body.statements.as_slice());
+        self.push_param_frame(None, &expr.params, body_statements);
         walk::walk_arrow_function_expression(self, expr);
         self.shadowed.pop();
     }
 
     fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
-        if self.orpc_bindings.is_empty() {
-            walk::walk_block_statement(self, block);
-            return;
-        }
-        self.shadowed.push(FxHashSet::default());
+        let mut names = FxHashSet::default();
+        collect_statement_declarations(&block.body, &mut names);
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: false,
+        });
         walk::walk_block_statement(self, block);
         self.shadowed.pop();
     }
 
-    fn visit_catch_clause(&mut self, clause: &CatchClause<'a>) {
-        if self.orpc_bindings.is_empty() {
-            walk::walk_catch_clause(self, clause);
-            return;
+    fn visit_for_statement(&mut self, stmt: &ForStatement<'a>) {
+        self.shadowed.push(ShadowFrame {
+            names: FxHashSet::default(),
+            is_function: false,
+        });
+        walk::walk_for_statement(self, stmt);
+        self.shadowed.pop();
+    }
+
+    fn visit_for_in_statement(&mut self, stmt: &ForInStatement<'a>) {
+        self.shadowed.push(ShadowFrame {
+            names: FxHashSet::default(),
+            is_function: false,
+        });
+        walk::walk_for_in_statement(self, stmt);
+        self.shadowed.pop();
+    }
+
+    fn visit_for_of_statement(&mut self, stmt: &ForOfStatement<'a>) {
+        self.shadowed.push(ShadowFrame {
+            names: FxHashSet::default(),
+            is_function: false,
+        });
+        walk::walk_for_of_statement(self, stmt);
+        self.shadowed.pop();
+    }
+
+    fn visit_switch_statement(&mut self, stmt: &SwitchStatement<'a>) {
+        let mut names = FxHashSet::default();
+        for case in &stmt.cases {
+            collect_statement_declarations(&case.consequent, &mut names);
         }
-        let mut frame = FxHashSet::default();
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: false,
+        });
+        walk::walk_switch_statement(self, stmt);
+        self.shadowed.pop();
+    }
+
+    fn visit_static_block(&mut self, block: &StaticBlock<'a>) {
+        let mut names = FxHashSet::default();
+        collect_statement_declarations(&block.body, &mut names);
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: true,
+        });
+        walk::walk_static_block(self, block);
+        self.shadowed.pop();
+    }
+
+    fn visit_catch_clause(&mut self, clause: &CatchClause<'a>) {
+        let mut names = FxHashSet::default();
         if let Some(param) = &clause.param {
             for id in param.pattern.get_binding_identifiers() {
-                frame.insert(id.name.to_string());
+                names.insert(id.name.to_string());
             }
         }
-        self.shadowed.push(frame);
+        self.shadowed.push(ShadowFrame {
+            names,
+            is_function: false,
+        });
         walk::walk_catch_clause(self, clause);
         self.shadowed.pop();
     }
@@ -224,7 +326,9 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
             }
             OrpcNamedHandlerMatch::OrpcIgnored => {}
             OrpcNamedHandlerMatch::NotOrpc => {
-                if let Some(handler) = trpc_named_handler(call) {
+                if let Some(handler) = trpc_named_handler(call)
+                    && !self.is_shadowed(handler)
+                {
                     self.named_rpc_handlers.insert(
                         handler.to_string(),
                         NamedRpcHandlerKind::InputObject(TRPC_INPUT_SOURCE),

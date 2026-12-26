@@ -171,4 +171,54 @@ for (const operation of ["api-surface", "type-coupling"]) {
       );
     });
   }
+
+  test(`${operation}: direct inherited named interface with unresolved type gives 1 untyped export`, () => {
+    const result = analyze(
+      {
+        "src/b.ts": 'import type { Foo } from "absent";\nexport interface B {\n  x: Foo;\n}\n',
+        "src/index.ts": 'import type { B } from "./b.js";\nexport interface A extends B {}\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.input_gaps, [{ kind: "untyped-public-signature", count: 1 }]);
+  });
+
+  test(`${operation}: transitive named type references with unresolved type give 1 untyped export`, () => {
+    const result = analyze(
+      {
+        "src/c.ts": 'import type { Foo } from "absent";\nexport type C = { x: Foo };\n',
+        "src/b.ts": 'import type { C } from "./c.js";\nexport interface B {\n  c: C;\n}\n',
+        "src/index.ts": 'import type { B } from "./b.js";\nexport interface A extends B {}\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.input_gaps, [{ kind: "untyped-public-signature", count: 1 }]);
+  });
+
+  test(`${operation}: cyclic named type references with an unresolved type give 1 untyped export`, () => {
+    const result = analyze(
+      {
+        "src/b.ts":
+          'import type { Foo } from "absent";\nimport type { A } from "./index.js";\nexport interface B {\n  a: A;\n  x: Foo;\n}\n',
+        "src/index.ts": 'import type { B } from "./b.js";\nexport interface A {\n  b: B;\n}\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.deepEqual(result.input_gaps, [{ kind: "untyped-public-signature", count: 1 }]);
+  });
+
+  test(`${operation}: clean cyclic named type references give no untyped exports`, () => {
+    const result = analyze(
+      {
+        "src/b.ts": 'import type { A } from "./index.js";\nexport interface B {\n  a: A;\n}\n',
+        "src/index.ts": 'import type { B } from "./b.js";\nexport interface A {\n  b: B;\n}\n',
+      },
+      graphQuery(operation),
+    );
+    assert.equal(result.status, "complete");
+    assert.equal(result.input_gaps, undefined);
+  });
 }

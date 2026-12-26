@@ -624,6 +624,63 @@ fn trpc_procedure_param_object_input_records_source_and_excludes_ctx() {
 }
 
 #[test]
+fn shadowed_trpc_named_handler_does_not_taint_module_helper() {
+    let header = "import { initTRPC } from '@trpc/server';\nimport { readFileSync } from 'node:fs';\nconst t = initTRPC.create();\n";
+    let helper_fn = "function readLocal(opts) { return readFileSync(opts.input.path, 'utf8'); }\n";
+    let helper_const = "const readLocal = (opts) => readFileSync(opts.input.path, 'utf8');\n";
+
+    for (form, helper, body) in [
+        (
+            "shadowed arrow parameter in query",
+            helper_fn,
+            "export const make = (readLocal) => t.procedure.query(readLocal);",
+        ),
+        (
+            "shadowed function parameter in middleware",
+            helper_fn,
+            "export function make(readLocal) { return t.procedure.use(readLocal); }",
+        ),
+        (
+            "shadowed local function declaration before call",
+            helper_fn,
+            "export function make() { function readLocal(opts) { return opts; } return t.procedure.mutation(readLocal); }",
+        ),
+        (
+            "shadowed hoisted local function declaration after call",
+            helper_fn,
+            "export function make() { const proc = t.procedure.query(readLocal); function readLocal(opts) { return opts; } return proc; }",
+        ),
+        (
+            "shadowed local const in block",
+            helper_const,
+            "export function make() { const readLocal = (opts) => opts; return t.procedure.query(readLocal); }",
+        ),
+    ] {
+        let info = parse_ts(&format!("{header}{helper}{body}"));
+        let trpc_sinks: Vec<_> = info
+            .security_sinks()
+            .iter()
+            .filter(|s| s.arg_source_paths.iter().any(|p| p == "trpc.input"))
+            .collect();
+        assert!(
+            trpc_sinks.is_empty(),
+            "{form}: shadowed callback must not taint module-level helper, got: {trpc_sinks:#?}"
+        );
+    }
+
+    let unshadowed = parse_ts(&format!(
+        "{header}{helper_fn}export function make(other) {{ return t.procedure.query(readLocal); }}"
+    ));
+    assert!(
+        unshadowed
+            .security_sinks()
+            .iter()
+            .any(|s| s.arg_source_paths.iter().any(|p| p == "trpc.input")),
+        "unshadowed module-level helper should still be tainted"
+    );
+}
+
+#[test]
 fn trpc_procedure_param_object_shadow_ends_with_its_scope() {
     // Each inner `opts` is a safe binding. Only a read of the parameter counts.
     let cases = [
