@@ -790,49 +790,16 @@ impl LanguageServer for FallowLspServer {
         Ok(code_actions::build_code_action_response(input))
     }
 
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "RwLock guard scope is intentional"
-    )]
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
         if !self.ensure_workspace_alias_intact().await {
             return Ok(None);
         }
-        let analysis = self.analysis.read().await;
-        let Some(analysis) = analysis.as_ref() else {
+        let Some(snapshot) = self.code_lens_snapshot(&params.text_document.uri).await else {
             return Ok(None);
         };
-
-        let uri = &params.text_document.uri;
-        let key = self.document_key(uri).await;
-        let Some(file_path) = document_path(&key) else {
+        let Ok(lenses) = tokio::task::spawn_blocking(move || snapshot.build()).await else {
             return Ok(None);
         };
-        // A lens sits on a line of the last run.
-        if !self
-            .run_read_buffer_for_uri(&analysis.evidence, uri, &key)
-            .await
-        {
-            return Ok(None);
-        }
-
-        let alias = self.root_alias.read().await.clone();
-        let documents = self.documents.read().await;
-        let spellings = self.client_spellings.read().await;
-        let commands = *self.client_lens_commands.read().await;
-        let lenses = code_lens::build_code_lenses(
-            code_lens::CodeLensInput::new(
-                &analysis.results,
-                &analysis.inline_complexity,
-                &file_path,
-                uri,
-            )
-            .with_uri_mapping(alias.as_ref(), &documents, &spellings)
-            .with_commands(commands),
-        );
-        drop(spellings);
-        drop(documents);
-
         if lenses.is_empty() {
             Ok(None)
         } else {

@@ -172,7 +172,12 @@ impl FallowLspServer {
     /// no longer resolves to the pinned physical root.
     pub(super) async fn workspace_alias_moved_reason(&self) -> Option<String> {
         let alias = self.root_alias.read().await.clone()?;
-        path_utils::moved_alias_reason(alias.logical(), alias.physical())
+        tokio::task::spawn_blocking(move || {
+            path_utils::moved_alias_reason(alias.logical(), alias.physical())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Drop stale cached analysis results and clear published diagnostics when
@@ -338,6 +343,47 @@ impl FallowLspServer {
             return exact;
         }
         self.documents.read().await.get(key).cloned()
+    }
+
+    /// Build an owned Code Lens snapshot for `uri` under short async read locks.
+    ///
+    /// Returns `None` when analysis is absent, the buffer no longer matches
+    /// the last analyzed content, or the file has no Code Lens candidates.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "RwLock guards stay scoped to snapshot extraction before spawn_blocking"
+    )]
+    pub(super) async fn code_lens_snapshot(
+        &self,
+        uri: &Uri,
+    ) -> Option<crate::code_lens::CodeLensSnapshot> {
+        let key = self.document_key(uri).await;
+        let file_path = crate::document_path(&key)?;
+        let analysis = self.analysis.read().await;
+        let analysis = analysis.as_ref()?;
+        // A lens sits on a line of the last run.
+        let open_document = self.document_for_request(uri, &key).await;
+        if let Some(document) = &open_document
+            && !analysis.evidence.proves(&key, document)
+        {
+            return None;
+        }
+        let alias = self.root_alias.read().await.clone();
+        let documents = self.documents.read().await;
+        let spellings = self.client_spellings.read().await;
+        let commands = *self.client_lens_commands.read().await;
+        let snapshot = crate::code_lens::CodeLensSnapshot::from_input(
+            crate::code_lens::CodeLensInput::new(
+                &analysis.results,
+                &analysis.inline_complexity,
+                &file_path,
+                uri,
+            )
+            .with_uri_mapping(alias.as_ref(), &documents, &spellings)
+            .with_commands(commands),
+            open_document.map(|doc| doc.text),
+        );
+        (!snapshot.is_empty()).then_some(snapshot)
     }
 
     /// Whether the buffer for `uri` (or `key`) has the content that the run of

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ls_types::{ClientCapabilities, CodeLens, Command, Position, Range, Uri};
 use serde::Serialize;
@@ -127,25 +127,123 @@ impl<'a> CodeLensInput<'a> {
     }
 }
 
+/// Owned per-file snapshot for building Code Lens items on a blocking thread.
+///
+/// Captures only the findings for one file and pre-resolves reference URIs
+/// under short async read locks so `PositionMapper` disk reads run off the
+/// Tokio runtime worker threads.
+pub struct CodeLensSnapshot {
+    export_usages: Vec<ExportUsageLensData>,
+    complexity: Vec<InlineComplexityFinding>,
+    react_components: Vec<crate::editor::editor_results::ReactComponentIntel>,
+    document_uri: Uri,
+    commands: LensCommands,
+    open_file_text: Option<(PathBuf, String)>,
+}
+
+struct ExportUsageLensData {
+    path: PathBuf,
+    line: u32,
+    col: u32,
+    reference_count: usize,
+    references: Vec<ResolvedReferenceLocation>,
+}
+
+struct ResolvedReferenceLocation {
+    path: PathBuf,
+    uri: Uri,
+    line: u32,
+    col: u32,
+}
+
+impl CodeLensSnapshot {
+    /// Extract all Code Lens inputs for `input.file_path` into an owned value.
+    #[must_use]
+    pub fn from_input(input: CodeLensInput<'_>, open_file_text: Option<String>) -> Self {
+        let export_usages = input
+            .results
+            .export_usages
+            .iter()
+            // An export without importers gets no lens: the unused-export
+            // diagnostic already reports it, and a "0" lens repeats that finding.
+            .filter(|usage| usage.path == input.file_path && usage.reference_count > 0)
+            .map(|usage| ExportUsageLensData {
+                path: usage.path.clone(),
+                line: usage.line,
+                col: usage.col,
+                reference_count: usage.reference_count,
+                references: usage
+                    .reference_locations
+                    .iter()
+                    .filter_map(|loc| resolve_reference_location(loc, &input))
+                    .collect(),
+            })
+            .collect();
+        let complexity = input
+            .complexity
+            .iter()
+            .filter(|finding| finding.path == input.file_path)
+            .cloned()
+            .collect();
+        let react_components = input
+            .results
+            .react_component_intel
+            .iter()
+            .filter(|intel| intel.path == input.file_path)
+            .cloned()
+            .collect();
+
+        Self {
+            export_usages,
+            complexity,
+            react_components,
+            document_uri: input.document_uri.clone(),
+            commands: input.commands,
+            open_file_text: open_file_text.map(|text| (input.file_path.to_path_buf(), text)),
+        }
+    }
+
+    /// Returns true when the file has no Code Lens candidates.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.export_usages.is_empty()
+            && self.complexity.is_empty()
+            && self.react_components.is_empty()
+    }
+
+    /// Build Code Lens items, performing UTF-16 column lookups via `PositionMapper`.
+    #[must_use]
+    pub fn build(self) -> Vec<CodeLens> {
+        let mut mapper = PositionMapper::default();
+        if let Some((path, text)) = self.open_file_text {
+            mapper.insert_text(path, text);
+        }
+        let mut lenses: Vec<CodeLens> = self
+            .export_usages
+            .iter()
+            .map(|usage| {
+                export_usage_code_lens(usage, &self.document_uri, self.commands, &mut mapper)
+            })
+            .collect();
+        lenses.extend(
+            self.complexity
+                .iter()
+                .map(|finding| complexity_code_lens(finding, self.commands, &mut mapper)),
+        );
+        lenses.extend(
+            self.react_components
+                .iter()
+                .map(|intel| react_component_code_lens(intel, self.commands, &mut mapper)),
+        );
+        lenses
+    }
+}
+
 /// Build Code Lens items for a file. Each lens above an export declaration
 /// shows the number of files that import it.
-pub fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
-    let mut mapper = PositionMapper::default();
-    let mut lenses = export_usage_code_lenses(&input, &mut mapper);
-    lenses.extend(complexity_code_lenses(
-        input.complexity,
-        input.file_path,
-        input.commands,
-        &mut mapper,
-    ));
-    lenses.extend(react_component_code_lenses(
-        input.results,
-        input.file_path,
-        input.commands,
-        &mut mapper,
-    ));
-
-    lenses
+#[cfg(test)]
+fn build_code_lenses(input: CodeLensInput<'_>) -> Vec<CodeLens> {
+    CodeLensSnapshot::from_input(input, None).build()
 }
 
 #[cfg(test)]
@@ -181,25 +279,6 @@ struct ReferenceCommandRange {
 struct ReferenceLocationPayload {
     uri: String,
     range: ReferenceCommandRange,
-}
-
-/// Build the DESCRIPTIVE per-component React summary lenses for a file: one lens
-/// above each component with its render-site / distinct-parent / prop / hook
-/// breakdown. Ambient editor context, never a finding. Zero segments are
-/// omitted cleanly (a component rendered nowhere with no props and no hooks
-/// still gets a lens, but the segments it lacks are dropped).
-fn react_component_code_lenses(
-    results: &AnalysisResults,
-    file_path: &Path,
-    commands: LensCommands,
-    mapper: &mut PositionMapper,
-) -> Vec<CodeLens> {
-    results
-        .react_component_intel
-        .iter()
-        .filter(|intel| intel.path == file_path)
-        .map(|intel| react_component_code_lens(intel, commands, mapper))
-        .collect()
 }
 
 fn react_component_code_lens(
@@ -310,24 +389,29 @@ pub fn pluralize(count: u32, noun: &str) -> String {
     }
 }
 
-fn export_usage_code_lenses(
+fn resolve_reference_location(
+    loc: &crate::editor::editor_results::ReferenceLocation,
     input: &CodeLensInput<'_>,
-    mapper: &mut PositionMapper,
-) -> Vec<CodeLens> {
-    input
-        .results
-        .export_usages
-        .iter()
-        // An export without importers gets no lens: the unused-export
-        // diagnostic already reports it, and a "0" lens repeats that finding.
-        .filter(|usage| usage.path == input.file_path && usage.reference_count > 0)
-        .map(|usage| export_usage_code_lens(usage, input, mapper))
-        .collect()
+) -> Option<ResolvedReferenceLocation> {
+    let key = Uri::from_file_path(&loc.path)?;
+    let uri = match (input.open_documents, input.client_spellings) {
+        (Some(open_documents), Some(spellings)) => {
+            navigation_uri(&key, open_documents, spellings, input.root_alias)
+        }
+        _ => logical_uri_with_alias(&key, input.root_alias),
+    };
+    Some(ResolvedReferenceLocation {
+        path: loc.path.clone(),
+        uri,
+        line: loc.line,
+        col: loc.col,
+    })
 }
 
 fn export_usage_code_lens(
-    usage: &crate::editor::editor_results::ExportUsage,
-    input: &CodeLensInput<'_>,
+    usage: &ExportUsageLensData,
+    document_uri: &Uri,
+    commands: LensCommands,
     mapper: &mut PositionMapper,
 ) -> CodeLens {
     let line = usage.line.saturating_sub(1);
@@ -345,16 +429,12 @@ fn export_usage_code_lens(
         character: mapper.utf16_col(&usage.path, line, usage.col),
     };
     let ref_locations: Vec<ReferenceLocationPayload> = usage
-        .reference_locations
+        .references
         .iter()
-        .filter_map(|loc| reference_location_payload(loc, input, mapper))
+        .map(|loc| reference_location_payload(loc, mapper))
         .collect();
-    let (command_name, arguments) = reference_command(
-        input.document_uri,
-        export_position,
-        &ref_locations,
-        input.commands,
-    );
+    let (command_name, arguments) =
+        reference_command(document_uri, export_position, &ref_locations, commands);
 
     CodeLens {
         range: Range {
@@ -371,29 +451,21 @@ fn export_usage_code_lens(
 }
 
 fn reference_location_payload(
-    loc: &crate::editor::editor_results::ReferenceLocation,
-    input: &CodeLensInput<'_>,
+    loc: &ResolvedReferenceLocation,
     mapper: &mut PositionMapper,
-) -> Option<ReferenceLocationPayload> {
-    let key = Uri::from_file_path(&loc.path)?;
-    let uri = match (input.open_documents, input.client_spellings) {
-        (Some(open_documents), Some(spellings)) => {
-            navigation_uri(&key, open_documents, spellings, input.root_alias)
-        }
-        _ => logical_uri_with_alias(&key, input.root_alias),
-    };
+) -> ReferenceLocationPayload {
     let ref_line = loc.line.saturating_sub(1);
     let position = ReferenceCommandPosition {
         line: ref_line,
         character: mapper.utf16_col(&loc.path, ref_line, loc.col),
     };
-    Some(ReferenceLocationPayload {
-        uri: uri.as_str().to_string(),
+    ReferenceLocationPayload {
+        uri: loc.uri.as_str().to_string(),
         range: ReferenceCommandRange {
             start: position.clone(),
             end: position,
         },
-    })
+    }
 }
 
 fn reference_command(
@@ -426,19 +498,6 @@ fn reference_command_arguments(
         serde_json::to_value(export_position).ok()?,
         serde_json::to_value(ref_locations).ok()?,
     ])
-}
-
-fn complexity_code_lenses(
-    complexity: &[InlineComplexityFinding],
-    file_path: &Path,
-    commands: LensCommands,
-    mapper: &mut PositionMapper,
-) -> Vec<CodeLens> {
-    complexity
-        .iter()
-        .filter(|finding| finding.path == file_path)
-        .map(|finding| complexity_code_lens(finding, commands, mapper))
-        .collect()
 }
 
 fn complexity_code_lens(
@@ -987,5 +1046,34 @@ mod tests {
         let uri = Uri::from_file_path(&path).unwrap();
         let lenses = build_code_lenses_for_test(&results, &[], &path, &uri);
         assert!(lenses.is_empty());
+    }
+
+    #[test]
+    fn snapshot_with_open_file_text_maps_utf16_columns_without_disk_file() {
+        let root = test_root();
+        let path = root.join("src/nonexistent_in_memory.ts");
+        let source = "const emoji = \"🎉\"; export const used = 1;\n";
+        let byte_col = source.find("used").expect("used") as u32;
+        let utf16_col = source[..byte_col as usize].encode_utf16().count() as u32;
+        assert_ne!(byte_col, utf16_col, "UTF-8 byte column differs from UTF-16");
+
+        let mut results = AnalysisResults::default();
+        results.export_usages.push(ExportUsage {
+            path: path.clone(),
+            export_name: "used".to_string(),
+            line: 1,
+            col: byte_col,
+            reference_count: 1,
+            reference_locations: vec![],
+        });
+        let uri = Uri::from_file_path(&path).unwrap();
+        let snapshot = CodeLensSnapshot::from_input(
+            CodeLensInput::new(&results, &[], &path, &uri),
+            Some(source.to_string()),
+        );
+        assert!(!snapshot.is_empty());
+        let lenses = snapshot.build();
+        assert_eq!(lenses.len(), 1);
+        assert_eq!(lenses[0].range.start.character, utf16_col);
     }
 }

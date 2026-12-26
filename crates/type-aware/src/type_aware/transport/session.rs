@@ -148,7 +148,12 @@ pub struct TypeAwareSession {
 impl TypeAwareSession {
     /// Start a root-bound persistent semantic session.
     pub fn new(root: &Path) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, None)
+        Self::new_inner(root, None, None)
+    }
+
+    /// Start a root-bound persistent session using an already-resolved sidecar path.
+    pub(super) fn new_with_sidecar(root: &Path, sidecar: &Path) -> Result<Self, TypeAwareError> {
+        Self::new_inner(root, Some(sidecar.to_path_buf()), None)
     }
 
     /// Start a root-bound session that cannot restart after its owner cancels.
@@ -156,11 +161,12 @@ impl TypeAwareSession {
         root: &Path,
         cancellation: Arc<AtomicBool>,
     ) -> Result<Self, TypeAwareError> {
-        Self::new_inner(root, Some(cancellation))
+        Self::new_inner(root, None, Some(cancellation))
     }
 
     fn new_inner(
         root: &Path,
+        explicit_sidecar: Option<PathBuf>,
         cancellation: Option<Arc<AtomicBool>>,
     ) -> Result<Self, TypeAwareError> {
         if cancellation
@@ -172,7 +178,10 @@ impl TypeAwareSession {
             ));
         }
         let root = canonicalize_root(root)?;
-        let sidecar = discover_type_aware_sidecar(&root)?;
+        let sidecar = match explicit_sidecar {
+            Some(path) => path,
+            None => discover_type_aware_sidecar(&root)?,
+        };
         let process = TypeAwareSessionProcess::spawn(&sidecar, &root)?;
         if cancellation
             .as_ref()
@@ -331,9 +340,15 @@ impl TypeAwareSession {
             })?;
         timeout.finish().map_err(TypeAwareError::from)?;
         if response_bytes.is_empty() {
-            return Err(TypeAwareError::from(
-                "persistent type-aware sidecar closed without a response".to_string(),
-            ));
+            let stderr = process.terminate_and_read_stderr();
+            let suffix = if stderr.is_empty() {
+                String::new()
+            } else {
+                format!(": {stderr}")
+            };
+            return Err(TypeAwareError::from(format!(
+                "persistent type-aware sidecar closed without a response{suffix}"
+            )));
         }
         if response_bytes.len() > MAX_SEMANTIC_RESPONSE_BYTES {
             return Err(TypeAwareError::from(format!(

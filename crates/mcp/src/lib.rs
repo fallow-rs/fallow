@@ -174,7 +174,7 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
         .with(rust_log_filter(std::env::var("RUST_LOG").ok().as_deref()))
         .init();
 
-    warm_session::install_from_env();
+    let warm_sessions = warm_session::install_from_env();
     if scope.is_restricted() {
         tracing::info!(tools = ?scope.enabled_tools(), "the server configuration restricts the tools");
     }
@@ -186,6 +186,7 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
         .await?;
     let waited = service.waiting().await;
     tasks.shutdown().await;
+    drop(warm_sessions);
     waited?;
     Ok(())
 }
