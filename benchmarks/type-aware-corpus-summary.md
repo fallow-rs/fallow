@@ -2,20 +2,20 @@
 
 Gate: GO
 
-- Candidates: 376
+- Candidates: 369
 - Confirmation precision: 1
-- Confirmed as used: 164 of 376 candidates (confirmation yield 0.43617)
-- Checked confirmation yield (gate): 0.443243 over 370 checked candidates
-- Contract-preserved false positives: 37
-- Combined safe-resolution yield: 0.534574
-- Independently adjudicated truth coverage: 0.539894
+- Confirmed as used: 164 of 369 candidates (confirmation yield 0.444444)
+- Checked confirmation yield (gate): 0.458101 over 358 checked candidates
+- Contract-preserved false positives: 25
+- Combined safe-resolution yield: 0.512195
+- Independently adjudicated truth coverage: 0.517615
 - Correct-unused retention: 1
-- Abstention: 0.281915
-- Candidates behind blocking diagnostics: 6 (share 0.015957)
-- Candidates without type evidence (abstained or unresolved): 175 (share 0.465426)
-- Median marginal CPU overhead: 2895 ms
-- P95 marginal CPU overhead (information, not a gate): 7822.5 ms
-- P95 marginal wall overhead: 4427.476 ms
+- Abstention: 0.287263
+- Candidates behind blocking diagnostics: 11 (share 0.02981)
+- Candidates without type evidence (abstained or unresolved): 180 (share 0.487805)
+- Median marginal CPU overhead: 2315 ms
+- P95 marginal CPU overhead (information, not a gate): 6795 ms
+- P95 marginal wall overhead: 4320.997 ms
 - Independent repositories with confirmed value: 7
 - Semantic buckets with confirmed value: callback-inference, exact-cross-file-symbol-use, framework-runtime, generics, plugin-api
 
@@ -26,6 +26,7 @@ Blocking diagnostics come from missing dependencies, which the corpus does not i
 - astro: 1 blocked candidates; `packages/astro/e2e/fixtures/actions-blog/tsconfig.json` (1 diagnostics), `packages/astro/e2e/fixtures/actions-react-19/tsconfig.json` (1 diagnostics), `packages/astro/e2e/fixtures/client-only/tsconfig.json` (1 diagnostics), `packages/astro/e2e/fixtures/cloudflare/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/alias-tsconfig/tsconfig.json` (7 diagnostics), `packages/astro/test/fixtures/astro-env-content-collections/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/content-collections-type-inference/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/core-image-deletion/tsconfig.json` (2 diagnostics), `packages/astro/test/fixtures/core-image-ssg/tsconfig.json` (2 diagnostics), `packages/astro/test/fixtures/core-image-svg-in-island/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/core-image-svg/tsconfig.json` (2 diagnostics), `packages/astro/test/fixtures/core-image/tsconfig.json` (2 diagnostics), `packages/astro/test/fixtures/css-deduplication/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/custom-renderer/tsconfig.json` (2 diagnostics), `packages/astro/test/fixtures/live-loaders/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/react-and-solid/tsconfig.json` (1 diagnostics), `packages/astro/test/fixtures/tsconfig-handling/tsconfig.json` (1 diagnostics), `packages/astro/tsconfig.test.json` (1 diagnostics), `packages/language-tools/astro-check/tsconfig.build.json` (1 diagnostics), `packages/language-tools/language-server/tsconfig.build.json` (1 diagnostics), `packages/language-tools/ts-plugin/tsconfig.build.json` (1 diagnostics), `packages/language-tools/vscode/tsconfig.build.json` (1 diagnostics), `packages/language-tools/yaml2ts/tsconfig.build.json` (1 diagnostics)
 - next.js: 4 blocked candidates; `crates/next-core/js/tsconfig.json` (1 diagnostics), `test/lib/tsconfig.json` (2 diagnostics), `tsconfig.json` (2 diagnostics)
 - preact: 1 blocked candidates; `<inferred>` (1 diagnostics), `demo/tsconfig.json` (2 diagnostics)
+- query: 5 blocked candidates; `examples/angular/auto-refetching/tsconfig.json` (1 diagnostics), `examples/angular/basic-persister/tsconfig.json` (1 diagnostics), `examples/angular/basic/tsconfig.json` (1 diagnostics), `examples/angular/devtools-panel/tsconfig.json` (1 diagnostics), `examples/angular/infinite-query-with-max-pages/tsconfig.json` (1 diagnostics), `examples/angular/optimistic-updates/tsconfig.json` (1 diagnostics), `examples/angular/pagination/tsconfig.json` (1 diagnostics), `examples/angular/query-options-from-a-service/tsconfig.json` (1 diagnostics), `examples/angular/router/tsconfig.json` (1 diagnostics), `examples/angular/rxjs/tsconfig.json` (1 diagnostics), `examples/angular/simple/tsconfig.json` (1 diagnostics), `examples/react/nextjs-app-prefetching/tsconfig.json` (1 diagnostics), `examples/react/nextjs-suspense-streaming/tsconfig.json` (1 diagnostics), `examples/react/optimistic-updates-cache/tsconfig.json` (1 diagnostics), `examples/react/optimistic-updates-ui/tsconfig.json` (1 diagnostics), `examples/react/react-native/tsconfig.json` (1 diagnostics), `examples/solid/astro/tsconfig.json` (1 diagnostics), `examples/solid/solid-start-streaming/tsconfig.json` (2 diagnostics), `examples/svelte/auto-refetching/tsconfig.json` (2 diagnostics), `examples/svelte/basic/tsconfig.json` (2 diagnostics), `examples/svelte/load-more-infinite-scroll/tsconfig.json` (2 diagnostics), `examples/svelte/optimistic-updates/tsconfig.json` (2 diagnostics), `examples/svelte/playground/tsconfig.json` (2 diagnostics), `examples/svelte/simple/tsconfig.json` (1 diagnostics), `examples/svelte/ssr/tsconfig.json` (2 diagnostics), `examples/svelte/star-wars/tsconfig.json` (4 diagnostics), `examples/vue/dependent-queries/tsconfig.json` (1 diagnostics), `examples/vue/simple/tsconfig.json` (1 diagnostics), `integrations/angular-cli-20/tsconfig.app.json` (1 diagnostics), `integrations/react-next-14/tsconfig.json` (1 diagnostics), `integrations/react-next-15/tsconfig.json` (1 diagnostics)
 
 Paths that both corpus runs ignore:
 

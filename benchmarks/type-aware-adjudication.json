@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed_on": "2026-12-24",
+  "reviewed_on": "2026-12-26",
   "reviewer": "primary-source-adjudication",
   "method": "Confirmed uses require an exact checker-resolved declaration and concrete source use. Contract-preserved records require an exact inherited declaration and independently reviewed contract or override behavior. Retained candidates are indeterminate unless source review proves that only the declaration exists.",
   "default_confirmed_bucket": "exact-cross-file-symbol-use",
@@ -10,69 +10,6 @@
     "tac_32088e6c4f7a2034f692": "TypeScript Project.getPackageJsonCache occurs only at its internal declaration and has no source consumer in the pinned repository."
   },
   "feature_overrides": {
-    "tac_04ef7fe280650856d2cf": [
-      "framework-runtime"
-    ],
-    "tac_11c4b12dfaaa5ddf82a3": [
-      "framework-runtime"
-    ],
-    "tac_1928713288df165f48d7": [
-      "framework-runtime"
-    ],
-    "tac_1a12236302c2c8904871": [
-      "framework-runtime"
-    ],
-    "tac_29ab70bab39550cfb2da": [
-      "framework-runtime"
-    ],
-    "tac_4651b1722a4797ad6e16": [
-      "framework-runtime"
-    ],
-    "tac_494135ca79c02cfe9d9f": [
-      "framework-runtime"
-    ],
-    "tac_68655cdfbd1232f019f3": [
-      "framework-runtime"
-    ],
-    "tac_729c11804cd71d323eff": [
-      "framework-runtime"
-    ],
-    "tac_75cc9dac99b031ade44e": [
-      "framework-runtime"
-    ],
-    "tac_9c09d95414a8908981df": [
-      "framework-runtime"
-    ],
-    "tac_a38df3b1db8b6f1d97cd": [
-      "framework-runtime"
-    ],
-    "tac_b81983255d2ecc7a1b9b": [
-      "framework-runtime"
-    ],
-    "tac_b8a4df8033956ab30209": [
-      "framework-runtime"
-    ],
-    "tac_b95cde9433a7421c9ad4": [
-      "framework-runtime"
-    ],
-    "tac_bf66f0e5a8e4bee6c82f": [
-      "framework-runtime"
-    ],
-    "tac_db0a3bf2d1aa4601fdcd": [
-      "framework-runtime"
-    ],
-    "tac_dcfef9d14c1f3c6238fd": [
-      "framework-runtime"
-    ],
-    "tac_dfcc0fe422eb1a1c3c49": [
-      "framework-runtime"
-    ],
-    "tac_e16d0ebc32709e861dba": [
-      "framework-runtime"
-    ],
-    "tac_ff0b1c03fe968ca01c6e": [
-      "framework-runtime"
-    ],
     "tac_160e41f6096e48ffe23e": [
       "framework-runtime"
     ],
@@ -96,6 +33,9 @@
     ],
     "tac_e747ecd127e9cb23ffbd": [
       "framework-runtime"
+    ],
+    "tac_3fdf71b546318dce31a5": [
+      "generics"
     ],
     "tac_0ddcf52f16aec7dc6155": [
       "framework-runtime"
@@ -164,6 +104,9 @@
     "tac_54b62c1fb19f1c36621e": [
       "plugin-api"
     ],
+    "tac_5dd431d8b4ea3c3cee27": [
+      "plugin-api"
+    ],
     "tac_7a1f86ad7f82aa7bccdf": [
       "plugin-api"
     ],
@@ -175,6 +118,9 @@
     ],
     "tac_cb573da83a058bd610e6": [
       "callback-inference"
+    ],
+    "tac_fd2527ae5fe0241e678e": [
+      "plugin-api"
     ],
     "tac_ff2014ee73489b71dae1": [
       "plugin-api"
@@ -192,9 +138,9 @@
     },
     {
       "project_id": "astro",
-      "candidate_count": 20,
-      "candidate_set_sha256": "b9e97b08f624956c7bb77fdbb8d91ce6bb085e40329758cb4df3e16b3f8f5e0e",
-      "evidence_sha256": "85533c9ad449200cb3766acbf8ff89e29a737b7d311b50d3f20fde524ef59c26",
+      "candidate_count": 13,
+      "candidate_set_sha256": "a49dc1aee5a435a27444b0c1b4c04f0f27595c95705add4cf21b2507a997289c",
+      "evidence_sha256": "e28bfb57fafab1f5c76d14083dee7c0aede1fa08646a91dac781683353d30b73",
       "reviewer": "independent-source-review-astro",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"
@@ -210,9 +156,9 @@
     },
     {
       "project_id": "next.js",
-      "candidate_count": 29,
-      "candidate_set_sha256": "13f934da46da19a83e99214549db13852aee648ebc4fd6eedfc4e3c8e88b1c8f",
-      "evidence_sha256": "0c4c24f3332d65e926971b5ec81d368aaf8e31453d7c759d9fa5f8d13cefb684",
+      "candidate_count": 24,
+      "candidate_set_sha256": "9a287a8965e2fc57c3da72a4d5b993deb3e0d9cf71be496f7b48b03b9f4562c7",
+      "evidence_sha256": "aea46bbe2311cd0ddd9f7c09a9a8318eb4dcf8d79fb7e6e47e35fc4daca814a6",
       "reviewer": "independent-source-review-next.js",
       "method": "Two or more reviewers checked each record against the pinned source. Confirmed uses were checked for a concrete source use of the exact member, with accessor reads and writes credited to the matching half. Contract-preserved records were checked for the declaration, the heritage edge, the signature, and a required interface member, an abstract member, or an override that changes the behavior of the class.",
       "verdict": "approved"

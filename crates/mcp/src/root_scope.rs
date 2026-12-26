@@ -746,7 +746,8 @@ mod tests {
             "config": inside_cfg.display().to_string(),
         }));
 
-        let err_within = RootScope::Within(vec![std::fs::canonicalize(&project).unwrap()])
+        let project_scope = RootScope::for_listed(Some(std::slice::from_ref(&project)), &project);
+        let err_within = project_scope
             .check_arguments(&outside_args, &project)
             .expect_err("outside code config must fail under Within");
         assert_eq!(err_within.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
@@ -757,7 +758,7 @@ mod tests {
         assert_eq!(err_any.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
 
         assert!(
-            RootScope::Within(vec![std::fs::canonicalize(&project).unwrap()])
+            project_scope
                 .check_arguments(&inside_args, &project)
                 .is_ok()
         );
@@ -774,7 +775,7 @@ mod tests {
         let discovered_args = args(json!({
             "root": pkg.display().to_string(),
         }));
-        let err_discovered = RootScope::Within(vec![std::fs::canonicalize(&pkg).unwrap()])
+        let err_discovered = RootScope::for_listed(Some(std::slice::from_ref(&pkg)), &pkg)
             .check_arguments(&discovered_args, &pkg)
             .expect_err("discovered parent code config outside allowed root must be refused");
         assert_eq!(err_discovered.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
