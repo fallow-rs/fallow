@@ -558,7 +558,7 @@ impl Analyses<'_> {
                     flags: ComplexityFlags::COMPLEXITY,
                     ..Default::default()
                 };
-                let output = run_health_in_run(&options, &context, &run)?;
+                let output = run_health_in_run(&options, &context, &run, None)?;
                 programmatic::serialize_health_programmatic_json(output).map(SectionData::plain)
             }
             _ => unreachable!(),

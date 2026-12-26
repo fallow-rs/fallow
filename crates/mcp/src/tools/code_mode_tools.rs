@@ -731,6 +731,7 @@ fn combined_options_from_params(
             }),
             ..ComplexityOptions::default()
         },
+        companion: Some(fallow_type_aware::programmatic_coupling),
         ..CombinedOptions::default()
     })
 }

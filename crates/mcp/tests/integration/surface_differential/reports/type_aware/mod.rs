@@ -374,3 +374,131 @@ fn enabled_analysis_uses_explicit_projects_and_policy() {
         }
     }
 }
+
+#[test]
+fn combined_selections_follow_the_cli_policy() {
+    for (binary, policy) in [
+        (None, "complete"),
+        (None, "best-effort"),
+        (Some("missing-companion"), "complete"),
+        (Some("missing-companion"), "best-effort"),
+    ] {
+        let run = project(&json!({
+            "enabled": true,
+            "require": policy,
+            "projects": ["partial.json"],
+        }));
+        let mut vars = env().to_vec();
+        if let Some(path) = binary {
+            vars.push(("FALLOW_TYPE_AWARE_BIN", path));
+        }
+        for selection in [
+            &["health"][..],
+            &["health", "duplication"][..],
+            &["health", "dead-code"][..],
+        ] {
+            let selected = selection.join(",");
+            let control = cli(
+                &run.root,
+                &["--only-analyses", &selected, "--no-findings-gate"],
+                &vars,
+            );
+            let reports = bindings(
+                &run.root,
+                "analyze",
+                json!({
+                    "kind": "combined",
+                    "only_analyses": selection,
+                    "findings_gate": false,
+                }),
+                &json!({}),
+                &vars,
+            );
+            for report in reports {
+                assert_eq!(
+                    report["exit_code"], control["exit_code"],
+                    "{selection:?} {policy} {binary:?}: {report} vs {control}"
+                );
+                assert_eq!(
+                    report["gate_outcomes"]["type-aware-require"],
+                    control["gate_outcomes"]["type-aware-require"],
+                    "{selection:?} {policy} {binary:?}: {report} vs {control}"
+                );
+                if control["exit_code"] != 2 {
+                    let health_meta = &report["_meta"]["health"]["type_aware"];
+                    assert!(
+                        health_meta.is_object(),
+                        "{selection:?} {policy} {binary:?}: missing _meta.health.type_aware in {report}"
+                    );
+                    assert_eq!(health_meta["required_completeness"], policy);
+                    if binary.is_some() {
+                        assert_eq!(health_meta["executed"], false);
+                        assert!(
+                            health_meta["warnings"]
+                                .as_array()
+                                .is_some_and(|warnings| !warnings.is_empty()),
+                            "{health_meta}"
+                        );
+                    } else {
+                        assert_eq!(health_meta["executed"], true);
+                        assert_eq!(health_meta["selected_tsconfigs"], json!(["partial.json"]));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn combined_explicit_and_env_complete_policy_publishes_pass_gate() {
+    let run = project(&json!({"enabled": false}));
+    for (settings, extra_vars) in [
+        (
+            json!({"enabled": true, "projects": ["alt.json"], "require": "complete"}),
+            &[][..],
+        ),
+        (
+            json!({}),
+            &[
+                ("FALLOW_TYPE_AWARE", "1"),
+                ("FALLOW_TYPE_AWARE_PROJECTS", "alt.json"),
+                ("FALLOW_TYPE_AWARE_REQUIRE", "complete"),
+            ][..],
+        ),
+    ] {
+        let mut vars = env().to_vec();
+        vars.extend_from_slice(extra_vars);
+        for selection in [&["health"][..], &["health", "duplication"][..]] {
+            let selected = selection.join(",");
+            let control = cli_with_settings(
+                &run.root,
+                vec!["--only-analyses", &selected, "--no-findings-gate"],
+                &settings,
+                &vars,
+            );
+            assert_eq!(control["exit_code"], 0, "{selection:?}: {control}");
+            assert_eq!(
+                control["gate_outcomes"]["type-aware-require"]["status"], "pass",
+                "{selection:?}: {control}"
+            );
+            for report in bindings(
+                &run.root,
+                "analyze",
+                json!({
+                    "kind": "combined",
+                    "only_analyses": selection,
+                    "findings_gate": false,
+                }),
+                &settings,
+                &vars,
+            ) {
+                assert_eq!(report["exit_code"], control["exit_code"], "{report}");
+                assert_eq!(
+                    report["gate_outcomes"]["type-aware-require"],
+                    control["gate_outcomes"]["type-aware-require"],
+                    "{report} vs {control}"
+                );
+            }
+        }
+    }
+}

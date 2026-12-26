@@ -238,21 +238,32 @@ fn execution_options<'a>(
                 2,
             ));
         }
-        let companion = request.companion.ok_or_else(|| {
-            ProgrammaticError::new("Type coupling requires a semantic companion", 2)
-                .with_code(run::TYPE_AWARE_CONFIG_UNSUPPORTED)
-        })?;
-        let projects = &semantic.projects;
-        let require = semantic.require;
-        let mut meta = companion(config, projects, require)
-            .or_else(|error| super::semantic::degrade(error, &config.root, require, false))?;
-        meta.required_completeness = Some(require.into());
+        let meta = type_coupling_meta(request.companion, config, &semantic)?;
         opts.analysis_identity = meta.identity.clone().unwrap_or_default();
         Some(meta)
     } else {
         None
     };
     Ok((opts, type_aware))
+}
+
+/// Query the verified semantic companion for type coupling, degrade errors
+/// under `best-effort`, and record the required completeness policy.
+pub(in crate::programmatic::runtime) fn type_coupling_meta(
+    companion: Option<TypeCoupling>,
+    config: &fallow_config::ResolvedConfig,
+    semantic: &programmatic::TypeAwareOptions,
+) -> ProgrammaticResult<TypeAwareMeta> {
+    let companion = companion.ok_or_else(|| {
+        ProgrammaticError::new("Type coupling requires a semantic companion", 2)
+            .with_code(run::TYPE_AWARE_CONFIG_UNSUPPORTED)
+    })?;
+    let projects = &semantic.projects;
+    let require = semantic.require;
+    let mut meta = companion(config, projects, require)
+        .or_else(|error| super::semantic::degrade(error, &config.root, require, false))?;
+    meta.required_completeness = Some(require.into());
+    Ok(meta)
 }
 
 use super::stale_threshold_override;
