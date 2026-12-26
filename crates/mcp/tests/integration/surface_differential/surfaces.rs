@@ -447,16 +447,51 @@ fn finding_diagnostics(
 }
 
 /// Run one editor session on `root` with `opened` open, until the startup
+/// analysis completes, and stop the server.
+fn lsp_session(
+    root: &Path,
+    opened: &str,
+    cwd: &Path,
+    env: Env<'_>,
+) -> BTreeMap<String, Vec<Value>> {
+    let mut server = LspServer::start(cwd, env);
+    server.open(root, &root.join(opened));
+    let published = server.published();
+    drop(server);
+    published
+}
+
+/// Run one editor session on `root` with `opened` open, until the startup
 /// analysis completes, and stop the server. Returns the diagnostics that
 /// carry a finding id. The server process runs in `cwd`, so a relative path
 /// in `env` must resolve from the project root and not from the process
 /// directory.
 pub fn lsp(root: &Path, opened: &str, cwd: &Path, env: Env<'_>) -> BTreeSet<Diagnostic> {
-    let mut server = LspServer::start(cwd, env);
-    server.open(root, &root.join(opened));
-    let published = server.published();
-    drop(server);
-    finding_diagnostics(root, published)
+    finding_diagnostics(root, lsp_session(root, opened, cwd, env))
+}
+
+/// One finding row: `(rule, path, 1-based line)`.
+pub type Row = (String, String, u64);
+
+/// Run one editor session on `root` with `opened` open and return every
+/// published diagnostic, including clone diagnostics without a finding id.
+pub fn lsp_rows(root: &Path, opened: &str) -> BTreeSet<Row> {
+    let prefix = format!("{}/", file_uri(root));
+    let mut rows = BTreeSet::new();
+    for (uri, items) in lsp_session(root, opened, root, &[]) {
+        let path = uri
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("diagnostic URI {uri} is under {prefix}"))
+            .to_owned();
+        for item in items {
+            let Some(code) = item["code"].as_str() else {
+                continue;
+            };
+            let line = item["range"]["start"]["line"].as_u64().unwrap_or_default() + 1;
+            rows.insert((code.to_owned(), path.clone(), line));
+        }
+    }
+    rows
 }
 
 /// The `fallow_engine` calls of the Node bindings, in this process.

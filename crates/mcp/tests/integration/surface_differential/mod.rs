@@ -13,7 +13,8 @@
 //! - `trace` for a dependency or an export agrees with the report about it,
 //!   and the trace answers agree on each surface;
 //! - `FALLOW_CACHE_DIR` and `FALLOW_CACHE_MAX_SIZE` have the same effect on
-//!   each surface (`cache_env.rs`).
+//!   each surface (`cache_env.rs`);
+//! - each option in `options.rs` has the same effect on each surface.
 //!
 //! `reports` checks whole reports and fails if an MCP analysis calls
 //! the CLI. It needs no language server. Set `FALLOW_SURFACE_NODE_ADDON`
@@ -38,6 +39,7 @@
 
 mod cache_env;
 mod facts;
+mod options;
 mod oracle;
 pub mod project;
 mod reports;
