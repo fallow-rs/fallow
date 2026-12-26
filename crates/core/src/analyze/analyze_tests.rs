@@ -142,6 +142,7 @@ mod orchestration {
             &FxHashSet::default(),
             &[],
             &[],
+            None,
         )
     }
 
@@ -406,6 +407,7 @@ mod orchestration {
             &FxHashSet::default(),
             &[],
             &[],
+            None,
         );
         assert!(
             results_no_collect.export_usages.is_empty(),
@@ -423,6 +425,7 @@ mod orchestration {
             &FxHashSet::default(),
             &[],
             &[],
+            None,
         );
         assert!(
             !results_with_collect.export_usages.is_empty(),
@@ -510,6 +513,7 @@ mod orchestration {
             &FxHashSet::default(),
             &[],
             &[],
+            None,
         );
 
         assert!(
@@ -629,6 +633,7 @@ mod orchestration {
             &FxHashSet::default(),
             &[],
             &[],
+            None,
         );
 
         assert!(

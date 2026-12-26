@@ -318,6 +318,12 @@ const LIST_KEYS: &[ListKey] = &[
         Effect::Use,
         false,
     ),
+    key(
+        "contractConsumers",
+        &["contractConsumers"],
+        Effect::Use,
+        false,
+    ),
     key("publicPackages", &["publicPackages"], Effect::Use, false),
     key(
         "usedClassMembers",

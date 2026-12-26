@@ -12,6 +12,7 @@ pub struct GraphCacheManifestInput<'a> {
     pub workspaces: &'a [fallow_config::WorkspaceInfo],
     pub modules: &'a [extract::ModuleInfo],
     pub declaration_seeding: &'a graph::DeclarationSeeding,
+    pub extra_consumer_checked: &'a FxHashSet<discover::FileId>,
 }
 
 /// Build the current `GraphCacheManifest` from the run's discovered files and
@@ -33,16 +34,20 @@ pub fn build_graph_cache_manifest(
         workspaces,
         modules,
         declaration_seeding,
+        extra_consumer_checked,
     } = *input;
     let (resolver_options, input_files) =
         graph_cache_key::resolver_options_hash(config, workspaces, files, discovered_symlinks);
+    let mut consumer_checked =
+        graph_build::consumer_checked_entries(config, entry_points, files, workspaces);
+    consumer_checked.extend(extra_consumer_checked.iter().copied());
     let mode = graph_cache::GraphCacheMode::new(
         resolver_options,
         graph_cache_key::entry_points_hash(
             entry_points,
             files,
             declaration_seeding,
-            &graph_build::consumer_checked_entries(config, entry_points, files, workspaces),
+            &consumer_checked,
             &config.root,
         ),
         graph_cache_key::plugin_config_hash(plugin_result, &config.root),

@@ -489,6 +489,7 @@ mod tests {
             banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
             rule_pack_sources: vec![],
             dynamically_loaded: vec![],
+            contract_consumers: vec![],
             markup_extensions: vec![],
             overrides: vec![],
             workspace_changed_since: std::collections::BTreeMap::default(),

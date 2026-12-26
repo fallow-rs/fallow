@@ -167,20 +167,35 @@ fn named_import_targets(module: &ResolvedModule) -> impl Iterator<Item = FileId>
     imports.chain(re_exports)
 }
 
+/// Inputs for building the module graph of an analysis run.
+pub struct ModuleGraphBuildInput<'a> {
+    pub config: &'a ResolvedConfig,
+    pub entry_points: &'a CategorizedEntryPoints,
+    pub files: &'a [DiscoveredFile],
+    pub workspaces: &'a [WorkspaceInfo],
+    pub declaration_seeding: &'a DeclarationSeeding,
+    pub extra_consumer_checked: &'a FxHashSet<FileId>,
+}
+
 /// Build the module graph from the resolved modules of `project`.
 ///
 /// The build first clears each JSDoc visibility tag that `keepExportTags`
 /// does not keep (see [`visibility_scope`]).
 pub fn build_module_graph(
-    config: &ResolvedConfig,
     project: &mut ResolvedProject,
-    entry_points: &CategorizedEntryPoints,
-    files: &[DiscoveredFile],
-    workspaces: &[WorkspaceInfo],
-    declaration_seeding: &DeclarationSeeding,
+    input: &ModuleGraphBuildInput<'_>,
 ) -> ModuleGraph {
+    let ModuleGraphBuildInput {
+        config,
+        entry_points,
+        files,
+        workspaces,
+        declaration_seeding,
+        extra_consumer_checked,
+    } = *input;
     visibility_scope::apply(&mut project.modules, &config.keep_export_tags);
     let mut consumer_checked = consumer_checked_entries(config, entry_points, files, workspaces);
+    consumer_checked.extend(extra_consumer_checked.iter().copied());
     let fixtures = imported_fixture_entries(config, project, entry_points, files);
     consumer_checked.extend(fixtures.iter().copied());
     let mut graph = ModuleGraph::build_with_declaration_seeding(

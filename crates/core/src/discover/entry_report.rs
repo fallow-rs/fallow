@@ -32,6 +32,7 @@ pub fn summarize_entry_points(entry_points: &[EntryPoint]) -> EntryPointSummary 
             EntryPointSource::ManualEntry => "manual entry",
             EntryPointSource::InfrastructureConfig => "config",
             EntryPointSource::DynamicallyLoaded => "dynamically loaded",
+            EntryPointSource::ContractConsumer => "contract consumer",
         };
         *counts.entry(category.to_string()).or_insert(0) += 1;
     }

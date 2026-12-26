@@ -252,7 +252,8 @@ const fn owns_entry_points(source: &EntryPointSource) -> bool {
         | EntryPointSource::TestFile
         | EntryPointSource::DefaultIndex
         | EntryPointSource::InfrastructureConfig
-        | EntryPointSource::DynamicallyLoaded => false,
+        | EntryPointSource::DynamicallyLoaded
+        | EntryPointSource::ContractConsumer => false,
     }
 }
 

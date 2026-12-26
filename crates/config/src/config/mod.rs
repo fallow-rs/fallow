@@ -6,6 +6,7 @@ mod boundaries;
 mod code_config;
 mod config_globs;
 mod config_regex;
+mod contract_consumers;
 mod dependency_ignore;
 mod duplication_config;
 mod entry_effect;
@@ -76,6 +77,7 @@ pub use code_config::{
 };
 pub use config_globs::{ConfigGlobs, path_below};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};
+pub use contract_consumers::{ContractConsumerConfig, ResolvedContractConsumer};
 pub use dependency_ignore::{IgnoreDependencyMatcher, is_dependency_glob};
 pub use duplication_config::{
     DetectionMode, DuplicationConfig, DuplicationTestsConfig, NormalizationConfig,
@@ -826,6 +828,13 @@ pub struct FallowConfig {
     /// Project-root-relative glob patterns for files loaded at runtime in ways static import analysis cannot trace (such as dynamic path resolution or config-driven loading). Matching files become entry points so they and their imports stay reachable (default: `[]`, for example `["plugins/**/*.ts", "locales/**/*.json"]`). A single `*` matches within one path segment; use `**` to match across directories.
     #[serde(default)]
     pub dynamically_loaded: Vec<String>,
+
+    /// OpenAPI 3.x or Swagger 2.x contract-consumer credit rules (default: `[]`).
+    ///
+    /// Each entry names a project-relative OpenAPI `spec` file (`.json`, `.yaml`, or `.yml`), `clients` globs for non-JS client files (such as Swift, Rust, Kotlin, Go, or Python), and optional `handlers` globs limiting which TS/JS files can receive credits. Matching exported handlers and their transitive imports stay reachable, while unreferenced operations remain reported.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "schema", schemars(extend("default" = [])))]
+    pub contract_consumers: Vec<ContractConsumerConfig>,
 
     /// File extensions (without a leading dot) for server-side templates scanned for CSS class references during `fallow health --css` (default: `[]`). Extensions `liquid`, `njk`, `hbs`, `handlebars`, `twig`, and `blade.php` are always scanned; add others such as `["tpl", "erb"]` here. In `extends`, a child list replaces the parent list.
     ///

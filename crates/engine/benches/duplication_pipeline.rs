@@ -66,6 +66,7 @@ fn make_config(root: PathBuf) -> fallow_config::ResolvedConfig {
         rule_packs: vec![],
         banned_dependencies: fallow_config::BannedDependenciesConfig::default(),
         dynamically_loaded: vec![],
+        contract_consumers: vec![],
         markup_extensions: vec![],
         overrides: vec![],
         audit: fallow_config::AuditConfig::default(),

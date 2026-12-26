@@ -10,6 +10,25 @@ use fallow_config::ResolvedConfigFlags;
 use oxc_span::Span;
 use std::path::PathBuf;
 
+fn find_unused_exports(
+    graph: &ModuleGraph,
+    modules: &[ModuleInfo],
+    config: &ResolvedConfig,
+    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
+    suppressions: &SuppressionContext<'_>,
+    line_offsets_by_file: &LineOffsetsMap<'_>,
+) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
+    find_unused_exports_with_input(UnusedExportInput {
+        graph,
+        modules,
+        config,
+        plugin_result,
+        suppressions,
+        line_offsets_by_file,
+        contract_credits: None,
+    })
+}
+
 /// Build a minimal ModuleGraph via the build() constructor.
 #[expect(
     clippy::cast_possible_truncation,
@@ -2214,6 +2233,7 @@ fn ignore_exports_used_in_file_pins_unused_and_namespace_escape_output() {
         plugin_result: None,
         suppressions: &suppressions,
         line_offsets_by_file: &line_offsets,
+        contract_credits: None,
     });
     assert_eq!(escapes.len(), 1);
     assert_eq!(escapes[0].target, FileId(2));

@@ -456,6 +456,8 @@ struct TimedEntryPoints {
     count: usize,
     elapsed_ms: f64,
     spans: EntryPointSpans,
+    contract_credits: analyze::contract_consumers::ContractConsumerCredits,
+    contract_consumer_only_files: FxHashSet<discover::FileId>,
 }
 
 struct TimedResolvedModules {
@@ -491,7 +493,17 @@ fn discover_analysis_entry_points(
     modules: &[extract::ModuleInfo],
 ) -> TimedEntryPoints {
     let t = Instant::now();
-    let (entry_points, spans) = discover_all_entry_points(input, modules);
+    let (mut entry_points, spans) = discover_all_entry_points(input, modules);
+    let (contract_credits, contract_consumer_only_files) =
+        analyze::contract_consumers::seed_contract_consumer_entries(
+            input.config,
+            input.files,
+            modules,
+            &mut entry_points,
+        );
+    if !contract_credits.is_empty() {
+        entry_points = entry_points.dedup();
+    }
     let elapsed_ms = t.elapsed().as_secs_f64() * 1000.0;
     let summary = discover::summarize_entry_points(&entry_points.all);
     let count = entry_points.all.len();
@@ -502,6 +514,8 @@ fn discover_analysis_entry_points(
         count,
         elapsed_ms,
         spans,
+        contract_credits,
+        contract_consumer_only_files,
     }
 }
 
@@ -542,6 +556,7 @@ fn build_analysis_graph_timed(
         modules,
         workspaces: input.workspaces,
         declaration_seeding: &declaration_seeding,
+        extra_consumer_checked: &entry_points.contract_consumer_only_files,
         excluded: &excluded,
     });
     let bins = &input.plugin_result.dependency_binaries;
@@ -586,6 +601,7 @@ fn analyze_dead_code_timed(
         &excluded,
         input.source_diagnostics,
         options.custom_findings,
+        Some(&entry_points.contract_credits),
     );
     production_scope::hide_findings(&mut result, input.files, &excluded);
     result.entry_point_summary = Some(entry_points.summary.clone());
@@ -655,6 +671,7 @@ struct BuildAnalysisGraphInput<'a> {
     modules: &'a [extract::ModuleInfo],
     workspaces: &'a [fallow_config::WorkspaceInfo],
     declaration_seeding: &'a graph::DeclarationSeeding,
+    extra_consumer_checked: &'a FxHashSet<discover::FileId>,
     /// See [`production_scope`]. The cached resolver payload keeps these
     /// modules intact; the graph and the detectors see them inert.
     excluded: &'a FxHashSet<discover::FileId>,
@@ -683,6 +700,7 @@ fn build_analysis_graph(
             workspaces: input.workspaces,
             modules: input.modules,
             declaration_seeding: input.declaration_seeding,
+            extra_consumer_checked: input.extra_consumer_checked,
         })
     });
     let resolved_payload = current_manifest.as_ref().map(|(_, input_files)| {
@@ -699,12 +717,15 @@ fn build_analysis_graph(
     );
 
     let mut graph = graph_build::build_module_graph(
-        input.config,
         input.project,
-        input.entry_points,
-        input.files,
-        input.workspaces,
-        input.declaration_seeding,
+        &graph_build::ModuleGraphBuildInput {
+            config: input.config,
+            entry_points: input.entry_points,
+            files: input.files,
+            workspaces: input.workspaces,
+            declaration_seeding: input.declaration_seeding,
+            extra_consumer_checked: input.extra_consumer_checked,
+        },
     );
     graph.set_support_entry_points(&input.entry_points.support);
     credit_package_path_references(&mut graph, input.modules, input.excluded);

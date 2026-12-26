@@ -29,6 +29,7 @@ pub(super) fn run_namespace_escape_detector(
         plugin_result: input.plugin_result,
         suppressions: input.suppressions,
         line_offsets_by_file: input.line_offsets_by_file,
+        contract_credits: input.contract_credits,
     });
     let mut findings: Vec<NamespaceEscapeFinding> = candidates
         .into_iter()

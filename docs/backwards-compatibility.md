@@ -2,6 +2,13 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Optional `contractConsumers` configuration in v4.1 (2026-12-26)
+
+`FallowConfig` adds an optional `contractConsumers` array (default `[]`).
+
+- Each entry specifies a project-relative OpenAPI 3.x or Swagger 2.x `spec` path (`.json`, `.yaml`, or `.yml`), `clients` globs for non-JS client files, and optional `handlers` globs scoping which TS/JS files receive credits.
+- Existing configurations that omit `contractConsumers` keep identical behavior with no extra file reads.
+
 ## Default severity of `unused-file` in v4.1 (2026-12-25)
 
 The default severity of `unused-file` changes from `error` to `warn` in v4.1.
