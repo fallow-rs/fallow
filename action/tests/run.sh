@@ -1162,6 +1162,44 @@ else
   fail "standalone check-run.sh does not write fallow-pr-comment.md" "unexpected fallow-pr-comment.md"
 fi
 
+# Disabling annotations or enabling review-comments strips check-run annotations
+# too, so the Fallow check run keeps its summary and gates without adding inline
+# diff annotations that duplicate review comments or ignore annotations: false.
+for omit_case in \
+  "annotations:false|INPUT_ANNOTATIONS=false" \
+  "review-comments:true|INPUT_REVIEW_COMMENTS=true"
+do
+  OMIT_LABEL="${omit_case%%|*}"
+  OMIT_ENV="${omit_case#*|}"
+  OMIT_LOG="$ACTION_TYPED_WORK/omit-check-run-${OMIT_LABEL//:/-}.log"
+  : > "$OMIT_LOG"
+  (
+    cd "$ACTION_TYPED_WORK"
+    rm -f fallow-pr-comment.md fallow-check-run-decision.json
+    env \
+      PATH="$ACTION_TYPED_BIN:$PATH" \
+      MOCK_LOG="$OMIT_LOG" \
+      MOCK_BASELINE_ADVISORY="1" \
+      FALLOW_WORKFLOW_ANNOTATIONS="false" \
+      "$OMIT_ENV" \
+      GH_TOKEN="test" \
+      EVENT_NAME="pull_request" \
+      GH_REPO="owner/repo" \
+      PR_HEAD_SHA="head456" \
+      FALLOW_COMMAND="dead-code" \
+      bash "$SCRIPTS_DIR/check-run.sh" > /dev/null
+  )
+  assert_contains "$(cat "$OMIT_LOG")" \
+    "ci post-check-run --provider github --decision fallow-check-run-decision.json" \
+    "with ${OMIT_LABEL}, check-run.sh posts the decision copy without annotations"
+  assert_contains "$(jq -c '.annotations' "$ACTION_TYPED_WORK/fallow-check-run-decision.json")" "[]" \
+    "with ${OMIT_LABEL}, the posted check-run decision copy has no annotations"
+  assert_json_value "$(cat "$ACTION_TYPED_WORK/fallow-pr-decision.json")" '.annotations | length' "1" \
+    "with ${OMIT_LABEL}, fallow-pr-decision.json preserves its original annotations"
+  assert_contains "$(jq -c '.gates' "$ACTION_TYPED_WORK/fallow-check-run-decision.json")" '"id":"stale-baseline"' \
+    "with ${OMIT_LABEL}, the posted check-run decision keeps the gate rows"
+done
+
 # Stale or repo-committed decision sidecars must never spoof a check run:
 # when FALLOW_PRE_RENDERED_DECISION is unset and the renderer omits a fresh
 # sidecar, check-run.sh removes the seeded file and skips posting.
@@ -1462,6 +1500,8 @@ assert_contains "$CHECK_RUN_STEP" "github.event_name == 'merge_group'" "action.y
 assert_not_contains "$CHECK_RUN_STEP" "pull_request_target" "action.yml: Post check run excludes pull_request_target"
 assert_contains "$CHECK_RUN_STEP" "inputs.command != 'fix'" "action.yml: Post check run skips fix"
 assert_contains "$CHECK_RUN_STEP" "inputs.command != 'security'" "action.yml: Post check run skips security"
+assert_contains "$CHECK_RUN_STEP" "INPUT_ANNOTATIONS: \${{ inputs.annotations }}" "action.yml: Post check run passes annotations input"
+assert_contains "$CHECK_RUN_STEP" "INPUT_REVIEW_COMMENTS: \${{ inputs.review-comments }}" "action.yml: Post check run passes review-comments input"
 assert_contains "$(cat "$DIR/../../crates/connect/src/ci.rs")" "with_rate_limit_retry(\"GitHub\"" "Rust CI adapter wraps GitHub API calls with retry"
 assert_contains "$(cat "$DIR/../../crates/connect/src/ci.rs")" "rate-limited" "Rust CI adapter reports GitHub rate-limit retries"
 assert_contains "$(cat "$SCRIPTS_DIR/comment.sh")" "Unsupported FALLOW_SUMMARY_SCOPE" "comment.sh warns on invalid summary scope"
