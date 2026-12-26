@@ -84,7 +84,7 @@ fn found<'a, 'b>(tokens: &'a [Token<'b>]) -> Vec<Found<'a, 'b>> {
             // Another edit renames this option.
             && option.name != "--include-dupes"
             // V3 rejected these options on each other command.
-            && (combined || option.change != New::Health)
+            && (combined || !option.change.is_health())
             && !accepts(option.name)
         {
             let value = value.filter(|_| {
@@ -159,7 +159,7 @@ pub(super) fn changes(line: &str, tokens: &[Token<'_>]) -> Result<Vec<Change>, S
     {
         changes.push(match option.change {
             New::Rename(new) => token.replace(token.text.replacen(option.name, new, 1)),
-            New::Remove(_) | New::Health => remove(token, value),
+            New::Remove(_) | New::Health | New::HealthInput { .. } => remove(token, value),
         });
     }
     changes.extend(
@@ -200,7 +200,7 @@ fn value_change(line: &str, token: &Token<'_>, next: Option<&Token<'_>>) -> Opti
         };
         (value.trim_matches(['"', '\'']) == removed.value).then(|| match removed.change {
             New::Rename(new) => holder.replace(holder.text.replacen(removed.value, new, 1)),
-            New::Remove(_) | New::Health => {
+            New::Remove(_) | New::Health | New::HealthInput { .. } => {
                 let (start, _, text) = token.remove(line);
                 (start, holder.end, text)
             }
@@ -254,21 +254,78 @@ pub(in super::super) fn is_step(text: &str) -> bool {
     text.starts_with(HEALTH_STEP) || text.starts_with(FIX_STEP)
 }
 
+fn format_found(found: &Found<'_, '_>) -> String {
+    match found.value {
+        Some(value) => format!("{} {}", found.token.text, value.text),
+        None => found.token.text.to_owned(),
+    }
+}
+
+fn format_env_assignment(env: &str, found: &Found<'_, '_>) -> String {
+    let value = found
+        .token
+        .text
+        .split_once('=')
+        .map(|(_, value)| value)
+        .or_else(|| found.value.map(|value| value.text));
+    match value {
+        Some(value) => format!("`{env}={value}`"),
+        None => format!("`{env}`"),
+    }
+}
+
 fn health_step(tokens: &[Token<'_>]) -> Option<String> {
-    let options: Vec<String> = found(tokens)
+    let health: Vec<Found<'_, '_>> = found(tokens)
         .into_iter()
-        .filter(|found| found.option.change == New::Health)
-        .map(|found| match found.value {
-            Some(value) => format!("{} {}", found.token.text, value.text),
-            None => found.token.text.to_owned(),
-        })
+        .filter(|found| found.option.change.is_health())
         .collect();
-    (!options.is_empty()).then(|| {
-        let options = options.join(" ");
-        format!(
-            "{HEALTH_STEP}`{options}`. Remove these options and add the command `fallow health {options}`"
-        )
-    })
+    if health.is_empty() {
+        return None;
+    }
+    let options: Vec<String> = health.iter().map(format_found).collect();
+    let joined = options.join(" ");
+    let mut env_assignments = Vec::new();
+    let mut config_keys = Vec::new();
+    let mut has_other_health = false;
+    for item in &health {
+        match item.option.change {
+            New::HealthInput { config, env } => {
+                env_assignments.push(format_env_assignment(env, item));
+                config_keys.push(format!("`{config}`"));
+            }
+            New::Health => has_other_health = true,
+            New::Rename(_) | New::Remove(_) => {}
+        }
+    }
+    if env_assignments.is_empty() {
+        return Some(format!(
+            "{HEALTH_STEP}`{joined}`. Remove these options and add the command `fallow health {joined}`"
+        ));
+    }
+    let env_list = env_assignments.join(" and ");
+    let config_list = config_keys.join(" and ");
+    let config_verb = if config_keys.len() == 1 {
+        "also works"
+    } else {
+        "also work"
+    };
+    let one_run = format!(
+        "To keep one run, set {env_list} for this command. {config_list} in the config {config_verb}, but `fallow health` and `fallow audit` then read the file too."
+    );
+    if has_other_health {
+        Some(format!(
+            "{HEALTH_STEP}`{joined}`. Remove these options and add the command `fallow health {joined}`. {one_run}"
+        ))
+    } else {
+        let remove = if health.len() == 1 {
+            "Remove the option."
+        } else {
+            "Remove these options."
+        };
+        Some(format!(
+            "{HEALTH_STEP}`{joined}`. {remove} {one_run} To use two runs, add the command `fallow health {joined}`"
+        ))
+    }
 }
 
 fn approves(token: &Token<'_>) -> bool {
@@ -310,13 +367,14 @@ pub(in super::super) fn wrapper_hints(command: Option<&str>, args: &str) -> Vec<
 /// The advice for a command that has no automatic edit. `has_step` leaves out
 /// the options that need a decision.
 pub(super) fn hints(tokens: &[Token<'_>], has_step: bool) -> Vec<String> {
+    let combined = first_subcommand(tokens).is_none();
     let tokens = options_part(tokens);
     let mut hints: Vec<String> = found(tokens)
         .into_iter()
-        .filter(|found| !has_step || found.option.change != New::Health)
+        .filter(|found| !has_step || !found.option.change.is_health())
         .map(|found| match found.option.change {
             New::Rename(new) => format!("Use `{new}` for `{}`.", found.option.name),
-            New::Remove(_) | New::Health => found.option.hint(),
+            New::Remove(_) | New::Health | New::HealthInput { .. } => found.option.hint(combined),
         })
         .collect();
     hints.extend(
@@ -345,7 +403,9 @@ pub(super) fn hints(tokens: &[Token<'_>], has_step: bool) -> Vec<String> {
         if is_set {
             hints.push(match removed.change {
                 New::Rename(new) => format!("Use `{} {new}` for `{written}`.", removed.option),
-                New::Remove(_) | New::Health => format!("Remove `{written}`."),
+                New::Remove(_) | New::Health | New::HealthInput { .. } => {
+                    format!("Remove `{written}`.")
+                }
             });
         }
     }
@@ -438,6 +498,7 @@ mod tests {
                 "fallow --score --coverage c.json",
                 "fallow health --score --coverage c.json",
             ),
+            ("fallow --coverage c.json --ci", "FALLOW_COVERAGE=c.json"),
             ("fallow fix --yes", "--plan fallow-fix-plan.json"),
         ] {
             let rewrite = rewrite_command(command);
