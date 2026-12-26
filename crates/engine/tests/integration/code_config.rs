@@ -1327,6 +1327,75 @@ export default async (ctx: { fs: { glob: (p: string) => Promise<string[]> } }) =
 }
 
 #[test]
+fn audit_base_replay_skips_git_symlinks_and_handles_renamed_base_multi_round_globs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("markers")).unwrap();
+    std::fs::create_dir_all(root.join("policies")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-glob-modes","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(root.join("markers/enable.flag"), "").unwrap();
+    std::fs::write(root.join("policies/a.policy"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a.policy", root.join("policies/link.policy")).unwrap();
+
+    let cfg_body = r#"export default async (ctx: { fs: { glob: (p: string) => Promise<string[]> } }) => {
+  const markers = await ctx.fs.glob("markers/*.flag");
+  if (markers.length === 0) {
+    return { ignorePatterns: [] };
+  }
+  const policies = await ctx.fs.glob("policies/*.policy");
+  return {
+    ignorePatterns: policies.map((f) => f.replace("policies/", "src/").replace(".policy", ".ts")),
+  };
+};
+"#;
+    std::fs::write(
+        root.join("fallow.config.mjs"),
+        cfg_body.replace(": { fs: { glob: (p: string) => Promise<string[]> } }", ""),
+    )
+    .unwrap();
+
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.email", "test@example.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "init", "-q"],
+    );
+
+    // Rename fallow.config.mjs -> fallow.config.ts on head.
+    std::fs::remove_file(root.join("fallow.config.mjs")).unwrap();
+    std::fs::write(root.join("fallow.config.ts"), cfg_body).unwrap();
+
+    let opts = AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD".to_string()),
+        ..AuditOptions::default()
+    };
+    let output = run_audit(&opts).expect("audit should succeed");
+    assert!(
+        output.diff_risk.findings.is_empty() && output.diff_risk.policy_changes.is_empty(),
+        "renamed base config with multi-round globs and git symlinks must replay without false weakening: findings={:?}, policy_changes={:?}",
+        output.diff_risk.findings,
+        output.diff_risk.policy_changes
+    );
+}
+
+#[test]
 fn facts_imports_and_dependencies_respect_type_only_import_equals_require() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

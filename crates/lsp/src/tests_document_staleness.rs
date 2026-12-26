@@ -644,6 +644,66 @@ async fn code_lens_drops_stale_result_when_document_changes_during_spawn_blockin
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_lens_drops_stale_result_when_analysis_snapshot_changes_during_spawn_blocking() {
+    let mut server = GatedServer::new("src/lib.ts", "used", json!({})).await;
+    let uri = lib_uri(&server);
+    server.open(&uri, 1, LIB_DISK).await;
+    assert!(server.full_run().await);
+    // Close the document so this also verifies closed-document snapshot validation.
+    server
+        .backend()
+        .did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier::new(uri.clone()),
+        })
+        .await;
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = StdMutex::new(Some(entered_tx));
+    let release_rx = StdMutex::new(release_rx);
+    *server.backend().code_lens_build_hook.lock().unwrap() = Some(Box::new(move || {
+        let tx = entered_tx.lock().unwrap().take();
+        if let Some(tx) = tx {
+            let _ = tx.send(());
+        }
+        let _ = release_rx.lock().unwrap().recv_timeout(GATE_LIMIT);
+    }));
+
+    let backend = server.backend();
+    let uri_for_lens = uri.clone();
+    let lens_fut = async {
+        backend
+            .code_lens(CodeLensParams {
+                text_document: TextDocumentIdentifier::new(uri_for_lens),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            })
+            .await
+            .expect("code_lens succeeds")
+    };
+    let update_fut = async {
+        tokio::time::timeout(GATE_LIMIT, entered_rx)
+            .await
+            .expect("code_lens should enter spawn_blocking")
+            .expect("entered channel open");
+
+        // Publish a newer analysis snapshot while spawn_blocking is building lenses.
+        *backend.analysis.write().await = Some(LspAnalysisSnapshot::new(
+            crate::editor::EditorAnalysisResults::default(),
+            crate::editor::EditorDuplicationReport::default(),
+            Vec::new(),
+        ));
+        let _ = release_tx.send(());
+    };
+
+    let (lenses, ()) = tokio::join!(lens_fut, update_fut);
+    assert!(
+        lenses.is_none(),
+        "stale code lenses computed before an intervening analysis snapshot must be dropped: {lenses:?}"
+    );
+}
+
 async fn code_lens_count(server: &GatedServer, uri: &Uri) -> usize {
     server
         .backend()

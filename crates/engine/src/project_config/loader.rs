@@ -152,17 +152,16 @@ impl ConfigChainSnapshot {
         }
     }
 
-    /// Attaches read-time module, `ctx.fs`, glob, and local `extends`
+    /// Attaches read-time module, `ctx.fs`, glob, and parse-time local `extends`
     /// snapshots from an evaluated code config.
     fn with_code_state(mut self, root: &Path, code: &CodeConfigState) -> Self {
         let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         self.code_root = Some(canonical_root);
         self.code_inputs = Some(code.inputs.clone());
-        for ext_path in &code.extends_files {
-            if !self.files.iter().any(|(path, _, _)| path == ext_path) {
-                let target = dunce::canonicalize(ext_path).ok();
-                let bytes = read_chain_file(ext_path);
-                self.files.push((ext_path.clone(), target, bytes));
+        for ext in &code.extends_files {
+            if !self.files.iter().any(|(path, _, _)| path == &ext.path) {
+                self.files
+                    .push((ext.path.clone(), ext.canonical.clone(), ext.bytes.clone()));
             }
         }
         self

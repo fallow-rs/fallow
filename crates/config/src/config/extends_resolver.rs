@@ -39,9 +39,9 @@ pub(super) struct ExtendsResolver {
     pub(super) resolved: FxHashMap<ConfigResourceId, ResolvedConfig>,
     /// The canonical local files that the walk reads, in read order.
     pub(super) local_files: Vec<PathBuf>,
-    /// Uncanonicalized absolute entry paths for local `extends` targets,
-    /// preserving symlinks alongside their canonical targets in `local_files`.
-    pub(super) local_entry_paths: Vec<PathBuf>,
+    /// Lexical local `extends` targets with their canonical targets and
+    /// parse-time bytes, recorded before canonical deduplication or reuse.
+    pub(super) local_extends_snapshots: Vec<crate::config::CodeExtendsSnapshot>,
     /// The merge order of each source that is resolving now, innermost
     /// last. It is empty when the walk does not record the merge order. See
     /// [`MergeOrder`].
@@ -114,7 +114,7 @@ impl ExtendsResolver {
             active: FxHashSet::default(),
             resolved: FxHashMap::default(),
             local_files: Vec::new(),
-            local_entry_paths: Vec::new(),
+            local_extends_snapshots: Vec::new(),
             order_frames: Vec::new(),
             merge_order: MergeOrder::default(),
             record_merge_order: false,
@@ -189,6 +189,29 @@ impl ExtendsResolver {
         parent.append(&order.0);
     }
 
+    fn record_local_extends_snapshot(&mut self, path: &Path) {
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        if self
+            .local_extends_snapshots
+            .iter()
+            .any(|entry| entry.path == abs)
+        {
+            return;
+        }
+        let canonical = dunce::canonicalize(&abs).ok();
+        let bytes = fallow_io::read_guard::read_bytes_bounded(
+            &abs,
+            fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
+        )
+        .ok();
+        self.local_extends_snapshots
+            .push(crate::config::CodeExtendsSnapshot {
+                path: abs,
+                canonical,
+                bytes,
+            });
+    }
+
     pub(super) fn resolve_local(
         &mut self,
         path: &Path,
@@ -200,6 +223,9 @@ impl ExtendsResolver {
                 path.display()
             ));
         }
+        if depth > 0 {
+            self.record_local_extends_snapshot(path);
+        }
         let canonical = dunce::canonicalize(path).map_err(|e| {
             miette::miette!(
                 "Config file not found or unresolvable: {}: {}",
@@ -207,6 +233,9 @@ impl ExtendsResolver {
                 e
             )
         })?;
+        if depth > 0 {
+            self.record_local_extends_snapshot(&canonical);
+        }
         if let Some(confined) = &self.confined_root
             && depth > 0
             && !canonical.starts_with(confined)
@@ -234,12 +263,6 @@ impl ExtendsResolver {
             ));
         }
 
-        if depth > 0 {
-            let entry_abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-            if entry_abs != canonical {
-                self.local_entry_paths.push(entry_abs);
-            }
-        }
         // The list holds the files that the walk reads, so a file that the
         // bounded read refuses for its type or size is not in it.
         if fallow_io::read_guard::is_bounded_regular_file(
@@ -371,6 +394,11 @@ impl ExtendsResolver {
             })
             .collect::<Result<Vec<_>, _>>()
             .map_err(outside_error)?;
+        for target in &targets {
+            if let ExtendsTarget::Local(target_path) = target {
+                self.record_local_extends_snapshot(target_path);
+            }
+        }
         let targets = keep_last_entries(targets, extends_target_key);
         check_extends_count(targets.len(), &path.display().to_string()).map_err(outside_error)?;
         let mut merged = serde_json::Value::Object(serde_json::Map::new());

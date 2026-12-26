@@ -142,7 +142,7 @@ pub struct WorkerError {
     pub kind: WorkerErrorKind,
     pub message: String,
     pub hint: Option<String>,
-    pub location: Option<WorkerErrorLocation>,
+    pub location: Option<Box<WorkerErrorLocation>>,
     pub stderr_tail: Option<String>,
     pub inputs: Option<Box<WorkerInputs>>,
 }
@@ -1010,10 +1010,12 @@ fn map_worker_error(
         kind,
         message,
         hint,
-        location: location.map(|loc| WorkerErrorLocation {
-            path: loc.path,
-            line: loc.line,
-            col: loc.col,
+        location: location.map(|loc| {
+            Box::new(WorkerErrorLocation {
+                path: loc.path,
+                line: loc.line,
+                col: loc.col,
+            })
         }),
         stderr_tail: None,
         inputs: inputs.map(Box::new),
@@ -1254,5 +1256,45 @@ export default await new Promise(() => {{}});
             .expect_err("must reject changed manifest");
         assert_eq!(err.kind, WorkerErrorKind::RuleFailed);
         assert!(err.message.contains("manifest changed"), "{err}");
+    }
+
+    #[test]
+    fn validate_rules_result_rejects_missing_stats_row() {
+        let eval_req = EvalConfigRequest::new(
+            PathBuf::from("fallow.config.mjs"),
+            PathBuf::from("."),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let run_req = RunRulesRequest::new(
+            eval_req,
+            vec![
+                RuleTarget {
+                    namespace: "acme".to_owned(),
+                    id: "rule-a".to_owned(),
+                },
+                RuleTarget {
+                    namespace: "acme".to_owned(),
+                    id: "rule-b".to_owned(),
+                },
+            ],
+        );
+        let partial_result = RunRulesResult {
+            findings: Vec::new(),
+            stats: vec![crate::WorkerRuleStat {
+                namespace: "acme".to_owned(),
+                id: "rule-a".to_owned(),
+                ms: 1,
+                queries: 0,
+            }],
+        };
+        let err = validate_rules_result(&partial_result, &run_req)
+            .expect_err("must reject missing stats row for requested rule");
+        assert_eq!(err.kind, WorkerErrorKind::RuleFailed);
+        assert!(err.message.contains("acme/rule-b"), "{err}");
+        assert!(
+            std::mem::size_of::<WorkerError>() < 128,
+            "WorkerError must stay under clippy::result_large_err threshold across platforms"
+        );
     }
 }

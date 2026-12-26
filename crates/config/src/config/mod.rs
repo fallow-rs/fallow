@@ -71,9 +71,9 @@ pub(crate) use boundaries::{expand_boundary_preset, wildcard_placement_error};
 pub use code_config::{
     CODE_CONFIG_ENV, CodeConfigAccess, CodeConfigError, CodeConfigErrorKind,
     CodeConfigErrorLocation, CodeConfigEvaluation, CodeConfigEvaluator, CodeConfigRequest,
-    CodeConfigState, CodeConfigTrust, CodeEnvInput, CodeFileInput, CodeGlobInput, CodeInputs,
-    CodeManifest, CodeRuleMeta, CodeRuntimeInfo, CodeWorkspaceInput, code_error_from_report,
-    parse_code_config_trust_value, validate_code_custom_rules,
+    CodeConfigState, CodeConfigTrust, CodeEnvInput, CodeExtendsSnapshot, CodeFileInput,
+    CodeGlobInput, CodeInputs, CodeManifest, CodeRuleMeta, CodeRuntimeInfo, CodeWorkspaceInput,
+    code_error_from_report, parse_code_config_trust_value, validate_code_custom_rules,
 };
 pub use config_globs::{ConfigGlobs, path_below};
 pub use config_regex::{compile_config_regex, config_regex_error_reason};

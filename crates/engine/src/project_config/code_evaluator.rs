@@ -461,18 +461,42 @@ fn merge_static_local_modules(entry: &Path, root: &Path, target: &mut Vec<CodeFi
         for specifier in extract_relative_specifiers(&current, &source) {
             if let Some(resolved) = resolve_local_module(parent, &specifier) {
                 let canonical = dunce::canonicalize(&resolved).unwrap_or(resolved);
-                if canonical.starts_with(root)
-                    && !canonical
-                        .components()
-                        .any(|c| c.as_os_str() == "node_modules")
-                    && seen_walk.insert(canonical.clone())
-                {
+                if is_tracked_local_path(&canonical, root) && seen_walk.insert(canonical.clone()) {
                     queue.push_back(canonical);
                 }
+            } else {
+                record_missing_local_candidates(
+                    parent,
+                    &specifier,
+                    root,
+                    &mut visited,
+                    &mut discovered,
+                );
             }
         }
     }
     merge_file_inputs(target, discovered);
+}
+
+fn is_tracked_local_path(path: &Path, root: &Path) -> bool {
+    path.starts_with(root) && !path.components().any(|c| c.as_os_str() == "node_modules")
+}
+
+fn record_missing_local_candidates(
+    parent: &Path,
+    specifier: &str,
+    root: &Path,
+    visited: &mut FxHashSet<PathBuf>,
+    discovered: &mut Vec<CodeFileInput>,
+) {
+    for candidate in unresolved_local_module_candidates(parent, specifier) {
+        if is_tracked_local_path(&candidate, root) && visited.insert(candidate.clone()) {
+            discovered.push(CodeFileInput {
+                path: candidate,
+                sha256: None,
+            });
+        }
+    }
 }
 
 pub fn extract_relative_specifiers(path: &Path, source: &str) -> Vec<String> {
@@ -544,6 +568,32 @@ fn resolve_local_module(base_dir: &Path, specifier: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+fn unresolved_local_module_candidates(base_dir: &Path, specifier: &str) -> Vec<PathBuf> {
+    let clean = specifier.split(['?', '#']).next().unwrap_or(specifier);
+    let normalized = normalize_lexical_module_path(&base_dir.join(clean));
+    if normalized.extension().is_some() {
+        return vec![normalized];
+    }
+    LOCAL_IMPORT_EXTENSIONS
+        .iter()
+        .map(|ext| normalized.with_extension(ext))
+        .collect()
+}
+
+fn normalize_lexical_module_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 fn merge_file_inputs(target: &mut Vec<CodeFileInput>, extra: Vec<CodeFileInput>) {

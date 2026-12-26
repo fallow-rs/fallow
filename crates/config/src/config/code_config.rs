@@ -151,6 +151,18 @@ pub struct CodeRuntimeInfo {
     pub version: String,
 }
 
+/// One local `extends` file observed while loading a code config, capturing
+/// its lexical path, resolved canonical target, and read-time bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeExtendsSnapshot {
+    /// Lexical absolute path as referenced in `extends` (preserves symlinks).
+    pub path: PathBuf,
+    /// Resolved canonical target at parse time, if resolvable.
+    pub canonical: Option<PathBuf>,
+    /// File bytes captured at parse time, if readable within the size bound.
+    pub bytes: Option<Vec<u8>>,
+}
+
 /// Non-JSON state attached to a loaded [`crate::FallowConfig`] and
 /// [`crate::ResolvedConfig`] produced from a code config.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,8 +178,8 @@ pub struct CodeConfigState {
     /// Additional module-resolution fallback roots captured from the host.
     pub fallback_roots: Vec<PathBuf>,
     /// Local `extends` files resolved after evaluating the code config,
-    /// including both entry paths (such as symlinks) and their canonical targets.
-    pub extends_files: Vec<PathBuf>,
+    /// capturing each lexical entry path, canonical target, and parse-time bytes.
+    pub extends_files: Vec<CodeExtendsSnapshot>,
     /// Whether the worker had `module.registerHooks` active during evaluation.
     pub load_hook: bool,
 }

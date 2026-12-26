@@ -799,7 +799,7 @@ impl LanguageServer for FallowLspServer {
         if !self.ensure_workspace_alias_intact().await {
             return Ok(None);
         }
-        let Some((snapshot, key, expected_version)) =
+        let Some((snapshot, key, expected_version, expected_snapshot_id)) =
             self.code_lens_snapshot(&params.text_document.uri).await
         else {
             return Ok(None);
@@ -822,7 +822,12 @@ impl LanguageServer for FallowLspServer {
             return Ok(None);
         };
         if !self
-            .code_lens_snapshot_still_current(&params.text_document.uri, &key, expected_version)
+            .code_lens_snapshot_still_current(
+                &params.text_document.uri,
+                &key,
+                expected_version,
+                expected_snapshot_id,
+            )
             .await
         {
             return Ok(None);

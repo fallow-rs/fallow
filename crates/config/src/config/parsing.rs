@@ -954,15 +954,13 @@ impl FallowConfig {
         let production_sources = std::mem::take(&mut resolver.production_sources);
         let mut code_state = resolver.code_state.take();
         if let Some(state) = &mut code_state {
-            let mut extends_files: Vec<PathBuf> = resolver
-                .local_files
-                .iter()
-                .chain(resolver.local_entry_paths.iter())
-                .filter(|p| p.as_path() != state.config_path.as_path())
-                .cloned()
+            let mut extends_files: Vec<super::CodeExtendsSnapshot> = resolver
+                .local_extends_snapshots
+                .into_iter()
+                .filter(|entry| entry.path.as_path() != state.config_path.as_path())
                 .collect();
-            extends_files.sort();
-            extends_files.dedup();
+            extends_files.sort_by(|a, b| a.path.cmp(&b.path));
+            extends_files.dedup_by(|a, b| a.path == b.path);
             state.extends_files = extends_files;
         }
         if base == root {

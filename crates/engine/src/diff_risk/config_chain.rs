@@ -37,9 +37,10 @@ pub type CodeConfigEvalFn<'a> = &'a mut dyn FnMut(&Path, &str) -> Option<Map<Str
 /// Callback that lists all tracked base-revision files under a root directory.
 pub(super) type BaseFileListFn<'a> = &'a dyn Fn(&Path) -> Option<Vec<PathBuf>>;
 
-/// List all tracked files in `commit` under `root`, returning absolute paths
-/// rooted at `git_root`. Returns `None` when `git ls-tree` fails or `root` is
-/// outside `git_root`.
+/// List all regular tracked file blobs (`100644`/`100755`) in `commit` under
+/// `root`, returning absolute paths rooted at `git_root`. Symlinks (`120000`)
+/// and submodules (`160000`) are excluded. Returns `None` when `git ls-tree`
+/// fails or `root` is outside `git_root`.
 pub(super) fn list_base_tree_files(
     git_root: &Path,
     commit: &str,
@@ -57,7 +58,7 @@ pub(super) fn list_base_tree_files(
         .ok()?;
     let mut command = crate::changed_files::git_command_in(git_root);
     command
-        .args(["ls-tree", "-r", "-z", "--name-only", commit])
+        .args(["ls-tree", "-r", "-z", commit])
         .stderr(std::process::Stdio::null());
     if !rel_root.as_os_str().is_empty() {
         command.arg("--").arg(&rel_root);
@@ -71,8 +72,16 @@ pub(super) fn list_base_tree_files(
         if entry.is_empty() {
             continue;
         }
-        let rel = String::from_utf8_lossy(entry);
-        files.push(git_root.join(rel.as_ref()));
+        let line = String::from_utf8_lossy(entry);
+        let Some((header, rel)) = line.split_once('\t') else {
+            continue;
+        };
+        let mut parts = header.split_whitespace();
+        let mode = parts.next();
+        let kind = parts.next();
+        if matches!(mode, Some("100644" | "100755")) && kind == Some("blob") {
+            files.push(git_root.join(rel));
+        }
     }
     Some(files)
 }
@@ -528,29 +537,44 @@ fn any_glob_touched(
     false
 }
 
+enum StageResult {
+    Staged(PathBuf, String),
+    AlreadyStaged,
+    Failed,
+}
+
 fn stage_base_file(
     base_anchor: &Path,
     temp_root: &Path,
     abs_path: &Path,
     read_base: &mut dyn FnMut(&Path) -> Option<String>,
     staged: &mut FxHashSet<PathBuf>,
-) -> Option<(PathBuf, String)> {
+) -> StageResult {
     let canonical_anchor =
         dunce::canonicalize(base_anchor).unwrap_or_else(|_| base_anchor.to_path_buf());
-    let rel = abs_path
+    let Ok(rel) = abs_path
         .strip_prefix(base_anchor)
         .or_else(|_| abs_path.strip_prefix(&canonical_anchor))
-        .ok()?;
+    else {
+        return StageResult::Failed;
+    };
     let dest = temp_root.join(rel);
-    if !staged.insert(dest.clone()) {
-        return None;
+    if staged.contains(&dest) {
+        return StageResult::AlreadyStaged;
     }
-    let text = read_base(abs_path)?;
-    if let Some(parent) = dest.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let Some(text) = read_base(abs_path) else {
+        return StageResult::Failed;
+    };
+    if let Some(parent) = dest.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return StageResult::Failed;
     }
-    std::fs::write(&dest, &text).ok()?;
-    Some((dest, text))
+    if std::fs::write(&dest, &text).is_err() {
+        return StageResult::Failed;
+    }
+    staged.insert(dest.clone());
+    StageResult::Staged(dest, text)
 }
 
 /// Recursively stages relative local imports discovered in base JS/TS modules
@@ -579,7 +603,7 @@ fn stage_base_static_imports(
                 if !visited.insert(candidate.clone()) {
                     continue;
                 }
-                if let Some((_dest, text)) =
+                if let StageResult::Staged(_dest, text) =
                     stage_base_file(base_anchor, temp_root, &candidate, read_base, staged)
                 {
                     queue.push_back((candidate, text));
@@ -711,9 +735,13 @@ fn stage_base_glob_matches(
             if exclude_matchers.iter().any(|m| m.is_match(&rel_posix)) {
                 continue;
             }
-            if include_matchers.iter().any(|m| m.is_match(&rel_posix)) {
-                let _ =
-                    stage_base_file(target.anchor, target.temp_root, abs_file, read_base, staged);
+            if include_matchers.iter().any(|m| m.is_match(&rel_posix))
+                && matches!(
+                    stage_base_file(target.anchor, target.temp_root, abs_file, read_base, staged),
+                    StageResult::Failed
+                )
+            {
+                return false;
             }
         }
     }
@@ -729,35 +757,80 @@ fn evaluate_base_code_config(
     let Some(head_code) = input.head_code else {
         return BaseCodeEval::NotApplicable;
     };
-    let Some((head_path, head_text)) = head_code_text else {
-        return BaseCodeEval::NotApplicable;
-    };
-    let Some(base_text) = read_base(head_path) else {
-        return BaseCodeEval::NotApplicable;
-    };
-    let changed = canonical_set(input.changed_files);
-    let any_input_changed = head_code
-        .inputs
-        .modules
-        .iter()
-        .chain(head_code.inputs.files.iter())
-        .any(|f| {
-            let abs = dunce::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
-            changed.contains(&abs) || input.changed_files.contains(&f.path)
-        })
-        || any_glob_touched(&head_code.inputs.globs, input.root, &changed);
-    if base_text == *head_text && !any_input_changed {
-        return match head_code_value {
-            Some(map) => BaseCodeEval::Resolved(head_path.clone(), map.clone()),
-            None => BaseCodeEval::Unresolved(head_path.clone()),
-        };
+    if let Some((head_path, head_text)) = head_code_text
+        && let Some(base_text) = read_base(head_path)
+    {
+        let changed = canonical_set(input.changed_files);
+        let any_input_changed = head_code
+            .inputs
+            .modules
+            .iter()
+            .chain(head_code.inputs.files.iter())
+            .any(|f| {
+                let abs = dunce::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
+                changed.contains(&abs) || input.changed_files.contains(&f.path)
+            })
+            || any_glob_touched(&head_code.inputs.globs, input.root, &changed);
+        if base_text == *head_text && !any_input_changed {
+            return match head_code_value {
+                Some(map) => BaseCodeEval::Resolved(head_path.clone(), map.clone()),
+                None => BaseCodeEval::Unresolved(head_path.clone()),
+            };
+        }
+        return replay_base_code_config_in_tempdir(
+            input,
+            Some(head_code),
+            head_path,
+            &base_text,
+            read_base,
+        );
     }
-    replay_base_code_config_in_tempdir(input, head_code, head_path, &base_text, read_base)
+    // Renamed or alternate base code config file: locate it in base and replay
+    // with the same static-import, manifest, and glob reconstruction.
+    if let Some((base_path, base_text)) = find_base_code_config(input, read_base) {
+        return replay_base_code_config_in_tempdir(input, None, &base_path, &base_text, read_base);
+    }
+    BaseCodeEval::NotApplicable
+}
+
+fn find_base_code_config(
+    input: &ChainResolveInput<'_>,
+    read_base: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Option<(PathBuf, String)> {
+    if let Some(explicit) = input.config_file {
+        if is_code_config_path(explicit)
+            && let Some(text) = read_base(explicit)
+        {
+            return Some((explicit.to_path_buf(), text));
+        }
+        return None;
+    }
+    let mut dir = Some(input.root);
+    while let Some(current) = dir {
+        for name in fallow_config::CONFIG_FILE_NAMES {
+            let candidate = current.join(name);
+            if let Some(text) = read_base(&candidate) {
+                return is_code_config_path(&candidate).then_some((candidate, text));
+            }
+        }
+        if current == input.stop {
+            break;
+        }
+        dir = current.parent();
+    }
+    None
+}
+
+fn is_code_config_path(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(std::ffi::OsStr::to_str),
+        Some("ts" | "mts" | "js" | "mjs")
+    )
 }
 
 fn replay_base_code_config_in_tempdir(
     input: &ChainResolveInput<'_>,
-    head_code: &fallow_config::CodeConfigState,
+    head_code: Option<&fallow_config::CodeConfigState>,
     head_path: &Path,
     base_text: &str,
     read_base: &mut dyn FnMut(&Path) -> Option<String>,
@@ -801,14 +874,16 @@ fn replay_base_code_config_in_tempdir(
         read_base,
         &mut staged,
     );
-    for file in head_code
-        .inputs
-        .modules
-        .iter()
-        .chain(head_code.inputs.files.iter())
-    {
-        if file.path != head_path {
-            let _ = stage_base_file(anchor, temp.path(), &file.path, read_base, &mut staged);
+    if let Some(head_code) = head_code {
+        for file in head_code
+            .inputs
+            .modules
+            .iter()
+            .chain(head_code.inputs.files.iter())
+        {
+            if file.path != head_path {
+                let _ = stage_base_file(anchor, temp.path(), &file.path, read_base, &mut staged);
+            }
         }
     }
     stage_base_workspace_manifests(
@@ -821,7 +896,9 @@ fn replay_base_code_config_in_tempdir(
     );
     let mut cached_base_files: Option<Vec<PathBuf>> = None;
     let mut staged_glob_patterns: FxHashSet<String> = FxHashSet::default();
-    if !head_code.inputs.globs.is_empty() {
+    if let Some(head_code) = head_code
+        && !head_code.inputs.globs.is_empty()
+    {
         let Some(base_files) = input.list_base_files.and_then(|list| list(input.root)) else {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
         };
@@ -845,11 +922,13 @@ fn replay_base_code_config_in_tempdir(
         head_path,
         &staged_config,
         cached_base_files,
-        &staged_glob_patterns,
+        &mut staged_glob_patterns,
         read_base,
         &mut staged,
     )
 }
+
+const MAX_BASE_GLOB_ROUNDS: usize = 4;
 
 #[expect(
     clippy::too_many_arguments,
@@ -860,8 +939,8 @@ fn eval_staged_base_code_config(
     target: &BaseStagingTarget<'_>,
     head_path: &Path,
     staged_config: &Path,
-    cached_base_files: Option<Vec<PathBuf>>,
-    staged_glob_patterns: &FxHashSet<String>,
+    mut cached_base_files: Option<Vec<PathBuf>>,
+    staged_glob_patterns: &mut FxHashSet<String>,
     read_base: &mut dyn FnMut(&Path) -> Option<String>,
     staged: &mut FxHashSet<PathBuf>,
 ) -> BaseCodeEval {
@@ -885,39 +964,50 @@ fn eval_staged_base_code_config(
         path: staged_config,
         root: &staged_root,
     };
-    let Ok(mut evaluated) = fallow_config::CodeConfigEvaluator::evaluate(&eval, &req) else {
-        return BaseCodeEval::Unresolved(head_path.to_path_buf());
-    };
-    let missing_globs: Vec<fallow_config::CodeGlobInput> = evaluated
-        .state
-        .inputs
-        .globs
-        .iter()
-        .filter(|g| !staged_glob_patterns.contains(&g.pattern))
-        .cloned()
-        .collect();
-    if !missing_globs.is_empty() {
-        let Some(base_files) =
-            cached_base_files.or_else(|| input.list_base_files.and_then(|list| list(input.root)))
-        else {
+    for round in 0..=MAX_BASE_GLOB_ROUNDS {
+        let Ok(evaluated) = fallow_config::CodeConfigEvaluator::evaluate(&eval, &req) else {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
         };
-        if !stage_base_glob_matches(&missing_globs, target, &base_files, read_base, staged) {
+        let missing_globs: Vec<fallow_config::CodeGlobInput> = evaluated
+            .state
+            .inputs
+            .globs
+            .iter()
+            .filter(|g| !staged_glob_patterns.contains(&g.pattern))
+            .cloned()
+            .collect();
+        if missing_globs.is_empty() {
+            return match evaluated.config.as_object() {
+                Some(obj) => BaseCodeEval::Resolved(head_path.to_path_buf(), obj.clone()),
+                None => BaseCodeEval::Unresolved(head_path.to_path_buf()),
+            };
+        }
+        if round == MAX_BASE_GLOB_ROUNDS {
             return BaseCodeEval::Unresolved(head_path.to_path_buf());
         }
-        let Ok(re_evaluated) = fallow_config::CodeConfigEvaluator::evaluate(&eval, &req) else {
-            return BaseCodeEval::Unresolved(head_path.to_path_buf());
+        let base_files = match &cached_base_files {
+            Some(files) => files.as_slice(),
+            None => {
+                let Some(files) = input.list_base_files.and_then(|list| list(input.root)) else {
+                    return BaseCodeEval::Unresolved(head_path.to_path_buf());
+                };
+                cached_base_files = Some(files);
+                cached_base_files.as_deref().unwrap_or(&[])
+            }
         };
-        evaluated = re_evaluated;
+        if !stage_base_glob_matches(&missing_globs, target, base_files, read_base, staged) {
+            return BaseCodeEval::Unresolved(head_path.to_path_buf());
+        }
+        for glob in missing_globs {
+            staged_glob_patterns.insert(glob.pattern);
+        }
     }
-    match evaluated.config.as_object() {
-        Some(obj) => BaseCodeEval::Resolved(head_path.to_path_buf(), obj.clone()),
-        None => BaseCodeEval::Unresolved(head_path.to_path_buf()),
-    }
+    BaseCodeEval::Unresolved(head_path.to_path_buf())
 }
 
 /// Evaluates a standalone base code config text in a temp dir using `head_root`
-/// as a fallback root.
+/// as a fallback root. Returns `None` when the config depends on `ctx.fs.glob`
+/// inputs that cannot be reconstructed without base tree listing.
 fn evaluate_base_code_text(
     abs: &Path,
     base_text: &str,
@@ -939,6 +1029,9 @@ fn evaluate_base_code_text(
         },
     )
     .ok()?;
+    if !evaluated.state.inputs.globs.is_empty() {
+        return None;
+    }
     Some(evaluated.config.as_object()?.clone())
 }
 
