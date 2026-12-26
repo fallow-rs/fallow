@@ -356,11 +356,12 @@ impl FallowLspServer {
     pub(super) async fn code_lens_snapshot(
         &self,
         uri: &Uri,
-    ) -> Option<crate::code_lens::CodeLensSnapshot> {
+    ) -> Option<(crate::code_lens::CodeLensSnapshot, Uri, Option<i32>, u64)> {
         let key = self.document_key(uri).await;
         let file_path = crate::document_path(&key)?;
         let analysis = self.analysis.read().await;
         let analysis = analysis.as_ref()?;
+        let snapshot_id = analysis.snapshot_id;
         // A lens sits on a line of the last run.
         let open_document = self.document_for_request(uri, &key).await;
         if let Some(document) = &open_document
@@ -368,6 +369,7 @@ impl FallowLspServer {
         {
             return None;
         }
+        let expected_version = open_document.as_ref().map(|doc| doc.version);
         let alias = self.root_alias.read().await.clone();
         let documents = self.documents.read().await;
         let spellings = self.client_spellings.read().await;
@@ -383,7 +385,37 @@ impl FallowLspServer {
             .with_commands(commands),
             open_document.map(|doc| doc.text),
         );
-        (!snapshot.is_empty()).then_some(snapshot)
+        (!snapshot.is_empty()).then_some((snapshot, key, expected_version, snapshot_id))
+    }
+
+    /// Re-verify after `spawn_blocking` completes that the published analysis
+    /// snapshot identity and open document version have not changed.
+    #[expect(
+        clippy::significant_drop_tightening,
+        reason = "analysis read guard validates both snapshot identity and document evidence"
+    )]
+    pub(super) async fn code_lens_snapshot_still_current(
+        &self,
+        uri: &Uri,
+        key: &Uri,
+        expected_version: Option<i32>,
+        expected_snapshot_id: u64,
+    ) -> bool {
+        let analysis = self.analysis.read().await;
+        let Some(analysis) = analysis.as_ref() else {
+            return false;
+        };
+        if analysis.snapshot_id != expected_snapshot_id {
+            return false;
+        }
+        let current = self.document_for_request(uri, key).await;
+        if current.as_ref().map(|doc| doc.version) != expected_version {
+            return false;
+        }
+        if let Some(document) = &current {
+            return analysis.evidence.proves(key, document);
+        }
+        true
     }
 
     /// Whether the buffer for `uri` (or `key`) has the content that the run of

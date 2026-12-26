@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::editor::{
@@ -73,6 +73,7 @@ struct CodeConfigFailure {
     log_message: String,
     config_path: PathBuf,
     watched_files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    code_inputs: Option<fallow_config::CodeInputs>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -90,7 +91,7 @@ fn code_failure_cache() -> &'static Mutex<FxHashMap<CodeFailureCacheKey, CodeCon
 
 enum SessionLoadOutcome {
     Loaded(Box<LoadedSession>),
-    CodeConfigFailed(CodeConfigFailure),
+    CodeConfigFailed(Box<CodeConfigFailure>),
 }
 
 fn read_config_bytes_bounded(path: &Path) -> Option<Vec<u8>> {
@@ -114,14 +115,110 @@ fn active_code_failure_still_valid(
         )
         .ok()
         .flatten();
-        if active.as_deref() != Some(cached.config_path.as_path()) {
+        let active_canon = active.map(|p| dunce::canonicalize(&p).unwrap_or(p));
+        let cached_canon =
+            dunce::canonicalize(&cached.config_path).unwrap_or_else(|_| cached.config_path.clone());
+        if active_canon.as_deref() != Some(cached_canon.as_path()) {
             return false;
         }
     }
-    cached
+    if !cached
         .watched_files
         .iter()
         .all(|(path, bytes)| read_config_bytes_bounded(path) == *bytes)
+    {
+        return false;
+    }
+    if let Some(code_inputs) = &cached.code_inputs {
+        let canonical_root =
+            dunce::canonicalize(project_root).unwrap_or_else(|_| project_root.to_path_buf());
+        if fallow_engine::project_config::code_inputs_changed(&canonical_root, code_inputs) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_unresolved_module_error(message: &str) -> bool {
+    message.contains("Cannot find module")
+        || message.contains("Cannot find package")
+        || message.contains("ERR_MODULE_NOT_FOUND")
+        || message.contains("Module not found")
+        || message.contains("Failed to resolve module")
+}
+
+fn build_code_config_failure(
+    project_root: &Path,
+    path: PathBuf,
+    error: &fallow_config::CodeConfigError,
+) -> (CodeConfigFailure, bool) {
+    let mut message = error.message.clone();
+    let hint = if error.kind == fallow_config::CodeConfigErrorKind::Untrusted {
+        Some(
+            "Set initializationOptions.codeConfig to \"allow\" in your editor settings for trusted projects.",
+        )
+    } else {
+        error.hint.as_deref()
+    };
+    if let Some(hint) = hint {
+        message.push(' ');
+        message.push_str(hint);
+    }
+    let (diag_path, range) = match &error.location {
+        Some(loc) => {
+            let line = loc.line.saturating_sub(1);
+            let col = loc.col.saturating_sub(1);
+            let pos = ls_types::Position::new(line, col);
+            (loc.path.clone(), ls_types::Range::new(pos, pos))
+        }
+        None => {
+            let pos = ls_types::Position::new(0, 0);
+            (path.clone(), ls_types::Range::new(pos, pos))
+        }
+    };
+    let mut watch_paths =
+        fallow_engine::project_config::collect_code_config_watch_paths(&path, project_root);
+    if !watch_paths.contains(&path) {
+        watch_paths.push(path.clone());
+    }
+    if !watch_paths.contains(&diag_path) {
+        watch_paths.push(diag_path.clone());
+    }
+    let watched_files = watch_paths
+        .into_iter()
+        .map(|watch_path| {
+            let bytes = read_config_bytes_bounded(&watch_path);
+            (watch_path, bytes)
+        })
+        .collect();
+    let code_inputs = error.inputs.as_deref().cloned();
+    let cacheable = match error.kind {
+        fallow_config::CodeConfigErrorKind::Timeout
+        | fallow_config::CodeConfigErrorKind::Protocol => false,
+        fallow_config::CodeConfigErrorKind::EvalFailed => {
+            code_inputs.is_some()
+                && error.location.is_some()
+                && !is_unresolved_module_error(&error.message)
+        }
+        fallow_config::CodeConfigErrorKind::InvalidExport => code_inputs.is_some(),
+        _ => true,
+    };
+    let failure = CodeConfigFailure {
+        diagnostic: UnmatchedConfigPattern {
+            code: error.kind.error_code(),
+            message: message.clone(),
+            project_root: project_root.to_path_buf(),
+            location: Some(crate::config_patterns::PatternLocation {
+                path: diag_path,
+                range,
+            }),
+        },
+        log_message: format!("{}: {message}", project_root.display()),
+        config_path: path,
+        watched_files,
+        code_inputs,
+    };
+    (failure, cacheable)
 }
 
 fn load_project_session_outcome(
@@ -140,7 +237,7 @@ fn load_project_session_outcome(
         guard.get(&cache_key).cloned()
     } && active_code_failure_still_valid(project_root, inputs, &cached)
     {
-        return Ok(SessionLoadOutcome::CodeConfigFailed(cached));
+        return Ok(SessionLoadOutcome::CodeConfigFailed(Box::new(cached)));
     }
 
     let run = match fallow_engine::programmatic::run::resolve_run(inputs) {
@@ -148,59 +245,14 @@ fn load_project_session_outcome(
         Err(fallow_engine::resolved_run::ResolveError::ConfigLoad(
             fallow_engine::project_config::ConfigLoadError::Code { path, error, .. },
         )) => {
-            let mut message = error.message.clone();
-            if let Some(hint) = &error.hint {
-                message.push(' ');
-                message.push_str(hint);
-            }
-            let (diag_path, range) = match &error.location {
-                Some(loc) => {
-                    let line = loc.line.saturating_sub(1);
-                    let col = loc.col.saturating_sub(1);
-                    let pos = ls_types::Position::new(line, col);
-                    (loc.path.clone(), ls_types::Range::new(pos, pos))
-                }
-                None => {
-                    let pos = ls_types::Position::new(0, 0);
-                    (path.clone(), ls_types::Range::new(pos, pos))
-                }
-            };
-            let mut watch_paths =
-                fallow_engine::project_config::collect_code_config_watch_paths(&path, project_root);
-            if !watch_paths.contains(&path) {
-                watch_paths.push(path.clone());
-            }
-            if !watch_paths.contains(&diag_path) {
-                watch_paths.push(diag_path.clone());
-            }
-            let watched_files = watch_paths
-                .into_iter()
-                .map(|watch_path| {
-                    let bytes = read_config_bytes_bounded(&watch_path);
-                    (watch_path, bytes)
-                })
-                .collect();
-            let failure = CodeConfigFailure {
-                diagnostic: UnmatchedConfigPattern {
-                    code: error.kind.error_code(),
-                    message: message.clone(),
-                    project_root: project_root.to_path_buf(),
-                    location: Some(crate::config_patterns::PatternLocation {
-                        path: diag_path,
-                        range,
-                    }),
-                },
-                log_message: format!("{}: {message}", project_root.display()),
-                config_path: path,
-                watched_files,
-            };
-            if error.kind != fallow_config::CodeConfigErrorKind::Timeout {
+            let (failure, cacheable) = build_code_config_failure(project_root, path, &error);
+            if cacheable {
                 code_failure_cache()
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(cache_key, failure.clone());
             }
-            return Ok(SessionLoadOutcome::CodeConfigFailed(failure));
+            return Ok(SessionLoadOutcome::CodeConfigFailed(Box::new(failure)));
         }
         Err(err) => {
             let explicit = inputs.config_path.as_ref().map(|given| {
@@ -468,7 +520,11 @@ impl std::fmt::Display for ProjectAnalysisError {
 
 impl std::error::Error for ProjectAnalysisError {}
 
+static NEXT_SNAPSHOT_ID: AtomicU64 = AtomicU64::new(1);
+
 pub struct LspAnalysisSnapshot {
+    /// Monotonic identity unique to each published analysis snapshot.
+    pub snapshot_id: u64,
     pub results: AnalysisResults,
     pub duplication: DuplicationReport,
     pub inline_complexity: Vec<InlineComplexityFinding>,
@@ -487,6 +543,7 @@ impl LspAnalysisSnapshot {
         inline_complexity: Vec<InlineComplexityFinding>,
     ) -> Self {
         Self {
+            snapshot_id: NEXT_SNAPSHOT_ID.fetch_add(1, Ordering::Relaxed),
             results,
             duplication,
             inline_complexity,
@@ -1008,6 +1065,20 @@ mod code_config_tests {
             "FALLOW_CODE_CONFIG_UNTRUSTED"
         );
         assert!(
+            first.unmatched_config_patterns[0]
+                .message
+                .contains("initializationOptions.codeConfig"),
+            "LSP untrusted hint must point to initializationOptions.codeConfig: {}",
+            first.unmatched_config_patterns[0].message
+        );
+        assert!(
+            !first.unmatched_config_patterns[0]
+                .message
+                .contains("--code-config"),
+            "LSP untrusted hint must not suggest CLI --code-config flag: {}",
+            first.unmatched_config_patterns[0].message
+        );
+        assert!(
             first.analysis.results.unused_files.is_empty(),
             "denied code config must emit zero analysis diagnostics, never fall back to defaults"
         );
@@ -1034,5 +1105,344 @@ mod code_config_tests {
             "adding static .fallowrc.json must invalidate the UNTRUSTED cache"
         );
         assert_eq!(third.parse_work.sessions_loaded, 1);
+    }
+
+    fn run_code_config_analysis(
+        root: &Path,
+        sessions: &SharedSessionStore,
+        trust: fallow_config::CodeConfigTrust,
+    ) -> BlockingAnalysisOutput {
+        let input = BlockingAnalysisInput {
+            project_roots: vec![root.to_path_buf()],
+            run_options: LspInitializationOptions {
+                code_config: Some(trust),
+                ..LspInitializationOptions::default()
+            },
+            duplication_options: None,
+            inline_complexity_enabled: false,
+            type_aware_sessions: Arc::new(Mutex::new(FxHashMap::default())),
+            type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
+            root: root.to_path_buf(),
+            toplevel: Some(root.to_path_buf()),
+            changed_since: None,
+            cancellation: Arc::new(AtomicBool::new(false)),
+            run_cancellation: Arc::new(AtomicBool::new(false)),
+            sessions: Arc::clone(sessions),
+        };
+        run_blocking_analysis(&input).expect("analysis should succeed")
+    }
+
+    #[test]
+    fn code_config_extends_local_json_and_symlink_invalidates_lsp_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-extends","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(root.join("src/unused.ts"), "export const orphan = 1;\n").unwrap();
+        std::fs::write(
+            root.join("rules-v1.json"),
+            r#"{"rules":{"unused-file":"error"}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("rules-v1.json"), root.join("rules-base.json"))
+            .unwrap();
+        #[cfg(not(unix))]
+        std::fs::copy(root.join("rules-v1.json"), root.join("rules-base.json")).unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            "export default () => ({ extends: './rules-base.json' });\n",
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let run_once =
+            || run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+
+        let first = run_once();
+        assert_eq!(first.parse_work.sessions_loaded, 1);
+        assert!(
+            first.unmatched_config_patterns.is_empty(),
+            "unexpected config error: {:?}",
+            first.unmatched_config_patterns
+        );
+        assert!(
+            !first.analysis.results.unused_files.is_empty(),
+            "initial extends rule should report unused file"
+        );
+
+        // Edit the target of the local extends file (through symlink on unix).
+        std::fs::write(
+            root.join("rules-v1.json"),
+            r#"{"rules":{"unused-file":"off"}}"#,
+        )
+        .unwrap();
+        #[cfg(not(unix))]
+        std::fs::copy(root.join("rules-v1.json"), root.join("rules-base.json")).unwrap();
+
+        let second = run_once();
+        assert_eq!(
+            second.parse_work.sessions_loaded, 1,
+            "editing local extends target must invalidate cached LSP session"
+        );
+        assert!(
+            second.analysis.results.unused_files.is_empty(),
+            "updated extends severity must suppress unused-files"
+        );
+
+        #[cfg(unix)]
+        {
+            std::fs::write(
+                root.join("rules-v2.json"),
+                r#"{"rules":{"unused-file":"error"}}"#,
+            )
+            .unwrap();
+            std::fs::remove_file(root.join("rules-base.json")).unwrap();
+            std::os::unix::fs::symlink(root.join("rules-v2.json"), root.join("rules-base.json"))
+                .unwrap();
+            let third = run_once();
+            assert_eq!(
+                third.parse_work.sessions_loaded, 1,
+                "retargeting symlinked extends target must invalidate cached LSP session"
+            );
+            assert!(
+                !third.analysis.results.unused_files.is_empty(),
+                "retargeted extends severity must report unused-files again"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn code_config_extends_deduplicated_alias_symlink_invalidates_lsp_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-extends-alias","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            root.join("rules-v1.json"),
+            r#"{"rules":{"unused-file":"error"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("rules-v1-copy.json"),
+            r#"{"rules":{"unused-file":"error"}}"#,
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join("rules-v1.json"), root.join("rules-alias.json"))
+            .unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            "export default () => ({ extends: ['./rules-alias.json', './rules-v1.json'] });\n",
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let first =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert_eq!(first.parse_work.sessions_loaded, 1);
+
+        // Retarget the deduplicated alias symlink to a byte-identical target.
+        std::fs::remove_file(root.join("rules-alias.json")).unwrap();
+        std::os::unix::fs::symlink(
+            root.join("rules-v1-copy.json"),
+            root.join("rules-alias.json"),
+        )
+        .unwrap();
+        let second =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert_eq!(
+            second.parse_work.sessions_loaded, 1,
+            "retargeting a deduplicated alias symlink to a byte-identical file must invalidate cached LSP session"
+        );
+    }
+
+    #[test]
+    fn code_config_unresolved_relative_import_recovers_when_helper_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-missing-mod","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            "import { rules } from './missing-helper.ts';\nexport default { rules };\n",
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let run_once = || {
+            let input = BlockingAnalysisInput {
+                project_roots: vec![root.to_path_buf()],
+                run_options: LspInitializationOptions {
+                    code_config: Some(fallow_config::CodeConfigTrust::Allow),
+                    ..LspInitializationOptions::default()
+                },
+                duplication_options: None,
+                inline_complexity_enabled: false,
+                type_aware_sessions: Arc::new(Mutex::new(FxHashMap::default())),
+                type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
+                root: root.to_path_buf(),
+                toplevel: Some(root.to_path_buf()),
+                changed_since: None,
+                cancellation: Arc::new(AtomicBool::new(false)),
+                run_cancellation: Arc::new(AtomicBool::new(false)),
+                sessions: Arc::clone(&sessions),
+            };
+            run_blocking_analysis(&input).expect("analysis should succeed")
+        };
+
+        let first = run_once();
+        assert_eq!(first.unmatched_config_patterns.len(), 1);
+        assert_eq!(
+            first.unmatched_config_patterns[0].code,
+            "FALLOW_CODE_CONFIG_EVAL_FAILED"
+        );
+
+        std::fs::write(
+            root.join("missing-helper.ts"),
+            "export const rules = { 'unused-file': 'off' };\n",
+        )
+        .unwrap();
+        let second = run_once();
+        assert!(
+            second.unmatched_config_patterns.is_empty(),
+            "creating missing relative import must recover from cached eval_failed: {:?}",
+            second.unmatched_config_patterns
+        );
+        assert_eq!(second.parse_work.sessions_loaded, 1);
+    }
+
+    #[test]
+    fn code_config_eval_failed_re_evaluates_when_missing_ctx_fs_file_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-eval-failed","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(root.join("src/unused.ts"), "export const orphan = 1;\n").unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            r#"export default async (ctx: { fs: { exists: (p: string) => Promise<boolean> } }) => {
+  if (!(await ctx.fs.exists("demo-settings.json"))) {
+    throw new Error("missing demo-settings.json");
+  }
+  return { rules: { "unused-file": "off" } };
+};
+"#,
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let run_once = || {
+            let input = BlockingAnalysisInput {
+                project_roots: vec![root.to_path_buf()],
+                run_options: LspInitializationOptions {
+                    code_config: Some(fallow_config::CodeConfigTrust::Allow),
+                    ..LspInitializationOptions::default()
+                },
+                duplication_options: None,
+                inline_complexity_enabled: false,
+                type_aware_sessions: Arc::new(Mutex::new(FxHashMap::default())),
+                type_aware_changes: fallow_type_aware::TypeAwareFileChanges::default(),
+                root: root.to_path_buf(),
+                toplevel: Some(root.to_path_buf()),
+                changed_since: None,
+                cancellation: Arc::new(AtomicBool::new(false)),
+                run_cancellation: Arc::new(AtomicBool::new(false)),
+                sessions: Arc::clone(&sessions),
+            };
+            run_blocking_analysis(&input).expect("analysis should succeed")
+        };
+
+        let first = run_once();
+        assert_eq!(first.unmatched_config_patterns.len(), 1);
+        assert_eq!(
+            first.unmatched_config_patterns[0].code,
+            "FALLOW_CODE_CONFIG_EVAL_FAILED"
+        );
+
+        // Creating the missing file checked via ctx.fs.exists must invalidate the failure cache.
+        std::fs::write(root.join("demo-settings.json"), "{}\n").unwrap();
+        let second = run_once();
+        assert!(
+            second.unmatched_config_patterns.is_empty(),
+            "creating missing demo-settings.json must invalidate cached eval_failed: {:?}",
+            second.unmatched_config_patterns
+        );
+        assert_eq!(second.parse_work.sessions_loaded, 1);
+    }
+
+    #[test]
+    fn code_config_missing_dynamic_import_recovers_when_file_is_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"name":"lsp-code-missing-dyn","main":"src/index.ts"}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("src/index.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(
+            root.join("fallow.config.ts"),
+            r#"export default async () => {
+  const mod = await import("./missing-dynamic.mjs");
+  return mod.default;
+};
+"#,
+        )
+        .unwrap();
+
+        let sessions = Arc::new(Mutex::new(EditorSessionStore::new(true)));
+        let first =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert_eq!(first.unmatched_config_patterns.len(), 1);
+        assert_eq!(
+            first.unmatched_config_patterns[0].code,
+            "FALLOW_CODE_CONFIG_EVAL_FAILED"
+        );
+
+        std::fs::write(
+            root.join("missing-dynamic.mjs"),
+            "export default { rules: { 'unused-file': 'off' } };\n",
+        )
+        .unwrap();
+        let second =
+            run_code_config_analysis(root, &sessions, fallow_config::CodeConfigTrust::Allow);
+        assert!(
+            second.unmatched_config_patterns.is_empty(),
+            "creating missing dynamic import must recover from eval_failed: {:?}",
+            second.unmatched_config_patterns
+        );
+        assert_eq!(second.parse_work.sessions_loaded, 1);
     }
 }

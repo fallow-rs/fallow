@@ -473,3 +473,33 @@ test("run_rules batches concurrent graph and facts queries into one host_query f
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("eval_failed error frame includes tracked inputs including missing ctx.fs paths", async () => {
+  const dir = makeTempProject();
+  try {
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  if (!(await ctx.fs.exists("demo-settings.json"))) {
+    throw new Error("missing demo-settings.json");
+  }
+  return {};
+};
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir);
+    assert.equal(code, 0);
+    const errorFrame = frames.find((f) => f.kind === "error");
+    assert.ok(errorFrame, `expected error frame: ${JSON.stringify(frames)}`);
+    assert.equal(errorFrame.code, "eval_failed");
+    assert.ok(errorFrame.inputs, "error frame must carry tracked inputs");
+    const missingEntry = errorFrame.inputs.files.find((f) => f.path.endsWith("demo-settings.json"));
+    assert.ok(
+      missingEntry && missingEntry.sha256 === null,
+      `expected missing demo-settings.json with null sha256: ${JSON.stringify(errorFrame.inputs)}`,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

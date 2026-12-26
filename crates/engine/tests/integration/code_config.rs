@@ -13,9 +13,9 @@ use std::process::Command;
 
 use fallow_config::CodeConfigTrust;
 use fallow_engine::programmatic::{
-    AnalysisOptions, AuditOptions, ComplexityOptions, DeadCodeOptions, GraphQueryItem,
-    GraphQueryOptions, run_audit, run_dead_code, run_graph_query, run_health,
-    serialize_dead_code_programmatic_json, serialize_graph_query_programmatic_json,
+    AnalysisOptions, ArchitectureOptions, AuditOptions, ComplexityOptions, DeadCodeOptions,
+    GraphQueryItem, GraphQueryOptions, run_architecture, run_audit, run_dead_code, run_graph_query,
+    run_health, serialize_dead_code_programmatic_json, serialize_graph_query_programmatic_json,
 };
 use fallow_engine::project_config::eval_count;
 
@@ -1036,4 +1036,523 @@ fn facts_imports_deduplicates_local_dynamic_loader_helpers() {
     assert_ne!(same[0]["line"], same[1]["line"]);
     assert_eq!(same[0]["names"], serde_json::json!(["one"]));
     assert_eq!(same[1]["names"], serde_json::json!(["two"]));
+}
+
+#[test]
+fn custom_rules_preserve_workspace_hints_when_ignore_workspaces_excludes_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("packages/app/src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/legacy/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"ws-ignore-custom","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/package.json"),
+        r#"{"name":"@acme/app","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/app/src/index.ts"),
+        "export const app = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/legacy/package.json"),
+        r#"{"name":"@acme/legacy","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/legacy/src/index.ts"),
+        "export const legacy = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default (ctx: { workspaces: Array<{ name: string; root: string }> }) => {
+  const hasLegacy = ctx.workspaces.some((w) => w.root === "packages/legacy");
+  return {
+    rules: {
+      "policy-violation": "error",
+    },
+    ignoreWorkspaces: ["packages/legacy"],
+    customRules: hasLegacy
+      ? [
+          {
+            namespace: "acme",
+            id: "requires-legacy-hint",
+            severity: "error",
+            check(ruleCtx: { report: (f: { path: string; line: number; message: string }) => void }) {
+              ruleCtx.report({
+                path: "packages/app/src/index.ts",
+                line: 1,
+                message: "legacy workspace present in config context",
+              });
+            },
+          },
+        ]
+      : [],
+  };
+};
+"#,
+    )
+    .unwrap();
+
+    let opts = ArchitectureOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        ..ArchitectureOptions::default()
+    };
+    let output = run_architecture(&opts).expect("architecture should succeed");
+    assert!(
+        output.results().policy_violations.iter().any(|v| {
+            v.violation.pack == "acme"
+                && v.violation.rule_id == "requires-legacy-hint"
+                && v.violation.path.ends_with("packages/app/src/index.ts")
+        }),
+        "expected custom rule finding even when ignoreWorkspaces excludes packages/legacy: {:?}",
+        output.results().policy_violations
+    );
+}
+
+#[test]
+fn memoized_code_config_invalidates_on_workspace_add_rename_and_remove() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("packages/alpha/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"ws-memo-repro","private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/alpha/package.json"),
+        r#"{"name":"@acme/alpha","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/alpha/src/index.ts"),
+        "export const alpha = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/alpha/src/unused-alpha.ts"),
+        "export const deadAlpha = 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default (ctx: { workspaces: Array<{ name: string; root: string }> }) => {
+  const ignorePatterns: string[] = [];
+  if (ctx.workspaces.some((w) => w.name === "@acme/beta")) {
+    ignorePatterns.push("packages/alpha/src/unused-alpha.ts");
+  }
+  return { ignorePatterns };
+};
+"#,
+    )
+    .unwrap();
+
+    let run = || {
+        let opts = DeadCodeOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                no_cache: true,
+                threads: Some(1),
+                code_config: Some(CodeConfigTrust::Allow),
+                ..AnalysisOptions::default()
+            },
+            ..DeadCodeOptions::default()
+        };
+        run_dead_code(&opts).expect("dead-code should succeed")
+    };
+
+    let first = run();
+    assert!(
+        first
+            .results()
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("packages/alpha/src/unused-alpha.ts")),
+        "before adding @acme/beta, unused-alpha.ts should be reported: {:?}",
+        first.results().unused_files
+    );
+
+    // Add a new workspace without touching root package.json.
+    std::fs::create_dir_all(root.join("packages/beta/src")).unwrap();
+    std::fs::write(
+        root.join("packages/beta/package.json"),
+        r#"{"name":"@acme/beta","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("packages/beta/src/index.ts"),
+        "export const beta = 1;\n",
+    )
+    .unwrap();
+
+    let after_add = run();
+    assert!(
+        !after_add
+            .results()
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("packages/alpha/src/unused-alpha.ts")),
+        "after adding @acme/beta, memoized config must re-evaluate and ignore unused-alpha.ts: {:?}",
+        after_add.results().unused_files
+    );
+
+    // Rename @acme/beta -> @acme/beta-renamed without touching root package.json.
+    std::fs::write(
+        root.join("packages/beta/package.json"),
+        r#"{"name":"@acme/beta-renamed","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    let after_rename = run();
+    assert!(
+        after_rename
+            .results()
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("packages/alpha/src/unused-alpha.ts")),
+        "after renaming @acme/beta, memoized config must re-evaluate: {:?}",
+        after_rename.results().unused_files
+    );
+
+    // Restore @acme/beta, then remove it completely.
+    std::fs::write(
+        root.join("packages/beta/package.json"),
+        r#"{"name":"@acme/beta","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    let after_restore = run();
+    assert!(
+        !after_restore
+            .results()
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("packages/alpha/src/unused-alpha.ts")),
+        "after restoring @acme/beta, unused-alpha.ts should be ignored again"
+    );
+
+    std::fs::remove_dir_all(root.join("packages/beta")).unwrap();
+    let after_remove = run();
+    assert!(
+        after_remove
+            .results()
+            .unused_files
+            .iter()
+            .any(|f| f.file.path.ends_with("packages/alpha/src/unused-alpha.ts")),
+        "after removing @acme/beta, memoized config must re-evaluate: {:?}",
+        after_remove.results().unused_files
+    );
+}
+
+#[test]
+fn audit_base_replay_reconstructs_glob_only_files_without_false_weakening() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("markers")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-glob-replay","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(root.join("markers/a.flag"), "").unwrap();
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"export default async (ctx: { fs: { glob: (p: string) => Promise<string[]> } }) => {
+  const flags = await ctx.fs.glob("markers/*.flag");
+  return {
+    ignorePatterns: flags.map((f) => f.replace("markers/", "src/").replace(".flag", ".ts")),
+  };
+};
+"#,
+    )
+    .unwrap();
+
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.email", "test@example.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "init", "-q"],
+    );
+
+    // Edit a comment in fallow.config.ts so base replay runs while glob membership is unchanged.
+    std::fs::write(
+        root.join("fallow.config.ts"),
+        r#"// harmless comment
+export default async (ctx: { fs: { glob: (p: string) => Promise<string[]> } }) => {
+  const flags = await ctx.fs.glob("markers/*.flag");
+  return {
+    ignorePatterns: flags.map((f) => f.replace("markers/", "src/").replace(".flag", ".ts")),
+  };
+};
+"#,
+    )
+    .unwrap();
+
+    let opts = AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD".to_string()),
+        ..AuditOptions::default()
+    };
+    let output = run_audit(&opts).expect("audit should succeed");
+    assert!(
+        output.diff_risk.findings.is_empty() && output.diff_risk.policy_changes.is_empty(),
+        "glob-only base files must be reconstructed during base replay without false weakening: findings={:?}, policy_changes={:?}",
+        output.diff_risk.findings,
+        output.diff_risk.policy_changes
+    );
+}
+
+#[test]
+fn audit_base_replay_skips_git_symlinks_and_handles_renamed_base_multi_round_globs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("markers")).unwrap();
+    std::fs::create_dir_all(root.join("policies")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"audit-glob-modes","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/index.ts"), "export const ok = 1;\n").unwrap();
+    std::fs::write(root.join("src/a.ts"), "export const a = 1;\n").unwrap();
+    std::fs::write(root.join("markers/enable.flag"), "").unwrap();
+    std::fs::write(root.join("policies/a.policy"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("a.policy", root.join("policies/link.policy")).unwrap();
+
+    let cfg_body = r#"export default async (ctx: {
+  fs: {
+    exists: (p: string) => Promise<boolean>;
+    glob: (p: string) => Promise<string[]>;
+  };
+}) => {
+  if (!(await ctx.fs.exists("markers/enable.flag"))) {
+    return { ignorePatterns: [] };
+  }
+  const policies = await ctx.fs.glob("policies/*.policy");
+  return {
+    ignorePatterns: policies.map((f) => f.replace("policies/", "src/").replace(".policy", ".ts")),
+  };
+};
+"#;
+    std::fs::write(
+        root.join("fallow.config.mjs"),
+        r#"export default async (ctx) => {
+  if (!(await ctx.fs.exists("markers/enable.flag"))) {
+    return { ignorePatterns: [] };
+  }
+  const policies = await ctx.fs.glob("policies/*.policy");
+  return {
+    ignorePatterns: policies.map((f) => f.replace("policies/", "src/").replace(".policy", ".ts")),
+  };
+};
+"#,
+    )
+    .unwrap();
+
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.email", "test@example.com"]);
+    git(root, &["config", "user.name", "Test"]);
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "init", "-q"],
+    );
+
+    // Rename fallow.config.mjs -> fallow.config.ts on head.
+    std::fs::remove_file(root.join("fallow.config.mjs")).unwrap();
+    std::fs::write(root.join("fallow.config.ts"), cfg_body).unwrap();
+
+    let opts = AuditOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            code_config: Some(CodeConfigTrust::Allow),
+            ..AnalysisOptions::default()
+        },
+        base: Some("HEAD".to_string()),
+        ..AuditOptions::default()
+    };
+    let output = run_audit(&opts).expect("audit should succeed");
+    assert!(
+        output.diff_risk.findings.is_empty() && output.diff_risk.policy_changes.is_empty(),
+        "renamed base config with multi-round globs and git symlinks must replay without false weakening: findings={:?}, policy_changes={:?}",
+        output.diff_risk.findings,
+        output.diff_risk.policy_changes
+    );
+}
+
+#[test]
+fn facts_imports_and_dependencies_respect_type_only_import_equals_require() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{
+  "name": "type-only-require-facts",
+  "main": "src/index.ts",
+  "dependencies": {
+    "only-types-pkg": "1.0.0",
+    "mixed-pkg": "1.0.0",
+    "runtime-pkg": "1.0.0"
+  }
+}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"import type OnlyTypes = require("only-types-pkg");
+import type MixedType = require("mixed-pkg");
+import MixedRuntime = require("mixed-pkg");
+import RuntimePkg = require("runtime-pkg");
+
+export type UseOnly = OnlyTypes;
+export type UseMixedType = MixedType;
+export const useMixed = MixedRuntime;
+export const useRuntime = RuntimePkg;
+"#,
+    )
+    .unwrap();
+
+    let out = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![
+            GraphQueryItem {
+                op: "facts.imports".to_owned(),
+                params: serde_json::json!({
+                    "files": ["src/index.ts"],
+                    "kind": ["require"],
+                }),
+            },
+            GraphQueryItem {
+                op: "facts.dependencies".to_owned(),
+                params: serde_json::json!({}),
+            },
+        ],
+    })
+    .expect("graph queries should succeed");
+
+    let imports = out.results[0].data.as_array().unwrap();
+    let find_import = |source: &str, type_only: bool| {
+        imports
+            .iter()
+            .any(|row| row["source"] == source && row["isTypeOnly"] == type_only)
+    };
+    assert!(
+        find_import("only-types-pkg", true),
+        "import type = require('only-types-pkg') must be isTypeOnly=true: {imports:?}"
+    );
+    assert!(
+        find_import("mixed-pkg", true) && find_import("mixed-pkg", false),
+        "mixed-pkg must have both type-only and runtime require rows: {imports:?}"
+    );
+    assert!(
+        find_import("runtime-pkg", false),
+        "runtime-pkg must be isTypeOnly=false: {imports:?}"
+    );
+
+    let deps = out.results[1].data.as_array().unwrap();
+    let dep_row = |name: &str| {
+        deps.iter()
+            .find(|row| row["packageName"] == name)
+            .unwrap_or_else(|| panic!("missing dependency row for {name}: {deps:?}"))
+    };
+    assert_eq!(
+        dep_row("only-types-pkg")["isTypeOnly"],
+        serde_json::json!(true),
+        "only-types-pkg must be isTypeOnly=true in facts.dependencies: {deps:?}"
+    );
+    assert_eq!(
+        dep_row("mixed-pkg")["isTypeOnly"],
+        serde_json::json!(false),
+        "mixed-pkg with both type-only and runtime require must be isTypeOnly=false: {deps:?}"
+    );
+    assert_eq!(
+        dep_row("runtime-pkg")["isTypeOnly"],
+        serde_json::json!(false),
+        "runtime-pkg must be isTypeOnly=false: {deps:?}"
+    );
+}
+
+#[test]
+fn facts_imports_excludes_out_of_thread_new_url_from_dynamic_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"new-url-load-kind","main":"src/index.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("src/worker.js"), "export const w = 1;\n").unwrap();
+    std::fs::write(root.join("src/lazy.ts"), "export const lazy = 1;\n").unwrap();
+    std::fs::write(
+        root.join("src/index.ts"),
+        r#"export const workerUrl = new URL("./worker.js", import.meta.url);
+export async function loadLazy() {
+  return import("./lazy");
+}
+"#,
+    )
+    .unwrap();
+
+    let out = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![GraphQueryItem {
+            op: "facts.imports".to_owned(),
+            params: serde_json::json!({
+                "files": ["src/index.ts"],
+                "kind": ["dynamic"],
+            }),
+        }],
+    })
+    .expect("facts.imports query should succeed");
+
+    let rows = out.results[0].data.as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        1,
+        "only import('./lazy') should be classified as a dynamic import, not new URL('./worker.js', import.meta.url): {rows:?}"
+    );
+    assert_eq!(rows[0]["source"], "./lazy");
+    assert_eq!(rows[0]["kind"], "dynamic");
 }

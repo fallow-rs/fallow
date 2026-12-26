@@ -471,6 +471,27 @@ struct ConfigChanges {
 /// config file from the changed files, a rule pack file is not a config
 /// file, and a `package.json` edit can change the content of an `npm:`
 /// extends source.
+fn unresolved_chain_config_changes(
+    err: &config_chain::ChainResolveError,
+    root: &Path,
+) -> ConfigChanges {
+    let mut policy_changes = err
+        .head
+        .as_ref()
+        .map(|head| policy_change::unresolved_base(head, root))
+        .unwrap_or_default();
+    policy_changes.extend(policy_witness::unresolved(
+        err.head.as_ref(),
+        err.side,
+        &err.file,
+        root,
+    ));
+    ConfigChanges {
+        policy_changes,
+        ..ConfigChanges::default()
+    }
+}
+
 fn detect_config_changes(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
@@ -495,6 +516,9 @@ fn detect_config_changes(
         DiffRiskRules::Config(cfg) => cfg.code.as_ref(),
         DiffRiskRules::Rules(_) => None,
     };
+    let base_commit = source.commit.clone();
+    let list_base_files =
+        |dir: &Path| config_chain::list_base_tree_files(&git_root, &base_commit, dir);
     let mut read_base = |abs: &Path| match source.read(abs) {
         BaseRead::Content(text) => ConfigRead::Content(text),
         BaseRead::Missing => ConfigRead::Missing,
@@ -506,6 +530,7 @@ fn detect_config_changes(
         config_file: config_file.as_deref(),
         head_code,
         changed_files: input.changed_files,
+        list_base_files: Some(&list_base_files),
     };
     let (head, base) = match config_chain::resolve_head_and_base_chains(
         &chain_input,
@@ -513,19 +538,7 @@ fn detect_config_changes(
         &mut read_base,
     ) {
         Ok(pair) => pair,
-        Err(err) => {
-            let head_ref = err.head.as_ref();
-            let mut policy_changes = head_ref
-                .map(|head| policy_change::unresolved_base(head, &root))
-                .unwrap_or_default();
-            policy_changes.extend(policy_witness::unresolved(
-                head_ref, err.side, &err.file, &root,
-            ));
-            return ConfigChanges {
-                policy_changes,
-                ..ConfigChanges::default()
-            };
-        }
+        Err(err) => return unresolved_chain_config_changes(&err, &root),
     };
     let packages: Vec<&str> = base
         .opaque_entries()

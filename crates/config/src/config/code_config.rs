@@ -114,7 +114,18 @@ pub struct CodeEnvInput {
     pub sha256: Option<String>,
 }
 
-/// All filesystem, module, and environment inputs observed while evaluating a code config.
+/// One discovered workspace passed to `ctx.workspaces` during code-config
+/// evaluation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CodeWorkspaceInput {
+    /// Workspace package name.
+    pub name: String,
+    /// Root-relative workspace path using forward slashes.
+    pub root: String,
+}
+
+/// All filesystem, module, environment, and workspace inputs observed while
+/// evaluating a code config.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeInputs {
     /// Local module files loaded by the config, sorted by path.
@@ -125,6 +136,8 @@ pub struct CodeInputs {
     pub globs: Vec<CodeGlobInput>,
     /// Environment variables read through `ctx.env.get`, sorted by name.
     pub env: Vec<CodeEnvInput>,
+    /// Discovered workspaces passed to `ctx.workspaces`, sorted by `(root, name)`.
+    pub workspaces: Vec<CodeWorkspaceInput>,
     /// Whether the config imported at least one bare package specifier.
     pub bare_imports: bool,
 }
@@ -136,6 +149,18 @@ pub struct CodeRuntimeInfo {
     pub name: String,
     /// Runtime version string.
     pub version: String,
+}
+
+/// One local `extends` file observed while loading a code config, capturing
+/// its lexical path, resolved canonical target, and read-time bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeExtendsSnapshot {
+    /// Lexical absolute path as referenced in `extends` (preserves symlinks).
+    pub path: PathBuf,
+    /// Resolved canonical target at parse time, if resolvable.
+    pub canonical: Option<PathBuf>,
+    /// File bytes captured at parse time, if readable within the size bound.
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// Non-JSON state attached to a loaded [`crate::FallowConfig`] and
@@ -152,6 +177,9 @@ pub struct CodeConfigState {
     pub config_path: PathBuf,
     /// Additional module-resolution fallback roots captured from the host.
     pub fallback_roots: Vec<PathBuf>,
+    /// Local `extends` files resolved after evaluating the code config,
+    /// capturing each lexical entry path, canonical target, and parse-time bytes.
+    pub extends_files: Vec<CodeExtendsSnapshot>,
     /// Whether the worker had `module.registerHooks` active during evaluation.
     pub load_hook: bool,
 }
@@ -217,6 +245,9 @@ impl CodeConfigState {
                 env.sha256.as_deref().unwrap_or("<unset>"),
             ));
         }
+        for ws in &self.inputs.workspaces {
+            parts.push(format!("ws:{}:{}", ws.root, ws.name));
+        }
         let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
         Some(fallow_types::identity::fnv1a64_parts(&refs))
     }
@@ -243,6 +274,7 @@ pub fn validate_code_custom_rules(
             hint: None,
             location: None,
             stderr_tail: None,
+            inputs: None,
         })
     };
     let mut seen: rustc_hash::FxHashSet<(&str, &str)> = rustc_hash::FxHashSet::default();
@@ -376,6 +408,8 @@ pub struct CodeConfigError {
     pub location: Option<CodeConfigErrorLocation>,
     /// Optional bounded stderr tail (never exposed on MCP or LSP).
     pub stderr_tail: Option<String>,
+    /// Tracked config inputs observed before an evaluation failure, when available.
+    pub inputs: Option<Box<CodeInputs>>,
 }
 
 impl CodeConfigError {
@@ -395,6 +429,7 @@ impl CodeConfigError {
             ),
             location: None,
             stderr_tail: None,
+            inputs: None,
         }
     }
 
@@ -411,6 +446,7 @@ impl CodeConfigError {
             hint: Some("Import the file from fallow.config.ts instead.".to_owned()),
             location: None,
             stderr_tail: None,
+            inputs: None,
         }
     }
 }

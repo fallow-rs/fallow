@@ -13,7 +13,7 @@ use fallow_config::{ResolvedConfig, WorkspaceInfo, compile_path_glob};
 use fallow_graph::graph::ModuleGraph;
 use fallow_graph::resolve::{ResolveResult, ResolvedModule};
 use fallow_types::discover::FileId;
-use fallow_types::extract::{ExportName, ImportedName, ModuleInfo};
+use fallow_types::extract::{ExportName, ImportLoadKind, ImportedName, ModuleInfo, SemanticFact};
 use globset::GlobMatcher;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
@@ -895,7 +895,7 @@ fn record_module_dependencies<'a>(
             &req.source,
             find_static_target(resolved, &req.source),
             (req.span.start, req.span.end),
-            false,
+            req.is_type_only,
         );
     }
     for dyn_imp in &module.dynamic_imports {
@@ -1136,7 +1136,7 @@ fn collect_require_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde
             "resolvedPath": resolved_path,
             "kind": "require",
             "names": names,
-            "isTypeOnly": false,
+            "isTypeOnly": req.is_type_only,
         }));
     }
 }
@@ -1144,9 +1144,30 @@ fn collect_require_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde
 fn collect_dynamic_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
     let mut grouped: Vec<GroupedDynamicImportFact<'_>> = Vec::new();
     let mut by_span: FxHashMap<(u32, u32, &str), usize> = FxHashMap::default();
+    let load_kind_overrides: FxHashMap<u32, ImportLoadKind> =
+        if ctx.module.dynamic_imports.is_empty() {
+            FxHashMap::default()
+        } else {
+            ctx.module
+                .semantic_facts
+                .iter()
+                .filter_map(|fact| match fact {
+                    SemanticFact::ImportLoadKindOverride(override_fact) => {
+                        Some((override_fact.span_start, override_fact.kind))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
 
     for dyn_imp in &ctx.module.dynamic_imports {
-        if dyn_imp.is_speculative || !matches_source_globs(ctx.source_matchers, &dyn_imp.source) {
+        if dyn_imp.is_speculative
+            || matches!(
+                load_kind_overrides.get(&dyn_imp.span.start).copied(),
+                Some(kind) if !matches!(kind, ImportLoadKind::Dynamic | ImportLoadKind::DynamicPattern)
+            )
+            || !matches_source_globs(ctx.source_matchers, &dyn_imp.source)
+        {
             continue;
         }
         let idx = if dyn_imp.span.start < dyn_imp.span.end {

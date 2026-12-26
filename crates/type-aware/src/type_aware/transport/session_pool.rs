@@ -454,13 +454,20 @@ fn snapshot_workspace(root: &Path) -> WorkspaceSnapshot {
         walker.all_as_config = false;
     }
 
+    let mut nm_budget = MAX_NODE_MODULES_ENTRIES;
     snapshot_ancestors(
         root,
         &scope_base,
         &mut walker.snapshot,
         &mut walker.tsconfig_paths,
+        &mut nm_budget,
     );
-    snapshot_node_modules(&root.join("node_modules"), root, &mut walker.snapshot);
+    snapshot_node_modules(
+        &root.join("node_modules"),
+        root,
+        &mut walker.snapshot,
+        &mut nm_budget,
+    );
 
     let mut visited = FxHashSet::default();
     for config_path in walker.tsconfig_paths {
@@ -617,6 +624,7 @@ fn snapshot_ancestors(
     scope_base: &Path,
     snapshot: &mut WorkspaceSnapshot,
     tsconfig_paths: &mut Vec<PathBuf>,
+    nm_budget: &mut usize,
 ) {
     if root == scope_base {
         return;
@@ -626,7 +634,7 @@ fn snapshot_ancestors(
         let Some(dir) = current else {
             break;
         };
-        snapshot_ancestor_dir(dir, snapshot, tsconfig_paths);
+        snapshot_ancestor_dir(dir, root, snapshot, tsconfig_paths, nm_budget);
         if dir == scope_base {
             break;
         }
@@ -636,8 +644,10 @@ fn snapshot_ancestors(
 
 fn snapshot_ancestor_dir(
     dir: &Path,
+    root: &Path,
     snapshot: &mut WorkspaceSnapshot,
     tsconfig_paths: &mut Vec<PathBuf>,
+    nm_budget: &mut usize,
 ) {
     for name in ANCESTOR_INPUT_NAMES {
         let candidate = dir.join(name);
@@ -650,26 +660,25 @@ fn snapshot_ancestor_dir(
             }
         }
     }
-    let nm_dir = dir.join("node_modules");
-    if let Ok(nm_meta) = std::fs::metadata(&nm_dir)
-        && nm_meta.is_dir()
-    {
-        record_config_stamp(snapshot, nm_dir.clone(), &nm_dir, &nm_meta);
-        snapshot_nm_markers(&nm_dir, dir, snapshot);
-    }
+    snapshot_node_modules(&dir.join("node_modules"), root, snapshot, nm_budget);
 }
 
-fn snapshot_node_modules(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSnapshot) {
+fn snapshot_node_modules(
+    nm_dir: &Path,
+    root: &Path,
+    snapshot: &mut WorkspaceSnapshot,
+    budget: &mut usize,
+) {
     let Ok(nm_meta) = std::fs::metadata(nm_dir) else {
         return;
     };
     if !nm_meta.is_dir() {
         return;
     }
-    record_config_stamp(snapshot, PathBuf::from("node_modules"), nm_dir, &nm_meta);
+    let key = nm_dir.strip_prefix(root).unwrap_or(nm_dir).to_path_buf();
+    record_config_stamp(snapshot, key, nm_dir, &nm_meta);
     snapshot_nm_markers(nm_dir, root, snapshot);
-    let mut budget = MAX_NODE_MODULES_ENTRIES;
-    snapshot_nm_entries(nm_dir, root, snapshot, &mut budget);
+    snapshot_nm_entries(nm_dir, root, snapshot, budget);
 }
 
 fn snapshot_nm_markers(nm_dir: &Path, root: &Path, snapshot: &mut WorkspaceSnapshot) {
@@ -1265,6 +1274,47 @@ mod tests {
             diff_snapshots(&s4, &snapshot_workspace(&app)),
             SnapshotDiff::Respawn
         ));
+
+        // 5. Hoisted ancestor `node_modules/hoisted-dep/dist/index.d.ts` edit triggers Respawn,
+        //    and ancestor install markers use unique absolute keys without colliding with root.
+        std::fs::create_dir_all(repo.join("node_modules/hoisted-dep/dist")).expect("hoisted dep");
+        std::fs::write(
+            repo.join("node_modules/hoisted-dep/package.json"),
+            r#"{"name":"hoisted-dep","types":"dist/index.d.ts"}"#,
+        )
+        .expect("hoisted pkg");
+        std::fs::write(
+            repo.join("node_modules/hoisted-dep/dist/index.d.ts"),
+            "export type Hoisted = 1;",
+        )
+        .expect("hoisted dts");
+        std::fs::write(repo.join("node_modules/.modules.yaml"), "v: 1\n").expect("ancestor marker");
+        std::fs::write(app.join("node_modules/.modules.yaml"), "v: 1\n").expect("app marker");
+
+        let s5 = snapshot_workspace(&app);
+        std::fs::write(
+            repo.join("node_modules/hoisted-dep/dist/index.d.ts"),
+            "export type Hoisted = 2;",
+        )
+        .expect("edit hoisted dts");
+        assert!(
+            matches!(
+                diff_snapshots(&s5, &snapshot_workspace(&app)),
+                SnapshotDiff::Respawn
+            ),
+            "in-place edit to hoisted ancestor node_modules .d.ts must trigger Respawn"
+        );
+
+        let s6 = snapshot_workspace(&app);
+        std::fs::write(repo.join("node_modules/.modules.yaml"), "v: 2\n")
+            .expect("edit ancestor marker");
+        assert!(
+            matches!(
+                diff_snapshots(&s6, &snapshot_workspace(&app)),
+                SnapshotDiff::Respawn
+            ),
+            "editing ancestor node_modules marker must not collide with root marker key"
+        );
     }
 
     #[test]

@@ -863,6 +863,38 @@ async function handleEvalConfig(req, runtimeInfo) {
     fs: Object.freeze(createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed)),
   });
 
+  async function collectInputs() {
+    const moduleEntries = [];
+    for (const modPath of [...trackedModules].toSorted()) {
+      try {
+        const bytes = await fsp.readFile(modPath);
+        moduleEntries.push({ path: modPath, sha256: sha256Hex(bytes) });
+      } catch {
+        moduleEntries.push({ path: modPath, sha256: null });
+      }
+    }
+
+    const fileEntries = [...recordedFiles.entries()]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([filePath, hash]) => ({ path: filePath, sha256: hash }));
+
+    const globEntries = [...recordedGlobs.entries()]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([pattern, hash]) => ({ pattern, sha256: hash }));
+
+    const envEntries = [...recordedEnv.entries()]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, hash]) => ({ name, sha256: hash }));
+
+    return {
+      modules: moduleEntries,
+      files: fileEntries,
+      globs: globEntries,
+      env: envEntries,
+      bare_imports: bareImportSeen,
+    };
+  }
+
   try {
     const modUrl = pathToFileURL(canonicalConfig).href;
     const mod = await import(modUrl);
@@ -980,28 +1012,6 @@ async function handleEvalConfig(req, runtimeInfo) {
     await resolveFrameworkPlugins(working, ctx, configRelPath);
     const cleanedConfig = sanitizeJsonValue(working, "config", new Set());
 
-    const moduleEntries = [];
-    for (const modPath of [...trackedModules].toSorted()) {
-      try {
-        const bytes = await fsp.readFile(modPath);
-        moduleEntries.push({ path: modPath, sha256: sha256Hex(bytes) });
-      } catch {
-        moduleEntries.push({ path: modPath, sha256: null });
-      }
-    }
-
-    const fileEntries = [...recordedFiles.entries()]
-      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([filePath, hash]) => ({ path: filePath, sha256: hash }));
-
-    const globEntries = [...recordedGlobs.entries()]
-      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([pattern, hash]) => ({ pattern, sha256: hash }));
-
-    const envEntries = [...recordedEnv.entries()]
-      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([name, hash]) => ({ name, sha256: hash }));
-
     sendFrame({
       kind: "eval_result",
       id: req.id,
@@ -1009,13 +1019,7 @@ async function handleEvalConfig(req, runtimeInfo) {
       manifest: {
         rules: manifestRules,
       },
-      inputs: {
-        modules: moduleEntries,
-        files: fileEntries,
-        globs: globEntries,
-        env: envEntries,
-        bare_imports: bareImportSeen,
-      },
+      inputs: await collectInputs(),
     });
   } catch (err) {
     const code = err?.fallowCode ?? "eval_failed";
@@ -1028,6 +1032,7 @@ async function handleEvalConfig(req, runtimeInfo) {
       message: err instanceof Error ? err.message : String(err),
       hint,
       location,
+      inputs: await collectInputs(),
     });
   } finally {
     evalSealed = true;

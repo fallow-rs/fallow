@@ -80,6 +80,7 @@ pub struct WorkerErrorLocation {
 pub struct RunRulesRequest {
     pub eval: EvalConfigRequest,
     pub rules: Vec<RuleTarget>,
+    pub expected_manifest: Option<WorkerManifest>,
     pub rules_timeout: Duration,
     pub cancellation: Option<Arc<AtomicBool>>,
 }
@@ -91,9 +92,18 @@ impl RunRulesRequest {
         Self {
             eval,
             rules,
+            expected_manifest: None,
             rules_timeout: RULES_TIMEOUT,
             cancellation: None,
         }
+    }
+
+    /// Require the worker's re-evaluated custom-rule manifest to match
+    /// `manifest` before executing rules.
+    #[must_use]
+    pub fn with_expected_manifest(mut self, manifest: WorkerManifest) -> Self {
+        self.expected_manifest = Some(manifest);
+        self
     }
 
     /// Attach a cooperative cancellation flag that terminates the worker
@@ -132,8 +142,9 @@ pub struct WorkerError {
     pub kind: WorkerErrorKind,
     pub message: String,
     pub hint: Option<String>,
-    pub location: Option<WorkerErrorLocation>,
+    pub location: Option<Box<WorkerErrorLocation>>,
     pub stderr_tail: Option<String>,
+    pub inputs: Option<Box<WorkerInputs>>,
 }
 
 impl std::fmt::Display for WorkerError {
@@ -262,6 +273,7 @@ fn recv_frame_with_deadline(
                 )),
                 location: None,
                 stderr_tail: None,
+                inputs: None,
             });
         }
         match rx.recv_timeout(deadline - now) {
@@ -278,6 +290,7 @@ fn recv_frame_with_deadline(
                     hint: None,
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
             Ok(ReaderEvent::InvalidFrame(err)) => {
@@ -287,6 +300,7 @@ fn recv_frame_with_deadline(
                     hint: None,
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
             Ok(ReaderEvent::Eof) => {
@@ -296,6 +310,7 @@ fn recv_frame_with_deadline(
                     hint: None,
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
             Ok(ReaderEvent::IoError(err)) => {
@@ -305,6 +320,7 @@ fn recv_frame_with_deadline(
                     hint: None,
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -320,6 +336,7 @@ fn recv_frame_with_deadline(
                     )),
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -329,6 +346,7 @@ fn recv_frame_with_deadline(
                     hint: None,
                     location: None,
                     stderr_tail: None,
+                    inputs: None,
                 });
             }
         }
@@ -362,6 +380,7 @@ fn resolve_supported_runtime()
             )),
             location: None,
             stderr_tail: None,
+            inputs: None,
         }),
         RuntimeLookup::NotFound => Err(WorkerError {
             kind: WorkerErrorKind::RuntimeNotFound,
@@ -373,6 +392,7 @@ fn resolve_supported_runtime()
             ),
             location: None,
             stderr_tail: None,
+            inputs: None,
         }),
     }
 }
@@ -399,6 +419,7 @@ where
         hint: None,
         location: None,
         stderr_tail: None,
+        inputs: None,
     })?;
 
     let mut command = build_worker_command(&runtime, parsed_version, &installed.entry());
@@ -417,6 +438,7 @@ where
         hint: None,
         location: None,
         stderr_tail: None,
+        inputs: None,
     })?;
 
     let terminator = child.process_tree_terminator();
@@ -508,7 +530,7 @@ where
     F: FnMut(&HostQueryItem) -> Result<serde_json::Value, String>,
 {
     with_worker_process(&request.eval, |stdin, stdout_rx, nonce, terminator| {
-        let _eval = run_eval_exchange(
+        let eval = run_eval_exchange(
             stdin,
             stdout_rx,
             nonce,
@@ -516,8 +538,80 @@ where
             terminator.clone(),
             request.cancellation.as_ref(),
         )?;
-        run_rules_exchange(stdin, stdout_rx, nonce, request, terminator, &mut on_query)
+        validate_rules_manifest(&eval.manifest, request)?;
+        let result =
+            run_rules_exchange(stdin, stdout_rx, nonce, request, terminator, &mut on_query)?;
+        validate_rules_result(&result, request)?;
+        Ok(result)
     })
+}
+
+fn validate_rules_manifest(
+    actual: &WorkerManifest,
+    request: &RunRulesRequest,
+) -> Result<(), WorkerError> {
+    if let Some(expected) = &request.expected_manifest {
+        let mut actual_sorted = actual.rules.clone();
+        actual_sorted.sort_by(|a, b| a.namespace.cmp(&b.namespace).then_with(|| a.id.cmp(&b.id)));
+        let mut expected_sorted = expected.rules.clone();
+        expected_sorted.sort_by(|a, b| a.namespace.cmp(&b.namespace).then_with(|| a.id.cmp(&b.id)));
+        if actual_sorted != expected_sorted {
+            return Err(WorkerError {
+                kind: WorkerErrorKind::RuleFailed,
+                message: "code config custom rule manifest changed between config evaluation and rule execution".to_owned(),
+                hint: None,
+                location: None,
+                stderr_tail: None,
+            inputs: None,
+            });
+        }
+    }
+    for target in &request.rules {
+        let present = actual
+            .rules
+            .iter()
+            .any(|r| r.namespace == target.namespace && r.id == target.id);
+        if !present {
+            return Err(WorkerError {
+                kind: WorkerErrorKind::RuleFailed,
+                message: format!(
+                    "requested custom rule '{}/{}' was not exported by the code config",
+                    target.namespace, target.id
+                ),
+                hint: None,
+                location: None,
+                stderr_tail: None,
+                inputs: None,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_rules_result(
+    result: &RunRulesResult,
+    request: &RunRulesRequest,
+) -> Result<(), WorkerError> {
+    for target in &request.rules {
+        let reported = result
+            .stats
+            .iter()
+            .any(|s| s.namespace == target.namespace && s.id == target.id);
+        if !reported {
+            return Err(WorkerError {
+                kind: WorkerErrorKind::RuleFailed,
+                message: format!(
+                    "code-config worker did not report an execution result for custom rule '{}/{}'",
+                    target.namespace, target.id
+                ),
+                hint: None,
+                location: None,
+                stderr_tail: None,
+                inputs: None,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn is_cancelled(flag: Option<&Arc<AtomicBool>>) -> bool {
@@ -531,6 +625,7 @@ fn cancelled_error() -> WorkerError {
         hint: None,
         location: None,
         stderr_tail: None,
+        inputs: None,
     }
 }
 
@@ -581,6 +676,7 @@ fn rules_timeout_error(timeout: Duration) -> WorkerError {
         )),
         location: None,
         stderr_tail: None,
+        inputs: None,
     }
 }
 
@@ -604,6 +700,7 @@ where
             hint: None,
             location: None,
             stderr_tail: None,
+            inputs: None,
         });
     }
     let results: Vec<serde_json::Value> = queries
@@ -701,6 +798,7 @@ where
                         hint: None,
                         location: None,
                         stderr_tail: None,
+                        inputs: None,
                     });
                 }
                 handle_host_query_frame(stdin, nonce, id, &queries, deadline, on_query).map_err(
@@ -725,7 +823,8 @@ where
                 message,
                 hint,
                 location,
-            }) => return Err(map_worker_error(&code, message, hint, location)),
+                inputs,
+            }) => return Err(map_worker_error(&code, message, hint, location, inputs)),
             Ok(other) => {
                 return Err(protocol_error(&format!(
                     "expected host_query or rules_result frame from code-config worker, got {other:?}"
@@ -788,7 +887,8 @@ fn handshake_worker_ready(
             message,
             hint,
             location,
-        }) => Err(map_worker_error(&code, message, hint, location)),
+            inputs,
+        }) => Err(map_worker_error(&code, message, hint, location, inputs)),
         Ok(other) => Err(protocol_error(&format!(
             "expected ready frame from code-config worker, got {other:?}"
         ))),
@@ -880,7 +980,8 @@ fn run_eval_exchange(
             message,
             hint,
             location,
-        }) => Err(map_worker_error(&code, message, hint, location)),
+            inputs,
+        }) => Err(map_worker_error(&code, message, hint, location, inputs)),
         Ok(other) => Err(protocol_error(&format!(
             "expected eval_result frame from code-config worker, got {other:?}"
         ))),
@@ -897,6 +998,7 @@ fn map_worker_error(
     message: String,
     hint: Option<String>,
     location: Option<crate::protocol::WireErrorLocation>,
+    inputs: Option<WorkerInputs>,
 ) -> WorkerError {
     let kind = match code {
         "invalid_export" => WorkerErrorKind::InvalidExport,
@@ -908,12 +1010,15 @@ fn map_worker_error(
         kind,
         message,
         hint,
-        location: location.map(|loc| WorkerErrorLocation {
-            path: loc.path,
-            line: loc.line,
-            col: loc.col,
+        location: location.map(|loc| {
+            Box::new(WorkerErrorLocation {
+                path: loc.path,
+                line: loc.line,
+                col: loc.col,
+            })
         }),
         stderr_tail: None,
+        inputs: inputs.map(Box::new),
     }
 }
 
@@ -924,6 +1029,7 @@ fn protocol_error(message: &str) -> WorkerError {
         hint: None,
         location: None,
         stderr_tail: None,
+        inputs: None,
     }
 }
 
@@ -1073,5 +1179,122 @@ export default await new Promise(() => {{}});
                 thread::sleep(Duration::from_millis(25));
             }
         }
+    }
+
+    #[test]
+    fn run_custom_rules_rejects_missing_requested_rule() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let config_path = root.join("fallow.config.mjs");
+        fs::write(&config_path, "export default { customRules: [] };\n").expect("write");
+
+        let eval_req = EvalConfigRequest::new(
+            config_path,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let run_req = RunRulesRequest::new(
+            eval_req,
+            vec![RuleTarget {
+                namespace: "acme".to_owned(),
+                id: "missing".to_owned(),
+            }],
+        );
+        let err = run_custom_rules_once(&run_req, |_| Ok(serde_json::json!([])))
+            .expect_err("must reject missing requested custom rule");
+        assert_eq!(err.kind, WorkerErrorKind::RuleFailed);
+        assert!(err.message.contains("acme/missing"), "{err}");
+    }
+
+    #[test]
+    fn run_custom_rules_rejects_changed_manifest() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let config_path = root.join("fallow.config.mjs");
+        fs::write(
+            &config_path,
+            r#"export default {
+  customRules: [
+    { namespace: "acme", id: "rule-a", severity: "warn", check() {} },
+  ],
+};
+"#,
+        )
+        .expect("write");
+
+        let eval_req = EvalConfigRequest::new(
+            config_path,
+            root,
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let expected_manifest = WorkerManifest {
+            rules: vec![crate::WorkerRuleMeta {
+                namespace: "acme".to_owned(),
+                id: "rule-a".to_owned(),
+                severity: Some("error".to_owned()),
+                files: Vec::new(),
+                exclude: Vec::new(),
+            }],
+        };
+        let run_req = RunRulesRequest::new(
+            eval_req,
+            vec![RuleTarget {
+                namespace: "acme".to_owned(),
+                id: "rule-a".to_owned(),
+            }],
+        )
+        .with_expected_manifest(expected_manifest);
+        let err = run_custom_rules_once(&run_req, |_| Ok(serde_json::json!([])))
+            .expect_err("must reject changed manifest");
+        assert_eq!(err.kind, WorkerErrorKind::RuleFailed);
+        assert!(err.message.contains("manifest changed"), "{err}");
+    }
+
+    #[test]
+    fn validate_rules_result_rejects_missing_stats_row() {
+        let eval_req = EvalConfigRequest::new(
+            PathBuf::from("fallow.config.mjs"),
+            PathBuf::from("."),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        let run_req = RunRulesRequest::new(
+            eval_req,
+            vec![
+                RuleTarget {
+                    namespace: "acme".to_owned(),
+                    id: "rule-a".to_owned(),
+                },
+                RuleTarget {
+                    namespace: "acme".to_owned(),
+                    id: "rule-b".to_owned(),
+                },
+            ],
+        );
+        let partial_result = RunRulesResult {
+            findings: Vec::new(),
+            stats: vec![crate::WorkerRuleStat {
+                namespace: "acme".to_owned(),
+                id: "rule-a".to_owned(),
+                ms: 1,
+                queries: 0,
+            }],
+        };
+        let err = validate_rules_result(&partial_result, &run_req)
+            .expect_err("must reject missing stats row for requested rule");
+        assert_eq!(err.kind, WorkerErrorKind::RuleFailed);
+        assert!(err.message.contains("acme/rule-b"), "{err}");
+        assert!(
+            std::mem::size_of::<WorkerError>() < 128,
+            "WorkerError must stay under clippy::result_large_err threshold across platforms"
+        );
     }
 }
