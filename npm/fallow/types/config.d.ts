@@ -579,6 +579,12 @@ export interface FallowConfig {
    */
   dynamicallyLoaded?: readonly string[];
   /**
+   * OpenAPI 3.x or Swagger 2.x contract-consumer credit rules (default: `[]`).
+   *
+   * Each entry names a project-relative OpenAPI `spec` file (`.json`, `.yaml`, or `.yml`), `clients` globs for non-JS client files (such as Swift, Rust, Kotlin, Go, or Python), and optional `handlers` globs limiting which TS/JS files can receive credits. Matching exported handlers and their transitive imports stay reachable, while unreferenced operations remain reported.
+   */
+  contractConsumers?: readonly ContractConsumerConfig[];
+  /**
    * File extensions (without a leading dot) for server-side templates scanned for CSS class references during `fallow health --css` (default: `[]`). Extensions `liquid`, `njk`, `hbs`, `handlebars`, `twig`, and `blade.php` are always scanned; add others such as `["tpl", "erb"]` here. In `extends`, a child list replaces the parent list.
    *
    * Template files are read as plain text and do not join source discovery or the module graph, so they are never reported as unused files and their imports are not followed. Unlike Markdown files (which only contribute dynamic class syntax), the entire text of a template counts as dynamic class references, so any class-like word in prose or tags (such as `hidden` or `title`) marks that CSS class as used.
@@ -3332,6 +3338,31 @@ export interface BannedDependencyRule {
    * Defaults to `false`.
    */
   ignoreTypeOnly?: boolean;
+}
+/**
+ * Configuration for crediting exported server handlers referenced by non-JS
+ * clients through an OpenAPI 3.x or Swagger 2.x specification.
+ *
+ * This interface was referenced by `FallowConfig`'s JSON-Schema
+ * via the `definition` "ContractConsumerConfig".
+ */
+export interface ContractConsumerConfig {
+  /**
+   * Project-root-relative path to an OpenAPI 3.x or Swagger 2.x `.json`,
+   * `.yaml`, or `.yml` specification file.
+   */
+  spec: string;
+  /**
+   * Project-root-relative globs matching non-JS client files to scan for
+   * operation references (for example `["ios/** /*.swift", "crates/** /*.rs"]`).
+   */
+  clients: readonly string[];
+  /**
+   * Optional project-root-relative globs restricting which TS/JS files can
+   * receive export credits (for example `["src/routes/** /*.ts"]`). When
+   * empty, matching exports in any project module can receive credits.
+   */
+  handlers?: readonly string[];
 }
 /**
  * Per-file rule severity override.

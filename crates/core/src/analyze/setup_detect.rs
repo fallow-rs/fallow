@@ -64,6 +64,8 @@ pub(super) struct SetupAndDetectInput<'a, 'm> {
     pub(super) excluded: &'a FxHashSet<FileId>,
     /// Raw findings emitted by code-config `customRules`.
     pub(super) custom_findings: &'a [crate::RawCustomPolicyFinding],
+    /// Export credits derived from configured OpenAPI `contractConsumers`.
+    pub(super) contract_credits: Option<&'a contract_consumers::ContractConsumerCredits>,
 }
 
 pub(super) struct SetupAndDetectOutput {
@@ -136,6 +138,7 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Setup
         declared_deps: input.declared_deps,
         collect_usages: input.collect_usages,
         custom_findings: input.custom_findings,
+        contract_credits: input.contract_credits,
     };
     let (mut results, incomplete_peer_manifests) = run_parallel_dead_code_detectors(detector_input);
     results.namespace_escapes =

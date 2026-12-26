@@ -192,6 +192,7 @@ impl std::fmt::Display for EntryPointSource {
             Self::ManualEntry => f.write_str("manual entry"),
             Self::InfrastructureConfig => f.write_str("infrastructure config"),
             Self::DynamicallyLoaded => f.write_str("dynamically loaded"),
+            Self::ContractConsumer => f.write_str("contract consumer"),
         }
     }
 }
@@ -256,6 +257,8 @@ pub enum EntryPointSource {
     InfrastructureConfig,
     /// Declared in `dynamicallyLoaded` config as a runtime-loaded file.
     DynamicallyLoaded,
+    /// Exported handler referenced by a non-JS client via `contractConsumers`.
+    ContractConsumer,
 }
 
 /// How the test patterns of the end-to-end runners select a file. Playwright

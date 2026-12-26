@@ -86,6 +86,8 @@ mod config_glob_star_segment;
 mod config_required_dependencies;
 #[path = "integration_test/config_workers.rs"]
 mod config_workers;
+#[path = "integration_test/contract_consumers.rs"]
+mod contract_consumers;
 #[path = "integration_test/copied_script_source.rs"]
 mod copied_script_source;
 #[path = "integration_test/css_in_js_styled.rs"]

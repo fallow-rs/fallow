@@ -461,6 +461,8 @@ pub struct ResolvedConfig {
     /// Globs for files loaded dynamically at runtime; matching files are
     /// seeded as entry points so they stay reachable.
     pub dynamically_loaded: Vec<String>,
+    /// OpenAPI contract-consumer credit rules with pre-compiled handler matchers.
+    pub contract_consumers: Vec<super::ResolvedContractConsumer>,
     /// Template extensions from `markupExtensions`, in addition to
     /// [`super::DEFAULT_MARKUP_EXTENSIONS`]: normalized, sorted, and
     /// deduplicated. Their files count as CSS class references only.
@@ -1282,6 +1284,9 @@ impl FallowConfig {
             production_excluded_files: super::ProductionExcludedFiles::default(),
             external_plugins: plugins.external_plugins,
             dynamically_loaded: self.dynamically_loaded,
+            contract_consumers: super::ResolvedContractConsumer::compile_all(
+                self.contract_consumers,
+            ),
             markup_extensions: super::resolve_markup_extensions(&self.markup_extensions),
             overrides: path_policy.overrides,
             workspace_changed_since,

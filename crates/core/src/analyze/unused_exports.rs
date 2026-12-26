@@ -119,6 +119,8 @@ struct UnusedExportModuleContext<'a> {
     /// sibling use (`lib.d.mts` next to `lib.mjs`).
     declaration_sibling_credit: &'a DeclarationSiblingCredit,
     entry_star_credit: &'a EntryStarCredit<'a>,
+    /// Export credits derived from configured OpenAPI `contractConsumers`.
+    contract_credits: Option<&'a super::contract_consumers::ContractConsumerCredits>,
     /// The import references that count as a use.
     references: ReferenceView<'a>,
     /// The test-side files of a default-scope run, or `None` in a production
@@ -514,9 +516,11 @@ pub(super) struct UnusedExportInput<'a> {
     pub(super) plugin_result: Option<&'a crate::plugins::AggregatedPluginResult>,
     pub(super) suppressions: &'a SuppressionContext<'a>,
     pub(super) line_offsets_by_file: &'a LineOffsetsMap<'a>,
+    pub(super) contract_credits: Option<&'a super::contract_consumers::ContractConsumerCredits>,
 }
 
 /// Find exports that are never imported by other files.
+#[cfg(test)]
 pub fn find_unused_exports(
     graph: &ModuleGraph,
     modules: &[ModuleInfo],
@@ -525,14 +529,24 @@ pub fn find_unused_exports(
     suppressions: &SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
 ) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
-    let input = UnusedExportInput {
+    find_unused_exports_with_input(UnusedExportInput {
         graph,
         modules,
         config,
         plugin_result,
         suppressions,
         line_offsets_by_file,
-    };
+        contract_credits: None,
+    })
+}
+
+/// Find exports that are never imported by other files, honoring optional
+/// OpenAPI `contractConsumers` export credits.
+pub(super) fn find_unused_exports_with_input(
+    input: UnusedExportInput<'_>,
+) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
+    let graph = input.graph;
+    let config = input.config;
     // Only an `@expected-unused` export reads the test-side set, so a run
     // without one skips the reach walk.
     let has_expected_unused = graph.modules().iter().any(|module| {
@@ -585,6 +599,7 @@ fn with_unused_export_context<'a, R>(
         plugin_result,
         suppressions,
         line_offsets_by_file,
+        contract_credits,
     } = input;
     let ignore_matchers = config.compiled_ignore_exports.as_slice();
     let plugin_matchers = compile_plugin_matchers(plugin_result);
@@ -627,6 +642,7 @@ fn with_unused_export_context<'a, R>(
         schema_exports: schema_exports.as_ref(),
         declaration_sibling_credit: &declaration_sibling_credit,
         entry_star_credit: &entry_star_credit,
+        contract_credits,
         references,
         test_side,
     };
@@ -896,8 +912,12 @@ fn unused_export_candidate_is_skipped(
         .declaration_sibling_credit
         .get(&module.file_id)
         .is_some_and(|names| names.contains(export_str));
+    let contract_credit = ctx
+        .contract_credits
+        .is_some_and(|credits| credits.is_export_credited(module.file_id, export_str));
     let side_effect_use = module.is_reachable() && export.is_side_effect_used;
     let is_referenced = sibling_credit
+        || contract_credit
         || side_effect_use
         || export_has_reachable_reference(ctx.graph, module, export, ctx.references);
     if matches!(

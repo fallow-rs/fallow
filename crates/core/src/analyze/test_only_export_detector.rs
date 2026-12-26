@@ -38,6 +38,7 @@ pub(super) fn run_test_only_export_detector(
         plugin_result: input.plugin_result,
         suppressions: input.suppressions,
         line_offsets_by_file: input.line_offsets_by_file,
+        contract_credits: input.contract_credits,
     });
     let mut findings: Vec<TestOnlyExportFinding> = candidates
         .into_iter()

@@ -37,6 +37,7 @@ pub fn try_load_analysis_graph_cache(
         workspaces: input.workspaces,
         modules,
         declaration_seeding: &declaration_seeding,
+        extra_consumer_checked: &entry_points.contract_consumer_only_files,
     });
     let store = graph_cache::GraphCacheStore::load(input.config.cache_target()).map_err(Some)?;
     if store.manifest.matches_inputs(&current) && store.graph.describes_files(input.files) {

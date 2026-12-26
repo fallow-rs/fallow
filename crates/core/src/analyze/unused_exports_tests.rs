@@ -2214,6 +2214,7 @@ fn ignore_exports_used_in_file_pins_unused_and_namespace_escape_output() {
         plugin_result: None,
         suppressions: &suppressions,
         line_offsets_by_file: &line_offsets,
+        contract_credits: None,
     });
     assert_eq!(escapes.len(), 1);
     assert_eq!(escapes[0].target, FileId(2));

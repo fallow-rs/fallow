@@ -1,5 +1,6 @@
 mod absent_component_prop;
 mod constant_parameter;
+pub(crate) mod contract_consumers;
 mod cycle_allow;
 mod cycle_finding;
 mod structural_cycle_detectors;
@@ -159,7 +160,10 @@ use unused_deps::{
     find_type_only_dependencies, find_unlisted_dependencies, find_unresolved_imports,
     find_unused_dependencies_with_peers,
 };
-use unused_exports::{collect_export_usages, find_private_type_leaks, find_unused_exports};
+use unused_exports::{
+    UnusedExportInput, collect_export_usages, find_private_type_leaks,
+    find_unused_exports_with_input,
+};
 use unused_files::find_unused_file_scan_with_exists_check;
 use unused_load_data_key::find_unused_load_data_keys;
 use unused_overrides::populate_pnpm_override_findings;
@@ -599,6 +603,7 @@ pub(crate) fn find_dead_code_full(
     excluded: &FxHashSet<FileId>,
     source_diagnostics: &[fallow_config::WorkspaceDiagnostic],
     custom_findings: &[crate::RawCustomPolicyFinding],
+    contract_credits: Option<&contract_consumers::ContractConsumerCredits>,
 ) -> AnalysisResults {
     let _span = tracing::info_span!("find_dead_code").entered();
     // The detectors read each workspace manifest many times. The guard keeps
@@ -638,6 +643,7 @@ pub(crate) fn find_dead_code_full(
         collect_usages,
         excluded,
         custom_findings,
+        contract_credits,
     };
     // The override read and ignore-list checks can walk disk or parse a
     // lockfile, so pool workers run them beside the detectors. Base snapshots
@@ -1320,6 +1326,7 @@ struct DeadCodeDetectorInput<'a> {
     declared_deps: &'a FxHashSet<String>,
     collect_usages: bool,
     custom_findings: &'a [crate::RawCustomPolicyFinding],
+    contract_credits: Option<&'a contract_consumers::ContractConsumerCredits>,
 }
 
 struct ParallelDeadCodeDetectorResults {
@@ -1416,6 +1423,7 @@ fn run_file_and_export_detectors(
                 input.plugin_result,
                 input.suppressions,
                 input.line_offsets_by_file,
+                input.contract_credits,
             )
         },
     )
@@ -1687,6 +1695,10 @@ fn run_unused_file_detector(
     (findings, scan.suppressed)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "export detectors share the borrowed analysis context"
+)]
 fn run_export_detectors(
     graph: &ModuleGraph,
     modules: &[ModuleInfo],
@@ -1694,20 +1706,22 @@ fn run_export_detectors(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
     suppressions: &crate::suppress::SuppressionContext<'_>,
     line_offsets_by_file: &LineOffsetsMap<'_>,
+    contract_credits: Option<&contract_consumers::ContractConsumerCredits>,
 ) -> AnalysisResults {
     let mut results = AnalysisResults::default();
     if export_rules_are_disabled(config) {
         return results;
     }
 
-    let (exports, types, stale_expected) = find_unused_exports(
+    let (exports, types, stale_expected) = find_unused_exports_with_input(UnusedExportInput {
         graph,
         modules,
         config,
         plugin_result,
         suppressions,
         line_offsets_by_file,
-    );
+        contract_credits,
+    });
     populate_unused_type_findings(&mut results, config, graph, modules, types, &exports);
     populate_unused_export_findings(&mut results, config, exports);
     populate_private_type_leak_findings(

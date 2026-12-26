@@ -444,6 +444,14 @@
       },
       "default": []
     },
+    "contractConsumers": {
+      "description": "OpenAPI 3.x or Swagger 2.x contract-consumer credit rules (default: `[]`).\n\nEach entry names a project-relative OpenAPI `spec` file (`.json`, `.yaml`, or `.yml`), `clients` globs for non-JS client files (such as Swift, Rust, Kotlin, Go, or Python), and optional `handlers` globs limiting which TS/JS files can receive credits. Matching exported handlers and their transitive imports stay reachable, while unreferenced operations remain reported.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ContractConsumerConfig"
+      },
+      "default": []
+    },
     "markupExtensions": {
       "description": "File extensions (without a leading dot) for server-side templates scanned for CSS class references during `fallow health --css` (default: `[]`). Extensions `liquid`, `njk`, `hbs`, `handlebars`, `twig`, and `blade.php` are always scanned; add others such as `[\"tpl\", \"erb\"]` here. In `extends`, a child list replaces the parent list.\n\nTemplate files are read as plain text and do not join source discovery or the module graph, so they are never reported as unused files and their imports are not followed. Unlike Markdown files (which only contribute dynamic class syntax), the entire text of a template counts as dynamic class references, so any class-like word in prose or tags (such as `hidden` or `title`) marks that CSS class as used.\n\nExtensions match case-insensitively at the end of a filename (`blade.php` matches `welcome.blade.php`) and may contain only letters, digits, `.`, `-`, and `_`. Extensions ending in a script, stylesheet, data, or asset extension (`js`, `ts`, `css`, `json`, `svg`, `xml`, `map`, including `module.css` or `d.ts`), or a compound extension ending in a markup extension fallow already reads (`page.html`), fail config load. File scanning respects `.gitignore` and `.ignore`, skips `ignorePatterns`, `health.ignore`, `node_modules`, `vendor`, and build output directories, reads only regular files, and skips files exceeding `--max-file-size`.",
       "type": "array",
@@ -4196,6 +4204,36 @@
           "type": "string",
           "const": "optionalDependencies"
         }
+      ]
+    },
+    "ContractConsumerConfig": {
+      "description": "Configuration for crediting exported server handlers referenced by non-JS\nclients through an OpenAPI 3.x or Swagger 2.x specification.",
+      "type": "object",
+      "properties": {
+        "spec": {
+          "description": "Project-root-relative path to an OpenAPI 3.x or Swagger 2.x `.json`,\n`.yaml`, or `.yml` specification file.",
+          "type": "string"
+        },
+        "clients": {
+          "description": "Project-root-relative globs matching non-JS client files to scan for\noperation references (for example `[\"ios/**/*.swift\", \"crates/**/*.rs\"]`).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "handlers": {
+          "description": "Optional project-root-relative globs restricting which TS/JS files can\nreceive export credits (for example `[\"src/routes/**/*.ts\"]`). When\nempty, matching exports in any project module can receive credits.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "spec",
+        "clients"
       ]
     },
     "ConfigOverride": {
