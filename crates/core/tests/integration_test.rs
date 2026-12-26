@@ -90,6 +90,8 @@ mod config_workers;
 mod contract_consumers;
 #[path = "integration_test/copied_script_source.rs"]
 mod copied_script_source;
+#[path = "integration_test/credit_merged_namespaces.rs"]
+mod credit_merged_namespaces;
 #[path = "integration_test/css_in_js_styled.rs"]
 mod css_in_js_styled;
 #[path = "integration_test/css_modules.rs"]

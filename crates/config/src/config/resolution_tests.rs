@@ -221,6 +221,7 @@ fn resolve_rules_for_path_no_overrides() {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: CacheConfig::default(),
         ..Default::default()
@@ -288,6 +289,7 @@ fn resolve_rules_for_path_with_matching_override() {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: CacheConfig::default(),
         ..Default::default()
@@ -409,6 +411,7 @@ fn resolve_rules_for_path_later_override_wins() {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: CacheConfig::default(),
         ..Default::default()
@@ -481,6 +484,7 @@ fn resolve_keeps_a_project_level_rule_in_its_override_entry() {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: CacheConfig::default(),
         ..Default::default()
@@ -547,6 +551,7 @@ fn make_config(production: bool) -> FallowConfig {
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: CacheConfig::default(),
         ..Default::default()

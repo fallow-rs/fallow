@@ -78,6 +78,7 @@ pub fn make_config(root: PathBuf, no_cache: bool) -> fallow_config::ResolvedConf
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),

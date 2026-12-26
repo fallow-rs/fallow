@@ -82,7 +82,8 @@ impl ModuleInfoExtractor {
         }
         for fact in &mut self.semantic_facts {
             if let fallow_types::extract::SemanticFact::NewDynamicImportMember(span_start)
-            | fallow_types::extract::SemanticFact::AmbientValueExport(span_start) = fact
+            | fallow_types::extract::SemanticFact::AmbientValueExport(span_start)
+            | fallow_types::extract::SemanticFact::TypeOnlyNamespaceExport(span_start) = fact
             {
                 *span_start = remap_start(*span_start);
             }

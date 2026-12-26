@@ -57,6 +57,7 @@ fn create_production_config(root: std::path::PathBuf) -> fallow_config::Resolved
         include_entry_exports: false,
         show_cascade: false,
         auto_imports: false,
+        credit_merged_namespaces: false,
         fail_on_parse_error: false,
         cache: fallow_config::CacheConfig::default(),
         paths: fallow_config::ConfigPaths::default(),

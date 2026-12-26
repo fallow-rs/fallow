@@ -24,6 +24,7 @@ const CASES: &[Case] = &[
         r#"[{"spec":"openapi.json","clients":["ios/**/*.swift"],"handlers":["src/routes/**/*.ts"]}]"#,
         "dead-code",
     ),
+    ("creditMergedNamespaces", "true", "dead-code"),
     ("duplication.minTokens", "120", "duplication"),
     ("duplication.near", "true", "duplication"),
     ("duplication.skipLocal", "true", "duplication"),
@@ -228,12 +229,22 @@ fn project() -> Project {
     project.file(
         "src/index.ts",
         "import { used } from './lib';\n\
+         import { greet } from './greet';\n\
          import { copyA } from './copies/a';\n\
          import { copyB } from './copies/b';\n\
          import { closeA } from './near/a';\n\
          import { closeB } from './far/b';\n\
          import { branchy } from './branchy';\n\
-         export const run = () => [used, copyA, copyB, closeA, closeB, branchy];\n",
+         export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy];\n",
+    );
+    project.file(
+        "src/greet.ts",
+        "export declare namespace greet {\n\
+         \x20 interface Options {\n\
+         \x20   name: string;\n\
+         \x20 }\n\
+         }\n\
+         export const greet = ({ name }: greet.Options) => `Hello ${name}`;\n",
     );
     project.file(
         "src/lib.ts",
