@@ -391,3 +391,43 @@ fn jest_test_match_uses_the_command_root_and_grouped_patterns() {
         ]
     );
 }
+
+#[test]
+fn jest_module_tests_follow_the_version_and_explicit_selection() {
+    for (version, config, selects_modules) in [
+        ("29.7.0", None, false),
+        ("30.2.0", None, true),
+        ("^30.0.0", Some("{}"), true),
+        ("30.2.0", Some(r"{ testRegex: '\\.test\\.js$' }"), false),
+        ("30.2.0", Some("{ moduleFileExtensions: ['js'] }"), false),
+        ("30.2.0", Some("{ testMatch: ['**/*.test.js'] }"), false),
+    ] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        write(
+            root,
+            "package.json",
+            &format!(r#"{{"name":"app","devDependencies":{{"jest":"{version}"}}}}"#),
+        );
+        if let Some(config) = config {
+            write(
+                root,
+                "jest.config.cjs",
+                &format!("module.exports = {config};"),
+            );
+        }
+        let modules = ["a.test.mts", "b.spec.cjs", "c.test.mjs", "__tests__/d.cts"];
+        for file in modules.into_iter().chain(["e.test.js", "helper.mts"]) {
+            write(root, file, "export const example = 1;");
+        }
+        let result = crate::run(&create_config(root.to_path_buf())).expect("analysis");
+        let mut unused = unused_file_paths(&result, root);
+        unused.sort();
+        let mut expected = vec!["helper.mts"];
+        if !selects_modules {
+            expected.extend(modules);
+        }
+        expected.sort_unstable();
+        assert_eq!(unused, expected, "Jest {version}, config {config:?}");
+    }
+}

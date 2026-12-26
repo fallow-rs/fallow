@@ -1566,6 +1566,7 @@ macro_rules! define_plugin {
         $(, script_config_binaries: $script_binaries:expr)?
         $(, used_exports: [$( ($pat:expr, $exports:expr) ),* $(,)?])?
         , resolve_config($ast:ident, $root:ident) $body:block
+        $(, resolve_package_json($pkg:ident, $dir:ident) $pkg_body:block)?
         $(, resolve_config_in_project($past:ident, $proot:ident, $pproj:ident) $pbody:block)?
         $(, resolve_script_config($sast:ident, $sroot:ident, $sproj:ident) $sbody:block)?
         $(,)?
@@ -1615,6 +1616,14 @@ macro_rules! define_plugin {
             ) -> PluginResult
             $body
 
+            $(
+                fn resolve_package_json(
+                    &self,
+                    $pkg: &fallow_config::PackageJson,
+                    $dir: &std::path::Path,
+                ) -> PluginResult
+                $pkg_body
+            )?
             $(
                 fn resolve_config_in_project(
                     &self,
