@@ -14,6 +14,7 @@ pub mod hosts;
 mod mcp;
 mod skill;
 mod status;
+mod status_mcp;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

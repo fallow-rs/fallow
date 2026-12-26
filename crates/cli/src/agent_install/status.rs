@@ -5,6 +5,10 @@ use std::process::ExitCode;
 
 use fallow_output::{AgentStatusOutput, AgentSurfaceState as SurfaceState, AgentSurfaceStatus};
 
+use super::status_mcp::{
+    McpLauncherMissingCause, has_project_mcp_launcher, has_user_mcp_launcher, mcp_missing_detail,
+    missing_mcp_launcher, push_mcp_next_actions,
+};
 use super::{
     Harness, NextAction, SCHEMA_VERSION, Step, display_path, hosts, mcp, resolve_root, skill,
 };
@@ -18,7 +22,7 @@ use crate::state_file::{Existing, read_optional_text};
 /// start. Carried out of band so the remediation can name the reason instead of
 /// parsing `detail`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Blocker {
+pub(super) enum Blocker {
     /// `jq` is not on PATH. The script exits 0 after one stderr line, which a
     /// PreToolUse hook never shows.
     JqMissing,
@@ -42,26 +46,15 @@ enum Blocker {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum McpLauncherMissingCause {
-    /// `npx --no [--] fallow-mcp` has no `node_modules/.bin/fallow-mcp` in the
-    /// project root or an ancestor directory.
-    ProjectBin,
-    /// A bare launcher name is not on PATH.
-    NotOnPath(String),
-    /// A path launcher does not exist or is not executable.
-    MissingFile,
-}
-
 /// One report row with the facts that select the next actions.
-struct SurfaceStatus {
-    harness: Option<Harness>,
-    step: Step,
-    state: SurfaceState,
-    path: String,
-    detail: Option<String>,
-    blocker: Option<Blocker>,
-    user_scope: bool,
+pub(super) struct SurfaceStatus {
+    pub(super) harness: Option<Harness>,
+    pub(super) step: Step,
+    pub(super) state: SurfaceState,
+    pub(super) path: String,
+    pub(super) detail: Option<String>,
+    pub(super) blocker: Option<Blocker>,
+    pub(super) user_scope: bool,
 }
 
 impl From<SurfaceStatus> for AgentSurfaceStatus {
@@ -287,7 +280,7 @@ fn path_fallow_drift(root: &Path) -> Option<String> {
 
 /// Whether `path` is a file that the gate's `[ -x ]` test accepts. Windows
 /// has no executable bit, so there a file is enough.
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };
@@ -808,74 +801,6 @@ fn skill_row(
     }
 }
 
-fn missing_mcp_launcher_with(
-    root: &Path,
-    command: &mcp::McpCommand,
-    has_project_bin: impl FnOnce() -> bool,
-    find_on_path: impl FnOnce(&str) -> Option<PathBuf>,
-    is_executable: impl FnOnce(&Path) -> bool,
-) -> Option<McpLauncherMissingCause> {
-    if command.command == "npx"
-        && (command.args == ["--no", "--", "fallow-mcp"] || command.args == ["--no", "fallow-mcp"])
-    {
-        return (!has_project_bin()).then_some(McpLauncherMissingCause::ProjectBin);
-    }
-    if command.command.contains('/') || command.command.contains('\\') {
-        let path = Path::new(&command.command);
-        let resolved = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            root.join(path)
-        };
-        return (!is_executable(&resolved)).then_some(McpLauncherMissingCause::MissingFile);
-    }
-    find_on_path(&command.command)
-        .is_none()
-        .then(|| McpLauncherMissingCause::NotOnPath(command.command.clone()))
-}
-
-fn missing_mcp_launcher(root: &Path, command: &mcp::McpCommand) -> Option<McpLauncherMissingCause> {
-    missing_mcp_launcher_with(
-        root,
-        command,
-        || root.ancestors().any(mcp::node_modules_launcher_present),
-        mcp::find_on_path,
-        is_executable_file,
-    )
-}
-
-fn has_project_mcp_launcher(root: &Path) -> bool {
-    root.ancestors().any(mcp::node_modules_launcher_present)
-        || mcp::find_on_path("fallow-mcp").is_some()
-}
-
-fn has_user_mcp_launcher(root: &Path) -> bool {
-    crate::setup_hooks::user_launcher::find_user_launcher(
-        "fallow-mcp",
-        crate::setup_hooks::user_launcher::search_dirs(),
-        &crate::setup_hooks::user_launcher::project_dirs(root),
-    )
-    .is_some()
-}
-
-fn mcp_missing_detail(words: &str, cause: &McpLauncherMissingCause) -> String {
-    match cause {
-        McpLauncherMissingCause::ProjectBin => {
-            format!(
-                "{words}; node_modules/.bin/fallow-mcp is missing; npx can start only a global npm install"
-            )
-        }
-        McpLauncherMissingCause::NotOnPath(name) => {
-            format!("{words}; {name} is not on PATH, so the server cannot start")
-        }
-        McpLauncherMissingCause::MissingFile => {
-            format!(
-                "{words}; the launcher file is missing or not executable, so the server cannot start"
-            )
-        }
-    }
-}
-
 fn mcp_row(root: &Path, home: Option<&Path>, harness: Harness, path: &Path) -> SurfaceStatus {
     mcp_row_with_scope(root, home, harness, path, false)
 }
@@ -1170,87 +1095,6 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
             reason: format!(
                 "The gate runs the fallow PATH resolves, which reports {version}, not this build ({}). Upgrade the fallow on PATH so the gate audits with the version you are testing.",
                 env!("CARGO_PKG_VERSION")
-            ),
-            mutating: false,
-        });
-    }
-}
-
-fn mcp_missing_next_action_reason(
-    cause: &McpLauncherMissingCause,
-    replacement_available: bool,
-    user_scope: bool,
-    harness: Option<Harness>,
-    scope: &str,
-) -> String {
-    if replacement_available {
-        if user_scope {
-            if harness == Some(Harness::Claude) {
-                return "The registered user-level Claude MCP entry points to a missing launcher, but another global fallow-mcp launcher is available in this shell. Run `fallow setup agent install --user --harness claude --dry-run` to print the `claude mcp add` command.".to_string();
-            }
-            return format!(
-                "The registered user-level MCP entry points to a missing launcher, but another global fallow-mcp launcher is available in this shell. Run `fallow setup agent install --user --dry-run{scope}` to preview updating the entry."
-            );
-        }
-        return format!(
-            "The registered MCP entry points to a missing launcher, but another fallow-mcp launcher is available in this shell. Run `fallow setup agent install --dry-run{scope}` to preview updating the entry."
-        );
-    }
-    if user_scope {
-        return format!(
-            "The registered user-level MCP launcher cannot start in this shell: {}.",
-            mcp::NO_USER_LAUNCHER_DETAIL
-        );
-    }
-    if matches!(cause, McpLauncherMissingCause::ProjectBin) {
-        return format!(
-            "node_modules/.bin/fallow-mcp is missing (npx can start only a global npm install), and {}.",
-            mcp::NO_LAUNCHER_DETAIL
-        );
-    }
-    format!(
-        "The registered MCP launcher cannot start in this shell: {}.",
-        mcp::NO_LAUNCHER_DETAIL
-    )
-}
-
-fn push_mcp_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Vec<NextAction>) {
-    let mut emitted_project = false;
-    for matches_scope in [false, true] {
-        let Some((command, cause, replacement_available, harness)) =
-            surfaces.iter().find_map(|row| {
-                if row.user_scope != matches_scope {
-                    return None;
-                }
-                match &row.blocker {
-                    Some(Blocker::McpLauncherMissing {
-                        command,
-                        cause,
-                        replacement_available,
-                    }) => Some((command.as_str(), cause, *replacement_available, row.harness)),
-                    _ => None,
-                }
-            })
-        else {
-            continue;
-        };
-        let id = if matches_scope && emitted_project {
-            "mcp-launcher-missing-user"
-        } else {
-            "mcp-launcher-missing"
-        };
-        if !matches_scope {
-            emitted_project = true;
-        }
-        next.push(NextAction {
-            id,
-            command: format!("{command} --version"),
-            reason: mcp_missing_next_action_reason(
-                cause,
-                replacement_available,
-                matches_scope,
-                harness,
-                scope,
             ),
             mutating: false,
         });
@@ -2076,71 +1920,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_mcp_launcher_checks_each_managed_command_shape() {
-        let root = Path::new("/repo");
-        let cmd = |command: &str, args: &[&str]| mcp::McpCommand {
-            command: command.to_string(),
-            args: args.iter().map(|arg| (*arg).to_string()).collect(),
-            source: mcp::McpSource::Registered,
-        };
-
-        for args in [&["--no", "--", "fallow-mcp"][..], &["--no", "fallow-mcp"]] {
-            let entry = cmd("npx", args);
-            assert_eq!(
-                missing_mcp_launcher_with(root, &entry, || true, |_| None, |_| false),
-                None
-            );
-            assert_eq!(
-                missing_mcp_launcher_with(root, &entry, || false, |_| None, |_| false),
-                Some(McpLauncherMissingCause::ProjectBin)
-            );
-        }
-
-        for (name, args) in [
-            ("fallow-mcp", &[][..]),
-            ("fallow-mcp.exe", &[][..]),
-            ("fallow-mcp.cmd", &[][..]),
-            ("fallow", &["mcp-server"][..]),
-        ] {
-            let entry = cmd(name, args);
-            assert_eq!(
-                missing_mcp_launcher_with(
-                    root,
-                    &entry,
-                    || false,
-                    |lookup| (lookup == name).then(|| PathBuf::from(format!("/bin/{lookup}"))),
-                    |_| false,
-                ),
-                None,
-                "{name}"
-            );
-            assert_eq!(
-                missing_mcp_launcher_with(root, &entry, || false, |_| None, |_| false),
-                Some(McpLauncherMissingCause::NotOnPath(name.to_string())),
-                "{name}"
-            );
-        }
-
-        for path_cmd in [
-            "/opt/bin/fallow-mcp",
-            "bin/fallow-mcp",
-            r"C:\tools\fallow-mcp.exe",
-        ] {
-            let entry = cmd(path_cmd, &[]);
-            assert_eq!(
-                missing_mcp_launcher_with(root, &entry, || false, |_| None, |_| true),
-                None,
-                "{path_cmd}"
-            );
-            assert_eq!(
-                missing_mcp_launcher_with(root, &entry, || false, |_| None, |_| false),
-                Some(McpLauncherMissingCause::MissingFile),
-                "{path_cmd}"
-            );
-        }
-    }
-
-    #[test]
     fn user_scope_npx_entry_keeps_package_runner_detail_over_missing_launcher() {
         let project = tempfile::tempdir().unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -2167,102 +1946,5 @@ mod tests {
             detail.contains("a user-level entry runs the fallow-mcp of each project"),
             "{detail}"
         );
-    }
-
-    #[test]
-    fn mcp_missing_next_actions_distinguish_replacement_availability_and_scope() {
-        let row = |harness: Harness,
-                   user_scope: bool,
-                   command: &str,
-                   cause: McpLauncherMissingCause,
-                   replacement_available: bool| SurfaceStatus {
-            harness: Some(harness),
-            step: Step::Mcp,
-            state: SurfaceState::Stale,
-            path: if user_scope {
-                "~/.claude.json".to_string()
-            } else {
-                ".mcp.json".to_string()
-            },
-            detail: None,
-            blocker: Some(Blocker::McpLauncherMissing {
-                command: command.to_string(),
-                cause,
-                replacement_available,
-            }),
-            user_scope,
-        };
-
-        let project_with_replacement = status_next_actions(
-            &[row(
-                Harness::Claude,
-                false,
-                "/gone/fallow-mcp",
-                McpLauncherMissingCause::MissingFile,
-                true,
-            )],
-            None,
-        );
-        let action = project_with_replacement
-            .iter()
-            .find(|a| a.id == "mcp-launcher-missing")
-            .expect("project action");
-        assert!(
-            action
-                .reason
-                .contains("another fallow-mcp launcher is available")
-        );
-        assert!(!action.reason.contains("no fallow-mcp launcher found"));
-
-        let project_npx_without_replacement = status_next_actions(
-            &[row(
-                Harness::Claude,
-                false,
-                "npx --no -- fallow-mcp",
-                McpLauncherMissingCause::ProjectBin,
-                false,
-            )],
-            None,
-        );
-        let action = project_npx_without_replacement
-            .iter()
-            .find(|a| a.id == "mcp-launcher-missing")
-            .expect("npx action");
-        assert!(action.reason.contains("global npm install"));
-        assert!(action.reason.contains("no fallow-mcp launcher found"));
-
-        let both_scopes = status_next_actions(
-            &[
-                row(
-                    Harness::Claude,
-                    false,
-                    "fallow-mcp",
-                    McpLauncherMissingCause::NotOnPath("fallow-mcp".to_string()),
-                    false,
-                ),
-                row(
-                    Harness::Claude,
-                    true,
-                    "/gone/fallow-mcp",
-                    McpLauncherMissingCause::MissingFile,
-                    true,
-                ),
-            ],
-            None,
-        );
-        let project_action = both_scopes
-            .iter()
-            .find(|a| a.id == "mcp-launcher-missing")
-            .expect("project action");
-        assert!(
-            project_action
-                .reason
-                .contains("no fallow-mcp launcher found")
-        );
-        let user_action = both_scopes
-            .iter()
-            .find(|a| a.id == "mcp-launcher-missing-user")
-            .expect("user action");
-        assert!(user_action.reason.contains("claude mcp add"));
     }
 }

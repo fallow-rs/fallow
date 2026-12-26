@@ -755,12 +755,7 @@ fn plain_cli_binary_is_not_an_mcp_launcher() {
 
 fn write_stub_fallow_mcp(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    let name = if cfg!(windows) {
-        "fallow-mcp.cmd"
-    } else {
-        "fallow-mcp"
-    };
-    let launcher = dir.join(name);
+    let launcher = dir.join("fallow-mcp");
     fs::write(&launcher, "#!/bin/sh\necho fallow-mcp 0.0.0\n").unwrap();
     #[cfg(unix)]
     {
