@@ -236,6 +236,17 @@ fn duplication_threshold_from_param(value: Option<f64>) -> Result<Option<f64>, S
         .map_err(|err| validation_error_body(err.message))
 }
 
+fn test_duplication_profile_from_param(
+    value: Option<&str>,
+) -> Result<Option<fallow_config::TestDuplicationProfile>, String> {
+    api_runtime::non_empty_string(value)
+        .map(|raw| {
+            raw.parse::<fallow_config::TestDuplicationProfile>()
+                .map_err(validation_error_body)
+        })
+        .transpose()
+}
+
 fn max_crap_from_param(value: Option<f64>) -> Result<Option<f64>, String> {
     value
         .map(fallow_engine::resolved_run::validate_max_crap)

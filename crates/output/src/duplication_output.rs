@@ -116,6 +116,13 @@ pub struct AttributedCloneGroup<M: CloneMetadata> {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "f64"))]
     pub similarity: Option<f64>,
+    /// Whether the instances of this clone group have drifted from one another.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drifted: bool,
+    /// Normalized divergence score in `(0.0, 1.0]` for drifted clone groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(with = "f64"))]
+    pub drift_score: Option<f64>,
     /// Where the instances of the group are: `source`, `test` or `mixed`.
     pub location: CloneLocation,
     /// The severity of the whole group across all owners.
@@ -489,6 +496,30 @@ fn build_clone_family_actions(
     )
 }
 
+/// Wire-shape payload for the report-only, non-gating test-harness duplication
+/// profile emitted when `duplication.tests.profile` is `"report-only"`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "TestHarnessDuplicationPayload", bound = "")
+)]
+#[serde(bound = "")]
+pub struct TestHarnessDuplicationPayload<M: CloneMetadata> {
+    /// Always `true`: test-harness duplication findings never fail
+    /// `duplication.threshold`, `code-duplication`, or `--fail-on-findings`
+    /// gates.
+    pub report_only: bool,
+    /// Test-only Type-1 and Type-2 clone groups (`location: "test"`), each
+    /// wrapped with typed actions.
+    pub clone_groups: Vec<CloneGroupFinding<M>>,
+    /// Test-only advisory Type-3 near-miss clone groups (`location: "test"`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near_clone_groups: Vec<CloneGroupFinding<M>>,
+    /// Aggregate duplication statistics measured across test files only.
+    pub stats: DuplicationStats,
+}
+
 /// Wire-shape payload for `fallow duplication --format json` (the body that
 /// flattens into the `DuplicationOutput` envelope and is also
 /// emitted under the `duplication` key inside the combined and
@@ -531,6 +562,10 @@ pub struct DuplicationReportPayload<M: CloneMetadata> {
     pub stale_suppressions: Vec<fallow_types::results::StaleSuppression>,
     /// Aggregate duplication statistics.
     pub stats: DuplicationStats,
+    /// Report-only, non-gating test-harness duplication summary and clone
+    /// groups. Present only when `duplication.tests.profile` is `"report-only"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_harness_profile: Option<TestHarnessDuplicationPayload<M>>,
     /// Set only by `fallow audit` with a base: the clone groups whose
     /// instances overlap, graded as one finding each. The new-only gate
     /// counts these regions.
@@ -613,6 +648,31 @@ impl<M: CloneMetadata> DuplicationReportPayload<M> {
             )
         });
 
+        let test_harness_profile = report.test_harness_profile.as_ref().map(|profile| {
+            let (_, test_fingerprints) = M::fingerprints(&profile.clone_groups);
+            let test_clone_groups = M::map_groups(
+                &profile.clone_groups,
+                test_fingerprints,
+                |group, fingerprint| {
+                    build_clone_group_finding::<M>(group, fingerprint, include_fragments)
+                },
+            );
+            let (_, test_near_fingerprints) = M::fingerprints(&profile.near_clone_groups);
+            let test_near_clone_groups = M::map_groups(
+                &profile.near_clone_groups,
+                test_near_fingerprints,
+                |group, fingerprint| {
+                    build_clone_group_finding::<M>(group, fingerprint, include_fragments)
+                },
+            );
+            TestHarnessDuplicationPayload {
+                report_only: profile.report_only,
+                clone_groups: test_clone_groups,
+                near_clone_groups: test_near_clone_groups,
+                stats: profile.stats.clone(),
+            }
+        });
+
         Self {
             clone_groups,
             near_clone_groups,
@@ -621,6 +681,7 @@ impl<M: CloneMetadata> DuplicationReportPayload<M> {
             range_marker_problems: report.range_marker_problems.clone(),
             stale_suppressions: report.stale_suppressions.clone(),
             stats: report.stats.clone(),
+            test_harness_profile,
             clone_regions: Vec::new(),
         }
     }
@@ -637,6 +698,15 @@ impl<M: CloneMetadata> DuplicationReportPayload<M> {
         }
         for family in &mut self.clone_families {
             for finding in &mut family.groups {
+                finding.group.strip_fragments();
+            }
+        }
+        if let Some(profile) = &mut self.test_harness_profile {
+            for finding in profile
+                .clone_groups
+                .iter_mut()
+                .chain(&mut profile.near_clone_groups)
+            {
                 finding.group.strip_fragments();
             }
         }
@@ -736,6 +806,8 @@ fn clone_group_for_payload(group: &CloneGroup, include_fragments: bool) -> Clone
         token_count: group.token_count,
         line_count: group.line_count,
         similarity: group.similarity,
+        drifted: group.drifted,
+        drift_score: group.drift_score,
         location: group.location,
         effective_severity: group.effective_severity,
     }

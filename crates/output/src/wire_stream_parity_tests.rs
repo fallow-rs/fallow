@@ -146,6 +146,8 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
         token_count: 50,
         line_count: 10,
         similarity: None,
+        drifted: false,
+        drift_score: None,
         location: CloneLocation::Source,
         effective_severity: Some(EffectiveSeverity::Warn),
     };
@@ -160,6 +162,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
             suggestions: Vec::new(),
         }],
         mirrored_directories: Vec::new(),
+        test_harness_profile: None,
         range_marker_problems: vec![RangeMarkerFinding {
             introduced: None,
             path: root.join("src/a.ts"),

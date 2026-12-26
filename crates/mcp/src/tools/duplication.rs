@@ -20,6 +20,7 @@ use super::{
     duplication_mode_from_param, duplication_threshold_from_param, min_occurrences_from_param,
     min_tokens_from_param,
     run_inputs::{ToolProduction, TypedTool, typed_call},
+    test_duplication_profile_from_param,
 };
 
 pub async fn run_find_duplication(
@@ -86,6 +87,7 @@ pub(super) fn duplication_options_from_params(
         ignore_symlinks: params.ignore_symlinks,
         cross_language: params.cross_language,
         ignore_imports: params.ignore_imports,
+        test_profile: test_duplication_profile_from_param(params.test_profile.as_deref())?,
         top: params.top,
         include_fragments: Some(params.include_fragments.unwrap_or(false)),
     })

@@ -63,6 +63,21 @@ pub fn refresh_clone_families(report: &mut DuplicationReport, root: &Path) {
 pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path) {
     refresh_clone_families(report, root);
     report.stats = recompute_stats(report);
+    if let Some(profile) = &mut report.test_harness_profile {
+        profile.stats = duplication_stats(
+            &profile.clone_groups,
+            CorpusTotals::of(&profile.stats),
+            CarriedCounters {
+                clone_families: 0,
+                clone_groups_below_min_occurrences: profile
+                    .stats
+                    .clone_groups_below_min_occurrences,
+                clone_groups_below_test_minimum: profile.stats.clone_groups_below_test_minimum,
+                clone_groups_ignored: profile.stats.clone_groups_ignored,
+                near_candidates_skipped: profile.stats.near_candidates_skipped,
+            },
+        );
+    }
     report.sort();
 }
 
@@ -270,6 +285,10 @@ pub fn apply_top(report: &mut DuplicationReport, n: usize, root: &Path) {
     report.sort();
     report.clone_groups.truncate(n);
     report.near_clone_groups.truncate(n);
+    if let Some(profile) = &mut report.test_harness_profile {
+        profile.clone_groups.truncate(n);
+        profile.near_clone_groups.truncate(n);
+    }
     report.clone_families = detector::families::group_into_families(&report.clone_groups, root);
     report.sort();
 }
@@ -573,6 +592,7 @@ mod tests {
             mirrored_directories: Vec::new(),
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
+            test_harness_profile: None,
             stats: DuplicationStats {
                 total_files: 3,
                 total_lines: 100,

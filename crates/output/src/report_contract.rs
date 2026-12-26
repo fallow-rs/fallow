@@ -85,6 +85,18 @@ fn duplication_field_definitions() -> BTreeMap<String, String> {
         "clone_groups[].location".to_string(),
         "Where the instances of the clone group are: `source` (no instance in a test file), `test` (every instance in a test file) or `mixed`. Built-in test patterns and `duplication.tests.patterns` define test files. `duplication.tests.minTokens` and `duplication.tests.minLines` set a separate minimum size for `test` groups.".to_string(),
     );
+    definitions.insert(
+        "clone_groups[].drifted".to_string(),
+        "Whether the instances of the clone group have drifted in raw AST tokens (differing identifiers, literals, type annotations, or edits) rather than being token-identical copies. Drifted clones rank above exact clones. Omitted when false.".to_string(),
+    );
+    definitions.insert(
+        "clone_groups[].drift_score".to_string(),
+        "Divergence score in (0, 1] for drifted clone groups: higher values indicate greater divergence between copies. Omitted when not drifted.".to_string(),
+    );
+    definitions.insert(
+        "test_harness_profile".to_string(),
+        "Report-only, non-gating test-harness duplication summary and clone groups. Present only when `duplication.tests.profile` is `report-only` (or `--test-profile report-only`). Never fails `duplication.threshold`, `code-duplication`, or `--fail-on-findings` gates.".to_string(),
+    );
     definitions
 }
 

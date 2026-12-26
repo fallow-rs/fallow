@@ -616,6 +616,8 @@ where
         token_count: group.token_count,
         line_count: group.line_count,
         similarity: group.similarity,
+        drifted: group.drifted,
+        drift_score: group.drift_score,
         location: group.location,
         effective_severity: group.effective_severity,
         instances,

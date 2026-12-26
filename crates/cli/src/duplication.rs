@@ -42,6 +42,30 @@ impl From<fallow_config::DetectionMode> for DuplicationMode {
     }
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum CliTestDuplicationProfile {
+    Standard,
+    ReportOnly,
+}
+
+impl From<CliTestDuplicationProfile> for fallow_config::TestDuplicationProfile {
+    fn from(profile: CliTestDuplicationProfile) -> Self {
+        match profile {
+            CliTestDuplicationProfile::Standard => Self::Standard,
+            CliTestDuplicationProfile::ReportOnly => Self::ReportOnly,
+        }
+    }
+}
+
+impl From<fallow_config::TestDuplicationProfile> for CliTestDuplicationProfile {
+    fn from(profile: fallow_config::TestDuplicationProfile) -> Self {
+        match profile {
+            fallow_config::TestDuplicationProfile::Standard => Self::Standard,
+            fallow_config::TestDuplicationProfile::ReportOnly => Self::ReportOnly,
+        }
+    }
+}
+
 #[path = "duplication_flags.rs"]
 mod flags;
 pub use flags::{DuplicationFlags, DuplicationRenderFlags, DuplicationResultFlags};
@@ -68,6 +92,8 @@ pub struct DuplicationOverrides {
     pub cross_language: bool,
     /// Exclude imports, re-exports and top-level static `require` bindings.
     pub ignore_imports: Option<bool>,
+    /// Reporting and gating profile for test-only clone groups.
+    pub test_profile: Option<CliTestDuplicationProfile>,
 }
 
 impl DuplicationOverrides {
@@ -83,6 +109,9 @@ impl DuplicationOverrides {
             cross_language: self.cross_language.then_some(true),
             ignore_imports: self.ignore_imports,
             ignore_symlinks: self.ignore_symlinks,
+            test_profile: self
+                .test_profile
+                .map(fallow_config::TestDuplicationProfile::from),
         }
     }
 }

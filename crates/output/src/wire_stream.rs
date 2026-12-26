@@ -1360,6 +1360,9 @@ fn write_combined_duplication_from_report<M: CloneMetadata>(
         )?;
     }
     sec.field("stats", &relative(&report.stats, prefix))?;
+    if let Some(profile) = &report.test_harness_profile {
+        write_test_harness_profile_from_report::<M>(&mut sec, profile, prefix)?;
+    }
 
     sec.key("findings")?;
     let mut arr = ArrWriter::open(sec.writer)?;
@@ -1376,6 +1379,56 @@ fn write_combined_duplication_from_report<M: CloneMetadata>(
         &json!({ "by_rule": counts, "total_findings": total_findings }),
     )?;
     sec.close()
+}
+
+fn write_test_harness_profile_from_report<M: CloneMetadata>(
+    sec: &mut ObjWriter<'_, '_>,
+    profile: &fallow_types::duplication::TestHarnessDuplicationProfile,
+    prefix: &RootPrefix<'_>,
+) -> Result<(), serde_json::Error> {
+    let (_, ordered) = if profile.clone_groups.is_empty() {
+        (None, Vec::new())
+    } else {
+        let (set, list) = M::fingerprints(&profile.clone_groups);
+        (Some(set), list)
+    };
+    let (_, near_ordered) = if profile.near_clone_groups.is_empty() {
+        (None, Vec::new())
+    } else {
+        let (set, list) = M::fingerprints(&profile.near_clone_groups);
+        (Some(set), list)
+    };
+    sec.key("test_harness_profile")?;
+    let mut obj = ObjWriter::open(sec.writer)?;
+    obj.field("report_only", &profile.report_only)?;
+    obj.key("clone_groups")?;
+    let mut arr = ArrWriter::open(obj.writer)?;
+    for (group, fp) in profile.clone_groups.iter().zip(ordered) {
+        let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
+        let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+            group,
+            std::borrow::Cow::Owned(fp),
+            suggested_name,
+        );
+        arr.item(&relative(&finding, prefix))?;
+    }
+    arr.close()?;
+    if !profile.near_clone_groups.is_empty() {
+        obj.key("near_clone_groups")?;
+        let mut near_arr = ArrWriter::open(obj.writer)?;
+        for (group, fp) in profile.near_clone_groups.iter().zip(near_ordered) {
+            let suggested_name = M::dominant_identifier(group).map(std::borrow::Cow::Owned);
+            let finding = crate::duplication_output::BorrowedCloneGroupFinding::new(
+                group,
+                std::borrow::Cow::Owned(fp),
+                suggested_name,
+            );
+            near_arr.item(&relative(&finding, prefix))?;
+        }
+        near_arr.close()?;
+    }
+    obj.field("stats", &relative(&profile.stats, prefix))?;
+    obj.close()
 }
 
 fn write_combined_duplication_report_findings(
@@ -1456,6 +1509,9 @@ fn write_combined_duplication_from_payload<M: CloneMetadata>(
         )?;
     }
     sec.field("stats", &relative(&payload.stats, prefix))?;
+    if let Some(profile) = &payload.test_harness_profile {
+        sec.field("test_harness_profile", &relative(profile, prefix))?;
+    }
     if !payload.clone_regions.is_empty() {
         sec.field("clone_regions", &relative(&payload.clone_regions, prefix))?;
     }

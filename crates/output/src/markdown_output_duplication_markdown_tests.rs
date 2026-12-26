@@ -38,6 +38,7 @@ fn capped_report(shown: usize, corpus_groups: usize, corpus_families: usize) -> 
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
+        test_harness_profile: None,
         stats: DuplicationStats {
             clone_groups: corpus_groups,
             clone_families: corpus_families,

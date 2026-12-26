@@ -53,6 +53,7 @@ fn report_with_fragment(fragment: &str) -> DuplicationReport {
     DuplicationReport {
         clone_groups: vec![clones],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -115,6 +116,7 @@ fn two_group_report() -> DuplicationReport {
     DuplicationReport {
         clone_groups: vec![group(2), group(3)],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -226,6 +228,7 @@ fn duplication_audit_attribution_follows_each_group() {
     let report = DuplicationReport {
         clone_groups: vec![group(2), group(3)],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -303,6 +306,7 @@ fn suppressed_fragments_leave_locations_and_fingerprints_intact() {
     let report = DuplicationReport {
         clone_groups: vec![with_text],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![family],
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
@@ -357,6 +361,8 @@ fn attributed_clone_group_finding_actions_match_clone_group_shape() {
         token_count: 100,
         line_count: 20,
         similarity: None,
+        drifted: false,
+        drift_score: None,
         location: CloneLocation::Source,
         effective_severity: None,
         instances: vec![
@@ -491,6 +497,7 @@ fn payload_from_report_wraps_all_findings() {
     let report = DuplicationReport {
         clone_groups: vec![group(2), group(3)],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![CloneFamily {
             files: vec![PathBuf::from("/root/a.ts")],
             groups: vec![group(2)],
@@ -549,6 +556,7 @@ fn family_reuse_distinguishes_raw_path_spellings() {
     let report = DuplicationReport {
         clone_groups: vec![canonical, dotted.clone()],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![CloneFamily {
             files: vec![PathBuf::from("src/./a.ts"), PathBuf::from("src/b.ts")],
             groups: vec![dotted],
@@ -604,6 +612,7 @@ fn duplication_codeclimate_uses_relative_normalized_paths() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: Vec::new(),
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),

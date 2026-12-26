@@ -2,7 +2,7 @@
 //! section: one merge for the CLI flags, the options of the Rust API and the
 //! Node bindings, and the duplication settings of the editor.
 
-use crate::{DetectionMode, DuplicationConfig};
+use crate::{DetectionMode, DuplicationConfig, TestDuplicationProfile};
 
 /// The duplication options that a surface gives. `None` keeps the value of
 /// the config. A given value wins over the config for every key, also
@@ -29,6 +29,8 @@ pub struct DuplicationInputs {
     pub ignore_imports: Option<bool>,
     /// Leave symlinked clone instances out.
     pub ignore_symlinks: Option<bool>,
+    /// Reporting and gating profile for test-only clone groups.
+    pub test_profile: Option<TestDuplicationProfile>,
 }
 
 impl DuplicationConfig {
@@ -37,6 +39,10 @@ impl DuplicationConfig {
     /// of the config.
     #[must_use]
     pub fn merged(&self, inputs: &DuplicationInputs) -> Self {
+        let mut tests = self.tests.clone();
+        if let Some(profile) = inputs.test_profile {
+            tests.profile = profile;
+        }
         Self {
             mode: inputs.mode.unwrap_or(self.mode),
             near: inputs.near.unwrap_or(self.near),
@@ -48,6 +54,7 @@ impl DuplicationConfig {
             cross_language: inputs.cross_language.unwrap_or(self.cross_language),
             ignore_imports: inputs.ignore_imports.unwrap_or(self.ignore_imports),
             ignore_symlinks: inputs.ignore_symlinks.unwrap_or(self.ignore_symlinks),
+            tests,
             ..self.clone()
         }
     }

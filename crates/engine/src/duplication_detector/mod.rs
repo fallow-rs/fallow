@@ -11,6 +11,7 @@ mod clone_edge_tests;
 pub mod deepdive;
 mod delta;
 pub mod detect;
+mod drift;
 mod exact_copies;
 pub mod families;
 mod focused_stream;
@@ -31,6 +32,7 @@ mod source_problems;
 mod stale_marker_tests;
 mod stale_markers;
 mod symlinks;
+mod test_profile;
 mod token_details;
 mod token_roles;
 pub mod token_stream;
@@ -514,6 +516,10 @@ fn detect_and_postprocess(
     DuplicationReport,
     Vec<crate::duplication::IgnoredCloneGroup>,
 ) {
+    let test_totals = config
+        .tests
+        .is_report_only()
+        .then(|| test_profile::measure_test_totals(&corpus.file_data, root, config));
     let DetectedClones {
         mut report,
         near_groups,
@@ -561,6 +567,10 @@ fn detect_and_postprocess(
         report.near_clone_groups = advisory.clone_groups;
     }
     let ignored = filter(&mut report);
+    drift::annotate_report_drift(&mut report, config);
+    if let Some(test_totals) = test_totals {
+        test_profile::split_test_harness_profile(&mut report, test_totals);
+    }
     report.clone_families = families::group_into_families(&report.clone_groups, root);
     report.mirrored_directories =
         families::detect_mirrored_directories(&report.clone_families, root);
@@ -910,7 +920,7 @@ fn apply_line_suppressions(
 fn build_ignore_set(config: &DuplicationConfig) -> Option<IgnoreSet> {
     #[cfg(test)]
     shared_parse::IGNORE_BUILDS.set(shared_parse::IGNORE_BUILDS.get() + 1);
-    if !config.ignore_defaults && !config.tests.ignore && config.ignore.is_empty() {
+    if !config.ignore_defaults && !config.tests.ignores_test_files() && config.ignore.is_empty() {
         return None;
     }
 
@@ -926,7 +936,7 @@ fn build_ignore_set(config: &DuplicationConfig) -> Option<IgnoreSet> {
         }
     }
 
-    if config.tests.ignore {
+    if config.tests.ignores_test_files() {
         location::add_test_patterns(&mut builder, config);
     }
     for pattern in &config.ignore {

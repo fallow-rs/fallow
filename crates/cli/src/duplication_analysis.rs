@@ -155,6 +155,7 @@ pub(super) fn unfiltered_for_health(
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
             stats: report.stats.clone(),
+            test_harness_profile: report.test_harness_profile.clone(),
         })
     })
 }

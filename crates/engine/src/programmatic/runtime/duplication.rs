@@ -524,6 +524,7 @@ pub(super) fn build_duplication_config(
             cross_language: options.cross_language,
             ignore_imports: options.ignore_imports,
             ignore_symlinks: options.ignore_symlinks,
+            test_profile: options.test_profile,
         }),
     )
 }

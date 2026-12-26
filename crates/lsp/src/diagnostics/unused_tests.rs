@@ -28,6 +28,7 @@ fn empty_duplication() -> DuplicationReport {
     DuplicationReport {
         clone_groups: vec![],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

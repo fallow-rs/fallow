@@ -143,7 +143,7 @@ fn ignore_set<'a>(
 ) -> Option<&'a IgnoreSet> {
     static DEFAULTS: OnceLock<Option<IgnoreSet>> = OnceLock::new();
     let slot = if config.ignore_defaults
-        && config.tests.ignore
+        && config.tests.ignores_test_files()
         && config.tests.patterns.is_empty()
         && config.ignore.is_empty()
     {

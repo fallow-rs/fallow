@@ -211,6 +211,7 @@ mod tests {
         DuplicationReport {
             clone_groups: vec![group.clone()],
             near_clone_groups: Vec::new(),
+            test_harness_profile: None,
             clone_families: vec![CloneFamily {
                 files: vec![root.join("src/a.ts"), root.join("src/b.ts")],
                 groups: vec![group],

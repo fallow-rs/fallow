@@ -553,6 +553,12 @@ pub struct FindDuplicationParams {
     /// a formatting artifact, not copy-paste). Set `false` to count them again.
     pub ignore_imports: Option<bool>,
 
+    /// Reporting and gating profile for test-only clone groups ("standard" or
+    /// "report-only"). Use "report-only" to report test-harness clones in a
+    /// non-gating `test_harness_profile` section without affecting production
+    /// thresholds or failure gates.
+    pub test_profile: Option<String>,
+
     /// Show a per-pattern breakdown for default duplicate ignores. `duplication`
     /// prints only that breakdown; the built-in discovery ignores are reported
     /// by `dead-code`, `audit` and the default run.

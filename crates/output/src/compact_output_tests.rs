@@ -299,6 +299,7 @@ fn duplication_compact_lines_include_stable_group_context() {
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
+        test_harness_profile: None,
     };
 
     let lines = build_duplication_compact_lines(&report, &root, |_| "dup:12345678".to_owned());
@@ -340,6 +341,7 @@ fn duplication_compact_lines_mark_symlinked_instances() {
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
         stats: DuplicationStats::default(),
+        test_harness_profile: None,
     };
 
     let lines = build_duplication_compact_lines(&report, &root, |_| "dup:12345678".to_owned());

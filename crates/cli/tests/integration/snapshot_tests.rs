@@ -3290,6 +3290,7 @@ fn sample_duplication_report(root: &Path) -> DuplicationReport {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -3428,6 +3429,7 @@ fn sample_grouped_duplication_report(root: &Path) -> DuplicationReport {
             },
         ],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

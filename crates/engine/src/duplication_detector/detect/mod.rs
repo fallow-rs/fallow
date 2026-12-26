@@ -310,6 +310,7 @@ impl CloneDetector {
             range_marker_problems: Vec::new(),
             stale_suppressions: Vec::new(),
             stats,
+            test_harness_profile: None,
         }
     }
 
@@ -515,6 +516,7 @@ const fn empty_report(totals: CorpusTotals) -> DuplicationReport {
         mirrored_directories: Vec::new(),
         range_marker_problems: Vec::new(),
         stale_suppressions: Vec::new(),
+        test_harness_profile: None,
         stats: DuplicationStats {
             total_files: totals.files,
             files_with_clones: 0,

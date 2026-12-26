@@ -2369,6 +2369,7 @@ fn duplication_codeclimate_one_finding_per_instance() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2441,6 +2442,7 @@ fn duplication_codeclimate_description_uses_stable_clone_handle_not_ordinal() {
             },
         ],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2506,6 +2508,7 @@ fn duplication_codeclimate_empty_report_produces_empty_array() {
     let report = DuplicationReport {
         clone_groups: vec![],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),
@@ -2558,6 +2561,7 @@ fn duplication_codeclimate_fingerprints_are_unique_across_instances() {
             ..Default::default()
         }],
         near_clone_groups: Vec::new(),
+        test_harness_profile: None,
         clone_families: vec![],
         mirrored_directories: vec![],
         range_marker_problems: Vec::new(),

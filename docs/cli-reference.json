@@ -6415,6 +6415,46 @@
           "negated_by": null
         },
         {
+          "id": "test_profile",
+          "long": "--test-profile",
+          "short": null,
+          "aliases": [],
+          "value_name": "TEST_PROFILE",
+          "value_names": [
+            "TEST_PROFILE"
+          ],
+          "value_optional": false,
+          "action": "set",
+          "takes_value": true,
+          "multiple": false,
+          "possible_values": [
+            {
+              "name": "standard",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            },
+            {
+              "name": "report-only",
+              "aliases": [],
+              "help": null,
+              "hidden": false
+            }
+          ],
+          "default": null,
+          "env": null,
+          "help": "Reporting and gating profile for test-only clone groups (`standard` or `report-only`). Use `report-only` to report test-harness clones in a non-gating `test_harness_profile` section without affecting production thresholds or failure gates",
+          "long_help": null,
+          "hidden": false,
+          "hidden_in_short_help": false,
+          "global": false,
+          "help_heading": "Detection",
+          "required": false,
+          "conflicts_with": [],
+          "negates": null,
+          "negated_by": null
+        },
+        {
           "id": "top",
           "long": "--top",
           "short": null,
