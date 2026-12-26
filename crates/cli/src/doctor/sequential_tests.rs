@@ -131,12 +131,23 @@ fn groups_invocations_by_scope_and_working_directory() {
     steps:
       - run: npx fallow dead-code --root editors/vscode
       - run: npx fallow dead-code --root npm/fallow
+  distinct-step-cds:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cd packages/a && npx fallow dead-code
+      - run: cd packages/b && npx fallow dead-code
+  same-step-cd-and-working-dir:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cd packages/a && npx fallow dead-code
+      - working-directory: packages/a
+        run: npx fallow duplication
 ",
     )
     .expect("write workflow");
 
     let warnings = run_check(root.path());
-    assert_eq!(warnings.len(), 3, "got: {warnings:#?}");
+    assert_eq!(warnings.len(), 4, "got: {warnings:#?}");
     assert!(
         warnings
             .iter()
@@ -155,6 +166,12 @@ fn groups_invocations_by_scope_and_working_directory() {
             .contains(".github/workflows/scopes.yml (job 'same-working-dir')")),
         "{warnings:#?}"
     );
+    assert!(
+        warnings.iter().any(|c| c
+            .message
+            .contains(".github/workflows/scopes.yml (job 'same-step-cd-and-working-dir')")),
+        "{warnings:#?}"
+    );
 }
 
 #[test]
@@ -166,6 +183,7 @@ fn does_not_combine_mutually_exclusive_shell_branches() {
   "scripts": {
     "branch:single-each": "if [ \"$PR\" ]; then fallow dead-code --changed-since main; else fallow dead-code; fi",
     "branch:same-scope": "if [ \"$PR\" ]; then fallow dead-code; else fallow health; fi",
+    "branch:cd-then-post-fi-cd": "if [ \"$PR\" ]; then cd packages/a; fallow dead-code; else echo skip; fi; cd packages/b; fallow dead-code",
     "branch:two-in-one": "if [ \"$PR\" ]; then fallow dead-code && fallow dupes; else fallow health; fi"
   }
 }"#,
@@ -216,6 +234,41 @@ fn ignores_heredocs_and_multiline_quoted_strings() {
 
     let warnings = run_check(root.path());
     assert!(warnings.is_empty(), "got: {warnings:#?}");
+}
+
+#[test]
+fn herestring_does_not_swallow_following_fallow_commands() {
+    let root = tempfile::tempdir().expect("temp root");
+    let wf_dir = root.path().join(".github/workflows");
+    std::fs::create_dir_all(&wf_dir).expect("create workflows dir");
+    std::fs::write(
+        wf_dir.join("herestring.yml"),
+        r"jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          grep -q foo <<< bar
+          fallow dead-code --quiet
+          fallow health --quiet
+",
+    )
+    .expect("write workflow");
+
+    let warnings = run_check(root.path());
+    assert_eq!(warnings.len(), 1, "got: {warnings:#?}");
+    assert!(
+        warnings[0]
+            .message
+            .contains(".github/workflows/herestring.yml (job 'check')"),
+        "{}",
+        warnings[0].message
+    );
+    assert!(
+        warnings[0].message.contains("dead-code, health"),
+        "{}",
+        warnings[0].message
+    );
 }
 
 #[test]

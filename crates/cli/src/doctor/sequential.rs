@@ -11,6 +11,10 @@ use fallow_output::{DoctorCheck, DoctorCheckCategory, DoctorCheckId, DoctorCheck
 use super::commands::{
     is_fallow_launcher, read, shell_words, skip_package_runner, skip_shell_prefixes, unquote_word,
 };
+use sequential_shell::{join_lexical_path, normalize_path, scan_shell_commands};
+
+#[path = "sequential_shell.rs"]
+mod sequential_shell;
 
 const GITHUB_WORKFLOWS_DIR: &str = ".github/workflows";
 const GITLAB_CI_FILE: &str = ".gitlab-ci.yml";
@@ -45,11 +49,69 @@ struct RunScope {
 
 type ScopeBuckets = Vec<(RunScope, Vec<&'static str>)>;
 
+/// Tracked shell directory state across `cd` / `pushd` / `popd`.
+#[derive(Debug, Clone)]
+struct DirState {
+    cwd: String,
+    prev: Option<String>,
+    stack: Vec<String>,
+}
+
+impl DirState {
+    fn new(base_working_dir: &str) -> Self {
+        Self {
+            cwd: normalize_path(base_working_dir),
+            prev: None,
+            stack: Vec::new(),
+        }
+    }
+
+    fn apply_cd(&mut self, args: &[(usize, &str)]) {
+        let target = first_cd_target(args);
+        let next = match target {
+            None => "~".to_owned(),
+            Some("-") => self.prev.clone().unwrap_or_else(|| "#cd-prev".to_owned()),
+            Some(dir) => join_lexical_path(&self.cwd, dir),
+        };
+        self.prev = Some(std::mem::replace(&mut self.cwd, next));
+    }
+
+    fn apply_pushd(&mut self, args: &[(usize, &str)]) {
+        let Some(target) = first_cd_target(args) else {
+            return;
+        };
+        self.stack.push(self.cwd.clone());
+        self.prev = Some(self.cwd.clone());
+        self.cwd = join_lexical_path(&self.cwd, target);
+    }
+
+    fn apply_popd(&mut self) {
+        self.prev = Some(self.cwd.clone());
+        self.cwd = self.stack.pop().unwrap_or_else(|| "#popd".to_owned());
+    }
+}
+
+fn first_cd_target<'a>(args: &[(usize, &'a str)]) -> Option<&'a str> {
+    let mut after_double_dash = false;
+    for &(_, raw) in args {
+        let word = unquote_word(raw);
+        if !after_double_dash && word == "--" {
+            after_double_dash = true;
+            continue;
+        }
+        if !after_double_dash && matches!(word, "-L" | "-P" | "-e" | "-@") {
+            continue;
+        }
+        return Some(word);
+    }
+    None
+}
+
 /// Saved state for a shell `if`/`elif`/`else`/`fi` control-flow block so
 /// mutually exclusive branches take the maximum branch rather than summing.
 struct BranchFrame {
     base: ScopeBuckets,
-    base_cd_epoch: usize,
+    base_dir: DirState,
     branches: Vec<ScopeBuckets>,
 }
 
@@ -111,25 +173,28 @@ fn check_github_workflows(root: &Path, checks: &mut Vec<DoctorCheck>) {
     filenames.sort_unstable();
 
     for name in filenames {
-        let rel_path = format!("{GITHUB_WORKFLOWS_DIR}/{name}");
-        let Some(text) = read(root, &rel_path) else {
+        check_github_workflow_file(root, &format!("{GITHUB_WORKFLOWS_DIR}/{name}"), checks);
+    }
+}
+
+fn check_github_workflow_file(root: &Path, rel_path: &str, checks: &mut Vec<DoctorCheck>) {
+    let Some(text) = read(root, rel_path) else {
+        return;
+    };
+    let Ok(doc) = fallow_config::yaml::parse(&text) else {
+        return;
+    };
+    let Some(jobs) = doc.root().get("jobs").and_then(YamlNode::as_mapping) else {
+        return;
+    };
+    for (job_key, job_val) in jobs.iter() {
+        let Some(job_name) = job_key.as_str() else {
             continue;
         };
-        let Ok(doc) = fallow_config::yaml::parse(&text) else {
+        let Some(steps) = job_val.get("steps").and_then(YamlNode::as_sequence) else {
             continue;
         };
-        let Some(jobs) = doc.root().get("jobs").and_then(YamlNode::as_mapping) else {
-            continue;
-        };
-        for (job_key, job_val) in jobs.iter() {
-            let Some(job_name) = job_key.as_str() else {
-                continue;
-            };
-            let Some(steps) = job_val.get("steps").and_then(YamlNode::as_sequence) else {
-                continue;
-            };
-            check_github_job_steps(&rel_path, job_name, steps, checks);
-        }
+        check_github_job_steps(rel_path, job_name, steps, checks);
     }
 }
 
@@ -139,9 +204,6 @@ fn check_github_job_steps<'a>(
     steps: impl Iterator<Item = YamlNode<'a>>,
     checks: &mut Vec<DoctorCheck>,
 ) {
-    // Group steps by normalized `if:` condition and `RunScope` so mutually
-    // exclusive branches or distinct scopes (different `--root`, `--workspace`,
-    // `working-directory`, etc.) do not combine into a false warning.
     let mut buckets: Vec<(String, RunScope, Vec<&'static str>)> = Vec::new();
     for step in steps {
         let Some(run_script) = step.get("run").and_then(YamlNode::as_str) else {
@@ -151,20 +213,9 @@ fn check_github_job_steps<'a>(
             .get("working-directory")
             .and_then(YamlNode::as_str)
             .map_or("", str::trim);
-        let scoped = extract_scoped_invocations(run_script, working_dir);
-        if scoped.is_empty() {
-            continue;
-        }
         let condition = normalize_github_if(step.get("if").and_then(YamlNode::scalar_text));
-        for (scope, invocations) in scoped {
-            if let Some((_, _, list)) = buckets
-                .iter_mut()
-                .find(|(cond, existing_scope, _)| cond == &condition && existing_scope == &scope)
-            {
-                list.extend(invocations);
-            } else {
-                buckets.push((condition.clone(), scope, invocations));
-            }
+        for (scope, invocations) in extract_scoped_invocations(run_script, working_dir) {
+            merge_job_bucket(&mut buckets, &condition, scope, invocations);
         }
     }
 
@@ -176,6 +227,22 @@ fn check_github_job_steps<'a>(
                 &invocations,
             );
         }
+    }
+}
+
+fn merge_job_bucket(
+    buckets: &mut Vec<(String, RunScope, Vec<&'static str>)>,
+    condition: &str,
+    scope: RunScope,
+    invocations: Vec<&'static str>,
+) {
+    if let Some((_, _, list)) = buckets
+        .iter_mut()
+        .find(|(cond, existing_scope, _)| cond == condition && existing_scope == &scope)
+    {
+        list.extend(invocations);
+    } else {
+        buckets.push((condition.to_owned(), scope, invocations));
     }
 }
 
@@ -272,61 +339,25 @@ fn push_warning(checks: &mut Vec<DoctorCheck>, location: &str, invocations: &[&'
 /// multi-line quotes, heredoc bodies, `cd` directory changes, and mutually
 /// exclusive `if`/`elif`/`else`/`fi` shell branches.
 fn extract_scoped_invocations(script: &str, base_working_dir: &str) -> ScopeBuckets {
-    let commands = scan_shell_commands(script);
     let mut current: ScopeBuckets = Vec::new();
-    let mut cd_epoch: usize = 0;
+    let mut dir = DirState::new(base_working_dir);
     let mut frames: Vec<BranchFrame> = Vec::new();
 
-    for raw_command in commands {
+    for raw_command in scan_shell_commands(script) {
         let trimmed = raw_command.trim();
         if trimmed.is_empty() {
             continue;
         }
         let words = shell_words(trimmed);
-        let mut idx = 0;
-        while let Some(&(_, word)) = words.get(idx) {
-            match word {
-                "if" => {
-                    frames.push(BranchFrame {
-                        base: current.clone(),
-                        base_cd_epoch: cd_epoch,
-                        branches: Vec::new(),
-                    });
-                    idx += 1;
-                }
-                "elif" | "else" => {
-                    if let Some(frame) = frames.last_mut() {
-                        frame
-                            .branches
-                            .push(std::mem::replace(&mut current, frame.base.clone()));
-                        cd_epoch = frame.base_cd_epoch;
-                    }
-                    idx += 1;
-                }
-                "fi" => {
-                    if let Some(mut frame) = frames.pop() {
-                        frame.branches.push(current);
-                        current = merge_exclusive_branches(frame.branches);
-                    }
-                    idx += 1;
-                }
-                "then" | "do" | "done" => {
-                    idx += 1;
-                }
-                _ => break,
-            }
-        }
+        let idx = consume_control_keywords(&words, &mut current, &mut dir, &mut frames);
         let Some(&(start_offset, first_word)) = words.get(idx) else {
             continue;
         };
-        let remaining = &trimmed[start_offset..];
-        if matches!(unquote_word(first_word), "cd" | "pushd" | "popd") {
-            cd_epoch += 1;
+        if apply_dir_builtin(unquote_word(first_word), &words[idx + 1..], &mut dir) {
             continue;
         }
-        if let Some((scope, label)) =
-            classify_core_analysis_command(remaining, base_working_dir, cd_epoch)
-        {
+        let remaining = &trimmed[start_offset..];
+        if let Some((scope, label)) = classify_core_analysis_command(remaining, &dir.cwd) {
             record_invocation(&mut current, scope, label);
         }
     }
@@ -337,6 +368,55 @@ fn extract_scoped_invocations(script: &str, base_working_dir: &str) -> ScopeBuck
     }
 
     current
+}
+
+fn consume_control_keywords(
+    words: &[(usize, &str)],
+    current: &mut ScopeBuckets,
+    dir: &mut DirState,
+    frames: &mut Vec<BranchFrame>,
+) -> usize {
+    let mut idx = 0;
+    while let Some(&(_, word)) = words.get(idx) {
+        match word {
+            "if" => {
+                frames.push(BranchFrame {
+                    base: current.clone(),
+                    base_dir: dir.clone(),
+                    branches: Vec::new(),
+                });
+            }
+            "elif" | "else" => {
+                if let Some(frame) = frames.last_mut() {
+                    frame
+                        .branches
+                        .push(std::mem::replace(current, frame.base.clone()));
+                    *dir = frame.base_dir.clone();
+                }
+            }
+            "fi" => {
+                if let Some(mut frame) = frames.pop() {
+                    frame.branches.push(std::mem::take(current));
+                    *current = merge_exclusive_branches(frame.branches);
+                    *dir = frame.base_dir;
+                }
+            }
+            "then" | "do" | "done" => {}
+            _ => break,
+        }
+        idx += 1;
+    }
+    idx
+}
+
+fn apply_dir_builtin(cmd: &str, args: &[(usize, &str)], dir: &mut DirState) -> bool {
+    match cmd {
+        "cd" => dir.apply_cd(args),
+        "pushd" => dir.apply_pushd(args),
+        "popd" => dir.apply_popd(),
+        _ => return false,
+    }
+    true
 }
 
 fn record_invocation(buckets: &mut ScopeBuckets, scope: RunScope, label: &'static str) {
@@ -365,224 +445,26 @@ fn merge_exclusive_branches(branches: Vec<ScopeBuckets>) -> ScopeBuckets {
     merged
 }
 
-/// Split a shell script into simple commands while preserving quote state across
-/// newlines, joining backslash-newline continuations, skipping `#` comments, and
-/// skipping heredoc bodies (`<<EOF` / `<<-EOF` / `<<'EOF'`).
-fn scan_shell_commands(script: &str) -> Vec<String> {
-    let bytes = script.as_bytes();
-    let mut commands = Vec::new();
-    let mut current = String::new();
-    let mut quote = None::<u8>;
-    let mut escaped = false;
-    let mut at_word_start = true;
-    let mut pending_heredocs: Vec<(String, bool)> = Vec::new();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        let byte = bytes[i];
-
-        if escaped {
-            escaped = false;
-            if byte == b'\n' {
-                i += 1;
-                continue;
-            }
-            if byte == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-                i += 2;
-                continue;
-            }
-            current.push('\\');
-            push_char_at(script, &mut i, &mut current);
-            at_word_start = false;
-            continue;
-        }
-
-        if byte == b'\\' && quote != Some(b'\'') {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-
-        if let Some(open) = quote {
-            if byte == open {
-                quote = None;
-            }
-            push_char_at(script, &mut i, &mut current);
-            at_word_start = false;
-            continue;
-        }
-
-        if matches!(byte, b'\'' | b'"') {
-            quote = Some(byte);
-            current.push(char::from(byte));
-            i += 1;
-            at_word_start = false;
-            continue;
-        }
-
-        if byte == b'#' && at_word_start {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-
-        if byte == b'<'
-            && bytes.get(i + 1) == Some(&b'<')
-            && bytes.get(i + 2) != Some(&b'<')
-            && let Some((delimiter, strip_tabs, next_i)) = parse_heredoc_delimiter(script, i + 2)
-        {
-            pending_heredocs.push((delimiter, strip_tabs));
-            i = next_i;
-            at_word_start = false;
-            continue;
-        }
-
-        if byte == b'\n' {
-            flush_command(&mut current, &mut commands);
-            i += 1;
-            at_word_start = true;
-            if !pending_heredocs.is_empty() {
-                let queued = std::mem::take(&mut pending_heredocs);
-                i = skip_heredoc_bodies(script, i, &queued);
-            }
-            continue;
-        }
-
-        if matches!(byte, b';' | b'|' | b'&' | b'(' | b')') {
-            flush_command(&mut current, &mut commands);
-            i += 1;
-            at_word_start = true;
-            continue;
-        }
-
-        at_word_start = byte.is_ascii_whitespace();
-        push_char_at(script, &mut i, &mut current);
-    }
-
-    if escaped {
-        current.push('\\');
-    }
-    flush_command(&mut current, &mut commands);
-    commands
-}
-
-fn push_char_at(source: &str, index: &mut usize, out: &mut String) {
-    if let Some(ch) = source[*index..].chars().next() {
-        out.push(ch);
-        *index += ch.len_utf8();
-    } else {
-        *index = source.len();
-    }
-}
-
-fn flush_command(current: &mut String, commands: &mut Vec<String>) {
-    let trimmed = current.trim();
-    if !trimmed.is_empty() {
-        commands.push(trimmed.to_owned());
-    }
-    current.clear();
-}
-
-/// Parse a heredoc delimiter immediately after `<<` (at byte offset `start`).
-fn parse_heredoc_delimiter(script: &str, start: usize) -> Option<(String, bool, usize)> {
-    let bytes = script.as_bytes();
-    let mut i = start;
-    let strip_tabs = bytes.get(i) == Some(&b'-');
-    if strip_tabs {
-        i += 1;
-    }
-    while matches!(bytes.get(i), Some(b' ' | b'\t')) {
-        i += 1;
-    }
-    let mut delimiter = String::new();
-    let mut quote = None::<u8>;
-    let mut escaped = false;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if escaped {
-            escaped = false;
-            push_char_at(script, &mut i, &mut delimiter);
-            continue;
-        }
-        if let Some(open) = quote {
-            if byte == open {
-                quote = None;
-                i += 1;
-            } else {
-                push_char_at(script, &mut i, &mut delimiter);
-            }
-            continue;
-        }
-        if byte == b'\\' {
-            escaped = true;
-            i += 1;
-            continue;
-        }
-        if matches!(byte, b'\'' | b'"') {
-            quote = Some(byte);
-            i += 1;
-            continue;
-        }
-        if byte.is_ascii_whitespace() || matches!(byte, b';' | b'|' | b'&' | b'(' | b')' | b'#') {
-            break;
-        }
-        push_char_at(script, &mut i, &mut delimiter);
-    }
-    (!delimiter.is_empty()).then_some((delimiter, strip_tabs, i))
-}
-
-/// Advance `start` past the body lines of every queued heredoc delimiter.
-fn skip_heredoc_bodies(script: &str, mut pos: usize, heredocs: &[(String, bool)]) -> usize {
-    let bytes = script.as_bytes();
-    for (delimiter, strip_tabs) in heredocs {
-        while pos < bytes.len() {
-            let line_start = pos;
-            while pos < bytes.len() && bytes[pos] != b'\n' {
-                pos += 1;
-            }
-            let line = script[line_start..pos].trim_end_matches('\r');
-            if pos < bytes.len() && bytes[pos] == b'\n' {
-                pos += 1;
-            }
-            let candidate = if *strip_tabs {
-                line.trim_start_matches('\t')
-            } else {
-                line
-            };
-            if candidate == delimiter {
-                break;
-            }
-        }
-    }
-    pos
-}
-
 /// Return `(RunScope, label)` when `command` invokes a core fallow analysis
 /// covered by bare `fallow` (`fallow`, `dead-code`/`check`, `duplication`/`dupes`,
 /// `health`, or `architecture`). Returns `None` for non-fallow commands, help or
 /// version probes, trace queries, `flags`, `audit`, `security`, and utility
 /// subcommands.
-fn classify_core_analysis_command(
-    command: &str,
-    base_working_dir: &str,
-    cd_epoch: usize,
-) -> Option<(RunScope, &'static str)> {
+fn classify_core_analysis_command(command: &str, cwd: &str) -> Option<(RunScope, &'static str)> {
     let words = shell_words(command);
     let command_start = skip_shell_prefixes(&words)?;
     let launcher_index = skip_package_runner(&words, command_start);
     let &(_, launcher) = words.get(launcher_index)?;
-    let unquoted = unquote_word(launcher);
-    if !is_fallow_launcher(unquoted) {
+    if !is_fallow_launcher(unquote_word(launcher)) {
         return None;
     }
 
     let args = &words[launcher_index + 1..];
-    for &(_, raw) in args {
-        let arg = unquote_word(raw);
-        if is_non_analysis_flag(arg) {
-            return None;
-        }
+    if args
+        .iter()
+        .any(|&(_, raw)| is_non_analysis_flag(unquote_word(raw)))
+    {
+        return None;
     }
 
     let (subcommand, mut scope) = parse_subcommand_and_scope(args);
@@ -595,11 +477,7 @@ fn classify_core_analysis_command(
         Some(_) => return None,
     };
 
-    scope.working_dir = if cd_epoch == 0 {
-        base_working_dir.to_owned()
-    } else {
-        format!("{base_working_dir}#cd:{cd_epoch}")
-    };
+    cwd.clone_into(&mut scope.working_dir);
     scope.workspace.sort_unstable();
     Some((scope, label))
 }
@@ -624,7 +502,7 @@ fn is_non_analysis_flag(arg: &str) -> bool {
 fn is_redirection_operator(token: &str) -> bool {
     matches!(
         token,
-        ">" | ">>" | "<" | "1>" | "2>" | "&>" | "1>>" | "2>>" | "<>"
+        ">" | ">>" | "<" | "1>" | "2>" | "&>" | "1>>" | "2>>" | "<>" | "<<<"
     )
 }
 
@@ -647,24 +525,8 @@ fn parse_subcommand_and_scope<'a>(args: &[(usize, &'a str)]) -> (Option<&'a str>
         if word == "--" {
             break;
         }
-        if is_redirection_operator(word) {
-            index += 2;
-            continue;
-        }
-        if is_attached_redirection(word) {
-            index += 1;
-            continue;
-        }
-        if let Some(consumed) = record_scope_flag(word, args.get(index + 1), &mut scope) {
-            index += consumed;
-            continue;
-        }
-        if takes_value(word) {
-            index += 2;
-            continue;
-        }
-        if word.starts_with('-') {
-            index += 1;
+        if let Some(advance) = advance_non_positional(word, args.get(index + 1), &mut scope) {
+            index += advance;
             continue;
         }
         if subcommand.is_none() {
@@ -674,6 +536,26 @@ fn parse_subcommand_and_scope<'a>(args: &[(usize, &'a str)]) -> (Option<&'a str>
     }
 
     (subcommand, scope)
+}
+
+fn advance_non_positional(
+    word: &str,
+    next: Option<&(usize, &str)>,
+    scope: &mut RunScope,
+) -> Option<usize> {
+    if is_redirection_operator(word) {
+        return Some(2);
+    }
+    if is_attached_redirection(word) {
+        return Some(1);
+    }
+    if let Some(consumed) = record_scope_flag(word, next, scope) {
+        return Some(consumed);
+    }
+    if takes_value(word) {
+        return Some(2);
+    }
+    word.starts_with('-').then_some(1)
 }
 
 fn record_scope_flag(
@@ -686,18 +568,20 @@ fn record_scope_flag(
         return Some(1);
     }
     if let Some((flag, value)) = word.split_once('=') {
-        let value = unquote_word(value).to_owned();
-        match flag {
-            "--root" => scope.root = Some(value),
-            "--config" => scope.config = Some(value),
-            "--workspace" => scope.workspace.push(value),
-            "--changed-workspaces" => scope.changed_workspaces = Some(value),
-            "--changed-since" | "--base" => scope.changed_since = Some(value),
-            _ => return None,
+        return set_scope_field(flag, unquote_word(value), scope).then_some(1);
+    }
+    if is_scope_value_flag(word) {
+        if let Some(&(_, raw)) = next {
+            set_scope_field(word, unquote_word(raw), scope);
+            return Some(2);
         }
         return Some(1);
     }
-    if matches!(
+    record_attached_short_scope(word, scope).then_some(1)
+}
+
+fn is_scope_value_flag(word: &str) -> bool {
+    matches!(
         word,
         "--root"
             | "-r"
@@ -708,52 +592,53 @@ fn record_scope_flag(
             | "--changed-workspaces"
             | "--changed-since"
             | "--base"
-    ) {
-        let value = next.map(|&(_, raw)| unquote_word(raw).to_owned());
-        match word {
-            "--root" | "-r" => scope.root = value,
-            "--config" | "-c" => scope.config = value,
-            "--workspace" | "-w" => {
-                if let Some(v) = value {
-                    scope.workspace.push(v);
-                }
-            }
-            "--changed-workspaces" => scope.changed_workspaces = value,
-            "--changed-since" | "--base" => scope.changed_since = value,
-            _ => {}
-        }
-        return Some(if next.is_some() { 2 } else { 1 });
+    )
+}
+
+fn set_scope_field(flag: &str, value: &str, scope: &mut RunScope) -> bool {
+    match flag {
+        "--root" | "-r" => scope.root = Some(normalize_path(value)),
+        "--config" | "-c" => scope.config = Some(normalize_path(value)),
+        "--workspace" | "-w" => scope.workspace.push(value.to_owned()),
+        "--changed-workspaces" => scope.changed_workspaces = Some(value.to_owned()),
+        "--changed-since" | "--base" => scope.changed_since = Some(value.to_owned()),
+        _ => return false,
     }
-    for (prefix, target) in [("-r", "root"), ("-c", "config"), ("-w", "workspace")] {
+    true
+}
+
+fn record_attached_short_scope(word: &str, scope: &mut RunScope) -> bool {
+    for prefix in ["-r", "-c", "-w"] {
         if let Some(rest) = word.strip_prefix(prefix)
             && !rest.is_empty()
         {
-            let value = unquote_word(rest).to_owned();
-            match target {
-                "root" => scope.root = Some(value),
-                "config" => scope.config = Some(value),
-                "workspace" => scope.workspace.push(value),
-                _ => {}
-            }
-            return Some(1);
+            return set_scope_field(prefix, unquote_word(rest), scope);
         }
     }
-    None
+    false
 }
 
 /// Whether `word` is a CLI flag that consumes the next token as its value.
 /// Derived from the live clap command definition so new options stay in sync.
 fn takes_value(word: &str) -> bool {
-    use clap::CommandFactory as _;
-
-    static OPTIONS: OnceLock<Vec<String>> = OnceLock::new();
     if matches!(word, "--only" | "--skip" | "--for") {
         return true;
     }
     if !word.starts_with('-') || word.contains('=') {
         return false;
     }
-    let options = OPTIONS.get_or_init(|| {
+    let options = clap_value_flags();
+    if word.starts_with("--") {
+        return options.iter().any(|known| known == word);
+    }
+    matches_short_value_flag(word, options)
+}
+
+fn clap_value_flags() -> &'static [String] {
+    use clap::CommandFactory as _;
+
+    static OPTIONS: OnceLock<Vec<String>> = OnceLock::new();
+    OPTIONS.get_or_init(|| {
         let cmd = crate::cli_args::Cli::command();
         let mut collected = Vec::new();
         collect_value_flags(&cmd, &mut collected);
@@ -763,17 +648,18 @@ fn takes_value(word: &str) -> bool {
         collected.sort_unstable();
         collected.dedup();
         collected
-    });
-    if word.starts_with("--") {
-        return options.iter().any(|known| known == word);
-    }
+    })
+}
+
+fn matches_short_value_flag(word: &str, options: &[String]) -> bool {
     let mut shorts = word.chars().skip(1);
     while let Some(short) = shorts.next() {
-        if options.iter().any(|option| {
+        let is_value_short = options.iter().any(|option| {
             option
                 .strip_prefix('-')
                 .is_some_and(|rest| !rest.starts_with('-') && rest.starts_with(short))
-        }) {
+        });
+        if is_value_short {
             return shorts.next().is_none();
         }
     }
