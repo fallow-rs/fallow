@@ -641,7 +641,6 @@ fn export_line_resolver(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::process::Command;
 
     use crate::programmatic::AnalysisOptions;
     use crate::programmatic::DecisionSurfaceOptions;
@@ -656,26 +655,10 @@ mod tests {
     // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]
     fn decision_surface_parses_on_the_worker_stack() {
-        if std::env::var_os(STACK_PROBE_ENV).is_some() {
-            run_stack_probe_child();
-            return;
-        }
-
-        let current_exe = std::env::current_exe().expect("current test binary should be known");
-        let output = Command::new(current_exe)
-            .arg("--exact")
-            .arg(STACK_PROBE_TEST)
-            .arg("--nocapture")
-            .env(STACK_PROBE_ENV, "1")
-            .output()
-            .expect("stack probe child should start");
-
-        assert!(
-            output.status.success(),
-            "stack probe child failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+        crate::programmatic::analysis_context::run_in_stack_probe_child(
+            STACK_PROBE_ENV,
+            STACK_PROBE_TEST,
+            run_stack_probe_child,
         );
     }
 

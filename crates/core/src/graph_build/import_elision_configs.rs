@@ -12,7 +12,7 @@
 //! `tsconfig.json`.
 
 use std::cell::RefCell;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -193,25 +193,12 @@ impl ImportElisionConfigs {
                     target.join(TSCONFIG)
                 }
             })
-            .filter(|target| normalize_lexically(target).starts_with(&self.root))
+            .filter(|target| {
+                fallow_io::path_guard::lexically_normalized(target).starts_with(&self.root)
+            })
             .collect();
         Some(paths)
     }
-}
-
-/// `path` with each `.` and `..` folded away, without a read of the disk.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 fn is_sibling_config(name: &str) -> bool {

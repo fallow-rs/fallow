@@ -194,6 +194,18 @@ pub fn run_node(code: &str) -> Option<(String, Option<i32>)> {
     run_node_with(code, None)
 }
 
+/// Runs `code` with `node`, failing the test when `node` is unavailable and
+/// `FALLOW_MUTATION_E2E_REQUIRED=1` is set (as in CI).
+pub fn require_node(code: &str) -> Option<(String, Option<i32>)> {
+    let result = run_node(code);
+    assert!(
+        result.is_some()
+            || std::env::var_os("FALLOW_MUTATION_E2E_REQUIRED").is_none_or(|v| v != "1"),
+        "node is unavailable for mutation tests while FALLOW_MUTATION_E2E_REQUIRED=1"
+    );
+    result
+}
+
 /// Runs instrumented `code` with only mutant `id` active.
 pub fn run_node_active(code: &str, id: &str) -> Option<(String, Option<i32>)> {
     run_node_with(code, Some(id))
@@ -202,9 +214,9 @@ pub fn run_node_active(code: &str, id: &str) -> Option<(String, Option<i32>)> {
 /// Checks with `node` that the instrumented code of `source` gives the
 /// output of `source` when no mutant is active, and the output of the
 /// applied mutant when one mutant is active. A machine without `node`
-/// skips the check.
+/// skips the check unless `FALLOW_MUTATION_E2E_REQUIRED=1` is set.
 pub fn assert_runs_like_each_mutant(source: &str, options: &MutationOptions) -> usize {
-    let Some(original) = run_node(source) else {
+    let Some(original) = require_node(source) else {
         return 0;
     };
     assert_eq!(original.1, Some(0), "the fixture fails: {original:?}");

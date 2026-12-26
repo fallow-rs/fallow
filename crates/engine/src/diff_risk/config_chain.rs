@@ -12,7 +12,9 @@
 //! track. Such a source is opaque. A key that no source after the last opaque
 //! source sets has an unknown value, and the detector does not compare it.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value};
@@ -348,7 +350,7 @@ impl ConfigChain {
         depth: usize,
     ) -> Vec<Option<usize>> {
         let local = is_relative_entry(entry)
-            .then(|| normalize(&dir.join(entry)))
+            .then(|| lexically_normalized(&dir.join(entry)))
             .filter(|_| depth < MAX_EXTENDS_DEPTH);
         let Some(abs) = local else {
             return self.opaque(entry.to_owned());
@@ -438,7 +440,7 @@ impl ConfigChain {
 /// only the part of the path up to the git root resolves. A path outside the
 /// git root resolves in full.
 pub fn literal_path(abs: &Path, git_root: &Path) -> PathBuf {
-    let abs = normalize(abs);
+    let abs = lexically_normalized(abs);
     // The shallowest ancestor wins: a symlink below the git root that points
     // back to it must stay a literal component.
     let ancestors: Vec<&Path> = abs.ancestors().collect();
@@ -466,22 +468,6 @@ fn is_relative_entry(entry: &str) -> bool {
         && !lower.starts_with("https://")
         && !lower.starts_with("http://")
         && !fallow_types::path_util::is_absolute_path_any_platform(Path::new(entry))
-}
-
-/// Remove `.` and `..` components without a file system access, because the
-/// base file does not exist on disk.
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// The `extends` entries of a source, removed from it. Returns `None` for a

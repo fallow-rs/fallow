@@ -237,10 +237,10 @@ pub fn long_help() -> String {
     help
 }
 
+pub const COVERAGE_LINKED: bool = cfg!(feature = "coverage");
+
 pub fn validate_coverage(output: OutputFormat) -> Result<(), ExitCode> {
-    if !cfg!(feature = "coverage")
-        && let Err(err) = find("fallow-coverage", "coverage")
-    {
+    if !COVERAGE_LINKED && let Err(err) = find("fallow-coverage", "coverage") {
         return Err(error::emit_error_with_hint(
             &err.message,
             COVERAGE_HINT,

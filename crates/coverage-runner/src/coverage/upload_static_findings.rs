@@ -548,14 +548,12 @@ mod tests {
     }
 
     #[test]
-    fn classify_upload_error_maps_400_to_validation() {
-        let err = classify_upload_error(400, Some("bad_request"), "stub".to_owned())
-            .expect_err("400 must error");
-        assert!(matches!(err, UploadError::Validation(_)));
-    }
-
-    #[test]
-    fn classify_upload_error_maps_auth_codes_to_auth_rejected() {
+    fn classify_upload_error_maps_status_classes() {
+        for status in [400, 404, 409, 410, 422] {
+            let err = classify_upload_error(status, Some("bad_request"), "stub".to_owned())
+                .expect_err("client error must error");
+            assert!(matches!(err, UploadError::Validation(_)), "status={status}");
+        }
         for status in [401, 403] {
             let err = classify_upload_error(status, Some("unauthorized"), "stub".to_owned())
                 .expect_err("auth status must error");
@@ -564,22 +562,9 @@ mod tests {
                 "status={status}"
             );
         }
-    }
-
-    #[test]
-    fn classify_upload_error_keeps_permanent_client_errors_out_of_server_error() {
-        for status in [404, 409, 410, 422] {
+        for status in [408, 429, 500, 502, 503, 504] {
             let err = classify_upload_error(status, None, "stub".to_owned())
-                .expect_err("client error must error");
-            assert!(matches!(err, UploadError::Validation(_)), "status={status}");
-        }
-    }
-
-    #[test]
-    fn classify_upload_error_maps_5xx_to_server_error() {
-        for status in [500, 502, 503, 504] {
-            let err =
-                classify_upload_error(status, None, "stub".to_owned()).expect_err("5xx must error");
+                .expect_err("transient status must error");
             assert!(
                 matches!(err, UploadError::ServerError(_)),
                 "status={status}"

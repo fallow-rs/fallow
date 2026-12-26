@@ -553,27 +553,13 @@ fn read_project_config_links(path: &Path) -> Option<(Vec<String>, Vec<String>)> 
 /// The tsconfig file a `references[].path` entry names relative to `from`.
 fn resolve_reference_target(from: &Path, target: &str) -> Option<PathBuf> {
     let normalized = target.replace('\\', "/");
-    let joined = normalize_lexically(&from.parent()?.join(normalized));
+    let joined = fallow_io::path_guard::lexically_normalized(&from.parent()?.join(normalized));
     let candidate = if joined.extension().is_some_and(|ext| ext == "json") {
         joined
     } else {
         joined.join("tsconfig.json")
     };
     candidate.is_file().then_some(candidate)
-}
-
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 /// The file an `extends` target names: a relative path from the extending

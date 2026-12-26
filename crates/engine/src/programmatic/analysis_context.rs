@@ -685,9 +685,32 @@ fn quote_owned_patterns(patterns: &[String]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::process::Command;
+pub(crate) fn run_in_stack_probe_child(env_var: &str, test_name: &str, child: impl FnOnce()) {
+    if std::env::var_os(env_var).is_some() {
+        child();
+        return;
+    }
 
+    let current_exe = std::env::current_exe().expect("current test binary should be known");
+    let output = std::process::Command::new(current_exe)
+        .arg("--exact")
+        .arg(test_name)
+        .arg("--nocapture")
+        .env(env_var, "1")
+        .output()
+        .expect("stack probe child should start");
+
+    assert!(
+        output.status.success(),
+        "stack probe child failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(test)]
+mod tests {
     use crate::programmatic::AnalysisOptions;
 
     const STACK_PROBE_ENV: &str = "FALLOW_API_STACK_PROBE_CHILD";
@@ -697,27 +720,7 @@ mod tests {
     // A stack overflow aborts the process. Run the probe in a child test binary.
     #[test]
     fn programmatic_pool_survives_deep_worker_stack_probe() {
-        if std::env::var_os(STACK_PROBE_ENV).is_some() {
-            run_stack_probe_child();
-            return;
-        }
-
-        let current_exe = std::env::current_exe().expect("current test binary should be known");
-        let output = Command::new(current_exe)
-            .arg("--exact")
-            .arg(STACK_PROBE_TEST)
-            .arg("--nocapture")
-            .env(STACK_PROBE_ENV, "1")
-            .output()
-            .expect("stack probe child should start");
-
-        assert!(
-            output.status.success(),
-            "stack probe child failed with status {:?}\nstdout:\n{}\nstderr:\n{}",
-            output.status.code(),
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+        super::run_in_stack_probe_child(STACK_PROBE_ENV, STACK_PROBE_TEST, run_stack_probe_child);
     }
 
     fn run_stack_probe_child() {

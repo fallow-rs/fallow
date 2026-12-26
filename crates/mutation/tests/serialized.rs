@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{run, run_node, run_node_active};
+use common::{require_node, run, run_node, run_node_active};
 use fallow_mutation::SourceKind;
 
 /// `inner` holds an expression site (`+`) and a statement site (the block
@@ -27,7 +27,7 @@ console.log(local, remote);
 
 #[test]
 fn a_serialized_function_runs_the_original_code_in_a_fresh_realm() {
-    let Some(original) = run_node(SERIALIZED_FIXTURE) else {
+    let Some(original) = require_node(SERIALIZED_FIXTURE) else {
         return;
     };
     assert_eq!(original.0, "Exam Exam\n");
@@ -42,7 +42,7 @@ fn a_serialized_function_runs_the_original_code_in_a_fresh_realm() {
 
 #[test]
 fn a_serialized_function_keeps_the_mutants_of_the_current_realm() {
-    if run_node(SERIALIZED_FIXTURE).is_none() {
+    if require_node(SERIALIZED_FIXTURE).is_none() {
         return;
     }
     let result = run(SERIALIZED_FIXTURE, SourceKind::Js);

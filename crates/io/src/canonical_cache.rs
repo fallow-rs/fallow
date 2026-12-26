@@ -355,11 +355,9 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn split_normal_accepts_clean_unix_paths_and_rejects_dots_or_extra_slashes() {
-        if !cfg!(unix) {
-            return;
-        }
         assert_eq!(
             split_normal(Path::new("/a/b/c.ts")),
             Some((Path::new("/a/b"), OsStr::new("c.ts")))
