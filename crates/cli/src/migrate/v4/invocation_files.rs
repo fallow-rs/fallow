@@ -1318,7 +1318,11 @@ mod tests {
                 &mut plan,
                 &[],
                 &Disabled::default(),
-                HealthGateOptions::from_config(preserve, &serde_json::Value::Null),
+                HealthGateOptions::from_config(
+                    preserve,
+                    &serde_json::Value::Null,
+                    super::super::config::V3TestPatterns::all(),
+                ),
                 &super::super::gates::GateSettings::new(
                     &serde_json::Value::Null,
                     None,
@@ -1389,7 +1393,11 @@ mod tests {
         let workflow_source = "jobs:\n  lint:\n    steps:\n      - uses: fallow-rs/fallow@v3\n        with:\n          command: audit\n          args: '--fail-on-warnings --ci'\n";
         let variables = "variables:\n  FALLOW_COMMAND: audit\n  FALLOW_ARGS: --fail-on-issues\n";
         let mut mode = CommandMode {
-            health_gates: HealthGateOptions::from_config(true, &serde_json::Value::Null),
+            health_gates: HealthGateOptions::from_config(
+                true,
+                &serde_json::Value::Null,
+                super::super::config::V3TestPatterns::all(),
+            ),
             ..Default::default()
         };
         let mut notes = Vec::new();
@@ -1688,6 +1696,7 @@ variables:
             HealthGateOptions::from_config(
                 false,
                 &serde_json::json!({"duplication": {"ignoreDefaults": false}}),
+                super::super::config::V3TestPatterns::all(),
             ),
             &mut Plan::new(root),
         )
@@ -1717,7 +1726,11 @@ variables:
     #[test]
     fn preserve_health_view_rewrites_are_idempotent_and_keep_multiline_siblings_intact() {
         let mut mode = CommandMode {
-            health_gates: HealthGateOptions::from_config(true, &serde_json::Value::Null),
+            health_gates: HealthGateOptions::from_config(
+                true,
+                &serde_json::Value::Null,
+                super::super::config::V3TestPatterns::all(),
+            ),
             ..Default::default()
         };
         let pkg = "{\n  \"scripts\": {\n    \"score\": \"fallow health --score\"\n  }\n}\n";

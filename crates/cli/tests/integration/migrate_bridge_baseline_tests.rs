@@ -17,12 +17,7 @@ use crate::migrate_tests::write_clone_pair;
 /// config. Without the test patterns, v4 reports the clones in these files.
 #[test]
 fn a_project_that_fallow_3_migrated_keeps_its_test_files_out() {
-    const PATTERNS: [&str; 4] = [
-        "**/*.test.*",
-        "**/*.spec.*",
-        "**/__tests__/**",
-        "**/__mocks__/**",
-    ];
+    const PATTERNS: [&str; 1] = ["**/*.test.*"];
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let pkg = root.join("pkg");
@@ -247,6 +242,33 @@ fn a_shared_baseline_file_gets_one_edit() {
     assert_eq!(analyzed_files(root), 2);
 }
 
+/// A native v4 baseline in a project with no v3 test files must not be
+/// overwritten when the config changes a detection setting such as `minTokens`.
+#[test]
+fn a_native_v4_baseline_without_matching_test_files_is_not_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_clone_pair(root);
+    let config = root.join(".fallowrc.json");
+    fs::write(
+        &config,
+        r#"{"baselines":{"duplication":"dup.json"},"duplication":{"minTokens":10,"minLines":3,"tests":{"ignore":false}}}"#,
+    )
+    .unwrap();
+    let save = ["duplication", "--save-baseline", "dup.json", "--quiet"];
+    assert_ne!(run_fallow_raw_in_dir(root, &save).code, 2);
+    let saved = fs::read_to_string(root.join("dup.json")).unwrap();
+    fs::write(
+        &config,
+        r#"{"baselines":{"duplication":"dup.json"},"duplication":{"minTokens":12,"minLines":3,"tests":{"ignore":false}}}"#,
+    )
+    .unwrap();
+    assert_eq!(run_json(root, &["duplication"]).code, 2);
+    assert_eq!(migrate(root), serde_json::json!([]));
+    assert_eq!(fs::read_to_string(root.join("dup.json")).unwrap(), saved);
+    assert_eq!(run_json(root, &["duplication"]).code, 2);
+}
+
 /// The settings of a baseline file are user input. An unknown name can start
 /// with any character.
 #[test]
@@ -254,6 +276,7 @@ fn an_unknown_setting_in_a_baseline_does_not_stop_the_migration() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write_clone_pair(root);
+    fs::write(root.join("sample.test.js"), "export const t = 1;\n").unwrap();
     let config = root.join(".fallowrc.json");
     let old = r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
     fs::write(&config, old).unwrap();
@@ -334,6 +357,7 @@ fn a_baseline_of_a_parent_config_gets_the_settings_of_the_child() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write_clone_pair(root);
+    fs::write(root.join("sample.test.js"), "export const t = 1;\n").unwrap();
     let parent =
         r#"{"duplication":{"mode":"exact","ignoreSymlinks":false,"tests":{"ignore":false}}}"#;
     fs::write(root.join(".fallowrc.json"), parent).unwrap();
@@ -734,6 +758,8 @@ fn the_shared_config_run_prints_the_note_after_a_package_run() {
     let root = dir.path();
     let pkg = root.join("pkg");
     write_clone_pair(&pkg);
+    fs::write(pkg.join("sample.test.js"), "export const t = 1;\n").unwrap();
+    fs::write(pkg.join("sample.spec.js"), "export const s = 1;\n").unwrap();
     let config = root.join(".fallowrc.json");
     fs::write(
         &config,

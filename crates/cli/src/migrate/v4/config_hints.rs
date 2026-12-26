@@ -51,7 +51,7 @@ fn add_secondary_config_notes(plan: &mut Plan, handled: &mut FxHashSet<PathBuf>)
         {
             continue;
         }
-        if !config_file_needs_migration(&plan.root, &canonical, handled) {
+        if !config_file_needs_migration(&plan.root, &canonical, handled, plan.v3_test_patterns) {
             continue;
         }
         let display = display_path(&plan.root, &canonical);
@@ -114,7 +114,12 @@ fn is_valid_v4_config(value: &serde_json::Value) -> bool {
     support::load_upgraded_settings(&candidate).is_ok()
 }
 
-fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<PathBuf>) -> bool {
+fn config_file_needs_migration(
+    root: &Path,
+    path: &Path,
+    handled: &FxHashSet<PathBuf>,
+    live: config::V3TestPatterns,
+) -> bool {
     let Ok(source) = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES) else {
         return false;
     };
@@ -126,9 +131,9 @@ fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<Pat
     }
     if before.get("extends").is_some()
         && let Ok((ancestors, _)) = support::migration_extends_order(root, path)
-        && ancestors
-            .iter()
-            .any(|ancestor| !handled.contains(ancestor) && ancestor_needs_migration(root, ancestor))
+        && ancestors.iter().any(|ancestor| {
+            !handled.contains(ancestor) && ancestor_needs_migration(root, ancestor, live)
+        })
     {
         return true;
     }
@@ -136,10 +141,10 @@ fn config_file_needs_migration(root: &Path, path: &Path, handled: &FxHashSet<Pat
         return false;
     }
     let mut after = before.clone();
-    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+    config::upgrade(&mut after, &before, false, live, &mut Vec::new()).is_ok() && after != before
 }
 
-fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
+fn ancestor_needs_migration(root: &Path, path: &Path, live: config::V3TestPatterns) -> bool {
     let Ok(source) = read_to_string_inside(root, path, DEFAULT_MAX_READ_BYTES) else {
         return false;
     };
@@ -153,7 +158,7 @@ fn ancestor_needs_migration(root: &Path, path: &Path) -> bool {
         return false;
     }
     let mut after = before.clone();
-    config::upgrade(&mut after, &before, false, &mut Vec::new()).is_ok() && after != before
+    config::upgrade(&mut after, &before, false, live, &mut Vec::new()).is_ok() && after != before
 }
 
 struct ChildConfig {
@@ -225,7 +230,14 @@ fn extends_outside(root: &Path, dir: &Path, config_path: &Path) -> bool {
 
 fn add_child_config_notes(plan: &mut Plan, handled: &FxHashSet<PathBuf>) {
     let mut found: Vec<ChildConfig> = Vec::new();
-    collect_child_configs(&plan.root, &plan.root, 0, handled, &mut found);
+    collect_child_configs(
+        &plan.root,
+        &plan.root,
+        0,
+        handled,
+        plan.v3_test_patterns,
+        &mut found,
+    );
     if found.is_empty() {
         return;
     }
@@ -281,6 +293,7 @@ fn collect_child_configs(
     dir: &Path,
     depth: usize,
     handled: &FxHashSet<PathBuf>,
+    live: config::V3TestPatterns,
     found: &mut Vec<ChildConfig>,
 ) {
     if depth >= MAX_CHILD_DEPTH {
@@ -309,18 +322,23 @@ fn collect_child_configs(
     subdirs.sort();
 
     for subdir in subdirs {
-        if let Some(config_path) = first_child_config(&subdir, root, handled) {
+        if let Some(config_path) = first_child_config(&subdir, root, handled, live) {
             found.push(ChildConfig {
                 dir: display_path(root, &subdir),
                 file: display_path(root, &config_path),
                 extends_outside: extends_outside(root, &subdir, &config_path),
             });
         }
-        collect_child_configs(root, &subdir, depth + 1, handled, found);
+        collect_child_configs(root, &subdir, depth + 1, handled, live, found);
     }
 }
 
-fn first_child_config(subdir: &Path, root: &Path, handled: &FxHashSet<PathBuf>) -> Option<PathBuf> {
+fn first_child_config(
+    subdir: &Path,
+    root: &Path,
+    handled: &FxHashSet<PathBuf>,
+    live: config::V3TestPatterns,
+) -> Option<PathBuf> {
     for name in support::CONFIG_FILE_NAMES {
         let path = subdir.join(name);
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
@@ -336,7 +354,7 @@ fn first_child_config(subdir: &Path, root: &Path, handled: &FxHashSet<PathBuf>) 
         };
         if !canonical.starts_with(root)
             || handled.contains(&canonical)
-            || !config_file_needs_migration(root, &canonical, handled)
+            || !config_file_needs_migration(root, &canonical, handled, live)
         {
             return None;
         }

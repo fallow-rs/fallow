@@ -110,8 +110,9 @@ mod tests {
 
     #[test]
     fn the_advice_follows_the_config_of_the_run() {
+        let all = crate::migrate::v4::config::V3TestPatterns::all();
         let advice = |command: &str, config: serde_json::Value| {
-            script_threshold(command, HealthGateOptions::from_config(false, &config))
+            script_threshold(command, HealthGateOptions::from_config(false, &config, all))
         };
         let run = "fallow dupes --threshold 5";
         let links = "ignoreSymlinks";
@@ -129,12 +130,30 @@ mod tests {
         assert!(note.contains("duplication.tests.ignore"), "{note}");
         assert!(!note.contains("duplication.ignore"), "{note}");
         assert!(!note.contains("ignoreSymlinks"), "{note}");
+        // Removing unmatched v3 patterns leaves the live subset settled.
+        let spec_only = crate::migrate::v4::config::V3TestPatterns::from_slice(&["**/*.spec.*"]);
+        let settled_subset = serde_json::json!({"duplication": {
+            "ignoreSymlinks": false,
+            "tests": {"ignore": false},
+            "ignore": ["**/*.spec.*"]
+        }});
+        assert!(
+            script_threshold(
+                run,
+                HealthGateOptions::from_config(false, &settled_subset, spec_only)
+            )
+            .is_none()
+        );
     }
 
     #[test]
     fn a_threshold_outside_the_config_gets_a_manual_step() {
         let notes = |config: serde_json::Value| {
-            let gates = HealthGateOptions::from_config(false, &config);
+            let gates = HealthGateOptions::from_config(
+                false,
+                &config,
+                crate::migrate::v4::config::V3TestPatterns::all(),
+            );
             let mut mode = CommandMode {
                 health_gates: gates,
                 ..Default::default()

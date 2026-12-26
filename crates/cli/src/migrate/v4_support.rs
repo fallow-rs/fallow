@@ -470,6 +470,7 @@ fn add_baseline(
             &mut source,
             config,
             &plan.baseline_owners,
+            plan.v3_test_patterns,
         )?;
         let display_path = edit.path.to_string_lossy().replace('\\', "/");
         match adoption {
@@ -564,15 +565,39 @@ pub(super) fn recorded_duplication_scope(
     root: &Path,
     config: &FallowConfig,
     owners: &[bridge_baseline::OwnerSettings],
+    live: super::v4::config::V3TestPatterns,
 ) -> Result<SavedDuplication, String> {
     let mut saved = SavedDuplication::default();
     if let Some(mut source) = bridge_baseline::read_v4_duplication(root, config) {
-        let adoption = bridge_baseline::adopt_settings(root, &mut source, config, owners)?;
+        let adoption = bridge_baseline::adopt_settings(root, &mut source, config, owners, live)?;
         if adoption != Adoption::LosesClones {
             record_v4_duplication_scope(BaselineKind::Duplication, &source, &mut saved);
         }
     }
     Ok(saved)
+}
+
+/// Return one flag per glob in `patterns` that matches at least one project
+/// file under `root`, using the same matcher and walk as
+/// `duplication-ignore-unmatched`.
+pub(super) fn matching_glob_flags(root: &Path, patterns: &[&str]) -> Vec<bool> {
+    let resolved = FallowConfig::default().resolve(
+        root.to_path_buf(),
+        OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    let owned: Vec<String> = patterns
+        .iter()
+        .map(|pattern| (*pattern).to_owned())
+        .collect();
+    resolved
+        .path_glob_effect(&[owned.as_slice()], std::iter::empty())
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| vec![false; patterns.len()])
 }
 
 /// The step for a baseline whose settings the migration cannot change.

@@ -5,8 +5,13 @@ use super::stylelint::migrate_stylelint;
 use super::toml_gen::generate_toml;
 use super::{
     MigrationResult, MigrationWarning, OutputFormat, load_json_or_jsonc, migrate_auto_detect,
-    migrate_from_file, should_emit_glob_caveat, source_head, string_or_array,
+    should_emit_glob_caveat, source_head, string_or_array,
 };
+
+fn migrate_from_file(path: &std::path::Path) -> Result<MigrationResult, String> {
+    let root = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    super::migrate_from_file(root, path)
+}
 
 fn empty_config() -> serde_json::Map<String, serde_json::Value> {
     serde_json::Map::new()

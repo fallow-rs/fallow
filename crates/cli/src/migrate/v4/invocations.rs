@@ -1855,7 +1855,11 @@ mod tests {
             assert_eq!(
                 super::rewrite_command_for_migration(
                     old,
-                    HealthGateOptions::from_config(true, &serde_json::Value::Null)
+                    HealthGateOptions::from_config(
+                        true,
+                        &serde_json::Value::Null,
+                        crate::migrate::v4::config::V3TestPatterns::all(),
+                    )
                 )
                 .text
                 .as_deref(),

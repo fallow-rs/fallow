@@ -110,11 +110,15 @@ pub(super) struct HealthGateOptions {
 }
 
 impl HealthGateOptions {
-    pub(super) fn from_config(preserve: bool, merged: &Value) -> Self {
+    pub(super) fn from_config(
+        preserve: bool,
+        merged: &Value,
+        live: super::config::V3TestPatterns,
+    ) -> Self {
         Self {
             preserve,
             all_complexity_rules_error: all_complexity_rules_are_error(merged),
-            duplication: super::config::DuplicationFiles::from_config(merged),
+            duplication: super::config::DuplicationFiles::from_config(merged, live),
             security: SecurityScope::from_config(merged),
         }
     }
@@ -675,6 +679,7 @@ mod tests {
             settled: false,
             sets_symlinks: false,
             test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
+            v3_patterns: crate::migrate::v4::config::V3TestPatterns::all(),
         },
         security: SecurityScope::Selected,
     };
@@ -685,6 +690,7 @@ mod tests {
             settled: false,
             sets_symlinks: false,
             test_files: crate::migrate::v4::config::TestFileState::NeedsTestsFalseAndPatterns,
+            v3_patterns: crate::migrate::v4::config::V3TestPatterns::all(),
         },
         security: SecurityScope::Selected,
     };
