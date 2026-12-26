@@ -1099,64 +1099,108 @@ fn push_grouped_import_fact(
     }));
 }
 
+struct GroupedDynamicImportFact<'a> {
+    fact: GroupedImportFact<'a>,
+    whole_module: bool,
+}
+
 fn collect_runtime_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
     let matches_kind = |k: &str| ctx.want_kinds.is_empty() || ctx.want_kinds.contains(k);
-    let matches_source = |s: &str| {
-        ctx.source_matchers.is_empty() || ctx.source_matchers.iter().any(|m| m.is_match(s))
-    };
-
     if matches_kind("require") {
-        for req in &ctx.module.require_calls {
-            if !matches_source(&req.source) {
-                continue;
+        collect_require_import_facts(ctx, out);
+    }
+    if matches_kind("dynamic") {
+        collect_dynamic_import_facts(ctx, out);
+    }
+}
+
+fn collect_require_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
+    for req in &ctx.module.require_calls {
+        if !matches_source_globs(ctx.source_matchers, &req.source) {
+            continue;
+        }
+        let names = if req.destructured_names.is_empty() {
+            vec!["*".to_owned()]
+        } else {
+            req.destructured_names.clone()
+        };
+        let target = find_static_target(ctx.resolved, &req.source);
+        let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
+        let (line, col) = span_to_line_col(&ctx.module.line_offsets, req.span.start);
+        out.push(serde_json::json!({
+            "path": ctx.rel,
+            "line": line,
+            "col": col,
+            "source": req.source,
+            "packageName": package_name_for_target(&req.source, target),
+            "resolvedPath": resolved_path,
+            "kind": "require",
+            "names": names,
+            "isTypeOnly": false,
+        }));
+    }
+}
+
+fn collect_dynamic_import_facts(ctx: &ImportFactContext<'_>, out: &mut Vec<serde_json::Value>) {
+    let mut grouped: Vec<GroupedDynamicImportFact<'_>> = Vec::new();
+    let mut by_span: FxHashMap<(u32, u32, &str), usize> = FxHashMap::default();
+
+    for dyn_imp in &ctx.module.dynamic_imports {
+        if dyn_imp.is_speculative || !matches_source_globs(ctx.source_matchers, &dyn_imp.source) {
+            continue;
+        }
+        let idx = if dyn_imp.span.start < dyn_imp.span.end {
+            *by_span
+                .entry((
+                    dyn_imp.span.start,
+                    dyn_imp.span.end,
+                    dyn_imp.source.as_str(),
+                ))
+                .or_insert_with(|| {
+                    let next = grouped.len();
+                    grouped.push(GroupedDynamicImportFact {
+                        fact: GroupedImportFact {
+                            anchor: dyn_imp.span.start,
+                            source: &dyn_imp.source,
+                            names: Vec::new(),
+                            all_type_only: false,
+                        },
+                        whole_module: false,
+                    });
+                    next
+                })
+        } else {
+            let next = grouped.len();
+            grouped.push(GroupedDynamicImportFact {
+                fact: GroupedImportFact {
+                    anchor: dyn_imp.span.start,
+                    source: &dyn_imp.source,
+                    names: Vec::new(),
+                    all_type_only: false,
+                },
+                whole_module: false,
+            });
+            next
+        };
+        let entry = &mut grouped[idx];
+        if dyn_imp.destructured_names.is_empty() {
+            entry.whole_module = true;
+            entry.fact.names.clear();
+        } else if !entry.whole_module {
+            for name in &dyn_imp.destructured_names {
+                if !entry.fact.names.iter().any(|existing| existing == name) {
+                    entry.fact.names.push(name.clone());
+                }
             }
-            let names = if req.destructured_names.is_empty() {
-                vec!["*".to_owned()]
-            } else {
-                req.destructured_names.clone()
-            };
-            let target = find_static_target(ctx.resolved, &req.source);
-            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
-            let (line, col) = span_to_line_col(&ctx.module.line_offsets, req.span.start);
-            out.push(serde_json::json!({
-                "path": ctx.rel,
-                "line": line,
-                "col": col,
-                "source": req.source,
-                "packageName": package_name_for_target(&req.source, target),
-                "resolvedPath": resolved_path,
-                "kind": "require",
-                "names": names,
-                "isTypeOnly": false,
-            }));
         }
     }
 
-    if matches_kind("dynamic") {
-        for dyn_imp in &ctx.module.dynamic_imports {
-            if dyn_imp.is_speculative || !matches_source(&dyn_imp.source) {
-                continue;
-            }
-            let names = if dyn_imp.destructured_names.is_empty() {
-                vec!["*".to_owned()]
-            } else {
-                dyn_imp.destructured_names.clone()
-            };
-            let target = find_dynamic_target(ctx.resolved, &dyn_imp.source);
-            let resolved_path = target.and_then(|t| resolve_target_path(t, ctx.rel_by_id));
-            let (line, col) = span_to_line_col(&ctx.module.line_offsets, dyn_imp.span.start);
-            out.push(serde_json::json!({
-                "path": ctx.rel,
-                "line": line,
-                "col": col,
-                "source": dyn_imp.source,
-                "packageName": package_name_for_target(&dyn_imp.source, target),
-                "resolvedPath": resolved_path,
-                "kind": "dynamic",
-                "names": names,
-                "isTypeOnly": false,
-            }));
+    for mut entry in grouped {
+        if entry.whole_module {
+            entry.fact.names = vec!["*".to_owned()];
         }
+        let target = find_dynamic_target(ctx.resolved, entry.fact.source);
+        push_grouped_import_fact(ctx, &entry.fact, "dynamic", target, out);
     }
 }
 
@@ -1441,4 +1485,63 @@ struct ComplexityFilter {
     min_cognitive: Option<u16>,
     #[serde(default)]
     min_lines: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use fallow_types::extract::DynamicImportInfo;
+    use oxc_span::Span;
+
+    use super::*;
+
+    fn dynamic_import(source: &str, span: Span, names: &[&str]) -> DynamicImportInfo {
+        DynamicImportInfo {
+            source: source.to_owned(),
+            span,
+            destructured_names: names.iter().map(|&n| n.to_owned()).collect(),
+            destructured_locals: Vec::new(),
+            local_name: None,
+            is_speculative: false,
+            value_escapes: false,
+        }
+    }
+
+    #[test]
+    fn dynamic_import_facts_preserve_empty_spans_and_distinct_sources() {
+        let mut module = ModuleInfo::empty(FileId(0));
+        module.line_offsets = vec![0].into();
+        module.dynamic_imports = vec![
+            dynamic_import("./synthetic", Span::new(0, 0), &["a"]),
+            dynamic_import("./synthetic", Span::new(0, 0), &["b"]),
+            dynamic_import("./branch-a", Span::new(10, 30), &["x"]),
+            dynamic_import("./branch-b", Span::new(10, 30), &["y"]),
+        ];
+
+        let rel_by_id = FxHashMap::default();
+        let want_kinds = FxHashSet::default();
+        let ctx = ImportFactContext {
+            rel: "src/loader.ts",
+            module: &module,
+            resolved: None,
+            rel_by_id: &rel_by_id,
+            source_matchers: &[],
+            want_kinds: &want_kinds,
+        };
+        let mut out = Vec::new();
+        collect_dynamic_import_facts(&ctx, &mut out);
+
+        assert_eq!(
+            out.len(),
+            4,
+            "empty spans and distinct sources must stay separate: {out:?}"
+        );
+        assert_eq!(out[0]["source"], "./synthetic");
+        assert_eq!(out[0]["names"], serde_json::json!(["a"]));
+        assert_eq!(out[1]["source"], "./synthetic");
+        assert_eq!(out[1]["names"], serde_json::json!(["b"]));
+        assert_eq!(out[2]["source"], "./branch-a");
+        assert_eq!(out[2]["names"], serde_json::json!(["x"]));
+        assert_eq!(out[3]["source"], "./branch-b");
+        assert_eq!(out[3]["names"], serde_json::json!(["y"]));
+    }
 }

@@ -871,3 +871,169 @@ export default (ctx: { env: { get: (k: string) => string | undefined } }) => {
         start.elapsed()
     );
 }
+
+fn write_dynamic_loader_fixture(root: &Path) {
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"dynamic-loader-facts","main":"src/loader.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/analytics-signals.ts"),
+        "export const normalizeLedger = () => 1;\nexport const normalizeSignals = () => 2;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/mixed-a.ts"),
+        "export const alpha = () => 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/mixed-b.ts"),
+        "export const beta = () => 2;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/same.ts"),
+        "export const one = () => 1;\nexport const two = () => 2;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/loader.ts"),
+        r"async function loadAnalytics() {
+  return import('./analytics-signals');
+}
+
+export async function a() {
+  const { normalizeLedger } = await loadAnalytics();
+  return normalizeLedger();
+}
+
+export async function b() {
+  const { normalizeSignals, normalizeLedger } = await loadAnalytics();
+  return normalizeSignals() + normalizeLedger();
+}
+
+async function loadMixedDestructuredFirst() {
+  return import('./mixed-a');
+}
+
+export async function c1() {
+  const { alpha } = await loadMixedDestructuredFirst();
+  return alpha();
+}
+
+export async function c2() {
+  const mod = await loadMixedDestructuredFirst();
+  return mod;
+}
+
+async function loadMixedWholeFirst() {
+  return import('./mixed-b');
+}
+
+export async function d1() {
+  const mod = await loadMixedWholeFirst();
+  return mod;
+}
+
+export async function d2() {
+  const { beta } = await loadMixedWholeFirst();
+  return beta();
+}
+
+export async function e1() {
+  const { one } = await import('./same');
+  return one();
+}
+
+export async function e2() {
+  const { two } = await import('./same');
+  return two();
+}
+",
+    )
+    .unwrap();
+}
+
+#[test]
+fn facts_imports_deduplicates_local_dynamic_loader_helpers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_dynamic_loader_fixture(root);
+
+    let out = run_graph_query(&GraphQueryOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            no_cache: true,
+            threads: Some(1),
+            ..AnalysisOptions::default()
+        },
+        queries: vec![GraphQueryItem {
+            op: "facts.imports".to_owned(),
+            params: serde_json::json!({
+                "files": ["src/loader.ts"],
+                "kind": ["dynamic"],
+            }),
+        }],
+    })
+    .expect("facts.imports query should succeed");
+
+    let rows = out.results[0].data.as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        5,
+        "expected 1 row per import() expression (3 loaders + 2 direct imports): {rows:?}"
+    );
+
+    let analytics: Vec<_> = rows
+        .iter()
+        .filter(|row| row["source"] == "./analytics-signals")
+        .collect();
+    assert_eq!(
+        analytics.len(),
+        1,
+        "analytics loader must collapse to 1 row: {analytics:?}"
+    );
+    assert_eq!(analytics[0]["line"], 2);
+    assert_eq!(
+        analytics[0]["names"],
+        serde_json::json!(["normalizeLedger", "normalizeSignals"])
+    );
+
+    let mixed_a: Vec<_> = rows
+        .iter()
+        .filter(|row| row["source"] == "./mixed-a")
+        .collect();
+    assert_eq!(
+        mixed_a.len(),
+        1,
+        "mixed-a loader must collapse to 1 row: {mixed_a:?}"
+    );
+    assert_eq!(mixed_a[0]["names"], serde_json::json!(["*"]));
+
+    let mixed_b: Vec<_> = rows
+        .iter()
+        .filter(|row| row["source"] == "./mixed-b")
+        .collect();
+    assert_eq!(
+        mixed_b.len(),
+        1,
+        "mixed-b loader must collapse to 1 row: {mixed_b:?}"
+    );
+    assert_eq!(mixed_b[0]["names"], serde_json::json!(["*"]));
+
+    let same: Vec<_> = rows
+        .iter()
+        .filter(|row| row["source"] == "./same")
+        .collect();
+    assert_eq!(
+        same.len(),
+        2,
+        "distinct import() spans must stay separate: {same:?}"
+    );
+    assert_ne!(same[0]["line"], same[1]["line"]);
+    assert_eq!(same[0]["names"], serde_json::json!(["one"]));
+    assert_eq!(same[1]["names"], serde_json::json!(["two"]));
+}
