@@ -45,6 +45,7 @@ struct RunScope {
     changed_workspaces: Option<String>,
     changed_since: Option<String>,
     production: bool,
+    positional_paths: Vec<String>,
 }
 
 type ScopeBuckets = Vec<(RunScope, Vec<&'static str>)>;
@@ -184,6 +185,13 @@ fn check_github_workflow_file(root: &Path, rel_path: &str, checks: &mut Vec<Doct
     let Ok(doc) = fallow_config::yaml::parse(&text) else {
         return;
     };
+    let workflow_default_dir = doc
+        .root()
+        .get("defaults")
+        .and_then(|d| d.get("run"))
+        .and_then(|r| r.get("working-directory"))
+        .and_then(YamlNode::as_str)
+        .map_or("", str::trim);
     let Some(jobs) = doc.root().get("jobs").and_then(YamlNode::as_mapping) else {
         return;
     };
@@ -194,13 +202,20 @@ fn check_github_workflow_file(root: &Path, rel_path: &str, checks: &mut Vec<Doct
         let Some(steps) = job_val.get("steps").and_then(YamlNode::as_sequence) else {
             continue;
         };
-        check_github_job_steps(rel_path, job_name, steps, checks);
+        let job_default_dir = job_val
+            .get("defaults")
+            .and_then(|d| d.get("run"))
+            .and_then(|r| r.get("working-directory"))
+            .and_then(YamlNode::as_str)
+            .map_or(workflow_default_dir, str::trim);
+        check_github_job_steps(rel_path, job_name, job_default_dir, steps, checks);
     }
 }
 
 fn check_github_job_steps<'a>(
     rel_path: &str,
     job_name: &str,
+    default_working_dir: &str,
     steps: impl Iterator<Item = YamlNode<'a>>,
     checks: &mut Vec<DoctorCheck>,
 ) {
@@ -212,7 +227,7 @@ fn check_github_job_steps<'a>(
         let working_dir = step
             .get("working-directory")
             .and_then(YamlNode::as_str)
-            .map_or("", str::trim);
+            .map_or(default_working_dir, str::trim);
         let condition = normalize_github_if(step.get("if").and_then(YamlNode::scalar_text));
         for (scope, invocations) in extract_scoped_invocations(run_script, working_dir) {
             merge_job_bucket(&mut buckets, &condition, scope, invocations);
@@ -531,6 +546,8 @@ fn parse_subcommand_and_scope<'a>(args: &[(usize, &'a str)]) -> (Option<&'a str>
         }
         if subcommand.is_none() {
             subcommand = Some(word);
+        } else {
+            scope.positional_paths.push(normalize_path(word));
         }
         index += 1;
     }

@@ -148,7 +148,35 @@ impl<'a> ShellScanner<'a> {
             self.handle_newline();
             return;
         }
-        if matches!(byte, b';' | b'|' | b'&' | b'(' | b')') {
+        if byte == b'&' {
+            if self.i > 0 && matches!(self.bytes[self.i - 1], b'>' | b'<') {
+                self.current.push('&');
+                self.i += 1;
+                self.at_word_start = false;
+                return;
+            }
+            match self.bytes.get(self.i + 1) {
+                Some(&b'&') => {
+                    self.flush();
+                    self.i += 2;
+                    self.at_word_start = true;
+                }
+                Some(&b'>') => {
+                    self.current.push_str("&>");
+                    self.i += 2;
+                    self.at_word_start = false;
+                }
+                _ => {
+                    // Single `&` runs the preceding command in the background
+                    // in parallel rather than sequentially.
+                    self.current.clear();
+                    self.i += 1;
+                    self.at_word_start = true;
+                }
+            }
+            return;
+        }
+        if matches!(byte, b';' | b'|' | b'(' | b')') {
             self.flush();
             self.i += 1;
             self.at_word_start = true;

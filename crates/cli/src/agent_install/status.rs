@@ -27,6 +27,8 @@ enum GateBlocker {
     NativeReaderUnverified,
     /// The installed native gate differs from the verified managed template.
     ModifiedNativeGate,
+    /// `jq` is available, but no `fallow` launcher exists for the gate to run.
+    LauncherMissing { local_only: bool },
     /// PATH resolves a different fallow than this build, and the gate runs
     /// what PATH resolves because the project has no local launcher.
     PathVersion(String),
@@ -102,6 +104,7 @@ impl GateRuntime {
         if matches!(native, Some((_, NativeGateState::Modified))) {
             return Some(GateBlocker::ModifiedNativeGate);
         }
+        let local_only = self.local_only_gates.iter().any(|gate| gate == path);
         if self.jq_missing {
             match native {
                 Some((_, NativeGateState::Available)) => {}
@@ -111,8 +114,10 @@ impl GateRuntime {
                 }
                 _ => return Some(GateBlocker::JqMissing),
             }
+        } else if matches!(native, Some((_, NativeGateState::Missing))) {
+            return Some(GateBlocker::LauncherMissing { local_only });
         }
-        if self.local_only_gates.iter().any(|gate| gate == path) {
+        if local_only {
             return None;
         }
         self.path_version.clone().map(GateBlocker::PathVersion)
@@ -894,6 +899,14 @@ fn hook_row(
         Some(GateBlocker::NativeReaderUnverified) => {
             parts.push("a native reader launcher is present, but its runtime is unverified; status does not execute project launchers or package managers".to_string());
         }
+        Some(GateBlocker::LauncherMissing { local_only: true }) => {
+            parts.push("local-only gate cannot find a project-local fallow launcher (node_modules/.bin/fallow), so git writes will fail until fallow is installed in the project".to_string());
+        }
+        Some(GateBlocker::LauncherMissing { local_only: false }) => {
+            parts.push(
+                "the gate cannot find a fallow launcher in the project or on PATH".to_string(),
+            );
+        }
         Some(GateBlocker::PathVersion(version)) => {
             parts.push(format!(
                 "PATH resolves fallow {version}, and the gate runs that, not this build"
@@ -1001,6 +1014,27 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
             command: format!("fallow setup hooks install --target agent --force --dry-run{scope}"),
             reason: "Review the installed gate's edits and this preview before replacing it. Status does not execute modified hook scripts or verify their runtime.".to_string(),
             mutating: false,
+        });
+    }
+    if let Some(local_only) = surfaces.iter().find_map(|row| match &row.blocker {
+        Some(GateBlocker::LauncherMissing { local_only }) => Some(*local_only),
+        _ => None,
+    }) {
+        next.push(NextAction {
+            id: "gate-launcher-missing",
+            command: if local_only {
+                "npm install --save-dev fallow".to_string()
+            } else {
+                "fallow --version".to_string()
+            },
+            reason: if local_only {
+                "The local-only agent gate requires a project-local fallow launcher (node_modules/.bin/fallow) or Yarn PnP. Install fallow in this project so git commits and pushes can be audited."
+                    .to_string()
+            } else {
+                "The agent gate cannot find a fallow binary in the project or on PATH. Install fallow so git commits and pushes can be audited."
+                    .to_string()
+            },
+            mutating: local_only,
         });
     }
     if let Some(version) = surfaces.iter().find_map(|row| match &row.blocker {
@@ -1504,7 +1538,7 @@ mod tests {
             jq_missing: false,
             native_gates: vec![(
                 ".claude/hooks/fallow-gate.sh".to_string(),
-                NativeGateState::Missing,
+                NativeGateState::Available,
             )],
             local_only_gates: vec![".claude/hooks/fallow-gate.sh".to_string()],
             path_version: Some("3.17.0".to_string()),
@@ -1517,6 +1551,36 @@ mod tests {
         );
         assert_eq!(row.state, SurfaceState::Installed);
         assert_eq!(row.blocker, None);
+
+        let missing_runtime = GateRuntime {
+            jq_missing: false,
+            native_gates: vec![(
+                ".claude/hooks/fallow-gate.sh".to_string(),
+                NativeGateState::Missing,
+            )],
+            local_only_gates: vec![".claude/hooks/fallow-gate.sh".to_string()],
+            path_version: Some("3.17.0".to_string()),
+        };
+        let missing_row = hook_row(
+            Some(Harness::Claude),
+            &claude_gate(Some(env!("CARGO_PKG_VERSION"))),
+            false,
+            &missing_runtime,
+        );
+        assert_eq!(missing_row.state, SurfaceState::Stale);
+        assert_eq!(
+            missing_row.blocker,
+            Some(GateBlocker::LauncherMissing { local_only: true })
+        );
+        let actions = status_next_actions(&[missing_row], None);
+        let missing_action = actions
+            .iter()
+            .find(|action| action.id == "gate-launcher-missing")
+            .expect("missing launcher action");
+        assert!(
+            missing_action.mutating,
+            "npm install --save-dev fallow must be marked mutating"
+        );
     }
 
     #[test]

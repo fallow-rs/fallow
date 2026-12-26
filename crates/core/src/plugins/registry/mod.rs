@@ -1309,9 +1309,11 @@ impl PluginRegistry {
             else {
                 continue;
             };
-            let abs_path = input
-                .package_root
-                .join(config_file.path.trim_start_matches("./"));
+            let abs_path = super::config_parser::lexical_normalize(
+                &input
+                    .package_root
+                    .join(config_file.path.trim_start_matches("./")),
+            );
             let in_package_root = abs_path.parent() == Some(input.package_root);
             let binary = config_file
                 .binary

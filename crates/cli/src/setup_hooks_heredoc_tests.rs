@@ -230,6 +230,12 @@ fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
         "xargs -I{} grep \"push(\" {}",
         "git log --format=\"%s\" | grep \"push(\"",
         "echo \"push to $BRANCH\"",
+        "echo \"git push\"",
+        "echo \"git push\" && bash scripts/check.sh",
+        "echo \"git push\" || bash scripts/check.sh",
+        "echo \"git push\"; bash scripts/check.sh",
+        "echo \"git push\"\nbash scripts/check.sh",
+        "git log --grep \"git push\"",
         "cat \"${dir}/push.ts\"",
         "echo \"commit\" && bash scripts/check.sh",
     ]);
@@ -278,6 +284,8 @@ fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
         "bash -c 'git push'",
         "bash -c \"git $x\"",
         "echo \"git push\" | bash",
+        "echo \"git push\" |& bash",
+        "echo \"git push\" |\nbash",
         "bash <<< \"git push\"",
         "eval \"git commit\"",
         "eval \"git $x\"",
@@ -292,5 +300,6 @@ fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
         ">& \"x\" \"git\" push",
         "2>/dev/null git -C \"a b\" commit",
         "git \\\ncommit -m x",
+        "git push\r\n",
     ]);
 }

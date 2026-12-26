@@ -65,6 +65,10 @@ static BINARY_TO_PACKAGE: &[(&str, &[&str])] = &[
     ("server-test", &["start-server-and-test"]),
     ("percy", &["@percy/cli"]),
     ("chokidar", &["chokidar-cli"]),
+    (
+        "conventional-changelog",
+        &["conventional-changelog", "conventional-changelog-cli"],
+    ),
     ("firebase", &["firebase-tools"]),
 ];
 

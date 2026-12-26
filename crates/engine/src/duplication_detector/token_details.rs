@@ -81,9 +81,7 @@ impl<'a> TokenExtractor<'_, 'a> {
         match kind {
             AstKind::JSXFragment(_) => self.mark_after("</>"),
             AstKind::ParenthesizedExpression(it) if is_sequence(it) => self.mark_after(")"),
-            AstKind::ObjectPattern(_)
-            | AstKind::ObjectAssignmentTarget(_)
-            | AstKind::TSTypeLiteral(_) => self.mark_after("}"),
+            AstKind::ObjectPattern(_) | AstKind::ObjectAssignmentTarget(_) => self.mark_after("}"),
             AstKind::ArrayPattern(_)
             | AstKind::ArrayAssignmentTarget(_)
             | AstKind::TSTupleType(_) => self.mark_after("]"),

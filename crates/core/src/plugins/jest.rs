@@ -226,7 +226,14 @@ fn extract_jest_config(
             .preset_root_dir
             .clone()
             .unwrap_or_else(|| jest_root_dir(ast, root));
-        modules::credit_config_modules(ast, &root_dir, result);
+        let module_roots: Vec<PathBuf> = if walk.preset_root_dir.is_none() {
+            test_match::effective_roots(ast.path, &root_dir, root, walk.project_root)
+                .into_iter()
+                .collect()
+        } else {
+            vec![root_dir.clone()]
+        };
+        modules::credit_config_modules(ast, &root_dir, &module_roots, result);
         preset::follow_relative_preset(ast, root, result, walk, depth);
         if depth < MAX_PROJECTS_DEPTH {
             extract_jest_inline_projects(ast, root, result);
@@ -531,6 +538,42 @@ fn push_setup_entry(entry: &str, root_dir: &Path, root: &Path, result: &mut Plug
     result.setup_files.push(path);
 }
 
+fn push_setup_entry_for_roots(
+    entry: &str,
+    root_dir: &Path,
+    effective_roots: &[PathBuf],
+    root: &Path,
+    result: &mut PluginResult,
+) {
+    if entry.contains("<rootDir>") {
+        for dir in effective_roots {
+            push_setup_entry(entry, dir, root, result);
+        }
+    } else {
+        push_setup_entry(entry, root_dir, root, result);
+    }
+}
+
+fn push_mapper_target_for_roots(
+    target: &str,
+    root_dir: &Path,
+    effective_roots: &[PathBuf],
+    root: &Path,
+    result: &mut PluginResult,
+) {
+    if target.contains("<rootDir>") {
+        for dir in effective_roots {
+            result
+                .setup_files
+                .push(resolve_setup_path(target, dir, root));
+        }
+    } else {
+        result
+            .setup_files
+            .push(resolve_setup_path(target, root_dir, root));
+    }
+}
+
 /// Extract setup files from Jest config (setupFiles, setupFilesAfterEnv, globalSetup, globalTeardown).
 /// `preset_root_dir` is the root directory of the config that names a preset
 /// file, when the config is that preset.
@@ -550,24 +593,37 @@ fn extract_jest_setup_files(
     }
 
     let root_dir = preset_root_dir.map_or_else(|| jest_root_dir(ast, root), Path::to_path_buf);
-    for key in &["setupFiles", "setupFilesAfterEnv"] {
-        let files = ast.string_array(&[key]);
-        for f in &files {
-            push_setup_entry(f, &root_dir, root, result);
-        }
-    }
-
-    for key in &["globalSetup", "globalTeardown"] {
-        if let Some(path) = ast.string(&[key]) {
-            push_setup_entry(&path, &root_dir, root, result);
-        }
-    }
-
+    let setup_arrays: Vec<Vec<String>> = ["setupFiles", "setupFilesAfterEnv"]
+        .iter()
+        .map(|key| ast.string_array(&[key]))
+        .collect();
+    let global_hooks: Vec<String> = ["globalSetup", "globalTeardown"]
+        .iter()
+        .filter_map(|key| ast.string(&[key]))
+        .collect();
     let mapper = module_name_mapper::targets(ast);
+
+    let needs_script_roots = preset_root_dir.is_none()
+        && setup_arrays
+            .iter()
+            .flatten()
+            .chain(global_hooks.iter())
+            .chain(mapper.files.iter())
+            .any(|path| path.contains("<rootDir>"));
+    let effective_roots: Vec<PathBuf> = if needs_script_roots {
+        test_match::effective_roots(ast.path, &root_dir, root, project_root)
+            .into_iter()
+            .collect()
+    } else {
+        vec![root_dir.clone()]
+    };
+
+    for path in setup_arrays.iter().flatten().chain(global_hooks.iter()) {
+        push_setup_entry_for_roots(path, &root_dir, &effective_roots, root, result);
+    }
+
     for target in mapper.files {
-        result
-            .setup_files
-            .push(resolve_setup_path(&target, &root_dir, root));
+        push_mapper_target_for_roots(&target, &root_dir, &effective_roots, root, result);
     }
     result.referenced_dependencies.extend(mapper.packages);
 

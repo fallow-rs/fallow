@@ -561,10 +561,10 @@ fn validate_reached_functions(entry: &TestIntelligenceEntry) -> Result<(), Uploa
 }
 
 fn validate_clean_string(value: &str, max_len: usize, label: &str) -> Result<(), UploadError> {
-    if value.is_empty() || value.len() > max_len {
+    let char_len = value.chars().count();
+    if char_len == 0 || char_len > max_len {
         return Err(UploadError::Validation(format!(
-            "{label} must be 1..={max_len} chars, got length {}",
-            value.len()
+            "{label} must be 1..={max_len} chars, got length {char_len}"
         )));
     }
     if value.bytes().any(|b| b <= 0x1F || b == 0x7F) {
@@ -960,6 +960,11 @@ mod tests {
             validate_entries(&[too_many_files]),
             Err(UploadError::PayloadTooLarge(_))
         ));
+
+        // 300 multibyte Unicode characters (600 UTF-8 bytes) satisfy the 300-char limit.
+        let mut unicode_fn = sample_entry("src/a.test.ts", 10.0);
+        unicode_fn.reached_production_functions = Some(vec!["é".repeat(MAX_FUNCTION_NAME_LEN)]);
+        assert!(validate_entries(&[unicode_fn]).is_ok());
     }
 
     #[test]

@@ -190,10 +190,16 @@ pub(in crate::visitor) struct ConstSpecifierScopes {
     module: FxHashMap<String, ConstSpecifier>,
     nested: Vec<FxHashMap<String, ConstSpecifier>>,
     /// The bindings that hold a path below the directory of the current
-    /// module, each with the number of nested scope frames at its
-    /// declaration. A binding leaves the map when its frame closes.
-    pub(in crate::visitor) module_paths:
-        FxHashMap<String, (usize, crate::visitor::declarations::ModuleRelativePath)>,
+    /// module, each with the number of nested scope frames and initializer span
+    /// at its declaration. A binding leaves the map when its frame closes.
+    pub(in crate::visitor) module_paths: FxHashMap<
+        String,
+        (
+            usize,
+            oxc_span::Span,
+            crate::visitor::declarations::ModuleRelativePath,
+        ),
+    >,
     /// Bindings of Vite programmatic APIs or namespaces (`vite`, `rolldown-vite`,
     /// `vite-plus`), stored per local name as a stack of `(depth, kind)` entries
     /// aligned with `nested_declaration_stack`.
@@ -234,7 +240,7 @@ impl ConstSpecifierScopes {
         let open_frames = self.nested.len();
         if !self.module_paths.is_empty() {
             self.module_paths
-                .retain(|_, (depth, _)| *depth <= open_frames);
+                .retain(|_, (depth, _, _)| *depth <= open_frames);
         }
         if !self.vite_api_bindings.is_empty() {
             self.vite_api_bindings.retain(|_, entries| {
