@@ -2799,7 +2799,7 @@ local in one file and imported in the other, and a block can fall below
 `mode: exact`:
 
 - `TokenizedCorpus::exact` holds its tokens. The token cache stores them in
-  `exact-copies.bin`, and `SharedParseTokens` makes them from the same parse.
+  `exact-copies-00.bin` through `exact-copies-31.bin`, and `SharedParseTokens` makes them from the same parse.
 - The report gets each exact group that no structural group covers. An added
   group replaces each structural group that it covers.
 - An added group gets its handle after the structural groups. With the same

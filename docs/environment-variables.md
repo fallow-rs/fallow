@@ -51,8 +51,9 @@ use an absolute `FALLOW_CACHE_DIR` in these ways:
   cache of the other project.
 - The duplication detector writes its token cache into the subdirectory
   `cache/duplication-tokens-v<N>`, where `<N>` is the version of the format.
-  `cache.bin` holds the tokens of the selected mode. `exact-copies.bin` holds
-  the tokens of the exact comparison and exists only for `structural` mode.
+  Sharded `cache-00.bin` through `cache-31.bin` files hold the tokens of the
+  selected mode. `exact-copies-00.bin` through `exact-copies-31.bin` hold
+  the tokens of the exact comparison and exist only for `structural` mode.
   A project below `duplication.minCorpusSizeForTokenCache` files has no token
   cache. `FALLOW_CACHE_MAX_SIZE` applies only to the parse cache.
 - The language server writes into one subdirectory for each project root. The
