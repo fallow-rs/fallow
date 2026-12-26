@@ -42,6 +42,25 @@ const IDLE_BEFORE_ASK: Duration = Duration::from_secs(20);
 /// How often the waiting task looks at the call activity.
 const IDLE_POLL: Duration = Duration::from_secs(2);
 
+#[cfg(feature = "testing")]
+static TEST_IDLE_TIMING: std::sync::OnceLock<(Duration, Duration)> = std::sync::OnceLock::new();
+
+/// Override the idle wait and poll interval for an isolated integration-test
+/// host. Only the test executable calls this function. No environment variable
+/// or configuration can change the timing of a shipping server.
+#[cfg(feature = "testing")]
+pub fn install_test_idle_timing(idle_before_ask: Duration, idle_poll: Duration) {
+    let _ = TEST_IDLE_TIMING.set((idle_before_ask, idle_poll));
+}
+
+fn idle_timing() -> (Duration, Duration) {
+    #[cfg(feature = "testing")]
+    if let Some(&timing) = TEST_IDLE_TIMING.get() {
+        return timing;
+    }
+    (IDLE_BEFORE_ASK, IDLE_POLL)
+}
+
 /// How long the server waits for one `fallow telemetry` command.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -103,9 +122,10 @@ pub fn offer_after_call(binary: &str, peer: Peer<RoleServer>, route: ConfirmRout
 }
 
 async fn wait_until_idle() {
+    let (idle_before_ask, idle_poll) = idle_timing();
     loop {
-        tokio::time::sleep(IDLE_POLL).await;
-        if call_telemetry::idle_for().is_some_and(|idle| idle >= IDLE_BEFORE_ASK) {
+        tokio::time::sleep(idle_poll).await;
+        if call_telemetry::idle_for().is_some_and(|idle| idle >= idle_before_ask) {
             return;
         }
     }
@@ -307,5 +327,15 @@ mod tests {
         ] {
             assert!(MESSAGE.contains(part), "the message must say: {part}");
         }
+    }
+
+    #[test]
+    fn production_idle_timing_is_twenty_seconds_with_two_second_poll() {
+        assert_eq!(IDLE_BEFORE_ASK, Duration::from_secs(20));
+        assert_eq!(IDLE_POLL, Duration::from_secs(2));
+        assert_eq!(
+            idle_timing(),
+            (Duration::from_secs(20), Duration::from_secs(2))
+        );
     }
 }

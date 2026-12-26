@@ -6,8 +6,8 @@
 
 //! The one-time telemetry consent form. The test drives the built
 //! `fallow-mcp` over stdio as a client that declares form elicitation, and
-//! answers the form like a person would. Each test waits for the idle time
-//! before the form, about 20 seconds.
+//! answers the form like a person would. The isolated test host uses a
+//! shorter idle wait than the 20-second production default.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -20,8 +20,11 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_mins(3);
 /// The idle time before the form, plus margin.
 const FORM_WAIT: Duration = Duration::from_secs(45);
 
+/// The idle wait configured for the isolated test host, in milliseconds.
+const TEST_IDLE_WAIT_MS: &str = "1000";
+
 /// The idle time that the server waits before the form, minus margin.
-const MIN_IDLE: Duration = Duration::from_secs(19);
+const MIN_IDLE: Duration = Duration::from_millis(500);
 
 fn forms() -> serde_json::Value {
     serde_json::json!({ "elicitation": {} })
@@ -31,7 +34,11 @@ fn forms() -> serde_json::Value {
 fn a_checked_box_turns_telemetry_on_after_the_idle_wait() {
     let home = tempfile::tempdir().expect("home");
     let project = project();
-    let mut server = Server::start(home.path(), &[], &forms());
+    let mut server = Server::start(
+        home.path(),
+        &[(crate::signed_extensions::CONSENT_IDLE_MS, TEST_IDLE_WAIT_MS)],
+        &forms(),
+    );
     server.call("project", &root_of(&project));
     let answered = Instant::now();
     let form = server

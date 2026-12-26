@@ -24,6 +24,7 @@ path = "src/main.rs"
 default = ["connect", "coverage"]
 connect = ["dep:fallow-connect"]
 coverage = ["connect", "dep:fallow-coverage-runner"]
+testing = []
 
 [dependencies]
 fallow-connect = { workspace = true, optional = true }
@@ -55,6 +56,10 @@ mimalloc = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+# The consent form integration test sets a short idle wait via the `testing`
+# feature. The entry has no version, so `cargo publish` drops it from the
+# published manifest.
+fallow-mcp = { path = ".", default-features = false, features = ["testing"] }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 sha2.workspace = true
 fallow-engine = { workspace = true, features = ["testing"] }
