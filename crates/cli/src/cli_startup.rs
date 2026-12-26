@@ -831,10 +831,10 @@ pub fn parse_host_args(
     } else {
         None
     };
-    let mut matches = root
-        .clone()
-        .try_get_matches_from(&argv)
-        .map_err(|err| migration_error(err, &argv, first.as_deref()))?;
+    let mut matches = root.clone().try_get_matches_from(&argv).map_err(|err| {
+        unknown_word_before_display_flag(&root, &argv, first.as_deref(), &err)
+            .unwrap_or_else(|| migration_error(err, &argv, first.as_deref()))
+    })?;
     // A global option can appear between a family and its target. Only
     // options local to the parent select a different operation.
     if let Some((family @ ("trace" | "schema"), parent)) = matches.subcommand()
@@ -864,17 +864,7 @@ pub fn parse_host_args(
     } else if let Some(Command::Extension(args)) = &cli.command {
         // A second positional after PATH cannot select a command.
         return Err(crate::ext_dispatch::unknown(&args[0].to_string_lossy()));
-    } else if cli.command.is_none()
-        && let Some(path) = &cli.path
-        && let Some(name) = first
-        && path.file_name() == Some(path.as_os_str())
-        && path.extension().is_none()
-        && !path.exists()
-        && !cli
-            .root
-            .as_ref()
-            .is_some_and(|root| root.join(path).exists())
-    {
+    } else if let Some(name) = unknown_bare_word(&cli, first.as_deref()) {
         return Err(crate::ext_dispatch::unknown(&name));
     }
     Ok(ParsedCommandLine {
@@ -883,6 +873,62 @@ pub fn parse_host_args(
         root,
         matches: checked,
     })
+}
+
+/// Return the first word when clap bound it to PATH but it names neither a
+/// command nor an existing path. Such a word is an unknown command.
+fn unknown_bare_word(cli: &Cli, first: Option<&str>) -> Option<String> {
+    let name = first?;
+    let path = cli.path.as_ref()?;
+    (cli.command.is_none()
+        && path.file_name() == Some(path.as_os_str())
+        && path.extension().is_none()
+        && !path.exists()
+        && !cli
+            .root
+            .as_ref()
+            .is_some_and(|root| root.join(path).exists()))
+    .then(|| name.to_owned())
+}
+
+/// clap answers `--help` and `--version` for a bare word before the command
+/// check runs, so `fallow <unknown> --version` would exit 0. When clap stopped
+/// at one of those flags, parse again without them and reject an unknown word.
+/// Any other parse error, or a word that is a command or an existing path,
+/// keeps the original error.
+fn unknown_word_before_display_flag(
+    root: &clap::Command,
+    argv: &[std::ffi::OsString],
+    first: Option<&str>,
+    error: &clap::Error,
+) -> Option<clap::Error> {
+    use clap::FromArgMatches;
+    use clap::error::ErrorKind;
+    if !matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    ) {
+        return None;
+    }
+    let name = first?;
+    let without_display_flags: Vec<std::ffi::OsString> = argv
+        .iter()
+        .enumerate()
+        .filter(|(index, arg)| {
+            *index == 0
+                || !matches!(
+                    arg.to_str(),
+                    Some("--help" | "-h" | "--version" | "-V" | "-v")
+                )
+        })
+        .map(|(_, arg)| arg.clone())
+        .collect();
+    let matches = root
+        .clone()
+        .try_get_matches_from(&without_display_flags)
+        .ok()?;
+    let cli = Cli::from_arg_matches(&matches).ok()?;
+    unknown_bare_word(&cli, Some(name)).map(|name| crate::ext_dispatch::unknown(&name))
 }
 
 fn warn_deprecated_options(entries: &[&crate::schema::deprecations::Deprecation], quiet: bool) {

@@ -315,6 +315,45 @@ fn retired_words_in_paths_are_not_commands() {
 }
 
 #[test]
+fn unknown_word_before_version_or_help_is_rejected() {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let parse = |args: &[&str]| {
+        let args: Vec<std::ffi::OsString> = argv(args).into_iter().map(Into::into).collect();
+        parse_host_args(args, &[])
+    };
+    for flag in ["--version", "-V", "-v", "--help", "-h"] {
+        let err = parse(&["no-such-command", flag])
+            .err()
+            .expect("an unknown word must not reach the display flag");
+        assert_eq!(err.kind(), ErrorKind::InvalidSubcommand, "{flag}");
+        assert!(
+            matches!(
+                err.get(ContextKind::InvalidSubcommand),
+                Some(ContextValue::String(name)) if name == "no-such-command"
+            ),
+            "{flag}"
+        );
+    }
+    for args in [
+        &["--version"][..],
+        &["-V"][..],
+        &["-v"][..],
+        &["src", "--version"][..],
+        &["dead-code", "--help"][..],
+    ] {
+        let err = parse(args).err().expect("display flag exits through clap");
+        assert!(
+            matches!(
+                err.kind(),
+                ErrorKind::DisplayVersion | ErrorKind::DisplayHelp
+            ),
+            "{args:?}: {:?}",
+            err.kind()
+        );
+    }
+}
+
+#[test]
 fn decision_bridge_values_match_the_global_option_definitions() {
     use crate::migrate::v4::paths;
     for arg in <Cli as clap::CommandFactory>::command().get_arguments() {
