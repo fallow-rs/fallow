@@ -1759,7 +1759,8 @@ pub struct CodeExecuteParams {
     pub timeout_ms: Option<u64>,
 
     /// Maximum total bytes of fallow JSON output that sandbox host calls may
-    /// read. Defaults to 1000000 and is capped at 4000000.
+    /// read. Defaults to 1000000, or `FALLOW_MCP_MAX_OUTPUT_BYTES` when set
+    /// (clamped to 1024..=4000000, which also caps per-call values).
     #[schemars(range(min = 1024, max = 4_000_000))]
     pub max_output_bytes: Option<usize>,
 }

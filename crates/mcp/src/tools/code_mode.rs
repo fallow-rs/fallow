@@ -809,17 +809,15 @@ impl CodeModeState {
         }
     }
 
-    /// Charge, memoize, and record the batch in element order, then render the
-    /// per-element array. Ordering the accounting by element position rather
-    /// than by completion keeps the response identical however the fan-out
-    /// happened to interleave.
+    /// Charge, memoize, and record the batch in element order so the response
+    /// stays identical regardless of fan-out completion order.
     fn finish_batch(
         &mut self,
         plans: Vec<BatchElementPlan>,
         repeated: &FxHashSet<String>,
         outcomes: &FxHashMap<String, BatchOutcome>,
     ) -> String {
-        let mut served: FxHashMap<String, serde_json::Value> = FxHashMap::default();
+        let mut served: FxHashMap<String, (serde_json::Value, usize)> = FxHashMap::default();
         let mut elements = Vec::with_capacity(plans.len());
 
         for plan in plans {
@@ -844,7 +842,8 @@ impl CodeModeState {
                     let mut call = CodeModeCall::new(tool.name());
                     call.cache_hit = true;
                     match served.get(&key) {
-                        Some(value) => {
+                        Some((value, bytes)) => {
+                            call.output_bytes = *bytes;
                             self.record_success(call);
                             ok_element(value.clone())
                         }
@@ -890,7 +889,7 @@ impl CodeModeState {
         key: String,
         stdout: &str,
         repeated: &FxHashSet<String>,
-        served: &mut FxHashMap<String, serde_json::Value>,
+        served: &mut FxHashMap<String, (serde_json::Value, usize)>,
     ) -> serde_json::Value {
         if let Err(error) = self.charge_output(stdout.len()) {
             return error_element(&self.record_failure(call, error));
@@ -899,7 +898,7 @@ impl CodeModeState {
             Ok(value) => {
                 self.memo.insert(key.clone(), stdout.to_string());
                 if repeated.contains(&key) {
-                    served.insert(key, value.clone());
+                    served.insert(key, (value.clone(), stdout.len()));
                 }
                 self.record_success(call);
                 ok_element(value)
