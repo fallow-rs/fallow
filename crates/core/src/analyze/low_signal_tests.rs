@@ -90,11 +90,12 @@ pub(super) fn run_low_signal_test_detector(
 
     let mut findings = Vec::new();
     for (file_id, path, classified) in per_file {
-        let missing_production_reach = reaches_production.as_ref().is_some_and(|reaches| {
-            !reaches.contains(&file_id)
-                && !exempt_reach_files.contains(&file_id)
-                && !is_excluded_from_production_reach_check(&config.root, path)
-        });
+        let missing_production_reach = !classified.has_opaque_load
+            && reaches_production.as_ref().is_some_and(|reaches| {
+                !reaches.contains(&file_id)
+                    && !exempt_reach_files.contains(&file_id)
+                    && !is_excluded_from_production_reach_check(&config.root, path)
+            });
         collect_file_findings(
             &input,
             file_id,
@@ -309,6 +310,12 @@ fn is_test_support_file_name(path: &Path) -> bool {
 /// (`import(expr)`), or an external test harness import (`@playwright/test`,
 /// `node:child_process`, `child_process`), so `no-production-reach` abstains
 /// when production reach cannot be proven absent.
+///
+/// `function_contracts.opaque_loads` records loads whose value is used
+/// (including transitively through helpers). Discarded bare `import(expr)` or
+/// `require(expr)` calls in the test file itself are caught via
+/// `ClassifiedTestFile::has_opaque_load`; a discarded bare opaque load inside a
+/// separate helper file is not tracked without extending the parse cache.
 fn compute_production_reach_exempt_files(
     resolved_modules: &[ResolvedModule],
     modules: &[ModuleInfo],

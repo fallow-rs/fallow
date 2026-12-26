@@ -352,51 +352,47 @@ it("intentionally isolated", () => {
 fn no_production_reach_exempts_playwright_cli_opaque_loads_and_unresolved_reexports() {
     let dir = copy_fixture(FIXTURE);
     std::fs::create_dir_all(dir.path().join("tests")).expect("create tests dir");
-    std::fs::write(
-        dir.path().join("tests/checkout.spec.ts"),
-        r#"import { expect, test } from "@playwright/test";
-
-test("drives checkout page", async ({ page }) => {
-  await expect(page).toHaveTitle("Checkout");
-});
-"#,
-    )
-    .expect("write playwright spec");
-    std::fs::write(
-        dir.path().join("src/cli.test.ts"),
-        r#"import { execFileSync } from "node:child_process";
-import { expect, it } from "vitest";
-
-it("runs built binary", () => {
-  const out = execFileSync("node", ["--version"], { encoding: "utf8" });
-  expect(out.length).toBeGreaterThan(0);
-});
-"#,
-    )
-    .expect("write cli test");
-    std::fs::write(
-        dir.path().join("src/opaque-load.test.ts"),
-        r#"import { expect, it } from "vitest";
-
-it("loads module dynamically", async () => {
-  const target = "./index";
-  const mod = await import(target);
-  expect(mod.add(1, 2)).toBe(3);
-});
-"#,
-    )
-    .expect("write opaque load test");
-    std::fs::write(
-        dir.path().join("src/reexport-unresolved.test.ts"),
-        r#"import { expect, it } from "vitest";
-export * from "../generated/client";
-
-it("uses unresolved re-export", () => {
-  expect(1 + 1).toBe(2);
-});
-"#,
-    )
-    .expect("write unresolved re-export test");
+    let files = [
+        (
+            "tests/checkout.spec.ts",
+            "import { expect, test } from \"@playwright/test\";\ntest(\"drives checkout\", async ({ page }) => { await expect(page).toHaveTitle(\"Checkout\"); });\n",
+        ),
+        (
+            "src/cli.test.ts",
+            "import { execFileSync } from \"node:child_process\";\nimport { expect, it } from \"vitest\";\nit(\"runs binary\", () => { expect(execFileSync(\"node\", [\"--version\"], { encoding: \"utf8\" }).length).toBeGreaterThan(0); });\n",
+        ),
+        (
+            "src/cli-helper.ts",
+            "import { execFileSync } from \"node:child_process\";\nexport function runCli(args: string[]) { return execFileSync(\"node\", args, { encoding: \"utf8\" }); }\n",
+        ),
+        (
+            "src/cli-via-helper.test.ts",
+            "import { expect, it } from \"vitest\";\nimport { runCli } from \"./cli-helper\";\nit(\"runs via helper\", () => { expect(runCli([\"--version\"]).length).toBeGreaterThan(0); });\n",
+        ),
+        (
+            "src/opaque-load.test.ts",
+            "import { expect, it } from \"vitest\";\nit(\"loads dynamically\", async () => { const mod = await import(process.env.TARGET!); expect(mod).toBeDefined(); });\n",
+        ),
+        (
+            "src/opaque-helper.ts",
+            "export async function loadTarget() { return import(process.env.TARGET!); }\n",
+        ),
+        (
+            "src/opaque-via-helper.test.ts",
+            "import { expect, it } from \"vitest\";\nimport { loadTarget } from \"./opaque-helper\";\nit(\"loads via helper\", async () => { const mod = await loadTarget(); expect(mod).toBeDefined(); });\n",
+        ),
+        (
+            "src/opaque-load-discarded.test.ts",
+            "import { expect, it } from \"vitest\";\nit(\"side-effect import\", async () => { await import(process.env.TARGET!); expect(1).toBe(1); });\n",
+        ),
+        (
+            "src/reexport-unresolved.test.ts",
+            "import { expect, it } from \"vitest\";\nexport * from \"../generated/client\";\nit(\"unresolved re-export\", () => { expect(1 + 1).toBe(2); });\n",
+        ),
+    ];
+    for (rel, content) in files {
+        std::fs::write(dir.path().join(rel), content).expect("write fixture file");
+    }
 
     write_config(
         dir.path(),

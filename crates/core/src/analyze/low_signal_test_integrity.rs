@@ -12,43 +12,43 @@ use super::{
 
 /// Bitset of enabled classifier categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CategorySet(u16);
+pub(in crate::analyze) struct CategorySet(u16);
 
 impl CategorySet {
     /// Enable all default categories (every category except opt-in
     /// `unguarded-assertion-loop`).
     #[must_use]
-    pub const fn default_enabled() -> Self {
+    pub(in crate::analyze) const fn default_enabled() -> Self {
         Self(0b0000_0000_1111_1111)
     }
 
     /// Enable all categories, including opt-in `unguarded-assertion-loop`.
     #[cfg(test)]
     #[must_use]
-    pub const fn all() -> Self {
+    pub(super) const fn all() -> Self {
         Self(0b0000_0001_1111_1111)
     }
 
     /// Empty category set.
     #[must_use]
-    pub const fn empty() -> Self {
+    pub(in crate::analyze) const fn empty() -> Self {
         Self(0)
     }
 
     /// Add a category to the set.
-    pub fn insert(&mut self, category: LowSignalTestCategory) {
+    pub(in crate::analyze) fn insert(&mut self, category: LowSignalTestCategory) {
         self.0 |= Self::bit(category);
     }
 
     /// Return true when `category` is enabled.
     #[must_use]
-    pub const fn contains(self, category: LowSignalTestCategory) -> bool {
+    pub(in crate::analyze) const fn contains(self, category: LowSignalTestCategory) -> bool {
         (self.0 & Self::bit(category)) != 0
     }
 
     /// Return true when no category is enabled.
     #[must_use]
-    pub const fn is_empty(self) -> bool {
+    pub(in crate::analyze) const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
@@ -261,7 +261,7 @@ impl LoopAssertionTracker {
         self.has_count_guard = true;
     }
 
-    pub(super) fn evaluate(&self) -> Option<String> {
+    fn evaluate(&self) -> Option<String> {
         if self.inside_loop > 0 && self.outside_loop == 0 && !self.has_count_guard {
             Some("assertions only inside loop without non-empty guard".to_string())
         } else {

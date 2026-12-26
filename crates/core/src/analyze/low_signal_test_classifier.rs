@@ -15,7 +15,7 @@ use oxc_span::{GetSpan, SourceType};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
-pub use integrity::CategorySet;
+pub(super) use integrity::CategorySet;
 use integrity::{
     AssertionKind, LoopAssertionTracker, detect_discarded_arrow_expr,
     detect_discarded_statement_result, evaluate_integrity_categories, evaluate_mock_call_mirror,
@@ -30,32 +30,35 @@ use super::low_signal_test_ids::{NameTree, Rows, TestName, TitleText};
 
 /// Output of classifying one test file.
 #[derive(Default)]
-pub struct ClassifiedTestFile {
+pub(super) struct ClassifiedTestFile {
     /// Per-test low-signal findings.
-    pub findings: Vec<RawLowSignalTest>,
+    pub(super) findings: Vec<RawLowSignalTest>,
     /// 1-based line and 0-based byte column of the first active (non-skipped)
     /// test case in the file, when the file defines at least one.
-    pub first_active_test: Option<(u32, u32)>,
+    pub(super) first_active_test: Option<(u32, u32)>,
+    /// Whether the file contains a dynamic `import(expr)` or `require(expr)`
+    /// whose specifier is not a string literal (including discarded loads).
+    pub(super) has_opaque_load: bool,
 }
 
 /// One raw finding produced by the pure classifier.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RawLowSignalTest {
+pub(super) struct RawLowSignalTest {
     /// 1-based line number of the finding.
-    pub line: u32,
+    pub(super) line: u32,
     /// 0-based byte column offset of the finding.
-    pub col: u32,
+    pub(super) col: u32,
     /// Matched category.
-    pub category: LowSignalTestCategory,
+    pub(super) category: LowSignalTestCategory,
     /// Short human-readable evidence string.
-    pub evidence: String,
+    pub(super) evidence: String,
     /// Enclosing suite titles from outside in, then the test title.
-    pub title_path: Vec<Option<String>>,
+    pub(super) title_path: Vec<Option<String>>,
     /// The test name without the file part, as mutation testing names the
     /// test.
-    pub test_name: Option<TestName>,
+    pub(super) test_name: Option<TestName>,
     /// 1-based row of a `duplicate-table-case` finding.
-    pub table_row: Option<u32>,
+    pub(super) table_row: Option<u32>,
     /// Byte offset of the test or suite call of the finding.
     call_start: u32,
     /// The finding is on a row of a `describe.each` table.
@@ -65,19 +68,20 @@ pub struct RawLowSignalTest {
 /// Classify all low-signal test patterns in `source`.
 #[cfg(test)]
 #[must_use]
-pub fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLowSignalTest> {
+fn classify(source: &str, path: &Path, categories: CategorySet) -> Vec<RawLowSignalTest> {
     classify_file(source, path, categories).findings
 }
 
 /// Classify all low-signal test patterns in `source` and record whether the
 /// file defines at least one active test case.
 #[must_use]
-pub fn classify_file(source: &str, path: &Path, categories: CategorySet) -> ClassifiedTestFile {
+pub(super) fn classify_file(
+    source: &str,
+    path: &Path,
+    categories: CategorySet,
+) -> ClassifiedTestFile {
     if categories.is_empty() {
-        return ClassifiedTestFile {
-            findings: Vec::new(),
-            first_active_test: None,
-        };
+        return ClassifiedTestFile::default();
     }
     // Extraction and the editor position mapper skip a byte order mark, so
     // the reported columns must not count it.
@@ -85,10 +89,7 @@ pub fn classify_file(source: &str, path: &Path, categories: CategorySet) -> Clas
     let source_type = SourceType::from_path(path).unwrap_or_default();
     fallow_extract::parse_bounded_or_default(source, source_type, |parsed| {
         if parsed.program.body.is_empty() && !parsed.diagnostics.is_empty() {
-            return ClassifiedTestFile {
-                findings: Vec::new(),
-                first_active_test: None,
-            };
+            return ClassifiedTestFile::default();
         }
         let line_offsets = compute_line_offsets(source);
         let mut file_facts = collect_file_facts(&parsed.program, categories);
@@ -136,6 +137,7 @@ pub fn classify_file(source: &str, path: &Path, categories: CategorySet) -> Clas
         ClassifiedTestFile {
             findings,
             first_active_test: collector.first_active_test,
+            has_opaque_load: collector.file_facts.has_opaque_load,
         }
     })
 }
@@ -155,6 +157,7 @@ fn compute_line_offsets(source: &str) -> Vec<u32> {
 struct FileFacts {
     uses_fake_timers: bool,
     uses_set_system_time: bool,
+    has_opaque_load: bool,
     assertion_helpers: FxHashSet<String>,
     /// Names that the file binds to a function double of its own, see
     /// [`is_function_double`].
@@ -204,6 +207,7 @@ fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFac
     let mut scanner = FileFactScanner {
         uses_fake_timers: false,
         uses_set_system_time: false,
+        opaque_load_count: 0,
         assertion_helpers: FxHashSet::default(),
         callback_doubles: FxHashSet::default(),
         assert_imports: &assert_imports,
@@ -221,6 +225,7 @@ fn collect_file_facts(program: &Program<'_>, categories: CategorySet) -> FileFac
     FileFacts {
         uses_fake_timers: scanner.uses_fake_timers,
         uses_set_system_time: scanner.uses_set_system_time,
+        has_opaque_load: scanner.opaque_load_count > 0,
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
         double_factories,
@@ -264,6 +269,7 @@ fn assertion_import_names(program: &Program<'_>) -> FxHashSet<String> {
 struct FileFactScanner<'f> {
     uses_fake_timers: bool,
     uses_set_system_time: bool,
+    opaque_load_count: u32,
     assertion_helpers: FxHashSet<String>,
     callback_doubles: FxHashSet<String>,
     assert_imports: &'f FxHashSet<String>,
@@ -274,7 +280,28 @@ struct FileFactScanner<'f> {
 }
 
 impl<'a> Visit<'a> for FileFactScanner<'_> {
+    fn visit_import_expression(&mut self, expr: &oxc_ast::ast::ImportExpression<'a>) {
+        if !matches!(
+            expr.source.without_parentheses(),
+            Expression::StringLiteral(_)
+        ) {
+            self.opaque_load_count = self.opaque_load_count.saturating_add(1);
+        }
+        walk::walk_import_expression(self, expr);
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if matches!(
+            call.callee.without_parentheses(),
+            Expression::Identifier(id) if id.name == "require"
+        ) && call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .is_some_and(|arg| !matches!(arg.without_parentheses(), Expression::StringLiteral(_)))
+        {
+            self.opaque_load_count = self.opaque_load_count.saturating_add(1);
+        }
         if let Some(name) = last_callee_name(&call.callee) {
             if name == "useFakeTimers" {
                 self.uses_fake_timers = true;
