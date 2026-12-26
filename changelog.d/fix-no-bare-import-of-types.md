@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow fix` leaves no bare import of a module that does not load.** When `fix` removes the last name of an import, it keeps `import './a';` so that the module still runs. In 4.0.0, it also did this for a type that is exported again: `import { Node } from 'estree'; export { Node };` became `import 'estree';`, which fails when only `@types/estree` is installed. In a TypeScript file, `fix` now deletes the statement when the package has only type declarations, when the source is a declaration file without a code file beside it, or when each name is only a type. The form `export { Node } from 'estree';` had the same defect in 3.59.1. (Closes [#7533](https://github.com/fallow-rs/fallow/issues/7533))

@@ -1,5 +1,0 @@
-### Fixed
-
-- **A dependency that an override names is no longer reported as unused.** An override such as `"ms": "$ms"` takes its version from the declaration of `ms` in the root `package.json`. Without that declaration `pnpm install` stops, and npm stops or ignores the pin. This applies to `overrides` in `pnpm-workspace.yaml`, and to `overrides`, `resolutions` and `pnpm.overrides` in `package.json`.
-- **`fallow fix` keeps a dependency that a pnpm patch needs.** `pnpm install` stops when an entry of `patchedDependencies` has no package. Fallow reads `pnpm-lock.yaml`, so it also keeps a dependency that installs the patched package as a transitive dependency. The fix output names the entry to remove first. (Closes [#7394](https://github.com/fallow-rs/fallow/issues/7394))
-- **`fallow fix` tells you to update the lockfile after it removes a dependency.** The output names the install command of pnpm, Yarn or Bun, because a frozen install stops when the lockfile is old. `npm ci` accepts the old lockfile, so npm gets no reminder. (Closes [#7400](https://github.com/fallow-rs/fallow/issues/7400))

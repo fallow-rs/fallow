@@ -1,3 +1,0 @@
-### Fixed
-
-- **`unused-class-member` credits class members read on instances from class-field static factories, typed React and Vue contexts, async local factory helpers, cross-file factory wrappers, Svelte `$derived` factory calls, and dynamic import namespaces.** Fallow now tracks static factory initializers on public and private class fields, React `createContext<T>` with `useContext`/`use`, Vue `InjectionKey<T>` with `inject`, async local helpers and `let` setup assignments, cross-file pass-through wrappers, `$derived` factory wrappers, and classes reached through dynamic `import()` namespaces or destructured subclasses. Bumped `CACHE_VERSION` to `4057`. (Closes [#7317](https://github.com/fallow-rs/fallow/issues/7317))

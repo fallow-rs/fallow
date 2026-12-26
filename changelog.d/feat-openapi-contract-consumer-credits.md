@@ -1,3 +1,0 @@
-### Added
-
-- **Add opt-in `contractConsumers` configuration for OpenAPI 3.x and Swagger 2.x contract-consumer credits.** Mixed-language repositories can now list a project-relative OpenAPI `.json`, `.yaml`, or `.yml` `spec`, `clients` globs for non-JS client files (such as Swift, Rust, Kotlin, Go, or Python), and optional `handlers` globs limiting which TS/JS files receive export credits. Fallow matches normalized `operationId` tokens outside comments and string literals, keeps credited handler files and their transitive imports reachable, and continues to report unreferenced operations as `unused-export`.

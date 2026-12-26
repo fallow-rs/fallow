@@ -22,7 +22,7 @@ fallow-process = { workspace = true, features = ["tokio", "extension"] }
 fallow-config = { workspace = true }
 fallow-types = { workspace = true }
 fallow-io = { workspace = true }
-fallow-license = { version = "4.0.1", path = "../license", optional = true }
+fallow-license = { version = "4.1.0", path = "../license", optional = true }
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"], optional = true }
 ml-dsa = { workspace = true, optional = true }
 ureq = { workspace = true }

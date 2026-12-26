@@ -22,7 +22,7 @@ The boundary rules default to `error`, so a violation exits 1. They report nothi
   "protocol_version": 1,
   "schema_version": 1,
   "type_aware": { "enabled": false, "version": null },
-  "version": "4.0.1",
+  "version": "4.1.0",
   "elapsed_ms": 45,
   "total_findings": 1,
   "summary": { "by_rule": { "circular-dependency": 1 } },

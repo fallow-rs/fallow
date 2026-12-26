@@ -1,3 +1,0 @@
-### Fixed
-
-- **`fallow dead-code` reads the files and packages that `nest-cli.json` names.** In a Nest monorepo, the entry file of each application in `projects` is an entry point, also with a custom `entryFile` or `sourceRoot`. The webpack or Rspack config of the builder, the packages in `compilerOptions.plugins`, and the packages that the builder needs, such as `@swc/cli` and `ts-loader`, are in use. A library index file is in use only when a file imports it. The `swc` builder loads the compiler plugins only with `typeCheck`. Fallow also reads `.nest-cli.json` when the folder has no `nest-cli.json`.

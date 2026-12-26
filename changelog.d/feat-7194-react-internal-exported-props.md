@@ -1,3 +1,0 @@
-### Changed
-
-- **`unused-component-prop` checks internal exported React components.** The rule now checks a React component that a module exports when no package or framework entry point exposes it, regardless of export syntax (`export const`, `export { ... }`, `export function`, or `export default`). Components exposed by an entry point, tagged with a retained visibility tag (`@public`, `@beta`, `@alpha`, `@internal`), used as a value outside JSX tags in another file (for example `memo(Card, comparator)`, `styled(Card)`, `<Route component={Card} />`, or compound assignments), or unused with no local render abstain. The extraction cache version increases from `4062` to `4063`. (Fixes [#7194](https://github.com/fallow-rs/fallow/issues/7194))

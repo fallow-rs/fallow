@@ -162,7 +162,7 @@ The excerpt omits actions and unrelated report fields.
     "enabled": false,
     "version": null
   },
-  "version": "4.0.1",
+  "version": "4.1.0",
   "elapsed_ms": 0,
   "summary": {
     "total_findings": 2,
