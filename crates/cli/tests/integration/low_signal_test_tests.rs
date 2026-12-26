@@ -362,24 +362,24 @@ fn no_production_reach_exempts_playwright_cli_opaque_loads_and_unresolved_reexpo
             "import { execFileSync } from \"node:child_process\";\nimport { expect, it } from \"vitest\";\nit(\"runs binary\", () => { expect(execFileSync(\"node\", [\"--version\"], { encoding: \"utf8\" }).length).toBeGreaterThan(0); });\n",
         ),
         (
-            "src/cli-helper.ts",
+            "src/cli-test-helper.ts",
             "import { execFileSync } from \"node:child_process\";\nexport function runCli(args: string[]) { return execFileSync(\"node\", args, { encoding: \"utf8\" }); }\n",
         ),
         (
             "src/cli-via-helper.test.ts",
-            "import { expect, it } from \"vitest\";\nimport { runCli } from \"./cli-helper\";\nit(\"runs via helper\", () => { expect(runCli([\"--version\"]).length).toBeGreaterThan(0); });\n",
+            "import { expect, it } from \"vitest\";\nimport { runCli } from \"./cli-test-helper\";\nit(\"runs via helper\", () => { expect(runCli([\"--version\"]).length).toBeGreaterThan(0); });\n",
         ),
         (
             "src/opaque-load.test.ts",
             "import { expect, it } from \"vitest\";\nit(\"loads dynamically\", async () => { const mod = await import(process.env.TARGET!); expect(mod).toBeDefined(); });\n",
         ),
         (
-            "src/opaque-helper.ts",
+            "src/opaque-test-helper.ts",
             "export async function loadTarget() { return import(process.env.TARGET!); }\n",
         ),
         (
             "src/opaque-via-helper.test.ts",
-            "import { expect, it } from \"vitest\";\nimport { loadTarget } from \"./opaque-helper\";\nit(\"loads via helper\", async () => { const mod = await loadTarget(); expect(mod).toBeDefined(); });\n",
+            "import { expect, it } from \"vitest\";\nimport { loadTarget } from \"./opaque-test-helper\";\nit(\"loads via helper\", async () => { const mod = await loadTarget(); expect(mod).toBeDefined(); });\n",
         ),
         (
             "src/opaque-load-discarded.test.ts",
