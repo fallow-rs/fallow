@@ -548,15 +548,10 @@ pub struct FindDuplicationParams {
     /// Enable cross-language detection (strips TypeScript type annotations for TS/JS matching).
     pub cross_language: Option<bool>,
 
-    /// Exclude imports, re-exports and top-level static `require` bindings from clone detection. Defaults to the
-    /// project config, which excludes them when unset (sorted import blocks are
-    /// a formatting artifact, not copy-paste). Set `false` to count them again.
+    /// Exclude imports, re-exports, and static `require` bindings (default from config). Set `false` to include them.
     pub ignore_imports: Option<bool>,
 
-    /// Reporting and gating profile for test-only clone groups ("standard" or
-    /// "report-only"). Use "report-only" to report test-harness clones in a
-    /// non-gating `test_harness_profile` section without affecting production
-    /// thresholds or failure gates.
+    /// Test-only clone profile: "standard" or "report-only".
     pub test_profile: Option<String>,
 
     /// Show a per-pattern breakdown for default duplicate ignores. `duplication`

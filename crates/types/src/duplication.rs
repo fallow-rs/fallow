@@ -715,11 +715,16 @@ pub struct TestHarnessDuplicationProfile {
     pub near_clone_groups: Vec<CloneGroup>,
     /// Aggregate duplication statistics measured across test files only.
     pub stats: DuplicationStats,
-    /// Test-side file paths in the analyzed corpus, used to exclude test
-    /// instances of `mixed` clone groups when recomputing production coverage.
-    #[serde(skip)]
-    #[cfg_attr(feature = "schema", schemars(skip))]
-    pub test_files: rustc_hash::FxHashSet<PathBuf>,
+    /// Test-side file paths referenced by `mixed` clone groups in the report,
+    /// sorted for deterministic output. Used when recomputing production-only
+    /// coverage so test instances never count against production totals.
+    /// Omitted when empty.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serde_path::serialize_vec"
+    )]
+    pub mixed_test_files: Vec<PathBuf>,
 }
 
 impl Default for TestHarnessDuplicationProfile {
@@ -729,7 +734,7 @@ impl Default for TestHarnessDuplicationProfile {
             clone_groups: Vec::new(),
             near_clone_groups: Vec::new(),
             stats: DuplicationStats::default(),
-            test_files: rustc_hash::FxHashSet::default(),
+            mixed_test_files: Vec::new(),
         }
     }
 }
@@ -799,6 +804,15 @@ impl DuplicationReport {
             )
             .filter(|level| *level == Some(crate::output_dead_code::EffectiveSeverity::Error))
             .count()
+    }
+
+    /// Whether `file` is a test-side file that must be excluded from
+    /// production coverage when `test_harness_profile` is active.
+    #[must_use]
+    pub fn is_excluded_from_production_coverage(&self, file: &Path) -> bool {
+        self.test_harness_profile
+            .as_ref()
+            .is_some_and(|profile| profile.mixed_test_files.iter().any(|path| path == file))
     }
 
     /// Iterate every clone-group slice in the report: production groups,

@@ -10936,6 +10936,11 @@ clone_groups: CloneGroupFinding[]
  */
 near_clone_groups?: CloneGroupFinding[]
 stats: DuplicationStats
+/**
+ * Test-side file paths referenced by `mixed` clone groups in the report.
+ * Omitted when empty.
+ */
+mixed_test_files?: string[]
 }
 /**
  * A clone region of `fallow audit`: the clone groups whose instances

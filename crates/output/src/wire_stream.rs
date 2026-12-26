@@ -1428,6 +1428,14 @@ fn write_test_harness_profile_from_report<M: CloneMetadata>(
         near_arr.close()?;
     }
     obj.field("stats", &relative(&profile.stats, prefix))?;
+    if !profile.mixed_test_files.is_empty() {
+        let paths: Vec<String> = profile
+            .mixed_test_files
+            .iter()
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        obj.field("mixed_test_files", &relative(&paths, prefix))?;
+    }
     obj.close()
 }
 

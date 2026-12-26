@@ -7,7 +7,7 @@ use fallow_engine::change_scope::ChangeScope;
 use fallow_engine::changed_files::{
     filter_duplication_by_changed_files, filter_results_by_changed_files,
 };
-use fallow_types::duplication::DuplicationReport;
+use fallow_types::duplication::{DuplicationReport, TestHarnessDuplicationProfile};
 use fallow_types::finding_meta::result_finding_metas;
 use fallow_types::results::AnalysisResults;
 use rustc_hash::FxHashSet;
@@ -228,8 +228,19 @@ fn filter_duplication(
     files: &FxHashSet<PathBuf>,
     root: &Path,
 ) -> Result<(), String> {
+    filter_duplication_with_mixed_test_files(value, files, root, &[])
+}
+
+fn filter_duplication_with_mixed_test_files(
+    value: &mut Value,
+    files: &FxHashSet<PathBuf>,
+    root: &Path,
+    inherited_mixed_test_files: &[PathBuf],
+) -> Result<(), String> {
     let mut report: DuplicationReport = Deserialize::deserialize(&*value)
         .map_err(|e| format!("invalid saved duplication report: {e}"))?;
+    let child_mixed_test_files =
+        apply_inherited_mixed_test_files(&mut report, inherited_mixed_test_files);
     // The render model also holds actions and stable fingerprints. Keep each complete row.
     let scope = ChangeScope::changed_files(files);
     let in_scope = |path: Option<&Value>| {
@@ -243,6 +254,11 @@ fn filter_duplication(
     };
     for key in ["clone_groups", "near_clone_groups"] {
         retain_rows(value, key, has_scoped_instance);
+    }
+    if let Some(profile) = value.get_mut("test_harness_profile") {
+        for key in ["clone_groups", "near_clone_groups"] {
+            retain_rows(profile, key, has_scoped_instance);
+        }
     }
     let kept_files: FxHashSet<String> = rows_of(value, "clone_groups")
         .iter()
@@ -284,8 +300,13 @@ fn filter_duplication(
         }
     }
     let groups = report.clone_groups.len();
+    let harness_groups = report
+        .test_harness_profile
+        .as_ref()
+        .map_or(0, |profile| profile.clone_groups.len());
     filter_duplication_by_changed_files(&mut report, files, root);
     let dropped = groups - report.clone_groups.len();
+    update_test_harness_profile_stats(value, &report, harness_groups, files.is_empty());
     // The statistics also count the groups that `--top` cut. Without a dropped
     // group they stay correct.
     if (dropped > 0 || files.is_empty()) && value["stats"].is_object() {
@@ -308,22 +329,85 @@ fn filter_duplication(
     if let Some(total) = value["total_findings"].as_u64() {
         value["total_findings"] = json!(total.saturating_sub(dropped as u64));
     }
-    if let Some(buckets) = value.get_mut("groups").and_then(Value::as_array_mut) {
-        for bucket in buckets.iter_mut() {
-            filter_duplication(bucket, files, root)?;
-        }
-        buckets.retain(|bucket| !rows_of(bucket, "clone_groups").is_empty());
-        // The order of the command: `(unowned)` last, then the most clone groups.
-        buckets.sort_by_cached_key(|bucket| {
-            let key = bucket["key"].as_str().map(str::to_owned);
-            (
-                key.as_deref() == Some(fallow_output::grouped_output::UNOWNED_GROUP_LABEL),
-                std::cmp::Reverse(rows_of(bucket, "clone_groups").len()),
-                key,
-            )
-        });
-    }
+    filter_duplication_buckets(value, files, root, &child_mixed_test_files)?;
     Ok(())
+}
+
+fn apply_inherited_mixed_test_files(
+    report: &mut DuplicationReport,
+    inherited: &[PathBuf],
+) -> Vec<PathBuf> {
+    if report.test_harness_profile.is_none() && !inherited.is_empty() {
+        report.test_harness_profile = Some(Box::new(TestHarnessDuplicationProfile {
+            mixed_test_files: inherited.to_vec(),
+            ..Default::default()
+        }));
+    }
+    report
+        .test_harness_profile
+        .as_deref()
+        .map(|profile| profile.mixed_test_files.clone())
+        .unwrap_or_default()
+}
+
+fn filter_duplication_buckets(
+    value: &mut Value,
+    files: &FxHashSet<PathBuf>,
+    root: &Path,
+    mixed_test_files: &[PathBuf],
+) -> Result<(), String> {
+    let Some(buckets) = value.get_mut("groups").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for bucket in buckets.iter_mut() {
+        filter_duplication_with_mixed_test_files(bucket, files, root, mixed_test_files)?;
+    }
+    buckets.retain(|bucket| !rows_of(bucket, "clone_groups").is_empty());
+    // The order of the command: `(unowned)` last, then the most clone groups.
+    buckets.sort_by_cached_key(|bucket| {
+        let key = bucket["key"].as_str().map(str::to_owned);
+        (
+            key.as_deref() == Some(fallow_output::grouped_output::UNOWNED_GROUP_LABEL),
+            std::cmp::Reverse(rows_of(bucket, "clone_groups").len()),
+            key,
+        )
+    });
+    Ok(())
+}
+
+fn update_test_harness_profile_stats(
+    value: &mut Value,
+    report: &DuplicationReport,
+    before_harness_groups: usize,
+    empty_scope: bool,
+) {
+    if let (Some(typed_profile), Some(json_profile)) = (
+        report.test_harness_profile.as_ref(),
+        value.get_mut("test_harness_profile"),
+    ) {
+        let dropped_harness =
+            before_harness_groups.saturating_sub(typed_profile.clone_groups.len());
+        if (dropped_harness > 0 || empty_scope) && json_profile["stats"].is_object() {
+            json_profile["stats"] = json!(typed_profile.stats);
+        }
+        if let Some(profile_obj) = json_profile.as_object_mut() {
+            if typed_profile.mixed_test_files.is_empty() {
+                profile_obj.remove("mixed_test_files");
+            } else if let Some(array) = profile_obj
+                .get_mut("mixed_test_files")
+                .and_then(Value::as_array_mut)
+            {
+                array.retain(|entry| {
+                    entry.as_str().is_some_and(|path| {
+                        typed_profile
+                            .mixed_test_files
+                            .iter()
+                            .any(|kept| kept == Path::new(path))
+                    })
+                });
+            }
+        }
+    }
 }
 
 /// The fewest shared files that make two directories mirrors of each other. The

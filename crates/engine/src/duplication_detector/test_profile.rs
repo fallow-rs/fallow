@@ -63,18 +63,16 @@ pub(super) fn split_test_harness_profile(
             .into_iter()
             .partition(|group| group.location == CloneLocation::Test);
 
-    let mut test_files = rustc_hash::FxHashSet::default();
-    for group in prod_groups
+    let mut mixed_test_files: Vec<std::path::PathBuf> = prod_groups
         .iter()
         .chain(&prod_near_groups)
         .filter(|group| group.location == CloneLocation::Mixed)
-    {
-        for instance in &group.instances {
-            if matcher.is_test(&instance.file) {
-                test_files.insert(instance.file.clone());
-            }
-        }
-    }
+        .flat_map(|group| &group.instances)
+        .filter(|instance| matcher.is_test(&instance.file))
+        .map(|instance| instance.file.clone())
+        .collect();
+    mixed_test_files.sort();
+    mixed_test_files.dedup();
 
     let below_test_min = report.stats.clone_groups_below_test_minimum;
     let combined_totals = CorpusTotals::of(&report.stats);
@@ -86,27 +84,6 @@ pub(super) fn split_test_harness_profile(
 
     report.clone_groups = prod_groups;
     report.near_clone_groups = prod_near_groups;
-
-    let mut prod_coverage = CloneCoverage::default();
-    for group in &report.clone_groups {
-        prod_coverage.add_group(
-            group
-                .instances
-                .iter()
-                .filter(|instance| !test_files.contains(&instance.file)),
-            group.token_count,
-        );
-    }
-    report.stats = prod_coverage.into_stats(
-        prod_totals,
-        CarriedCounters {
-            clone_families: 0,
-            clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
-            clone_groups_below_test_minimum: 0,
-            clone_groups_ignored: report.stats.clone_groups_ignored,
-            near_candidates_skipped: report.stats.near_candidates_skipped,
-        },
-    );
 
     let mut test_coverage = CloneCoverage::default();
     for group in &test_groups {
@@ -128,8 +105,29 @@ pub(super) fn split_test_harness_profile(
         clone_groups: test_groups,
         near_clone_groups: test_near_groups,
         stats: test_stats,
-        test_files,
+        mixed_test_files,
     }));
+
+    let mut prod_coverage = CloneCoverage::default();
+    for group in &report.clone_groups {
+        prod_coverage.add_group(
+            group
+                .instances
+                .iter()
+                .filter(|instance| !report.is_excluded_from_production_coverage(&instance.file)),
+            group.token_count,
+        );
+    }
+    report.stats = prod_coverage.into_stats(
+        prod_totals,
+        CarriedCounters {
+            clone_families: 0,
+            clone_groups_below_min_occurrences: report.stats.clone_groups_below_min_occurrences,
+            clone_groups_below_test_minimum: 0,
+            clone_groups_ignored: report.stats.clone_groups_ignored,
+            near_candidates_skipped: report.stats.near_candidates_skipped,
+        },
+    );
 }
 
 #[cfg(test)]

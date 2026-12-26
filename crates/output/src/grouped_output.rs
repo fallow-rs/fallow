@@ -637,7 +637,8 @@ fn duplication_group<M: CloneMetadata>(
             group
                 .instances
                 .iter()
-                .map(|attributed| &attributed.instance),
+                .map(|attributed| &attributed.instance)
+                .filter(|instance| !report.is_excluded_from_production_coverage(&instance.file)),
             group.token_count,
         );
     }

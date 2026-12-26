@@ -482,6 +482,10 @@ pub fn apply_clone_severities(
         return;
     }
     let before = report.clone_groups.len();
+    let before_harness = report
+        .test_harness_profile
+        .as_ref()
+        .map_or(0, |profile| profile.clone_groups.len());
     let resolve = |group: &mut crate::duplication::CloneGroup| {
         let severity = clone_group_severity(config, group, |rules| rules.code_duplication);
         group.effective_severity = gate(severity);
@@ -489,7 +493,15 @@ pub fn apply_clone_severities(
     };
     report.clone_groups.retain_mut(resolve);
     report.near_clone_groups.retain_mut(resolve);
-    if before != report.clone_groups.len() {
+    if let Some(profile) = &mut report.test_harness_profile {
+        profile.clone_groups.retain_mut(resolve);
+        profile.near_clone_groups.retain_mut(resolve);
+    }
+    let harness_changed = report
+        .test_harness_profile
+        .as_ref()
+        .is_some_and(|profile| profile.clone_groups.len() != before_harness);
+    if before != report.clone_groups.len() || harness_changed {
         crate::duplication::refresh_scoped_report(report, &config.root);
     }
 }

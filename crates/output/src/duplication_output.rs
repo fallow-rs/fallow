@@ -518,6 +518,14 @@ pub struct TestHarnessDuplicationPayload<M: CloneMetadata> {
     pub near_clone_groups: Vec<CloneGroupFinding<M>>,
     /// Aggregate duplication statistics measured across test files only.
     pub stats: DuplicationStats,
+    /// Test-side file paths referenced by `mixed` clone groups in the report.
+    /// Omitted when empty.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serde_path::serialize_vec"
+    )]
+    pub mixed_test_files: Vec<PathBuf>,
 }
 
 /// Wire-shape payload for `fallow duplication --format json` (the body that
@@ -670,6 +678,7 @@ impl<M: CloneMetadata> DuplicationReportPayload<M> {
                 clone_groups: test_clone_groups,
                 near_clone_groups: test_near_clone_groups,
                 stats: profile.stats.clone(),
+                mixed_test_files: profile.mixed_test_files.clone(),
             }
         });
 

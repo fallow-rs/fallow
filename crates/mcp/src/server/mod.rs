@@ -645,7 +645,7 @@ pub fn invalid_for_tool(
 }
 #[tool_router]
 impl FallowMcp {
-    /// Find unused code, duplicates, import cycles, complexity hotspots or feature flags. For a diff, use audit. The default kind combined omits flags. For unused exports use `{kind:"dead-code",only_rules:["unused-export"]}`. See fallow://tools/analyze.
+    /// Find unused code, duplicates, cycles, complexity or feature flags. For a diff, use audit. Default kind combined omits flags. For unused exports: `{kind:"dead-code",only_rules:["unused-export"]}`. See fallow://tools/analyze.
     #[tool(
         meta = large_result_meta(),
         annotations(
@@ -684,7 +684,7 @@ impl FallowMcp {
         self.dispatch("inspect", params.0).await
     }
 
-    /// Trace import paths, dependencies, clones, errors or TypeScript symbols. For syntactic export or file traces use inspect with kind "export" or "file". The symbol and symbol-impact kinds require type-aware analysis.
+    /// Trace import paths, dependencies, clones, errors or TS symbols. For syntactic export/file traces use inspect with kind "export" or "file". Symbol kinds require type-aware analysis.
     #[tool(annotations(
         read_only_hint = true,
         destructive_hint = false,

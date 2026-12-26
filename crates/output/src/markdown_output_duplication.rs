@@ -175,30 +175,53 @@ fn write_test_harness_profile(out: &mut String, report: &DuplicationReport, root
         return;
     }
     let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
-    let _ = write!(
-        out,
-        "\n### Test Harness Duplication (report-only, non-gating)\n\n_{} test clone group{} ({:.1}% across {} test file{})_\n\n",
-        profile.stats.clone_groups,
-        plural(profile.stats.clone_groups),
-        profile.stats.duplication_percentage,
-        profile.stats.files_with_clones,
-        plural(profile.stats.files_with_clones),
-    );
-    for (i, group) in profile.clone_groups.iter().enumerate() {
-        let instance_count = group.instances.len();
-        let drifted = if group.drifted { ", drifted" } else { "" };
+    out.push_str("\n### Test Harness Duplication (report-only, non-gating)\n\n");
+    if !profile.clone_groups.is_empty() {
         let _ = write!(
             out,
-            "**Test clone group {}** ({} lines, {instance_count} instance{}{drifted})\n\n",
-            i + 1,
-            group.line_count,
-            plural(instance_count)
+            "_{} test clone group{} ({:.1}% across {} test file{})_\n\n",
+            profile.stats.clone_groups,
+            plural(profile.stats.clone_groups),
+            profile.stats.duplication_percentage,
+            profile.stats.files_with_clones,
+            plural(profile.stats.files_with_clones),
         );
-        for instance in &group.instances {
-            let relative = rel(&instance.file);
-            let location = format!("{relative}:{}-{}", instance.start_line, instance.end_line);
-            let _ = writeln!(out, "- {}", markdown_code_span(&location));
+        for (i, group) in profile.clone_groups.iter().enumerate() {
+            write_test_harness_group(out, "Test clone group", i + 1, group, &rel);
         }
-        out.push('\n');
     }
+    if !profile.near_clone_groups.is_empty() {
+        let count = profile.near_clone_groups.len();
+        let _ = write!(
+            out,
+            "_{count} test near match{} (excluded from duplication percentage)_\n\n",
+            if count == 1 { "" } else { "es" },
+        );
+        for (i, group) in profile.near_clone_groups.iter().enumerate() {
+            write_test_harness_group(out, "Test near match", i + 1, group, &rel);
+        }
+    }
+}
+
+fn write_test_harness_group(
+    out: &mut String,
+    label: &str,
+    ordinal: usize,
+    group: &fallow_types::duplication::CloneGroup,
+    rel: &impl Fn(&Path) -> String,
+) {
+    let instance_count = group.instances.len();
+    let drifted = if group.drifted { ", drifted" } else { "" };
+    let _ = write!(
+        out,
+        "**{label} {ordinal}** ({} lines, {instance_count} instance{}{drifted})\n\n",
+        group.line_count,
+        plural(instance_count)
+    );
+    for instance in &group.instances {
+        let relative = rel(&instance.file);
+        let location = format!("{relative}:{}-{}", instance.start_line, instance.end_line);
+        let _ = writeln!(out, "- {}", markdown_code_span(&location));
+    }
+    out.push('\n');
 }

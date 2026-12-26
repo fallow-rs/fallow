@@ -62,6 +62,22 @@ pub fn refresh_clone_families(report: &mut DuplicationReport, root: &Path) {
 /// such as `--top` must not call this.
 pub(crate) fn refresh_scoped_report(report: &mut DuplicationReport, root: &Path) {
     refresh_clone_families(report, root);
+    if let Some(profile) = &mut report.test_harness_profile {
+        let kept_files: rustc_hash::FxHashSet<&Path> = report
+            .clone_groups
+            .iter()
+            .chain(&report.near_clone_groups)
+            .flat_map(|group| {
+                group
+                    .instances
+                    .iter()
+                    .map(|instance| instance.file.as_path())
+            })
+            .collect();
+        profile
+            .mixed_test_files
+            .retain(|file| kept_files.contains(file.as_path()));
+    }
     report.stats = recompute_stats(report);
     if let Some(profile) = &mut report.test_harness_profile {
         profile.stats = duplication_stats(
@@ -312,16 +328,13 @@ pub(crate) fn recompute_stats(report: &DuplicationReport) -> DuplicationStats {
         near_candidates_skipped: report.stats.near_candidates_skipped,
     };
     let totals = CorpusTotals::of(&report.stats);
-    let Some(profile) = &report.test_harness_profile else {
-        return duplication_stats(&report.clone_groups, totals, carried);
-    };
     let mut coverage = CloneCoverage::default();
     for group in &report.clone_groups {
         coverage.add_group(
             group
                 .instances
                 .iter()
-                .filter(|instance| !profile.test_files.contains(&instance.file)),
+                .filter(|instance| !report.is_excluded_from_production_coverage(&instance.file)),
             group.token_count,
         );
     }

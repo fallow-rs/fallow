@@ -190,19 +190,29 @@ impl DuplicationHumanBuilder<'_> {
                 &CloneFingerprintSet::from_groups(near),
             );
         }
-        if let Some(profile) = &self.report.test_harness_profile
-            && !profile.clone_groups.is_empty()
-        {
-            self.lines.push(format!(
-                "Test harness duplication ({} clone group{}, {:.1}%, report-only, non-gating)",
-                profile.stats.clone_groups,
-                plural(profile.stats.clone_groups),
-                profile.stats.duplication_percentage,
-            ));
-            self.push_clone_groups(
-                &profile.clone_groups.iter().collect::<Vec<_>>(),
-                &CloneFingerprintSet::from_groups(&profile.clone_groups),
-            );
+        if let Some(profile) = &self.report.test_harness_profile {
+            if !profile.clone_groups.is_empty() {
+                self.lines.push(format!(
+                    "Test harness duplication ({} clone group{}, {:.1}%, report-only, non-gating)",
+                    profile.stats.clone_groups,
+                    plural(profile.stats.clone_groups),
+                    profile.stats.duplication_percentage,
+                ));
+                self.push_clone_groups(
+                    &profile.clone_groups.iter().collect::<Vec<_>>(),
+                    &CloneFingerprintSet::from_groups(&profile.clone_groups),
+                );
+            }
+            if !profile.near_clone_groups.is_empty() {
+                self.lines.push(format!(
+                    "Test harness near matches ({}, report-only, non-gating)",
+                    profile.near_clone_groups.len()
+                ));
+                self.push_clone_groups(
+                    &profile.near_clone_groups.iter().collect::<Vec<_>>(),
+                    &CloneFingerprintSet::from_groups(&profile.near_clone_groups),
+                );
+            }
         }
 
         let (mirrored, non_mirrored) = detect_mirrored_families(
