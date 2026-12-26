@@ -152,56 +152,167 @@ export const resolvePackageImportsTargets = (importsField, specifier) => {
     : rawTargets.map((target) => target.replaceAll("*", () => match.wildcard));
 };
 
-const expandTypesVersionsTargets = (packageDir, typesVersions, lookupKeys) => {
-  if (!typesVersions || typeof typesVersions !== "object" || Array.isArray(typesVersions)) {
-    return [];
+const parseVersionTuple = (version) => {
+  const match = String(version ?? "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/u);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2] ?? 0), Number(match[3] ?? 0)];
+};
+
+const compareTuples = (left, right) => {
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i] !== right[i]) return left[i] - right[i];
   }
-  const targets = [];
-  for (const mapping of Object.values(typesVersions)) {
+  return 0;
+};
+
+const matchesComparator = (version, raw) => {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "*" || trimmed === "x" || trimmed === "X") return true;
+  const match = trimmed.match(
+    /^(>=|<=|>|<|=|\^|~)?\s*(\d+|[*xX])(?:\.(\d+|[*xX]))?(?:\.(\d+|[*xX]))?/u,
+  );
+  if (!match) return false;
+  const op = match[1] ?? "";
+  const isWild = (part) => part === undefined || part === "*" || part === "x" || part === "X";
+  if (isWild(match[2])) return true;
+  const major = Number(match[2]);
+  const hasMinor = !isWild(match[3]);
+  const hasPatch = hasMinor && !isWild(match[4]);
+  const minor = hasMinor ? Number(match[3]) : 0;
+  const patch = hasPatch ? Number(match[4]) : 0;
+  const lower = [major, minor, patch];
+  const upper = hasPatch
+    ? [major, minor, patch]
+    : hasMinor
+      ? [major, minor, Number.POSITIVE_INFINITY]
+      : [major, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+
+  switch (op) {
+    case ">=":
+      return compareTuples(version, lower) >= 0;
+    case "<=":
+      return compareTuples(version, upper) <= 0;
+    case ">":
+      return compareTuples(version, upper) > 0;
+    case "<":
+      return compareTuples(version, lower) < 0;
+    case "^": {
+      const cap =
+        major > 0
+          ? [major + 1, 0, 0]
+          : hasMinor && minor > 0
+            ? [0, minor + 1, 0]
+            : [0, 0, patch + 1];
+      return compareTuples(version, lower) >= 0 && compareTuples(version, cap) < 0;
+    }
+    case "~": {
+      const cap = hasMinor ? [major, minor + 1, 0] : [major + 1, 0, 0];
+      return compareTuples(version, lower) >= 0 && compareTuples(version, cap) < 0;
+    }
+    default:
+      return compareTuples(version, lower) >= 0 && compareTuples(version, upper) <= 0;
+  }
+};
+
+const matchesTsVersionRange = (range, tsVersion) => {
+  const trimmed = String(range ?? "").trim();
+  if (trimmed === "" || trimmed === "*") return true;
+  const version = parseVersionTuple(tsVersion);
+  if (!version) return false;
+  return trimmed.split("||").some((clause) =>
+    clause
+      .trim()
+      .split(/\s+/u)
+      .filter(Boolean)
+      .every((part) => matchesComparator(version, part)),
+  );
+};
+
+const selectTypesVersionsMapping = (typesVersions, tsVersion) => {
+  if (!typesVersions || typeof typesVersions !== "object" || Array.isArray(typesVersions)) {
+    return null;
+  }
+  for (const [range, mapping] of Object.entries(typesVersions)) {
     if (!mapping || typeof mapping !== "object" || Array.isArray(mapping)) continue;
-    for (const lookup of lookupKeys) {
-      for (const [pattern, replacements] of Object.entries(mapping)) {
-        if (!Array.isArray(replacements)) continue;
-        const star = pattern.indexOf("*");
-        let wildcard = null;
-        if (star < 0) {
-          if (lookup !== pattern) continue;
-        } else {
-          const prefix = pattern.slice(0, star);
-          const suffix = pattern.slice(star + 1);
-          if (
-            lookup.length < prefix.length + suffix.length ||
-            !lookup.startsWith(prefix) ||
-            !lookup.endsWith(suffix)
-          ) {
-            continue;
-          }
-          wildcard = lookup.slice(prefix.length, lookup.length - suffix.length);
-        }
-        for (const replacement of replacements) {
-          if (typeof replacement !== "string" || replacement.length === 0) continue;
-          const expanded =
-            wildcard === null ? replacement : replacement.replaceAll("*", () => wildcard);
-          targets.push(path.resolve(packageDir, expanded));
-        }
-      }
+    if (matchesTsVersionRange(range, tsVersion)) return mapping;
+  }
+  return null;
+};
+
+const matchTypesVersionsPattern = (mapping, lookup) => {
+  if (Object.hasOwn(mapping, lookup) && !lookup.includes("*") && Array.isArray(mapping[lookup])) {
+    return { replacements: mapping[lookup], wildcard: null };
+  }
+  let best = null;
+  for (const [pattern, replacements] of Object.entries(mapping)) {
+    if (!Array.isArray(replacements)) continue;
+    const star = pattern.indexOf("*");
+    if (star < 0) continue;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    if (
+      lookup.length >= prefix.length + suffix.length &&
+      lookup.startsWith(prefix) &&
+      lookup.endsWith(suffix) &&
+      (best === null ||
+        star > best.star ||
+        (star === best.star && suffix.length > best.suffixLength))
+    ) {
+      best = {
+        replacements,
+        star,
+        suffixLength: suffix.length,
+        wildcard: lookup.slice(prefix.length, lookup.length - suffix.length),
+      };
+    }
+  }
+  return best;
+};
+
+const expandTypesVersionsTargets = (packageDir, typesVersions, lookupKeys, tsVersion) => {
+  const mapping = selectTypesVersionsMapping(typesVersions, tsVersion);
+  if (!mapping) return [];
+  const targets = [];
+  for (const lookup of lookupKeys) {
+    const match = matchTypesVersionsPattern(mapping, lookup);
+    if (!match) continue;
+    for (const replacement of match.replacements) {
+      if (typeof replacement !== "string" || replacement.length === 0) continue;
+      const expanded =
+        match.wildcard === null ? replacement : replacement.replaceAll("*", () => match.wildcard);
+      targets.push(path.resolve(packageDir, expanded));
     }
   }
   return targets;
+};
+
+const shouldUsePackageExports = (compilerOptions) => {
+  if (typeof compilerOptions?.resolvePackageJsonExports === "boolean") {
+    return compilerOptions.resolvePackageJsonExports;
+  }
+  const mr = compilerOptions?.moduleResolution;
+  if (mr === 1 || mr === 2) return false;
+  if (typeof mr === "string") {
+    const lower = mr.toLowerCase();
+    if (lower === "classic" || lower === "node" || lower === "node10") return false;
+  }
+  return true;
 };
 
 /**
  * Resolve the candidate target paths inside `packageDir` for a package
  * `subpath` (`.` or `./name`).
  */
-export const resolvePackageSubpathTargets = (
-  packageDir,
-  manifest,
-  subpath,
-  customConditions = [],
-  readManifest = null,
-) => {
+export const resolvePackageSubpathTargets = (packageDir, manifest, subpath, options = {}) => {
+  const {
+    compilerOptions = null,
+    customConditions = compilerOptions?.customConditions ?? [],
+    readManifest = null,
+    tsVersion = null,
+  } = Array.isArray(options) ? { customConditions: options } : options;
+
   if (
+    shouldUsePackageExports(compilerOptions) &&
     manifest &&
     typeof manifest === "object" &&
     manifest.exports !== undefined &&
@@ -226,17 +337,20 @@ export const resolvePackageSubpathTargets = (
     const lookupKey = subpath.startsWith("./") ? subpath.slice(2) : subpath;
     if (manifest && typeof manifest === "object") {
       candidates.push(
-        ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [lookupKey]),
+        ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [lookupKey], tsVersion),
       );
     }
     if (readManifest) {
       const nestedManifest = readManifest(path.join(direct, "package.json"));
       if (nestedManifest && typeof nestedManifest === "object") {
-        for (const field of [nestedManifest.types, nestedManifest.typings, nestedManifest.main]) {
-          if (typeof field === "string" && field.length > 0) {
-            candidates.push(path.resolve(direct, field));
-          }
-        }
+        candidates.push(
+          ...resolvePackageSubpathTargets(direct, nestedManifest, ".", {
+            compilerOptions,
+            customConditions,
+            readManifest,
+            tsVersion,
+          }),
+        );
       }
     }
     return candidates;
@@ -251,7 +365,7 @@ export const resolvePackageSubpathTargets = (
       }
     }
     candidates.push(
-      ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [...lookupKeys]),
+      ...expandTypesVersionsTargets(packageDir, manifest.typesVersions, [...lookupKeys], tsVersion),
     );
   }
   candidates.push(path.resolve(packageDir, "index"));

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { ast, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
+import { ast, BACKEND, projectCompilerOptions, projectConfigFileName } from "./backend.mjs";
 import { classifyInstalledPackage, resolvePackageSubpathTargets } from "./package-targets.mjs";
 import { isWithin } from "./read-scope.mjs";
 import { isJavaScriptFile } from "./reference-names.mjs";
@@ -225,13 +225,12 @@ const packageOversizedTargets = (
       const realDir = resolveRealOrLexical(installedDir);
       if (realDir !== installedDir.replaceAll("\\", "/")) dirs.push(realDir);
       for (const dir of dirs) {
-        for (const target of resolvePackageSubpathTargets(
-          dir,
-          manifest,
-          subpath,
+        for (const target of resolvePackageSubpathTargets(dir, manifest, subpath, {
+          compilerOptions,
           customConditions,
           readManifest,
-        )) {
+          tsVersion: BACKEND.version,
+        })) {
           pushTarget(target);
         }
       }
@@ -286,10 +285,32 @@ const matchingOversizedEntries = (
     });
   }
   if (specifier.startsWith(".")) {
-    const resolved = path.resolve(sourceFileDir, specifier).replaceAll("\\", "/");
+    const resolvedDir = path.resolve(sourceFileDir, specifier);
+    const targets = [];
+    const pushTarget = (targetPath) => {
+      const normalized = targetPath.replaceAll("\\", "/");
+      targets.push(normalized);
+      const real = resolveRealOrLexical(targetPath);
+      if (real !== normalized) targets.push(real);
+    };
+    pushTarget(resolvedDir);
+    const dirManifest = readManifest(path.join(resolvedDir, "package.json"));
+    if (dirManifest && typeof dirManifest === "object") {
+      for (const target of resolvePackageSubpathTargets(resolvedDir, dirManifest, ".", {
+        compilerOptions,
+        customConditions: compilerOptions?.customConditions ?? [],
+        readManifest,
+        tsVersion: BACKEND.version,
+      })) {
+        pushTarget(target);
+      }
+    }
     return files.filter((entry) => {
       const normalized = (entry.file ?? "").replaceAll("\\", "/");
-      return matchesTarget(normalized, resolved);
+      const real = resolveRealOrLexical(entry.file ?? "");
+      return targets.some(
+        (target) => matchesTarget(normalized, target) || matchesTarget(real, target),
+      );
     });
   }
   return [];

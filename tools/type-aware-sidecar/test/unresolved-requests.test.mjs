@@ -824,3 +824,186 @@ test("oversized subpath does not prefix-match a shorter subpath or sibling exten
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("inactive typesVersions ranges and overridden wildcards do not contaminate oversized attribution", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "types-versions-precedence" }),
+    "node_modules/lib/package.json": JSON.stringify({
+      name: "lib",
+      typesVersions: {
+        "<5": {
+          foo: ["legacy/huge.d.ts"],
+        },
+        "*": {
+          foo: ["v7/exact.d.ts"],
+          "*": ["v7/*"],
+        },
+      },
+    }),
+    "node_modules/lib/legacy/huge.d.ts": "export type Legacy = number;\n",
+    "node_modules/lib/v7/foo.d.ts": "export type Wildcard = number;\n",
+    "packages/a/tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "packages/a/src/index.ts": [
+      'import type { Legacy } from "lib/legacy/huge";',
+      'import type { Wildcard } from "lib/v7/foo";',
+      "export const a: [Legacy, Wildcard] = null as any;",
+    ].join("\n"),
+    "packages/b/tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "packages/b/src/index.ts":
+      'import type { Foo } from "lib/foo";\nexport const b: Foo = null as any;\n',
+  });
+  truncateSync(path.join(root, "node_modules/lib/legacy/huge.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  truncateSync(path.join(root, "node_modules/lib/v7/foo.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  try {
+    const configA = path.join(root, "packages/a/tsconfig.json");
+    const configB = path.join(root, "packages/b/tsconfig.json");
+    const response = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: configA }, { absolutePath: configB }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "packages/b/src/index.ts",
+            absolutePath: path.join(root, "packages/b/src/index.ts"),
+            name: "b",
+            line: 2,
+          },
+        },
+      ],
+    });
+    const stateA = response.projectResults.find((p) => p.config === "packages/a/tsconfig.json");
+    const stateB = response.projectResults.find((p) => p.config === "packages/b/tsconfig.json");
+    assert.equal(stateA.status, "unavailable");
+    assert.deepEqual(stateA.unresolved_requests.causes, { "too-large": 2 });
+
+    assert.equal(stateB.status, "complete");
+    assert.equal(stateB.blocking_diagnostic_count, 0);
+    assert.notEqual(stateB.unresolved_requests.causes["too-large"], 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("relative directory specifier with oversized package.json types entry blocks the project", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "relative-dir-pkg" }),
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "src/folder/package.json": JSON.stringify({ types: "defs.d.ts" }),
+    "src/folder/defs.d.ts": "export type Def = number;\n",
+    "src/index.ts": 'import type { Def } from "./folder";\nexport const x: Def = null as any;\n',
+  });
+  truncateSync(path.join(root, "src/folder/defs.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  try {
+    const response = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(root, "src/index.ts"),
+            name: "x",
+            line: 2,
+          },
+        },
+      ],
+    });
+    const [project] = response.projectResults;
+    assert.equal(project.status, "unavailable");
+    assert.deepEqual(project.unresolved_requests.causes, { "too-large": 1 });
+    assert.ok(project.blocking_diagnostics.some((d) => d.file?.includes("src/folder/defs.d.ts")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("oversized typesVersions declaration still blocks when resolvePackageJsonExports is false", () => {
+  const root = makeProject({
+    "package.json": JSON.stringify({ name: "disable-exports" }),
+    "node_modules/ver-pkg/package.json": JSON.stringify({
+      name: "ver-pkg",
+      exports: { ".": "./dist/missing.d.ts" },
+      types: "index.d.ts",
+      typesVersions: {
+        "*": {
+          "*": ["v7/*"],
+        },
+      },
+    }),
+    "node_modules/ver-pkg/v7/index.d.ts": "export type V7 = number;\n",
+    "tsconfig.json": JSON.stringify({
+      compilerOptions: {
+        strict: true,
+        module: "esnext",
+        moduleResolution: "bundler",
+        resolvePackageJsonExports: false,
+        skipLibCheck: true,
+        types: [],
+      },
+      include: ["src"],
+    }),
+    "src/index.ts": 'import type { V7 } from "ver-pkg";\nexport const x: V7 = null as any;\n',
+  });
+  truncateSync(path.join(root, "node_modules/ver-pkg/v7/index.d.ts"), MAX_CHECKER_READ_BYTES + 1);
+  try {
+    const response = analyzeSemanticQueries({
+      root,
+      projects: [{ absolutePath: path.join(root, "tsconfig.json") }],
+      evidenceLimit: 10,
+      queries: [
+        {
+          id: 1,
+          operation: "symbol-use",
+          symbol: {
+            kind: "export",
+            file: "src/index.ts",
+            absolutePath: path.join(root, "src/index.ts"),
+            name: "x",
+            line: 2,
+          },
+        },
+      ],
+    });
+    const [project] = response.projectResults;
+    assert.equal(project.status, "unavailable");
+    assert.deepEqual(project.unresolved_requests.causes, { "too-large": 1 });
+    assert.ok(project.blocking_diagnostics.some((d) => d.file?.includes("ver-pkg/v7/index.d.ts")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
