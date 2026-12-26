@@ -226,7 +226,14 @@ fn extract_jest_config(
             .preset_root_dir
             .clone()
             .unwrap_or_else(|| jest_root_dir(ast, root));
-        modules::credit_config_modules(ast, &root_dir, result);
+        let module_roots: Vec<PathBuf> = if walk.preset_root_dir.is_none() {
+            test_match::effective_roots(ast.path, &root_dir, root, walk.project_root)
+                .into_iter()
+                .collect()
+        } else {
+            vec![root_dir.clone()]
+        };
+        modules::credit_config_modules(ast, &root_dir, &module_roots, result);
         preset::follow_relative_preset(ast, root, result, walk, depth);
         if depth < MAX_PROJECTS_DEPTH {
             extract_jest_inline_projects(ast, root, result);

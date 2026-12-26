@@ -493,3 +493,25 @@ jobs:
         warnings[0].message
     );
 }
+
+#[test]
+fn fd_redirection_with_ampersand_is_not_treated_as_background_job() {
+    let root = tempfile::tempdir().expect("temp root");
+    std::fs::write(
+        root.path().join("package.json"),
+        r#"{
+  "scripts": {
+    "check": "fallow dead-code 2>&1 && fallow health 2>&1"
+  }
+}"#,
+    )
+    .expect("write package.json");
+
+    let warnings = run_check(root.path());
+    assert_eq!(warnings.len(), 1, "got: {warnings:#?}");
+    assert!(
+        warnings[0].message.contains("dead-code, health"),
+        "{}",
+        warnings[0].message
+    );
+}

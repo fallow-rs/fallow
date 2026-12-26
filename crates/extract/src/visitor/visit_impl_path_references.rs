@@ -8,7 +8,7 @@
 //! none. Only the `import()` form credits the whole module.
 
 use oxc_ast::ast::*;
-use oxc_span::Span;
+use oxc_span::{GetSpan, Span};
 
 use crate::js_text::JsText;
 use crate::visitor::helpers::{escape_glob_literal, is_meta_url_arg};
@@ -306,13 +306,21 @@ impl ModuleInfoExtractor {
     /// The path that the binding `name` holds, when the innermost
     /// scope that declares `name` is the scope of that binding.
     fn bound_module_relative_path(&self, name: &str) -> Option<ModuleRelativePath> {
-        let (depth, path) = self.const_specifiers.module_paths.get(name)?;
+        self.bound_module_relative_path_with_span(name)
+            .map(|(_, path)| path)
+    }
+
+    fn bound_module_relative_path_with_span(
+        &self,
+        name: &str,
+    ) -> Option<(Span, ModuleRelativePath)> {
+        let (depth, span, path) = self.const_specifiers.module_paths.get(name)?;
         let declaring_depth = self
             .nested_declaration_stack
             .iter()
             .rposition(|scope| scope.contains(name))
             .map_or(0, |index| index + 1);
-        (declaring_depth == *depth).then(|| path.clone())
+        (declaring_depth == *depth).then(|| (*span, path.clone()))
     }
 
     pub(in crate::visitor) fn record_module_relative_path_binding(
@@ -327,7 +335,7 @@ impl ModuleInfoExtractor {
             let depth = self.nested_declaration_stack.len();
             self.const_specifiers
                 .module_paths
-                .insert(name.to_string(), (depth, path));
+                .insert(name.to_string(), (depth, init.span(), path));
         }
     }
 
@@ -425,8 +433,11 @@ impl ModuleInfoExtractor {
         else {
             return;
         };
-        if matches!(first_arg.get_inner_expression(), Expression::Identifier(_)) {
-            self.drop_path_reference(&source);
+        if let Expression::Identifier(ident) = first_arg.get_inner_expression()
+            && let Some((binding_span, _)) =
+                self.bound_module_relative_path_with_span(ident.name.as_str())
+        {
+            self.drop_path_reference_in_span(&source, binding_span);
         }
         self.push_path_reference(source, call.span, PathConsumer::AssetRead);
     }
@@ -538,6 +549,28 @@ impl ModuleInfoExtractor {
         }
     }
 
+    /// Remove only the plain path reference to `source` recorded within
+    /// `enclosing`, leaving unrelated references (such as a `spawn` argument)
+    /// intact.
+    fn drop_path_reference_in_span(&mut self, source: &str, enclosing: Span) {
+        let marks = &mut self.import_load_kind_marks;
+        self.dynamic_imports.retain(|import| {
+            let is_binding_path_reference = import.is_speculative
+                && import.local_name.is_none()
+                && !import.value_escapes
+                && import.source == source
+                && enclosing.start <= import.span.start
+                && import.span.end <= enclosing.end
+                && marks.iter().any(|(span, kind)| {
+                    *span == import.span && *kind == ImportLoadKind::PathReference
+                });
+            if is_binding_path_reference {
+                marks.retain(|(span, _)| *span != import.span);
+            }
+            !is_binding_path_reference
+        });
+    }
+
     /// Remove the plain path reference to `source`. A `fork` of a `const` path
     /// replaces the reference that the declaration of the `const` recorded,
     /// without removing a whole-module bundler entry edge (`value_escapes`).
@@ -581,5 +614,58 @@ impl ModuleInfoExtractor {
         if !dropped_spans.is_empty() {
             marks.retain(|(span, _)| !dropped_spans.contains(span));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fallow_types::extract::{ImportLoadKind, SemanticFact};
+
+    use crate::parse_source_to_module;
+
+    #[test]
+    fn file_read_on_bound_path_keeps_unrelated_spawn_path_reference() {
+        let source = r#"
+            import { spawn } from "node:child_process";
+            import { readFileSync } from "node:fs";
+            import { join } from "node:path";
+            spawn(process.execPath, ["run.js"], { cwd: __dirname });
+            const p = join(__dirname, "run.js");
+            readFileSync(p, "utf8");
+        "#;
+        let info = parse_source_to_module(
+            fallow_types::discover::FileId(0),
+            Path::new("test.ts"),
+            source,
+            0,
+            false,
+        );
+        let run_imports: Vec<_> = info
+            .dynamic_imports
+            .iter()
+            .filter(|imp| imp.source == "./run.js")
+            .collect();
+        assert_eq!(run_imports.len(), 2, "got: {run_imports:?}");
+        let kinds: Vec<_> = run_imports
+            .iter()
+            .filter_map(|imp| {
+                info.semantic_facts.iter().find_map(|fact| match fact {
+                    SemanticFact::ImportLoadKindOverride(ov) if ov.span_start == imp.span.start => {
+                        Some(ov.kind)
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        assert!(
+            kinds.contains(&ImportLoadKind::PathReference),
+            "spawn path reference must remain PathReference: {kinds:?}"
+        );
+        assert!(
+            kinds.contains(&ImportLoadKind::AssetReference),
+            "readFileSync reference must be AssetReference: {kinds:?}"
+        );
     }
 }

@@ -49,6 +49,7 @@ const fn option(key: &'static str, builtins: &'static [&'static str]) -> ModuleO
 pub(super) fn credit_config_modules(
     ast: &config_parser::ParsedConfigAst<'_, '_>,
     root_dir: &Path,
+    effective_roots: &[std::path::PathBuf],
     result: &mut PluginResult,
 ) {
     for option in MODULE_OPTIONS {
@@ -62,7 +63,13 @@ pub(super) fn credit_config_modules(
             values.extend(ast.string(&[option.key]));
         }
         for value in values {
-            credit_module(option, &value, root_dir, result);
+            if value.starts_with(ROOT_DIR_TOKEN) {
+                for dir in effective_roots {
+                    credit_module(option, &value, dir, result);
+                }
+            } else {
+                credit_module(option, &value, root_dir, result);
+            }
         }
     }
 }
@@ -294,5 +301,24 @@ mod tests {
                 root.join("config/local/serialize.cjs"),
             ]
         );
+    }
+
+    #[test]
+    fn snapshot_serializers_follow_script_root_dir_override() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(
+            root.join("package.json"),
+            r#"{"scripts":{"test":"jest --rootDir live"}}"#,
+        )
+        .expect("write package.json");
+        let config_path = root.join("jest.config.cjs");
+        let config_source = r#"module.exports = {
+                rootDir: "./other",
+                snapshotSerializers: ["<rootDir>/serializer.js"],
+            };"#;
+        std::fs::write(&config_path, config_source).expect("write jest.config.cjs");
+        let result = JestPlugin.resolve_fixture(&config_path, config_source, root);
+        assert_eq!(result.setup_files, [root.join("live/serializer.js")]);
     }
 }

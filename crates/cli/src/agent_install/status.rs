@@ -1034,7 +1034,7 @@ fn push_gate_next_actions(surfaces: &[SurfaceStatus], scope: &str, next: &mut Ve
                 "The agent gate cannot find a fallow binary in the project or on PATH. Install fallow so git commits and pushes can be audited."
                     .to_string()
             },
-            mutating: false,
+            mutating: local_only,
         });
     }
     if let Some(version) = surfaces.iter().find_map(|row| match &row.blocker {
@@ -1571,6 +1571,15 @@ mod tests {
         assert_eq!(
             missing_row.blocker,
             Some(GateBlocker::LauncherMissing { local_only: true })
+        );
+        let actions = status_next_actions(&[missing_row], None);
+        let missing_action = actions
+            .iter()
+            .find(|action| action.id == "gate-launcher-missing")
+            .expect("missing launcher action");
+        assert!(
+            missing_action.mutating,
+            "npm install --save-dev fallow must be marked mutating"
         );
     }
 

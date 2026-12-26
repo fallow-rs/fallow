@@ -175,27 +175,69 @@ fn subpath_has_only_declarations(package: &Path, subpath: &str) -> bool {
         let key = format!("./{subpath}");
         return exports
             .as_object()
-            .and_then(|map| map.get(&key))
-            .is_some_and(|target| exports_target_has_only_declarations(package, target));
+            .and_then(|map| resolve_exports_target(map, &key))
+            .is_some_and(|(target, capture)| {
+                exports_target_has_only_declarations(package, target, capture.as_deref())
+            });
     }
     direct_subpath_has_only_declarations(package, subpath)
 }
 
-fn exports_target_has_only_declarations(package: &Path, target: &serde_json::Value) -> bool {
+/// Match `key` against a `package.json` `exports` map using Node precedence:
+/// exact key first, then wildcard patterns ordered by longest prefix and then
+/// longest suffix.
+fn resolve_exports_target<'a>(
+    map: &'a serde_json::Map<String, serde_json::Value>,
+    key: &str,
+) -> Option<(&'a serde_json::Value, Option<String>)> {
+    if let Some(exact) = map.get(key) {
+        return Some((exact, None));
+    }
+    let mut best: Option<((usize, usize), &'a serde_json::Value, String)> = None;
+    for (pattern, target) in map {
+        let Some((prefix, suffix)) = pattern.split_once('*') else {
+            continue;
+        };
+        if suffix.contains('*') || key.len() < prefix.len() + suffix.len() {
+            continue;
+        }
+        if key.starts_with(prefix) && key.ends_with(suffix) {
+            let captured = &key[prefix.len()..key.len() - suffix.len()];
+            let rank = (prefix.len(), suffix.len());
+            if best
+                .as_ref()
+                .is_none_or(|(best_rank, _, _)| rank > *best_rank)
+            {
+                best = Some((rank, target, captured.to_owned()));
+            }
+        }
+    }
+    best.map(|(_, target, capture)| (target, Some(capture)))
+}
+
+fn exports_target_has_only_declarations(
+    package: &Path,
+    target: &serde_json::Value,
+    capture: Option<&str>,
+) -> bool {
     match target {
-        serde_json::Value::String(rel) => export_file_is_declaration(package, rel),
+        serde_json::Value::String(rel) => export_file_is_declaration(package, rel, capture),
         serde_json::Value::Object(map) => {
-            all_non_null_exports_are_declarations(package, map.values())
+            all_non_null_exports_are_declarations(package, map.values(), capture)
         }
         serde_json::Value::Array(items) => {
-            all_non_null_exports_are_declarations(package, items.iter())
+            all_non_null_exports_are_declarations(package, items.iter(), capture)
         }
         _ => false,
     }
 }
 
-fn export_file_is_declaration(package: &Path, rel: &str) -> bool {
-    let Some(trimmed) = rel.strip_prefix("./") else {
+fn export_file_is_declaration(package: &Path, rel: &str, capture: Option<&str>) -> bool {
+    let substituted = match capture {
+        Some(sub) => std::borrow::Cow::Owned(rel.replace('*', sub)),
+        None => std::borrow::Cow::Borrowed(rel),
+    };
+    let Some(trimmed) = substituted.strip_prefix("./") else {
         return false;
     };
     if !is_normal_relative_subpath(trimmed) {
@@ -216,18 +258,45 @@ fn export_file_is_declaration(package: &Path, rel: &str) -> bool {
 fn all_non_null_exports_are_declarations<'a>(
     package: &Path,
     values: impl Iterator<Item = &'a serde_json::Value>,
+    capture: Option<&str>,
 ) -> bool {
     let mut has_decl = false;
     for value in values {
         if value.is_null() {
             continue;
         }
-        if !exports_target_has_only_declarations(package, value) {
+        if !exports_target_has_only_declarations(package, value, capture) {
             return false;
         }
         has_decl = true;
     }
     has_decl
+}
+
+/// Whether a nested subpath directory's `package.json` declares a runtime entry
+/// point (such as `"main": "../runtime.js"`), which can redirect resolution
+/// outside the declaration-only directory.
+fn nested_manifest_has_runtime_entry(dir: &Path) -> bool {
+    let manifest_path = dir.join("package.json");
+    if !manifest_path.exists() {
+        return false;
+    }
+    let Some(manifest) = read_manifest(&manifest_path) else {
+        return true;
+    };
+    const RUNTIME_ENTRY_FIELDS: &[&str] = &[
+        "main",
+        "module",
+        "browser",
+        "exports",
+        "svelte",
+        "react-native",
+        "unpkg",
+        "jsdelivr",
+    ];
+    RUNTIME_ENTRY_FIELDS
+        .iter()
+        .any(|field| manifest.get(*field).is_some_and(|v| !v.is_null()))
 }
 
 fn direct_subpath_has_only_declarations(package: &Path, subpath: &str) -> bool {
@@ -250,7 +319,9 @@ fn direct_subpath_has_only_declarations(package: &Path, subpath: &str) -> bool {
             return is_declaration_file(&target);
         }
         if kind.is_dir() {
-            return !sibling_files_have_code(parent, stem) && has_only_declarations(target);
+            return !sibling_files_have_code(parent, stem)
+                && !nested_manifest_has_runtime_entry(&target)
+                && has_only_declarations(target);
         }
         return false;
     }
@@ -492,6 +563,60 @@ mod tests {
                 ),
             ],
             true,
+        ),
+        (
+            "nested directory package.json pointing to runtime entry outside directory",
+            "pkg/sub",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "version": "1.0.0", "main": "index.js" }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                ("node_modules/pkg/runtime.js", "exports.x = 1;"),
+                (
+                    "node_modules/pkg/sub/package.json",
+                    r#"{ "main": "../runtime.js", "types": "index.d.ts" }"#,
+                ),
+                (
+                    "node_modules/pkg/sub/index.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            false,
+        ),
+        (
+            "wildcard exports pattern resolving only to declarations",
+            "pkg/foo",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "exports": { ".": "./index.js", "./*": { "types": "./types/*.d.ts" } } }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                (
+                    "node_modules/pkg/types/foo.d.ts",
+                    "export interface Item { id: number }",
+                ),
+            ],
+            true,
+        ),
+        (
+            "wildcard exports pattern with runtime condition stays runtime",
+            "pkg/foo",
+            &[
+                (
+                    "node_modules/pkg/package.json",
+                    r#"{ "name": "pkg", "exports": { ".": "./index.js", "./*": { "types": "./types/*.d.ts", "import": "./dist/*.js" } } }"#,
+                ),
+                ("node_modules/pkg/index.js", "exports.foo = 2;"),
+                (
+                    "node_modules/pkg/types/foo.d.ts",
+                    "export interface Item { id: number }",
+                ),
+                ("node_modules/pkg/dist/foo.js", "export const Item = 1;"),
+            ],
+            false,
         ),
     ];
 

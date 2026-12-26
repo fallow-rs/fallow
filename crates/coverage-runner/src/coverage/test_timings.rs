@@ -278,6 +278,15 @@ fn parse_optional_string_array(
     }
 }
 
+/// Whether a `<testsuite>` can fall back to its suite-level `time` attribute
+/// when none of its child `<testcase>` elements carry individual timings.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum SuiteTimingFallback {
+    #[default]
+    Eligible,
+    Suppressed,
+}
+
 /// Active `<testsuite>` context while scanning JUnit XML.
 #[derive(Debug, Default)]
 struct JunitSuiteContext {
@@ -286,7 +295,7 @@ struct JunitSuiteContext {
     time_ms: Option<f64>,
     tests_count: Option<u64>,
     has_children: bool,
-    child_has_explicit_time: bool,
+    timing_fallback: SuiteTimingFallback,
     child_files: FxHashSet<String>,
 }
 
@@ -295,7 +304,7 @@ struct JunitParserState<'a> {
     root: &'a Path,
     known_files: &'a FxHashSet<String>,
     suite_stack: Vec<JunitSuiteContext>,
-    open_testsuites: usize,
+    tag_stack: Vec<String>,
     entries: Vec<ParsedTestTiming>,
     unresolved_entries: usize,
     saw_junit_tag: bool,
@@ -308,7 +317,7 @@ impl<'a> JunitParserState<'a> {
             root,
             known_files,
             suite_stack: Vec::new(),
-            open_testsuites: 0,
+            tag_stack: Vec::new(),
             entries: Vec::new(),
             unresolved_entries: 0,
             saw_junit_tag: false,
@@ -322,25 +331,16 @@ impl<'a> JunitParserState<'a> {
             return Ok(());
         }
         if let Some(close_name) = trimmed.strip_prefix('/') {
-            match close_name.trim() {
-                "testsuite" => {
-                    let Some(suite) = self.suite_stack.pop() else {
-                        return Err(
-                            "malformed JUnit XML: unexpected closing `</testsuite>` tag".to_owned()
-                        );
-                    };
-                    self.flush_closed_suite(&suite);
-                }
-                "testsuites" => {
-                    if self.open_testsuites == 0 {
-                        return Err(
-                            "malformed JUnit XML: unexpected closing `</testsuites>` tag"
-                                .to_owned(),
-                        );
-                    }
-                    self.open_testsuites -= 1;
-                }
-                _ => {}
+            let close_name = close_name.trim();
+            if self.tag_stack.pop().as_deref() != Some(close_name) {
+                return Err(format!(
+                    "malformed JUnit XML: unexpected closing `</{close_name}>` tag"
+                ));
+            }
+            if close_name == "testsuite"
+                && let Some(suite) = self.suite_stack.pop()
+            {
+                self.flush_closed_suite(&suite);
             }
             return Ok(());
         }
@@ -348,13 +348,11 @@ impl<'a> JunitParserState<'a> {
         let self_closing = trimmed.ends_with('/');
         let body = trimmed.trim_end_matches('/').trim();
         let (name, attr_str) = split_tag_name(body);
+        if !self_closing {
+            self.tag_stack.push(name.to_owned());
+        }
         match name {
-            "testsuites" => {
-                self.saw_junit_tag = true;
-                if !self_closing {
-                    self.open_testsuites += 1;
-                }
-            }
+            "testsuites" => self.saw_junit_tag = true,
             "testsuite" => self.handle_testsuite(attr_str, self_closing)?,
             "testcase" => self.handle_testcase(attr_str)?,
             _ => {}
@@ -388,13 +386,18 @@ impl<'a> JunitParserState<'a> {
             Some((entry, has_explicit_time)) => {
                 for suite in &mut self.suite_stack {
                     if has_explicit_time {
-                        suite.child_has_explicit_time = true;
+                        suite.timing_fallback = SuiteTimingFallback::Suppressed;
                     }
                     suite.child_files.insert(entry.test_file.clone());
                 }
                 self.entries.push(entry);
             }
-            None => self.unresolved_entries += 1,
+            None => {
+                self.unresolved_entries += 1;
+                for suite in &mut self.suite_stack {
+                    suite.timing_fallback = SuiteTimingFallback::Suppressed;
+                }
+            }
         }
         Ok(())
     }
@@ -406,11 +409,14 @@ impl<'a> JunitParserState<'a> {
             };
             let Some(file) = suite.file.as_deref() else {
                 self.unresolved_entries += 1;
+                for ancestor in &mut self.suite_stack {
+                    ancestor.timing_fallback = SuiteTimingFallback::Suppressed;
+                }
                 return;
             };
             for ancestor in &mut self.suite_stack {
                 ancestor.has_children = true;
-                ancestor.child_has_explicit_time = true;
+                ancestor.timing_fallback = SuiteTimingFallback::Suppressed;
                 ancestor.child_files.insert(file.to_owned());
             }
             self.entries.push(ParsedTestTiming {
@@ -423,15 +429,16 @@ impl<'a> JunitParserState<'a> {
         }
 
         // When a single-file suite reports a suite-level `time` but none of its
-        // child `<testcase>` elements carry individual `time` attributes, credit
-        // the suite duration once without changing the test count.
-        if !suite.child_has_explicit_time
+        // child `<testcase>` elements carry individual `time` attributes or
+        // failed file resolution, credit the suite duration once without
+        // changing the test count.
+        if suite.timing_fallback == SuiteTimingFallback::Eligible
             && let Some(duration_ms) = suite.time_ms
             && suite.child_files.len() == 1
             && let Some(file) = suite.child_files.iter().next()
         {
             for ancestor in &mut self.suite_stack {
-                ancestor.child_has_explicit_time = true;
+                ancestor.timing_fallback = SuiteTimingFallback::Suppressed;
             }
             self.entries.push(ParsedTestTiming {
                 test_file: file.clone(),
@@ -443,15 +450,10 @@ impl<'a> JunitParserState<'a> {
     }
 
     fn finish(self) -> Result<(Vec<ParsedTestTiming>, usize), String> {
-        if !self.suite_stack.is_empty() {
-            return Err(
-                "malformed JUnit XML: unclosed `<testsuite>` element at end of input".to_owned(),
-            );
-        }
-        if self.open_testsuites > 0 {
-            return Err(
-                "malformed JUnit XML: unclosed `<testsuites>` element at end of input".to_owned(),
-            );
+        if let Some(unclosed) = self.tag_stack.last() {
+            return Err(format!(
+                "malformed JUnit XML: unclosed `<{unclosed}>` element at end of input"
+            ));
         }
         if !self.saw_junit_tag {
             return Err(
@@ -683,7 +685,7 @@ fn build_suite_context(
         time_ms,
         tests_count,
         has_children: false,
-        child_has_explicit_time: false,
+        timing_fallback: SuiteTimingFallback::Eligible,
         child_files: FxHashSet::default(),
     })
 }
@@ -1014,6 +1016,28 @@ mod tests {
 
         let unclosed_suites = r#"<testsuites><testsuite file="src/math.test.ts" tests="1"><testcase name="a" time="1"/></testsuite>"#;
         assert!(parse_timings_str(unclosed_suites, &root, &files).is_err());
+
+        let crossed = r#"<testsuites><testsuite file="src/math.test.ts"><testcase name="a" time="1"/></testsuites></testsuite>"#;
+        assert!(parse_timings_str(crossed, &root, &files).is_err());
+
+        let unclosed_testcase =
+            r#"<testsuite file="src/math.test.ts"><testcase name="a" time="1"></testsuite>"#;
+        assert!(parse_timings_str(unclosed_testcase, &root, &files).is_err());
+    }
+
+    #[test]
+    fn skips_suite_duration_fallback_when_any_child_testcase_is_unresolved() {
+        let root = PathBuf::from("/repo");
+        let files = known(&["src/math.test.ts"]);
+        let xml = r#"<testsuite name="mixed" tests="2" time="9.0">
+            <testcase file="src/math.test.ts" name="resolved" />
+            <testcase classname="missing" name="unresolved" time="8.0" />
+        </testsuite>"#;
+        let parsed = parse_timings_str(xml, &root, &files).expect("parse mixed suite");
+        assert_eq!(parsed.unresolved_junit_entries, 1);
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].test_file, "src/math.test.ts");
+        assert!((parsed.entries[0].duration_ms - 0.0).abs() < 1e-6);
     }
 
     #[test]

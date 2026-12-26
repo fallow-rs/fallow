@@ -2342,6 +2342,7 @@ gate_quoted_write() {
         seg_skip=0
         seg_need_arg=0
         seg_after_redir=0
+        gw_deferred_write=0
         if [ "${#gw_hd_delim[@]}" -gt 0 ] && [ "${#quote_stack[@]}" -eq 0 ]; then
           in_hd=1
           hd_idx=0
@@ -2359,9 +2360,23 @@ gate_quoted_write() {
         seg_skip=0
         seg_need_arg=0
         seg_after_redir=0
+        gw_deferred_write=0
         ;;
-      '|' | '&')
+      '&')
         gate_write_finish_token
+        seg_state=cmd
+        seg_wrapper=""
+        seg_skip=0
+        seg_need_arg=0
+        seg_after_redir=0
+        gw_deferred_write=0
+        ;;
+      '|')
+        gate_write_finish_token
+        if [ "${cmd:i+1:1}" = '|' ]; then
+          i=$((i + 1))
+          gw_deferred_write=0
+        fi
         seg_state=cmd
         seg_wrapper=""
         seg_skip=0

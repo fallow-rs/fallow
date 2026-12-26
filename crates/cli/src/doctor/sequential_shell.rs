@@ -149,6 +149,12 @@ impl<'a> ShellScanner<'a> {
             return;
         }
         if byte == b'&' {
+            if self.i > 0 && matches!(self.bytes[self.i - 1], b'>' | b'<') {
+                self.current.push('&');
+                self.i += 1;
+                self.at_word_start = false;
+                return;
+            }
             match self.bytes.get(self.i + 1) {
                 Some(&b'&') => {
                     self.flush();
