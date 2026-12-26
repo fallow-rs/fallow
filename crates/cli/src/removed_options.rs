@@ -11,6 +11,18 @@ pub enum Change {
     Remove(&'static str),
     /// Only `fallow health` has the option. A combined run accepted it in v3.
     Health,
+    /// `fallow health` and `fallow audit` accept the option. A combined run
+    /// reads the config key or the environment variable instead.
+    HealthInput {
+        config: &'static str,
+        env: &'static str,
+    },
+}
+
+impl Change {
+    pub const fn is_health(self) -> bool {
+        matches!(self, Self::Health | Self::HealthInput { .. })
+    }
 }
 
 pub struct RemovedOption {
@@ -36,8 +48,20 @@ pub const OPTIONS: &[RemovedOption] = &[
     option("--score", Change::Health),
     option("--trend", Change::Health),
     option("--trend-from", Change::Health),
-    option("--coverage", Change::Health),
-    option("--coverage-root", Change::Health),
+    option(
+        "--coverage",
+        Change::HealthInput {
+            config: "health.coverage",
+            env: "FALLOW_COVERAGE",
+        },
+    ),
+    option(
+        "--coverage-root",
+        Change::HealthInput {
+            config: "health.coverageRoot",
+            env: "FALLOW_COVERAGE_ROOT",
+        },
+    ),
     option("--save-snapshot", Change::Health),
     option("--churn-file", Change::Health),
 ];
@@ -47,11 +71,17 @@ impl RemovedOption {
         OPTIONS.iter().find(|option| option.name == name)
     }
 
-    pub fn hint(&self) -> String {
+    pub fn hint(&self, combined: bool) -> String {
         match self.change {
             Change::Rename(new) => format!("Use `{new}`."),
             Change::Remove(reason) => format!("Remove `{}`. {reason}", self.name),
-            Change::Health => format!("Use `fallow health {}`.", self.name),
+            Change::HealthInput { config, env } if combined => format!(
+                "To keep one run, set `{env}` or `{config}`. `fallow health` and `fallow audit` accept `{}`.",
+                self.name
+            ),
+            Change::Health | Change::HealthInput { .. } => {
+                format!("Use `fallow health {}`.", self.name)
+            }
         }
     }
 }
@@ -84,7 +114,7 @@ impl RemovedValue {
         let advice = match self.change {
             Change::Rename(new) => format!("Use `{option} {new}`."),
             Change::Remove(reason) => reason.to_owned(),
-            Change::Health => String::new(),
+            Change::Health | Change::HealthInput { .. } => String::new(),
         };
         format!(
             "`{option} {value}` was removed in v4. {advice} {}",
@@ -96,3 +126,20 @@ impl RemovedValue {
 /// The removed variables and their new names.
 pub const VARIABLES: &[(&str, &str)] =
     &[("FALLOW_PRODUCTION_DUPES", "FALLOW_PRODUCTION_DUPLICATION")];
+
+#[cfg(test)]
+mod tests {
+    use super::RemovedOption;
+
+    #[test]
+    fn coverage_hint_names_single_run_inputs_only_without_a_command() {
+        let option = RemovedOption::find("--coverage").expect("coverage row exists");
+        let combined = option.hint(true);
+        assert!(combined.contains("FALLOW_COVERAGE"), "{combined}");
+        assert!(combined.contains("health.coverage"), "{combined}");
+
+        let named = option.hint(false);
+        assert!(!named.contains("FALLOW_COVERAGE"), "{named}");
+        assert!(named.contains("fallow health --coverage"), "{named}");
+    }
+}

@@ -319,7 +319,7 @@ assert_contains "$OUT" "Invalid 'type-aware' input" "sidecar: invalid type-aware
 # typeAware setting in an `extends` base or a parent config counts. A mock CLI
 # stands in for the installed one.
 mkdir -p "$INSTALL_TMP/ta-extends" "$INSTALL_TMP/mock-enabled" \
-  "$INSTALL_TMP/mock-disabled" "$INSTALL_TMP/mock-error"
+  "$INSTALL_TMP/mock-disabled" "$INSTALL_TMP/mock-error" "$INSTALL_TMP/mock-json-error"
 cat > "$INSTALL_TMP/ta-extends/.fallowrc.json" <<'JSON'
 {"extends":["./base.json"]}
 JSON
@@ -339,6 +339,12 @@ write_mock_config_cli "$INSTALL_TMP/mock-enabled" '{"typeAware":{"enabled":true}
 write_mock_config_cli "$INSTALL_TMP/mock-disabled" '{"typeAware":{"enabled":false}}'
 printf '#!/usr/bin/env bash\necho "unrecognized subcommand" >&2\nexit 2\n' > "$INSTALL_TMP/mock-error/fallow"
 chmod +x "$INSTALL_TMP/mock-error/fallow"
+cat > "$INSTALL_TMP/mock-json-error/fallow" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' '{"protocol_version":1,"schema_version":1,"error":true,"message":"Failed to parse .fallowrc.json:\nunknown rule '\''unresolved-imports'\''","exit_code":2}'
+exit 2
+SH
+chmod +x "$INSTALL_TMP/mock-json-error/fallow"
 
 OUT=$(PATH="$INSTALL_TMP/mock-enabled:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-extends" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
 assert_contains "$OUT" "Type-aware sidecar enabled via the project fallow config" "sidecar: auto follows typeAware from an extends base"
@@ -347,7 +353,10 @@ OUT=$(PATH="$INSTALL_TMP/mock-disabled:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-jsonc"
 assert_not_contains "$OUT" "fallow-type-aware@" "sidecar: the resolved config wins over the root config file"
 
 OUT=$(PATH="$INSTALL_TMP/mock-error:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-jsonc" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
-assert_contains "$OUT" "::error::fallow config show could not resolve" "sidecar: config errors stop the install"
+assert_contains "$OUT" "::error::Fallow cannot load the project config. unrecognized subcommand" "sidecar: stderr config errors stop the install with cause"
+
+OUT=$(PATH="$INSTALL_TMP/mock-json-error:$PATH" INPUT_ROOT="$INSTALL_TMP/ta-jsonc" FALLOW_VERSION="" FALLOW_INSTALL_DRY_RUN=true bash "$DIR/../scripts/install.sh" 2>&1)
+assert_contains "$OUT" "::error::Fallow cannot load the project config. Failed to parse .fallowrc.json:%0Aunknown rule 'unresolved-imports'" "sidecar: JSON error envelope message is escaped in annotation"
 
 # Windows cannot start the .mjs sidecar as a program. The CLI then starts Node
 # with the sidecar as its script.
