@@ -1532,6 +1532,9 @@ pub(crate) struct ModuleInfoExtractor {
     pending_typed_react_props: Vec<react_declared_props::PendingTypedReactProps>,
     /// Members of a same-file props type that no component of the type reads.
     react_unread_declared_props: Vec<fallow_types::extract::ReactDeclaredProp>,
+    /// Same-file `(wrapper_name, inner_component)` pairs from `const M = memo(C)`
+    /// / `forwardRef(C)` and `export default memo(C)`.
+    component_wrappers: Vec<(String, String)>,
     /// Angular component/directive inputs harvested from Angular-decorated
     /// classes (`@Input()` decorators and signal `input()` / `model()`
     /// initializers). Accumulated across every Angular class in the module and

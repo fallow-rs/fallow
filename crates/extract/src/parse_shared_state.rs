@@ -206,6 +206,8 @@ fallow_types::flag_set! {
         HAS_TYPE_REFERENCES,
         HAS_VALUE_REFERENCES,
         HAS_NON_EXPORT_SPECIFIER_REFERENCES,
+        HAS_JSX_TAG_REFERENCES,
+        HAS_NON_JSX_TAG_REFERENCES,
     }
 }
 
@@ -268,6 +270,7 @@ pub(super) fn collect_binding_reference_usage<'a>(
         for reference_id in reference_ids {
             flags.record(scoping.get_reference(*reference_id));
             flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
+            flags.insert(BindingReferenceFlags::HAS_NON_JSX_TAG_REFERENCES);
         }
     }
     usage
@@ -288,6 +291,23 @@ fn record_binding_reference(
     ) {
         flags.insert(BindingReferenceFlags::HAS_NON_EXPORT_SPECIFIER_REFERENCES);
     }
+    if is_jsx_tag_reference(nodes, reference.node_id()) {
+        flags.insert(BindingReferenceFlags::HAS_JSX_TAG_REFERENCES);
+    } else {
+        flags.insert(BindingReferenceFlags::HAS_NON_JSX_TAG_REFERENCES);
+    }
+}
+
+/// Whether the reference is a JSX element tag name (`<Comp />` or `<NS.Comp />`).
+fn is_jsx_tag_reference(
+    nodes: &oxc_semantic::AstNodes<'_>,
+    reference: oxc_semantic::NodeId,
+) -> bool {
+    let mut parents = nodes.ancestor_kinds(reference);
+    matches!(
+        parents.find(|kind| !matches!(kind, AstKind::JSXMemberExpression(_))),
+        Some(AstKind::JSXOpeningElement(_) | AstKind::JSXClosingElement(_))
+    )
 }
 
 /// Whether the reference is the root of `import T = ns.T`. The semantic model
@@ -302,6 +322,29 @@ fn is_import_alias_reference(
             parents.find(|kind| !matches!(kind, AstKind::TSQualifiedName(_))),
             Some(AstKind::TSImportEqualsDeclaration(_))
         )
+}
+
+/// The import bindings whose every reference is a JSX tag name (`<Comp />` or
+/// `<NS.Comp />`). A template that reads the binding excludes it.
+pub(super) fn jsx_tag_only_bindings(
+    imports: &[ImportInfo],
+    binding_usage: &rustc_hash::FxHashMap<&str, BindingReferenceFlags>,
+    template_used: &rustc_hash::FxHashSet<String>,
+) -> Vec<String> {
+    let mut names: Vec<String> = imports
+        .iter()
+        .filter(|import| {
+            binding_usage.get(import.local_name()).is_some_and(|flags| {
+                flags.contains(BindingReferenceFlags::FOUND)
+                    && flags.contains(BindingReferenceFlags::HAS_JSX_TAG_REFERENCES)
+                    && !flags.contains(BindingReferenceFlags::HAS_NON_JSX_TAG_REFERENCES)
+            }) && !template_used.contains(import.local_name())
+        })
+        .map(|import| import.local_name().to_owned())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 /// The import bindings whose every reference is the local name of an

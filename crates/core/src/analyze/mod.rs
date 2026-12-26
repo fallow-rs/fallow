@@ -157,7 +157,9 @@ use unused_catalog::{
 use unused_component_emit::find_unused_component_emits;
 use unused_component_input::find_unused_component_inputs;
 use unused_component_output::find_unused_component_outputs;
-use unused_component_prop::{find_unused_component_props, find_unused_react_props};
+use unused_component_prop::{
+    ReactPropScanInput, find_unused_component_props, find_unused_react_props,
+};
 use unused_deps::{
     UnlistedDependencyInput, find_dev_dependencies_in_production, find_test_only_dependencies,
     find_type_only_dependencies, find_unlisted_dependencies, find_unresolved_imports,
@@ -1087,13 +1089,15 @@ fn append_react_unused_component_prop_findings(input: &mut FrameworkSpecificFind
     // React/Preact arm: another producer of the SAME finding kind, emitting into
     // the same vector. Gated on `react` / `react-dom` / `next` / `preact` inside
     // the producer.
-    let react = find_unused_react_props(
-        input.graph,
-        input.modules,
-        input.declared_deps,
-        input.line_offsets_by_file,
-        input.config.unused_component_props_ignore.as_ref(),
-    );
+    let react = find_unused_react_props(&ReactPropScanInput {
+        graph: input.graph,
+        modules: input.modules,
+        resolved_modules: input.resolved_modules,
+        declared_deps: input.declared_deps,
+        public_api_entry_points: input.public_api_entry_points,
+        line_offsets_by_file: input.line_offsets_by_file,
+        config: input.config,
+    });
     input.results.unused_component_props_exempted += react.exempted;
     if react.components_scanned > 0 {
         // Observability: make a silent dep-gate or silent abstain visible (a

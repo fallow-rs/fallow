@@ -68,7 +68,37 @@ impl ModuleInfoExtractor {
                         wrapper_props_type,
                     },
                 );
+            } else if matches!(init.get_inner_expression(), Expression::CallExpression(_))
+                && let Expression::Identifier(target) = unwrap_component(init).component
+                && target.name.as_str() != name
+            {
+                self.component_wrappers
+                    .push((name.to_string(), target.name.to_string()));
             }
+        }
+    }
+
+    /// Record `export default memo(Inner)` / `export default forwardRef(Inner)`
+    /// so entry-point exposure of `default` protects `Inner` without silencing
+    /// unrelated local components in the same file.
+    pub(crate) fn react_record_default_export_wrapper(
+        &mut self,
+        decl: &ExportDefaultDeclaration<'_>,
+    ) {
+        if !self
+            .flags
+            .contains(crate::visitor::VisitorFlags::JSX_CAPABLE)
+        {
+            return;
+        }
+        let Some(expr) = decl.declaration.as_expression() else {
+            return;
+        };
+        if matches!(expr.get_inner_expression(), Expression::CallExpression(_))
+            && let Expression::Identifier(target) = unwrap_component(expr).component
+        {
+            self.component_wrappers
+                .push(("default".to_string(), target.name.to_string()));
         }
     }
 

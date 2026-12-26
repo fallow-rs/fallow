@@ -285,6 +285,8 @@ impl ModuleInfoExtractor {
                 react_unread_declared_props: self.react_unread_declared_props,
                 hook_uses: self.hook_uses,
                 render_edges: self.render_edges,
+                jsx_tag_only_import_bindings: Vec::new(),
+                component_wrappers: self.component_wrappers,
             }
             .into_option(),
             resolver_facts: fallow_types::extract::ResolverExtras {

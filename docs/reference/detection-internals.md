@@ -250,9 +250,11 @@ error by suppressing a downstream detector.
   they need the syntax tree
   ([extraction internals](extract-internals.md#unread-members-of-a-react-props-type)).
   The analyzer skips `react_props` rows with the source `TypeMember`, so each
-  prop has one finding. It also skips a component that is exported where it is
-  declared. For the second fact, one such component in `type_components` is
-  sufficient, in each source order. `unusedComponentProps.ignorePattern` matches the local name: the
+  prop has one finding. It also skips a component that a package or framework
+  entry point exposes, carries a retained visibility tag, has a cross-file value
+  use outside JSX tags, or is an unused export with no local render. For the
+  second fact, one such component in `type_components` is sufficient, in each
+  source order. `unusedComponentProps.ignorePattern` matches the local name: the
   destructure alias, the prop name, or the props parameter. Prop drilling,
   duplicate prop shapes and the component context read `react_props` only.
 - Duplication: `crates/engine/src/duplication.rs` and
