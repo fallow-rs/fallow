@@ -58,10 +58,10 @@ companion. Use `bun run fallow` or `bunx fallow`.
 
 pnpm with `enableGlobalVirtualStore: true` also puts each package in its own
 directory of a shared store. The launcher uses the same rule as for Bun, so a
-direct call of `node_modules/.bin/fallow` finds the companion with pnpm 10 and
-11. The command of pnpm 12 starts `fallow` by its path in the store. That path
-does not name the project, so the direct call does not find the companion. Use
-`pnpm exec fallow` with pnpm 12.
+direct call of `node_modules/.bin/fallow` finds the companion with pnpm 10, 11,
+and 12. With pnpm 12, the shim passes the project path through `NODE_PATH` when
+`extendNodePath` is enabled (the default). When `extendNodePath` is disabled,
+use `pnpm exec fallow`.
 
 The type checker reads the package files of a pnpm global virtual store only
 when a dependency link in a `node_modules` directory of the project leads into

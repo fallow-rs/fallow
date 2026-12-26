@@ -877,7 +877,7 @@ fn project_package_manager(root: &Path) -> fallow_config::PackageManager {
 }
 
 /// A pnpm project that already has the companion needs another way to start
-/// Fallow, not an install. With the global virtual store of pnpm 12, a direct
+/// Fallow, not an install. With pnpm 12 and `extendNodePath: false`, a direct
 /// call of `node_modules/.bin/fallow` does not find the companion.
 fn type_aware_companion_remediation(root: &Path) -> DoctorRemediation {
     let version = env!("CARGO_PKG_VERSION");
