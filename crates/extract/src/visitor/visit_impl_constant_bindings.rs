@@ -24,7 +24,11 @@ use crate::template_usage::StaticSinkValue;
 
 use super::super::ModuleInfoExtractor;
 use super::unwrap_static_expr;
-use super::visit_param_sources::trpc_named_handler;
+use super::visit_helpers::TRPC_INPUT_SOURCE;
+use super::visit_node_runtime::{OrpcBindingKind, ScopedApiBinding};
+use super::visit_param_sources::{
+    NamedRpcHandlerKind, OrpcNamedHandlerMatch, classify_orpc_named_handler, trpc_named_handler,
+};
 
 /// The value of a function-scope `const` that cannot carry caller input.
 #[derive(Debug, Clone)]
@@ -77,11 +81,36 @@ impl ConstantBindings {
 /// `for...in` or `for...of` head, a destructuring assignment, a write through
 /// a TypeScript wrapper such as `(x as T) = v`, or a `var` declaration.
 ///
-/// The same walk collects the named tRPC handlers, because a handler can be
-/// declared before the call that passes it. One walk serves both sets.
+/// The same walk collects the named tRPC and oRPC handlers, because a handler
+/// can be declared before the call that passes it. One walk serves both sets.
 struct ProgramNameFacts<'s> {
     written: &'s mut FxHashSet<String>,
-    trpc_handlers: &'s mut FxHashSet<String>,
+    named_rpc_handlers: &'s mut FxHashMap<String, NamedRpcHandlerKind>,
+    orpc_bindings: &'s FxHashMap<String, Vec<ScopedApiBinding<OrpcBindingKind>>>,
+    shadowed: Vec<FxHashSet<String>>,
+}
+
+impl ProgramNameFacts<'_> {
+    fn is_shadowed(&self, name: &str) -> bool {
+        self.shadowed.iter().any(|frame| frame.contains(name))
+    }
+
+    fn push_param_frame(
+        &mut self,
+        func_id: Option<&BindingIdentifier<'_>>,
+        params: &FormalParameters<'_>,
+    ) {
+        let mut frame = FxHashSet::default();
+        if let Some(id) = func_id {
+            frame.insert(id.name.to_string());
+        }
+        for param in &params.items {
+            for id in param.pattern.get_binding_identifiers() {
+                frame.insert(id.name.to_string());
+            }
+        }
+        self.shadowed.push(frame);
+    }
 }
 
 fn wrapped_identifier<'b>(expr: &'b Expression<'_>) -> Option<&'b str> {
@@ -131,28 +160,95 @@ impl<'a> Visit<'a> for ProgramNameFacts<'_> {
                 }
             }
         }
+        if let Some(frame) = self.shadowed.last_mut() {
+            for declarator in &declaration.declarations {
+                for id in declarator.id.get_binding_identifiers() {
+                    frame.insert(id.name.to_string());
+                }
+            }
+        }
         walk::walk_variable_declaration(self, declaration);
     }
 
+    fn visit_function(&mut self, func: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        if self.orpc_bindings.is_empty() {
+            walk::walk_function(self, func, flags);
+            return;
+        }
+        self.push_param_frame(func.id.as_ref(), &func.params);
+        walk::walk_function(self, func, flags);
+        self.shadowed.pop();
+    }
+
+    fn visit_arrow_function_expression(&mut self, expr: &ArrowFunctionExpression<'a>) {
+        if self.orpc_bindings.is_empty() {
+            walk::walk_arrow_function_expression(self, expr);
+            return;
+        }
+        self.push_param_frame(None, &expr.params);
+        walk::walk_arrow_function_expression(self, expr);
+        self.shadowed.pop();
+    }
+
+    fn visit_block_statement(&mut self, block: &BlockStatement<'a>) {
+        if self.orpc_bindings.is_empty() {
+            walk::walk_block_statement(self, block);
+            return;
+        }
+        self.shadowed.push(FxHashSet::default());
+        walk::walk_block_statement(self, block);
+        self.shadowed.pop();
+    }
+
+    fn visit_catch_clause(&mut self, clause: &CatchClause<'a>) {
+        if self.orpc_bindings.is_empty() {
+            walk::walk_catch_clause(self, clause);
+            return;
+        }
+        let mut frame = FxHashSet::default();
+        if let Some(param) = &clause.param {
+            for id in param.pattern.get_binding_identifiers() {
+                frame.insert(id.name.to_string());
+            }
+        }
+        self.shadowed.push(frame);
+        walk::walk_catch_clause(self, clause);
+        self.shadowed.pop();
+    }
+
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
-        if let Some(handler) = trpc_named_handler(call) {
-            self.trpc_handlers.insert(handler.to_string());
+        match classify_orpc_named_handler(call, self.orpc_bindings, &|name| self.is_shadowed(name))
+        {
+            OrpcNamedHandlerMatch::Handler(handler, kind) => {
+                self.named_rpc_handlers.insert(handler.to_string(), kind);
+            }
+            OrpcNamedHandlerMatch::OrpcIgnored => {}
+            OrpcNamedHandlerMatch::NotOrpc => {
+                if let Some(handler) = trpc_named_handler(call) {
+                    self.named_rpc_handlers.insert(
+                        handler.to_string(),
+                        NamedRpcHandlerKind::InputObject(TRPC_INPUT_SOURCE),
+                    );
+                }
+            }
         }
         walk::walk_call_expression(self, call);
     }
 }
 
 impl ModuleInfoExtractor {
-    /// Record the names that `program` writes and the named tRPC handlers.
-    /// An SFC visits several programs with one extractor, so the set of
-    /// written names keeps the names of each.
+    /// Record the names that `program` writes and the named tRPC and oRPC
+    /// handlers. An SFC visits several programs with one extractor, so the set
+    /// of written names keeps the names of each.
     pub(in crate::visitor) fn record_program_name_facts(&mut self, program: &Program<'_>) {
         if self.flags.contains(VisitorFlags::SKIP_SECURITY) {
             return;
         }
         ProgramNameFacts {
             written: &mut self.constant_bindings.written,
-            trpc_handlers: &mut self.trpc_named_handlers,
+            named_rpc_handlers: &mut self.named_rpc_handlers,
+            orpc_bindings: &self.const_specifiers.orpc_bindings,
+            shadowed: Vec::new(),
         }
         .visit_program(program);
     }

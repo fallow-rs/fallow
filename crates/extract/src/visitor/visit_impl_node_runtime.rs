@@ -36,7 +36,7 @@ mod visit_vite_config;
 pub(in crate::visitor) use visit_babel_core::BabelCoreBindingKind;
 pub(in crate::visitor) use visit_esbuild_entries::EsbuildBindingKind;
 pub(in crate::visitor) use visit_kit_resolver::{KitResolverArgumentUse, KitResolverBindingKind};
-pub(in crate::visitor) use visit_orpc::OrpcBindingKind;
+pub(in crate::visitor) use visit_orpc::{OrpcBindingKind, top_level_orpc_expression_kind};
 pub(in crate::visitor) use visit_vite_config::{ScopedApiBinding, ViteBindingKind};
 
 /// Incremental cache of whether the current module imports or requires

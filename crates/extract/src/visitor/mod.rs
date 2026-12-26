@@ -1350,8 +1350,8 @@ pub(crate) struct ModuleInfoExtractor {
     param_object_sources: Vec<ParamObjectFrame>,
     /// Pending parameter-object sources keyed by callback `span.start`.
     pending_param_object_sources: FxHashMap<u32, (String, &'static str, &'static str)>,
-    /// Module-scope identifiers passed as tRPC procedure handler callbacks.
-    trpc_named_handlers: FxHashSet<String>,
+    /// Module-scope identifiers passed as tRPC or oRPC handler/middleware callbacks.
+    named_rpc_handlers: FxHashMap<String, visit_impl::NamedRpcHandlerKind>,
     /// Direct sink arguments recognized as sanitizer calls.
     sanitized_sink_args: Vec<SanitizedSinkArg>,
     /// Defensive control call sites for security surface output.

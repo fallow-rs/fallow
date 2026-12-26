@@ -9,7 +9,7 @@ use fallow_types::extract::TaintedBinding;
 mod visit_env_reads;
 
 use super::super::{ModuleInfoExtractor, extract_destructured_names};
-use super::visit_param_sources::last_inline_handler;
+use super::visit_param_sources::{first_inline_handler, last_inline_handler};
 use super::visit_security_sinks::canonical_call::CallForm;
 use super::{
     DIRECT_TAINT_HOP, FRAMEWORK_REQUEST_SOURCE, GRAPHQL_ARGS_SOURCE, MAX_TAINT_BINDING_HOPS,
@@ -261,7 +261,7 @@ impl ModuleInfoExtractor {
         self.record_param_source_at_index(params, 0, source_path);
     }
 
-    fn record_param_source_at_index(
+    pub(super) fn record_param_source_at_index(
         &mut self,
         params: &FormalParameters<'_>,
         index: usize,
@@ -457,6 +457,18 @@ impl ModuleInfoExtractor {
         let Some(method) = callee_method_name(&call.callee, callee_path.as_deref()) else {
             return;
         };
+        if self.is_orpc_procedure_call(call) {
+            if let Some((params, span_start)) = last_inline_handler(&call.arguments) {
+                self.register_input_handler_params(params, span_start, ORPC_INPUT_SOURCE);
+            }
+            return;
+        }
+        if self.is_orpc_middleware_call(call) {
+            if let Some((params, _)) = first_inline_handler(&call.arguments) {
+                self.record_param_source_at_index(params, 1, ORPC_INPUT_SOURCE);
+            }
+            return;
+        }
         if is_trpc_procedure_method(method) && is_trpc_procedure_callee(&call.callee, method) {
             if let Some((params, span_start)) = last_inline_handler(&call.arguments) {
                 self.register_input_handler_params(params, span_start, TRPC_INPUT_SOURCE);
@@ -485,12 +497,6 @@ impl ModuleInfoExtractor {
             && let Some(params) = last_callback_params(&call.arguments)
         {
             self.record_first_param_source(params, MCP_TOOL_INPUT_SOURCE);
-            return;
-        }
-        if self.is_orpc_procedure_call(call)
-            && let Some((params, span_start)) = last_inline_handler(&call.arguments)
-        {
-            self.register_input_handler_params(params, span_start, ORPC_INPUT_SOURCE);
         }
     }
 

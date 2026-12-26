@@ -616,7 +616,7 @@ impl ModuleInfoExtractor {
             self.record_tainted_destructure_bindings(pattern, init);
             self.record_chained_tainted_destructure_bindings(pattern, init);
         } else if let BindingPattern::BindingIdentifier(id) = &declarator.id {
-            self.register_trpc_named_handler_declarator(id.name.as_str(), init);
+            self.register_named_rpc_handler_declarator(id.name.as_str(), init);
             self.capture_math_random_context_sink(id.name.as_str(), init, declarator.span);
             self.capture_hardcoded_secret_literal_sink(id.name.as_str(), init, declarator.span);
             let risky_pattern = if decl.kind == VariableDeclarationKind::Const {

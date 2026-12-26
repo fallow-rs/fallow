@@ -732,6 +732,79 @@ fn trpc_procedure_param_object_bindings_and_destructuring() {
     );
 }
 
+#[test]
+fn trpc_standalone_middleware_tracks_param_object_destructured_and_named_callbacks() {
+    let info = parse_ts(
+        r"
+        import { initTRPC } from '@trpc/server';
+        import { exec } from 'node:child_process';
+
+        const t = initTRPC.create();
+
+        function runMw(opts) {
+            exec(opts.input.cmd);
+            return opts.next();
+        }
+
+        export const mwParamObj = t.middleware((opts) => {
+            exec(opts.input.cmd);
+            return opts.next();
+        });
+        export const mwDestructured = t.middleware(({ input, next }) => {
+            exec(input.cmd);
+            return next();
+        });
+        export const mwNamed = t.middleware(runMw);
+        export const mwCtxOnly = t.middleware((opts) => {
+            exec(opts.ctx.cmd);
+            return opts.next();
+        });
+        ",
+    );
+    let trpc_sinks: Vec<_> = info
+        .security_sinks()
+        .iter()
+        .filter(|s| s.arg_source_paths.iter().any(|p| p == "trpc.input"))
+        .collect();
+    assert_eq!(
+        trpc_sinks.len(),
+        2,
+        "expected 2 trpc.input sinks (mwParamObj and mwNamed), got {}: {:#?}",
+        trpc_sinks.len(),
+        info.security_sinks()
+    );
+    assert!(
+        info.tainted_bindings()
+            .iter()
+            .any(|b| b.local == "input" && b.source_path == "trpc.input"),
+        "expected destructured input binding from t.middleware"
+    );
+}
+
+#[test]
+fn non_trpc_middleware_receivers_stay_silent() {
+    let info = parse_ts(
+        r"
+        import { exec } from 'node:child_process';
+
+        export const a = pipeline.middleware((ctx) => exec(ctx.input.cmd));
+        export const b = builder.middleware(({ input }) => exec(input));
+        ",
+    );
+    assert!(
+        info.security_sinks()
+            .iter()
+            .all(|s| s.arg_source_paths.iter().all(|p| p != "trpc.input")),
+        "unrelated .middleware receiver must not emit trpc.input sink"
+    );
+    assert!(
+        info.tainted_bindings()
+            .iter()
+            .all(|b| b.source_path != "trpc.input"),
+        "unrelated .middleware receiver must not emit trpc.input binding"
+    );
+}
+
 /// Issue #1843: dense minified bundles reuse short identifiers across thousands
 /// of scopes, so the module-wide, name-keyed `tainted_bindings` set grew
 /// super-linearly (the O(n) dedup + per-ident chain scans compounding into a
