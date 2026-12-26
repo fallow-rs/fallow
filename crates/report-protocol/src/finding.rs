@@ -1,0 +1,305 @@
+//! Shared language-neutral finding, location, and action types.
+//!
+//! These types define the Phase 0 target shape for language-neutral findings.
+//! No existing v1 analyzer report emits [`Finding`] yet, and [`Finding`] does
+//! not parse legacy v1 `findings[]` rows directly.
+
+use serde::{Deserialize, Serialize};
+
+/// Severity level of a finding.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    /// A finding that fails an error-level gate.
+    Error,
+    /// A finding that warns without failing an error-only gate.
+    Warn,
+    /// An informational finding.
+    Info,
+}
+
+/// Analysis category that produced a finding or report.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum AnalysisKind {
+    /// Dead-code and unused-symbol analysis.
+    DeadCode,
+    /// Code-duplication analysis.
+    Duplication,
+    /// Code-health and complexity analysis.
+    Health,
+    /// Architecture boundary and cycle analysis.
+    Architecture,
+    /// Security candidate analysis.
+    Security,
+    /// Mutation testing analysis.
+    Mutation,
+    /// Runtime coverage analysis.
+    Coverage,
+    /// Feature-flag analysis.
+    Flags,
+}
+
+/// Source language of a finding.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// TypeScript source code.
+    TypeScript,
+    /// JavaScript source code.
+    JavaScript,
+    /// Rust source code.
+    Rust,
+    /// Another source language not listed as a dedicated variant.
+    #[serde(other)]
+    Other,
+}
+
+/// Source location of a finding.
+///
+/// Line numbers are 1-based and column numbers are 0-based UTF-8 byte offsets.
+/// When end coordinates are present, `(line, col)..(end_line, end_col)` forms a
+/// half-open range with an exclusive end column.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Location {
+    /// File path relative to the project root, with `/` separators.
+    pub path: String,
+    /// One-based start line number, when the finding points to a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// Zero-based UTF-8 byte column offset on `line`, when the finding points to a column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col: Option<u32>,
+    /// One-based end line number, when the finding spans a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    /// Zero-based exclusive UTF-8 byte column offset on `end_line`, when the finding spans a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_col: Option<u32>,
+}
+
+impl Location {
+    /// Build a file-level location with no line or column numbers.
+    #[must_use]
+    pub fn file(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            line: None,
+            col: None,
+            end_line: None,
+            end_col: None,
+        }
+    }
+
+    /// Build a point location with a line and column.
+    #[must_use]
+    pub fn line_col(path: impl Into<String>, line: u32, col: u32) -> Self {
+        Self {
+            path: path.into(),
+            line: Some(line),
+            col: Some(col),
+            end_line: None,
+            end_col: None,
+        }
+    }
+
+    /// Attach an end line and column to form a range location.
+    #[must_use]
+    pub const fn with_end(mut self, end_line: u32, end_col: u32) -> Self {
+        self.end_line = Some(end_line);
+        self.end_col = Some(end_col);
+        self
+    }
+}
+
+/// A line-and-column text replacement in a single file.
+///
+/// Line numbers are 1-based and column numbers are 0-based UTF-8 byte offsets.
+/// The range `(start_line, start_col)..(end_line, end_col)` is half-open: the
+/// start position is inclusive and the end position is exclusive. Equal start
+/// and end coordinates represent an insertion.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TextEdit {
+    /// File path relative to the project root, with `/` separators.
+    pub path: String,
+    /// One-based start line of the range to replace.
+    pub start_line: u32,
+    /// Zero-based inclusive UTF-8 byte column offset on `start_line`.
+    pub start_col: u32,
+    /// One-based end line of the range to replace.
+    pub end_line: u32,
+    /// Zero-based exclusive UTF-8 byte column offset on `end_line`.
+    pub end_col: u32,
+    /// Replacement text to write over the range.
+    pub replacement: String,
+}
+
+impl TextEdit {
+    /// Build a text edit over a line-and-column range.
+    #[must_use]
+    pub fn new(
+        path: impl Into<String>,
+        start_line: u32,
+        start_col: u32,
+        end_line: u32,
+        end_col: u32,
+        replacement: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+            replacement: replacement.into(),
+        }
+    }
+}
+
+/// A remediation or suppression action attached to a finding.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Action {
+    /// Kebab-case action identifier, serialized as `"type"`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// True when the tool can apply this action automatically.
+    pub auto_fixable: bool,
+    /// Human-readable description of the action.
+    pub description: String,
+    /// Optional context note explaining caveats or manual steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Optional inline suppression comment to insert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    /// Concrete source edits that apply this action, when available.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<TextEdit>,
+}
+
+impl Action {
+    /// Build an action with its type identifier, auto-fix flag, and description.
+    #[must_use]
+    pub fn new(
+        kind: impl Into<String>,
+        auto_fixable: bool,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            kind: kind.into(),
+            auto_fixable,
+            description: description.into(),
+            note: None,
+            comment: None,
+            edits: Vec::new(),
+        }
+    }
+
+    /// Attach a context note to this action.
+    #[must_use]
+    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    /// Attach an inline suppression comment to this action.
+    #[must_use]
+    pub fn with_comment(mut self, comment: impl Into<String>) -> Self {
+        self.comment = Some(comment.into());
+        self
+    }
+
+    /// Attach source text edits to this action.
+    #[must_use]
+    pub fn with_edits(mut self, edits: Vec<TextEdit>) -> Self {
+        self.edits = edits;
+        self
+    }
+}
+
+/// A language-neutral finding emitted by a fallow analyzer.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Finding {
+    /// Stable identifier for this finding.
+    pub finding_id: String,
+    /// Canonical rule identifier, such as `"unused-export"`.
+    pub rule: String,
+    /// Effective severity of this finding.
+    pub severity: Severity,
+    /// Analysis category that produced this finding.
+    pub analysis: AnalysisKind,
+    /// Source language of the analyzed file, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
+    /// Human-readable message describing the finding.
+    pub message: String,
+    /// Primary source location of the finding.
+    pub location: Location,
+    /// Remediation and suppression actions for this finding.
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    /// True when the finding was introduced by the current change set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced: Option<bool>,
+}
+
+impl Finding {
+    /// Build a finding with its required identity, rule, severity, analysis
+    /// kind, message, and source location.
+    #[must_use]
+    pub fn new(
+        finding_id: impl Into<String>,
+        rule: impl Into<String>,
+        severity: Severity,
+        analysis: AnalysisKind,
+        message: impl Into<String>,
+        location: Location,
+    ) -> Self {
+        Self {
+            finding_id: finding_id.into(),
+            rule: rule.into(),
+            severity,
+            analysis,
+            language: None,
+            message: message.into(),
+            location,
+            actions: Vec::new(),
+            introduced: None,
+        }
+    }
+
+    /// Set the source language of this finding.
+    #[must_use]
+    pub const fn with_language(mut self, language: Language) -> Self {
+        self.language = Some(language);
+        self
+    }
+
+    /// Attach remediation or suppression actions to this finding.
+    #[must_use]
+    pub fn with_actions(mut self, actions: Vec<Action>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// Mark whether this finding was introduced by the current change set.
+    #[must_use]
+    pub const fn with_introduced(mut self, introduced: bool) -> Self {
+        self.introduced = Some(introduced);
+        self
+    }
+}
