@@ -495,7 +495,12 @@ fn discover_analysis_entry_points(
     let t = Instant::now();
     let (mut entry_points, spans) = discover_all_entry_points(input, modules);
     let (contract_credits, contract_consumer_only_files) =
-        seed_contract_consumer_entries(input, modules, &mut entry_points);
+        analyze::contract_consumers::seed_contract_consumer_entries(
+            input.config,
+            input.files,
+            modules,
+            &mut entry_points,
+        );
     if !contract_credits.is_empty() {
         entry_points = entry_points.dedup();
     }
@@ -1068,41 +1073,6 @@ fn discover_all_entry_points(
     let deduped = entry_points.dedup();
     spans.dedup_ms = split_ms(&mut mark);
     (deduped, spans)
-}
-
-fn seed_contract_consumer_entries(
-    input: &AnalysisCoreSharedInput<'_>,
-    modules: &[extract::ModuleInfo],
-    entry_points: &mut discover::CategorizedEntryPoints,
-) -> (
-    analyze::contract_consumers::ContractConsumerCredits,
-    FxHashSet<discover::FileId>,
-) {
-    let contract_credits = analyze::contract_consumers::collect_contract_consumer_credits(
-        input.config,
-        input.files,
-        modules,
-    );
-    let mut contract_consumer_only_files = FxHashSet::default();
-    if contract_credits.is_empty() {
-        return (contract_credits, contract_consumer_only_files);
-    }
-    let existing_paths: FxHashSet<std::path::PathBuf> =
-        entry_points.all.iter().map(|ep| ep.path.clone()).collect();
-    let mut contract_entries = Vec::new();
-    for &file_id in contract_credits.credited_files() {
-        if let Some(file) = input.files.get(file_id.0 as usize) {
-            if !existing_paths.contains(&file.path) {
-                contract_consumer_only_files.insert(file_id);
-            }
-            contract_entries.push(discover::EntryPoint {
-                path: file.path.clone(),
-                source: discover::EntryPointSource::ContractConsumer,
-            });
-        }
-    }
-    entry_points.extend_runtime(contract_entries);
-    (contract_credits, contract_consumer_only_files)
 }
 
 /// Elapsed milliseconds since `mark`, resetting `mark` to now.

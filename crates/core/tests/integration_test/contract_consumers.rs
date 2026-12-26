@@ -461,3 +461,143 @@ fn empty_contract_consumers_keeps_default_behavior() {
         vec!["src/routes/users.ts".to_string()]
     );
 }
+
+#[test]
+fn type_only_exports_matching_operation_id_are_not_credited() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"types-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            (
+                "src/index.ts",
+                r#"
+import { usedType } from "./dto";
+export const boot = usedType;
+"#,
+            ),
+            ("openapi.json", OPENAPI_JSON),
+            (
+                "src/routes/orders.ts",
+                "export async function createOrder() { return {}; }\n",
+            ),
+            (
+                "src/dto.ts",
+                r"
+export const usedType = 1;
+export interface CreateOrder { id: string; }
+",
+            ),
+            (
+                "src/orphan_types.ts",
+                "export type CreateOrder = { id: string };\n",
+            ),
+            (
+                "crates/cli/src/main.rs",
+                "pub fn run(c: &Client) { c.create_order(); }\n",
+            ),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec!["crates/**/*.rs".to_string()],
+            handlers: vec![],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert_eq!(
+        rel_unused_files(root, &results),
+        vec!["src/orphan_types.ts".to_string()],
+        "type-only file must not become a credited entry point"
+    );
+    let mut unused_types: Vec<(String, String)> = results
+        .unused_types
+        .iter()
+        .map(|item| {
+            let rel = item
+                .export
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&item.export.path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            (rel, item.export.export_name.clone())
+        })
+        .collect();
+    unused_types.sort();
+    assert_eq!(
+        unused_types,
+        vec![("src/dto.ts".to_string(), "CreateOrder".to_string())],
+        "type-only export with same name as credited operation must still be reported as unused-type"
+    );
+}
+
+#[test]
+fn clients_negation_glob_excludes_generated_sdk_from_crediting() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"name":"negation-api","private":true,"type":"module","main":"src/index.ts"}"#,
+            ),
+            ("src/index.ts", "export const boot = true;\n"),
+            ("openapi.json", OPENAPI_JSON),
+            (
+                "src/routes/handlers.ts",
+                r"
+export async function getUserProfile() { return {}; }
+export async function deleteLegacyAccount() { return {}; }
+",
+            ),
+            (
+                "ios/App/Profile.swift",
+                "func load() { client.getUserProfile() }\n",
+            ),
+            (
+                "ios/Generated/OpenApiClient.swift",
+                r"
+protocol OpenApiClient {
+    func getUserProfile()
+    func deleteLegacyAccount()
+}
+",
+            ),
+        ],
+    );
+
+    let config = config_with_consumers(
+        root,
+        vec![ContractConsumerConfig {
+            spec: "openapi.json".to_string(),
+            clients: vec![
+                "ios/**/*.swift".to_string(),
+                "!ios/Generated/**".to_string(),
+            ],
+            handlers: vec!["src/routes/**/*.ts".to_string()],
+        }],
+    );
+
+    let results = crate::run(&config).expect("analysis");
+    assert!(rel_unused_files(root, &results).is_empty());
+    assert_eq!(
+        unused_export_pairs(root, &results),
+        vec![(
+            "src/routes/handlers.ts".to_string(),
+            "deleteLegacyAccount".to_string()
+        )],
+        "generated SDK declarations excluded via negation glob must not credit unreferenced operations"
+    );
+}

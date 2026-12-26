@@ -519,27 +519,6 @@ pub(super) struct UnusedExportInput<'a> {
     pub(super) contract_credits: Option<&'a super::contract_consumers::ContractConsumerCredits>,
 }
 
-/// Find exports that are never imported by other files.
-#[cfg(test)]
-pub fn find_unused_exports(
-    graph: &ModuleGraph,
-    modules: &[ModuleInfo],
-    config: &ResolvedConfig,
-    plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
-    suppressions: &SuppressionContext<'_>,
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-) -> (Vec<UnusedExport>, Vec<UnusedExport>, Vec<StaleSuppression>) {
-    find_unused_exports_with_input(UnusedExportInput {
-        graph,
-        modules,
-        config,
-        plugin_result,
-        suppressions,
-        line_offsets_by_file,
-        contract_credits: None,
-    })
-}
-
 /// Find exports that are never imported by other files, honoring optional
 /// OpenAPI `contractConsumers` export credits.
 pub(super) fn find_unused_exports_with_input(

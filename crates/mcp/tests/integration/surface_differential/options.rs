@@ -19,6 +19,11 @@ use super::surfaces::{self, Mcp, Row};
 type Case = (&'static str, &'static str, &'static str);
 
 const CASES: &[Case] = &[
+    (
+        "contractConsumers",
+        r#"[{"spec":"openapi.json","clients":["ios/**/*.swift"],"handlers":["src/routes/**/*.ts"]}]"#,
+        "dead-code",
+    ),
     ("duplication.minTokens", "120", "duplication"),
     ("duplication.near", "true", "duplication"),
     ("duplication.skipLocal", "true", "duplication"),
@@ -170,6 +175,18 @@ fn project() -> Project {
         "import { spare } from './lib';\nconsole.log(spare);\n",
     );
     project.file("src/orphan.ts", "export const orphan = true;\n");
+    project.file(
+        "openapi.json",
+        r#"{"openapi":"3.0.3","paths":{"/users/{id}":{"get":{"operationId":"getUserProfile"}}}}"#,
+    );
+    project.file(
+        "src/routes/users.ts",
+        "export async function getUserProfile() { return {}; }\n",
+    );
+    project.file(
+        "ios/Client.swift",
+        "func load() { client.getUserProfile() }\n",
+    );
 
     let mut branchy = String::from("export function branchy(n: number): number {\n");
     for index in 0..12 {
