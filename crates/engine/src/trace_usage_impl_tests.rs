@@ -924,3 +924,96 @@ fn a_page_boundary_keeps_sites_that_differ_only_in_member_or_local_name() {
         .collect();
     assert_eq!(members, ["dispatch", "getState"]);
 }
+
+#[test]
+fn local_loader_helper_dynamic_import_is_counted_once_and_paginates() {
+    let project = Project::new(&[(
+        "src/loader.ts",
+        "const load = () => import('pkg');\n\
+         const loadSub = () => import('pkg/sub');\n\
+         export async function run() {\n\
+           const { a } = await load();\n\
+           const { b } = await load();\n\
+           const { c } = await loadSub();\n\
+           return [a, b, c];\n\
+         }\n",
+    )]);
+    let usage = project.usage(&counts_only()).unwrap();
+    assert_eq!(usage.unresolved.dynamic_import, 2, "{usage:#?}");
+
+    let mut lines = Vec::new();
+    let mut cursor = None;
+    loop {
+        let query =
+            DependencyUsageQuery::new(Vec::new(), Some(SitePageRequest { limit: 1, cursor }), None)
+                .unwrap();
+        let current = project.usage(&query).unwrap().sites.unwrap();
+        assert_eq!(current.total, 2, "{current:#?}");
+        assert_eq!(current.items.len(), 1, "{current:#?}");
+        assert_eq!(current.items[0].kind, UsageSiteKind::DynamicImport);
+        lines.push(current.items[0].line);
+        match current.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(lines, vec![1, 2]);
+}
+
+#[test]
+fn dynamic_import_dedup_keeps_empty_spans_and_distinct_sources() {
+    use fallow_types::extract::DynamicImportInfo;
+    use oxc_span::Span;
+
+    let dynamic = |source: &str, span: Span, names: &[&str]| DynamicImportInfo {
+        source: source.to_owned(),
+        span,
+        destructured_names: names.iter().map(|&n| n.to_owned()).collect(),
+        destructured_locals: Vec::new(),
+        local_name: None,
+        is_speculative: false,
+        value_escapes: false,
+    };
+
+    let root = Path::new(ROOT);
+    let path = root.join("src/loader.ts");
+    let mut module = ModuleInfo::empty(FileId(0));
+    module.line_offsets = vec![0].into();
+    module.dynamic_imports = vec![
+        dynamic("pkg", Span::new(0, 0), &["a"]),
+        dynamic("pkg", Span::new(0, 0), &["b"]),
+        dynamic("pkg/a", Span::new(10, 30), &["x"]),
+        dynamic("pkg/b", Span::new(10, 30), &["y"]),
+        dynamic("pkg", Span::new(40, 60), &["c"]),
+        dynamic("pkg", Span::new(40, 60), &["d"]),
+    ];
+
+    let resolved = vec![ResolvedModule {
+        file_id: FileId(0),
+        path: path.clone(),
+        ..Default::default()
+    }];
+    let discovered = vec![DiscoveredFile {
+        id: FileId(0),
+        path: path.clone(),
+        size_bytes: 100,
+    }];
+    let entry_points = vec![EntryPoint {
+        path,
+        source: EntryPointSource::PackageJsonMain,
+    }];
+    let graph = ModuleGraph::build(&resolved, &entry_points, &discovered);
+
+    let query = DependencyUsageQuery::new(
+        Vec::new(),
+        Some(SitePageRequest {
+            limit: 50,
+            cursor: None,
+        }),
+        None,
+    )
+    .unwrap();
+    let usage = dependency_usage(&graph, &[module], root, PACKAGE, &[], &query).unwrap();
+    assert_eq!(usage.unresolved.dynamic_import, 5, "{usage:#?}");
+    assert_eq!(usage.sites.unwrap().total, 5);
+}

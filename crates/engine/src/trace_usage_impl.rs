@@ -617,8 +617,23 @@ impl Scan {
                 },
             );
         }
+        // A local loader helper expands to one `DynamicImportInfo` per call
+        // site with the same non-empty `(span.start, span.end, source)`.
+        // Deduplicate those expansions so one `import(...)` expression counts
+        // once, while distinct spans, distinct sources on the same span, and
+        // synthetic empty spans stay separate.
+        let mut seen_dynamic: FxHashSet<(u32, u32, &str)> = FxHashSet::default();
         for dynamic in &scan.module.dynamic_imports {
             if dynamic.is_speculative || !ctx.names_package(&dynamic.source) {
+                continue;
+            }
+            if dynamic.span.start < dynamic.span.end
+                && !seen_dynamic.insert((
+                    dynamic.span.start,
+                    dynamic.span.end,
+                    dynamic.source.as_str(),
+                ))
+            {
                 continue;
             }
             self.attributed_files.insert(file_id);
