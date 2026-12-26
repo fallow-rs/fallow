@@ -24,9 +24,9 @@ use integrity::{
     is_context_method_call, is_custom_assertion_helper_call, is_empty_callback_body,
     is_expect_root_callee, is_fixed_non_empty_for_loop, is_imported_assertion_call,
     is_known_non_empty_iterable, is_non_empty_array_literal, is_potentially_empty_for_each,
-    is_property_assertion, is_should_call, length_assignment_target, member_chain_has_should,
-    mutated_collection_target, non_empty_guard_target, parse_expect_call, program_shadows_expect,
-    top_level_non_empty_array_vars,
+    is_property_assertion, is_same_file_helper_call, is_should_call, length_assignment_target,
+    member_chain_has_should, mutated_collection_target, non_empty_guard_target, parse_expect_call,
+    program_shadows_expect, top_level_non_empty_array_vars,
 };
 use queries::{
     QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
@@ -1343,6 +1343,18 @@ impl TestBodyAnalyzer<'_> {
         self.loop_tracker.record_assertion();
     }
 
+    fn walk_loop(&mut self, potentially_empty: bool, walk_fn: impl FnOnce(&mut Self)) {
+        if potentially_empty {
+            self.loop_tracker.enter_loop();
+        }
+        self.conditional_depth += 1;
+        walk_fn(self);
+        self.conditional_depth -= 1;
+        if potentially_empty {
+            self.loop_tracker.exit_loop();
+        }
+    }
+
     fn record_parsed_expect(&mut self, parsed: &integrity::ParsedExpect<'_>) {
         if self.wall_clock_perf.is_none()
             && is_ordering_matcher(parsed.matcher)
@@ -1435,7 +1447,8 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                 .record_assignment(assign, self.tl_imports);
         }
         if let oxc_ast::ast::AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left {
-            if self.conditional_depth == 0
+            if assign.operator == oxc_ast::ast::AssignmentOperator::Assign
+                && self.conditional_depth == 0
                 && self.nested_fn_depth == 0
                 && is_non_empty_array_literal(&assign.right)
             {
@@ -1595,6 +1608,13 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
         self.conditional_depth -= 1;
     }
 
+    fn visit_logical_expression(&mut self, expr: &oxc_ast::ast::LogicalExpression<'a>) {
+        self.visit_expression(&expr.left);
+        self.conditional_depth += 1;
+        self.visit_expression(&expr.right);
+        self.conditional_depth -= 1;
+    }
+
     fn visit_conditional_expression(&mut self, expr: &oxc_ast::ast::ConditionalExpression<'a>) {
         self.visit_expression(&expr.test);
         self.conditional_depth += 1;
@@ -1644,44 +1664,21 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
 
     fn visit_for_statement(&mut self, stmt: &oxc_ast::ast::ForStatement<'a>) {
         let enter = !is_fixed_non_empty_for_loop(stmt);
-        if enter {
-            self.loop_tracker.enter_loop();
-        }
-        walk::walk_for_statement(self, stmt);
-        if enter {
-            self.loop_tracker.exit_loop();
-        }
+        self.walk_loop(enter, |this| walk::walk_for_statement(this, stmt));
     }
 
     fn visit_for_in_statement(&mut self, stmt: &oxc_ast::ast::ForInStatement<'a>) {
-        self.loop_tracker.enter_loop();
-        walk::walk_for_in_statement(self, stmt);
-        self.loop_tracker.exit_loop();
+        self.walk_loop(true, |this| walk::walk_for_in_statement(this, stmt));
     }
 
     fn visit_for_of_statement(&mut self, stmt: &oxc_ast::ast::ForOfStatement<'a>) {
         let enter = !is_known_non_empty_iterable(&stmt.right, &self.non_empty_array_vars);
-        if enter {
-            self.loop_tracker.enter_loop();
-        }
-        walk::walk_for_of_statement(self, stmt);
-        if enter {
-            self.loop_tracker.exit_loop();
-        }
+        self.walk_loop(enter, |this| walk::walk_for_of_statement(this, stmt));
     }
 
     fn visit_while_statement(&mut self, stmt: &oxc_ast::ast::WhileStatement<'a>) {
-        self.loop_tracker.enter_loop();
-        walk::walk_while_statement(self, stmt);
-        self.loop_tracker.exit_loop();
+        self.walk_loop(true, |this| walk::walk_while_statement(this, stmt));
     }
-}
-
-fn is_same_file_helper_call(call: &CallExpression<'_>, helpers: &FxHashSet<String>) -> bool {
-    let Expression::Identifier(id) = call.callee.without_parentheses() else {
-        return false;
-    };
-    helpers.contains(id.name.as_str())
 }
 
 fn last_callee_name<'a>(callee: &'a Expression<'a>) -> Option<&'a str> {

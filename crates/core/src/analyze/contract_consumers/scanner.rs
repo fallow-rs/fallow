@@ -189,6 +189,18 @@ fn scan_interpolated_expr(
             continue;
         }
         let b = bytes[i];
+        if in_python_format_spec && b == b'{' && interp_depth < MAX_INTERPOLATION_DEPTH {
+            i = scan_interpolated_expr(
+                source,
+                i + 1,
+                (b'{', b'}'),
+                profile,
+                interp_depth.saturating_add(1),
+                spec_ops,
+                referenced_ops,
+            );
+            continue;
+        }
         if b == open_delim {
             depth += 1;
             i += 1;
@@ -215,19 +227,32 @@ fn scan_interpolated_expr(
             i += 1;
             continue;
         }
-        if !in_python_format_spec && is_ident_start_byte(b) {
-            let end = scan_ascii_ident_end(bytes, i);
-            record_if_matched(&source[i..end], spec_ops, referenced_ops);
-            i = end;
-            continue;
-        }
-        if !in_python_format_spec && !b.is_ascii() {
-            i = scan_unicode_char(source, i, spec_ops, referenced_ops);
-            continue;
-        }
-        i += 1;
+        i = if in_python_format_spec {
+            i + 1
+        } else {
+            scan_ident_or_advance(source, i, spec_ops, referenced_ops)
+        };
     }
     len
+}
+
+fn scan_ident_or_advance(
+    source: &str,
+    i: usize,
+    spec_ops: &FxHashSet<String>,
+    referenced_ops: &mut FxHashSet<String>,
+) -> usize {
+    let bytes = source.as_bytes();
+    let b = bytes[i];
+    if is_ident_start_byte(b) {
+        let end = scan_ascii_ident_end(bytes, i);
+        record_if_matched(&source[i..end], spec_ops, referenced_ops);
+        return end;
+    }
+    if !b.is_ascii() {
+        return scan_unicode_char(source, i, spec_ops, referenced_ops);
+    }
+    i + 1
 }
 
 fn advance_python_brace_state(
@@ -1012,10 +1037,17 @@ mod tests {
     }
 
     #[test]
-    fn python_f_string_format_spec_hash_does_not_swallow_following_interpolation() {
-        let src = concat!(r#"msg = f"{"#, r#"42:#x} {api.get_user_profile()}""#, "\n");
-        let found = scan(src, "py", &["getUserProfile"]);
+    fn python_f_string_format_spec_hash_and_nested_replacement_fields() {
+        let src = concat!(
+            r#"msg = f"{"#,
+            r#"42:#x} {api.get_user_profile()}""#,
+            "\n",
+            r#"nested = f"{42:{api.create_order():#x}}""#,
+            "\n"
+        );
+        let found = scan(src, "py", &["getUserProfile", "createOrder"]);
         assert!(found.contains(&normalize_operation_key("getUserProfile")));
+        assert!(found.contains(&normalize_operation_key("createOrder")));
     }
 
     #[test]

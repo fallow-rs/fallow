@@ -339,11 +339,12 @@ struct CompiledDynamicPattern<'a> {
     suffix: Option<&'a str>,
     first_glob: Option<usize>,
     include_matcher: Option<fallow_config::PathMatcher>,
+    exclude_patterns: &'a [String],
     exclude_matchers: Vec<fallow_config::PathMatcher>,
 }
 
 impl<'a> CompiledDynamicPattern<'a> {
-    fn new(prefix: &'a str, suffix: Option<&'a str>, excludes: &[String]) -> Self {
+    fn new(prefix: &'a str, suffix: Option<&'a str>, excludes: &'a [String]) -> Self {
         let first_glob = if suffix.is_none() {
             prefix.find(['*', '?', '[', '{'])
         } else {
@@ -359,12 +360,23 @@ impl<'a> CompiledDynamicPattern<'a> {
             suffix,
             first_glob,
             include_matcher,
+            exclude_patterns: excludes,
             exclude_matchers,
         }
     }
 
+    fn is_excluded(&self, key: &str) -> bool {
+        if key.contains('*') {
+            self.exclude_patterns
+                .iter()
+                .any(|ex| exclusion_covers_wildcard_key(ex, key))
+        } else {
+            self.exclude_matchers.iter().any(|ex| ex.is_match(key))
+        }
+    }
+
     fn matches_key(&self, key: &str) -> bool {
-        if !key.starts_with('#') || self.exclude_matchers.iter().any(|ex| ex.is_match(key)) {
+        if !key.starts_with('#') || self.is_excluded(key) {
             return false;
         }
         if let Some(first_glob) = self.first_glob {
@@ -400,6 +412,29 @@ impl<'a> CompiledDynamicPattern<'a> {
             key.starts_with(clean_prefix) && key.ends_with(suffix)
         }
     }
+}
+
+/// Whether an exclusion glob covers every possible specifier matched by a
+/// wildcard manifest key such as `#pages/*.ts`. Narrower exclusions like
+/// `#pages/?.ts` leave multi-character matches eligible and must not exclude
+/// the wildcard key.
+fn exclusion_covers_wildcard_key(exclude: &str, key: &str) -> bool {
+    if exclude == key {
+        return true;
+    }
+    if exclude.contains(['?', '[', '{']) {
+        return false;
+    }
+    if let Some(ex_prefix) = exclude.strip_suffix("**") {
+        return key.starts_with(ex_prefix);
+    }
+    if let Some((ex_prefix, ex_suffix)) = exclude.split_once('*')
+        && !ex_suffix.contains('*')
+        && let Some((key_prefix, key_suffix)) = key.split_once('*')
+    {
+        return key_prefix.starts_with(ex_prefix) && key_suffix.ends_with(ex_suffix);
+    }
+    false
 }
 
 fn compile_safe_glob_matcher(pattern: &str) -> Option<fallow_config::PathMatcher> {
@@ -669,13 +704,19 @@ mod tests {
         ));
         assert!(dynamic_pattern_matches_key("#pages/*.ts", None, "#pages/*"));
 
-        let with_exclude = super::CompiledDynamicPattern::new(
-            "#pages/*.ts",
-            None,
-            &["#pages/secret.ts".to_owned()],
-        );
+        let secret = ["#pages/secret.ts".to_owned()];
+        let with_exclude = super::CompiledDynamicPattern::new("#pages/*.ts", None, &secret);
         assert!(with_exclude.matches_key("#pages/en.ts"));
         assert!(!with_exclude.matches_key("#pages/secret.ts"));
+
+        let narrow = ["#pages/?.ts".to_owned()];
+        let narrow_exclude = super::CompiledDynamicPattern::new("#pages/*.ts", None, &narrow);
+        assert!(narrow_exclude.matches_key("#pages/*.ts"));
+        assert!(!narrow_exclude.matches_key("#pages/a.ts"));
+
+        let superset = ["#pages/**".to_owned()];
+        let superset_exclude = super::CompiledDynamicPattern::new("#pages/*.ts", None, &superset);
+        assert!(!superset_exclude.matches_key("#pages/*.ts"));
     }
 
     #[test]

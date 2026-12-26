@@ -284,6 +284,16 @@ pub(super) fn is_custom_assertion_helper_call(call: &CallExpression<'_>) -> bool
     name.starts_with("expect") || name.starts_with("assert")
 }
 
+pub(super) fn is_same_file_helper_call(
+    call: &CallExpression<'_>,
+    helpers: &FxHashSet<String>,
+) -> bool {
+    let Expression::Identifier(id) = call.callee.without_parentheses() else {
+        return false;
+    };
+    helpers.contains(id.name.as_str())
+}
+
 /// Whether a test callback has an empty block body (`() => {}`, `() => {;}`,
 /// `function() {}`).
 pub(super) fn is_empty_callback_body(body: CallbackBody<'_, '_>) -> bool {

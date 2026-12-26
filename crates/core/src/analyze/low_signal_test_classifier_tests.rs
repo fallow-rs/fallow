@@ -1324,6 +1324,21 @@ it('conditional', () => {
   if (Math.random() > 0.5) { ns = [1]; }
   for (const n of ns) expect(n).toBe(1);
 });
+it('logical-assign', () => {
+  let ns: number[] = [];
+  ns ||= [1];
+  for (const n of ns) expect(n).toBe(1);
+});
+it('logical-rhs', () => {
+  let ns: number[] = [];
+  Math.random() > 0.5 && (ns = [1]);
+  for (const n of ns) expect(n).toBe(1);
+});
+it('loop-assign', () => {
+  let ns: number[] = [];
+  for (const _ of getItems()) { ns = [1]; }
+  for (const n of ns) expect(n).toBe(1);
+});
 ";
     let findings = run(src);
     let pairs: Vec<(&str, LowSignalTestCategory)> = findings
@@ -1335,6 +1350,12 @@ it('conditional', () => {
         vec![
             ("mutated", LowSignalTestCategory::UnguardedAssertionLoop),
             ("conditional", LowSignalTestCategory::UnguardedAssertionLoop),
+            (
+                "logical-assign",
+                LowSignalTestCategory::UnguardedAssertionLoop
+            ),
+            ("logical-rhs", LowSignalTestCategory::UnguardedAssertionLoop),
+            ("loop-assign", LowSignalTestCategory::UnguardedAssertionLoop),
         ],
         "nested helper return must pass while mutated and conditional arrays must warn: {findings:?}"
     );
