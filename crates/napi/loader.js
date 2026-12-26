@@ -75,10 +75,48 @@ const similarCodeProviderError = (cause) => {
 configureTypeAwareCompanion();
 const native = require("./index.js");
 
+function isObjectPrototype(object) {
+  return (
+    object !== null &&
+    Object.getPrototypeOf(object) === null &&
+    Object.hasOwn(object, "isPrototypeOf")
+  );
+}
+
+function isPlainObject(value) {
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || isObjectPrototype(proto);
+}
+
+function optionKeys(value) {
+  const keys = new Set();
+  const seen = new Set();
+  for (
+    let proto = value;
+    proto !== null && proto !== Object.prototype && (proto === value || !isObjectPrototype(proto));
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (key === "constructor") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+      if (!descriptor) continue;
+      if (typeof descriptor.get === "function") {
+        keys.add(key);
+      } else if ("value" in descriptor && typeof descriptor.value !== "function") {
+        keys.add(key);
+      }
+    }
+  }
+  return keys;
+}
+
 // Copy the options and read each property one time, so the native binding gets
 // the values that this check saw. The native conversion rejects NaN and
-// Infinity without the option name. `for...in` reads the same keys as that
-// conversion. `copies` keeps a shared or cyclic object as one copy.
+// Infinity without the option name. `optionKeys` includes class getters and
+// non-enumerable data properties while ignoring methods and setter-only keys.
+// `copies` keeps a shared or cyclic object as one copy.
 function snapshotOptions(value, name = "", copies = new Map()) {
   if (typeof value === "number" && !Number.isFinite(value)) {
     throw new Error(`Invalid ${name || "options"}: must be a finite number (got ${value})`);
@@ -94,9 +132,13 @@ function snapshotOptions(value, name = "", copies = new Map()) {
     }
     return copy;
   }
+  const keys = optionKeys(value);
+  if (keys.size === 0 && !isPlainObject(value)) {
+    throw new Error(`Invalid ${name || "options"}: the object has no option that fallow can read`);
+  }
   const copy = Object.create(null);
   copies.set(value, copy);
-  for (const key in value) {
+  for (const key of keys) {
     copy[key] = snapshotOptions(value[key], name ? `${name}.${key}` : key, copies);
   }
   return copy;
@@ -107,11 +149,18 @@ function wrap(run) {
     try {
       return await run(snapshotOptions(options));
     } catch (error) {
-      if (error.name === "FallowError") throw error;
-      const failure = new Error(error.message, { cause: error });
+      if (error && error.name === "FallowError") throw error;
+      const message =
+        error && typeof error === "object" && typeof error.message === "string"
+          ? error.message
+          : String(error);
+      const failure = new Error(message, { cause: error });
       failure.name = "FallowError";
-      failure.code = error.code?.startsWith("FALLOW_") ? error.code : "FALLOW_INVALID_INPUT";
-      failure.exitCode = error.exitCode ?? 2;
+      failure.code =
+        error && typeof error.code === "string" && error.code.startsWith("FALLOW_")
+          ? error.code
+          : "FALLOW_INVALID_INPUT";
+      failure.exitCode = error && typeof error.exitCode === "number" ? error.exitCode : 2;
       throw failure;
     }
   };
