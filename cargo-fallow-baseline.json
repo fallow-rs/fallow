@@ -42,16 +42,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "18a9a412ec408e17"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "2022d3c905d0fb0d"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "24964d580210a3ee"
     },
     {
@@ -88,16 +78,6 @@
       "check": "complexity",
       "rule": "complexity",
       "id": "3e9ec9c12e1dbad8"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "449e6458233de07d"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "453c24bca5682823"
     },
     {
       "check": "complexity",
@@ -262,27 +242,12 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "859038fef64f8bab"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "85c3a3d3775027d2"
     },
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "8755c817e82eb3c2"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "8a99dadd6c267e34"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "8bac080d65366c12"
     },
     {
       "check": "complexity",
@@ -387,11 +352,6 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "c70955dbef733566"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "c75b20167410c162"
     },
     {
@@ -457,27 +417,12 @@
     {
       "check": "complexity",
       "rule": "complexity",
-      "id": "d8450b9dad5dff29"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
       "id": "d84b1d5a24b7882b"
     },
     {
       "check": "complexity",
       "rule": "complexity",
       "id": "da4b457ad39911da"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "dd8789c5603b5d80"
-    },
-    {
-      "check": "complexity",
-      "rule": "complexity",
-      "id": "e2b085e32decfd29"
     },
     {
       "check": "complexity",
