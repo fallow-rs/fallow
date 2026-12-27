@@ -487,6 +487,10 @@ fn push_health_performance_stage_lines(lines: &mut Vec<String>, t: &fallow_outpu
     push_dimmed(lines, &parse_line);
     push_dimmed(
         lines,
+        &format!("│  coverage:         {:>8.1}ms", t.coverage_ms),
+    );
+    push_dimmed(
+        lines,
         &format!("│  complexity:       {:>8.1}ms", t.complexity_ms),
     );
     push_dimmed(
@@ -528,6 +532,7 @@ fn health_performance_stage_sum(t: &fallow_output::HealthTimings) -> f64 {
     t.config_ms
         + t.discover_ms
         + t.parse_ms
+        + t.coverage_ms
         + t.complexity_ms
         + t.file_scores_ms
         + t.git_churn_ms
@@ -1190,6 +1195,7 @@ mod tests {
             discover_ms: if shared_parse { 0.0 } else { 30.0 },
             parse_ms: if shared_parse { 0.0 } else { 340.0 },
             parse_cpu_ms: if shared_parse { 0.0 } else { 5440.0 },
+            coverage_ms: 320.0,
             complexity_ms: 4.8,
             file_scores_ms: 50.0,
             git_churn_ms: 10.0,
@@ -1227,7 +1233,11 @@ mod tests {
             text.contains("(parallel: ~5440ms CPU)"),
             "standalone parse stage should be annotated: {text}"
         );
-        assert!(text.contains("(other)"));
+        assert!(text.contains("│  coverage:            320.0ms"), "{text}");
+        assert!(
+            text.contains("│  (other):              18.2ms"),
+            "the remainder must exclude coverage loading: {text}"
+        );
     }
 
     /// The churn row names the exact git bytes it read, so a slow cold churn
