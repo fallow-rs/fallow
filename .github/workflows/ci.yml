@@ -244,6 +244,7 @@ jobs:
               - 'crates/cli/src/write_scope.rs'
               - 'crates/cli/Cargo.toml'
               - 'crates/process/src/scoped_child.rs'
+              - 'crates/process/src/shell_command.rs'
               - 'crates/process/src/process_tree.rs'
               - 'crates/process/src/registry.rs'
               - 'crates/process/src/host_paths.rs'

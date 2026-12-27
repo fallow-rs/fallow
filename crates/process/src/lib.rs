@@ -21,6 +21,7 @@ mod proc_state;
 mod process_tree;
 mod registry;
 mod scoped_child;
+mod shell_command;
 mod spawn_retry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,9 @@ pub use process_tree::{cleanup_tokio_child, configure_tokio_command};
 pub use scoped_child::{
     BoundedOutput, ProcessTreeTerminator, ScopedChild, TimedOutOutput, output, output_with_timeout,
     status,
+};
+pub use shell_command::{
+    ShellCommandOptions, ShellCommandOutcome, ShellCommandOutput, run_shell_command,
 };
 pub use spawn_retry::spawn_retrying_busy_executable;
 #[cfg(feature = "tokio")]
