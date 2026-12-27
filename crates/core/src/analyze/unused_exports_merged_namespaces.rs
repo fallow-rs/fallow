@@ -89,4 +89,5 @@ fn value_export_is_used(
             .is_some_and(|credits| credits.is_export_credited(module.file_id, export_str))
         || ctx.entry_star_credit.credits(module.file_id, export_str)
         || export_has_reachable_reference(ctx.graph, module, value_export, references)
+        || super::export_has_kept_entry_credit(ctx, module, value_export, export_str, references)
 }
