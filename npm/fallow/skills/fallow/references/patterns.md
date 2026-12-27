@@ -726,6 +726,8 @@ The pattern is a local agent gate, not a Git hook. Claude Code intercepts its ow
 fallow audit --format json --quiet --explain --gate-marker agent
 ```
 
+For a plain `git commit`, the hook adds `--staged` when the index differs from the work tree, because Git commits the index.
+
 Behavior:
 
 - `pass`: allow the command
@@ -751,6 +753,8 @@ Manual files:
 
 ### `.claude/settings.json`
 
+This is the handler that the install writes for a project. When your file holds another handler, run the install again.
+
 ```json
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
@@ -761,7 +765,7 @@ Manual files:
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"$(pwd)\"; until [ -f \"$d/.claude/hooks/fallow-gate.sh\" ] || [ -e \"$d/.git\" ] || [ \"$d\" = / ]; do d=\"$(dirname \"$d\")\"; done; if [ -f \"$d/.claude/hooks/fallow-gate.sh\" ]; then cd \"$d\" && exec ./.claude/hooks/fallow-gate.sh; fi; exec \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/fallow-gate.sh"
+            "command": "r=\"$(cd -P \"$CLAUDE_PROJECT_DIR\" 2>/dev/null && pwd -P)\" || exit 0; d=\"$(pwd -P)\"; until [ \"$d\" = \"$r\" ] || [ -e \"$d/.git\" ] || [ \"$d\" = / ]; do d=\"$(dirname \"$d\")\"; done; if [ \"$d\" = \"$r\" ]; then cd -P \"$r\"; fi; exec \"$r/.claude/hooks/fallow-gate.sh\""
           }
         ]
       }
@@ -788,8 +792,26 @@ Behavior you can rely on:
 - Resolves each `cd` physically (`cd -P`), and the handlers run the script at the resolved path. The JSON reader for the audit report uses the same order as the audit runner. Every `git` call of the gate passes `-c safe.bareRepository=explicit`, so a directory with the shape of a bare repository cannot name another work tree. A missing JSON reader or audit runner causes a stderr skip notice, or a block under `FALLOW_GATE_STRICT=1`. Check `fallow setup agent status --format json --quiet` after setup for missing or unverified runtimes. Approve project trust and the hook in the harness before you rely on the gate.
 - Enforces a version floor via `FALLOW_GATE_MIN_VERSION`. The installed gate script holds the default floor (currently `2.85.0`). Fallow maintainers raise that default by hand; `fallow setup hooks install` does not set it to the installed version. Binaries below the floor are blocked with an upgrade hint. Set the env var to the empty string to disable the check.
 - Runs `fallow audit --format json --quiet --explain --gate-marker agent`. On verdict=`fail`, it writes a short block message to stderr: the line `fallow-gate: blocked by fallow <version> at <binary>`, the verdict, one line for each finding that caused the block (`<kind> <path>:<line> <name>`, at most 50 lines), and the path of the full JSON report. Under the default `gate = "new-only"` the listed findings are the ones with `introduced: true`; under `gate = "all"` they are all findings that are not warnings. The full report goes to `.fallow/gate-report.json` in the audited tree, or to `FALLOW_GATE_REPORT` when set (a relative path resolves against the audited tree). The gate does not write the report through a link in the audited tree, also for an absolute `FALLOW_GATE_REPORT`; it names a temporary copy instead. Set `FALLOW_GATE_OUTPUT=json` to write the full JSON envelope to stderr instead, preceded by `fallow-gate: blocked by fallow <version> at <binary>` so the responsible binary is always identifiable. The gate marker lets local Impact record blocked-then-cleared agent gate events when Impact is enabled.
+- Audits the content that the Git command takes. A plain `git commit` records the index. When the index differs from the work tree in a tracked file, the gate runs the audit with `--staged`, which compares the index with `HEAD`. The block message then says that the audit read the staged content: run `git add` for each corrected file before the next commit. `git commit -a`, `--all`, a pathspec, and a `git add` before the commit in the same command take content from the work tree, so the gate audits the work tree. The gate audits the work tree and the index when the command also pushes, changes the index at another place (for example `until git commit; do git add -A; done`), or runs a program that the gate does not know (for example `npm test && git commit`). `--staged` needs fallow 3.43.0 or later. With an older version, the gate prints a notice and audits the work tree.
 - A `fail` verdict blocks the command regardless of the exit code of `fallow audit`. A `warn` verdict allows the command.
-- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow setup agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode does not change a hook input that the gate cannot read.
+- Fails open by default when it cannot run the audit of a git commit or push. Each such notice has a second line that names `FALLOW_GATE_STRICT=1`. Set `FALLOW_GATE_STRICT=1` to block instead (exit 2). To turn on strict mode for each user of a repository, run `fallow setup agent install --strict` and commit the gate script. A reinstall keeps that value until `--no-strict`. A non-empty `FALLOW_GATE_STRICT` overrides the value of the script, so `FALLOW_GATE_STRICT=0` skips the audit for one session. Strict mode covers these cases after the gate knows that the command is a git commit or push: no fallow binary, no JSON reader and no jq, an audit report that the gate cannot read, an audit runtime error, an unexpected non-zero audit exit, and a working directory that no longer exists. The block message names the fix, for example the install step of the project dependencies. A fresh clone without an install blocks in strict mode. In a repository with no commit, the audit finds no base branch, so strict mode blocks the first commit. Strict mode also blocks a hook input that the gate cannot read, or that has no command in the expected field, when the text of the input can hold a git commit or push. The default mode prints `fallow-gate: invalid tool input, skipping audit.` for such an input. An input with a `tool_name` other than `Bash` passes when it has no command.
+
+### Limits of the gate
+
+The gate reads the text of one shell command before the command runs. It helps an agent to find problems early. It is not a security boundary. The gate does not audit these cases:
+
+- A script or a program that runs Git, for example `./release.sh`, `make publish`, `npm version` or `gh pr create`. This includes a script that the same command writes and then runs.
+- A Git alias, for example `git ci`.
+- A Git command that makes or sends commits with another subcommand, for example `git merge`, `git cherry-pick`, `git revert`, `git am`, `git commit-tree` or `git subtree push`.
+- A command that the agent starts with a tool other than `Bash`.
+
+More limits apply to a command that the gate audits:
+
+- For `git push`, the gate audits the work tree, not the commits that the push sends. A correction that is not committed can thus hide a finding in a pushed commit.
+- For `git add b.txt && git commit`, the gate audits the work tree. A finding in the staged content of another file stays hidden when its work tree copy is already correct.
+- An untracked file is part of the audited work tree. When a staged file imports an untracked file and no tracked file differs from the index, the audit does not report the missing file.
+
+Use two more checks that these limits do not affect. The Git pre-commit hook (`fallow setup hooks install --target git`) audits the index for a `git commit` from a script or an alias too. It skips the first commit of a repository, because no `HEAD` exists. `fallow audit` as a required CI check audits the pushed commits.
 
 ### `.codex/hooks.json`
 

@@ -457,6 +457,7 @@ fn untouched_historical_gate_templates_upgrade_and_uninstall() {
         ("v3.54.0", false),
         ("2bd9b12ed19", true),
         ("v4.0.1", true),
+        ("v4.1.0", true),
     ] {
         let Ok(out) = std::process::Command::new("git")
             .args([

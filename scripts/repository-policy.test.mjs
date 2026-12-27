@@ -284,8 +284,14 @@ test("Fallow skills preserve exit status and avoid volatile plugin counts", () =
     "npm/fallow/skills/fallow",
     "npm/fallow/skills/fallow-setup",
   ].flatMap(markdownFilesUnder);
+  // The skill shows the installed hook handler, which hides the stderr of `cd`
+  // and not the stderr of Fallow. Rust and JSON escape the command the same way.
+  const installedHandler = readFileSync("crates/cli/src/setup_hooks.rs", "utf8").match(
+    /^const PROJECT_FALLOW_HANDLER_COMMAND: &str = "(.+)";$/mu,
+  )?.[1];
+  assert.ok(installedHandler, "setup_hooks.rs must define the installed handler");
   for (const path of skillPaths) {
-    const skill = readFileSync(path, "utf8");
+    const skill = readFileSync(path, "utf8").replaceAll(installedHandler, "");
     assert.doesNotMatch(
       skill,
       /\b\d+\s+(?:(?:auto-detecting|built-in)\s+)?(?:framework\s+)?plugins\b/iu,

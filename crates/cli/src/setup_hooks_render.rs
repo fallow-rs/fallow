@@ -251,6 +251,27 @@ const KNOWN_HISTORICAL_GATE_SHA256: &[(&str, GateScope, bool)] = &[
         GateScope::User,
         true,
     ),
+    // v4.1.0
+    (
+        "9189659ba76c936f39086c5e82a61642e3ef331612d8b324887e8597fc263d37",
+        GateScope::Project,
+        false,
+    ),
+    (
+        "4c7dc504d3427a7da7e814f5255cfda16c77a9e961ed6b07e147b85b0acd1cf5",
+        GateScope::Project,
+        true,
+    ),
+    (
+        "eb8358d6d0b7ac0d91cdfdee045ad3c413f7946217e9c0c159d462387f3998f4",
+        GateScope::User,
+        false,
+    ),
+    (
+        "4528054062dcba64306582419d7b29e35fa1cc9b46a1f7acd24ef23ce99f07a2",
+        GateScope::User,
+        true,
+    ),
 ];
 
 /// True when `script` matches the current or a known historical managed gate

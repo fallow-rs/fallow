@@ -493,6 +493,34 @@ fn gate_audits_a_program_name_from_a_glob() {
     ]);
 }
 
+/// The shell ends the subcommand at a redirection, also without a blank.
+#[test]
+fn gate_audits_a_redirection_glued_to_the_subcommand() {
+    assert_gate_audits(&[
+        "git push>/dev/null",
+        "git push>/dev/null 2>&1",
+        "git commit>log",
+        "git add -A && git commit>log",
+        "git commit<msg.txt -F -",
+        "git>log commit -m x",
+    ]);
+}
+
+/// The word after `<<` opens a here-document only outside arithmetic, and a
+/// here-document in a substitution ends with it. A wrong here-document hides
+/// each later line from the scan. Quotes keep these writes from the simple
+/// word scan. An open here-document at the end of the command fails closed.
+#[test]
+fn gate_audits_a_git_write_after_a_shift_or_a_here_document() {
+    assert_gate_audits(&[
+        "echo $((1<<4))\ngit -c user.name=\"A B\" commit -m x",
+        "(( x = (1 << 4) + 2 ))\n\"git\" push",
+        "cat > n.md <<'EOF'\ntext\nEOF\n\"git\" commit -F n.md",
+        "gh pr create --body \"$(cat <<'EOF'\ntext\nEOF\n)\"\n\"git\" push",
+        "cat <<EOF\n\"git\" push",
+    ]);
+}
+
 /// An expansion alone does not make a command a possible git write. The
 /// command must also hold a `commit` or `push` word.
 #[test]
@@ -506,6 +534,12 @@ fn gate_skips_an_expansion_without_a_write_word() {
         "git log commit-message.txt",
         "git add src/*.ts",
         "git diff $base",
+        "git log>push.txt",
+        "git log --grep=\"use git commit>log\"",
+        "echo \"run git push>/dev/null 2>&1\"",
+        "echo $((1<<4)) > commit.txt\nls",
+        "cat > commit.md <<'EOF'\ntext\nEOF\ngit log --format=\"%s\"",
+        "gh pr create --body \"$(cat <<'EOF'\nabout commit\nEOF\n)\"\ngh pr view",
     ] {
         let (audited, code, stderr) = gate_audits(command);
         assert!(!audited, "gate must skip {command:?}: {stderr}");
@@ -1633,6 +1667,85 @@ fn probe_gate_strict(
         br#"{"tool_input":{"command":"git commit -m test"}}"#,
         &all,
     )
+}
+
+/// An input with the command in another place gives a notice, and strict mode
+/// blocks it when it can hold a git write. An input of another tool has no
+/// shell command, so it passes with no notice.
+#[test]
+fn gate_names_an_input_without_a_command() {
+    let tmp = tempdir().unwrap();
+    let project = tmp.path();
+    let bin = project.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    link_host_jq(&bin);
+    for (input, names) in [
+        (r#"{"tool_input":{"cmd":"git commit -m x"}}"#, true),
+        (r#"{"toolInput":{"command":"git commit -m x"}}"#, true),
+        (r#"{"tool_name":"Bash","command":"git push"}"#, true),
+        (r#"{"tool_input":"git commit -m x"}"#, true),
+        (r#"{"tool_input":{"cmd":"ls"}}"#, false),
+        (
+            r#"{"tool_name":"Edit","tool_input":{"new_string":"git push"}}"#,
+            false,
+        ),
+    ] {
+        for strict in ["", "1"] {
+            let output = probe_gate_with_path(
+                &rendered_gate_script(),
+                &project.join(".claude/hooks/fallow-gate.sh"),
+                project,
+                &format!("{}:/usr/bin:/bin", bin.display()),
+                input.as_bytes(),
+                &[("FALLOW_GATE_STRICT", Path::new(strict))],
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let blocks = names && strict == "1";
+            assert_eq!(
+                output.status.code(),
+                Some(if blocks { 2 } else { 0 }),
+                "{input}, strict {strict:?}: {stderr}"
+            );
+            assert_eq!(
+                stderr.contains("invalid tool input"),
+                names,
+                "{input}, strict {strict:?}: {stderr}"
+            );
+        }
+    }
+}
+
+/// Some harnesses send the command as a list of words. jq reads the list as
+/// one command and keeps the blanks of each word.
+#[test]
+fn gate_reads_a_command_that_is_a_list_of_words() {
+    let tmp = tempdir().unwrap();
+    let project = tmp.path();
+    write_stale_fallow(
+        &project.join("node_modules/.bin/fallow"),
+        "#!/bin/sh\necho 'fallow 2.30.0'\n",
+    );
+    for (words, code) in [
+        (r#"["git","commit","-m","x"]"#, 2),
+        (r#"["bash","-lc","git push"]"#, 2),
+        (r#"["git","-c","user.name=A B","commit","-m","x"]"#, 2),
+        (r#"["git","log","--grep","git push"]"#, 0),
+        (r#"["git","log","commit.txt"]"#, 0),
+    ] {
+        let output = probe_gate(
+            &rendered_gate_script(),
+            &project.join(".claude/hooks/fallow-gate.sh"),
+            project,
+            &project.join("empty-bin"),
+            format!(r#"{{"tool_input":{{"command":{words}}}}}"#).as_bytes(),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{words}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// Without a fallow install, strict mode blocks and names the install step.

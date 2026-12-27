@@ -257,6 +257,15 @@ gate_invalid_input() {
   exit 0
 }
 
+# Returns 0 when the hook input names no tool or the `Bash` tool. A hook group
+# that also selects other tools sends inputs that hold no shell command, for
+# example an edit of a file with the text `git push`.
+GATE_TOOL_RE='[{,][[:space:]]*"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
+gate_input_is_shell() {
+  [[ "$INPUT" =~ $GATE_TOOL_RE ]] || return 0
+  [ "${BASH_REMATCH[1]}" = Bash ]
+}
+
 gate_skip_not_git_write() {
   if [ -n "${FALLOW_GATE_DEBUG:-}" ]; then
     echo "fallow-gate: not a git commit/push, skipping audit." >&2
@@ -1552,6 +1561,13 @@ is_git_write_command() {
             [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
             break
             ;;
+          commit[\<\>]* | push[\<\>]*)
+            # A redirection can follow the subcommand without a blank. This
+            # scan ignores quotes, so gate_quoted_write tells a write from an
+            # argument such as `--grep="git commit>log"`.
+            [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
+            break
+            ;;
           -C | --work-tree | --git-dir)
             gate_path_word "${@:2}"
             value="$PATH_WORD"
@@ -1675,13 +1691,14 @@ gate_token_has_git_write() {
 # `commit` or `push`.
 gate_write_finish_token() {
   local val="$tok_val" dyn="$tok_dyn" assign="$tok_assign" has_dollar="$tok_dollar"
-  local seen="$tok_seen" quoted="$tok_quoted" base has_tok_write=0
+  local seen="$tok_seen" quoted="$tok_quoted" split="$tok_split" base has_tok_write=0
   tok_val=""
   tok_dyn=0
   tok_assign=0
   tok_dollar=0
   tok_seen=0
   tok_quoted=0
+  tok_split=0
   [ "$seen" -eq 1 ] || return 0
   gw_pipe_pending=0
 
@@ -1691,6 +1708,11 @@ gate_write_finish_token() {
     gw_hd_strip+=("$gw_hd_next_strip")
     gw_hd_quoted+=("$quoted")
     gw_hd_next_strip=0
+    return 0
+  fi
+
+  if [ "$gw_view" -eq 1 ]; then
+    gate_view_token "$val" "$dyn" "$assign" "$quoted" "$split"
     return 0
   fi
 
@@ -2059,15 +2081,16 @@ gate_write_finish_token() {
 
 # Pushes the current lexer state of gate_quoted_write onto the nesting stacks
 # and resets to a fresh inner command segment. $1 is the return quote mode
-# ("" or '"' or 'u' or '`' or '"`' or 'H' or 'Hb').
+# ("" or '"' or 'u' or 'a' or '`' or '"`' or 'H' or 'Hb').
 gate_write_push_nested() {
   quote_stack+=("$1")
   param_stack+=("$param_depth")
-  seg_stack+=("$seg_state:$seg_wrapper:$seg_skip:$seg_need_arg:$seg_after_redir:$case_depth")
+  seg_stack+=("$seg_state:$seg_wrapper:$seg_skip:$seg_need_arg:$seg_after_redir:$case_depth:$gw_hd_floor:$hd_idx")
   tok_val_stack+=("$tok_val")
-  tok_meta_stack+=("$tok_dyn:$tok_assign:$tok_dollar:$tok_seen:$tok_quoted")
+  tok_meta_stack+=("$tok_dyn:$tok_assign:$tok_dollar:$tok_seen:$tok_quoted:$tok_split")
   quote=""
   param_depth=0
+  gw_hd_floor="${#gw_hd_delim[@]}"
   seg_state=cmd
   seg_wrapper=""
   seg_skip=0
@@ -2080,6 +2103,7 @@ gate_write_push_nested() {
   tok_dollar=0
   tok_seen=0
   tok_quoted=0
+  tok_split=0
 }
 
 # Pops the top nesting frame of gate_quoted_write and sets GW_POPPED to its
@@ -2088,49 +2112,70 @@ gate_write_pop_nested() {
   local top_idx=$((${#quote_stack[@]} - 1))
   GW_POPPED="${quote_stack[top_idx]}"
   param_depth="${param_stack[top_idx]}"
-  IFS=: read -r seg_state seg_wrapper seg_skip seg_need_arg seg_after_redir case_depth <<<"${seg_stack[top_idx]}"
+  IFS=: read -r seg_state seg_wrapper seg_skip seg_need_arg seg_after_redir case_depth gw_hd_floor hd_idx <<<"${seg_stack[top_idx]}"
   tok_val="${tok_val_stack[top_idx]}"
-  IFS=: read -r tok_dyn tok_assign tok_dollar tok_seen tok_quoted <<<"${tok_meta_stack[top_idx]}"
+  IFS=: read -r tok_dyn tok_assign tok_dollar tok_seen tok_quoted tok_split <<<"${tok_meta_stack[top_idx]}"
   unset 'quote_stack[top_idx]' 'param_stack[top_idx]' 'seg_stack[top_idx]' 'tok_val_stack[top_idx]' 'tok_meta_stack[top_idx]'
   case "$GW_POPPED" in
-    u | '`' | H | Hb) quote="" ;;
+    u | a | '`' | H | Hb) quote="" ;;
     '"`') quote='"' ;;
     *) quote="$GW_POPPED" ;;
   esac
+  # A `git add` in the arguments of `git commit` runs before the commit.
+  if [ "$seg_state" = commit_args ] && [ "$view_changed" -eq 1 ]; then
+    gate_view_from_tree
+  fi
 }
 
-# Quote-aware check for commands with quotes, escapes, expansions, braces, or
-# globs (issues #3696, #7579). Tokenizes each simple command segment (and any
-# nested command substitution, backtick substitution, process substitution, or
-# unquoted here-document body) so real git writes and shell wrappers are
-# audited while non-write arguments such as `git log --grep "commit"` and
-# `grep -rn "push(" app/*.vue` are skipped.
+# Forgets the here-documents of the open nesting level.
+gate_write_drop_heredocs() {
+  local last
+  while [ "${#gw_hd_delim[@]}" -gt "$gw_hd_floor" ]; do
+    last=$((${#gw_hd_delim[@]} - 1))
+    unset "gw_hd_delim[$last]" "gw_hd_strip[$last]" "gw_hd_quoted[$last]"
+  done
+}
+
+# Quote-aware check for commands with quotes, escapes, expansions, braces,
+# globs, or redirections (issues #3696, #7579). Tokenizes each simple command
+# segment (and any nested command substitution, backtick substitution, process
+# substitution, or unquoted here-document body) so real git writes and shell
+# wrappers are audited while non-write arguments such as
+# `git log --grep "commit"` and `grep -rn "push(" app/*.vue` are skipped.
+#
+# With 1 as the second argument, the same reader gives each word to
+# gate_view_token for gate_set_commit_view. It then returns 0 only for a
+# command that it cannot read to the end.
 gate_quoted_write() {
   local LC_ALL=C
   local cmd="${1//$'\r'/}" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
   local quote="" param_depth=0 case_depth=0
-  local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0
+  local tok_val="" tok_dyn=0 tok_assign=0 tok_dollar=0 tok_seen=0 tok_quoted=0 tok_split=0
   local seg_state=cmd seg_wrapper="" seg_skip=0 seg_need_arg=0 seg_after_redir=0
   local cmd_has_write=0 cmd_has_git=0 gw_hit=0 gw_deferred_write=0 gw_pipe_pending=0
   local in_hd=0 hd_idx=0 gw_hd_next_strip=0 hd_line_end hd_line hd_body_end hd_prefix hd_matched
+  # The here-documents from index gw_hd_floor on belong to the open nesting level.
+  local gw_hd_floor=0 gw_view="${2:-0}"
   local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
   local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
   case "$cmd" in
-    *[\'\"\\\$\{\`\?\*\[]*) ;;
-    *) return 1 ;;
+    *[\'\"\\\$\{\`\?\*\[\<\>]*) ;;
+    *) [ "$gw_view" -eq 1 ] || return 1 ;;
   esac
 
-  gate_replace "$cmd" "[\\'\"\\\\]" ""
-  shopt -s nocasematch
-  case "$GATE_OUT" in
-    *commit* | *push*) cmd_has_write=1 ;;
-  esac
-  case "$GATE_OUT" in
-    *git*) cmd_has_git=1 ;;
-  esac
-  shopt -u nocasematch
-  if [ "$cmd_has_write" -eq 0 ] && [ "$cmd_has_git" -eq 0 ]; then
-    return 1
+  if [ "$gw_view" -eq 0 ]; then
+    gate_replace "$cmd" "[\\'\"\\\\]" ""
+    shopt -s nocasematch
+    case "$GATE_OUT" in
+      *commit* | *push*) cmd_has_write=1 ;;
+    esac
+    case "$GATE_OUT" in
+      *git*) cmd_has_git=1 ;;
+    esac
+    shopt -u nocasematch
+    if [ "$cmd_has_write" -eq 0 ] && [ "$cmd_has_git" -eq 0 ]; then
+      return 1
+    fi
   fi
 
   n="${#cmd}"
@@ -2168,10 +2213,7 @@ gate_quoted_write() {
           hd_idx=$((hd_idx + 1))
           if [ "$hd_idx" -ge "${#gw_hd_delim[@]}" ]; then
             in_hd=0
-            hd_idx=0
-            gw_hd_delim=()
-            gw_hd_strip=()
-            gw_hd_quoted=()
+            gate_write_drop_heredocs
           fi
           continue
         fi
@@ -2346,9 +2388,15 @@ gate_quoted_write() {
         if [ "$gw_pipe_pending" -eq 0 ]; then
           gw_deferred_write=0
         fi
-        if [ "${#gw_hd_delim[@]}" -gt 0 ] && [ "${#quote_stack[@]}" -eq 0 ]; then
-          in_hd=1
-          hd_idx=0
+        if [ "${#gw_hd_delim[@]}" -gt "$gw_hd_floor" ]; then
+          if [ "${#quote_stack[@]}" -eq 0 ] || [ "$gw_view" -eq 1 ]; then
+            in_hd=1
+            hd_idx="$gw_hd_floor"
+          else
+            # A shell can run the output of a nested command, so the scan
+            # reads the body of a nested here-document as commands.
+            gate_write_drop_heredocs
+          fi
         fi
         ;;
       ';')
@@ -2368,6 +2416,12 @@ gate_quoted_write() {
         ;;
       '&')
         gate_write_finish_token
+        # `&>` is a redirection in bash and zsh, and a separator in sh. A
+        # separator can only start more writes, so gate_quoted_write keeps it.
+        if [ "$gw_view" -eq 1 ] && [ "${cmd:i+1:1}" = '>' ]; then
+          i=$((i + 1))
+          continue
+        fi
         seg_state=cmd
         seg_wrapper=""
         seg_skip=0
@@ -2436,6 +2490,7 @@ gate_quoted_write() {
         else
           tok_seen=1
           tok_dyn=1
+          tok_split=1
           tok_dollar=1
           gate_write_push_nested '`'
         fi
@@ -2443,6 +2498,7 @@ gate_quoted_write() {
       '$')
         tok_seen=1
         tok_dyn=1
+        tok_split=1
         tok_dollar=1
         next="${cmd:i+1:1}"
         if [ "$next" = '(' ]; then
@@ -2465,7 +2521,15 @@ gate_quoted_write() {
         ;;
       '(')
         gate_write_finish_token
-        gate_write_push_nested "u"
+        # `((` opens arithmetic, also after `$`, and a parenthesis inside
+        # arithmetic stays arithmetic. There, `<<` is a shift.
+        top_tag=""
+        [ "${#quote_stack[@]}" -eq 0 ] || top_tag="${quote_stack[${#quote_stack[@]}-1]}"
+        if [ "$top_tag" = a ] || { [ "$i" -gt 0 ] && [ "${cmd:i-1:1}" = '(' ]; }; then
+          gate_write_push_nested "a"
+        else
+          gate_write_push_nested "u"
+        fi
         ;;
       ')')
         gate_write_finish_token
@@ -2493,14 +2557,15 @@ gate_quoted_write() {
           # Process substitution `<(...)` or `>(...)`: scan inner command.
           tok_seen=1
           tok_dyn=1
+          tok_split=1
           gate_write_push_nested ""
           i=$((i + 2))
           continue
         fi
         # Numeric fd prefix (`2>/dev/null`) belongs to the redirection, not a word.
         if [ "$tok_seen" -eq 1 ]; then
-          case "$tok_val" in
-            '' | *[!0-9]*) gate_write_finish_token ;;
+          case "$tok_quoted$tok_dyn$tok_val" in
+            00 | 1* | 01* | *[!0-9]*) gate_write_finish_token ;;
             *)
               tok_val=""
               tok_dyn=0
@@ -2508,10 +2573,13 @@ gate_quoted_write() {
               tok_dollar=0
               tok_seen=0
               tok_quoted=0
+              tok_split=0
               ;;
           esac
         fi
-        if [ "$c" = '<' ] && [ "$next" = '<' ] && [ "${cmd:i+2:1}" != '<' ]; then
+        top_tag=""
+        [ "${#quote_stack[@]}" -eq 0 ] || top_tag="${quote_stack[${#quote_stack[@]}-1]}"
+        if [ "$c" = '<' ] && [ "$next" = '<' ] && [ "${cmd:i+2:1}" != '<' ] && [ "$top_tag" != a ]; then
           i=$((i + 2))
           gw_hd_next_strip=0
           if [ "${cmd:i:1}" = '-' ]; then
@@ -2545,6 +2613,7 @@ gate_quoted_write() {
         tok_seen=1
         if [ "$c" != '{' ] || [ -n "$tok_val" ] || { [ "$((i + 1))" -lt "$n" ] && [ "${cmd:i+1:1}" != ' ' ] && [ "${cmd:i+1:1}" != $'\t' ] && [ "${cmd:i+1:1}" != "$GATE_NL" ]; }; then
           tok_dyn=1
+          tok_split=1
         fi
         tok_val+="$c"
         ;;
@@ -2577,11 +2646,186 @@ gate_quoted_write() {
   if [ "$gw_hit" -eq 1 ]; then
     return 0
   fi
-  # Unclosed quote or substitution: fail closed when the command mentions a write.
-  if [ -n "$quote" ] || [ "$param_depth" -gt 0 ] || [ "${#quote_stack[@]}" -gt 0 ]; then
-    [ "$cmd_has_write" -eq 1 ] && return 0
+  # Unclosed quote, substitution or here-document: fail closed when the command
+  # mentions a write.
+  if [ -n "$quote" ] || [ "$param_depth" -gt 0 ] || [ "${#quote_stack[@]}" -gt 0 ] || [ "$in_hd" -eq 1 ]; then
+    [ "$cmd_has_write" -eq 1 ] || [ "$gw_view" -eq 1 ] && return 0
   fi
   return 1
+}
+
+# Sets GATE_COMMIT_VIEW to the content that the git write $1 sends:
+#   tree   the work tree
+#   index  the index, which a plain `git commit` records
+#   both   the index and the work tree
+# The gate runs before the command. A `git add` in the command, `commit -a` and
+# a pathspec take their content from the work tree, so the index is old there.
+# The audit reads the index alone only when the gate knows each command and none
+# of them changes the index. A `git add` after the commit in the text can run
+# before it, in a loop or in the here-document of the message. A push, a program
+# that the gate does not know and a command that the scan cannot read keep the
+# audit of the work tree too.
+GATE_COMMIT_VIEW=tree
+gate_set_commit_view() {
+  local view_index=0 view_tree=0 view_changed=0
+  if gate_quoted_write "$1" 1 || [ "$view_index" -eq 0 ]; then
+    return 0
+  fi
+  GATE_COMMIT_VIEW=index
+  if [ "$view_tree" -eq 1 ] || [ "$view_changed" -eq 1 ]; then
+    GATE_COMMIT_VIEW=both
+  fi
+}
+
+# The open `git commit` takes content from the work tree.
+gate_view_from_tree() {
+  view_index=$((view_index - 1))
+  view_tree=1
+  seg_state=read_only_args
+  seg_skip=0
+}
+
+# Classifies one word of a command for gate_set_commit_view. $1 is the word, $2
+# is 1 for a word with an expansion or a glob, $3 is 1 for an assignment, $4 is
+# 1 for a word with a quote and $5 is 1 for an expansion outside double quotes.
+gate_view_token() {
+  local val="$1" dyn="$2" assign="$3" quoted="$4" split="$5"
+  if [ "$seg_after_redir" -eq 1 ]; then
+    seg_after_redir=0
+    return 0
+  fi
+  case "$seg_state" in
+    read_only_args) return 0 ;;
+    commit_args)
+      gate_view_commit_arg "$val" "$dyn" "$split"
+      return 0
+      ;;
+    commit_paths)
+      gate_view_from_tree
+      return 0
+      ;;
+    git_opts)
+      if [ "$seg_skip" -eq 1 ]; then
+        seg_skip=0
+        return 0
+      fi
+      case "$val" in
+        --git-dir | --work-tree)
+          view_changed=1
+          seg_skip=1
+          return 0
+          ;;
+        --git-dir=* | --work-tree=*)
+          view_changed=1
+          return 0
+          ;;
+        -C | -c | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
+          seg_skip=1
+          return 0
+          ;;
+        -*) return 0 ;;
+      esac
+      seg_state=read_only_args
+      case "$val" in
+        commit)
+          view_index=$((view_index + 1))
+          seg_state=commit_args
+          [ "$view_changed" -eq 0 ] || gate_view_from_tree
+          ;;
+        add | am | apply | cherry-pick | merge | mv | pull | read-tree | rebase | reset | \
+          restore | revert | rm | stage | stash | update-index) view_changed=1 ;;
+        blame | branch | cat-file | config | describe | diff | diff-files | diff-index | \
+          diff-tree | fetch | grep | log | ls-files | ls-remote | ls-tree | merge-base | \
+          reflog | remote | rev-list | rev-parse | shortlog | show | show-ref | status | \
+          symbolic-ref | tag | version) ;;
+        # A push, and a command that can change the index and the work tree.
+        *) view_tree=1 ;;
+      esac
+      return 0
+      ;;
+  esac
+  if gate_git_word "$val"; then
+    seg_state=git_opts
+    return 0
+  fi
+  [ "$seg_state" = cmd ] || return 0
+  if [ "$assign" -eq 1 ]; then
+    # These variables select another index or work tree.
+    case "$val" in
+      GIT_INDEX_FILE=* | GIT_DIR=* | GIT_WORK_TREE=*) view_changed=1 ;;
+    esac
+    return 0
+  fi
+  if [ "$quoted" -eq 0 ]; then
+    case "$val" in
+      if | then | elif | else | fi | do | done | while | until | '{' | '}' | '!' | time | command | env) return 0 ;;
+    esac
+  fi
+  case "$val" in
+    cd | pushd | popd | pwd | set | true | : | test | '[' | '[[' | sleep | date | \
+      echo | printf | cat | head | tail | wc | ls | grep | rg)
+      seg_state=read_only_args
+      return 0
+      ;;
+  esac
+  view_tree=1
+  seg_state=other
+}
+
+# Reads one argument of `git commit` for gate_view_token. An argument that can
+# name a path, or that the gate does not know, takes content from the work tree.
+gate_view_commit_arg() {
+  local val="$1" dyn="$2" split="$3" letters
+  # An expansion outside quotes can give any number of words.
+  if [ "$split" -eq 1 ]; then
+    gate_view_from_tree
+    return 0
+  fi
+  if [ "$seg_skip" -eq 1 ]; then
+    seg_skip=0
+    return 0
+  fi
+  case "$val" in
+    --message | --file | --reuse-message | --reedit-message | --fixup | --squash | --author | \
+      --date | --template | --cleanup | --trailer)
+      seg_skip=1
+      return 0
+      ;;
+    --message=* | --file=* | --reuse-message=* | --reedit-message=* | --fixup=* | --squash=* | \
+      --author=* | --date=* | --template=* | --cleanup=* | --trailer=* | --gpg-sign | \
+      --gpg-sign=* | --untracked-files | --untracked-files=* | --amend | --signoff | --edit | \
+      --allow-empty | --allow-empty-message | --reset-author | --status | --verify | --verbose | \
+      --quiet | --dry-run | --short | --branch | --porcelain | --long | --null | --no-*)
+      return 0
+      ;;
+    --)
+      seg_state=commit_paths
+      return 0
+      ;;
+    -[!-]*) ;;
+    *)
+      gate_view_from_tree
+      return 0
+      ;;
+  esac
+  letters="${val#-}"
+  while [ -n "$letters" ]; do
+    case "$letters" in
+      # The value is the rest of the word or the next word. The text of a
+      # command substitution is not in the word, so $2 shows such a value.
+      [mFCct]*)
+        [ -n "${letters:1}" ] || [ "$dyn" -eq 1 ] || seg_skip=1
+        return 0
+        ;;
+      [Su]*) return 0 ;;
+      [qvsnez]*) letters="${letters:1}" ;;
+      *)
+        gate_view_from_tree
+        return 0
+        ;;
+    esac
+  done
+  [ "$dyn" -eq 0 ] || gate_view_from_tree
 }
 
 # Checks the completed non-heredoc token of gate_strip_quoted_heredocs and
@@ -2697,9 +2941,8 @@ gate_strip_quoted_heredocs() {
         esac
       fi
       if [ "$matched" -eq 1 ]; then
-        if [ "${hd_drop[hd_idx]}" -eq 0 ]; then
-          out_lines+=("$line")
-        fi
+        # The end line stays, so the later scan finds the end of the body.
+        out_lines+=("$line")
         hd_idx=$((hd_idx + 1))
         if [ "$hd_idx" -eq "${#hd_delim[@]}" ]; then
           in_heredoc=0
@@ -3207,8 +3450,11 @@ if [ "$GATE_SMALL_READ" -eq 1 ]; then
 elif [ "$GATE_INPUT_READER" != "${GATE_JSON_RUNNER[0]:-}" ]; then
   # Without the check, `set -e` ends the gate with the exit code of jq, which
   # a harness reads as a hook error that does not block.
-  GATE_QUERY='.tool_input.command // empty'
-  [ "$GATE_EVENT" != beforeShellExecution ] || GATE_QUERY='.command // empty'
+  GATE_QUERY='.tool_input.command'
+  [ "$GATE_EVENT" != beforeShellExecution ] || GATE_QUERY='.command'
+  # jq quotes each word of a list for the shell, so a word keeps its blanks.
+  # Any other value gives no command.
+  GATE_QUERY="$GATE_QUERY"' | if type == "array" then @sh else strings end'
   if ! CMD="$("$GATE_INPUT_READER" -r "$GATE_QUERY" <<<"$INPUT" 2>/dev/null)"; then
     gate_invalid_input
   fi
@@ -3255,6 +3501,12 @@ if [ -n "$SESSION_CWD" ] && [ -d "$SESSION_CWD" ]; then
       fi
       ;;
   esac
+fi
+
+# An input with the command in another place gives no command here. Without
+# this check, such an input turns the gate off with no message.
+if [ -z "$CMD" ] && gate_input_is_shell && gate_input_can_write "$INPUT"; then
+  gate_invalid_input
 fi
 
 set -f
@@ -3865,6 +4117,23 @@ write_no_follow() {
   return 1
 }
 
+# The line of a block message that tells how to correct a staged finding.
+GATE_INDEX_NOTE="fallow-gate: the audit read the staged content, which differs from the work tree. Run git add for each corrected file, then commit again."
+
+# Returns 0 when the index differs from the work tree in a tracked file, in the
+# repository of the directory $1. An untracked file makes no difference here. A
+# git error returns 1.
+gate_index_differs() {
+  local status=0
+  gate_git --no-optional-locks -C "${1:-.}" diff --quiet --no-ext-diff --ignore-submodules=dirty >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 1 ]
+}
+
+# Returns 0 when the version $1 is not lower than $2.
+gate_version_from() {
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
 # Prints the block message for the report in $TMP_JSON. The message names the
 # findings that caused the block and the path of the full report.
 print_block_message() {
@@ -3904,6 +4173,7 @@ print_block_message() {
     else
       echo "fallow-gate: verdict fail. Read the full report for the findings."
     fi
+    [ "$AUDIT_VIEW" != index ] || echo "$GATE_INDEX_NOTE"
     echo "fallow-gate: full report: $report_path"
   } >&2
 }
@@ -3982,8 +4252,7 @@ run_audit() {
 
   MIN_VERSION="${FALLOW_GATE_MIN_VERSION-2.85.0}"
   if [ -n "$MIN_VERSION" ] && [ -n "$VERSION" ]; then
-    LOWER="$(printf '%s\n%s\n' "$MIN_VERSION" "$VERSION" | sort -V | head -n1)"
-    if [ "$LOWER" != "$MIN_VERSION" ]; then
+    if ! gate_version_from "$VERSION" "$MIN_VERSION"; then
       gate_block "fallow-gate: blocked: $BIN_DESC is fallow $VERSION, below required $MIN_VERSION." \
         "fallow-gate: older binaries reject the --gate-marker flag this gate passes" \
         "fallow-gate: (added in fallow v2.85.0), so the audit cannot run." \
@@ -4007,7 +4276,31 @@ run_audit() {
   }
   trap cleanup EXIT
 
-  if "${RUNNER[@]}" audit --format json --quiet --explain --gate-marker agent >"$TMP_JSON" 2>"$TMP_ERR"; then
+  if [ "$GATE_COMMIT_VIEW" = tree ] || ! gate_index_differs .; then
+    audit_content tree
+  elif [ -n "$VERSION" ] && ! gate_version_from "$VERSION" "$GATE_STAGED_VERSION"; then
+    echo "fallow-gate: $BIN_DESC is fallow $VERSION, which cannot audit the staged content, so the audit reads the work tree. To audit the staged content, $BIN_FIX." >&2
+    audit_content tree
+  else
+    [ "$GATE_COMMIT_VIEW" = index ] || audit_content tree
+    audit_content index
+  fi
+}
+
+# The first fallow version with `fallow audit --staged` for the index.
+GATE_STAGED_VERSION=3.43.0
+
+# Audits the work tree ($1 is `tree`) or the staged content (`index`) with the
+# fallow in RUNNER, and exits when the result blocks the command.
+audit_content() {
+  AUDIT_VIEW="$1"
+  AUDIT_COMMAND="fallow audit"
+  set -- audit --format json --quiet --explain --gate-marker agent
+  if [ "$AUDIT_VIEW" = index ]; then
+    AUDIT_COMMAND="fallow audit --staged"
+    set -- "$@" --staged
+  fi
+  if "${RUNNER[@]}" "$@" >"$TMP_JSON" 2>"$TMP_ERR"; then
     STATUS=0
   else
     STATUS=$?
@@ -4018,7 +4311,7 @@ run_audit() {
     GATE_RESULT="$(mktemp)" || gate_skip_audit "cannot create a temporary file" "$GATE_TMP_FIX"
     if ! gate_json report <"$TMP_JSON" >"$GATE_RESULT"; then
       rm -f "$GATE_RESULT"
-      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+      gate_skip_audit "cannot read audit report" "run $AUDIT_COMMAND --format json to see the error."
     fi
     if ! {
       IFS= read -r -d '' VERDICT &&
@@ -4026,12 +4319,12 @@ run_audit() {
         IFS= read -r -d '' MSG
     } <"$GATE_RESULT"; then
       rm -f "$GATE_RESULT"
-      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+      gate_skip_audit "cannot read audit report" "run $AUDIT_COMMAND --format json to see the error."
     fi
     rm -f "$GATE_RESULT"
   else
     if ! VERDICT="$(jq -r '.verdict // empty' <"$TMP_JSON" 2>/dev/null)"; then
-      gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error."
+      gate_skip_audit "cannot read audit report" "run $AUDIT_COMMAND --format json to see the error."
     fi
     IS_ERROR="$(jq -r '.error // false' <"$TMP_JSON" 2>/dev/null || echo false)"
     MSG="$(jq -r '.message // empty' <"$TMP_JSON" 2>/dev/null || true)"
@@ -4041,6 +4334,7 @@ run_audit() {
     if [ "$GATE_EVENT" = beforeShellExecution ]; then
       print_block_message 2>&1
     elif [ "${FALLOW_GATE_OUTPUT:-}" = "json" ]; then
+      [ "$AUDIT_VIEW" != index ] || echo "$GATE_INDEX_NOTE" >&2
       echo "fallow-gate: blocked by fallow ${VERSION:-unknown} at $BIN_DESC" >&2
       cat "$TMP_JSON" >&2
     else
@@ -4051,26 +4345,40 @@ run_audit() {
 
   if [ "$STATUS" -eq 2 ] || [ "$IS_ERROR" = "true" ]; then
     if [ -n "$MSG" ]; then
-      gate_skip_audit "fallow audit runtime error ($MSG)" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
+      gate_skip_audit "fallow audit runtime error ($MSG)" "run $AUDIT_COMMAND to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
     fi
-    gate_skip_audit "fallow audit runtime error" "run fallow audit to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
+    gate_skip_audit "fallow audit runtime error" "run $AUDIT_COMMAND to see the error and fix it. In a repository with no commit, the audit finds no base branch: set FALLOW_GATE_STRICT=0 for the first commit."
   fi
 
   if [ "$STATUS" -ne 0 ]; then
     ERR_LINE="$(sed -n '1p' "$TMP_ERR" 2>/dev/null || true)"
     if [ -n "$ERR_LINE" ]; then
-      gate_skip_audit "fallow audit exited $STATUS ($ERR_LINE)" "run fallow audit to see the error and fix it."
+      gate_skip_audit "fallow audit exited $STATUS ($ERR_LINE)" "run $AUDIT_COMMAND to see the error and fix it."
     fi
-    gate_skip_audit "fallow audit exited $STATUS" "run fallow audit to see the error and fix it."
+    gate_skip_audit "fallow audit exited $STATUS" "run $AUDIT_COMMAND to see the error and fix it."
   fi
 
   # A report has one of three verdicts, and `fail` blocks above. Any other text
   # is a failed read, or more than one report.
   case "$VERDICT" in
     pass | warn) ;;
-    *) gate_skip_audit "cannot read audit report" "run fallow audit --format json to see the error." ;;
+    *) gate_skip_audit "cannot read audit report" "run $AUDIT_COMMAND --format json to see the error." ;;
   esac
 }
+
+# The scan of a long command takes time, so it runs only when the index of an
+# audit root differs from the work tree. It sets LC_ALL, so it runs here and
+# not in the subshell of the audit.
+case "$CMD" in
+  *commit*)
+    for AUDIT_ROOT in "${AUDIT_ROOTS[@]}"; do
+      if gate_index_differs "$AUDIT_ROOT"; then
+        gate_set_commit_view "$CMD"
+        break
+      fi
+    done
+    ;;
+esac
 
 # Each audit runs in a subshell, so its `cd`, `exit` and cleanup trap stay
 # local to that audit root. Each root gets the same block rule as a single

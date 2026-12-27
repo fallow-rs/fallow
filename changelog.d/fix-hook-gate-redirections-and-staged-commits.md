@@ -1,0 +1,8 @@
+### Fixed
+
+- **The commit gate audits the staged content for a plain `git commit`.** Git commits the index, but the gate always read the work tree. A corrected file without `git add` thus let the old staged content pass. When the index differs from the work tree, the gate now runs `fallow audit --staged`, and the block message tells you to run `git add`. `git commit -a`, a pathspec and a `git add` in the same command keep the audit of the work tree. `--staged` needs fallow 3.43.0 or later. With an older version, the gate prints a notice and audits the work tree.
+- **The commit gate reads a redirection directly after `commit` or `push`.** `git push>/dev/null 2>&1` and `git commit>log` now run the audit.
+- **The commit gate finds a git commit or push after `$((1<<4))` or a here-document.** The scan read the shift operator as the start of a here-document and skipped the lines after it. A here-document in `$(...)` or with a quoted end word had the same effect.
+- **The commit gate names a hook input without a command.** When the input can hold a git commit or push but has no command in the expected field, the gate prints a notice, and strict mode blocks it. Without jq as the reader, a command that is a list of words gets the same result. With jq, the gate reads the list as one command.
+- **The skill page shows the hook handler that the installer writes.** It also lists the limits of the gate. If you copied the handler by hand, run `fallow setup hooks install --target agent` again.
+- **An installed gate gets these fixes after a new install.** Run `fallow setup agent install`. A gate script of v4.1.0 that you did not change needs no `--force`.
