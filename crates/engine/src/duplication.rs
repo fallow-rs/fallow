@@ -131,6 +131,24 @@ pub(crate) fn clones_disabled(config: &fallow_config::ResolvedConfig) -> bool {
         })
 }
 
+/// Whether [`apply_clone_severities`] can remove a clone group. A group goes
+/// only when the level of each copy is `off`, so a rule or an override must
+/// have that level. The check reads no paths, so it is also true when a later
+/// override enables the rule again. Audit keeps every group.
+#[must_use]
+pub fn clone_severities_can_remove_groups(
+    config: &fallow_config::ResolvedConfig,
+    command: fallow_config::CommandKind,
+) -> bool {
+    use fallow_config::Severity;
+    command != fallow_config::CommandKind::Audit
+        && (config.rules.code_duplication == Severity::Off
+            || config
+                .overrides
+                .iter()
+                .any(|entry| entry.rules.code_duplication == Some(Severity::Off)))
+}
+
 /// Settings that control the clone gates for one run.
 #[derive(Clone, Copy)]
 pub struct CloneGatePolicy {

@@ -150,6 +150,84 @@ fn hidden_clone_groups_still_contribute_to_health_and_trace() {
     assert!(!trace["clone_groups"].as_array().unwrap().is_empty());
 }
 
+/// A function complex enough for a refactoring target.
+fn complex_function(name: &str) -> String {
+    let mut body = format!("export function {name}(items: number[]): number {{\n");
+    body.push_str("  let total = 0;\n");
+    for index in 0..8 {
+        writeln!(
+            body,
+            "  for (const item of items) {{\n    if (item > {index}) {{\n      if (item % 2 === 0) {{\n        total += item * {index};\n      }}\n    }}\n  }}"
+        )
+        .unwrap();
+    }
+    body.push_str("  return total;\n}\n");
+    body
+}
+
+#[test]
+fn a_disabled_clone_rule_keeps_the_clone_siblings_of_a_target() {
+    let project = create_project();
+    let root = project.path();
+    write_file(&root.join("src/first.ts"), &complex_function("first"));
+    write_file(&root.join("src/second.ts"), &complex_function("second"));
+    let cases = [
+        ("rule on", serde_json::json!({}), true),
+        (
+            "rule off",
+            serde_json::json!({"rules":{"code-duplication":"off"}}),
+            false,
+        ),
+        (
+            "override off",
+            serde_json::json!({
+                "overrides":[{"files":["src/**"],"rules":{"code-duplication":"off"}}]
+            }),
+            false,
+        ),
+    ];
+    let mut with_rule_on = Vec::new();
+    for (case, config, reports_clones) in cases {
+        write_file(&root.join(".fallowrc.json"), &config.to_string());
+        let report = parse_json(&run_fallow_raw(&[
+            "--root",
+            root.to_str().unwrap(),
+            "--format",
+            "json",
+            "--quiet",
+            "--no-cache",
+        ]));
+        let findings = report["duplication"]["findings"].as_array().unwrap();
+        assert_eq!(!findings.is_empty(), reports_clones, "{case}: {findings:?}");
+
+        let targets = report["health"]["targets"].as_array().unwrap();
+        let mut evidence = Vec::new();
+        for (path, sibling) in [
+            ("src/first.ts", "src/second.ts"),
+            ("src/second.ts", "src/first.ts"),
+        ] {
+            let target = targets
+                .iter()
+                .find(|target| target["path"] == path)
+                .unwrap_or_else(|| panic!("{case}: no target for {path}: {targets:?}"));
+            let siblings = target["evidence"]["clone_siblings"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{case}: no clone siblings for {path}: {target}"));
+            let paths: Vec<_> = siblings.iter().map(|entry| &entry["path"]).collect();
+            assert_eq!(paths, [sibling], "{case}: siblings of {path}");
+            evidence.push(siblings.clone());
+        }
+        if with_rule_on.is_empty() {
+            with_rule_on = evidence;
+        } else {
+            assert_eq!(
+                evidence, with_rule_on,
+                "{case}: the rule changed the evidence"
+            );
+        }
+    }
+}
+
 fn check_combined_health(root: &Path) -> serde_json::Value {
     let cli = run_fallow_raw(&[
         "--root",

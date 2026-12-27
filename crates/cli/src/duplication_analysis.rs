@@ -122,7 +122,7 @@ pub fn shared_parse_tokens(
 }
 
 /// Retain a copy of the unfiltered clone groups for combined health when
-/// display or scope filters will narrow `report`.
+/// severity, display or scope filters can narrow `report`.
 pub(super) fn unfiltered_for_health(
     report: &super::DuplicationReport,
     opts: &DuplicationOptions<'_>,
@@ -144,6 +144,10 @@ pub(super) fn unfiltered_for_health(
         || opts.diff_index.is_some()
         || effective_changed_files.is_some()
         || !change_scope.package_baselines().is_empty()
+        || fallow_engine::duplication::clone_severities_can_remove_groups(
+            opts.run.config(),
+            opts.run.run().command(),
+        )
         || (opts.flags.contains(DuplicationFlags::USE_SHARED_DIFF_INDEX)
             && crate::report::ci::diff_filter::shared_diff_index().is_some());
     will_filter.then(|| {
