@@ -395,7 +395,7 @@ fn classify_error_code(code: &str) -> Option<&'static str> {
         | "FALLOW_MUTATION_DIRTY_WORKTREE"
         | "FALLOW_MCP_INVALID_ARGUMENT"
         | "FALLOW_MCP_ROOT_OUTSIDE_SCOPE"
-        | "FALLOW_MCP_SAVE_TARGET_NOT_FALLOW"
+        | crate::root_scope::INPUT_NOT_A_FILE_CODE
         | "FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE"
         | "FALLOW_MUTUALLY_EXCLUSIVE_SCOPE"
         | "FALLOW_WORKSPACE_PATTERN_UNMATCHED"
@@ -609,6 +609,11 @@ mod tests {
         for (body, expected_reason, expected_truncated) in [
             (
                 r#"{"error":true,"exit_code":2,"code":"FALLOW_MCP_INVALID_ARGUMENT"}"#,
+                "validation",
+                None,
+            ),
+            (
+                r#"{"error":true,"exit_code":2,"code":"FALLOW_MCP_INPUT_NOT_A_FILE"}"#,
                 "validation",
                 None,
             ),

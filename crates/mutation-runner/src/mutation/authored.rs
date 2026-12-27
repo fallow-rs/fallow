@@ -99,7 +99,8 @@ pub fn parse_authored_mutants(json: &[u8]) -> Result<Vec<AuthoredMutantSpec>, Pr
     }
     let mut specs: Vec<AuthoredMutantSpec> = serde_json::from_slice(json).map_err(|error| {
         authored_error(format!(
-            "invalid authored mutant document (expected a JSON array of entries): {error}"
+            "invalid authored mutant document (expected a JSON array of entries): {}",
+            fallow_engine::saved_file::json_error_position(&error)
         ))
     })?;
     validate_authored_mutants(&mut specs)?;
@@ -118,33 +119,32 @@ pub fn validate_authored_mutants(
     specs: &mut [AuthoredMutantSpec],
 ) -> Result<(), ProgrammaticError> {
     let mut ids = FxHashSet::default();
-    for spec in specs.iter_mut() {
+    for (index, spec) in specs.iter_mut().enumerate() {
+        let entry = index + 1;
         if spec.id.trim().is_empty() {
-            return Err(authored_error("an authored mutant has an empty id"));
+            return Err(authored_error(format!(
+                "authored mutant {entry} has an empty id"
+            )));
         }
         if !ids.insert(spec.id.clone()) {
             return Err(authored_error(format!(
-                "the authored mutant id `{}` occurs more than one time",
-                spec.id
+                "authored mutant {entry} repeats an id"
             )));
         }
         if spec.find.is_empty() {
             return Err(authored_error(format!(
-                "the authored mutant `{}` has an empty find text",
-                spec.id
+                "authored mutant {entry} has an empty find text"
             )));
         }
         spec.source = normalize_source(&spec.source).ok_or_else(|| {
             authored_error(format!(
-                "the source of the authored mutant `{}` must be a path inside the project root",
-                spec.id
+                "the source of authored mutant {entry} must be a path inside the project root"
             ))
         })?;
         if let Some(digest) = &mut spec.source_sha256 {
             if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return Err(authored_error(format!(
-                    "the source_sha256 of the authored mutant `{}` is not 64 hex digits",
-                    spec.id
+                    "the source_sha256 of authored mutant {entry} must have 64 hex digits"
                 )));
             }
             digest.make_ascii_lowercase();
@@ -480,8 +480,10 @@ mod tests {
             author: String::new(),
             source_sha256: None,
         };
-        let mut twice = vec![spec("a", "x"), spec("a", "y")];
+        let mut twice = vec![spec("private-id", "x"), spec("private-id", "y")];
         let error = validate_authored_mutants(&mut twice).expect_err("a repeated id");
+        assert!(error.message.contains("mutant 2"), "{}", error.message);
+        assert!(!error.message.contains("private-id"), "{}", error.message);
         assert_eq!(
             error.code.as_deref(),
             Some("FALLOW_MUTATION_AUTHORED_INVALID")

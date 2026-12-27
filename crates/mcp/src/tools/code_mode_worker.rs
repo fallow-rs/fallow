@@ -525,7 +525,7 @@ impl ServerHost<'_> {
         Ok(tool)
     }
 
-    /// Check the root, config, and save arguments of one host call. A call
+    /// Check the root, config, and input files of one host call. A call
     /// without a root runs in the server directory, so that directory is
     /// checked. `explain` reads no project.
     fn check_root(&self, tool: CodeModeTool, params: &serde_json::Value) -> Result<(), String> {
@@ -536,12 +536,13 @@ impl ServerHost<'_> {
             return self
                 .access
                 .roots
-                .check_arguments(args, self.cwd)
+                .check_arguments(tool.name(), args, self.cwd)
                 .map_err(|refusal| refusal.host_call_error());
         }
         self.access
             .roots
             .check_root(".", self.cwd)
+            .map(drop)
             .map_err(|refusal| refusal.host_call_error())
     }
 
