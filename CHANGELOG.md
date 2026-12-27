@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [4.1.0] - 2026-12-26
+## [4.1.0] - 2026-12-27
 
 ### Added
 
@@ -620,6 +620,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Standalone `fallow mcp-server` and `fallow lsp-server` errors name the server binaries and install channels.** Unknown-command errors point to `fallow-mcp` and `fallow-lsp`, and similar-code docs and missing-companion messages no longer tell Homebrew users to copy `fallow-similar-code` into the Cellar. (Closes [#7759](https://github.com/fallow-rs/fallow/issues/7759))
 - **Unknown commands before `--version` or `--help` exit with code 2.** `fallow <word> --version` (`-V`, `-v`) and `fallow <word> --help` (`-h`) reject unrecognized command words instead of printing root version or help text and exiting 0. (Closes [#7756](https://github.com/fallow-rs/fallow/issues/7756))
 - **`fallow setup agent status` reports managed MCP entries with missing launchers as `stale`.** When a managed MCP entry points to a launcher that does not resolve in the current shell, `status` reports `stale` and emits a `mcp-launcher-missing` next action instead of reporting `installed`. (Closes [#7757](https://github.com/fallow-rs/fallow/issues/7757))
+- **`test-only-export` keeps public entry surfaces.** Declarations and re-exports on kept package entry points, `@public` barrels, and `publicPackages` surfaces are no longer flagged as `test-only-export`. Run `fallow config baselines prune` if a saved baseline still lists dropped entries.
+- **GitHub Action and CLI v4 upgrade error messages include causes and single-run options.** `action/scripts/install.sh` prints the escaped CLI error when `fallow config show` fails, removed `--coverage` and `--coverage-root` errors name `FALLOW_COVERAGE`, `health.coverage`, `FALLOW_COVERAGE_ROOT`, and `health.coverageRoot`, and raw CLI startup errors end with a trailing newline.
 
 ### Performance
 

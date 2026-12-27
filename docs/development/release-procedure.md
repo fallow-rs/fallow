@@ -1037,9 +1037,11 @@ The release workflow does these steps:
    resolves the same features, so it only links the `fallow`, `fallow-lsp`,
    and `fallow-mcp` binaries. The step fails when the second build compiles
    any other crate. On macOS, the second build links one binary at a time
-   (`-j 1`). The `aarch64-unknown-linux-musl` leg keeps one build per
-   package, all with `cargo zigbuild`, because every binary compiles C on
-   musl: the mimalloc allocator, plus QuickJS in MCP and multicall.
+   (`-j 1`). The `aarch64-unknown-linux-musl` leg also builds
+   `fallow-multicall` first and then links the remaining three binaries with
+   `-j 1` using `cargo zigbuild`, because every binary compiles C on musl
+   (the mimalloc allocator, plus QuickJS in MCP and multicall) and four
+   concurrent fat-LTO links exceed the runner memory limit.
 7. On the PGO legs, `.github/scripts/pgo-profile-match.mjs` counts the
    warnings for functions without a profile record in the log of the first
    build. The leg fails when that count is more than 1% of the profile
@@ -1150,7 +1152,8 @@ The runner did not swap in any sample. The second build compiled only the
 three binaries, so the profile match did not change.
 
 Decision: keep PGO on the macOS x64 leg (8.5% to 10.2% less CPU time) and
-build in two steps on every leg except `aarch64-unknown-linux-musl`. The
+build in two steps on every leg (with `-j 1` on the second link step on
+macOS and `aarch64-unknown-linux-musl`). The
 other options were worse:
 
 - A native Intel runner (`macos-15-intel`) needs a new training host,
