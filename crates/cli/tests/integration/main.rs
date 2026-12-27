@@ -146,6 +146,7 @@ mod diff_filter_warning_tests;
 mod doctor_tests;
 mod duplicate_export_alias_tests;
 mod duplication_enabled_tests;
+mod duplication_near_output_tests;
 mod duplication_range_suppression_tests;
 mod duplication_sarif_parity_tests;
 mod duplication_source_diagnostics_tests;
