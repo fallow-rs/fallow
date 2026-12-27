@@ -118,7 +118,8 @@ ownership and high-value paths. Important invariants:
 ## Running fallow in this repository
 
 - Run the local build (`cargo run --bin fallow --`), not an installed `fallow`.
-  The Claude Bash guard hook refuses an installed binary.
+  The Claude Bash guard hook refuses an installed binary on this checkout. It
+  permits a saved build that you run by its path.
 - Pass `--format json --quiet` and read flags from `fallow <command> --help`.
 - In every format, a failed analysis gate exits 1 (`security --gate` exits 8).
   Use `--report-only` to keep findings and verdicts without enforcing gates.

@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Shell tokens that separate one command from the next.
@@ -23,6 +24,12 @@ BOUNDING_PAGERS = {"tail", "head", "less", "more", "wc", "grep", "rg"}
 # npm-style wrappers that fetch and run a *different* fallow binary.
 WRAPPERS = {"npx", "bunx"}
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# Paths where a package manager installs the released binary.
+INSTALLED_PATH = re.compile(r"(?:^/opt/homebrew|^/usr/local|/\.cargo)/bin/fallow$")
+# The gitignored folder for probe projects and saved builds.
+SCRATCH_FOLDER = ".plans"
+VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+MKTEMP = re.compile(r"^\$\(mktemp -d(?: (?P<template>[^-\s)][^\s)]*))?\)(?P<rest>[^\s;]*)")
 
 
 def main() -> int:
@@ -50,11 +57,14 @@ def main() -> int:
     if commands is None:
         return 0
 
-    if uses_foreign_fallow(commands):
+    if runs_foreign_fallow(command, cwd):
         deny(
-            "Use `cargo run --bin fallow --` (builds if needed) or `./target/debug/fallow` "
-            "inside this checkout instead of an installed `fallow`. "
-            "Set `SKIP_FALLOW_AGENT_GUARD=1` only when you intentionally need a different binary."
+            "This command runs an installed `fallow` on this checkout. Use "
+            "`cargo run --bin fallow --` (builds if needed) or `./target/debug/fallow`. "
+            "To compare with another build, run a saved copy by its path, for example "
+            "`.plans/<task>/fallow-base`, or `cd` to a project outside this checkout with a "
+            "path that the command shows. Set `SKIP_FALLOW_AGENT_GUARD=1` only to run the "
+            "installed binary on this checkout on purpose."
         )
         return 0
 
@@ -121,14 +131,127 @@ def strip_env(segment: list[str]) -> list[str]:
     return segment[index:]
 
 
-def uses_foreign_fallow(commands: list[list[str]]) -> bool:
-    for argv in commands:
-        name = Path(argv[0]).name
-        if name == "fallow" and not is_local_target(argv[0]):
-            return True
-        if name in WRAPPERS and len(argv) >= 2 and argv[1] == "fallow":
+def runs_foreign_fallow(command: str, cwd: Path) -> bool:
+    """Whether the command runs an installed `fallow` on this checkout.
+
+    `shlex` keeps a `;` on the word before it and drops newlines, so one
+    segment can hold more than one command. After a foreign `fallow` at the
+    start of a segment, each later `fallow` word in that segment counts too.
+    """
+    try:
+        tokens = shlex.split(command, posix=True)
+    except ValueError:
+        return False
+
+    shell = ShellState(cwd)
+    at_start = True
+    foreign_segment = False
+    for index, token in enumerate(tokens):
+        shell.read(tokens, index)
+        if token in SEPARATORS:
+            at_start, foreign_segment = True, False
+            continue
+        if at_start and not ENV_ASSIGN.match(token):
+            at_start = False
+            foreign_segment = is_foreign_fallow(tokens, index)
+        if (
+            foreign_segment
+            and is_foreign_fallow(tokens, index)
+            and not is_version_query(tokens, index)
+            and targets_checkout(token, shell)
+        ):
             return True
     return False
+
+
+def is_foreign_fallow(tokens: list[str], index: int) -> bool:
+    token = tokens[index]
+    if Path(token).name == "fallow":
+        return not is_local_target(token)
+    return Path(token).name in WRAPPERS and tokens[index + 1 : index + 2] == ["fallow"]
+
+
+def is_version_query(tokens: list[str], index: int) -> bool:
+    argument = tokens[index + 1] if index + 1 < len(tokens) else ""
+    return argument.rstrip(";)") in {"--version", "-V"}
+
+
+def targets_checkout(executable: str, shell: "ShellState") -> bool:
+    """A path to a saved binary names its build, so only an installed copy counts."""
+    if "/" in executable and Path(executable).name == "fallow":
+        in_node_modules = "node_modules/" in executable and not executable.startswith(("/", "~", "$"))
+        if not in_node_modules and not INSTALLED_PATH.search(executable):
+            return False
+    return shell.directory is None or is_guarded(shell.directory)
+
+
+def is_guarded(directory: Path) -> bool:
+    """Whether `directory` holds code of this repository, not a scratch project."""
+    while not directory.is_dir():
+        directory = directory.parent
+    root = find_repo_root(directory)
+    return root is not None and SCRATCH_FOLDER not in directory.resolve().relative_to(root).parts[:1]
+
+
+class ShellState:
+    """The working directory at each word, or None when the text does not show it."""
+
+    def __init__(self, cwd: Path) -> None:
+        self.directory: Path | None = cwd
+        self.variables = {"HOME": str(Path.home()), "PWD": str(cwd)}
+        self.subshells: list[Path | None] = []
+        self.closing = 0
+
+    def read(self, tokens: list[str], index: int) -> None:
+        # A `)` ends its subshell after the word that carries it.
+        for _ in range(self.closing):
+            self.directory = self.subshells.pop() if self.subshells else None
+        token = tokens[index]
+        depth = token.count("(") - token.count(")")
+        self.closing = max(-depth, 0)
+        self.subshells.extend([self.directory] * max(depth, 0))
+
+        word = token.lstrip("(")
+        if ENV_ASSIGN.match(word):
+            self.assign(tokens, index, word)
+        elif word == "cd":
+            self.change_directory(tokens[index + 1] if index + 1 < len(tokens) else "")
+        elif word in {"pushd", "popd"}:
+            self.directory = None
+
+    def assign(self, tokens: list[str], index: int, word: str) -> None:
+        name, value = word.split("=", 1)
+        if value.startswith("$(mktemp"):
+            value = " ".join(tokens[index : index + 4]).split("=", 1)[1]
+        self.variables[name] = self.expand(value.rstrip(";"))
+
+    def change_directory(self, target: str) -> None:
+        path = self.expand(target.rstrip(";)"))
+        if not path or path == "-":
+            self.directory = None
+        elif path.startswith("/"):
+            self.directory = Path(path)
+        elif self.directory is not None:
+            self.directory = self.directory / path
+
+    def expand(self, text: str) -> str | None:
+        """Expand known variables, `~` and `mktemp -d`. None for all other expansions."""
+        mktemp = MKTEMP.match(text)
+        if mktemp:
+            template = mktemp["template"] or tempfile.gettempdir() + "/fallow-guard"
+            text = template + mktemp["rest"]
+        if text == "~" or text.startswith("~/"):
+            text = "$HOME" + text[1:]
+        unknown = False
+
+        def substitute(match: re.Match[str]) -> str:
+            nonlocal unknown
+            value = self.variables.get(match[1] or match[2])
+            unknown = unknown or value is None
+            return value or ""
+
+        text = VARIABLE.sub(substitute, text)
+        return None if unknown or re.search(r"[$`*?]", text) else text
 
 
 def is_local_target(executable: str) -> bool:
