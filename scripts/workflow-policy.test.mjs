@@ -3174,22 +3174,25 @@ test("release builds every Rust binary with the PGO config and nothing else", ()
   );
   assert.equal(aarch64MuslSteps.length, 1);
   for (const step of aarch64MuslSteps) {
-    assert.match(step, /run: cargo zigbuild\b/u, "aarch64-musl C code needs zig");
+    assert.match(step, /\bcargo zigbuild\b/u, "aarch64-musl C code needs zig");
     assert.doesNotMatch(step, /CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER/u);
   }
   const packagesOf = (run) => Array.from(run.matchAll(/-p (fallow-[a-z]+)/gu), (match) => match[1]);
-  assert.deepEqual(packagesOf(aarch64MuslSteps[0]).toSorted(), PGO_RUST_BINARY_PACKAGES);
   const [multicallRun, linkRun] = binaryRuns.filter((run) => /^cargo build\b/u.test(run));
+  const [zigMulticallRun, zigLinkRun] = binaryRuns.filter((run) => /^cargo zigbuild\b/u.test(run));
 
-  // Two builds per leg, plus one unified build on aarch64-musl. The first
-  // build has the package set of the training build, so the profile matches.
-  // The second build adds the other three binaries to the same package set.
-  assert.equal(binaryRuns.length, 3);
+  // Two builds per leg (including aarch64-musl): fallow-multicall builds first
+  // so shared workspace crates compile once (and match the PGO training build
+  // on PGO legs), then the second build links the remaining three binaries.
+  assert.equal(binaryRuns.length, 4);
   assert.deepEqual(packagesOf(multicallRun), ["fallow-multicall"]);
   assert.match(multicallRun, /pgo-build-log\.mjs target\/pgo-profile\/build\.log$/u);
   assert.deepEqual(packagesOf(linkRun), PGO_RUST_BINARY_PACKAGES);
   assert.match(linkRun, /\$\{LINK_JOBS:\+-j "\$LINK_JOBS"\}/u);
   assert.match(linkRun, /pgo-build-log\.mjs target\/pgo-profile\/link\.log$/u);
+  assert.deepEqual(packagesOf(zigMulticallRun), ["fallow-multicall"]);
+  assert.deepEqual(packagesOf(zigLinkRun).toSorted(), PGO_RUST_BINARY_PACKAGES);
+  assert.match(zigLinkRun, /-j 1$/u);
   assert.deepEqual(
     [...new Set(binaryRuns.flatMap((run) => run.match(/fallow-[a-z]+/gu)))].toSorted(),
     PGO_RUST_BINARY_PACKAGES,
