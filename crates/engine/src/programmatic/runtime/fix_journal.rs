@@ -568,6 +568,7 @@ fn write_manifest_atomic_synced(run_dir: &Path, bytes: &[u8]) -> std::io::Result
     Ok(())
 }
 
+#[cfg(unix)]
 fn is_unsupported_sync(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
@@ -589,6 +590,10 @@ pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Directory `fsync` is not supported on non-Unix platforms.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "matches the Unix sync_dir signature"
+)]
 pub(super) fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
