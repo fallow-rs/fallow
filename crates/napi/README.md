@@ -80,6 +80,8 @@ The shared options for `security`, `project`, and `impactClosure` are `root`, `c
 - `project` also accepts `production`. The default report has `kind: "project-info"`. If `sections` includes `"boundaries"`, the report has `kind: "list-boundaries"` and includes any other selected sections.
 - `impactClosure` also accepts `production`. It follows dependencies across all workspaces in the project.
 
+Pass a plain object or a class instance as options. Fallow reads each own or inherited getter and non-function property one time. It ignores methods and setter-only properties. An instance with no readable options rejects with `FALLOW_INVALID_INPUT`.
+
 See the declarations for the options of each analysis. Where supported, `diffFile` accepts a path to a unified diff file. Only the CLI reads diffs from stdin. A relative `diffFile` resolves against `root`. A relative `configPath` resolves against the current working directory. Pass an absolute `configPath` when your process runs outside `root`.
 
 The public declarations live in `types/index.d.ts`. The package-level

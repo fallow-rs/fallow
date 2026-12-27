@@ -766,6 +766,114 @@ for (const [run, options, message] of [
   cyclic.typeAware = cyclic;
   await assert.rejects(analyze(cyclic), { name: "FallowError", exitCode: 2 });
 }
+{
+  // Class getters and non-enumerable properties must be read, while methods stay ignored.
+  let rootReads = 0;
+  class Options {
+    get root() {
+      rootReads += 1;
+      return root;
+    }
+    describe() {
+      return "options";
+    }
+  }
+  class HealthOptions extends Options {
+    get kind() {
+      return "health";
+    }
+  }
+  const report = await analyze(new HealthOptions());
+  assert.equal(report.kind, "health");
+  assert.equal(rootReads, 1);
+
+  const hidden = { root, kind: "health" };
+  Object.defineProperty(hidden, "maxCrap", { value: Number.NaN, enumerable: false });
+  await assert.rejects(analyze(hidden), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message: /maxCrap/,
+  });
+
+  class ExtraGetterOptions extends HealthOptions {
+    get label() {
+      return "extra";
+    }
+  }
+  await assert.rejects(analyze(new ExtraGetterOptions()), {
+    name: "FallowError",
+    code: "FALLOW_INVALID_INPUT",
+    exitCode: 2,
+    message: /label/,
+  });
+
+  class EmptyOptions {
+    describe() {
+      return "empty";
+    }
+  }
+  class SetterOnlyOptions {
+    set label(_value) {}
+  }
+  const enumerableSetterOnly = Object.create(SetterOnlyOptions.prototype);
+  Object.defineProperty(enumerableSetterOnly, "root", {
+    set() {},
+    enumerable: true,
+  });
+  for (const unreadable of [
+    Promise.resolve({}),
+    new Date(),
+    new EmptyOptions(),
+    new SetterOnlyOptions(),
+    enumerableSetterOnly,
+  ]) {
+    await assert.rejects(analyze(unreadable), {
+      name: "FallowError",
+      code: "FALLOW_INVALID_INPUT",
+      exitCode: 2,
+      message: /no option that fallow can read/,
+    });
+  }
+
+  const withEnumerableMethod = await analyze({
+    root,
+    kind: "health",
+    describe() {
+      return "plain";
+    },
+  });
+  assert.equal(withEnumerableMethod.kind, "health");
+
+  class ShadowedMethodOptions extends ExtraGetterOptions {
+    label() {
+      return "method-shadows-getter";
+    }
+  }
+  const shadowed = await analyze(new ShadowedMethodOptions());
+  assert.equal(shadowed.kind, "health");
+
+  const nullProtoWithHelper = Object.create(null);
+  nullProtoWithHelper.isPrototypeOf = () => false;
+  Object.defineProperty(nullProtoWithHelper, "root", { value: root, enumerable: false });
+  Object.defineProperty(nullProtoWithHelper, "kind", { value: "health", enumerable: false });
+  const nullProtoReport = await analyze(nullProtoWithHelper);
+  assert.equal(nullProtoReport.kind, "health");
+
+  for (const thrown of [null, "getter failed"]) {
+    const throwingOptions = {
+      get root() {
+        throw thrown;
+      },
+    };
+    await assert.rejects(analyze(throwingOptions), {
+      name: "FallowError",
+      code: "FALLOW_INVALID_INPUT",
+      exitCode: 2,
+      message: new RegExp(String(thrown)),
+    });
+  }
+}
 await assert.rejects(analyze({ kind: "health", failOnRegression: true }), /failOnRegression/);
 const selected = await analyze({ root, onlyAnalyses: ["duplication"] });
 assert.equal(selected.health, undefined);
