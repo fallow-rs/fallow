@@ -1,0 +1,6 @@
+{
+  "name": "grunt",
+  "enablers": ["grunt"],
+  "configPatterns": ["Gruntfile.js"],
+  "toolingDependencies": ["grunt"]
+}

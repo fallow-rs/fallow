@@ -1,0 +1,8 @@
+{
+  "name": "grunt-example",
+  "private": true,
+  "devDependencies": {
+    "grunt": "^1.6.1",
+    "unused-tool": "1.0.0"
+  }
+}

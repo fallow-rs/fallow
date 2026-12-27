@@ -2166,7 +2166,7 @@ fn pattern_collision_owners_in_registration_order_not_alphabetical() {
     let z = make_external("z-plugin", &["acme"], &["custom.config.js"]);
     let a = make_external("a-plugin", &["acme"], &["custom.config.js"]);
     let actives = [&z, &a];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
 
     assert_eq!(findings.len(), 1);
     match &findings[0] {
@@ -2174,7 +2174,7 @@ fn pattern_collision_owners_in_registration_order_not_alphabetical() {
             assert_eq!(owners[0], "z-plugin");
             assert_eq!(owners[1], "a-plugin");
         }
-        other @ PluginDiagnostic::EnablerTypo { .. } => {
+        other => {
             panic!("expected PatternCollision, got {other:?}")
         }
     }
@@ -2185,7 +2185,7 @@ fn pattern_collision_no_finding_when_patterns_disjoint() {
     let a = make_external("plugin-a", &["acme"], &["a.config.js"]);
     let b = make_external("plugin-b", &["acme"], &["b.config.js"]);
     let actives = [&a, &b];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
     assert!(findings.is_empty(), "disjoint patterns must not collide");
 }
 
@@ -2197,7 +2197,7 @@ fn pattern_collision_no_false_positive_for_self_repeated_pattern() {
         &["custom.config.js", "custom.config.js"],
     );
     let actives = [&a];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
     assert!(
         findings.is_empty(),
         "single plugin repeating a pattern must not trigger a self-collision"
@@ -2217,7 +2217,7 @@ fn pattern_collision_silent_for_builtin_only() {
     let vite = crate::plugins::vite::VitePlugin;
     let tanstack = crate::plugins::tanstack_router::TanstackRouterPlugin;
     let builtins: [&dyn Plugin; 2] = [&vite, &tanstack];
-    let findings = detect_pattern_collisions(&builtins, &[]);
+    let findings = detect_pattern_collisions(&builtins, &[], &[]);
     assert!(
         findings.is_empty(),
         "built-in-only collision must be silent, got {findings:?}"
@@ -2235,10 +2235,26 @@ fn pattern_collision_silent_when_external_shadows_builtin_name() {
     let builtins: [&dyn Plugin; 2] = [&vite, &tanstack];
     let shadow = make_external("vite", &["acme"], &["unrelated.config.js"]);
     let actives = [&shadow];
-    let findings = detect_pattern_collisions(&builtins, &actives[..]);
+    let findings = detect_pattern_collisions(&builtins, &[], &actives[..]);
     assert!(
         findings.is_empty(),
         "an external sharing a built-in name must not re-enable a built-in-only collision, got {findings:?}"
+    );
+}
+
+#[test]
+fn bundled_collisions_warn_only_for_user_patterns() {
+    let vite = crate::plugins::vite::VitePlugin;
+    let pattern = "vite.config.{ts,js,mts,mjs}";
+    let bundled = make_external("bundled", &["vite"], &[pattern]);
+    let external = make_external("custom", &["vite"], &[pattern]);
+    assert!(detect_pattern_collisions(&[&vite], &[&bundled], &[]).is_empty());
+    assert_eq!(
+        detect_pattern_collisions(&[&vite], &[&bundled], &[&external]),
+        [PluginDiagnostic::PatternCollision {
+            pattern: pattern.into(),
+            owners: vec!["vite".into(), "bundled".into(), "custom".into()],
+        }]
     );
 }
 
@@ -2251,7 +2267,7 @@ fn pattern_collision_warns_for_builtin_vs_external() {
     let builtins: [&dyn Plugin; 1] = [&vite];
     let ext = make_external("my-vite-addon", &["acme"], &["vite.config.{ts,js,mts,mjs}"]);
     let actives = [&ext];
-    let findings = detect_pattern_collisions(&builtins, &actives[..]);
+    let findings = detect_pattern_collisions(&builtins, &[], &actives[..]);
 
     assert_eq!(findings.len(), 1);
     match &findings[0] {
@@ -2260,7 +2276,7 @@ fn pattern_collision_warns_for_builtin_vs_external() {
             assert!(owners.contains(&"vite".to_string()));
             assert!(owners.contains(&"my-vite-addon".to_string()));
         }
-        other @ PluginDiagnostic::EnablerTypo { .. } => {
+        other => {
             panic!("expected PatternCollision, got {other:?}")
         }
     }
@@ -2283,7 +2299,7 @@ fn enabler_typo_warns_with_suggestion() {
             assert_eq!(enabler, "@vue/cor");
             assert_eq!(suggestion, "@vue/core");
         }
-        other @ PluginDiagnostic::PatternCollision { .. } => {
+        other => {
             panic!("expected EnablerTypo, got {other:?}")
         }
     }

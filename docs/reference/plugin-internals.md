@@ -14,6 +14,18 @@ plugin activation.
 - `plugin-schema.json`: generated public schema for external plugins.
 - `docs/plugin-authoring.md`: contributor workflow for authoring plugins.
 
+## Bundled definitions
+
+Put each bundled definition in `crates/core/src/plugins/bundled/<name>.json`.
+Use the fields in `plugin-schema.json` and supply `enablers` or `detection`.
+The build script embeds the files in file name order. The registry parses
+them once with `ExternalPluginDef`.
+
+Rust plugins reserve their names. The tests reject a bundled name that
+duplicates a Rust plugin or another bundled definition. A project plugin
+with the same name replaces the entire bundled definition before activation.
+Fallow reports the replacement once, even if the project plugin stays inactive.
+
 ## Discovery and activation
 
 Plugins may contribute entry points, always-used files, used exports, tooling

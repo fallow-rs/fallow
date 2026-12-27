@@ -141,7 +141,7 @@ pub fn discover_plugin_entry_point_sets_timed(
 /// is left out too. Built-in plugin support entries do not change.
 ///
 /// Entry rules carry only the plugin name. A user plugin that has the name of
-/// a built-in plugin or of an internal entry source shares its rules, so such
+/// a Rust plugin or of an internal entry source shares its rules, so such
 /// a name is kept out of the set.
 fn production_skipped_plugins(config: &ResolvedConfig) -> Option<FxHashSet<&str>> {
     if !config.production() {
@@ -156,7 +156,7 @@ fn production_skipped_plugins(config: &ResolvedConfig) -> Option<FxHashSet<&str>
     if names.is_empty() {
         return None;
     }
-    for reserved in crate::plugins::registry::builtin_plugin_names()
+    for reserved in crate::plugins::registry::rust_plugin_names()
         .into_iter()
         .chain(INTERNAL_ENTRY_SOURCES.iter().copied())
     {
