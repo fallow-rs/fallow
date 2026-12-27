@@ -28,6 +28,15 @@ mod security;
 mod suppression_tokens;
 mod suppressions;
 pub mod unread;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no command option runs the comparison yet")
+)]
+mod verify;
+mod verify_changes;
+mod verify_report;
+#[cfg(test)]
+mod verify_tests;
 mod yaml_commands;
 
 use std::path::{Path, PathBuf};

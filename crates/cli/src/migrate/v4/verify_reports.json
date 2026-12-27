@@ -1,0 +1,1281 @@
+{
+  "dead_code": {
+    "parity": "audit_findings",
+    "v3": {
+      "args": [
+        "dead-code"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "dead-code",
+        "schema_version": 13,
+        "total_issues": 5,
+        "entry_points": {
+          "total": 1,
+          "sources": {
+            "default_index": 1
+          }
+        },
+        "unused_files": [
+          {
+            "path": "src/orphan.ts",
+            "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+            "effective_severity": "error"
+          }
+        ],
+        "unused_exports": [
+          {
+            "path": "src/lib.ts",
+            "export_name": "unusedOne",
+            "is_type_only": false,
+            "line": 2,
+            "col": 13,
+            "span_start": 36,
+            "is_re_export": false,
+            "finding_id": "dc1:unused-export:f76a8a070d715a95",
+            "effective_severity": "error"
+          }
+        ],
+        "unused_types": [
+          {
+            "path": "src/lib.ts",
+            "export_name": "UnusedType",
+            "is_type_only": true,
+            "line": 3,
+            "col": 12,
+            "span_start": 63,
+            "is_re_export": false,
+            "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+            "effective_severity": "error"
+          }
+        ],
+        "circular_dependencies": [
+          {
+            "files": [
+              "src/a.ts",
+              "src/b.ts"
+            ],
+            "length": 2,
+            "line": 1,
+            "col": 9,
+            "edges": [
+              {
+                "path": "src/a.ts",
+                "line": 1,
+                "col": 9
+              },
+              {
+                "path": "src/b.ts",
+                "line": 1,
+                "col": 9
+              }
+            ],
+            "finding_id": "dc1:circular-dependency:49db3ffbfd35affc",
+            "effective_severity": "error"
+          }
+        ],
+        "stale_suppressions": [
+          {
+            "path": "src/lib.ts",
+            "line": 4,
+            "col": 0,
+            "origin": {
+              "type": "comment",
+              "issue_kind": "unused-exports",
+              "is_file_level": false,
+              "kind_known": false
+            },
+            "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+            "effective_severity": "warn"
+          }
+        ]
+      }
+    },
+    "v4": {
+      "args": [
+        "dead-code"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "dead-code",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "total_findings": 4,
+        "entry_points": {
+          "total": 1,
+          "sources": {
+            "default_index": 1
+          }
+        },
+        "exit_code": 1,
+        "findings": [
+          {
+            "rule": "unused-file",
+            "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+            "location": {
+              "path": "src/orphan.ts"
+            },
+            "details": {
+              "path": "src/orphan.ts",
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "unused-export",
+            "finding_id": "dc1:unused-export:f76a8a070d715a95",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 2,
+              "col": 13
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "export_name": "unusedOne",
+              "is_type_only": false,
+              "line": 2,
+              "col": 13,
+              "span_start": 36,
+              "is_re_export": false,
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "unused-type",
+            "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 3,
+              "col": 12
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "export_name": "UnusedType",
+              "is_type_only": true,
+              "line": 3,
+              "col": 12,
+              "span_start": 63,
+              "is_re_export": false,
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "stale-suppression",
+            "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 4,
+              "col": 0
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "line": 4,
+              "col": 0,
+              "origin": {
+                "type": "comment",
+                "finding_kind": "unused-exports",
+                "is_file_level": false,
+                "kind_known": false
+              },
+              "effective_severity": "warn"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "dead_code_no_cycle": {
+    "parity": "audit_findings",
+    "v3": {
+      "args": [
+        "dead-code"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "dead-code",
+        "schema_version": 13,
+        "total_issues": 4,
+        "entry_points": {
+          "total": 1,
+          "sources": {
+            "default_index": 1
+          }
+        },
+        "unused_files": [
+          {
+            "path": "src/orphan.ts",
+            "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+            "effective_severity": "error"
+          }
+        ],
+        "unused_exports": [
+          {
+            "path": "src/lib.ts",
+            "export_name": "unusedOne",
+            "is_type_only": false,
+            "line": 2,
+            "col": 13,
+            "span_start": 36,
+            "is_re_export": false,
+            "finding_id": "dc1:unused-export:f76a8a070d715a95",
+            "effective_severity": "error"
+          }
+        ],
+        "unused_types": [
+          {
+            "path": "src/lib.ts",
+            "export_name": "UnusedType",
+            "is_type_only": true,
+            "line": 3,
+            "col": 12,
+            "span_start": 63,
+            "is_re_export": false,
+            "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+            "effective_severity": "error"
+          }
+        ],
+        "stale_suppressions": [
+          {
+            "path": "src/lib.ts",
+            "line": 4,
+            "col": 0,
+            "origin": {
+              "type": "comment",
+              "issue_kind": "unused-exports",
+              "is_file_level": false,
+              "kind_known": false
+            },
+            "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+            "effective_severity": "warn"
+          }
+        ]
+      }
+    },
+    "v4": {
+      "args": [
+        "dead-code"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "dead-code",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "total_findings": 4,
+        "entry_points": {
+          "total": 1,
+          "sources": {
+            "default_index": 1
+          }
+        },
+        "exit_code": 1,
+        "findings": [
+          {
+            "rule": "unused-file",
+            "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+            "location": {
+              "path": "src/orphan.ts"
+            },
+            "details": {
+              "path": "src/orphan.ts",
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "unused-export",
+            "finding_id": "dc1:unused-export:f76a8a070d715a95",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 2,
+              "col": 13
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "export_name": "unusedOne",
+              "is_type_only": false,
+              "line": 2,
+              "col": 13,
+              "span_start": 36,
+              "is_re_export": false,
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "unused-type",
+            "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 3,
+              "col": 12
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "export_name": "UnusedType",
+              "is_type_only": true,
+              "line": 3,
+              "col": 12,
+              "span_start": 63,
+              "is_re_export": false,
+              "effective_severity": "error"
+            }
+          },
+          {
+            "rule": "stale-suppression",
+            "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+            "location": {
+              "path": "src/lib.ts",
+              "line": 4,
+              "col": 0
+            },
+            "details": {
+              "path": "src/lib.ts",
+              "line": 4,
+              "col": 0,
+              "origin": {
+                "type": "comment",
+                "finding_kind": "unused-exports",
+                "is_file_level": false,
+                "kind_known": false
+              },
+              "effective_severity": "warn"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "combined": {
+    "parity": "audit_findings",
+    "v3": {
+      "args": [],
+      "exit": 0,
+      "report": {
+        "kind": "combined",
+        "schema_version": 16,
+        "check": {
+          "schema_version": 13,
+          "total_issues": 5,
+          "entry_points": {
+            "total": 1,
+            "sources": {
+              "default_index": 1
+            }
+          },
+          "unused_files": [
+            {
+              "path": "src/orphan.ts",
+              "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+              "effective_severity": "error"
+            }
+          ],
+          "unused_exports": [
+            {
+              "path": "src/lib.ts",
+              "export_name": "unusedOne",
+              "is_type_only": false,
+              "line": 2,
+              "col": 13,
+              "span_start": 36,
+              "is_re_export": false,
+              "finding_id": "dc1:unused-export:f76a8a070d715a95",
+              "effective_severity": "error"
+            }
+          ],
+          "unused_types": [
+            {
+              "path": "src/lib.ts",
+              "export_name": "UnusedType",
+              "is_type_only": true,
+              "line": 3,
+              "col": 12,
+              "span_start": 63,
+              "is_re_export": false,
+              "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+              "effective_severity": "error"
+            }
+          ],
+          "circular_dependencies": [
+            {
+              "files": [
+                "src/a.ts",
+                "src/b.ts"
+              ],
+              "length": 2,
+              "line": 1,
+              "col": 9,
+              "edges": [
+                {
+                  "path": "src/a.ts",
+                  "line": 1,
+                  "col": 9
+                },
+                {
+                  "path": "src/b.ts",
+                  "line": 1,
+                  "col": 9
+                }
+              ],
+              "finding_id": "dc1:circular-dependency:49db3ffbfd35affc",
+              "effective_severity": "error"
+            }
+          ],
+          "stale_suppressions": [
+            {
+              "path": "src/lib.ts",
+              "line": 4,
+              "col": 0,
+              "origin": {
+                "type": "comment",
+                "issue_kind": "unused-exports",
+                "is_file_level": false,
+                "kind_known": false
+              },
+              "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+              "effective_severity": "warn"
+            }
+          ]
+        },
+        "dupes": {
+          "schema_version": 10,
+          "clone_groups": []
+        },
+        "health": {
+          "schema_version": 14,
+          "findings": [
+            {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 12,
+              "cognitive": 11,
+              "line_count": 14,
+              "param_count": 1,
+              "exceeded": "crap",
+              "effective_severity": "error",
+              "crap": 156.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          ],
+          "summary": {
+            "max_cyclomatic_threshold": 20,
+            "max_cognitive_threshold": 15,
+            "max_crap_threshold": 30.0,
+            "max_unit_size_threshold": 60,
+            "coverage_model": "static_estimated"
+          },
+          "sections": [
+            "complexity",
+            "vital-signs",
+            "file-scores",
+            "hotspots",
+            "targets"
+          ],
+          "file_scores": [
+            {
+              "path": "src/math.ts",
+              "total_cyclomatic": 12,
+              "total_cognitive": 11
+            },
+            {
+              "path": "src/a.ts",
+              "total_cyclomatic": 1,
+              "total_cognitive": 0
+            },
+            {
+              "path": "src/b.ts",
+              "total_cyclomatic": 1,
+              "total_cognitive": 0
+            }
+          ]
+        }
+      }
+    },
+    "v4": {
+      "args": [],
+      "exit": 1,
+      "report": {
+        "kind": "combined",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "duplication": {
+          "schema_version": 1,
+          "findings": []
+        },
+        "health": {
+          "schema_version": 1,
+          "summary": {
+            "max_cyclomatic_threshold": 20,
+            "max_cognitive_threshold": 15,
+            "max_crap_threshold": 30.0,
+            "max_unit_size_threshold": 60,
+            "coverage_model": "static_estimated"
+          },
+          "sections": [
+            "complexity",
+            "vital-signs",
+            "file-scores",
+            "hotspots",
+            "targets"
+          ],
+          "file_scores": [
+            {
+              "path": "src/math.ts",
+              "total_cyclomatic": 23,
+              "total_cognitive": 11
+            },
+            {
+              "path": "src/a.ts",
+              "total_cyclomatic": 1,
+              "total_cognitive": 0
+            },
+            {
+              "path": "src/b.ts",
+              "total_cyclomatic": 1,
+              "total_cognitive": 0
+            }
+          ],
+          "findings": [
+            {
+              "rule": "high-cyclomatic-complexity",
+              "finding_id": "f1:high-cyclomatic-complexity:b0ce086877a08100",
+              "location": {
+                "path": "src/math.ts",
+                "line": 1,
+                "col": 13
+              },
+              "details": {
+                "path": "src/math.ts",
+                "name": "pick",
+                "line": 1,
+                "col": 13,
+                "cyclomatic": 23,
+                "cognitive": 11,
+                "line_count": 14,
+                "param_count": 1,
+                "exceeded": "cyclomatic",
+                "effective_severity": "error",
+                "crap": 552.0,
+                "coverage_tier": "none",
+                "coverage_source": "estimated"
+              }
+            },
+            {
+              "rule": "high-crap-score",
+              "finding_id": "f1:high-crap-score:e18486088a56cd9a",
+              "location": {
+                "path": "src/math.ts",
+                "line": 1,
+                "col": 13
+              },
+              "details": {
+                "path": "src/math.ts",
+                "name": "pick",
+                "line": 1,
+                "col": 13,
+                "cyclomatic": 23,
+                "cognitive": 11,
+                "line_count": 14,
+                "param_count": 1,
+                "exceeded": "crap",
+                "effective_severity": "error",
+                "crap": 552.0,
+                "coverage_tier": "none",
+                "coverage_source": "estimated"
+              }
+            }
+          ]
+        },
+        "exit_code": 1,
+        "dead_code": {
+          "schema_version": 1,
+          "total_findings": 4,
+          "entry_points": {
+            "total": 1,
+            "sources": {
+              "default_index": 1
+            }
+          },
+          "findings": [
+            {
+              "rule": "unused-file",
+              "finding_id": "dc1:unused-file:9fd2d414a2a9e611",
+              "location": {
+                "path": "src/orphan.ts"
+              },
+              "details": {
+                "path": "src/orphan.ts",
+                "effective_severity": "error"
+              }
+            },
+            {
+              "rule": "unused-export",
+              "finding_id": "dc1:unused-export:f76a8a070d715a95",
+              "location": {
+                "path": "src/lib.ts",
+                "line": 2,
+                "col": 13
+              },
+              "details": {
+                "path": "src/lib.ts",
+                "export_name": "unusedOne",
+                "is_type_only": false,
+                "line": 2,
+                "col": 13,
+                "span_start": 36,
+                "is_re_export": false,
+                "effective_severity": "error"
+              }
+            },
+            {
+              "rule": "unused-type",
+              "finding_id": "dc1:unused-type:08bf7c53d1adcd97",
+              "location": {
+                "path": "src/lib.ts",
+                "line": 3,
+                "col": 12
+              },
+              "details": {
+                "path": "src/lib.ts",
+                "export_name": "UnusedType",
+                "is_type_only": true,
+                "line": 3,
+                "col": 12,
+                "span_start": 63,
+                "is_re_export": false,
+                "effective_severity": "error"
+              }
+            },
+            {
+              "rule": "stale-suppression",
+              "finding_id": "dc1:stale-suppression:a66c18d081f06a74",
+              "location": {
+                "path": "src/lib.ts",
+                "line": 4,
+                "col": 0
+              },
+              "details": {
+                "path": "src/lib.ts",
+                "line": 4,
+                "col": 0,
+                "origin": {
+                  "type": "comment",
+                  "finding_kind": "unused-exports",
+                  "is_file_level": false,
+                  "kind_known": false
+                },
+                "effective_severity": "warn"
+              }
+            }
+          ]
+        },
+        "architecture": {
+          "schema_version": 1,
+          "total_findings": 1,
+          "findings": [
+            {
+              "rule": "circular-dependency",
+              "finding_id": "dc1:circular-dependency:49db3ffbfd35affc",
+              "location": {
+                "path": "src/a.ts",
+                "line": 1,
+                "col": 9
+              },
+              "details": {
+                "files": [
+                  "src/a.ts",
+                  "src/b.ts"
+                ],
+                "length": 2,
+                "line": 1,
+                "col": 9,
+                "edges": [
+                  {
+                    "path": "src/a.ts",
+                    "line": 1,
+                    "col": 9
+                  },
+                  {
+                    "path": "src/b.ts",
+                    "line": 1,
+                    "col": 9
+                  }
+                ],
+                "effective_severity": "error"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "health": {
+    "parity": "audit_findings",
+    "v3": {
+      "args": [
+        "health"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "health",
+        "schema_version": 14,
+        "findings": [
+          {
+            "path": "src/math.ts",
+            "name": "pick",
+            "line": 1,
+            "col": 13,
+            "cyclomatic": 12,
+            "cognitive": 11,
+            "line_count": 14,
+            "param_count": 1,
+            "exceeded": "crap",
+            "effective_severity": "error",
+            "crap": 156.0,
+            "coverage_tier": "none",
+            "coverage_source": "estimated"
+          }
+        ],
+        "summary": {
+          "max_cyclomatic_threshold": 20,
+          "max_cognitive_threshold": 15,
+          "max_crap_threshold": 30.0,
+          "max_unit_size_threshold": 60,
+          "coverage_model": "static_estimated"
+        },
+        "sections": [
+          "complexity",
+          "vital-signs",
+          "score",
+          "file-scores",
+          "hotspots",
+          "targets"
+        ],
+        "file_scores": [
+          {
+            "path": "src/math.ts",
+            "total_cyclomatic": 12,
+            "total_cognitive": 11
+          },
+          {
+            "path": "src/a.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          },
+          {
+            "path": "src/b.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          }
+        ]
+      }
+    },
+    "v4": {
+      "args": [
+        "health"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "health",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "summary": {
+          "max_cyclomatic_threshold": 20,
+          "max_cognitive_threshold": 15,
+          "max_crap_threshold": 30.0,
+          "max_unit_size_threshold": 60,
+          "coverage_model": "static_estimated"
+        },
+        "sections": [
+          "complexity",
+          "vital-signs",
+          "score",
+          "file-scores",
+          "hotspots",
+          "targets"
+        ],
+        "file_scores": [
+          {
+            "path": "src/math.ts",
+            "total_cyclomatic": 23,
+            "total_cognitive": 11
+          },
+          {
+            "path": "src/a.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          },
+          {
+            "path": "src/b.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          }
+        ],
+        "exit_code": 1,
+        "findings": [
+          {
+            "rule": "high-cyclomatic-complexity",
+            "finding_id": "f1:high-cyclomatic-complexity:b0ce086877a08100",
+            "location": {
+              "path": "src/math.ts",
+              "line": 1,
+              "col": 13
+            },
+            "details": {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 23,
+              "cognitive": 11,
+              "line_count": 14,
+              "param_count": 1,
+              "exceeded": "cyclomatic",
+              "effective_severity": "error",
+              "crap": 552.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          },
+          {
+            "rule": "high-crap-score",
+            "finding_id": "f1:high-crap-score:e18486088a56cd9a",
+            "location": {
+              "path": "src/math.ts",
+              "line": 1,
+              "col": 13
+            },
+            "details": {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 23,
+              "cognitive": 11,
+              "line_count": 14,
+              "param_count": 1,
+              "exceeded": "crap",
+              "effective_severity": "error",
+              "crap": 552.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "health_default": {
+    "parity": "audit_findings",
+    "v3": {
+      "args": [
+        "health"
+      ],
+      "exit": 1,
+      "report": {
+        "kind": "health",
+        "schema_version": 14,
+        "findings": [
+          {
+            "path": "src/math.ts",
+            "name": "pick",
+            "line": 1,
+            "col": 13,
+            "cyclomatic": 23,
+            "cognitive": 22,
+            "line_count": 25,
+            "param_count": 1,
+            "exceeded": "all",
+            "effective_severity": "error",
+            "crap": 552.0,
+            "coverage_tier": "none",
+            "coverage_source": "estimated"
+          }
+        ],
+        "summary": {
+          "max_cyclomatic_threshold": 20,
+          "max_cognitive_threshold": 15,
+          "max_crap_threshold": 30.0,
+          "max_unit_size_threshold": 60,
+          "coverage_model": "static_estimated"
+        },
+        "sections": [
+          "complexity",
+          "vital-signs",
+          "score",
+          "file-scores",
+          "hotspots",
+          "targets"
+        ],
+        "file_scores": [
+          {
+            "path": "src/math.ts",
+            "total_cyclomatic": 23,
+            "total_cognitive": 22
+          },
+          {
+            "path": "src/a.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          },
+          {
+            "path": "src/b.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          }
+        ]
+      }
+    },
+    "v4": {
+      "args": [
+        "health"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "health",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "summary": {
+          "max_cyclomatic_threshold": 20,
+          "max_cognitive_threshold": 15,
+          "max_crap_threshold": 30.0,
+          "max_unit_size_threshold": 60,
+          "coverage_model": "static_estimated"
+        },
+        "sections": [
+          "complexity",
+          "vital-signs",
+          "score",
+          "file-scores",
+          "hotspots",
+          "targets"
+        ],
+        "file_scores": [
+          {
+            "path": "src/math.ts",
+            "total_cyclomatic": 23,
+            "total_cognitive": 22
+          },
+          {
+            "path": "src/a.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          },
+          {
+            "path": "src/b.ts",
+            "total_cyclomatic": 1,
+            "total_cognitive": 0
+          }
+        ],
+        "exit_code": 0,
+        "findings": [
+          {
+            "rule": "high-cyclomatic-complexity",
+            "finding_id": "f1:high-cyclomatic-complexity:b0ce086877a08100",
+            "location": {
+              "path": "src/math.ts",
+              "line": 1,
+              "col": 13
+            },
+            "details": {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 23,
+              "cognitive": 22,
+              "line_count": 25,
+              "param_count": 1,
+              "exceeded": "cyclomatic",
+              "effective_severity": "warn",
+              "crap": 552.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          },
+          {
+            "rule": "high-cognitive-complexity",
+            "finding_id": "f1:high-cognitive-complexity:02f2baab99dd26a6",
+            "location": {
+              "path": "src/math.ts",
+              "line": 1,
+              "col": 13
+            },
+            "details": {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 23,
+              "cognitive": 22,
+              "line_count": 25,
+              "param_count": 1,
+              "exceeded": "cognitive",
+              "effective_severity": "warn",
+              "crap": 552.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          },
+          {
+            "rule": "high-crap-score",
+            "finding_id": "f1:high-crap-score:e18486088a56cd9a",
+            "location": {
+              "path": "src/math.ts",
+              "line": 1,
+              "col": 13
+            },
+            "details": {
+              "path": "src/math.ts",
+              "name": "pick",
+              "line": 1,
+              "col": 13,
+              "cyclomatic": 23,
+              "cognitive": 22,
+              "line_count": 25,
+              "param_count": 1,
+              "exceeded": "crap",
+              "effective_severity": "warn",
+              "crap": 552.0,
+              "coverage_tier": "none",
+              "coverage_source": "estimated"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "duplication": {
+    "parity": "without_config",
+    "v3": {
+      "args": [
+        "dupes"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "dupes",
+        "schema_version": 10,
+        "clone_groups": [
+          {
+            "instances": [
+              {
+                "file": "src/one.ts",
+                "start_line": 1,
+                "end_line": 16,
+                "start_col": 20,
+                "end_col": 14
+              },
+              {
+                "file": "src/two.ts",
+                "start_line": 1,
+                "end_line": 16,
+                "start_col": 20,
+                "end_col": 14
+              },
+              {
+                "file": "test/helper.ts",
+                "start_line": 1,
+                "end_line": 16,
+                "start_col": 22,
+                "end_col": 14
+              }
+            ],
+            "token_count": 333,
+            "line_count": 16,
+            "location": "mixed",
+            "fingerprint": "dup:174a783e"
+          }
+        ],
+        "clone_groups_shown": 1,
+        "clone_groups_omitted": 0,
+        "clone_families_shown": 1,
+        "clone_families_omitted": 0
+      }
+    },
+    "v4": {
+      "args": [
+        "duplication"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "duplication",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "clone_groups_shown": 1,
+        "clone_groups_omitted": 0,
+        "clone_families_shown": 1,
+        "clone_families_omitted": 0,
+        "exit_code": 0,
+        "findings": [
+          {
+            "rule": "code-duplication",
+            "finding_id": "dup:63151667174a783e",
+            "location": {
+              "path": "src/one.ts",
+              "line": 1,
+              "col": 20
+            },
+            "details": {
+              "instances": [
+                {
+                  "file": "src/one.ts",
+                  "start_line": 1,
+                  "end_line": 16,
+                  "start_col": 20,
+                  "end_col": 14
+                },
+                {
+                  "file": "src/two.ts",
+                  "start_line": 1,
+                  "end_line": 16,
+                  "start_col": 20,
+                  "end_col": 14
+                }
+              ],
+              "token_count": 333,
+              "line_count": 16,
+              "location": "source",
+              "fingerprint": "dup:63151667174a783e",
+              "effective_severity": "warn"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "security": {
+    "parity": "without_config",
+    "v3": {
+      "args": [
+        "security"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "security",
+        "schema_version": "8",
+        "config": {
+          "rules": {},
+          "categories_include": null,
+          "categories_exclude": null
+        },
+        "security_findings": [
+          {
+            "finding_id": "710c44be0293c6eb",
+            "stable_finding_id": "sec1:ead01d22b507e630",
+            "kind": "tainted-sink",
+            "category": "command-injection",
+            "cwe": 78,
+            "path": "src/index.ts",
+            "line": 2,
+            "col": 37
+          }
+        ],
+        "unresolved_edge_files": 0,
+        "unresolved_callee_sites": 0
+      }
+    },
+    "v4": {
+      "args": [
+        "security"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "security",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "config": {
+          "rules": {
+            "command-injection": {
+              "configured": null,
+              "opt_in": false,
+              "effective": "warn"
+            }
+          },
+          "candidates": []
+        },
+        "unresolved_edge_files": 0,
+        "unresolved_callee_sites": 0,
+        "exit_code": 0,
+        "findings": []
+      }
+    }
+  },
+  "security_preserve": {
+    "parity": "without_config",
+    "v3": {
+      "args": [
+        "security"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "security",
+        "schema_version": "8",
+        "config": {
+          "rules": {},
+          "categories_include": null,
+          "categories_exclude": null
+        },
+        "security_findings": [
+          {
+            "finding_id": "710c44be0293c6eb",
+            "stable_finding_id": "sec1:ead01d22b507e630",
+            "kind": "tainted-sink",
+            "category": "command-injection",
+            "cwe": 78,
+            "path": "src/index.ts",
+            "line": 2,
+            "col": 37
+          }
+        ],
+        "unresolved_edge_files": 0,
+        "unresolved_callee_sites": 0
+      }
+    },
+    "v4": {
+      "args": [
+        "security"
+      ],
+      "exit": 0,
+      "report": {
+        "kind": "security",
+        "protocol_version": 1,
+        "schema_version": 1,
+        "config": {
+          "rules": {
+            "command-injection": {
+              "configured": null,
+              "opt_in": false,
+              "effective": "warn"
+            }
+          },
+          "candidates": [
+            "security-sinks",
+            "server-leaks"
+          ]
+        },
+        "unresolved_edge_files": 0,
+        "unresolved_callee_sites": 0,
+        "exit_code": 0,
+        "findings": [
+          {
+            "rule": "command-injection",
+            "finding_id": "710c44be0293c6eb",
+            "location": {
+              "path": "src/index.ts",
+              "line": 2,
+              "col": 37
+            },
+            "details": {
+              "stable_finding_id": "sec1:ead01d22b507e630",
+              "kind": "tainted-sink",
+              "category": "command-injection",
+              "cwe": 78,
+              "path": "src/index.ts",
+              "line": 2,
+              "col": 37
+            }
+          }
+        ]
+      }
+    }
+  }
+}
