@@ -268,26 +268,37 @@ const ALPHA = 0.05;
  * or noise verdict). The estimate is unavailable (`null`) when such a project
  * exists, because its share of the findings has no measurement.
  */
-export const stratifiedPrecision = (projects) => {
+const weightedPrecision = (projects) => {
   const withFindings = projects.filter((p) => p.findings > 0);
   const unjudged = withFindings.filter((p) => p.real + p.noise === 0).map((p) => p.project);
-  if (withFindings.length === 0 || unjudged.length > 0) return { result: null, unjudged };
+  if (withFindings.length === 0 || unjudged.length > 0) return { ratio: null, unjudged };
+  const total = withFindings.reduce((sum, p) => sum + p.findings, 0);
+  let estimate = 0;
+  for (const p of withFindings) {
+    const judged = p.real + p.noise;
+    estimate += (p.findings / total) * (p.real / judged);
+  }
+  return { ratio: estimate, unjudged };
+};
+
+export const stratifiedPrecision = (projects) => {
+  const { ratio, unjudged } = weightedPrecision(projects);
+  if (ratio === null) return { result: null, unjudged };
+  const withFindings = projects.filter((p) => p.findings > 0);
   const total = withFindings.reduce((sum, p) => sum + p.findings, 0);
   const alpha = ALPHA / withFindings.length;
-  let estimate = 0;
   let low = 0;
   let high = 0;
   for (const p of withFindings) {
     const judged = p.real + p.noise;
     const weight = p.findings / total;
     const interval = clopperPearson(p.real, judged, alpha);
-    estimate += weight * (p.real / judged);
     low += weight * interval.low;
     high += weight * interval.high;
   }
   const percent = (x) => Math.round(Math.min(1, Math.max(0, x)) * 100);
   return {
-    result: { estimate: percent(estimate), low: percent(low), high: percent(high) },
+    result: { estimate: percent(ratio), low: percent(low), high: percent(high) },
     unjudged,
   };
 };
@@ -520,6 +531,74 @@ export const upsertRow = (ledger, row) => {
 const COUNT_KEYS = ["findings", "sampled", "real", "noise", "unsure"];
 const CORPUS_ROLES = new Set(["held_out", "tuning"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export const DEFAULT_ERROR_FLOOR_EXCEPTIONS = new Set([
+  "boundary-violation",
+  "boundary-coverage",
+  "boundary-call-violation",
+]);
+export const DEFAULT_ERROR_MIN_SAMPLES = 30;
+export const SECURITY_FLOOR_PERCENT = 90;
+
+const projectsWithRole = (row, corpus, role) =>
+  (row.projects ?? []).filter((project) => corpus[project.project]?.role === role);
+
+/** Returns the row's project entries whose corpus role is `"held_out"`. */
+export const heldOutProjects = (row, corpus) => projectsWithRole(row, corpus, "held_out");
+
+/** Returns the row's project entries whose corpus role is `"tuning"`. */
+export const tuningProjects = (row, corpus) => projectsWithRole(row, corpus, "tuning");
+
+const argsEqual = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+const findRowForRule = (rows, command, rule, args = []) => {
+  const match = (source) =>
+    rows.find(
+      (row) => row.command === source && row.rule === rule && argsEqual(rowArgs(row), args),
+    );
+  return match(command) ?? (command === "architecture" ? match("dead-code") : undefined);
+};
+
+/**
+ * Checks that every default `error` rule has at least 30 judged (`real` +
+ * `noise`) samples from `"held_out"` corpus projects.
+ */
+export const defaultErrorSampleErrors = (ledger, defaultErrorRules) => {
+  const errors = [];
+  for (const { command, rule, args = [] } of defaultErrorRules) {
+    const row = findRowForRule(ledger.rows, command, rule, args);
+    const heldOut = row ? heldOutProjects(row, ledger.corpus) : [];
+    const judged = heldOut.reduce((sum, project) => sum + project.real + project.noise, 0);
+    if (judged < DEFAULT_ERROR_MIN_SAMPLES) {
+      const label = [command, ...args].join(" ");
+      errors.push(
+        `default error rule ${rule} (${label}) has ${judged} judged held-out samples (needs at least ${DEFAULT_ERROR_MIN_SAMPLES})`,
+      );
+    }
+  }
+  return errors;
+};
+
+/**
+ * Checks that every default security category meets the 90% weighted precision
+ * floor on `"held_out"` corpus projects before rounding.
+ */
+export const securityFloorErrors = (ledger, defaultSecurityCategories) => {
+  const errors = [];
+  const floor = SECURITY_FLOOR_PERCENT / 100;
+  for (const id of defaultSecurityCategories) {
+    const row = findRowForRule(ledger.rows, "security", id, []);
+    if (!row) {
+      errors.push(`Missing security measurement for ${id}`);
+      continue;
+    }
+    const { ratio } = weightedPrecision(heldOutProjects(row, ledger.corpus));
+    if (ratio === null || ratio < floor) {
+      errors.push(`${id} needs at least ${SECURITY_FLOOR_PERCENT}% held-out precision`);
+    }
+  }
+  return errors;
+};
 
 const isValidIsoDate = (value) => {
   if (typeof value !== "string" || !ISO_DATE.test(value)) return false;
@@ -783,7 +862,7 @@ const projectErrors = (project, row, where, corpus) => {
 };
 
 /** Returns the structural errors of a ledger. An empty list means valid. */
-export const ledgerErrors = (ledger) => {
+export const ledgerErrors = (ledger, options = {}) => {
   if (!ledger || typeof ledger.corpus !== "object" || !Array.isArray(ledger.rows)) {
     return ["the ledger needs a corpus object and a rows array"];
   }
@@ -798,9 +877,17 @@ export const ledgerErrors = (ledger) => {
     if (seen.has(key)) errors.push(`${label}: duplicate row`);
     seen.add(key);
     errors.push(...rowFieldErrors(row, label));
+    const seenProjects = new Set();
     for (const project of row.projects ?? []) {
+      if (seenProjects.has(project.project)) {
+        errors.push(`${label} ${project.project}: duplicate project in row`);
+      }
+      seenProjects.add(project.project);
       errors.push(...projectErrors(project, row, `${label} ${project.project}`, corpus));
     }
+  }
+  if (Array.isArray(options.defaultErrorRules) && options.defaultErrorRules.length > 0) {
+    errors.push(...defaultErrorSampleErrors(ledger, options.defaultErrorRules));
   }
   return errors;
 };
@@ -816,19 +903,22 @@ export const renderSummary = (ledger) => {
     "random sample of each rule's findings. Each project counts with its share of the",
     "findings, so a project with many findings weighs more than its sample. `unsure`",
     "verdicts are not in the ratio. The range weights the exact 95 percent interval of",
-    "each project, corrected for the count of projects.",
+    "each project, corrected for the count of projects. Held-out precision counts only",
+    "`held_out` projects and is the figure used by the precision floors; tuning precision",
+    "counts only `tuning` projects.",
     "See `docs/rule-precision.md` for the method.",
     "Reviews is the count of independent reviews; the percentage is how often the first two agree.",
     "",
-    "| Command | Rule | Findings | Sampled | Real | Noise | Unsure | Precision | Reviews | Measured on |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| Command | Rule | Findings | Sampled | Real | Noise | Unsure | Held-out precision | Tuning precision | Reviews | Measured on |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const row of ledger.rows) {
     const t = rowTotals(row);
-    const precision = precisionText(row.projects);
+    const heldOut = precisionText(heldOutProjects(row, ledger.corpus));
+    const tuning = precisionText(tuningProjects(row, ledger.corpus));
     const reviews = row.reviews === 1 ? "1" : `${row.reviews} (${row.agreement_percent}% agree)`;
     lines.push(
-      `| \`${[row.command, ...row.args].join(" ")}\` | \`${row.rule}\` | ${t.findings} | ${t.sampled} | ${t.real} | ${t.noise} | ${t.unsure} | ${precision} | ${reviews} | ${row.fallow_version}, ${row.reviewed_on} |`,
+      `| \`${[row.command, ...row.args].join(" ")}\` | \`${row.rule}\` | ${t.findings} | ${t.sampled} | ${t.real} | ${t.noise} | ${t.unsure} | ${heldOut} | ${tuning} | ${reviews} | ${row.fallow_version}, ${row.reviewed_on} |`,
     );
   }
   const withNoise = ledger.rows.filter((row) => row.noise_classes.length > 0);
@@ -847,10 +937,12 @@ export const renderSummary = (ledger) => {
       lines.push(`- ${heading}: ${classes}`);
     }
   }
-  lines.push("", "## Corpus", "", "| Project | Repository | Commit |", "|---|---|---|");
+  lines.push("", "## Corpus", "", "| Project | Role | Repository | Commit |", "|---|---|---|---|");
   for (const [name, project] of Object.entries(ledger.corpus)) {
     const label = project.default === false ? `${name} (by name only)` : name;
-    lines.push(`| ${label} | ${project.repo} | \`${project.commit.slice(0, 12)}\` |`);
+    lines.push(
+      `| ${label} | \`${project.role}\` | ${project.repo} | \`${project.commit.slice(0, 12)}\` |`,
+    );
   }
   return `${lines.join("\n")}\n`;
 };

@@ -9,12 +9,14 @@ import {
   buildRow,
   carryVerdicts,
   combineReviews,
+  defaultErrorSampleErrors,
   findingAnchor,
   findingsByRule,
   ledgerErrors,
   ledgerTransitionErrors,
   renderSummary,
   retireProject,
+  securityFloorErrors,
   seededSample,
   selectProjects,
   clopperPearson,
@@ -593,7 +595,7 @@ test("the summary shows precision with its interval and leaves unsure out", () =
   const text = renderSummary({ schema_version: 1, corpus, rows: [row([counts()])] });
   assert.match(
     text,
-    /\| `dead-code` \| `unused-export` \| 40 \| 30 \| 20 \| 8 \| 2 \| 71% \(51 to 87\) \| 1 \|/,
+    /\| `dead-code` \| `unused-export` \| 40 \| 30 \| 20 \| 8 \| 2 \| 71% \(51 to 87\) \| n\/a \| 1 \|/,
   );
   const twice = renderSummary({
     schema_version: 1,
@@ -607,7 +609,32 @@ test("the summary shows precision with its interval and leaves unsure out", () =
     rows: [{ ...row([counts()]), command: "health", args: ["--css"] }],
   });
   assert.match(withArgs, /\| `health --css` \| `unused-export` \|/);
-  assert.match(text, /\| app \| owner\/app \| `aaaaaaaaaaaa` \|/);
+  assert.match(text, /\| app \| `held_out` \| owner\/app \| `aaaaaaaaaaaa` \|/);
+
+  const splitCorpus = {
+    ...corpus,
+    tuned: {
+      repo: "owner/tuned",
+      commit: SHA,
+      role: "tuning",
+      tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+    },
+  };
+  const splitSummary = renderSummary({
+    schema_version: 1,
+    corpus: splitCorpus,
+    rows: [
+      row([
+        counts({ project: "app", findings: 40, sampled: 30, real: 15, noise: 15, unsure: 0 }),
+        counts({ project: "tuned", findings: 100, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  });
+  assert.match(
+    splitSummary,
+    /\| `dead-code` \| `unused-export` \| 140 \| 60 \| 45 \| 15 \| 0 \| 50% \(31 to 69\) \| 100% \(88 to 100\) \| 1 \|/,
+  );
+  assert.match(splitSummary, /\| tuned \| `tuning` \| owner\/tuned \| `aaaaaaaaaaaa` \|/);
 });
 
 test("the tracked ledger is valid and its summary is current", () => {
@@ -617,10 +644,12 @@ test("the tracked ledger is valid and its summary is current", () => {
   assert.deepEqual(ledgerErrors(ledger), []);
   const summary = readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision-summary.md"), "utf8");
   assert.equal(summary, renderSummary(ledger));
+  const checked = run(["check"]);
+  assert.equal(checked.status, 0, checked.stderr);
 });
 
 test("default security categories meet the measured precision floor", () => {
-  const { rows } = JSON.parse(
+  const ledger = JSON.parse(
     readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision.json"), "utf8"),
   );
   const { security_categories } = JSON.parse(
@@ -628,14 +657,89 @@ test("default security categories meet the measured precision floor", () => {
   );
   const defaults = security_categories.categories.filter((c) => c.default_without_source);
   assert.ok(defaults.length > 0);
-  for (const { id } of defaults) {
-    const measurement = rows.find(
-      (r) => r.command === "security" && r.args.length === 0 && r.rule === id,
-    );
-    assert.ok(measurement, `Missing security measurement for ${id}`);
-    const { result } = stratifiedPrecision(measurement.projects);
-    assert.ok(result && result.estimate >= 90, `${id} needs at least 90% precision`);
-  }
+  assert.deepEqual(
+    securityFloorErrors(
+      ledger,
+      defaults.map((c) => c.id),
+    ),
+    [],
+  );
+});
+
+test("security floor and default-error sample check ignore tuning projects", () => {
+  const splitLedger = {
+    schema_version: 1,
+    corpus: {
+      tuned: {
+        repo: "owner/tuned",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+      eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [
+      {
+        ...row([
+          counts({ project: "tuned", findings: 1000, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+          counts({ project: "eval", findings: 40, sampled: 30, real: 15, noise: 15, unsure: 0 }),
+        ]),
+        command: "security",
+        rule: "client-server-leak",
+      },
+      row([
+        counts({ project: "tuned", findings: 1000, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+        counts({ project: "eval", findings: 20, sampled: 12, real: 12, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  };
+
+  assert.deepEqual(securityFloorErrors(splitLedger, ["client-server-leak"]), [
+    "client-server-leak needs at least 90% held-out precision",
+  ]);
+  const belowNinetyBeforeRounding = {
+    schema_version: 1,
+    corpus: { eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [
+      {
+        ...row([
+          counts({ project: "eval", findings: 30, sampled: 30, real: 26, noise: 3, unsure: 1 }),
+        ]),
+        command: "security",
+        rule: "client-server-leak",
+      },
+    ],
+  };
+  assert.deepEqual(securityFloorErrors(belowNinetyBeforeRounding, ["client-server-leak"]), [
+    "client-server-leak needs at least 90% held-out precision",
+  ]);
+  const duplicateProjectRow = {
+    schema_version: 1,
+    corpus: { eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [
+      row([
+        counts({ project: "eval", findings: 20, sampled: 19, real: 19, noise: 0, unsure: 0 }),
+        counts({ project: "eval", findings: 20, sampled: 19, real: 19, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  };
+  assert.deepEqual(ledgerErrors(duplicateProjectRow), [
+    "dead-code unused-export eval: duplicate project in row",
+  ]);
+  assert.deepEqual(
+    defaultErrorSampleErrors(splitLedger, [{ command: "dead-code", rule: "unused-export" }]),
+    [
+      "default error rule unused-export (dead-code) has 12 judged held-out samples (needs at least 30)",
+    ],
+  );
+  assert.deepEqual(
+    ledgerErrors(splitLedger, {
+      defaultErrorRules: [{ command: "dead-code", rule: "unused-export" }],
+    }),
+    [
+      "default error rule unused-export (dead-code) has 12 judged held-out samples (needs at least 30)",
+    ],
+  );
 });
 
 const review = (pairs) => ({
@@ -1141,6 +1245,82 @@ test("retire CLI marks a project as tuning and sample refuses to sample it", () 
     ]);
     assert.equal(refusedDefault.status, 2);
     assert.match(refusedDefault.stderr, /no held_out default projects/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("check CLI fails when a default error rule has fewer than 30 judged held-out samples", () => {
+  const fixture = makeFixture();
+  try {
+    const cli = withLedger(fixture);
+    const repoDir = join(fixture.root, "repo");
+    mkdirSync(join(repoDir, "npm", "fallow"), { recursive: true });
+    writeFileSync(
+      join(repoDir, "npm", "fallow", "capabilities.json"),
+      JSON.stringify({
+        rules: [{ id: "unused-export", command: "dead-code", default_severity: "error" }],
+      }),
+    );
+    const ledger = {
+      schema_version: 1,
+      corpus: {
+        app: { repo: "owner/app", commit: fixture.commit, role: "held_out", tuned_by: [] },
+      },
+      rows: [
+        row([
+          counts({
+            project: "app",
+            commit: fixture.commit,
+            findings: 20,
+            sampled: 10,
+            real: 10,
+            noise: 0,
+            unsure: 0,
+          }),
+        ]),
+      ],
+    };
+    writeFileSync(join(repoDir, "benchmarks", "rule-precision.json"), JSON.stringify(ledger));
+    writeFileSync(join(repoDir, "benchmarks", "rule-precision-summary.md"), renderSummary(ledger));
+    const failed = cli(["check"]);
+    assert.equal(failed.status, 2);
+    assert.match(
+      failed.stderr,
+      /default error rule unused-export \(dead-code\) has 10 judged held-out samples/,
+    );
+
+    const baseFile = join(fixture.root, "base-ledger.json");
+    writeFileSync(
+      baseFile,
+      JSON.stringify({
+        ...ledger,
+        corpus: {
+          app: {
+            repo: "owner/app",
+            commit: fixture.commit,
+            role: "tuning",
+            tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+          },
+        },
+      }),
+    );
+    const reverted = cli(["check", "--base", baseFile]);
+    assert.equal(reverted.status, 2);
+    assert.match(reverted.stderr, /tuning project cannot return to held_out/);
+
+    writeFileSync(
+      join(repoDir, "npm", "fallow", "capabilities.json"),
+      JSON.stringify({ rules: [] }),
+    );
+    const emptyCaps = cli(["check"]);
+    assert.equal(emptyCaps.status, 2);
+    assert.match(emptyCaps.stderr, /has no rules array/);
+
+    rmSync(join(repoDir, "npm", "fallow", "capabilities.json"));
+    const missingCaps = cli(["check"]);
+    assert.equal(missingCaps.status, 2);
+    assert.match(missingCaps.stderr, /does not exist/);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

@@ -28,6 +28,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  DEFAULT_ERROR_FLOOR_EXCEPTIONS,
   buildRow,
   carryVerdicts,
   combineReviews,
@@ -46,6 +47,7 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER = join(REPO_ROOT, "benchmarks/rule-precision.json");
 const SUMMARY = join(REPO_ROOT, "benchmarks/rule-precision-summary.md");
+const CAPABILITIES = join(REPO_ROOT, "npm/fallow/capabilities.json");
 const DEFAULT_SAMPLE_SIZE = 30;
 const SNIPPET_RADIUS = 8;
 const MAX_REPORT_BYTES = 1 << 30;
@@ -394,9 +396,31 @@ const readBaseLedger = (basePath) => {
   }
 };
 
+const defaultErrorRulesFromCapabilities = () => {
+  if (!existsSync(CAPABILITIES)) {
+    fail(`${CAPABILITIES} does not exist; cannot verify default error sample minimums`);
+  }
+  const capabilities = readJson(CAPABILITIES);
+  if (!Array.isArray(capabilities.rules) || capabilities.rules.length === 0) {
+    fail(`${CAPABILITIES} has no rules array; cannot verify default error sample minimums`);
+  }
+  const rules = capabilities.rules
+    .filter(
+      (rule) => rule.default_severity === "error" && !DEFAULT_ERROR_FLOOR_EXCEPTIONS.has(rule.id),
+    )
+    .map((rule) => ({ command: rule.command, rule: rule.id, args: [] }));
+  if (rules.length === 0) {
+    fail(`${CAPABILITIES} lists no default error rules; cannot verify sample minimums`);
+  }
+  rules.push({ command: "dead-code", rule: "unused-class-member", args: ["--type-aware"] });
+  return rules;
+};
+
 const check = (values) => {
   const ledger = readJson(LEDGER);
-  const errors = ledgerErrors(ledger);
+  const errors = ledgerErrors(ledger, {
+    defaultErrorRules: defaultErrorRulesFromCapabilities(),
+  });
   const baseLedger = readBaseLedger(values.base);
   if (baseLedger) errors.push(...ledgerTransitionErrors(baseLedger, ledger));
   if (errors.length > 0) fail(errors.join("\n  "));

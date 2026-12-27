@@ -22,9 +22,10 @@ no findings, its precision is unknown.
 ## Default security categories
 
 To report a category by default without source evidence, `fallow security`
-requires a weighted precision estimate of at least 90%. The test in
+requires a weighted precision estimate of at least 90% across `"held_out"`
+projects. `"tuning"` projects do not count toward this floor. The test in
 [`scripts/rule-precision.test.mjs`](../scripts/rule-precision.test.mjs)
-checks the estimate for the command without flags. Each project with
+checks the estimate for the command without flags. Each held-out project with
 findings needs at least one `real` or `noise` verdict.
 
 For [#6673](https://github.com/fallow-rs/fallow/issues/6673), the v4 run
@@ -38,13 +39,15 @@ There were no verdicts, so the summary shows `n/a`. Without an estimate,
 
 ## Default errors
 
-A rule can default to `error` only if its weighted precision is at least 80%
-before rounding and its sample has at least 30 real or noise verdicts.
-Each project with findings must have at least one such verdict. The test
-`default_errors_meet_the_precision_floor` checks the default command without
-flags. It checks the conditional error for unused class members against the
-separate `dead-code --type-aware` row. A high score alone does not make a
-team convention an error.
+A rule can default to `error` only if its weighted precision across `"held_out"`
+projects is at least 80% before rounding and its held-out sample has at least
+30 real or noise verdicts. `"tuning"` projects do not count toward either check.
+Each held-out project with findings must have at least one such verdict. The
+test `default_errors_meet_the_precision_floor` checks the default command
+without flags, and `node scripts/rule-precision.mjs check` enforces the 30
+judged held-out sample minimum. It checks the conditional error for unused
+class members against the separate `dead-code --type-aware` row. A high score
+alone does not make a team convention an error.
 
 The rules `boundary-violation`, `boundary-coverage` and
 `boundary-call-violation` are exceptions to this floor, because the user
