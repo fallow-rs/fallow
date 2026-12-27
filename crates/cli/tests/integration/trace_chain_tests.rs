@@ -146,6 +146,10 @@ fn callees_report_imported_calls_without_internal_edges() {
 }
 
 fn through_barrel(declaration: &str) -> Value {
+    trace_barrel(declaration, "main.ts:run", "--callees")
+}
+
+fn trace_barrel(declaration: &str, target: &str, direction: &str) -> Value {
     let project = tempfile::tempdir().unwrap();
     for (file, source) in [
         ("package.json", r#"{"name":"trace-barrel","type":"module"}"#),
@@ -165,14 +169,7 @@ fn through_barrel(declaration: &str) -> Value {
     parse_json(&run_fallow_in_root(
         "trace",
         project.path(),
-        &[
-            "main.ts:run",
-            "--callees",
-            "--depth",
-            "3",
-            "--format",
-            "json",
-        ],
+        &[target, direction, "--depth", "3", "--format", "json"],
     ))
 }
 
@@ -202,4 +199,28 @@ fn callees_count_a_binding_imported_and_forwarded_by_one_barrel_once() {
         hops(&trace, "callees"),
         ["1 barrel.ts x", "2 a.ts x", "3 b.ts foo"]
     );
+}
+
+#[test]
+fn callers_follow_the_name_exposed_by_the_barrel() {
+    let named = trace_barrel(
+        "export { original as x } from './a'",
+        "a.ts:original",
+        "--callers",
+    );
+    assert_eq!(hops(&named, "callers"), ["1 barrel.ts x", "2 main.ts x"]);
+    assert_eq!(named["callers"][0]["imported_as"], "original");
+
+    let star = trace_barrel("export * from './a'", "a.ts:x", "--callers");
+    assert_eq!(hops(&star, "callers"), ["1 barrel.ts *", "2 main.ts x"]);
+}
+
+#[test]
+fn callers_skip_shadowed_star_exports() {
+    let trace = trace_barrel(
+        "export * from './a'; export const x = 1",
+        "a.ts:x",
+        "--callers",
+    );
+    assert!(hops(&trace, "callers").is_empty());
 }

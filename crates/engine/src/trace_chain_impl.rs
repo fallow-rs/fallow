@@ -12,9 +12,8 @@
 //! module B. From those edges this walk reconstructs:
 //!
 //! - **Callers (UP):** for a symbol `S` defined in module `M`, every module that
-//!   imports `S` from `M` (via [`ModuleGraph::importers_of`] + the per-edge
-//!   set of import bindings), recursed through the importer's own binding up to
-//!   `depth`.
+//!   imports or re-exports `S` from `M`, followed through its local or
+//!   forwarded name up to `depth`.
 //! - **Callees (DOWN):** the import-symbol edges OUT of `M` (resolved callees,
 //!   each a `(local, imported, target_module)` triple), recursed into the target
 //!   module's exports up to `depth`, PLUS the call sites in `M`
@@ -39,7 +38,7 @@ use fallow_types::trace_chain::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
-use crate::graph::{ExportNamespace, ImportedNameRef, ImportedSymbolRef, ModuleGraph};
+use crate::graph::{EffectiveExportResolution, ExportNamespace, ImportedNameRef, ModuleGraph};
 use crate::trace::trace_impl::find_module;
 
 /// Trace the symbol-level call chain for `query.symbol` in `query.file`.
@@ -183,28 +182,37 @@ fn collect_callers(
     let mut hops = Vec::new();
     let mut visited: FxHashSet<(FileId, &str)> = FxHashSet::default();
     let mut queue: VecDeque<(FileId, &str, u32)> = VecDeque::new();
+    visited.insert((target, symbol));
     queue.push_back((target, symbol, 1));
     while let Some((target, symbol, current_depth)) = queue.pop_front() {
         if current_depth > depth {
             continue;
         }
-        for (importer, sym) in importing_symbols(graph, target, symbol) {
-            if !visited.insert((importer, sym.local_name)) {
+        for (importer, imported_as, local_name, type_only) in
+            importing_symbols(graph, target, symbol)
+        {
+            // A bare star displays as `*`, but its consumers import the concrete name.
+            let next = if local_name == "*" {
+                symbol
+            } else {
+                local_name
+            };
+            if !visited.insert((importer, next)) {
                 continue;
             }
             hops.push(ChainHop {
                 file: module_path(graph, importer, root),
-                imported_as: sym.imported_name.label().to_owned(),
-                local_name: source_local_name(sym.local_name).to_owned(),
-                type_only: sym.is_type_only,
+                imported_as: imported_as.to_owned(),
+                local_name: source_local_name(local_name).to_owned(),
+                type_only,
                 depth: current_depth,
             });
-            // The importer's local binding is the next symbol whose callers
-            // the walk follows (a re-exported symbol).
-            queue.push_back((importer, sym.local_name, current_depth + 1));
+            queue.push_back((importer, next, current_depth + 1));
         }
     }
     sort_hops(&mut hops);
+    // Multiple aliases can pass through the same star at the same depth.
+    hops.dedup();
     hops
 }
 
@@ -298,23 +306,71 @@ fn direct_callee_bindings(
         })
 }
 
-/// Each import of `symbol` from `target`, with the module that imports it.
+/// Imports and direct re-exports of `symbol` from `target`.
 fn importing_symbols<'g>(
     graph: &'g ModuleGraph,
     target: FileId,
     symbol: &'g str,
-) -> impl Iterator<Item = (FileId, ImportedSymbolRef<'g>)> + 'g {
+) -> impl Iterator<Item = (FileId, &'g str, &'g str, bool)> + 'g {
     graph
         .importers_of(target)
         .iter()
         .flat_map(move |&importer| {
-            graph
+            let imports = graph
                 .outgoing_symbol_edges(importer)
                 .filter(move |(edge_target, _)| *edge_target == target)
                 .flat_map(|(_, symbols)| symbols.iter())
                 .filter(move |sym| imported_name_matches(sym.imported_name, symbol))
-                .map(move |sym| (importer, sym))
+                .map(move |sym| {
+                    (
+                        importer,
+                        sym.imported_name.label(),
+                        sym.local_name,
+                        sym.is_type_only,
+                    )
+                });
+            let forwarded = graph
+                .module(importer)
+                .into_iter()
+                .flat_map(|module| &module.re_exports)
+                .filter(move |edge| {
+                    if edge.source_file != target {
+                        return false;
+                    }
+                    if !edge.exports_star() {
+                        return edge.imported_name(graph) == symbol;
+                    }
+                    star_forwards(graph, target, importer, symbol, edge.is_type_only)
+                })
+                .map(move |edge| {
+                    (
+                        importer,
+                        edge.imported_name(graph),
+                        edge.exported_name(graph),
+                        edge.is_type_only,
+                    )
+                });
+            imports.chain(forwarded)
         })
+}
+
+/// Stars omit default and can lose a name to shadowing or ambiguity.
+fn star_forwards(
+    graph: &ModuleGraph,
+    source: FileId,
+    barrel: FileId,
+    name: &str,
+    type_only: bool,
+) -> bool {
+    if name == "default" {
+        return false;
+    }
+    let same_binding = |namespace| {
+        let binding = graph.resolve_export(source, name, namespace);
+        matches!(binding, EffectiveExportResolution::Unique(_))
+            && graph.resolve_export(barrel, name, namespace) == binding
+    };
+    (!type_only && same_binding(ExportNamespace::Value)) || same_binding(ExportNamespace::Type)
 }
 
 fn module_path(graph: &ModuleGraph, file_id: FileId, root: &Path) -> PathBuf {
