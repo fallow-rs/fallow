@@ -345,8 +345,15 @@ pub(super) fn run_dead_code_in_context(
         let finding_ids = parse_finding_ids(options)?;
         let session = load_dead_code_session(options, resolved, run)?;
         resolve_package_map_before_analysis(resolved, &session)?;
+        let architecture = if run.command() == fallow_config::CommandKind::DeadCode
+            && !matches!(options.selection, Selection::Only(_))
+        {
+            super::gates::ArchitectureSelection::Exclude
+        } else {
+            super::gates::ArchitectureSelection::All
+        };
         let (mut results, finished) =
-            analyze_dead_code_results(options, resolved, &session, finding_ids, run.command())?;
+            analyze_dead_code_results(options, resolved, &session, finding_ids, architecture)?;
         let FinishedDeadCode {
             type_aware_meta,
             sidecar_missing,
@@ -387,20 +394,45 @@ pub(super) fn run_dead_code_in_context(
             CheckEnvelope::DeadCode,
         );
         output.output.finding_id_query = finding_id_query;
-        if run.command() == fallow_config::CommandKind::DeadCode
-            && let Some(request) = &options.analysis.gates.fail_on_regression
-        {
-            super::gates::apply_regression(
-                &mut output,
-                request,
-                resolved,
-                super::gates::ArchitectureSelection::Exclude,
-                &options.files,
-                options.analysis.gates.report_only,
-            )?;
+        if matches!(
+            run.command(),
+            fallow_config::CommandKind::DeadCode | fallow_config::CommandKind::Combined
+        ) {
+            let scope = match architecture {
+                super::gates::ArchitectureSelection::All => options.analysis.gates.architecture,
+                _ => architecture,
+            };
+            apply_run_regression(&mut output, options, resolved, &session, scope)?;
         }
         Ok(output)
     })
+}
+
+/// Compare with the effective rules of this session, including explicit opt-ins.
+pub(super) fn apply_run_regression(
+    output: &mut DeadCodeProgrammaticOutput,
+    options: &DeadCodeOptions,
+    resolved: &ProgrammaticAnalysisContext,
+    session: &AnalysisSession,
+    architecture: super::gates::ArchitectureSelection,
+) -> ProgrammaticResult<()> {
+    let Some(request) = &options.analysis.gates.fail_on_regression else {
+        return Ok(());
+    };
+    let scope = super::gates::CountScope::new(
+        session.config(),
+        options.selection,
+        architecture,
+        output.output.baseline.is_some(),
+    );
+    super::gates::apply_regression(
+        output,
+        request,
+        resolved,
+        &scope,
+        &options.files,
+        options.analysis.gates.report_only,
+    )
 }
 
 /// Validate `finding_ids`. A malformed id is an error, so a typo never reads
@@ -579,6 +611,13 @@ pub fn run_architecture(
             },
             ResultFamily::All,
         )?;
+        apply_run_regression(
+            &mut output,
+            &dead_code,
+            &resolved,
+            &session,
+            super::gates::ArchitectureSelection::Only,
+        )?;
         output.output.workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
             std::mem::take(&mut output.output.workspace_diagnostics),
             crate::requested_rule_off::requested_rule_off_diagnostics(
@@ -741,7 +780,7 @@ fn analyze_dead_code_results(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     finding_ids: Option<crate::dead_code::FindingIdFilter>,
-    command: fallow_config::CommandKind,
+    architecture: super::gates::ArchitectureSelection,
 ) -> ProgrammaticResult<(AnalysisResults, FinishedDeadCode)> {
     resolved.ensure_not_cancelled("dead-code analysis")?;
     let inputs = DeadCodeReportInputs {
@@ -750,13 +789,7 @@ fn analyze_dead_code_results(
         session,
         changed_files: None,
         finding_ids,
-        architecture: if command == fallow_config::CommandKind::DeadCode
-            && !matches!(options.selection, Selection::Only(_))
-        {
-            super::gates::ArchitectureSelection::Exclude
-        } else {
-            super::gates::ArchitectureSelection::All
-        },
+        architecture,
         capture_unscoped_keys: false,
         retain_for_health: false,
     };

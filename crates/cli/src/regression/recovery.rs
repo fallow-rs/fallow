@@ -41,7 +41,7 @@ impl<'a> From<&'a Cli> for RegressionArgs<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum BaselineCommand<'a> {
     Check {
-        name: &'a str,
+        name: Option<&'a str>,
         mode: SemanticAnalysisMode,
         args: RegressionArgs<'a>,
     },
@@ -61,7 +61,9 @@ impl BaselineCommand<'_> {
     pub(super) fn save(self, file: Option<&Path>) -> String {
         let (mut command, args) = match self {
             Self::Check { name, mode, args } => {
-                let mut command = format!("fallow {name}");
+                // A bare run also counts architecture findings.
+                let mut command =
+                    name.map_or_else(|| "fallow".to_owned(), |name| format!("fallow {name}"));
                 let type_aware = args.cli.and_then(Cli::type_aware_override);
                 if type_aware == Some(false) {
                     command.push_str(" --no-type-aware");

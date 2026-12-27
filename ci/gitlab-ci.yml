@@ -119,7 +119,7 @@ variables:
   # default, because a scope that legitimately holds no source should not break.
   FALLOW_FAIL_ON_EMPTY_ANALYSIS: "false"
   FALLOW_TYPE_AWARE: ""                  # Applies to the combined run, dead-code, architecture, health, audit and fix. Empty uses typeAware.enabled from config.
-  FALLOW_ARGS: ""               # Extra CLI arguments (space-separated)
+  FALLOW_ARGS: ""               # Separate extra CLI arguments with spaces or line ends.
   FALLOW_COMMENT: "false"       # Post results as MR summary comment. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
   FALLOW_REVIEW: "false"        # Post inline MR discussions with rich comments and suggestions. Uses vendored ci/scripts, or downloads the scripts of the installed fallow release
   FALLOW_REVIEW_GUIDANCE: "false" # Add collapsed "What to do" guidance to inline review discussions
@@ -639,7 +639,10 @@ variables:
       check_input_rules gitlab "$FALLOW_COMMAND"
 
       # An argument after `--` is a path, not an option.
-      read -ra CHECKED_ARGS <<< "${FALLOW_ARGS:-}"
+      CHECKED_ARGS=()
+      if [ -n "${FALLOW_ARGS:-}" ]; then
+        read -ra CHECKED_ARGS <<< "${FALLOW_ARGS//[$'\r\n']/ }"
+      fi
       for checked_arg in ${CHECKED_ARGS[@]+"${CHECKED_ARGS[@]}"}; do
         case "$checked_arg" in
           --) break ;;
@@ -855,7 +858,7 @@ variables:
       EXTRA_ARGS=()
       RUN_ARGS=("${ARGS[@]}")
       if [ -n "$FALLOW_ARGS" ]; then
-        read -ra EXTRA_ARGS <<< "$FALLOW_ARGS"
+        read -ra EXTRA_ARGS <<< "${FALLOW_ARGS//[$'\r\n']/ }"
       fi
 
       # Path-prefix options belong to saved-envelope presentation, not the

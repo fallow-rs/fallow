@@ -883,7 +883,12 @@ fn regression_gate_fails_when_a_flag_is_added() {
     ];
 
     write_gate_flags(project.path(), &["FEATURE_A", "FEATURE_B", "FEATURE_C"]);
-    let added = gate_run(project.path(), &gate);
+    let before = std::fs::read(baseline_arg).unwrap();
+    let added = gate_run(
+        project.path(),
+        &[&gate[..], &["--save-regression-baseline", baseline_arg]].concat(),
+    );
+    assert_eq!(std::fs::read(baseline_arg).unwrap(), before);
     assert_eq!(added.code, 1, "stderr: {}", added.stderr);
     assert!(
         added.stderr.contains("Flags regression detected"),

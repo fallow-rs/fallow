@@ -612,6 +612,15 @@ fn apply_entry_weight_gate(
         listing.regression = Some(regression);
     }
     if let Some(path) = gate.save_file {
+        if gate.fail_on_regression
+            && listing
+                .regression
+                .as_ref()
+                .is_some_and(|comparison| comparison.exceeded)
+        {
+            crate::regression::note_kept_regression_baseline(path);
+            return Ok(failed);
+        }
         crate::regression::save_entry_weight_baseline(
             path,
             opts.root,

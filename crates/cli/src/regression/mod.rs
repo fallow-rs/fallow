@@ -19,6 +19,14 @@ pub use outcome::{RegressionOutcome, print_regression_outcome};
 pub use recovery::RegressionArgs;
 pub use tolerance::Tolerance;
 
+pub fn note_kept_regression_baseline(path: &std::path::Path) {
+    errln!(
+        "Fallow did not save the regression baseline to {} because the regression check did not pass. \
+         To accept the new counts, save them without --fail-on-regression.",
+        fallow_output::display_path(path)
+    );
+}
+
 /// The regression format written by the 3.59 bridge and read by v4.
 const V4_SCHEMA_VERSION: u32 = 3;
 const _: () = assert!(V4_SCHEMA_VERSION == counts::REGRESSION_SCHEMA_VERSION);
@@ -34,6 +42,7 @@ pub fn external_baseline(
         timestamp: baseline::timestamp(modified),
         git_sha: None,
         analysis_identity: input.analysis_identity.clone(),
+        count_settings: None,
         dead_code: Some(CheckCounts::from_config_baseline(input)),
         duplication: None,
         entry_weight: None,
