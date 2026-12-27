@@ -187,19 +187,23 @@ pub struct SfcScript {
     pub generic_attr: Option<String>,
 }
 
-/// Extract all `<script>` blocks from a Vue/Svelte SFC source string.
-pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
+pub(crate) fn component_script_blocks(
+    source: &str,
+) -> impl Iterator<Item = crate::sfc_blocks::SfcBlock> {
     let comment_ranges: Vec<(usize, usize)> = HTML_COMMENT_RE
         .find_iter(source)
         .map(|m| (m.start(), m.end()))
         .collect();
 
-    script_blocks(source)
-        .into_iter()
-        .filter(|block| {
-            !in_ranges(&comment_ranges, block.span.start)
-                && crate::html::is_component_code_script_attrs(&source[block.attrs.clone()])
-        })
+    script_blocks(source).into_iter().filter(move |block| {
+        !in_ranges(&comment_ranges, block.span.start)
+            && crate::html::is_component_code_script_attrs(&source[block.attrs.clone()])
+    })
+}
+
+/// Extract all `<script>` blocks from a Vue/Svelte SFC source string.
+pub fn extract_sfc_scripts(source: &str) -> Vec<SfcScript> {
+    component_script_blocks(source)
         .map(|block| {
             let attrs = &source[block.attrs.clone()];
             let byte_offset = block.body.start;

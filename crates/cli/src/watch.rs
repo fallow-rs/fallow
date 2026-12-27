@@ -179,6 +179,7 @@ struct WatchFilter {
     /// Declared extensionless package `bin` targets. A change to one can add
     /// it to discovery or remove it, so the filter admits it by path.
     bin_scripts: FxHashSet<PathBuf>,
+    markdown: fallow_config::MarkdownSources,
     ignore_patterns: fallow_config::IgnorePatternSet,
     ignore_workspaces: fallow_config::BoundIgnoreWorkspacesSnapshot,
     production_excludes: Option<globset::GlobSet>,
@@ -213,6 +214,7 @@ impl WatchFilter {
             root: config.root.clone(),
             selected_configs,
             bin_scripts: FxHashSet::default(),
+            markdown: config.markdown_sources.clone(),
             ignore_patterns: config.ignore_patterns.clone(),
             ignore_workspaces,
             production_excludes: config
@@ -288,7 +290,10 @@ impl WatchFilter {
                 }
             }
         }
-        is_relevant_source(path) || is_relevant_config(path) || self.bin_scripts.contains(path)
+        is_relevant_source(path)
+            || is_relevant_config(path)
+            || self.bin_scripts.contains(path)
+            || self.markdown.rule(path).is_some()
     }
 
     fn project_gitignore_match(&self, path: &Path, is_dir: bool) -> Option<bool> {
@@ -1095,6 +1100,27 @@ mod tests {
         ]);
         let paths = filter_event_paths(event, &filter);
         assert_eq!(display_changed_paths(paths, &root), vec!["src/index.ts"]);
+    }
+
+    #[test]
+    fn watch_filter_admits_only_declared_markdown() {
+        let root = PathBuf::from("/project");
+        let mut config = make_config(&root, OutputFormat::Human, 1, false);
+        config.set_markdown_sources(vec![fallow_config::MarkdownRule {
+            root: root.clone(),
+            plugin: "pages",
+            matcher: fallow_config::try_compile_matcher(
+                &fallow_config::compile_path_glob("docs/**/*.md").unwrap(),
+            )
+            .unwrap(),
+            dialect: fallow_types::discover::MarkdownDialect::Mdx,
+        }]);
+        let filter = WatchFilter::new(&config);
+        let event = make_event(&[&root.join("docs/start.md"), &root.join("README.md")]);
+        assert_eq!(
+            filter_event_paths(event, &filter),
+            vec![root.join("docs/start.md")]
+        );
     }
 
     #[test]

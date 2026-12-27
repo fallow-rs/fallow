@@ -335,6 +335,11 @@ pub struct DuplicationConfig {
     #[serde(skip, default = "default_true")]
     #[cfg_attr(feature = "schema", schemars(skip))]
     pub check_stale_markers: bool,
+
+    /// Markdown dialects from the project that supplied the files.
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub markdown_sources: crate::MarkdownSources,
 }
 
 impl DuplicationConfig {
@@ -402,6 +407,7 @@ impl Default for DuplicationConfig {
             min_corpus_size_for_shingle_filter: default_min_corpus_size_for_shingle_filter(),
             min_corpus_size_for_token_cache: default_min_corpus_size_for_token_cache(),
             check_stale_markers: true,
+            markdown_sources: crate::MarkdownSources::default(),
         }
     }
 }
@@ -1022,6 +1028,7 @@ mod tests {
             min_corpus_size_for_shingle_filter: 2048,
             min_corpus_size_for_token_cache: 8_000,
             check_stale_markers: false,
+            markdown_sources: crate::MarkdownSources::default(),
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: DuplicationConfig = serde_json::from_str(&json).unwrap();

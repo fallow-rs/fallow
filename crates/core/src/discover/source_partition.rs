@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::{
     BannedDependencyEntry, PathMatcher, ResolvedBoundaryConfig, ResolvedConfig, Severity,
-    compile_path_glob, try_compile_matcher,
+    WorkspaceDiagnostic, WorkspaceDiagnosticKind, compile_path_glob, try_compile_matcher,
 };
 use rustc_hash::FxHashSet;
 
@@ -20,6 +20,7 @@ pub(super) type SizedFile = (PathBuf, u64);
 pub(super) struct ProductionExcludeProbe<'a> {
     boundaries: Option<&'a ResolvedBoundaryConfig>,
     policy_files: Vec<PathMatcher>,
+    markdown: &'a fallow_config::MarkdownSources,
 }
 
 impl<'a> ProductionExcludeProbe<'a> {
@@ -38,6 +39,7 @@ impl<'a> ProductionExcludeProbe<'a> {
         Some(Self {
             boundaries,
             policy_files,
+            markdown: &config.markdown_sources,
         })
     }
 
@@ -66,7 +68,8 @@ impl<'a> ProductionExcludeProbe<'a> {
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| super::SOURCE_EXTENSIONS.contains(&ext))
-            || bin_scripts.admits(relative);
+            || bin_scripts.admits(relative)
+            || self.markdown.rule(path).is_some();
         if !is_source {
             return None;
         }
@@ -137,11 +140,65 @@ pub(super) fn partition_by_size(
     raw: Vec<SizedFile>,
     max_file_size_bytes: Option<u64>,
 ) -> (Vec<SizedFile>, Vec<SizedFile>) {
-    let Some(limit) = max_file_size_bytes else {
-        return (raw, Vec::new());
-    };
-    raw.into_iter()
-        .partition(|(path, size)| *size <= limit || is_declaration_file(path))
+    raw.into_iter().partition(|(path, size)| {
+        !exceeds_markdown_limit(path, *size)
+            && (max_file_size_bytes.is_none_or(|limit| *size <= limit) || is_declaration_file(path))
+    })
+}
+
+fn exceeds_markdown_limit(path: &Path, size: u64) -> bool {
+    size > fallow_types::discover::MAX_MARKDOWN_BYTES
+        && path.extension().is_some_and(|ext| ext == "md")
+}
+
+/// Return diagnostics for skipped large files and emit at most one warning for the batch.
+pub(super) fn report_skipped_large_files(
+    config: &ResolvedConfig,
+    skipped: &[SizedFile],
+) -> Vec<WorkspaceDiagnostic> {
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    let diagnostics: Vec<WorkspaceDiagnostic> = skipped
+        .iter()
+        .map(|(path, size_bytes)| {
+            WorkspaceDiagnostic::new(
+                &config.root,
+                path.clone(),
+                WorkspaceDiagnosticKind::SkippedLargeFile {
+                    size_bytes: *size_bytes,
+                },
+            )
+        })
+        .collect();
+
+    let mut sorted: Vec<SizedFile> = skipped.to_vec();
+    sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
+    let count = skipped.len();
+    if !config.quiet()
+        && super::should_emit_note_once(format!(
+            "skip::{}::{count}::{}",
+            config.root.display(),
+            sorted.first().map_or(0, |f| f.1)
+        ))
+    {
+        let examples = super::walk::summarize_examples(&config.root, &sorted);
+        let noun = if count == 1 { "file" } else { "files" };
+        if skipped
+            .iter()
+            .any(|(path, size)| exceeds_markdown_limit(path, *size))
+        {
+            tracing::warn!(
+                "fallow: skipped {count} large {noun} ({examples}). Markdown pages must be at most 1 MiB. See the workspace diagnostics for details."
+            );
+        } else {
+            tracing::warn!(
+                "fallow: skipped {count} {noun} over the max file size limit ({examples}). \
+             Raise the limit with --max-file-size <MB> (or FALLOW_MAX_FILE_SIZE), or add them to ignorePatterns."
+            );
+        }
+    }
+    diagnostics
 }
 
 /// Split discovered `(path, size)` pairs into files kept for parsing and files

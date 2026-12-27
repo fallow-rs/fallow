@@ -102,6 +102,23 @@ declarative behavior belongs in the external plugin contract.
 - A plugin that reads a file at a path from a config keeps the read inside
   the project root. See [Files read from config paths](#files-read-from-config-paths).
 
+## Markdown sources
+
+A built-in plugin can return a package-relative glob and a dialect from
+`Plugin::markdown_sources`. The registry checks activation before the walk.
+At this stage, a plugin can use package data, scripts and files on disk.
+The list of discovered files is empty.
+
+Only a matching `.md` file becomes a source. The nearest package takes
+precedence. If two rules in that package match, the first rule in registry
+order wins. The usual ignore rules apply. Fallow skips pages over 1 MiB and
+reports the path in the workspace diagnostics.
+
+Fallow treats each page as an entry point. Its imports count as uses, and
+Fallow does not report its exports. Dead code and duplication use the same
+dialect. `VueScriptBlocks` selects `<script>` and `<script setup>` blocks.
+`Mdx` selects top-level MDX statements. Both ignore fenced examples.
+
 ## File probes in a workspace run
 
 The registry runs the plugins one time for each workspace package. A large

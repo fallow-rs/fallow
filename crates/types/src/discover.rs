@@ -2,6 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
+/// Syntax that a plugin selects for a Markdown page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkdownDialect {
+    /// Vue scripts in `<script>` and `<script setup>` blocks.
+    VueScriptBlocks,
+    /// Top-level MDX import and export statements.
+    Mdx,
+}
+
+/// Maximum size of a Markdown source in bytes.
+pub const MAX_MARKDOWN_BYTES: u64 = 1024 * 1024;
+
 /// A discovered source file on disk.
 ///
 /// # Examples

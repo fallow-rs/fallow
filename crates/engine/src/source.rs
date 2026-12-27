@@ -194,14 +194,18 @@ pub(crate) fn parse_all_files(
     needs: fallow_extract::ParseNeeds,
     cancellation: Option<&AtomicBool>,
     flag_patterns: &fallow_types::extract::FlagPatterns,
-    mode: fallow_types::shared_state::ExtractionMode,
+    config: &fallow_config::ResolvedConfig,
 ) -> ParseResult {
-    fallow_extract::parse_all_files_with_mode(
+    fallow_extract::parse_all_files_with_markdown(
         files,
         cache,
-        needs,
-        cancellation,
-        flag_patterns,
-        mode,
+        &fallow_extract::ParseRequest {
+            needs,
+            cancellation,
+            flag_patterns,
+            mode: config.extraction_mode,
+            observer: None,
+        },
+        |path| config.markdown_sources.dialect(path),
     )
 }

@@ -855,6 +855,13 @@ pub fn vitest_env_files(source: &str, config_path: &Path, run_dir: &Path) -> Vec
     fallow_core::plugins::PluginRegistry::vitest_env_files(source, config_path, run_dir)
 }
 
+/// Resolve Markdown declarations in the same package scopes as the walk.
+pub fn configure_markdown_sources(config: &mut ResolvedConfig, workspaces: &[WorkspaceInfo]) {
+    let _scopes = begin_analysis_read_scopes();
+    fallow_core::plugins::PluginRegistry::new(Vec::new())
+        .configure_markdown_sources(config, workspaces);
+}
+
 pub struct BackendPluginRegistry {
     inner: fallow_core::plugins::PluginRegistry,
 }

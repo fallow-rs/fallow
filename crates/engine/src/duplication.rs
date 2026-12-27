@@ -464,6 +464,7 @@ pub fn with_stale_marker_check(
     project: &fallow_config::ResolvedConfig,
 ) -> DuplicationConfig {
     DuplicationConfig {
+        markdown_sources: project.markdown_sources.clone(),
         check_stale_markers: project.rules.stale_suppressions != fallow_config::Severity::Off
             || !project.overrides.is_empty(),
         ..config.clone()

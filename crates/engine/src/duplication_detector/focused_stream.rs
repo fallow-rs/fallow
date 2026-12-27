@@ -158,7 +158,12 @@ fn tokenize_with_cache(
                 }
             };
             if cache
-                .get(&file.path, &metadata, ctx.token_cache_mode)
+                .get(
+                    &file.path,
+                    &metadata,
+                    ctx.token_cache_mode
+                        .for_source(ctx.config.markdown_sources.dialect(&file.path)),
+                )
                 .is_some()
             {
                 return Some(FileStep::Cached(file, metadata));
@@ -180,7 +185,8 @@ fn tokenize_with_cache(
                         &file.path,
                         metadata,
                         read_started_ns,
-                        ctx.token_cache_mode,
+                        ctx.token_cache_mode
+                            .for_source(ctx.config.markdown_sources.dialect(&file.path)),
                         &TokenPayload {
                             hashed_tokens: &file.hashed_tokens,
                             file_tokens: &file.file_tokens,
@@ -255,20 +261,11 @@ pub(super) fn read_token_cache_entry(
             return None;
         }
     };
-    let track_roles =
-        ctx.normalization.identifiers == super::normalize::IdentifierBlinding::LocalsOnly;
-    let file_tokens = tokenize::tokenize_owned_with_options(
-        &file.path,
-        raw,
-        ctx.type_stripping,
-        ctx.skip_imports,
-        track_roles,
-        |parsed| {
-            if let Some(exact_store) = ctx.exact_store {
-                exact_store.record(&file.path, parsed);
-            }
-        },
-    );
+    let file_tokens = tokenize::tokenize_owned_with_options(&file.path, raw, ctx, |parsed| {
+        if let Some(exact_store) = ctx.exact_store {
+            exact_store.record(&file.path, parsed);
+        }
+    });
     let mut parsed = fallow_extract::suppress::scan_suppressions_from_source(&file_tokens.source);
     range_mask::drop_markers_in_strings(&mut parsed, &file_tokens);
     let hashed_tokens = normalize_and_hash_plan(&file_tokens.tokens, ctx.normalization);

@@ -1318,6 +1318,14 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
              Indent each continuation line of a quoted value or a `[...]` / \
              `{{...}}` list deeper than its key."
         ),
+        WorkspaceDiagnosticKind::SkippedLargeFile { size_bytes }
+            if *size_bytes > crate::discover::MAX_MARKDOWN_BYTES
+                && path.extension().is_some_and(|ext| ext == "md") =>
+        {
+            format!(
+                "Fallow skipped '{display}' because it exceeds the 1 MiB limit for Markdown pages. Split the page to analyze its imports."
+            )
+        }
         WorkspaceDiagnosticKind::SkippedLargeFile { size_bytes } => format!(
             "Skipped '{display}' ({size}): exceeds the max file size limit. \
              Its imports and exports are not analyzed. Raise the limit with \

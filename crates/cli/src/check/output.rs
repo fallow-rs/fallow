@@ -503,6 +503,7 @@ mod tests {
             resolve: fallow_config::ResolveConfig::default(),
             cache_max_size_mb: None,
             cache_config_hash: 0,
+            markdown_sources: fallow_config::MarkdownSources::default(),
             max_file_size_bytes: None,
             analysis_snapshot: fallow_config::AnalysisSnapshot::Current,
             code: None,

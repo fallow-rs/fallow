@@ -109,25 +109,27 @@ pub(crate) fn tokenize_file_with_role_tracking(
 ///
 /// `on_parse` gets the parse of a standard JS/TS file.
 #[must_use]
-pub(crate) fn tokenize_owned_with_options(
+pub(super) fn tokenize_owned_with_options(
     path: &Path,
     mut source: String,
-    type_stripping: TypeStripping,
-    skip_imports: bool,
-    track_roles: bool,
+    ctx: &super::DuplicationTokenizeContext<'_>,
     on_parse: impl Fn(&ParsedScript<'_, '_>) + Send,
 ) -> FileTokens {
     if source.starts_with('\u{feff}') {
         source.drain(..'\u{feff}'.len_utf8());
     }
-    let mut file_tokens = tokenize_file_without_source(
-        path,
-        &source,
-        type_stripping,
-        skip_imports,
-        track_roles,
-        on_parse,
-    );
+    let dialect = ctx.config.markdown_sources.dialect(path);
+    let mut file_tokens =
+        fallow_extract::with_markdown_source(path, &source, dialect, |host, body, _| {
+            tokenize_file_without_source(
+                host,
+                body,
+                ctx.type_stripping,
+                ctx.skip_imports,
+                ctx.normalization.identifiers == super::IdentifierBlinding::LocalsOnly,
+                on_parse,
+            )
+        });
     file_tokens.source = source;
     file_tokens
 }

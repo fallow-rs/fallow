@@ -846,14 +846,7 @@ fn tokenize_duplication_source(
     ctx: &DuplicationTokenizeContext<'_>,
     source: &str,
 ) -> tokenize::FileTokens {
-    let track_roles = ctx.normalization.identifiers == IdentifierBlinding::LocalsOnly;
-    tokenize::tokenize_file_with_role_tracking(
-        &file.path,
-        source,
-        ctx.type_stripping,
-        ctx.skip_imports,
-        track_roles,
-    )
+    tokenize::tokenize_owned_with_options(&file.path, source.to_owned(), ctx, |_| {})
 }
 
 /// Drop clone groups with fewer than `min` instances and record the count on

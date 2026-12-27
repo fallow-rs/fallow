@@ -252,6 +252,22 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
         ))
     }
 
+    fn has_changed_markdown_source(&self, changed: &FxHashSet<PathBuf>) -> bool {
+        [
+            PlannedAnalysis::DeadCode,
+            PlannedAnalysis::Duplication,
+            PlannedAnalysis::Health,
+        ]
+        .into_iter()
+        .any(|kind| {
+            let AnalysisSlot::Runs(run) = self.head.analysis(kind) else {
+                return false;
+            };
+            let pages = &run.config().markdown_sources;
+            !pages.is_empty() && changed.iter().any(|path| pages.rule(path).is_some())
+        })
+    }
+
     fn early_diff_risk_rules(&self) -> Option<crate::diff_risk::DiffRiskRules<'_>> {
         self.config().map(crate::diff_risk::DiffRiskRules::Config)
     }

@@ -96,6 +96,17 @@ pub fn discover_plugin_entry_point_sets_timed(
     let build_ms = build_start.elapsed().as_secs_f64() * 1000.0;
 
     let match_start = std::time::Instant::now();
+    if !config.markdown_sources.is_empty() {
+        entries.extend_runtime(files.iter().filter_map(|file| {
+            let rule = config.markdown_sources.rule(&file.path)?;
+            Some(EntryPoint {
+                path: file.path.clone(),
+                source: EntryPointSource::Plugin {
+                    name: rule.plugin.to_owned(),
+                },
+            })
+        }));
+    }
     let filter = config
         .workspace_settings
         .plugin_entry_filter(&config.root, workspaces);

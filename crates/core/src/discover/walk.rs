@@ -15,7 +15,7 @@ use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
     ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
-    partition_minified_generated_js,
+    partition_minified_generated_js, report_skipped_large_files,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
@@ -269,7 +269,7 @@ fn format_size_mb(bytes: u64) -> String {
 
 /// Join up to [`NOTE_EXAMPLE_CAP`] `path (size)` examples (already ordered) into
 /// one comma-separated string, collapsing the tail to "and N more".
-fn summarize_examples(root: &Path, examples: &[SizedFile]) -> String {
+pub(super) fn summarize_examples(root: &Path, examples: &[SizedFile]) -> String {
     let shown: Vec<String> = examples
         .iter()
         .take(NOTE_EXAMPLE_CAP)
@@ -298,47 +298,6 @@ fn report_missing_node_modules(config: &ResolvedConfig) -> Vec<WorkspaceDiagnost
         tracing::warn!("fallow: {}", diagnostic.message);
     }
     vec![diagnostic]
-}
-
-/// Return diagnostics for skipped large files and emit at most one warning for the batch.
-fn report_skipped_large_files(
-    config: &ResolvedConfig,
-    skipped: &[SizedFile],
-) -> Vec<WorkspaceDiagnostic> {
-    if skipped.is_empty() {
-        return Vec::new();
-    }
-    let diagnostics: Vec<WorkspaceDiagnostic> = skipped
-        .iter()
-        .map(|(path, size_bytes)| {
-            WorkspaceDiagnostic::new(
-                &config.root,
-                path.clone(),
-                WorkspaceDiagnosticKind::SkippedLargeFile {
-                    size_bytes: *size_bytes,
-                },
-            )
-        })
-        .collect();
-
-    let mut sorted: Vec<SizedFile> = skipped.to_vec();
-    sorted.sort_unstable_by_key(|f| std::cmp::Reverse(f.1));
-    let count = skipped.len();
-    if !config.quiet()
-        && should_emit_note_once(format!(
-            "skip::{}::{count}::{}",
-            config.root.display(),
-            sorted.first().map_or(0, |f| f.1)
-        ))
-    {
-        let examples = summarize_examples(&config.root, &sorted);
-        let noun = if count == 1 { "file" } else { "files" };
-        tracing::warn!(
-            "fallow: skipped {count} {noun} over the max file size limit ({examples}). \
-             Raise the limit with --max-file-size <MB> (or FALLOW_MAX_FILE_SIZE), or add them to ignorePatterns."
-        );
-    }
-    diagnostics
 }
 
 /// Build the typed diagnostics for generated minified JS files skipped before
@@ -758,6 +717,7 @@ struct FileVisitor<'a> {
     /// exception opened from one the walk always opens.
     hidden_dir_scopes: &'a [HiddenDirScope],
     bin_scripts: &'a BinScripts,
+    markdown: &'a fallow_config::MarkdownSources,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
     config_shared: &'a Mutex<Vec<std::path::PathBuf>>,
@@ -875,7 +835,11 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             }
             return ignore::WalkState::Continue;
         }
-        if !ignored && (has_source_extension(entry.path()) || self.bin_scripts.admits(relative)) {
+        if !ignored
+            && (has_source_extension(entry.path())
+                || self.bin_scripts.admits(relative)
+                || self.markdown.rule(entry.path()).is_some())
+        {
             let size_bytes = super::walk_types::record_source_entry_size(
                 &entry,
                 symlink_info,
@@ -929,6 +893,7 @@ struct FileVisitorBuilder<'a> {
     user_ignore_pattern_count: usize,
     hidden_dir_scopes: &'a [HiddenDirScope],
     bin_scripts: &'a BinScripts,
+    markdown: &'a fallow_config::MarkdownSources,
     production_excludes: &'a Option<globset::GlobSet>,
     shared: &'a WalkCollector,
     config_shared: &'a Mutex<Vec<std::path::PathBuf>>,
@@ -947,6 +912,7 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             user_ignore_pattern_count: self.user_ignore_pattern_count,
             hidden_dir_scopes: self.hidden_dir_scopes,
             bin_scripts: self.bin_scripts,
+            markdown: self.markdown,
             production_excludes: self.production_excludes,
             shared: self.shared,
             config_shared: self.config_shared,
@@ -1079,6 +1045,7 @@ fn build_source_walk_builder(
     let ignore_patterns = config.ignore_patterns.clone();
     let ignore_workspaces = ignore_workspaces.clone();
     let file_types = walk_file_types();
+    let markdown = config.markdown_sources.clone();
     let mut walk_builder = fallow_config::parallel_walk_builder(&config.root, move |entry| {
         let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
         if is_dir && entry.depth() > 0 && entry.file_name() == OsStr::new("node_modules") {
@@ -1089,7 +1056,10 @@ fn build_source_walk_builder(
         if is_dir && ignore_workspaces.is_prunable_relative(relative) {
             return false;
         }
-        if walk_skips_file(file_types, entry) && !bin_scripts.admits(relative) {
+        if walk_skips_file(file_types, entry)
+            && !bin_scripts.admits(relative)
+            && markdown.rule(entry.path()).is_none()
+        {
             return false;
         }
         if is_allowed_hidden_with_scopes(entry, &scopes) {
@@ -1213,6 +1183,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         user_ignore_pattern_count: config.user_ignore_pattern_count,
         hidden_dir_scopes: additional_hidden_dir_scopes,
         bin_scripts,
+        markdown: &config.markdown_sources,
         production_excludes: &production_excludes,
         shared: &collected,
         config_shared: &config_collected,

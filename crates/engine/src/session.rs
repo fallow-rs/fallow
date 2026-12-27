@@ -384,16 +384,13 @@ impl AnalysisSession {
         Ok(())
     }
 
-    /// A session from a config that a run already decided, as an engine scan
-    /// derives it from the config of the run.
-    ///
-    /// # Errors
-    ///
-    /// Returns an engine error when root manifest loading fails during
-    /// workspace discovery, matching `ProjectConfig::load`.
-    pub(crate) fn from_config_without_run(config: ResolvedConfig) -> EngineResult<Self> {
+    /// Build a session from a resolved config. A direct caller can bypass the run.
+    pub(crate) fn from_config_without_run(mut config: ResolvedConfig) -> EngineResult<Self> {
         let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
             crate::project_config::collect_workspace_metadata(&config)?;
+        if config.markdown_sources.is_empty() {
+            core_backend::configure_markdown_sources(&mut config, &workspaces);
+        }
         Ok(Self::from_project_config(
             ProjectConfig {
                 config,
@@ -1048,7 +1045,7 @@ impl AnalysisSession {
             parse_needs(&self.config, cache.need_complexity),
             cancellation,
             &self.config.flags.patterns(),
-            self.config.extraction_mode,
+            &self.config,
         );
         // The caller turns a set token into an error. The cache keeps the
         // earlier complete modules, because the parse above may be truncated.

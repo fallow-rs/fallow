@@ -648,7 +648,9 @@ fn find_unused_exports_for_module(
 ) -> UnusedExportModuleResult {
     let mut stale_expected_unused = Vec::new();
 
-    if module.exports.is_empty() && !module.has_cjs_exports() {
+    if (module.exports.is_empty() && !module.has_cjs_exports())
+        || ctx.config.markdown_sources.rule(&module.path).is_some()
+    {
         return (Vec::new(), Vec::new(), stale_expected_unused);
     }
 

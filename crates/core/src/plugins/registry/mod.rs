@@ -25,6 +25,9 @@ pub(crate) mod default_test_files;
 use config_files::{ConfigMode, matching_files, resolve_files};
 mod helpers;
 mod inline_config;
+mod markdown;
+#[cfg(test)]
+mod markdown_tests;
 mod merge;
 mod nested_aliases;
 mod plugin_diagnostics;
@@ -353,6 +356,18 @@ struct PluginActivationInput<'a> {
     all_deps: &'a [String],
     script_packages: &'a FxHashSet<String>,
     candidate_index: Option<&'a ConfigCandidateIndex>,
+}
+
+impl PluginActivationInput<'_> {
+    fn enables(&self, plugin: &dyn Plugin) -> bool {
+        plugin.is_enabled_with_files(
+            self.all_deps,
+            self.root,
+            self.discovered_files,
+            self.candidate_index,
+        ) || plugin.is_enabled_with_scripts(self.script_packages, self.root)
+            || plugin.is_enabled_with_package_json(self.pkg, self.root)
+    }
 }
 
 /// Invalid user-authored regex extracted from a plugin config file.
@@ -1508,17 +1523,7 @@ impl PluginRegistry {
         let trace = crate::trace_context::TraceContext::current();
         self.plugins
             .par_iter()
-            .filter(|p| {
-                trace.run(|| {
-                    p.is_enabled_with_files(
-                        activation.all_deps,
-                        activation.root,
-                        activation.discovered_files,
-                        activation.candidate_index,
-                    ) || p.is_enabled_with_scripts(activation.script_packages, activation.root)
-                        || p.is_enabled_with_package_json(activation.pkg, activation.root)
-                })
-            })
+            .filter(|p| trace.run(|| activation.enables(p.as_ref())))
             .map(AsRef::as_ref)
             .collect()
     }
@@ -1531,15 +1536,7 @@ impl PluginRegistry {
     ) -> Vec<&'a dyn Plugin> {
         self.plugins
             .iter()
-            .filter(|p| {
-                p.is_enabled_with_files(
-                    activation.all_deps,
-                    activation.root,
-                    activation.discovered_files,
-                    activation.candidate_index,
-                ) || p.is_enabled_with_scripts(activation.script_packages, activation.root)
-                    || p.is_enabled_with_package_json(activation.pkg, activation.root)
-            })
+            .filter(|p| activation.enables(p.as_ref()))
             .map(AsRef::as_ref)
             .collect()
     }

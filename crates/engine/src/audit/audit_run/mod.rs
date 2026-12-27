@@ -309,6 +309,11 @@ pub type InMemoryBaseResult<A, K, E> = Result<Option<InMemoryBaseOutcome<A, K>>,
 
 /// How one surface runs the analyses of an audit.
 pub trait AuditBackend: Sync {
+    /// A declared page can change the graph even if no script file changed.
+    fn has_changed_markdown_source(&self, _changed: &FxHashSet<PathBuf>) -> bool {
+        false
+    }
+
     /// The analyses of one side.
     type Analyses: AuditAnalyses + Send;
     /// A checkout of the base commit. The base pass keeps it until the base
@@ -669,6 +674,7 @@ fn early_diff_risk<B: AuditBackend>(
 fn resolve_and_run_base<B: AuditBackend>(
     backend: &B,
     input: &AuditRunInput<'_>,
+    changed_page: bool,
 ) -> Result<ResolvedBasePass<B>, B::Error> {
     if !matches!(input.gate, AuditGate::NewOnly) {
         let renames = renamed_files(input.root, input.base_ref);
@@ -679,7 +685,7 @@ fn resolve_and_run_base<B: AuditBackend>(
         });
     }
     let (needs_base, renames) = rayon::join(
-        || needs_real_base(input),
+        || changed_page || needs_real_base(input),
         || renamed_files(input.root, input.base_ref),
     );
     if !needs_base {
@@ -866,6 +872,26 @@ fn resolve_in_memory_base<B: AuditBackend>(
     }
 }
 
+fn run_head_and_base<B: AuditBackend>(
+    backend: &B,
+    input: &AuditRunInput<'_>,
+) -> Result<(B::Analyses, ResolvedBasePass<B>), B::Error> {
+    // The in-memory comparison treats Markdown as documentation. A source
+    // page needs the imports and clone groups of the actual base revision.
+    let changed_page = backend.has_changed_markdown_source(&input.changed_files);
+    if matches!(input.gate, AuditGate::NewOnly)
+        && !changed_page
+        && let Some(in_memory) = backend.run_head_with_in_memory_base(input)?
+    {
+        return resolve_in_memory_base(backend, input, in_memory);
+    }
+    let (head, base) = rayon::join(
+        || backend.run_head(&input.changed_files),
+        || resolve_and_run_base(backend, input, changed_page),
+    );
+    Ok((head?, base?))
+}
+
 /// Run one audit. Returns `None` when the run has no changed files.
 ///
 /// # Errors
@@ -879,17 +905,7 @@ pub fn run<B: AuditBackend>(
     if input.changed_files.is_empty() {
         return Ok(None);
     }
-    let (mut analyses, resolved_base) = if matches!(input.gate, AuditGate::NewOnly)
-        && let Some(in_memory) = backend.run_head_with_in_memory_base(&input)?
-    {
-        resolve_in_memory_base(backend, &input, in_memory)?
-    } else {
-        let (head_res, base_res) = rayon::join(
-            || backend.run_head(&input.changed_files),
-            || resolve_and_run_base(backend, &input),
-        );
-        (head_res?, base_res?)
-    };
+    let (mut analyses, resolved_base) = run_head_and_base(backend, &input)?;
     let AuditRunInput {
         root,
         gate,
