@@ -4,10 +4,12 @@
 //! coverage against deployed bundle paths; source maps uploaded here let the
 //! cloud resolver map those positions back to original source files.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Mutex, OnceLock};
 
 use crate::report::colorize::Colorize as _;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -123,17 +125,6 @@ fn run_inner(args: &UploadSourceMapsArgs, root: &Path) -> Result<(), UploadSourc
     upload_maps(args, root, &repo, &git_sha, auth, &maps)
 }
 
-/// Warns, without failing, when maps point at sources that are not in the
-/// repository. A build may upload from a stage without the original sources,
-/// so a missing file is a strong signal but not proof of a broken map.
-fn warn_unresolved_sources(repo_root: &Path, ready: &[PreparedSourceMap], total: usize) {
-    let unresolved: Vec<UnresolvedMap> = ready
-        .iter()
-        .filter_map(|prepared| unresolved_map(repo_root, prepared))
-        .collect();
-    warn_unresolved_maps(LOG_PREFIX, &unresolved, total);
-}
-
 fn unresolved_map(repo_root: &Path, prepared: &PreparedSourceMap) -> Option<UnresolvedMap> {
     let map_path = prepared.candidate.map_path.as_deref()?;
     find_unresolved_map(repo_root, map_path, &prepared.source_map)
@@ -150,7 +141,7 @@ fn check_maps_for_dry_run(repo_root: &Path, maps: &[SourceMapCandidate]) {
         match prepare_source_map(candidate) {
             MapOutcome::Ready(prepared) => unresolved.extend(unresolved_map(repo_root, &prepared)),
             outcome @ MapOutcome::Failed { .. } => failed.push(outcome),
-            MapOutcome::Success => {}
+            MapOutcome::Success { .. } => {}
         }
     }
     warn_unresolved_maps(LOG_PREFIX, &unresolved, maps.len());
@@ -866,39 +857,110 @@ fn upload_maps(
     auth: UploadAuth<'_>,
     maps: &[SourceMapCandidate],
 ) -> Result<(), UploadSourceMapsError> {
-    let (mut outcomes, ready) = prepare_source_maps_for_upload(args, maps)?;
-    if ready.is_empty() {
-        return Err(UploadSourceMapsError::Partial(outcomes));
-    }
-    warn_unresolved_sources(repo_root, &ready, maps.len());
-
-    print_upload_source_maps_summary(args, repo, git_sha, maps);
-
-    let agent = SourceMapClient::new().map_err(UploadSourceMapsError::Network)?;
-    let mut uploaded = upload_ready_source_maps(args, repo, git_sha, auth, &agent, &ready)?;
-    outcomes.append(&mut uploaded);
-    finish_source_map_upload(outcomes)
-}
-
-fn prepare_source_maps_for_upload(
-    args: &UploadSourceMapsArgs,
-    maps: &[SourceMapCandidate],
-) -> Result<(Vec<MapOutcome>, Vec<PreparedSourceMap>), UploadSourceMapsError> {
-    let mut outcomes = Vec::with_capacity(maps.len());
-    let mut ready = Vec::new();
-    for candidate in maps {
-        warn_large_source_map(candidate);
-        match prepare_source_map(candidate) {
-            MapOutcome::Ready(prepared) => ready.push(*prepared),
-            failed => {
-                outcomes.push(failed);
-                if args.fail_fast {
-                    return Err(UploadSourceMapsError::Partial(outcomes));
+    // A batch with no valid maps needs no client or upload announcement.
+    let client = OnceLock::new();
+    let send = |map: PreparedSourceMap| {
+        let client = client.get_or_init(|| {
+            print_upload_source_maps_summary(args, repo, git_sha, maps);
+            SourceMapClient::new()
+        });
+        client
+            .as_ref()
+            .map(|client| upload_one(client, args.endpoint.as_deref(), repo, git_sha, auth, map))
+    };
+    if args.fail_fast {
+        validate_source_maps(repo_root, maps)?;
+        let mut outcomes = Vec::new();
+        for candidate in maps {
+            let outcome = match prepare_source_map(candidate) {
+                MapOutcome::Ready(map) => {
+                    send(*map).map_err(|err| UploadSourceMapsError::Network(err.clone()))?
                 }
+                failed => failed,
+            };
+            outcome.print_success();
+            let failed = !outcome.is_success();
+            outcomes.push(outcome);
+            if failed {
+                break;
             }
         }
+        return finish_source_map_upload(outcomes);
     }
-    Ok((outcomes, ready))
+
+    maps.iter().for_each(warn_large_source_map);
+    let pool =
+        fallow_engine::thread_pool::worker_pool_builder(args.concurrency.min(maps.len()).max(1))
+            .build()
+            .map_err(|err| {
+                UploadSourceMapsError::Validation(format!("invalid --concurrency: {err}"))
+            })?;
+    let progress = Mutex::new(UploadProgress::default());
+    let unresolved = pool.install(|| {
+        maps.par_iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                let (outcome, warning) = match prepare_source_map(candidate) {
+                    MapOutcome::Ready(map) => {
+                        let warning = unresolved_map(repo_root, &map);
+                        let Ok(outcome) = send(*map) else {
+                            // Collect every warning even if the client could not start.
+                            return warning;
+                        };
+                        (outcome, warning)
+                    }
+                    failed => (failed, None),
+                };
+                progress
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .record(index, outcome);
+                warning
+            })
+            .collect::<Vec<_>>()
+    });
+    warn_unresolved_maps(LOG_PREFIX, &unresolved, maps.len());
+    if let Some(Err(message)) = client.into_inner() {
+        return Err(UploadSourceMapsError::Network(message));
+    }
+    let progress = progress
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    finish_source_map_upload(progress.outcomes)
+}
+
+/// A worker can finish before an earlier file. Keep only the result until its turn.
+#[derive(Default)]
+struct UploadProgress {
+    pending: BTreeMap<usize, MapOutcome>,
+    outcomes: Vec<MapOutcome>,
+}
+
+impl UploadProgress {
+    fn record(&mut self, index: usize, outcome: MapOutcome) {
+        self.pending.insert(index, outcome);
+        while let Some(outcome) = self.pending.remove(&self.outcomes.len()) {
+            outcome.print_success();
+            self.outcomes.push(outcome);
+        }
+    }
+}
+
+/// Check every map before the first request. Only the upload needs the generated script.
+fn validate_source_maps(
+    repo_root: &Path,
+    maps: &[SourceMapCandidate],
+) -> Result<(), UploadSourceMapsError> {
+    let mut unresolved = Vec::new();
+    for candidate in maps {
+        warn_large_source_map(candidate);
+        match prepare_source_map_with_open(candidate, securely_open_source_map, MAX_MAP_BYTES) {
+            MapOutcome::Ready(prepared) => unresolved.extend(unresolved_map(repo_root, &prepared)),
+            failed => return Err(UploadSourceMapsError::Partial(vec![failed])),
+        }
+    }
+    warn_unresolved_maps(LOG_PREFIX, &unresolved, maps.len());
+    Ok(())
 }
 
 fn warn_large_source_map(candidate: &SourceMapCandidate) {
@@ -930,54 +992,7 @@ fn print_upload_source_maps_summary(
     );
 }
 
-fn upload_ready_source_maps(
-    args: &UploadSourceMapsArgs,
-    repo: &str,
-    git_sha: &str,
-    auth: UploadAuth<'_>,
-    agent: &SourceMapClient,
-    ready: &[PreparedSourceMap],
-) -> Result<Vec<MapOutcome>, UploadSourceMapsError> {
-    if args.fail_fast {
-        return Ok(upload_ready_source_maps_fail_fast(
-            args, repo, git_sha, auth, agent, ready,
-        ));
-    }
-
-    let pool = fallow_engine::thread_pool::worker_pool_builder(args.concurrency.max(1))
-        .build()
-        .map_err(|err| {
-            UploadSourceMapsError::Validation(format!("invalid --concurrency: {err}"))
-        })?;
-    Ok(pool.install(|| {
-        ready
-            .par_iter()
-            .map(|map| upload_one(agent, args.endpoint.as_deref(), repo, git_sha, auth, map))
-            .collect()
-    }))
-}
-
-fn upload_ready_source_maps_fail_fast(
-    args: &UploadSourceMapsArgs,
-    repo: &str,
-    git_sha: &str,
-    auth: UploadAuth<'_>,
-    agent: &SourceMapClient,
-    ready: &[PreparedSourceMap],
-) -> Vec<MapOutcome> {
-    let mut uploaded = Vec::new();
-    for map in ready {
-        let outcome = upload_one(agent, args.endpoint.as_deref(), repo, git_sha, auth, map);
-        let failed = matches!(outcome, MapOutcome::Failed { .. });
-        uploaded.push(outcome);
-        if failed {
-            break;
-        }
-    }
-    uploaded
-}
-
-fn finish_source_map_upload(outcomes: Vec<MapOutcome>) -> Result<(), UploadSourceMapsError> {
+fn finish_source_map_upload(mut outcomes: Vec<MapOutcome>) -> Result<(), UploadSourceMapsError> {
     let success_count = outcomes
         .iter()
         .filter(|outcome| outcome.is_success())
@@ -998,6 +1013,8 @@ fn finish_source_map_upload(outcomes: Vec<MapOutcome>) -> Result<(), UploadSourc
                 "all source map uploads failed with network errors: {detail}"
             )));
         }
+        // Report local failures first. Keep file order within each group.
+        outcomes.sort_by_key(|outcome| outcome.failure_kind() != Some(FailureKind::Validation));
         return Err(UploadSourceMapsError::Partial(outcomes));
     }
 
@@ -1015,7 +1032,7 @@ fn upload_one(
     repo: &str,
     git_sha: &str,
     auth: UploadAuth<'_>,
-    map: &PreparedSourceMap,
+    map: PreparedSourceMap,
 ) -> MapOutcome {
     let url = upload_common::endpoint_url(endpoint_override, repo, "source-maps");
     let payload = SourceMapRequest {
@@ -1025,15 +1042,10 @@ fn upload_one(
         source_map: &map.source_map,
     };
     match agent.upload(&url, auth, &payload) {
-        Ok(bytes) => {
-            fallow_output::stdoutln!(
-                "  {} {} ({})",
-                "ok".green(),
-                map.candidate.file_name,
-                format_bytes(bytes),
-            );
-            MapOutcome::Success
-        }
+        Ok(bytes) => MapOutcome::Success {
+            file_name: map.candidate.file_name,
+            bytes,
+        },
         Err(SourceMapFailure { kind, message }) => {
             MapOutcome::failed(&map.candidate, kind, message)
         }
@@ -1062,7 +1074,10 @@ fn display_endpoint_url(override_endpoint: Option<&str>, repo: &str) -> String {
 #[derive(Debug, Clone)]
 enum MapOutcome {
     Ready(Box<PreparedSourceMap>),
-    Success,
+    Success {
+        file_name: String,
+        bytes: u64,
+    },
     Failed {
         file_name: String,
         reason: String,
@@ -1079,21 +1094,27 @@ impl MapOutcome {
         }
     }
 
+    fn print_success(&self) {
+        if let Self::Success { file_name, bytes } = self {
+            fallow_output::stdoutln!("  {} {file_name} ({})", "ok".green(), format_bytes(*bytes));
+        }
+    }
+
     const fn is_success(&self) -> bool {
-        matches!(self, Self::Success)
+        matches!(self, Self::Success { .. })
     }
 
     const fn failure_kind(&self) -> Option<FailureKind> {
         match self {
             Self::Failed { kind, .. } => Some(*kind),
-            Self::Ready(_) | Self::Success => None,
+            Self::Ready(_) | Self::Success { .. } => None,
         }
     }
 
     fn failure_reason(&self) -> Option<&str> {
         match self {
             Self::Failed { reason, .. } => Some(reason),
-            Self::Ready(_) | Self::Success => None,
+            Self::Ready(_) | Self::Success { .. } => None,
         }
     }
 }

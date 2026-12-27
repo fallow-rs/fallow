@@ -1,5 +1,4 @@
-//! Pre-upload check that a source map's `sources[]` point at files in the
-//! repository.
+//! Check that a source map's `sources[]` point at files in the repository.
 //!
 //! The cloud resolves each `sources[]` entry against the map's repo-relative
 //! path and joins the result to the static inventory. A build setting such as
@@ -7,7 +6,8 @@
 //! resolve to a path without the `src/` segment, so no runtime function ever
 //! maps back to source. The upload still succeeds, and the only later symptom
 //! is unresolved coverage (issue #3298). This module reproduces the cloud's
-//! path resolution so the CLI can report the problem before the upload.
+//! path resolution. The CLI reports missing sources after the batch, or
+//! before the first upload with `--fail-fast`.
 
 use std::path::Path;
 
