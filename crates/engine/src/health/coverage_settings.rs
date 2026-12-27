@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, Severity};
+use rayon::prelude::*;
 
 use super::{HealthError, HealthExecutionOptions, scoring};
 
@@ -227,8 +228,8 @@ fn discovered_regular_sources(
         return rustc_hash::FxHashSet::default();
     };
     file_paths
-        .values()
-        .filter_map(|path| {
+        .par_iter()
+        .filter_map(|(_, path)| {
             let canonical = dunce::canonicalize(path).ok()?;
             if !canonical.starts_with(&canonical_root) {
                 return None;

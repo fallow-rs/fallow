@@ -60,6 +60,9 @@ const GUARD_RULE_COUNT: usize = 8;
 const TRACE_CALLER_COUNT: usize = 128;
 const SUPPRESSION_FILE_COUNT: usize = 128;
 const SUPPRESSIONS_PER_FILE: usize = 4;
+const STATEMENT_MAP_FILE_COUNT: usize = 64;
+const STATEMENT_MAP_FUNCTIONS_PER_FILE: usize = 200;
+const STATEMENT_MAP_STATEMENTS_PER_FUNCTION: usize = 10;
 const ISTANBUL_CRAP_FILE_COUNT: usize = 128;
 const ISTANBUL_FUNCTIONS_PER_FILE: usize = 2;
 const ISTANBUL_MATCHED_FUNCTION_COUNT: usize =
@@ -482,7 +485,14 @@ fn create_istanbul_crap_fixture() -> IstanbulCrapFixture {
         .unwrap();
     }
     write_file(&root, "src/index.ts", format!("{imports}\n{uses}"));
+    warm_istanbul_fixture(temp_dir, root, coverage)
+}
 
+fn warm_istanbul_fixture(
+    temp_dir: TempDir,
+    root: PathBuf,
+    coverage: serde_json::Map<String, serde_json::Value>,
+) -> IstanbulCrapFixture {
     let fixture = EngineFixture {
         _temp_dir: temp_dir,
         root,
@@ -509,6 +519,97 @@ fn create_istanbul_crap_fixture() -> IstanbulCrapFixture {
         _coverage_temp_dir: coverage_temp_dir,
         coverage_path,
     }
+}
+
+/// One module with [`STATEMENT_MAP_FUNCTIONS_PER_FILE`] sibling functions. Each
+/// function owns [`STATEMENT_MAP_STATEMENTS_PER_FUNCTION`] one-line statements.
+fn statement_map_module(source_path: &Path, index: usize) -> (String, serde_json::Value) {
+    let mut source = String::new();
+    let mut statement_map = serde_json::Map::new();
+    let mut fn_map = serde_json::Map::new();
+    let mut statement_hits = serde_json::Map::new();
+    let mut function_hits = serde_json::Map::new();
+    let mut line = 1;
+    for function in 0..STATEMENT_MAP_FUNCTIONS_PER_FILE {
+        let prefix = if function == 0 { "export " } else { "" };
+        let name = format!("unit{index}_{function}");
+        writeln!(source, "{prefix}function {name}(value: number): number {{").unwrap();
+        let start_line = line;
+        line += 1;
+        for statement in 0..STATEMENT_MAP_STATEMENTS_PER_FUNCTION {
+            let text = if statement + 1 == STATEMENT_MAP_STATEMENTS_PER_FUNCTION {
+                "return value;".to_owned()
+            } else {
+                format!("value += {statement};")
+            };
+            writeln!(source, "  {text}").unwrap();
+            let id = statement_map.len().to_string();
+            statement_hits.insert(id.clone(), serde_json::json!(statement % 2));
+            statement_map.insert(
+                id,
+                serde_json::json!({
+                    "start": { "line": line, "column": 2 },
+                    "end": { "line": line, "column": 2 + text.len() }
+                }),
+            );
+            line += 1;
+        }
+        source.push_str("}\n");
+        let name_column = prefix.len() + "function ".len();
+        function_hits.insert(function.to_string(), serde_json::json!(1));
+        fn_map.insert(
+            function.to_string(),
+            serde_json::json!({
+                "name": name,
+                "decl": {
+                    "start": { "line": start_line, "column": name_column },
+                    "end": { "line": start_line, "column": name_column + name.len() }
+                },
+                "loc": {
+                    "start": { "line": start_line, "column": name_column + name.len() + 24 },
+                    "end": { "line": line, "column": 1 }
+                },
+                "line": start_line
+            }),
+        );
+        line += 1;
+    }
+    let entry = serde_json::json!({
+        "path": source_path.to_string_lossy().into_owned(),
+        "statementMap": statement_map,
+        "fnMap": fn_map,
+        "branchMap": {},
+        "s": statement_hits,
+        "f": function_hits,
+        "b": {}
+    });
+    (source, entry)
+}
+
+fn create_istanbul_statement_map_fixture() -> IstanbulCrapFixture {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path().to_path_buf();
+    write_file(
+        &root,
+        "package.json",
+        r#"{"name":"bench-istanbul-statements","private":true,"type":"module","main":"src/index.ts","dependencies":{}}"#,
+    );
+    let mut index_source = String::new();
+    let mut coverage = serde_json::Map::new();
+    for index in 0..STATEMENT_MAP_FILE_COUNT {
+        let relative_path = format!("src/module-{index}.ts");
+        let source_path = root.join(&relative_path);
+        let (source, entry) = statement_map_module(&source_path, index);
+        write_file(&root, &relative_path, &source);
+        coverage.insert(source_path.to_string_lossy().into_owned(), entry);
+        writeln!(
+            &mut index_source,
+            "import {{ unit{index}_0 }} from './module-{index}';\nconsole.log(unit{index}_0({index}));"
+        )
+        .unwrap();
+    }
+    write_file(&root, "src/index.ts", index_source);
+    warm_istanbul_fixture(temp_dir, root, coverage)
 }
 
 fn create_hotspot_ownership_fixture() -> HotspotOwnershipFixture {
@@ -1037,6 +1138,33 @@ fn component_engine_warm_session_istanbul_ingestion_crap_matching_many_functions
     );
 }
 
+fn component_engine_istanbul_statement_map(c: &mut Criterion) {
+    let fixture = create_istanbul_statement_map_fixture();
+    let options = warm_istanbul_crap_options(&fixture);
+    let run = || {
+        let result =
+            run_ungrouped_health_with_session(&options, None, &fixture.fixture.session, None)
+                .expect("Istanbul statement map ingestion succeeds");
+        assert_eq!(
+            result.report.summary.istanbul_matched,
+            Some(STATEMENT_MAP_FILE_COUNT * STATEMENT_MAP_FUNCTIONS_PER_FILE)
+        );
+        result
+    };
+    // Half of the statements of each function have hits. A run that skips the
+    // statement tally takes the function hit count, which gives 1.0.
+    assert!(
+        run()
+            .report
+            .file_scores
+            .iter()
+            .all(|score| (score.crap_max - 1.1).abs() < f64::EPSILON)
+    );
+    c.bench_function("component_engine_istanbul_statement_map", |bencher| {
+        bencher.iter(run);
+    });
+}
+
 fn component_engine_warm_session_hotspots_ownership_imported_churn(c: &mut Criterion) {
     let fixture = create_hotspot_ownership_fixture();
     let options = warm_hotspot_ownership_options(&fixture);
@@ -1284,6 +1412,7 @@ criterion_group!(
     component_engine_warm_session_complexity_shared,
     component_engine_warm_session_health,
     component_engine_warm_session_istanbul_ingestion_crap_matching_many_functions,
+    component_engine_istanbul_statement_map,
     component_engine_warm_session_hotspots_ownership_imported_churn,
     component_engine_warm_session_coverage_gaps_many_files,
     component_engine_warm_session_css_health,

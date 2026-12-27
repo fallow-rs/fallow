@@ -402,8 +402,8 @@ export const main = async (
     write(`${delta}\n`);
   }
   write(
-    "A census regression is a matcher bug. Fix crates/engine/src/health/scoring.rs and refresh " +
-      "again; edit the census by hand only when a producer genuinely stopped emitting a record.\n",
+    "A census regression is a matcher bug. Fix crates/engine/src/health/scoring.rs or " +
+      "scoring_istanbul.rs and refresh again; edit the census by hand only when a producer genuinely stopped emitting a record.\n",
   );
   return 1;
 };

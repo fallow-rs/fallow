@@ -234,6 +234,7 @@ jobs:
               - 'crates/engine/tests/integration/cache_model/read_set.rs'
               - 'crates/engine/Cargo.toml'
               - 'crates/engine/src/health/scoring.rs'
+              - 'crates/engine/src/health/scoring_istanbul.rs'
               - 'crates/engine/src/health/scoring_tests.rs'
               - 'crates/engine/src/health/coverage_v8/**'
               - 'crates/engine/src/trace_error.rs'

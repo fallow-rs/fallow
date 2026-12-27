@@ -132,9 +132,9 @@ npm run refresh:coverage-producers      # re-record
 ```
 
 If geometry changes and the census stays the same, review and accept the map
-diff. If the census regresses, fix `crates/engine/src/health/scoring.rs` and
-refresh again. There is deliberately
-no flag that accepts a census regression, no flag that rewrites the census to
+diff. If the census regresses, fix `crates/engine/src/health/scoring.rs` or
+`crates/engine/src/health/scoring_istanbul.rs`, and refresh again. There is
+deliberately no flag that accepts a census regression, no flag that rewrites the census to
 match observed behavior, and no flag that turns a failure into a report: every
 command here exits non-zero on every finding it makes.
 
