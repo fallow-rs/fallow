@@ -1,9 +1,9 @@
 // Release step 11: approve the staged `fallow` npm root in one command.
 //
 // The release workflow stages the `fallow` root instead of publishing it, and
-// the maintainer approves the stage with npm 2FA. Before the approval, this
-// script proves that the staged bytes are the tarball that the release run
-// built:
+// the maintainer approves the stage with npm 2FA. When an npm CLI login is
+// active, this script proves that the staged bytes are the tarball that the
+// release run built:
 //
 // 1. It waits until npm lists exactly one stage of `fallow`, at the version
 //    and the dist-tag of the release channel, staged by GitHub Actions. The
@@ -24,7 +24,14 @@
 //        --commit <sha> [--verify-only] [--wait-minutes 90] [--poll-seconds 30]
 //        [--repo owner/name]
 // Pass `--verify-only` to run steps 1 and 2 without calling `npm stage approve`,
-// then approve the verified stage on npmjs.com.
+// then approve the verified stage on npmjs.com. When `--verify-only` runs
+// without an active npm CLI login (ENEEDAUTH or E401 from `npm whoami`), it
+// skips step 1 and the staged-bytes comparison, verifies the release run,
+// computes the built tarball sha256 from `npm-tarballs`, waits up to
+// `--wait-minutes` for all pinned platform packages to become public, and
+// warns that the staged tarball, its tag, and its actor were not verified.
+// Compare the stage on npmjs.com against the printed sha256 or run `npm login`
+// and rerun to verify the staged bytes automatically.
 // The script requires that run <id> is the release dispatch on `main` for
 // that version and commit, before it reads any artifact of the run.
 
@@ -224,16 +231,11 @@ const waitForStage = async ({ version, waitMinutes, pollSeconds }, { run, wait, 
 };
 
 /**
- * Requires that the staged tarball has the bytes that the release run built.
- * Returns the digest and the platform packages that the root pins.
+ * Downloads the `npm-tarballs` artifact of the release run and returns the
+ * built root tarball sha256 digest and pinned platform packages.
  */
-const verifyStagedBytes = async (
-  { version, releaseRun, stageId, repoArgs, workDir },
-  { run, log },
-) => {
+const readBuiltTarball = ({ version, releaseRun, repoArgs, workDir }, { run, log }) => {
   const builtDir = join(workDir, "built");
-  const stagedDir = join(workDir, "staged");
-  mkdirSync(stagedDir, { recursive: true });
   run("gh", [
     "run",
     "download",
@@ -244,9 +246,28 @@ const verifyStagedBytes = async (
     "--dir",
     builtDir,
   ]);
-  run("npm", ["stage", "download", stageId], { cwd: stagedDir });
   const builtTarball = join(builtDir, "20-cli-root", `${PACKAGE}-${version}.tgz`);
-  const built = sha256(builtTarball);
+  const digest = sha256(builtTarball);
+  log(`Built tarball digest: sha256 ${digest}`);
+  const manifest = JSON.parse(run("tar", ["-xzOf", builtTarball, "package/package.json"]));
+  return { digest, pinned: Object.entries(manifest.optionalDependencies ?? {}) };
+};
+
+/**
+ * Requires that the staged tarball has the bytes that the release run built.
+ * Returns the digest and the platform packages that the root pins.
+ */
+const verifyStagedBytes = async (
+  { version, releaseRun, stageId, repoArgs, workDir },
+  { run, log },
+) => {
+  const stagedDir = join(workDir, "staged");
+  mkdirSync(stagedDir, { recursive: true });
+  const { digest: built, pinned } = readBuiltTarball(
+    { version, releaseRun, repoArgs, workDir },
+    { run, log },
+  );
+  run("npm", ["stage", "download", stageId], { cwd: stagedDir });
   const staged = sha256(join(stagedDir, `${PACKAGE}-${version}-${stageId}.tgz`));
   if (built !== staged) {
     throw new Error(
@@ -254,17 +275,26 @@ const verifyStagedBytes = async (
     );
   }
   log(`Digest match: sha256 ${built}`);
+  return { digest: built, pinned };
+};
 
-  const manifest = JSON.parse(run("tar", ["-xzOf", builtTarball, "package/package.json"]));
-  return { digest: built, pinned: Object.entries(manifest.optionalDependencies ?? {}) };
+/** True when `npm whoami` failed because no valid npm CLI session is active. */
+const isNpmAuthError = (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b(?:ENEEDAUTH|E401)\b/u.test(message);
 };
 
 /**
  * Waits until each platform package that the root pins is public. A tarball
  * of a just-published package can answer 404 for some minutes.
  */
-const waitForPinnedPackages = async (pinned, { status, wait, log, now }, pollSeconds) => {
-  const deadline = now() + PINNED_WAIT_MINUTES * 60_000;
+const waitForPinnedPackages = async (
+  pinned,
+  { status, wait, log, now },
+  pollSeconds,
+  waitMinutes = PINNED_WAIT_MINUTES,
+) => {
+  const deadline = now() + waitMinutes * 60_000;
   let absent = pinned;
   for (;;) {
     const codes = await Promise.all(absent.map(([name, v]) => status(tarballUrl(name, v))));
@@ -273,7 +303,7 @@ const waitForPinnedPackages = async (pinned, { status, wait, log, now }, pollSec
     const listed = absent.map(([name, v]) => `${name}@${v}`).join(", ");
     if (now() >= deadline) {
       throw new Error(
-        `${listed} not public after ${PINNED_WAIT_MINUTES} min. Do not approve yet. Check the "Publish to npm" job log.`,
+        `${listed} not public after ${waitMinutes} min. Do not approve yet. Check the "Publish to npm" job log.`,
       );
     }
     log(`Not public yet: ${listed}; checking again in ${pollSeconds} s`);
@@ -360,37 +390,55 @@ export const approveNpmStage = async (
   const run = (command, args, runOptions = {}) =>
     runner(command, args, command === "npm" ? { cwd: tmpdir(), ...runOptions } : runOptions);
   const repoArgs = repo ? ["--repo", repo] : [];
+  let loggedIn = true;
   try {
     run("npm", ["whoami"]);
-  } catch {
-    throw new Error("not logged in to npm; run `npm login` first");
+  } catch (error) {
+    if (!isNpmAuthError(error)) {
+      throw error;
+    }
+    if (!options.verifyOnly) {
+      throw new Error("not logged in to npm; run `npm login` first", { cause: error });
+    }
+    loggedIn = false;
   }
   verifyReleaseRun(run, repoArgs, options);
   const releaseRun = options.run;
   log(`Release run: ${releaseRun} (commit ${options.commit})`);
 
-  const stageId = await waitForStage(options, { run, wait, log, now });
-  log(`Stage: ${stageId} (${PACKAGE}@${version})`);
+  const stageId = loggedIn ? await waitForStage(options, { run, wait, log, now }) : null;
+  if (stageId) log(`Stage: ${stageId} (${PACKAGE}@${version})`);
   const workDir = tempDir();
   let verified;
   try {
-    verified = await verifyStagedBytes(
-      { version, releaseRun, stageId, repoArgs, workDir },
-      { run, log },
-    );
+    verified = stageId
+      ? await verifyStagedBytes({ version, releaseRun, stageId, repoArgs, workDir }, { run, log })
+      : readBuiltTarball({ version, releaseRun, repoArgs, workDir }, { run, log });
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
-  await waitForPinnedPackages(verified.pinned, { status, wait, log, now }, options.pollSeconds);
+  const pinnedWaitMinutes = loggedIn ? PINNED_WAIT_MINUTES : options.waitMinutes;
+  await waitForPinnedPackages(
+    verified.pinned,
+    { status, wait, log, now },
+    options.pollSeconds,
+    pinnedWaitMinutes,
+  );
   const { digest } = verified;
 
   const latestBefore = latestBeforeCandidate(run, release);
 
   if (options.verifyOnly) {
-    log(
-      `Stage ${stageId} (${PACKAGE}@${version}, sha256 ${digest}) is verified. Approve it on ${NPM_WEB_STAGES_URL}`,
-    );
-    return { stageId, releaseRun, digest, approved: false };
+    if (stageId) {
+      log(
+        `Stage ${stageId} (${PACKAGE}@${version}, sha256 ${digest}) is verified. Approve it on ${NPM_WEB_STAGES_URL}`,
+      );
+    } else {
+      log(
+        `No npm CLI login. Verified release run ${releaseRun}, built tarball sha256 ${digest}, and ${verified.pinned.length} public platform packages for ${PACKAGE}@${version}. NOT verified: the staged tarball, its tag, and its actor (the stage may not exist yet until "Publish to npm" finishes). Compare the stage on ${NPM_WEB_STAGES_URL} against sha256 ${digest} before approving, or run \`npm login\` and rerun to verify the staged bytes automatically.`,
+      );
+    }
+    return { stageId, releaseRun, digest, stagedVerified: Boolean(stageId), approved: false };
   }
 
   log("Approving the stage. npm asks for 2FA.");
