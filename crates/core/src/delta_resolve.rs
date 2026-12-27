@@ -121,7 +121,7 @@ impl OwnedDeadCodePreludeParts {
             .map(String::as_str)
             .chain(plugins::registry::builtin_config_patterns())
             .chain(plugins::registry::builtin_always_used_patterns_of(
-                &self.plugin_result.active_plugins,
+                &self.plugin_result.plugin_names_for_builtin_patterns(),
             ));
         for pattern in patterns {
             if matches_plugin_config_pattern(pattern, &rel_paths) {

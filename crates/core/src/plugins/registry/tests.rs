@@ -1293,7 +1293,14 @@ fn run_workspace_fast_with_manifest(
     manifest: &serde_json::Value,
     extra_files: &[&str],
 ) -> (AggregatedPluginResult, PathBuf, PathBuf) {
-    let registry = PluginRegistry::default();
+    run_workspace_with_registry(&PluginRegistry::default(), manifest, extra_files)
+}
+
+fn run_workspace_with_registry(
+    registry: &PluginRegistry,
+    manifest: &serde_json::Value,
+    extra_files: &[&str],
+) -> (AggregatedPluginResult, PathBuf, PathBuf) {
     let matchers = registry.config_matchers();
     let tmp = tempfile::tempdir().unwrap();
     let ws_dir = tmp.path().join("apps/web");
@@ -1320,6 +1327,42 @@ fn run_workspace_fast_with_manifest(
         ws_dir.join("package.json"),
         tmp.path().join("package.json"),
     )
+}
+
+#[test]
+fn workspace_keeps_the_rust_test_role_when_an_external_plugin_shares_its_name() {
+    let mut external = make_external("vitest", &["vitest"], &[]);
+    external.entry_points.push("extra.js".to_owned());
+    let registry = PluginRegistry::new(vec![external]);
+    let manifest = serde_json::json!({"devDependencies": {"vitest": "*", "grunt": "*"}});
+    let (result, _, _) = run_workspace_with_registry(&registry, &manifest, &["extra.js"]);
+    assert!(
+        result
+            .entry_patterns
+            .iter()
+            .any(|(rule, _)| rule == "extra.js")
+    );
+    assert_eq!(
+        result.entry_point_roles.get("vitest"),
+        Some(&EntryPointRole::Test)
+    );
+    let patterns = builtin_config_patterns_of(&result.plugin_names_for_builtin_patterns());
+    assert!(patterns.contains(&"Gruntfile.{js,cjs,coffee}"));
+}
+
+#[test]
+fn external_replacement_does_not_restore_bundled_patterns_by_name() {
+    let external = make_external("grunt", &["grunt"], &["custom.js"]);
+    let registry = PluginRegistry::new(vec![external]);
+    let result = registry.run(&make_pkg_dev(&["grunt"]), Path::new("/project"), &[]);
+    assert!(
+        result
+            .config_patterns
+            .iter()
+            .any(|pattern| pattern == "custom.js")
+    );
+    let patterns = builtin_config_patterns_of(&result.plugin_names_for_builtin_patterns());
+    assert!(!patterns.contains(&"Gruntfile.{js,cjs,coffee}"));
 }
 
 fn prettier_string_manifest() -> serde_json::Value {
@@ -1628,7 +1671,14 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@organism".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
+    helpers::process_external_plugins(
+        std::iter::once((&ext, PluginOrigin::External)),
+        &deps,
+        Path::new("/project"),
+        &[],
+        None,
+        &mut result,
+    );
     assert!(
         !result.active_plugins.contains(&"prefix-strict".to_string()),
         "@org/ prefix should not match @organism"
@@ -1654,7 +1704,14 @@ fn process_external_plugins_prefix_enabler_matches_scoped() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@org/core".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
+    helpers::process_external_plugins(
+        std::iter::once((&ext, PluginOrigin::External)),
+        &deps,
+        Path::new("/project"),
+        &[],
+        None,
+        &mut result,
+    );
     assert!(
         result.active_plugins.contains(&"prefix-match".to_string()),
         "@org/ prefix should match @org/core"

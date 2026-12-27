@@ -31,16 +31,29 @@ impl PluginRegistry {
             .map(|plugin| (plugin.name(), PluginOrigin::Rust))
             .chain(
                 self.definitions
-                    .bundled()
                     .iter()
-                    .map(|p| (p.name.as_str(), PluginOrigin::Bundled)),
+                    .map(|(p, origin)| (p.name.as_str(), origin)),
             )
-            .chain(
-                self.definitions
-                    .external()
+    }
+}
+
+impl super::AggregatedPluginResult {
+    /// Exclude project replacements from built-in pattern lookups. A bundled
+    /// plugin records a scope when active. Its replacement does not.
+    #[must_use]
+    pub fn plugin_names_for_builtin_patterns(&self) -> Cow<'_, [String]> {
+        let mut names = Cow::Borrowed(self.active_plugins.as_slice());
+        for plugin in definitions() {
+            if names.contains(&plugin.name)
+                && !self
+                    .active_plugin_scopes
                     .iter()
-                    .map(|p| (p.name.as_str(), PluginOrigin::External)),
-            )
+                    .any(|(name, _)| name == &plugin.name)
+            {
+                names.to_mut().retain(|name| name != &plugin.name);
+            }
+        }
+        names
     }
 }
 
@@ -114,6 +127,13 @@ impl Definitions {
             all: Cow::Owned(all),
             external_start,
         }
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&ExternalPluginDef, PluginOrigin)> {
+        self.bundled()
+            .iter()
+            .map(|p| (p, PluginOrigin::Bundled))
+            .chain(self.external().iter().map(|p| (p, PluginOrigin::External)))
     }
 
     pub(super) fn bundled(&self) -> &[ExternalPluginDef] {

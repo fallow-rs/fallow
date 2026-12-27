@@ -80,6 +80,25 @@ fn bundled_plugin_credits_only_grunt_and_its_config() {
 }
 
 #[test]
+fn bundled_plugin_credits_other_gruntfile_names() {
+    for name in [
+        "gruntfile.js",
+        "Gruntfile.cjs",
+        "gruntfile.cjs",
+        "Gruntfile.coffee",
+        "gruntfile.coffee",
+    ] {
+        let fixture = copy_fixture("bundled-plugins/grunt");
+        let root = fixture.path();
+        fs::rename(root.join("Gruntfile.js"), root.join("original")).unwrap();
+        fs::rename(root.join("original"), root.join(name)).unwrap();
+        let (files, dependencies, _) = unused(root);
+        assert_eq!(files, ["unused.js"], "{name}");
+        assert_eq!(dependencies, ["unused-tool"], "{name}");
+    }
+}
+
+#[test]
 fn external_plugin_replaces_the_bundled_rules() {
     let fixture = copy_fixture("bundled-plugins/grunt");
     let root = fixture.path();

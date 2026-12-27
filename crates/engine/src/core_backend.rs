@@ -722,12 +722,13 @@ impl BackendAggregatedPluginResult {
     /// at the root. A glob is relative to the directory that the plugin
     /// searches.
     pub fn config_patterns(&self) -> Vec<String> {
-        let mut patterns: Vec<String> =
-            fallow_core::plugins::registry::builtin_config_patterns_of(&self.inner.active_plugins)
-                .into_iter()
-                .map(str::to_owned)
-                .chain(self.inner.config_patterns.iter().cloned())
-                .collect();
+        let mut patterns: Vec<String> = fallow_core::plugins::registry::builtin_config_patterns_of(
+            &self.inner.plugin_names_for_builtin_patterns(),
+        )
+        .into_iter()
+        .map(str::to_owned)
+        .chain(self.inner.config_patterns.iter().cloned())
+        .collect();
         patterns.sort_unstable();
         patterns.dedup();
         patterns
@@ -739,7 +740,7 @@ impl BackendAggregatedPluginResult {
     pub fn always_used_patterns(&self) -> Vec<String> {
         let mut patterns: Vec<String> =
             fallow_core::plugins::registry::builtin_always_used_patterns_of(
-                &self.inner.active_plugins,
+                &self.inner.plugin_names_for_builtin_patterns(),
             )
             .into_iter()
             .map(str::to_owned)

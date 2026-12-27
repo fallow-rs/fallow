@@ -71,18 +71,7 @@ pub(crate) fn rust_plugin_names() -> Vec<&'static str> {
 /// under `**/`.
 #[must_use]
 pub fn builtin_config_patterns() -> Vec<&'static str> {
-    let mut patterns: Vec<&'static str> = builtin::create_builtin_plugins()
-        .iter()
-        .flat_map(|plugin| plugin.config_patterns().iter().copied())
-        .collect();
-    patterns.extend(
-        bundled::definitions()
-            .iter()
-            .flat_map(|p| p.config_patterns.iter().map(String::as_str)),
-    );
-    patterns.sort_unstable();
-    patterns.dedup();
-    patterns
+    config_patterns_matching(|_| true)
 }
 
 /// The config file globs of the named built-in plugins, sorted and without
@@ -90,11 +79,21 @@ pub fn builtin_config_patterns() -> Vec<&'static str> {
 /// is relative to the directory the plugin searches.
 #[must_use]
 pub fn builtin_config_patterns_of(plugin_names: &[String]) -> Vec<&'static str> {
-    let mut patterns: Vec<&'static str> = builtin::create_builtin_plugins()
+    config_patterns_matching(|plugin| plugin_names.iter().any(|name| name == plugin))
+}
+
+fn config_patterns_matching(include: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    let mut patterns: Vec<_> = builtin::create_builtin_plugins()
         .iter()
-        .filter(|plugin| plugin_names.iter().any(|name| name == plugin.name()))
+        .filter(|plugin| include(plugin.name()))
         .flat_map(|plugin| plugin.config_patterns().iter().copied())
         .collect();
+    patterns.extend(
+        bundled::definitions()
+            .iter()
+            .filter(|plugin| include(&plugin.name))
+            .flat_map(|p| p.config_patterns.iter().map(String::as_str)),
+    );
     patterns.sort_unstable();
     patterns.dedup();
     patterns
@@ -125,6 +124,12 @@ pub fn builtin_always_used_patterns_of(plugin_names: &[String]) -> Vec<&'static 
         .filter(|plugin| plugin_names.iter().any(|name| name == plugin.name()))
         .flat_map(|plugin| plugin.always_used().iter().copied())
         .collect();
+    patterns.extend(
+        bundled::definitions()
+            .iter()
+            .filter(|plugin| plugin_names.contains(&plugin.name))
+            .flat_map(|p| p.always_used.iter().map(String::as_str)),
+    );
     patterns.sort_unstable();
     patterns.dedup();
     patterns
@@ -1186,7 +1191,7 @@ impl PluginRegistry {
         self.emit_silent_fail_diagnostics(&active, &all_deps, input.root, &workspace_files);
 
         process_external_plugins(
-            &self.definitions.all,
+            self.definitions.iter(),
             &all_deps,
             input.root,
             &workspace_files,
@@ -1472,7 +1477,7 @@ impl PluginRegistry {
         }
         process_package_json_metadata(active, pkg, (root, root), &mut res, &mut errs);
         process_external_plugins(
-            &self.definitions.all,
+            self.definitions.iter(),
             all_deps,
             root,
             discovered_files,
