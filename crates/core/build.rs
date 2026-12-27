@@ -26,11 +26,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut file = fs::File::create(out.join("bundled_plugins.rs"))?;
     writeln!(file, "&[")?;
     for name in names {
-        println!("cargo:rerun-if-changed={DIRECTORY}/{name}");
-        writeln!(
-            file,
-            r#"({name:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/{DIRECTORY}/", {name:?}))),"#
-        )?;
+        let source = format!("{DIRECTORY}/{name}");
+        println!("cargo:rerun-if-changed={source}");
+        // Relative includes keep checkout paths out of the generated source.
+        fs::copy(source, out.join(&name))?;
+        writeln!(file, "({name:?}, include_str!({name:?})),")?;
     }
     writeln!(file, "]")?;
     Ok(())
