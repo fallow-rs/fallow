@@ -6,11 +6,14 @@ pub(super) mod coverage_error;
 mod crap_estimated;
 #[path = "scoring_group_counts.rs"]
 mod group_counts;
+#[path = "scoring_istanbul.rs"]
+mod istanbul;
 #[path = "scoring_unused.rs"]
 mod unused;
 pub(super) use changed::compute_changed_crap_file_scores;
 use crap_estimated::{EstimatedCrapResult, StaticCoverageEstimate, compute_crap_scores_estimated};
 use group_counts::dep_in_subset;
+use istanbul::{CoverageMapSources, build_istanbul_coverage};
 use unused::{
     collect_unused_export_names, compute_dead_code_ratio, count_unused_exports_by_path,
     record_unused_file_export_names,
@@ -1522,10 +1525,13 @@ fn resolve_crap_coverage<'a>(
     if let Some(inherit_ctx) = template_inherit {
         CrapCoverageResolution::TemplateInherited(inherit_ctx)
     } else if let Some(istanbul) = istanbul_coverage {
-        let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        CrapCoverageResolution::Istanbul {
-            file_coverage: istanbul.get(&canonical),
-        }
+        // The map keys are canonical paths, so a direct hit needs no lookup on
+        // disk.
+        let file_coverage = istanbul.get(path).or_else(|| {
+            let canonical = dunce::canonicalize(path).ok()?;
+            istanbul.get(&canonical)
+        });
+        CrapCoverageResolution::Istanbul { file_coverage }
     } else {
         CrapCoverageResolution::StaticEstimated
     }
@@ -1632,85 +1638,7 @@ pub(super) fn load_istanbul_coverage_for_sources(
         discovered_sources,
         relocated,
     };
-    Ok(build_istanbul_coverage(&raw, &sources, format))
-}
-
-/// How the file paths of a coverage map relate to the analyzed project.
-#[derive(Clone, Copy)]
-struct CoverageMapSources<'a> {
-    coverage_root: Option<&'a std::path::Path>,
-    project_root: Option<&'a std::path::Path>,
-    discovered_sources: Option<&'a rustc_hash::FxHashSet<std::path::PathBuf>>,
-    relocated: bool,
-}
-
-fn build_istanbul_coverage(
-    raw: &std::collections::BTreeMap<String, oxc_coverage_types::FileCoverage>,
-    sources: &CoverageMapSources<'_>,
-    format: fallow_output::CoverageInputFormat,
-) -> IstanbulCoverage {
-    let CoverageMapSources {
-        coverage_root,
-        project_root,
-        discovered_sources,
-        relocated,
-    } = *sources;
-    let mut files = rustc_hash::FxHashMap::default();
-    for file_cov in raw.values() {
-        // Project-relative keys resolve against the project, not the process
-        // directory, or the whole map misses. A `..` applies by text, because
-        // the file system applies it only when the directory before it exists.
-        let joined = resolve_relative_to_root(std::path::Path::new(&file_cov.path), project_root);
-        let raw_path = fallow_io::path_guard::lexically_normalized(&joined);
-        let file_path = if let (Some(cov_root), Some(proj_root)) = (coverage_root, project_root) {
-            rebase_coverage_path(raw_path, cov_root, proj_root)
-        } else {
-            raw_path
-        };
-        let canonical = dunce::canonicalize(&file_path).unwrap_or(file_path);
-        let source = read_discovered_source(&canonical, discovered_sources, relocated);
-        let source_index = source
-            .as_deref()
-            .map(|source| IstanbulSourceIndex::new(source, &canonical));
-
-        let statement_owners = tally_statements_by_owner(file_cov);
-        let mut functions = Vec::with_capacity(file_cov.fn_map.len());
-        for (fn_id, fn_entry) in &file_cov.fn_map {
-            let coverage_pct = compute_function_statement_coverage(
-                file_cov,
-                fn_id,
-                statement_owners.get(fn_id.as_str()),
-            );
-            if let Some(function) =
-                istanbul_function_coverage(fn_entry, coverage_pct, source_index.as_ref())
-            {
-                functions.push(function);
-            }
-        }
-
-        files.insert(canonical, IstanbulFileCoverage::new(functions, relocated));
-    }
-
-    IstanbulCoverage { files, format }
-}
-
-#[expect(
-    clippy::filetype_is_file,
-    reason = "coverage provenance must admit regular files and reject every special file type"
-)]
-fn read_discovered_source(
-    path: &std::path::Path,
-    discovered_sources: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
-    relocated: bool,
-) -> Option<String> {
-    if relocated || !discovered_sources.is_some_and(|sources| sources.contains(path)) {
-        return None;
-    }
-    if std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
-        std::fs::read_to_string(path).ok()
-    } else {
-        None
-    }
+    Ok(build_istanbul_coverage(raw, &sources, format))
 }
 
 /// Parse a coverage map, retrying once with negative values clamped.
@@ -1821,29 +1749,6 @@ fn accessor_property_name(name: &str) -> Option<&str> {
         .strip_prefix("get ")
         .or_else(|| name.strip_prefix("set "))?;
     (!property.is_empty() && !property.contains(' ')).then_some(property)
-}
-
-/// Rebase one Istanbul file path from `coverage_root` onto `project_root`.
-///
-/// When the recorded path does not start with `coverage_root` verbatim, retry
-/// with its canonicalized form: coverage generated inside a symlinked
-/// directory (macOS `/var` vs `/private/var`) records the symlinked spelling
-/// while the rebase prefix is typically canonical. Paths under neither
-/// spelling are kept as-is.
-fn rebase_coverage_path(
-    raw_path: std::path::PathBuf,
-    coverage_root: &std::path::Path,
-    project_root: &std::path::Path,
-) -> std::path::PathBuf {
-    if let Ok(rel) = raw_path.strip_prefix(coverage_root) {
-        return project_root.join(rel);
-    }
-    if let Ok(canonical) = dunce::canonicalize(&raw_path)
-        && let Ok(rel) = canonical.strip_prefix(coverage_root)
-    {
-        return project_root.join(rel);
-    }
-    raw_path
 }
 
 fn istanbul_function_coverage(
@@ -2154,111 +2059,6 @@ fn effective_istanbul_fn_line(fn_entry: &oxc_coverage_types::FnEntry) -> u32 {
         fn_entry.line
     } else {
         fn_entry.decl.start.line
-    }
-}
-
-/// Statements owned by a single `fnMap` record.
-#[derive(Default)]
-struct StatementTally {
-    covered: u32,
-    total: u32,
-}
-
-/// Whether `outer` encloses `inner`, with both bounds inclusive.
-///
-/// These are the bounds the per-function statement scan has always used, so
-/// which statements a function can claim is unchanged; only how a contested
-/// statement is awarded moved.
-fn istanbul_range_contains(
-    outer: &oxc_coverage_types::Location,
-    inner: &oxc_coverage_types::Location,
-) -> bool {
-    let after_start = inner.start.line > outer.start.line
-        || (inner.start.line == outer.start.line && inner.start.column >= outer.start.column);
-    let before_end = inner.end.line < outer.end.line
-        || (inner.end.line == outer.end.line && inner.end.column <= outer.end.column);
-    after_start && before_end
-}
-
-/// Assign every statement to the innermost `fnMap` record that encloses it.
-///
-/// A nested function body lies inside the enclosing function's `loc`, so a
-/// bare containment test charges a closure's statements to the function that
-/// returns it as well, and an outer function that ran every statement of its
-/// own is scored down for code it does not own. Ownership here is exclusive:
-/// a statement counts for exactly one record, or for none at all when no
-/// record encloses it, which keeps module-scope statements out of every
-/// function as before.
-///
-/// Innermost is the record with the greatest `loc` start. A tie breaks on the
-/// smallest `loc` end, and a remaining tie between two byte-identical ranges
-/// keeps the first record in `fnMap` key order, which is stable because the
-/// map is a `BTreeMap`. Identical ranges are pathological and any winner is
-/// arbitrary, so determinism is the property that matters.
-///
-/// Computed once per file for the same reason as
-/// [`mark_headers_holding_other_fns`]: every record needs the answer, and the
-/// alternative rescans the whole statement map once per record.
-fn tally_statements_by_owner(
-    file_cov: &oxc_coverage_types::FileCoverage,
-) -> rustc_hash::FxHashMap<&str, StatementTally> {
-    let mut owners: rustc_hash::FxHashMap<&str, StatementTally> = rustc_hash::FxHashMap::default();
-
-    for (stmt_id, stmt_loc) in &file_cov.statement_map {
-        let mut owner: Option<(&str, &oxc_coverage_types::Location)> = None;
-
-        for (fn_id, fn_entry) in &file_cov.fn_map {
-            if !istanbul_range_contains(&fn_entry.loc, stmt_loc) {
-                continue;
-            }
-            let inner_than_current = owner.is_none_or(|(_, best)| {
-                let candidate = (
-                    (fn_entry.loc.start.line, fn_entry.loc.start.column),
-                    std::cmp::Reverse((fn_entry.loc.end.line, fn_entry.loc.end.column)),
-                );
-                let incumbent = (
-                    (best.start.line, best.start.column),
-                    std::cmp::Reverse((best.end.line, best.end.column)),
-                );
-                candidate > incumbent
-            });
-            if inner_than_current {
-                owner = Some((fn_id.as_str(), &fn_entry.loc));
-            }
-        }
-
-        let Some((fn_id, _)) = owner else {
-            continue;
-        };
-        let tally = owners.entry(fn_id).or_default();
-        tally.total += 1;
-        if file_cov.s.get(stmt_id).copied().unwrap_or(0) > 0 {
-            tally.covered += 1;
-        }
-    }
-
-    owners
-}
-
-/// Compute statement-level coverage percentage for a single function.
-///
-/// Takes the fraction of the statements the function owns that have non-zero
-/// hit counts, where ownership comes from [`tally_statements_by_owner`] and a
-/// statement belongs only to the innermost function that encloses it. When the
-/// function owns no statements (a one-liner arrow, a getter, an outer function
-/// whose whole body is a nested declaration, or a producer that emits an empty
-/// `statementMap`), falls back to the function hit count as a binary signal.
-fn compute_function_statement_coverage(
-    file_cov: &oxc_coverage_types::FileCoverage,
-    fn_id: &str,
-    owned: Option<&StatementTally>,
-) -> f64 {
-    match owned {
-        Some(tally) if tally.total > 0 => f64::from(tally.covered) / f64::from(tally.total) * 100.0,
-        _ => {
-            let hit = file_cov.f.get(fn_id).copied().unwrap_or(0);
-            if hit > 0 { 100.0 } else { 0.0 }
-        }
     }
 }
 

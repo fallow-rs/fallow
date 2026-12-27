@@ -45,7 +45,7 @@
     },
     {
       "id": "tally_statements_by_owner",
-      "rust_fn": "crates/engine/src/health/scoring.rs::tally_statements_by_owner",
+      "rust_fn": "crates/engine/src/health/scoring_istanbul.rs::tally_statements_by_owner",
       "mechanism": "A statement counts for the innermost fnMap record that encloses it, so a nested function body is never charged to the function that contains it as well."
     },
     {
@@ -115,7 +115,8 @@
       "divergence": "Baseline function declarations. istanbul-lib-instrument anchors decl at the identifier and loc at the body brace, while v8-to-istanbul gives decl and loc the same whole-function span and derives statements per line, so the same probe reports different coverage percentages across the matrix.",
       "invariants": [
         "effective_istanbul_fn_line",
-        "body_span_from_entry"
+        "body_span_from_entry",
+        "tally_statements_by_owner"
       ]
     },
     {

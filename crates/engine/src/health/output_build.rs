@@ -636,6 +636,7 @@ fn build_health_timings_from_pipeline(
             parse_ms: input.parse_ms,
             parse_cpu_ms: input.parse_cpu_ms,
             complexity_ms: input.complexity_ms,
+            coverage_ms: analysis_data.coverage_ms,
             file_scores_ms: analysis_data.file_scores_ms,
             git_churn_ms: analysis_data.git_churn_ms,
             git_churn_cache_hit: analysis_data.git_churn_cache_hit,

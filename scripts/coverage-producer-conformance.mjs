@@ -991,8 +991,8 @@ export const main = (
   if (problems.length > 0) {
     process.stderr.write(
       "[coverage-producers] A census delta is a matcher change, not a baseline to accept. " +
-        "Fix crates/engine/src/health/scoring.rs, or hand-edit the census only when a producer " +
-        "genuinely stopped emitting a record.\n",
+        "Fix crates/engine/src/health/scoring.rs or scoring_istanbul.rs, or hand-edit the census " +
+        "only when a producer genuinely stopped emitting a record.\n",
     );
     return 1;
   }

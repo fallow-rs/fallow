@@ -2,8 +2,10 @@
 
 use crate::health::{HealthExecutionFlags, HealthGateFlags};
 use std::path::Path;
+use std::time::Instant;
 
 use fallow_config::{ResolvedConfig, Severity};
+use rayon::prelude::*;
 
 use super::{HealthError, HealthExecutionOptions, scoring};
 
@@ -102,6 +104,7 @@ pub(super) struct HealthCoverageSettings {
     pub(super) report_coverage_gaps: bool,
     pub(super) enforce_coverage_gaps: bool,
     pub(super) istanbul_coverage: Option<scoring::IstanbulCoverage>,
+    pub(super) coverage_ms: f64,
 }
 
 pub(super) fn prepare_health_coverage_settings(
@@ -131,12 +134,15 @@ pub(super) fn prepare_health_coverage_settings(
             config,
             opts.gates.flags.contains(HealthGateFlags::FAIL_ON_FINDINGS),
         );
+    let coverage_start = Instant::now();
     let istanbul_coverage = load_health_coverage(opts, config, file_paths)?;
+    let coverage_ms = coverage_start.elapsed().as_secs_f64() * 1000.0;
 
     Ok(HealthCoverageSettings {
         report_coverage_gaps,
         enforce_coverage_gaps,
         istanbul_coverage,
+        coverage_ms,
     })
 }
 
@@ -222,8 +228,8 @@ fn discovered_regular_sources(
         return rustc_hash::FxHashSet::default();
     };
     file_paths
-        .values()
-        .filter_map(|path| {
+        .par_iter()
+        .filter_map(|(_, path)| {
             let canonical = dunce::canonicalize(path).ok()?;
             if !canonical.starts_with(&canonical_root) {
                 return None;

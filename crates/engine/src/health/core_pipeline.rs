@@ -285,6 +285,7 @@ fn prepare_health_analysis_prelude<R>(
         report_coverage_gaps,
         enforce_coverage_gaps,
         istanbul_coverage,
+        coverage_ms,
     } = prepare_health_coverage_settings(input.opts, input.config, &input.scope.file_paths)?;
 
     let needs_file_scores = needs_health_file_scores(
@@ -322,6 +323,7 @@ fn prepare_health_analysis_prelude<R>(
         changed_files: input.scope.changed_files.as_ref(),
         ws_roots: input.scope.ws_roots.as_ref(),
         istanbul_coverage: istanbul_coverage.as_ref(),
+        coverage_ms,
         pre_computed_analysis: input.pre_computed_analysis,
         flags: fallow_types::flag_set!(HealthAnalysisDataInputFlags {
             NEEDS_FILE_SCORES: needs_file_scores,
