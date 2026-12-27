@@ -1,0 +1,85 @@
+{
+  "contract_version": 1,
+  "min_cargo_fallow": "0.8.0",
+  "routes": [
+    {
+      "id": "check",
+      "argv": ["check", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--only", "deps", "--only", "visibility"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "workspace", "checks", "total_issues", "findings", "gate_outcomes", "sections"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "check", "language": "rust" },
+      "finding_array": "findings",
+      "finding_required": ["id", "check", "rule", "severity", "message", "location", "actions"]
+    },
+    {
+      "id": "dupes",
+      "argv": ["dupes", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--mode", "{mode}", "--min-tokens", "10", "--min-lines", "2", "--threshold", "2.5"],
+      "mode_map": { "exact": "mild", "loose": "semantic" },
+      "exit_codes": [0, 1],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "summary", "total_issues", "findings", "gate_outcomes"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "dupes", "language": "rust" },
+      "finding_array": "findings",
+      "finding_required": ["fingerprint", "instances", "token_count", "line_count", "actions"]
+    },
+    {
+      "id": "complexity",
+      "argv": ["complexity", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--max-cyclomatic", "2", "--max-cognitive", "3"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "summary", "total_issues", "findings", "gate_outcomes"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "complexity", "language": "rust" },
+      "finding_array": "findings",
+      "finding_required": ["path", "name", "line", "col", "cyclomatic", "cognitive", "line_count", "param_count", "exceeded", "severity", "actions"]
+    },
+    {
+      "id": "boundaries",
+      "argv": ["boundaries", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "summary", "total_issues", "findings", "gate_outcomes"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "boundaries", "language": "rust" },
+      "finding_array": "findings",
+      "finding_required": ["rule", "kind", "from", "to", "path", "line", "col", "message", "actions"]
+    },
+    {
+      "id": "mutants-list",
+      "argv": ["mutants", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--list", "--package", "{package}"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "package", "package_version", "total_issues", "summary", "gate_outcomes", "stopped_by", "elapsed_ms", "baseline", "schema", "rebuild", "gaps", "selection", "workspace_tests", "guard", "mutants"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "mutants", "language": "rust" },
+      "finding_array": "mutants",
+      "finding_required": ["id", "tier", "operator", "file", "line", "column", "original", "replacement", "status", "retried", "removed_from_schema", "under_cfg", "duration_ms", "tests_run", "doctests_run", "actions"]
+    },
+    {
+      "id": "mutants-list-in-diff",
+      "argv": ["mutants", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--list", "--package", "{package}", "--in-diff", "{changed_since}"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "package", "package_version", "total_issues", "summary", "gate_outcomes", "in_diff", "stopped_by", "elapsed_ms", "baseline", "schema", "rebuild", "gaps", "selection", "workspace_tests", "guard", "mutants"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "mutants", "language": "rust" },
+      "finding_array": "mutants",
+      "finding_required": ["id", "tier", "operator", "file", "line", "column", "original", "replacement", "status", "retried", "removed_from_schema", "under_cfg", "duration_ms", "tests_run", "doctests_run", "actions"]
+    },
+    {
+      "id": "mutants-list-files",
+      "argv": ["mutants", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--list", "--package", "{package}", "--file", "{file_1}", "--file", "{file_2}"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "package", "package_version", "total_issues", "summary", "gate_outcomes", "stopped_by", "elapsed_ms", "baseline", "schema", "rebuild", "gaps", "selection", "workspace_tests", "guard", "mutants"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "mutants", "language": "rust" },
+      "finding_array": "mutants",
+      "finding_required": ["id", "tier", "operator", "file", "line", "column", "original", "replacement", "status", "retried", "removed_from_schema", "under_cfg", "duration_ms", "tests_run", "doctests_run", "actions"]
+    },
+    {
+      "id": "mutants-inspect",
+      "argv": ["mutants", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--package", "{package}", "--inspect", "{mutant_id}", "--no-build"],
+      "exit_codes": [0],
+      "root_required": ["protocol_version", "schema_version", "version", "kind", "language", "package", "mutant", "coverage"],
+      "root_values": { "protocol_version": 1, "schema_version": 1, "kind": "mutants-inspect", "language": "rust" }
+    },
+    {
+      "id": "mutants-inspect-no-cached-map",
+      "argv": ["mutants", "--manifest-path", "{manifest_path}", "--format", "json", "--quiet", "--package", "{package}", "--inspect", "{mutant_id}", "--no-build"],
+      "exit_codes": [2],
+      "root_required": ["error", "message", "exit_code", "code", "help"],
+      "root_values": { "error": true, "exit_code": 2, "code": "CARGO_FALLOW_NO_CACHED_MAP" },
+      "error_code": "CARGO_FALLOW_NO_CACHED_MAP"
+    }
+  ]
+}
