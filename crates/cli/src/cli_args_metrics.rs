@@ -483,7 +483,11 @@ pub struct AuditArgs {
 
     /// Keep `warn` findings advisory for this run, also when the config
     /// sets `audit.failOnFindings`.
-    #[arg(long, help_heading = "Gates", conflicts_with_all = ["fail_on_findings", "ci"])]
+    ///
+    /// Conflicts with `--fail-on-findings` and `--ci` are checked after
+    /// parsing because those flags are global on `Cli` rather than local to
+    /// `AuditArgs`.
+    #[arg(long, help_heading = "Gates")]
     pub no_fail_on_findings: bool,
 
     /// Fail the audit with exit code 1 when the change weakens a
