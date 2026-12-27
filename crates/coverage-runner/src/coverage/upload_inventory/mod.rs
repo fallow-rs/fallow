@@ -28,6 +28,7 @@ use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
@@ -404,51 +405,27 @@ fn collect_inventory(
     scope: &PathScope,
     path_prefix: Option<&str>,
 ) -> Vec<InventoryFunction> {
-    let config = session.config();
-    let mut out: Vec<InventoryFunction> = Vec::new();
-    for file in session.files() {
-        let rel = file
-            .path
-            .strip_prefix(&config.root)
-            .map_or_else(|_| file.path.clone(), Path::to_path_buf);
-        if !extension_supported(&rel) {
-            continue;
-        }
-        let repo_relative = to_posix_string(&rel);
-        if !scope.contains(&repo_relative) {
-            continue;
-        }
-        let source = match std::fs::read_to_string(&file.path) {
-            Ok(content) => content,
-            Err(err) => {
-                errln!(
-                    "{LOG_PREFIX}: {}: skipping {} (read failed: {err})",
-                    "warning".yellow().bold(),
-                    file.path.display(),
-                );
-                continue;
-            }
-        };
-        let posix_path = match path_prefix {
-            Some(prefix) => format!("{prefix}/{repo_relative}"),
-            None => repo_relative.clone(),
-        };
-        let (entries, complexity) = walk_instrumented_source(&file.path, &source);
-        for entry in merge_same_identity(entries) {
-            // Complexity is paired by `source_hash`, which both the inventory
-            // walker and the complexity visitor derive from the identical
-            // full-span slice over the same parse, so the lookup is exact.
-            let metrics = entry
-                .source_hash
-                .as_deref()
-                .and_then(|h| complexity.get(h))
-                .copied();
-            out.push(InventoryFunction::from_entry(
-                &posix_path,
-                &repo_relative,
-                entry,
-                metrics,
-            ));
+    let root = &session.config().root;
+    let files = session.files();
+    // The indexed iterator keeps read errors in discovery order.
+    let parsed: Vec<_> = files
+        .par_iter()
+        .map(|file| inventory_for_file(&file.path, root, scope, path_prefix))
+        .collect();
+    let count = parsed
+        .iter()
+        .filter_map(|result| result.as_ref().ok())
+        .map(Vec::len)
+        .sum();
+    let mut out = Vec::with_capacity(count);
+    for (file, result) in files.iter().zip(parsed) {
+        match result {
+            Ok(functions) => out.extend(functions),
+            Err(err) => errln!(
+                "{LOG_PREFIX}: {}: skipping {} (read failed: {err})",
+                "warning".yellow().bold(),
+                file.path.display(),
+            ),
         }
     }
     out.sort_by(|a, b| {
@@ -457,6 +434,38 @@ fn collect_inventory(
             .then(a.line_number.cmp(&b.line_number))
     });
     out
+}
+
+fn inventory_for_file(
+    path: &Path,
+    root: &Path,
+    scope: &PathScope,
+    path_prefix: Option<&str>,
+) -> std::io::Result<Vec<InventoryFunction>> {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    if !extension_supported(rel) {
+        return Ok(Vec::new());
+    }
+    let repo_relative = to_posix_string(rel);
+    if !scope.contains(&repo_relative) {
+        return Ok(Vec::new());
+    }
+    let source = std::fs::read_to_string(path)?;
+    let prefixed = path_prefix.map(|prefix| format!("{prefix}/{repo_relative}"));
+    let posix_path = prefixed.as_deref().unwrap_or(&repo_relative);
+    let (entries, complexity) = walk_instrumented_source(path, &source);
+    Ok(merge_same_identity(entries)
+        .into_iter()
+        .map(|entry| {
+            // Both visitors hash the same source span.
+            let metrics = entry
+                .source_hash
+                .as_deref()
+                .and_then(|hash| complexity.get(hash))
+                .copied();
+            InventoryFunction::from_entry(posix_path, &repo_relative, entry, metrics)
+        })
+        .collect())
 }
 
 /// Compute per-file git churn for the files of the emitted inventory and key it

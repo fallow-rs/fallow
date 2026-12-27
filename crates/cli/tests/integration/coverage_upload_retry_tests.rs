@@ -273,6 +273,49 @@ fn inventory_upload_does_not_retry_a_500() {
 }
 
 #[test]
+fn fail_fast_validates_every_source_map_before_the_first_request() {
+    let project = project();
+    let ok = reply("201 Created", "", r#"{"data":{"fileSize":1}}"#);
+    for (fail_fast, expected_requests) in [(true, 0), (false, 1)] {
+        let (output, served) = run_against_script(vec![ok.clone()], |endpoint| {
+            let mut command = source_map_command(project.path(), endpoint);
+            // The valid app.js.map comes first in file order.
+            std::fs::write(project.path().join("dist/z.js.map"), "{").unwrap();
+            if fail_fast {
+                command.arg("--fail-fast");
+            }
+            command
+        });
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("z.js.map (not valid JSON"), "{stderr}");
+        assert_eq!(served, expected_requests, "{stderr}");
+    }
+}
+
+#[test]
+fn fail_fast_stops_after_the_first_rejected_source_map() {
+    let project = project();
+    let script = vec![
+        reply("201 Created", "", r#"{"data":{"fileSize":1}}"#),
+        reply("400 Bad Request", "", "{}"),
+    ];
+    let (output, served) = run_against_script(script, |endpoint| {
+        let mut command = source_map_command(project.path(), endpoint);
+        for name in ["b.js.map", "c.js.map"] {
+            std::fs::write(project.path().join("dist").join(name), "{}").unwrap();
+        }
+        command.arg("--fail-fast");
+        command
+    });
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(served, 2, "{stderr}");
+    assert!(stderr.contains("1/2 uploaded"), "{stderr}");
+    assert!(stderr.contains("b.js.map (server rejected"), "{stderr}");
+}
+
+#[test]
 fn source_map_upload_uses_the_shared_retry_policy() {
     let project = project();
     let script = vec![
