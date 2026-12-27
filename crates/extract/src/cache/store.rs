@@ -328,7 +328,7 @@ impl CacheStore {
         }
 
         target
-            .write_file(CACHE_FILE, &framed(self.version, &encoded))
+            .write_file_parts(CACHE_FILE, &[&header(self.version, &encoded), &encoded])
             .map_err(|e| format!("Failed to write cache file: {e}"))
     }
 
@@ -344,12 +344,23 @@ impl CacheStore {
     /// the trigger then loses about 40 percent of its entries on every save,
     /// and the next run parses those files again. The tie order of the keys
     /// is stable, so the same entries go on each save and the rest stay hits.
+    ///
+    /// When every entry is in the working set and the store fits in the cap,
+    /// nothing can go, so the size estimate of each entry is skipped.
     fn evict_lru_to_target(
         &mut self,
         target_bytes: usize,
         working_set_bytes: usize,
         encoded: Vec<u8>,
     ) -> (Vec<u8>, WorkingSetEviction) {
+        if encoded.len() <= working_set_bytes && self.all_seen_together() {
+            let eviction = WorkingSetEviction {
+                entries: self.entries.len(),
+                evicted: 0,
+                encoded_bytes: encoded.len(),
+            };
+            return (encoded, eviction);
+        }
         let mut order: Vec<(u64, String, usize)> = self
             .entries
             .iter()
@@ -427,6 +438,14 @@ impl CacheStore {
             encoded_bytes: working_set_encoded_bytes,
         };
         (encoded, eviction)
+    }
+
+    /// Whether all entries have the same seen stamp.
+    fn all_seen_together(&self) -> bool {
+        let mut stamps = self.entries.values().map(|entry| entry.last_seen_secs);
+        stamps
+            .next()
+            .is_none_or(|first| stamps.all(|stamp| stamp == first))
     }
 
     /// Remove entries in `order` from `cursor.idx` up to (not including)
@@ -711,17 +730,24 @@ const CACHE_MAGIC: [u8; 4] = *b"FLWX";
 /// `u32` format version and a little-endian `u64` checksum of the payload.
 pub(super) const CACHE_HEADER_LEN: usize = CACHE_MAGIC.len() + size_of::<u32>() + size_of::<u64>();
 
-/// Prepend the format header to an encoded payload.
+/// The format header for an encoded payload.
 ///
 /// The version comes from the store being written rather than from the
 /// constant, so the header always describes the payload behind it.
+fn header(version: u32, payload: &[u8]) -> [u8; CACHE_HEADER_LEN] {
+    let mut header = [0; CACHE_HEADER_LEN];
+    let (magic, rest) = header.split_at_mut(CACHE_MAGIC.len());
+    let (declared_version, checksum) = rest.split_at_mut(size_of::<u32>());
+    magic.copy_from_slice(&CACHE_MAGIC);
+    declared_version.copy_from_slice(&version.to_le_bytes());
+    checksum.copy_from_slice(&xxh3_64(payload).to_le_bytes());
+    header
+}
+
+/// The bytes of a cache file with `payload`.
+#[cfg(test)]
 pub(super) fn framed(version: u32, payload: &[u8]) -> Vec<u8> {
-    let mut framed = Vec::with_capacity(CACHE_HEADER_LEN + payload.len());
-    framed.extend_from_slice(&CACHE_MAGIC);
-    framed.extend_from_slice(&version.to_le_bytes());
-    framed.extend_from_slice(&xxh3_64(payload).to_le_bytes());
-    framed.extend_from_slice(payload);
-    framed
+    [header(version, payload).as_slice(), payload].concat()
 }
 
 /// Split a cache file into its declared version and its payload, refusing

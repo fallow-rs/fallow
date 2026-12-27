@@ -638,8 +638,18 @@ impl<'a> CacheTarget<'a> {
     /// Returns the error of the check, of the directory creation, or of the
     /// write.
     pub fn write_file(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        self.write_file_parts(name, &[data])
+    }
+
+    /// [`Self::write_file`] for data in more than one slice, through
+    /// [`crate::atomic_file::write_atomic_parts`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::write_file`].
+    pub fn write_file_parts(&self, name: &str, parts: &[&[u8]]) -> std::io::Result<()> {
         let path = self.prepare(name)?;
-        crate::atomic_file::write_atomic(&path, data)
+        crate::atomic_file::write_atomic_parts(&path, parts)
     }
 
     /// [`Self::write_file`] through [`crate::atomic_file::write_atomic_synced`],

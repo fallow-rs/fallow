@@ -35,7 +35,18 @@ const DEFAULT_FILE_MODE: u32 = 0o666;
 /// Returns the IO error when `path` has no parent directory or file name, or
 /// when the temp file cannot be created, written, or renamed into place.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, TempWrite::Cache)
+    write_atomic_parts(path, &[data])
+}
+
+/// [`write_atomic`] for data in more than one slice. The file holds the
+/// slices one after the other, so a caller with a header and a large payload
+/// does not copy them into one buffer.
+///
+/// # Errors
+///
+/// Returns the errors of [`write_atomic`].
+pub fn write_atomic_parts(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
+    write_through_temp(path, parts, TempWrite::Cache)
 }
 
 /// [`write_atomic`] with a best-effort `fsync` of the temp file before the
@@ -45,7 +56,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 ///
 /// Returns the errors of [`write_atomic`].
 pub fn write_atomic_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, TempWrite::Synced)
+    write_through_temp(path, &[data], TempWrite::Synced)
 }
 
 /// [`write_atomic_synced`] for a file that the user owns, such as a baseline
@@ -58,7 +69,7 @@ pub fn write_atomic_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// Returns the errors of [`write_atomic`], and the error of a failed `fsync`.
 /// Some filesystems report a full disk only there, and the old file must stay.
 pub fn replace_user_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    write_through_temp(path, data, TempWrite::UserFile)
+    write_through_temp(path, &[data], TempWrite::UserFile)
 }
 
 /// What a write through a temp file guarantees.
@@ -84,7 +95,7 @@ fn is_unsupported_sync(error: &std::io::Error) -> bool {
 /// limit a name to 255 bytes, and the temp name adds a random part.
 const MAX_REPEATED_NAME: usize = 200;
 
-fn write_through_temp(path: &Path, data: &[u8], write: TempWrite) -> std::io::Result<()> {
+fn write_through_temp(path: &Path, parts: &[&[u8]], write: TempWrite) -> std::io::Result<()> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -122,7 +133,9 @@ fn write_through_temp(path: &Path, data: &[u8], write: TempWrite) -> std::io::Re
         tmp.as_file()
             .set_permissions(std::fs::Permissions::from_mode(mode))?;
     }
-    tmp.write_all(data)?;
+    for part in parts {
+        tmp.write_all(part)?;
+    }
     match write {
         TempWrite::Cache => {}
         // A filesystem without fsync support still gets the rename.
