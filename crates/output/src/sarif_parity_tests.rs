@@ -74,7 +74,7 @@ mod oracle {
 
     use crate::{
         GHAS_SARIF_FINGERPRINT_KEY, SARIF_FINDING_ID_KEY, SARIF_FINGERPRINT_KEY, SarifDocument,
-        SarifFindingInput, codeclimate_fingerprint_hash,
+        SarifFindingInput, codeclimate_fingerprint_hash, decode_sarif_uri, normalize_uri,
         sarif::{normalize_sarif_snippet, sarif_utf16_column},
     };
 
@@ -100,7 +100,8 @@ mod oracle {
             .filter(|snippet| !snippet.is_empty());
         let fingerprint = input.fingerprint.clone().unwrap_or_else(|| {
             let place = snippet.as_deref().unwrap_or(&line);
-            codeclimate_fingerprint_hash(&[input.rule_id, input.uri, place, &col])
+            let path = normalize_uri(&decode_sarif_uri(input.uri));
+            codeclimate_fingerprint_hash(&[input.rule_id, &path, place, &col])
         });
         let locations = if input.uri.is_empty() {
             Vec::new()

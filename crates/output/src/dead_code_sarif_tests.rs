@@ -304,6 +304,61 @@ fn the_caveat_does_not_move_the_sarif_fingerprint() {
     );
 }
 
+/// GitHub code scanning uses `primaryLocationLineHash/v1` as the identity of an
+/// alert. The expected values are the output of fallow 3.59.1. A different value
+/// closes the alert, loses its dismissal and opens a new one.
+#[test]
+fn an_escaped_path_keeps_the_fingerprint_of_the_released_versions() {
+    let cases = [
+        (
+            "src/control.ts",
+            "src/control.ts",
+            0xb142_de81_b52e_7743_u64,
+        ),
+        (
+            "src/old widget.ts",
+            "src/old%20widget.ts",
+            0x2b92_b161_3857_9b01,
+        ),
+        ("src/a#b.ts", "src/a%23b.ts", 0x5ee5_f899_a9a8_bed0),
+        ("src/café.ts", "src/caf%C3%A9.ts", 0xd907_8ded_1699_5568),
+        ("src/a%20b.ts", "src/a%2520b.ts", 0xdbe6_6f13_e1c5_ff18),
+        (
+            "src/[id]/b c.ts",
+            "src/%5Bid%5D/b%20c.ts",
+            0x3cc0_3a47_77f8_dfc3,
+        ),
+    ];
+
+    for (path, uri, fingerprint) in cases {
+        let mut results = AnalysisResults::default();
+        results
+            .unused_files
+            .push(UnusedFileFinding::with_actions(UnusedFile {
+                path: Path::new("/p").join(path),
+            }));
+        let sarif = build_dead_code_sarif(
+            &results,
+            Path::new("/p"),
+            &RulesConfig::default(),
+            &test_rule_builder,
+        );
+        let result = &sarif["runs"][0]["results"][0];
+        let fingerprint = format!("{fingerprint:016x}");
+
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], uri,
+            "the location of {path} stays a valid URI"
+        );
+        for key in ["tools.fallow.fingerprint/v1", "primaryLocationLineHash/v1"] {
+            assert_eq!(
+                result["partialFingerprints"][key], fingerprint,
+                "{key} of {path}"
+            );
+        }
+    }
+}
+
 #[test]
 fn sarif_rule_list_is_backed_by_finding_contracts() {
     let sarif = build_dead_code_sarif(
