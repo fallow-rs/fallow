@@ -854,11 +854,17 @@ jobs:
       # The aarch64-musl leg gets no PGO profile. Every binary on this leg
       # compiles C: the mimalloc allocator (all four binaries) and rquickjs
       # (QuickJS, in MCP and multicall). The glibc cross-gcc cannot link C into
-      # a musl binary, so all four binaries build in one cargo-zigbuild
-      # invocation so shared workspace crates compile once.
+      # a musl binary, so all four binaries use cargo-zigbuild. Build
+      # fallow-multicall first so shared workspace crates compile once, then
+      # link the remaining three binaries one at a time (-j 1) to stay within
+      # the runner memory limit during fat LTO.
       - name: Build Rust release binaries (aarch64-musl via zig)
         if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --config target/pgo-profile/pgo.toml
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo zigbuild --release --target ${{ matrix.target }} -p fallow-multicall --config target/pgo-profile/pgo.toml
+          cargo zigbuild --release --target ${{ matrix.target }} -p fallow-cli -p fallow-lsp -p fallow-mcp -p fallow-multicall --config target/pgo-profile/pgo.toml -j 1
 
       # `${{ matrix.target }}` rather than a `$FALLOW_TARGET` env var: the
       # Windows matrix entries run under pwsh, where `$FALLOW_TARGET` expands
