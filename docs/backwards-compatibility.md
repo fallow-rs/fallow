@@ -1513,6 +1513,32 @@ versions describe those releases.
   Store members carry the caveat as disclosure only: no surface offers a
   mutation for one, so there is nothing to withhold, but every surface that
   reports one still names it.
+- **Dead-code findings can carry `confidence` and `confidence_reasons[]`**:
+  the `details` object of a `findings[]` row may carry these two additive
+  optional fields when `rule` is `unused-file`, `unused-export` or
+  `unused-type`. This applies to every envelope that has these rows.
+  `confidence` is `high` or `low`. An absent `confidence` means `high`, and
+  fallow omits both fields when no reason applies.
+
+  Two reasons exist today, always in this order:
+
+  - `generated_file`: the path or the header of the file marks it as generated
+    code. This is the rule that `fallow fix` uses for
+    `skip_reason: "generated_source"`.
+  - `off_graph_consumer_dir`: a directory in the path below the project root has
+    a name that tools often read without an import. The names are `__mocks__`,
+    `__fixtures__`, `fixtures`, `e2e`, `e2e-tests`, `cypress`, `playwright`,
+    `examples`, `evals` and `golden`. This is the rule that `fallow fix` uses
+    for `skip_reason: "low_confidence_off_graph"`.
+
+  The set of reasons is open. Accept a reason that you do not know as one more
+  reason for a low confidence.
+
+  What stays the same: a reason never removes, filters or reorders a finding,
+  and it never changes the severity, the actions, the `finding_id` or the exit
+  code. The human report and the other text formats do not show the fields. No
+  `schema_version` moves. These fields are separate from
+  `reachability_caveats[]`, which records that the run did not read every file.
 - **`fallow fix` withholds a mutation whose finding carries a caveat**: the
   write is declined, not attempted, and the decision is keyed on the presence of
   a caveat rather than on which diagnostic produced it.

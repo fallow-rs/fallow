@@ -43,6 +43,9 @@ crate::flag_set! {
         /// call whose specifier cannot be resolved statically, regardless of
         /// whether its return value is used or discarded.
         HAS_OPAQUE_MODULE_LOAD,
+        /// `true` when the first lines of the file mark it as generated code.
+        /// The path of the file is not part of this fact.
+        HAS_GENERATED_HEADER,
     }
 }
 
@@ -217,6 +220,13 @@ impl ModuleInfo {
     pub const fn has_opaque_module_load(&self) -> bool {
         self.module_flags
             .contains(ModuleFlags::HAS_OPAQUE_MODULE_LOAD)
+    }
+
+    /// Whether the first lines of this file mark it as generated code.
+    #[must_use]
+    pub const fn has_generated_header(&self) -> bool {
+        self.module_flags
+            .contains(ModuleFlags::HAS_GENERATED_HEADER)
     }
 
     /// Whether the parser stopped before it could finish the file.

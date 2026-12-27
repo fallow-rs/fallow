@@ -632,17 +632,22 @@ fn is_declaration_file(file: &str) -> bool {
     file.ends_with(".d.ts") || file.ends_with(".d.mts") || file.ends_with(".d.cts")
 }
 
-pub(crate) fn is_generated_source(file: &str, source: &str) -> bool {
-    let lower_file = file.to_ascii_lowercase();
-    let generated_path = lower_file.split('/').any(|part| {
+fn is_generated_source(file: &str, source: &str) -> bool {
+    is_generated_path(file) || has_generated_header(source)
+}
+
+/// Whether a segment of `file`, a path with forward slashes, marks generated
+/// code.
+pub(crate) fn is_generated_path(file: &str) -> bool {
+    file.to_ascii_lowercase().split('/').any(|part| {
         matches!(part, "generated" | "__generated__")
             || part.contains(".generated.")
             || part.contains(".gen.")
-    });
-    if generated_path {
-        return true;
-    }
+    })
+}
 
+/// Whether the first 2,048 characters of `source` mark it as generated code.
+pub(crate) fn has_generated_header(source: &str) -> bool {
     let header = source
         .chars()
         .take(2_048)

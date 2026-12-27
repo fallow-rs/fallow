@@ -12536,6 +12536,24 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the reachability verdict behind this finding.\nSorted, deduplicated, and omitted from the wire when empty, so a run\nthat analyzed every discovered file is byte-identical. Never gates the\nfinding or the `delete-file` action, though `fallow fix` does withhold\nthe removal of a caveated finding as low confidence."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [
@@ -12650,6 +12668,24 @@
             }
           ],
           "description": "Production mode only: the test-side files that import this export. A\nfile is test-side when an entry point reaches it and a production\nexclude pattern or a `production.ignore` glob matches it (test, story,\nfixture and bench files), or when no runtime entry point reaches it (a\nfile that only a support entry seeds). When present,\nthe `remove-export` action is not auto-fixable, because the removal\nbreaks these imports. Absent when no such file imports the export."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [
@@ -12770,6 +12806,24 @@
             }
           ],
           "description": "Production mode only: the test-side files that import this type. The\nsame rule as [`UnusedExportFinding::test_importers`] applies, and the\n`remove-export` action is not auto-fixable when the field is present."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [
@@ -55893,6 +55947,40 @@
       ],
       "description": "Which class of report fact a blind spot comes from."
     },
+    "FindingConfidence": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "high",
+          "description": "No reason lowers the confidence. The output omits this value."
+        },
+        {
+          "type": "string",
+          "const": "low",
+          "description": "`confidence_reasons` names at least one reason to check the finding\nbefore you act on it."
+        }
+      ],
+      "description": "How sure fallow is that a finding is correct."
+    },
+    "ConfidenceReason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "generated_file",
+          "description": "The path or the header of the file marks it as generated code. A\ngenerator writes the file again, and code that the generator also\nwrites can use it."
+        },
+        {
+          "type": "string",
+          "const": "off_graph_consumer_dir",
+          "description": "The file is in a directory that tools often read without an import,\nfor example `__mocks__`, `fixtures`, `e2e` or `examples`."
+        },
+        {
+          "type": "string",
+          "description": "A reason that this version does not know."
+        }
+      ],
+      "description": "Why a finding has low confidence.\n\nThe set is open. A newer version can write a reason that this version does\nnot know. Treat such a value as one more reason, not as an error."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -55946,6 +56034,24 @@
             "$ref": "#/definitions/ReachabilityCaveat"
           },
           "description": "Advisory caveats on the reachability verdict behind this finding.\nSorted, deduplicated, and omitted from the wire when empty, so a run\nthat analyzed every discovered file is byte-identical. Never gates the\nfinding or the `delete-file` action, though `fallow fix` does withhold\nthe removal of a caveated finding as low confidence."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [
@@ -56045,6 +56151,24 @@
             }
           ],
           "description": "Production mode only: the test-side files that import this export. A\nfile is test-side when an entry point reaches it and a production\nexclude pattern or a `production.ignore` glob matches it (test, story,\nfixture and bench files), or when no runtime entry point reaches it (a\nfile that only a support entry seeds). When present,\nthe `remove-export` action is not auto-fixable, because the removal\nbreaks these imports. Absent when no such file imports the export."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [
@@ -56150,6 +56274,24 @@
             }
           ],
           "description": "Production mode only: the test-side files that import this type. The\nsame rule as [`UnusedExportFinding::test_importers`] applies, and the\n`remove-export` action is not auto-fixable when the field is present."
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FindingConfidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`low` when `confidence_reasons` has an entry. Absent means `high`. The\nvalue does not change the severity or the exit code."
+        },
+        "confidence_reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ConfidenceReason"
+          },
+          "description": "The reasons for a low confidence, in a fixed order. Absent when there\nis none. The set is open: accept a value that you do not know."
         }
       },
       "required": [

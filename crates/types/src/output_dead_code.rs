@@ -316,6 +316,14 @@ findings! {
         /// the removal of a caveated finding as low confidence.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub reachability_caveats: Vec<ReachabilityCaveat>,
+        /// `low` when `confidence_reasons` has an entry. Absent means `high`. The
+        /// value does not change the severity or the exit code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub confidence: Option<FindingConfidence>,
+        /// The reasons for a low confidence, in a fixed order. Absent when there
+        /// is none. The set is open: accept a value that you do not know.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub confidence_reasons: Vec<ConfidenceReason>,
     } => source_actions::unused_file();
 
     /// Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
@@ -417,6 +425,14 @@ findings! {
         /// breaks these imports. Absent when no such file imports the export.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub test_importers: Option<TestImporters>,
+        /// `low` when `confidence_reasons` has an entry. Absent means `high`. The
+        /// value does not change the severity or the exit code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub confidence: Option<FindingConfidence>,
+        /// The reasons for a low confidence, in a fixed order. Absent when there
+        /// is none. The set is open: accept a value that you do not know.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub confidence_reasons: Vec<ConfidenceReason>,
     }
     /// Build the wrapper. When `export.is_re_export` is true, the fix
     /// action's `note` warns about possible public-API surface; otherwise
@@ -462,6 +478,14 @@ findings! {
         /// `remove-export` action is not auto-fixable when the field is present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub test_importers: Option<TestImporters>,
+        /// `low` when `confidence_reasons` has an entry. Absent means `high`. The
+        /// value does not change the severity or the exit code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub confidence: Option<FindingConfidence>,
+        /// The reasons for a low confidence, in a fixed order. Absent when there
+        /// is none. The set is open: accept a value that you do not know.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub confidence_reasons: Vec<ConfidenceReason>,
     }
     /// Build the wrapper. `is_re_export` swaps the fix note the same way as
     /// [`UnusedExportFinding::with_actions`].
@@ -1167,6 +1191,10 @@ pub use output_dead_code_caveat_labels::{
     CAVEAT_SUFFIX_MARKER, caveat_label_for_token, caveat_labels, caveat_labels_for_tokens,
     caveat_suffix, caveat_suffix_for_tokens, description_carries_caveat,
 };
+
+#[path = "output_dead_code_confidence.rs"]
+mod output_dead_code_confidence;
+pub use output_dead_code_confidence::{ConfidenceReason, FindingConfidence};
 
 #[path = "output_dead_code_test_importers.rs"]
 mod output_dead_code_test_importers;

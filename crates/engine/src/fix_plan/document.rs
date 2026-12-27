@@ -4,6 +4,7 @@ use super::{
     suggestion,
 };
 use fallow_types::output_dead_code::MutationEvidence;
+use fallow_types::path_util::is_off_graph_consumer_path;
 use std::ops::Range;
 use std::path::Path;
 
@@ -123,7 +124,7 @@ fn export_skip(request: &PlanRequest<'_>, path: &Path, source: &str) -> Option<S
     if crate::source::is_generated_file(relative, source) {
         return Some(SkipReason::GeneratedSource);
     }
-    if exports::is_off_graph_consumer_path(relative) {
+    if is_off_graph_consumer_path(relative) {
         return Some(SkipReason::LowConfidenceOffGraph);
     }
     if request

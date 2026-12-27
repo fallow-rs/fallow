@@ -430,6 +430,25 @@ fn write_json_str(writer: &mut JsonOut<'_>, s: &str) -> Result<(), serde_json::E
     }
 }
 
+fn write_confidence(
+    writer: &mut JsonOut<'_>,
+    item: &fallow_types::output_dead_code::UnusedFileFinding,
+) -> Result<(), serde_json::Error> {
+    if let Some(confidence) = item.confidence {
+        writer
+            .write_all(b",\"confidence\":")
+            .map_err(serde_json::Error::io)?;
+        serde_json::to_writer(&mut *writer, &confidence)?;
+    }
+    if !item.confidence_reasons.is_empty() {
+        writer
+            .write_all(b",\"confidence_reasons\":")
+            .map_err(serde_json::Error::io)?;
+        serde_json::to_writer(&mut *writer, &item.confidence_reasons)?;
+    }
+    Ok(())
+}
+
 /// Emit one compact v4 wire JSON row for an `UnusedFileFinding` directly to
 /// `writer` without running `RowCaptureSerializer` or double-buffering.
 pub fn write_compact_unused_file_row(
@@ -534,6 +553,7 @@ pub fn write_compact_unused_file_row(
             scratch.cached_caveats = Some((item.reachability_caveats.clone(), bytes));
         }
     }
+    write_confidence(writer, item)?;
     writer.write_all(b"}}").map_err(serde_json::Error::io)
 }
 

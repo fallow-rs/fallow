@@ -813,37 +813,6 @@ fn export_fix_single_specifier_list_deletes_line() {
 }
 
 #[test]
-fn is_off_graph_consumer_path_matches_every_listed_dir() {
-    for dir in OFF_GRAPH_CONSUMER_DIRS {
-        let p = PathBuf::from(format!("src/{dir}/file.ts"));
-        assert!(is_off_graph_consumer_path(&p), "{dir} should match");
-    }
-    assert!(is_off_graph_consumer_path(Path::new(
-        "packages/app/e2e/utils/helper.ts"
-    )));
-    assert!(is_off_graph_consumer_path(Path::new(
-        "src/components/__mocks__/api.ts"
-    )));
-}
-
-#[test]
-fn is_off_graph_consumer_path_rejects_normal_and_excluded_dirs() {
-    for p in [
-        "src/utils.ts",
-        "src/components/App.tsx",
-        "test/foo.ts",
-        "tests/foo.ts",
-        "__tests__/foo.ts",
-        "src/stories/Button.stories.ts",
-        "src/mocks/handlers.ts",
-        "src/fixtured/data.ts",
-        "src/golden-path/route.ts",
-    ] {
-        assert!(!is_off_graph_consumer_path(Path::new(p)), "{p} matched");
-    }
-}
-
-#[test]
 fn low_confidence_reason_prefers_off_graph_over_unresolved() {
     let abs = PathBuf::from("/proj/e2e/foo.ts");
     let mut unresolved = FxHashSet::default();
