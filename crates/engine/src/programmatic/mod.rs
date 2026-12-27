@@ -42,6 +42,11 @@ pub use list_runtime::{
     boundary_data_to_output, compute_boundary_data, run_list_boundaries, run_project_info,
     serialize_list_boundaries_programmatic_json, serialize_project_info_programmatic_json,
 };
+pub use runtime::fix::journal::{
+    JOURNAL_LOCKED_ERROR_CODE, JournalDiscardReport, JournalEntry, JournalEntryState,
+    JournalManifest, JournalRestoreReport, PENDING_JOURNAL_ERROR_CODE, discard_pending_journals,
+    ensure_no_pending, restore_pending_journal, root_journal_dir, root_journal_key,
+};
 pub use runtime::fix::{self, FixApproval, FixMode, FixOutput, FixRequest, FixStop, WriteGate};
 pub use runtime::gates::{
     self, AnalysisKind, AnalysisSelection, ArchitectureSelection, BaselinePaths, GateOptions,

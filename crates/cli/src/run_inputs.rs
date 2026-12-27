@@ -316,13 +316,16 @@ const fn flag_on(set: bool, flag: &'static str) -> Option<Given<bool>> {
     }
 }
 
-/// True for a `fix` run that writes source edits, which is each run without
-/// `--dry-run`. The cache directory is a path in the checkout, so a clone can
+/// Return true if `fix` must analyze the source files before it applies edits.
+/// The cache directory is a path in the checkout, so a clone can
 /// hold a cache entry whose content hash matches a source file. Such a run
 /// analyzes with the cache off, so a cache entry never decides what it
 /// removes.
 const fn writes_fix_edits(cli: &Cli) -> bool {
-    matches!(&cli.command, Some(Command::Fix(args)) if !args.dry_run)
+    matches!(
+        &cli.command,
+        Some(Command::Fix(args)) if !args.dry_run && args.journal.action().is_none()
+    )
 }
 
 /// The run inputs of a parsed command line. `None` for a command that loads

@@ -63,11 +63,179 @@ pub fn run_fix_with_count(opts: &FixOptions<'_>) -> (ExitCode, usize) {
     (exit_code, fix_count)
 }
 
+/// Journal recovery operation requested on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JournalAction {
+    /// Restore files from a pending fix journal (`--restore-journal`).
+    Restore,
+    /// Remove a pending fix journal without modifying files (`--discard-journal`).
+    Discard,
+}
+
+/// Run `--restore-journal` or `--discard-journal`.
+pub fn run_journal_action(
+    action: JournalAction,
+    root: &Path,
+    output: OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+    quiet: bool,
+    run: crate::cli_production::DeadCodeRun<'_>,
+) -> ExitCode {
+    let (_, config) = match crate::cli_production::dead_code_config(run) {
+        Ok(pair) => pair,
+        Err(code) => return code,
+    };
+    match action {
+        JournalAction::Restore => {
+            run_restore_journal(&config.cache_dir, root, output, json_style, quiet)
+        }
+        JournalAction::Discard => {
+            run_discard_journal(&config.cache_dir, root, output, json_style, quiet)
+        }
+    }
+}
+
+fn run_restore_journal(
+    cache_dir: &Path,
+    root: &Path,
+    output: OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+    quiet: bool,
+) -> ExitCode {
+    let report = match programmatic::restore_pending_journal(cache_dir, root) {
+        Ok(report) => report,
+        Err(error) => {
+            return crate::error::emit_programmatic_error(&error, output, json_style);
+        }
+    };
+    let exit_code = if report.not_restored.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        exit_invalid_input()
+    };
+    if matches!(output, OutputFormat::Json) {
+        let payload = serde_json::json!({
+            "action": "restore_journal",
+            "restored": report.restored,
+            "already_restored": report.already_restored,
+            "not_restored": report.not_restored,
+        });
+        return emit_journal_json(payload, json_style, exit_code, "restore journal");
+    }
+    emit_restore_journal_human(&report, quiet);
+    exit_code
+}
+
+fn emit_restore_journal_human(report: &programmatic::JournalRestoreReport, quiet: bool) {
+    if !quiet {
+        let restored_noun = file_noun(report.restored.len());
+        errln!(
+            "Restored {} {restored_noun} from the fix journal ({} already at pre-apply state).",
+            report.restored.len(),
+            report.already_restored.len()
+        );
+    }
+    if !report.not_restored.is_empty() {
+        let skipped_noun = file_noun(report.not_restored.len());
+        errln!(
+            "Left {} {skipped_noun} untouched because they changed externally or could not be verified:",
+            report.not_restored.len()
+        );
+        for path in &report.not_restored {
+            crate::report::sink::etextln!("  - {path}");
+        }
+        errln!("Review those files, then run `fallow fix --discard-journal` to clear the journal.");
+    }
+}
+
+fn run_discard_journal(
+    cache_dir: &Path,
+    root: &Path,
+    output: OutputFormat,
+    json_style: crate::json_style::JsonStyle,
+    quiet: bool,
+) -> ExitCode {
+    let report = match programmatic::discard_pending_journals(cache_dir, root) {
+        Ok(report) => report,
+        Err(error) => {
+            return crate::error::emit_programmatic_error(&error, output, json_style);
+        }
+    };
+    if matches!(output, OutputFormat::Json) {
+        let payload = serde_json::json!({
+            "action": "discard_journal",
+            "discarded": report.discarded,
+            "journal_count": report.journal_count,
+        });
+        return emit_journal_json(payload, json_style, ExitCode::SUCCESS, "discard journal");
+    }
+    if !quiet {
+        if report.discarded {
+            errln!("Discarded pending fix journal. Workspace files were not modified.");
+        } else {
+            errln!("No pending fix journal found.");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn emit_journal_json(
+    payload: serde_json::Value,
+    json_style: crate::json_style::JsonStyle,
+    exit_code: ExitCode,
+    label: &str,
+) -> ExitCode {
+    match json_style.serialize_report(payload) {
+        Ok(json) => {
+            crate::report::sink::stdoutln!("{json}");
+            exit_code
+        }
+        Err(error) => {
+            errln!("Error: failed to serialize {label} output: {error}");
+            exit_invalid_input()
+        }
+    }
+}
+
+const fn file_noun(count: usize) -> &'static str {
+    if count == 1 { "file" } else { "files" }
+}
+
 /// Check approval before a diff can consume stdin or a report can truncate a target.
 pub fn validate_inputs(
     cli: &crate::Cli,
     args: &crate::cli_args::FixArgs,
 ) -> Result<(), ProgrammaticError> {
+    if args.journal.action().is_some() {
+        if args.yes {
+            return Err(ProgrammaticError::new(
+                "Cannot combine --yes or --force with --restore-journal or --discard-journal.",
+                2,
+            ));
+        }
+        if args.path.is_some() {
+            return Err(ProgrammaticError::new(
+                "Cannot pass a positional path with --restore-journal or --discard-journal.",
+                2,
+            ));
+        }
+        if cli.output_file.is_some() {
+            return Err(ProgrammaticError::new(
+                "Cannot use --output-file with --restore-journal or --discard-journal.",
+                2,
+            ));
+        }
+        if !matches!(
+            cli.format,
+            crate::cli_format::Format::Human | crate::cli_format::Format::Json
+        ) {
+            return Err(ProgrammaticError::new(
+                "--restore-journal and --discard-journal only support human and json output formats.",
+                2,
+            ));
+        }
+        return Ok(());
+    }
     let stdin_diff = cli.diff_stdin || cli.diff_file.as_deref() == Some(Path::new("-"));
     if args.plan.is_none()
         && (args.yes || (!args.dry_run && (stdin_diff || !std::io::stdin().is_terminal())))
@@ -159,6 +327,9 @@ fn execute(opts: &FixOptions<'_>, fix_count: &mut usize) -> Result<ExitCode, Exi
         stop: programmatic::FixStop::default(),
     };
     let result = if approved.is_none() && !opts.flags.contains(FixFlags::DRY_RUN) {
+        programmatic::ensure_no_pending(&config.cache_dir, opts.root).map_err(|error| {
+            crate::error::emit_programmatic_error(&error, opts.output, opts.json_style)
+        })?;
         confirm_and_apply(request)
     } else {
         programmatic::fix::run(&request)

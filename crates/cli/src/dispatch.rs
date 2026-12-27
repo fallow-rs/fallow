@@ -783,10 +783,15 @@ fn dispatch_fix_command(
     let crate::cli_args::FixArgs {
         plan,
         dry_run,
+        journal,
         yes: _,
         no_create_config,
         path,
     } = args;
+
+    if let Some(action) = journal.action() {
+        return dispatch_fix_journal(dispatch, action);
+    }
 
     let scope = match crate::scope_path::resolve_command_scope(
         dispatch.root,
@@ -805,6 +810,21 @@ fn dispatch_fix_command(
             no_create_config: *no_create_config,
             scope,
         },
+    )
+}
+
+fn dispatch_fix_journal(dispatch: &DispatchContext<'_>, action: fix::JournalAction) -> ExitCode {
+    let pending = match dispatch.begin_run() {
+        Ok(pending) => pending,
+        Err(code) => return code,
+    };
+    fix::run_journal_action(
+        action,
+        dispatch.root,
+        dispatch.output,
+        dispatch.json_style,
+        dispatch.quiet,
+        DeadCodeRun::new(dispatch, &pending),
     )
 }
 

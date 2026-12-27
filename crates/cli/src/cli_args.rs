@@ -448,6 +448,36 @@ pub enum SetupCli {
 
 #[derive(clap::Args)]
 #[group(skip)]
+pub struct FixJournalArgs {
+    /// Restore files from a pending fix journal left by an interrupted apply.
+    #[arg(
+        long,
+        conflicts_with_all = ["discard_journal", "dry_run", "plan"]
+    )]
+    restore_journal: bool,
+
+    /// Remove a pending fix journal without modifying workspace files.
+    #[arg(
+        long,
+        conflicts_with_all = ["restore_journal", "dry_run", "plan"]
+    )]
+    discard_journal: bool,
+}
+
+impl FixJournalArgs {
+    pub const fn action(&self) -> Option<crate::fix::JournalAction> {
+        if self.restore_journal {
+            Some(crate::fix::JournalAction::Restore)
+        } else if self.discard_journal {
+            Some(crate::fix::JournalAction::Discard)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(clap::Args)]
+#[group(skip)]
 pub struct FixArgs {
     /// Preview planned edits without modifying files.
     ///
@@ -462,6 +492,9 @@ pub struct FixArgs {
     /// policy flags. A change to the plan stops all writes.
     #[arg(long, value_name = "FILE", conflicts_with = "dry_run")]
     pub plan: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub journal: FixJournalArgs,
 
     /// Require an approved --plan, even at a terminal. The same rule applies to --force.
     #[arg(long, alias = "force")]

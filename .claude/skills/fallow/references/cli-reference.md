@@ -62,7 +62,7 @@ Every fallow command with its purpose and key flags. The table is regenerated fr
 | `mutation` | Measure how well the tests detect changes in the code (opt-in) | `--all`, `--plan`, `--skipped`, `--max-mutants`, `--mutants-per-line`, `--function-scope`, `--time-budget`, `--mutant-time-cap`, `--setup-timeout`, `--concurrency`, `--runtime`, `--runner-config`, `--runner-project`, `--allow-dirty`, `--allow-side-effects` |
 | `inspect` | Compose one evidence bundle for a file or exported symbol, with optional Fallow Cloud production data | `--file <path>`, `--symbol <file>:<export>`, `--cloud`, `--repo <owner/repo>` |
 | `trace` | Trace a symbol's call chain, or with `--path` the shortest import path between two modules (best-effort, syntactic; OFF the ranked path) | `symbol`, `--path <FROM> <TO>`, `--eager-only`, `--callers`, `--callees`, `--depth` |
-| `fix` | Auto-remove unused exports/deps | `--dry-run`, `--plan`, `--yes`, `--no-create-config` |
+| `fix` | Auto-remove unused exports/deps | `--dry-run`, `--plan`, `--restore-journal`, `--discard-journal`, `--yes`, `--no-create-config` |
 | `init` | Generate config file, AGENTS.md agent guide, or pre-commit hook | `--toml`, `--agents`, `--hooks`, `--decline` |
 | `guard` | Show which architecture rules apply to files before changing them | `files` |
 | `duplication` | Code duplication detection | `--only-rules`, `--skip-rules`, `--mode`, `--near`, `--threshold`, `--top`, `--changed-since`, `--workspace`, `--changed-workspaces`, `--skip-local`, `--cross-language`, `--ignore-imports`, `--explain-skipped`, `--fail-on-regression`, `--tolerance`, `--regression-baseline`, `--save-regression-baseline` |
