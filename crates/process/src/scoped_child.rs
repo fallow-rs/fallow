@@ -248,6 +248,102 @@ impl ScopedChild {
             sleep = (sleep * 2).min(Duration::from_millis(20));
         }
     }
+
+    /// Wait for the child to exit before `deadline` while keeping process-tree
+    /// ownership and signal-registry registration active.
+    pub(crate) fn wait_tree_timeout(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> io::Result<TreeWaitOutcome> {
+        let mut sleep = Duration::from_millis(1);
+        loop {
+            #[cfg(unix)]
+            if let Some(process_tree) = self.process_tree.as_ref() {
+                if process_tree.has_exited_without_reaping()? {
+                    return Ok(TreeWaitOutcome::Exited(None));
+                }
+            } else {
+                let Some(child) = self.inner.as_mut() else {
+                    return Ok(TreeWaitOutcome::TimedOut);
+                };
+                if let Some(status) = child.try_wait()? {
+                    self.inner.take();
+                    return Ok(TreeWaitOutcome::Exited(Some(status)));
+                }
+            }
+
+            #[cfg(not(unix))]
+            {
+                let Some(child) = self.inner.as_mut() else {
+                    return Ok(TreeWaitOutcome::TimedOut);
+                };
+                if let Some(status) = child.try_wait()? {
+                    self.inner.take();
+                    return Ok(TreeWaitOutcome::Exited(Some(status)));
+                }
+            }
+
+            if let Some(deadline) = deadline {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Ok(TreeWaitOutcome::TimedOut);
+                }
+                std::thread::sleep(sleep.min(deadline - now));
+            } else {
+                std::thread::sleep(sleep);
+            }
+            sleep = (sleep * 2).min(Duration::from_millis(20));
+        }
+    }
+
+    /// Terminate the owned process tree (or direct child when inheriting an
+    /// outer tree) without reaping `self.inner`.
+    pub(crate) fn terminate_registered_tree(&self) {
+        if let Some(process_tree) = self.process_tree.as_ref() {
+            let _ = process_tree.terminate();
+        } else if let Some(pid) = self.inherited_tree_pid {
+            registry::kill_pid(pid);
+        }
+    }
+
+    /// Unconditionally terminate the owned process tree, reap the leader, and
+    /// deregister from the signal registry.
+    pub(crate) fn terminate_tree(&mut self) {
+        if let Some(mut child) = self.inner.take() {
+            let _ =
+                crate::process_tree::cleanup_std_child(self.process_tree.as_deref(), &mut child);
+        } else {
+            self.terminate_registered_tree();
+        }
+        if let Some(id) = self.id.take() {
+            registry::deregister(id);
+        }
+    }
+
+    /// Reap an already-exited child (when not yet reaped) and deregister it
+    /// from the signal registry.
+    pub(crate) fn finish_tree(&mut self, reaped: Option<ExitStatus>) -> io::Result<ExitStatus> {
+        let result = match (reaped, self.inner.take()) {
+            (Some(status), _) => Ok(status),
+            (None, Some(mut child)) => child.wait(),
+            (None, None) => Err(io::Error::other("child process handle already consumed")),
+        };
+        if let Some(id) = self.id.take() {
+            registry::deregister(id);
+        }
+        result
+    }
+}
+
+/// Result of [`ScopedChild::wait_tree_timeout`].
+pub enum TreeWaitOutcome {
+    /// The direct child exited before the deadline. On Unix with an owned
+    /// process tree, the leader remains unreaped (`None`) so its PGID stays
+    /// reserved until [`ScopedChild::finish_tree`] or
+    /// [`ScopedChild::terminate_tree`].
+    Exited(Option<ExitStatus>),
+    /// The deadline expired before the child exited.
+    TimedOut,
 }
 
 /// Captured bytes from a child process that hit its wait limit.
@@ -349,13 +445,16 @@ fn terminate_failed_setup(child: &mut Child) {
 impl Drop for ScopedChild {
     fn drop(&mut self) {
         if let Some(mut child) = self.inner.take() {
-            let running = !matches!(child.try_wait(), Ok(Some(_)));
-            if running {
+            let needs_cleanup =
+                self.process_tree.is_some() || !matches!(child.try_wait(), Ok(Some(_)));
+            if needs_cleanup {
                 let _ = crate::process_tree::cleanup_std_child(
                     self.process_tree.as_deref(),
                     &mut child,
                 );
             }
+        } else if self.id.is_some() {
+            self.terminate_registered_tree();
         }
         if let Some(id) = self.id.take() {
             registry::deregister(id);
