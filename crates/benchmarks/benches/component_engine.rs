@@ -63,6 +63,7 @@ const SUPPRESSIONS_PER_FILE: usize = 4;
 const STATEMENT_MAP_FILE_COUNT: usize = 64;
 const STATEMENT_MAP_FUNCTIONS_PER_FILE: usize = 200;
 const STATEMENT_MAP_STATEMENTS_PER_FUNCTION: usize = 10;
+const V8_SOURCE_COUNT: usize = 300;
 const ISTANBUL_CRAP_FILE_COUNT: usize = 128;
 const ISTANBUL_FUNCTIONS_PER_FILE: usize = 2;
 const ISTANBUL_MATCHED_FUNCTION_COUNT: usize =
@@ -1112,6 +1113,97 @@ fn component_engine_warm_session_health(c: &mut Criterion) {
     });
 }
 
+fn create_v8_mapped_fixture() -> IstanbulCrapFixture {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path().canonicalize().unwrap();
+    write_file(
+        &root,
+        "package.json",
+        r#"{"name":"bench-v8","private":true,"type":"module","main":"src/module-0.js"}"#,
+    );
+    let mut sources = Vec::new();
+    let mut mappings = Vec::new();
+    let mut line_lengths = Vec::new();
+    let mut offsets = Vec::new();
+    let mut offset = 0;
+    for index in 0..V8_SOURCE_COUNT {
+        let path = format!("src/module-{index}.js");
+        let mut source = format!("export function compute{index}(input) {{\n");
+        for step in 1..=37 {
+            writeln!(source, "  input += {step};").unwrap();
+        }
+        source.push_str("  return input;\n}\n");
+        write_file(&root, &path, &source);
+        sources.push(root.join(path));
+        // Map column zero of each line. At each new source, advance the
+        // source index by one and move the original line from 39 to zero.
+        for (line, text) in source.lines().enumerate() {
+            mappings.push(match (index, line) {
+                (0, 0) => "AAAA",
+                (_, 0) => "ACvCA",
+                _ => "AACA",
+            });
+            offsets.push(offset);
+            line_lengths.push(text.len());
+            offset += text.len() + 1;
+        }
+    }
+    line_lengths.push(0);
+    let mut ranges = vec![serde_json::json!({"startOffset": 0, "endOffset": offset, "count": 1})];
+    for block in 1..2000 {
+        ranges.push(serde_json::json!({
+            "startOffset": offsets[block * 6],
+            "endOffset": offsets[block * 6 + 3],
+            "count": block % 2,
+        }));
+    }
+    let dump = serde_json::json!({
+        "result": [{"url": "file:///bundle.js", "functions": [{
+            "functionName": "", "isBlockCoverage": true, "ranges": ranges
+        }]}],
+        "source-map-cache": {"file:///bundle.js": {
+            "lineLengths": line_lengths,
+            "data": {"version": 3, "sources": sources, "names": [], "mappings": mappings.join(";")}
+        }}
+    });
+    let coverage_temp_dir = TempDir::new().unwrap();
+    let coverage_path = coverage_temp_dir.path().to_path_buf();
+    let bytes = serde_json::to_vec(&dump).unwrap();
+    for index in 0..32 {
+        fs::write(coverage_path.join(format!("coverage-{index}.json")), &bytes).unwrap();
+    }
+    IstanbulCrapFixture {
+        fixture: WarmEngineFixture {
+            session: load_session(&root),
+            fixture: EngineFixture {
+                _temp_dir: temp_dir,
+                root,
+            },
+            config_path: None,
+        },
+        _coverage_temp_dir: coverage_temp_dir,
+        coverage_path,
+    }
+}
+
+fn component_engine_v8_mapped_bundle_many_dumps(c: &mut Criterion) {
+    let fixture = create_v8_mapped_fixture();
+    let options = warm_istanbul_crap_options(&fixture);
+    let run = || {
+        let result =
+            run_ungrouped_health_with_session(&options, None, &fixture.fixture.session, None)
+                .expect("V8 coverage ingestion succeeds");
+        assert_eq!(
+            result.report.summary.istanbul_matched,
+            Some(V8_SOURCE_COUNT)
+        );
+        result
+    };
+    c.bench_function("component_engine_v8_mapped_bundle_many_dumps", |bencher| {
+        bencher.iter(run);
+    });
+}
+
 fn component_engine_warm_session_istanbul_ingestion_crap_matching_many_functions(
     c: &mut Criterion,
 ) {
@@ -1413,6 +1505,7 @@ criterion_group!(
     component_engine_warm_session_health,
     component_engine_warm_session_istanbul_ingestion_crap_matching_many_functions,
     component_engine_istanbul_statement_map,
+    component_engine_v8_mapped_bundle_many_dumps,
     component_engine_warm_session_hotspots_ownership_imported_churn,
     component_engine_warm_session_coverage_gaps_many_files,
     component_engine_warm_session_css_health,

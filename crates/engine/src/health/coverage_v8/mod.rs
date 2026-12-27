@@ -27,6 +27,8 @@
 //! A transpiled script (`tsx`, a bundle) reaches its original files through
 //! the source map that Node records in the dump; see the `mapped` module.
 
+mod direct;
+use direct::convert_file;
 mod mapped;
 pub use crate::source_map_cache;
 
@@ -48,8 +50,15 @@ const TYPE_STRIP_SOURCE_URL_TRAILER: &str = "\n\n//# sourceURL=";
 struct V8Dump {
     result: Vec<V8Script>,
     /// Source maps of transpiled scripts, keyed by script URL.
-    #[serde(default, rename = "source-map-cache")]
-    source_map_cache: Option<serde_json::Value>,
+    #[serde(default, rename = "source-map-cache", deserialize_with = "read_cache")]
+    source_map_cache: FxHashMap<String, source_map_cache::SourceMapCacheEntry>,
+}
+
+fn read_cache<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<FxHashMap<String, source_map_cache::SourceMapCacheEntry>, D::Error> {
+    let raw = serde_json::Value::deserialize(deserializer)?;
+    Ok(source_map_cache::parse_source_map_cache(&raw))
 }
 
 #[derive(Deserialize)]
@@ -84,76 +93,162 @@ pub(super) fn load_v8_coverage_map(
     dump_files: &[PathBuf],
     scope: &V8ScriptScope<'_>,
 ) -> Result<BTreeMap<String, FileCoverage>, String> {
-    let mut views_by_file: BTreeMap<PathBuf, Vec<ScriptView>> = BTreeMap::new();
+    // Bound the number of large JSON trees in memory. Indexed collection
+    // preserves input order even if a later read fails first.
+    let mut scripts = Scripts::default();
     let mut first_error = None;
-    let mut parsed_dumps = 0usize;
-    for (dump_index, dump_file) in dump_files.iter().enumerate() {
-        let dump = match read_dump(dump_file, scope.project_root) {
-            Ok(dump) => dump,
-            Err(error) => {
-                first_error.get_or_insert(error);
-                continue;
-            }
-        };
-        parsed_dumps += 1;
-        let source_maps: FxHashMap<String, Arc<source_map_cache::SourceMapCacheEntry>> = dump
-            .source_map_cache
-            .as_ref()
-            .map(source_map_cache::parse_source_map_cache)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(url, entry)| (url, Arc::new(entry)))
+    let mut parsed = false;
+    for batch in dump_files.chunks(4) {
+        let dumps: Vec<_> = batch
+            .par_iter()
+            .map(|path| read_dump(path, scope.project_root))
             .collect();
-        for (script_index, script) in dump.result.into_iter().enumerate() {
-            let id = (dump_index, script_index);
-            let functions: Arc<[V8FunctionCoverage]> = Arc::from(script.functions);
-            if let Some(path) = file_url_path(&script.url).and_then(|p| project_path(&p, scope)) {
-                views_by_file
-                    .entry(path)
-                    .or_default()
-                    .push(ScriptView::Direct {
-                        id,
-                        url: script.url.clone(),
-                        functions: Arc::clone(&functions),
-                    });
-            }
-            let Some(entry) = source_maps.get(&script.url) else {
-                continue;
-            };
-            let Some(generated) = mapped::GeneratedScript::parse(entry) else {
-                continue;
-            };
-            for (source_index, source) in
-                generated.source_paths(&script.url, entry.url.as_deref(), scope.project_root)
-            {
-                if let Some(path) = project_path(&source, scope) {
-                    views_by_file
-                        .entry(path)
-                        .or_default()
-                        .push(ScriptView::Mapped {
-                            id,
-                            functions: Arc::clone(&functions),
-                            entry: Arc::clone(entry),
-                            source_index,
-                        });
+        for result in dumps {
+            match result {
+                Ok(dump) => {
+                    parsed = true;
+                    scripts.insert(dump, scope);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
                 }
             }
         }
     }
-
-    if parsed_dumps == 0
-        && let Some(error) = first_error
-    {
+    if !parsed && let Some(error) = first_error {
         return Err(error);
     }
+    Ok(scripts.convert(scope))
+}
 
-    Ok(views_by_file
-        .into_par_iter()
-        .filter_map(|(path, views)| {
-            let coverage = convert_file(&path, &views)?;
-            Some((coverage.path.clone(), coverage))
-        })
-        .collect())
+/// A script may supply both direct and mapped evidence. Only a direct
+/// match for the same file and record takes precedence over the map.
+struct Run {
+    url: String,
+    functions: Vec<V8FunctionCoverage>,
+    direct: Option<PathBuf>,
+}
+
+type Runs = Vec<Arc<Run>>;
+type RunsByBase = FxHashMap<Option<PathBuf>, Runs>;
+
+#[derive(Default)]
+struct Scripts {
+    direct: BTreeMap<PathBuf, Runs>,
+    mapped: FxHashMap<source_map_cache::SourceMapCacheEntry, RunsByBase>,
+}
+
+impl Scripts {
+    fn insert(&mut self, dump: V8Dump, scope: &V8ScriptScope<'_>) {
+        let maps = dump.source_map_cache;
+        let mut mapped = FxHashMap::<String, Runs>::default();
+        for V8Script { url, functions } in dump.result {
+            let direct = file_url_path(&url).and_then(|path| project_path(&path, scope));
+            let has_map = maps.contains_key(&url);
+            if direct.is_none() && !has_map {
+                continue;
+            }
+            let run = Arc::new(Run {
+                url,
+                functions,
+                direct,
+            });
+            if let Some(path) = &run.direct {
+                self.direct
+                    .entry(path.clone())
+                    .or_default()
+                    .push(Arc::clone(&run));
+            }
+            if has_map {
+                mapped.entry(run.url.clone()).or_default().push(run);
+            }
+        }
+        for (url, mut entry) in maps {
+            let Some(runs) = mapped.remove(&url) else {
+                continue;
+            };
+            // Only the data and line lengths identify the parsed map.
+            // Each external URL still selects its own source directory.
+            let base = source_map_cache::source_map_base_dir(&url, entry.url.take().as_deref());
+            self.mapped
+                .entry(entry)
+                .or_default()
+                .entry(base)
+                .or_default()
+                .extend(runs);
+        }
+    }
+
+    fn convert(self, scope: &V8ScriptScope<'_>) -> BTreeMap<String, FileCoverage> {
+        let files: BTreeMap<_, _> = self
+            .direct
+            .into_par_iter()
+            .filter_map(|(path, runs)| {
+                let coverage = convert_file(&path, &runs)?;
+                Some((
+                    path,
+                    FileCounts {
+                        coverage,
+                        unmapped: FxHashSet::default(),
+                    },
+                ))
+            })
+            .collect();
+
+        let mapped = self
+            .mapped
+            .into_par_iter()
+            .fold(BTreeMap::new, |mut files, (entry, runs)| {
+                if let Some(script) = mapped::GeneratedScript::parse(&entry) {
+                    script.collect_counts(runs, scope, &mut files);
+                }
+                files
+            })
+            .reduce(BTreeMap::new, merge_files);
+        merge_files(files, mapped)
+            .into_values()
+            .map(FileCounts::finish)
+            .collect()
+    }
+}
+
+struct FileCounts {
+    coverage: FileCoverage,
+    /// Statements with no code in any view of this file.
+    unmapped: FxHashSet<String>,
+}
+
+impl FileCounts {
+    fn finish(mut self) -> (String, FileCoverage) {
+        for id in self.unmapped {
+            self.coverage.statement_map.remove(&id);
+            self.coverage.s.remove(&id);
+        }
+        (self.coverage.path.clone(), self.coverage)
+    }
+}
+
+type Files = BTreeMap<PathBuf, FileCounts>;
+
+fn merge_files(mut files: Files, other: Files) -> Files {
+    for (path, counts) in other {
+        merge_file(&mut files, path, counts);
+    }
+    files
+}
+
+fn merge_file(files: &mut Files, path: PathBuf, counts: FileCounts) {
+    use std::collections::btree_map::Entry;
+    match files.entry(path) {
+        Entry::Vacant(slot) => {
+            slot.insert(counts);
+        }
+        Entry::Occupied(mut slot) => {
+            let total = slot.get_mut();
+            add_counts(&mut total.coverage, &counts.coverage);
+            total.unmapped.retain(|id| counts.unmapped.contains(id));
+        }
+    }
 }
 
 fn read_dump(dump_file: &Path, project_root: Option<&Path>) -> Result<V8Dump, String> {
@@ -169,26 +264,6 @@ fn read_dump(dump_file: &Path, project_root: Option<&Path>) -> Result<V8Dump, St
     })?;
     serde_json::from_str(&json)
         .map_err(|e| coverage_error::parse_error("V8 coverage file", dump_file, project_root, &e))
-}
-
-/// Identifies one script of one dump.
-type ScriptId = (usize, usize);
-
-/// One dump's view of one project file.
-enum ScriptView {
-    /// The script is the file itself.
-    Direct {
-        id: ScriptId,
-        url: String,
-        functions: Arc<[V8FunctionCoverage]>,
-    },
-    /// The file is one source of a source-mapped script.
-    Mapped {
-        id: ScriptId,
-        functions: Arc<[V8FunctionCoverage]>,
-        entry: Arc<source_map_cache::SourceMapCacheEntry>,
-        source_index: u32,
-    },
 }
 
 /// The path of a `file://` script URL, or `None` for Node internals and
@@ -225,14 +300,11 @@ fn project_path(recorded: &Path, scope: &V8ScriptScope<'_>) -> Option<PathBuf> {
     in_project.then_some(canonical)
 }
 
-/// Convert every dump's view of one file and sum the counts. Returns `None`
-/// when the file cannot be read or parsed, or when no dump ran the source
-/// that is on disk now.
 #[expect(
     clippy::filetype_is_file,
     reason = "coverage provenance must admit regular files and reject every special file type"
 )]
-fn convert_file(path: &Path, views: &[ScriptView]) -> Option<FileCoverage> {
+fn read_source(path: &Path) -> Option<String> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     if !meta.file_type().is_file() || meta.len() > fallow_io::read_guard::DEFAULT_MAX_READ_BYTES {
         return None;
@@ -242,113 +314,7 @@ fn convert_file(path: &Path, views: &[ScriptView]) -> Option<FileCoverage> {
         fallow_io::read_guard::DEFAULT_MAX_READ_BYTES,
     )
     .ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let filename = path.to_string_lossy();
-    let full = ExecutedSource::new(&text, false);
-    // With a byte order mark, V8 compiles a CommonJS module with the mark
-    // and an ES module without it. The module range tells which one ran.
-    let without_bom = text
-        .strip_prefix('\u{FEFF}')
-        .map(|stripped| ExecutedSource::new(stripped, true));
-
-    let mut merged: Option<FileCoverage> = None;
-    let mut merge = |coverage: FileCoverage| match merged.as_mut() {
-        Some(total) => add_counts(total, &coverage),
-        None => merged = Some(coverage),
-    };
-    let mut direct_ids = FxHashSet::default();
-    for view in views {
-        let ScriptView::Direct { id, url, functions } = view else {
-            continue;
-        };
-        let executed = if executed_source_matches(functions, full.utf16_len, url) {
-            &full
-        } else if let Some(stripped) = without_bom
-            .as_ref()
-            .filter(|candidate| executed_source_matches(functions, candidate.utf16_len, url))
-        {
-            stripped
-        } else {
-            continue;
-        };
-        let Ok(mut coverage) =
-            oxc_coverage_instrument::v8_to_istanbul(executed.source, &filename, functions, 0)
-        else {
-            return None;
-        };
-        if executed.bom_stripped {
-            shift_first_line_columns(&mut coverage);
-        }
-        direct_ids.insert(*id);
-        merge(coverage);
-    }
-
-    // A statement without generated code in every mapped view (a
-    // transpiler removed it) does not count. A direct view knows every
-    // statement, so it empties the set.
-    let mut unmapped: Option<FxHashSet<String>> = (!direct_ids.is_empty()).then(FxHashSet::default);
-    let original = without_bom.as_ref().unwrap_or(&full);
-    let mut original_map: Option<FileCoverage> = None;
-    for view in views {
-        let ScriptView::Mapped {
-            id,
-            functions,
-            entry,
-            source_index,
-        } = view
-        else {
-            continue;
-        };
-        if direct_ids.contains(id) {
-            continue;
-        }
-        let Some(generated) = mapped::GeneratedScript::parse(entry) else {
-            continue;
-        };
-        if !generated.matches(functions) || !generated.content_matches(*source_index, &text) {
-            continue;
-        }
-        if original_map.is_none() {
-            original_map =
-                oxc_coverage_instrument::v8_to_istanbul(original.source, &filename, &[], 0).ok();
-        }
-        let mut coverage = original_map.clone()?;
-        let missing = generated.apply(&mut coverage, *source_index, functions);
-        if original.bom_stripped {
-            shift_first_line_columns(&mut coverage);
-        }
-        unmapped = Some(match unmapped {
-            Some(previous) => previous.intersection(&missing).cloned().collect(),
-            None => missing,
-        });
-        merge(coverage);
-    }
-
-    let mut merged = merged?;
-    for id in unmapped.unwrap_or_default() {
-        merged.statement_map.remove(&id);
-        merged.s.remove(&id);
-    }
-    merged.path = filename.into_owned();
-    Some(merged)
-}
-
-/// One candidate for the source text that V8 compiled.
-struct ExecutedSource<'a> {
-    source: &'a str,
-    /// Length of `source` in UTF-16 code units, the unit of V8 offsets.
-    utf16_len: u32,
-    bom_stripped: bool,
-}
-
-impl<'a> ExecutedSource<'a> {
-    fn new(source: &'a str, bom_stripped: bool) -> Self {
-        Self {
-            source,
-            utf16_len: u32::try_from(source.encode_utf16().count()).unwrap_or(u32::MAX),
-            bom_stripped,
-        }
-    }
+    String::from_utf8(bytes).ok()
 }
 
 /// Move every position on line 1 one column right, back into the coordinates
@@ -434,12 +400,12 @@ mod tests {
         }
     }
 
-    fn direct(index: usize, url: &str, functions: Vec<V8FunctionCoverage>) -> ScriptView {
-        ScriptView::Direct {
-            id: (index, 0),
+    fn direct(url: &str, functions: Vec<V8FunctionCoverage>) -> Arc<Run> {
+        Arc::new(Run {
             url: url.to_string(),
-            functions: Arc::from(functions),
-        }
+            functions,
+            direct: None,
+        })
     }
 
     fn function(name: &str, ranges: Vec<V8CoverageRange>) -> V8FunctionCoverage {
@@ -500,11 +466,89 @@ mod tests {
         std::fs::write(&path, source).unwrap();
         let url = "file:///a.js".to_string();
 
-        let one = convert_file(&path, &[direct(0, &url, first.clone())]).unwrap();
-        let both = convert_file(&path, &[direct(0, &url, first), direct(1, &url, second)]).unwrap();
+        let one = convert_file(&path, &[direct(&url, first.clone())]).unwrap();
+        let both = convert_file(&path, &[direct(&url, first), direct(&url, second)]).unwrap();
         let executed = |coverage: &FileCoverage| coverage.s.values().filter(|c| **c > 0).count();
         assert!(executed(&both) > executed(&one));
+        assert_eq!(both.f["0"], 2);
         assert_eq!(both.path, path.to_string_lossy());
+    }
+
+    #[test]
+    fn private_method_pragmas_match_single_dump_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.js");
+        for source in [
+            "class A { y = 2; /* istanbul ignore next */ #read() { return this.y; } }",
+            "class A { y = 2; /* v8 ignore start */ #read() { return this.y; } /* v8 ignore stop */ }",
+            "export /* istanbul ignore next */ const { a = class { #read() { return this.y; } y = 2; } } = function () {};",
+        ] {
+            std::fs::write(&path, source).unwrap();
+            let end = u32::try_from(source.len()).unwrap();
+            let start = u32::try_from(source.find("#read").unwrap()).unwrap();
+            let class = u32::try_from(source.find("class").unwrap()).unwrap();
+            let class_end =
+                u32::try_from(source.find(" } } =").map_or(source.len(), |i| i + 2)).unwrap();
+            let run = direct(
+                "file:///a.js",
+                vec![
+                    function("", vec![range(0, end, 1)]),
+                    function(
+                        "<instance_members_initializer>",
+                        vec![range(class, class_end, 1)],
+                    ),
+                    function("#read", vec![range(start, start + 26, 3)]),
+                ],
+            );
+            let mut expected = convert_file(&path, std::slice::from_ref(&run)).unwrap();
+            assert_eq!(expected.fn_map["0"].name, "#read");
+            let single = expected.clone();
+            add_counts(&mut expected, &single);
+            let actual = convert_file(&path, &[Arc::clone(&run), run]).unwrap();
+            assert_eq!(
+                serde_json::json!(actual.fn_map),
+                serde_json::json!(expected.fn_map),
+                "{source}"
+            );
+            assert_eq!(actual.f, expected.f, "{source}");
+            assert_eq!(actual.s, expected.s, "{source}");
+        }
+    }
+
+    #[test]
+    fn direct_dumps_keep_separate_class_initializers_and_private_methods() {
+        let source = "class A {\n  static x = 1;\n  y = 2;\n  #read() { return this.y; }\n}\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.js");
+        std::fs::write(&path, source).unwrap();
+        let end = u32::try_from(source.len()).unwrap();
+        let run = |instances| {
+            direct(
+                "file:///a.js",
+                vec![
+                    function("", vec![range(0, end, 1)]),
+                    function("<static_initializer>", vec![range(8, end - 1, 1)]),
+                    function(
+                        "<instance_members_initializer>",
+                        vec![range(8, end - 1, instances)],
+                    ),
+                    function("#read", vec![range(37, end - 3, instances)]),
+                ],
+            )
+        };
+        let counts = convert_file(&path, &[run(0), run(5)]).unwrap();
+        let on_line = |line| {
+            counts
+                .statement_map
+                .iter()
+                .find(|(_, loc)| loc.start.line == line)
+                .map(|(id, _)| counts.s[id])
+        };
+        assert_eq!(on_line(2), Some(2));
+        assert_eq!(on_line(3), Some(5));
+        assert_eq!(on_line(4), Some(5));
+        assert_eq!(counts.fn_map["0"].name, "#read");
+        assert_eq!(counts.f["0"], 5);
     }
 
     #[test]
@@ -518,7 +562,7 @@ mod tests {
         let len = u32::try_from(source.len()).unwrap();
         let convert = |path: &Path, end| {
             let module = vec![function("", vec![range(0, end, 1)])];
-            convert_file(path, &[direct(0, "file:///a.js", module)]).unwrap()
+            convert_file(path, &[direct("file:///a.js", module)]).unwrap()
         };
         let columns = |coverage: &FileCoverage| -> Vec<u32> {
             coverage
@@ -534,6 +578,19 @@ mod tests {
         assert_eq!(columns(&convert(&with_bom, len)), shifted);
         // A CommonJS module ran with the mark as one UTF-16 unit.
         assert_eq!(columns(&convert(&with_bom, len + 1)), shifted);
+        let both = convert_file(
+            &with_bom,
+            &[
+                direct("file:///a.js", vec![function("", vec![range(0, len, 2)])]),
+                direct(
+                    "file:///a.js",
+                    vec![function("", vec![range(0, len + 1, 3)])],
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(columns(&both), shifted);
+        assert_eq!(both.s["0"], 5);
     }
 
     #[test]
@@ -565,7 +622,10 @@ mod tests {
 
         let map = load_v8_coverage_map(&[good, broken.clone()], &scope).unwrap();
         assert!(map.contains_key(canonical.to_string_lossy().as_ref()));
-        let error = load_v8_coverage_map(&[broken], &scope).unwrap_err();
+        let later = dir.path().join("coverage-3.json");
+        std::fs::write(&later, "{}").unwrap();
+        let error = load_v8_coverage_map(&[broken, later], &scope).unwrap_err();
+        assert!(error.contains("coverage-2.json"), "{error}");
         assert!(
             error.contains("failed to parse V8 coverage file"),
             "{error}"
@@ -611,7 +671,7 @@ mod tests {
         let path = dir.path().join("a.js");
         std::fs::write(&path, source).unwrap();
 
-        let coverage = convert_file(&path, &[direct(0, "file:///a.js", functions)]).unwrap();
+        let coverage = convert_file(&path, &[direct("file:///a.js", functions)]).unwrap();
         let count_on_line = |line: u32| -> Vec<u32> {
             coverage
                 .statement_map
@@ -694,20 +754,22 @@ mod tests {
         }
     }
 
-    fn mapped_view(fixture: &MappedFixture, index: usize) -> ScriptView {
-        ScriptView::Mapped {
-            id: (index, 0),
-            functions: Arc::from(fixture.functions.clone()),
-            entry: Arc::new(serde_json::from_value(fixture.entry.clone()).unwrap()),
-            source_index: 0,
-        }
+    fn mapped_coverage(fixture: &MappedFixture) -> Option<FileCoverage> {
+        let url = dist_script_url(fixture);
+        let dump = serde_json::json!({
+            "result": [{"url": url, "functions": fixture.functions}],
+            "source-map-cache": {url: fixture.entry},
+        });
+        load_one_dump(fixture, "coverage.json", &dump, &[&fixture.path])
+            .unwrap()
+            .remove(&coverage_key(&fixture.path))
     }
 
     #[test]
     fn source_mapped_script_counts_the_original_statements() {
         let source = "export function pick(x) {\n  if (x) { return 1; }\n  return 2;\n}\n";
         let fixture = mapped_fixture(source, true);
-        let coverage = convert_file(&fixture.path, &[mapped_view(&fixture, 0)]).unwrap();
+        let coverage = mapped_coverage(&fixture).unwrap();
         let count_on_line = |line: u32| -> Vec<u32> {
             coverage
                 .statement_map
@@ -726,7 +788,7 @@ mod tests {
     fn unmapped_function_start_takes_its_first_statement_count() {
         let source = "export function pick(x) {\n  if (x) { return 1; }\n  return 2;\n}\n";
         let fixture = mapped_fixture(source, false);
-        let coverage = convert_file(&fixture.path, &[mapped_view(&fixture, 0)]).unwrap();
+        let coverage = mapped_coverage(&fixture).unwrap();
         assert!(!coverage.f.is_empty());
         assert!(
             coverage.f.values().all(|count| *count > 0),
@@ -907,9 +969,57 @@ mod tests {
     }
 
     #[test]
+    fn equal_maps_use_each_dump_base_and_range_counts() {
+        let fixture = mapped_fixture(PICK_SOURCE, true);
+        let script_url = dist_script_url(&fixture);
+        let mut entry = fixture.entry.clone();
+        entry["data"]["sources"] = serde_json::json!(["pick.ts"]);
+        let copy = fixture.dir.path().join("other/pick.ts");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&fixture.path, &copy).unwrap();
+        let mut dumps = Vec::new();
+        for (index, (base, count)) in [
+            ("../index.map", 2),
+            ("../other/index.map", 3),
+            ("../index.map", 5),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            entry["url"] = serde_json::json!(base);
+            let mut functions = fixture.functions.clone();
+            functions[1].ranges[0].count = count;
+            let dump = serde_json::json!({
+                "result": [{"url": script_url, "functions": functions}],
+                "source-map-cache": {script_url.clone(): entry},
+            });
+            let path = fixture.dir.path().join(format!("{index}.json"));
+            std::fs::write(&path, dump.to_string()).unwrap();
+            dumps.push(path);
+        }
+        let sources = [
+            dunce::canonicalize(&fixture.path).unwrap(),
+            dunce::canonicalize(&copy).unwrap(),
+        ]
+        .into_iter()
+        .collect();
+        let map = load_v8_coverage_map(
+            &dumps,
+            &V8ScriptScope {
+                coverage_root: None,
+                project_root: Some(fixture.dir.path()),
+                discovered_sources: Some(&sources),
+            },
+        )
+        .unwrap();
+        assert_eq!(map[&coverage_key(&fixture.path)].f["0"], 7);
+        assert_eq!(map[&coverage_key(&copy)].f["0"], 3);
+    }
+
+    #[test]
     fn source_mapped_script_with_changed_source_is_skipped() {
         let fixture = mapped_fixture("export function pick(x) { return 3; }\n", true);
-        assert!(convert_file(&fixture.path, &[mapped_view(&fixture, 0)]).is_none());
+        assert!(mapped_coverage(&fixture).is_none());
     }
 
     #[test]
@@ -917,7 +1027,7 @@ mod tests {
         let source = "export function pick(x) {\n  if (x) { return 1; }\n  return 2;\n}\n";
         let mut fixture = mapped_fixture(source, true);
         fixture.functions[0].ranges[0].end_offset += 7;
-        assert!(convert_file(&fixture.path, &[mapped_view(&fixture, 0)]).is_none());
+        assert!(mapped_coverage(&fixture).is_none());
     }
 
     #[test]
@@ -926,7 +1036,7 @@ mod tests {
         let path = dir.path().join("a.js");
         std::fs::write(&path, "export const a = 1;\n").unwrap();
         let generated = vec![function("", vec![range(0, 500, 1)])];
-        assert!(convert_file(&path, &[direct(0, "file:///a.js", generated)]).is_none());
+        assert!(convert_file(&path, &[direct("file:///a.js", generated)]).is_none());
     }
 
     #[test]
@@ -943,7 +1053,7 @@ mod tests {
             vec![range(0, u32::try_from(total).unwrap(), 1)],
         )];
         assert!(
-            convert_file(&path, &[direct(0, "file:///huge.js", functions)]).is_none(),
+            convert_file(&path, &[direct("file:///huge.js", functions)]).is_none(),
             "convert_file must refuse files above DEFAULT_MAX_READ_BYTES"
         );
     }

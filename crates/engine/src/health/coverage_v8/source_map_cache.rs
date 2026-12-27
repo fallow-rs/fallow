@@ -11,7 +11,7 @@ use srcmap_sourcemap::SourceMap;
 use url::Url;
 
 /// One `source-map-cache` entry of a V8 dump.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Eq, Hash, PartialEq)]
 pub struct SourceMapCacheEntry {
     /// The URL of an external map. Node writes `null` when it loaded the map.
     #[serde(default)]
