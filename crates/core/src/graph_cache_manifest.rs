@@ -42,6 +42,7 @@ pub fn build_graph_cache_manifest(
         graph_build::consumer_checked_entries(config, entry_points, files, workspaces);
     consumer_checked.extend(extra_consumer_checked.iter().copied());
     let mode = graph_cache::GraphCacheMode::new(
+        fallow_extract::cache::CACHE_VERSION,
         resolver_options,
         graph_cache_key::entry_points_hash(
             entry_points,

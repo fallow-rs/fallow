@@ -27,7 +27,7 @@ pub use conversion::{
 };
 pub use store::CacheStore;
 pub use types::{
-    CachedDynamicImport, CachedDynamicImportPattern, CachedExport, CachedImport, CachedMember,
-    CachedModule, CachedReExport, CachedRequireCall, CachedSuppression, DEFAULT_CACHE_MAX_SIZE,
-    DUPLICATION_CACHE_VERSION,
+    CACHE_VERSION, CachedDynamicImport, CachedDynamicImportPattern, CachedExport, CachedImport,
+    CachedMember, CachedModule, CachedReExport, CachedRequireCall, CachedSuppression,
+    DEFAULT_CACHE_MAX_SIZE, DUPLICATION_CACHE_VERSION,
 };

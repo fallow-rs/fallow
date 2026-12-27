@@ -15,8 +15,9 @@
 //! are not test-only. It hashes the parsed tokens, so comments, doc comments
 //! and formatting do not count. It drops each item, field, variant, match arm
 //! and statement that compiles only with `test`, and each `cfg_attr` whose
-//! condition requires `test`. It does not cover the crates that feed the
-//! graph, such as `fallow-extract` and the plugin config code of `fallow-core`.
+//! condition requires `test`. It does not cover the plugin config code of
+//! `fallow-core`. Extraction changes invalidate the graph cache through
+//! `CACHE_VERSION` in `GraphCacheMode`.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +30,7 @@ use syn::{Attribute, Meta, Token};
 use super::GRAPH_CACHE_VERSION;
 
 /// The graph cache version and the source hash that it was decided for.
-const PIN: (u32, &str) = (4055, "247be6739fa75477");
+const PIN: (u32, &str) = (4056, "bcc7428abacb2e29");
 
 #[test]
 #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]

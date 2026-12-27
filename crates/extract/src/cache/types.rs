@@ -17,7 +17,7 @@ use crate::MemberKind;
 /// local function declarations and separate parameter/switch-discriminant scopes.
 /// 4065: exclude React JSX elements inspected via `.props` or `cloneElement` from `jsx_tag_only_import_bindings`.
 /// 4066: mark filesystem read path references as `AssetReference`.
-pub(super) const CACHE_VERSION: u32 = 4066;
+pub const CACHE_VERSION: u32 = 4066;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

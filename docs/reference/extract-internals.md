@@ -283,8 +283,8 @@ Shared extraction result types live in `crates/types/src/extract.rs` and its
   keeps the rule conservative. When such a namespace merges with a value
   export of the same name in the file, its entry stays a value, because a
   value import of the merged name must credit it. `is_type_only` is cached in
-  the extraction cache and in the persisted graph, so a change to this rule
-  bumps both `CACHE_VERSION` and `GRAPH_CACHE_VERSION`.
+  the extraction cache and in the persisted graph. Because the graph cache key
+  includes `CACHE_VERSION`, a change to this rule bumps only `CACHE_VERSION`.
 - A template pipeline that records member accesses for an import binding must
   make narrowing safe structurally, not shape by shape. Namespace-import
   narrowing (and CSS module, enum, and class member crediting) trusts the

@@ -48,7 +48,7 @@ pub use store::{GRAPH_CACHE_FILE, GraphCacheStore};
 /// Never reuse a version number that a published build wrote, even from a
 /// development commit. Git history and the CHANGELOG record the reason for
 /// each bump.
-pub const GRAPH_CACHE_VERSION: u32 = 4055;
+pub const GRAPH_CACHE_VERSION: u32 = 4056;
 
 /// Cached form of a resolved target.
 ///
@@ -947,6 +947,8 @@ pub(crate) mod member_serde {
 /// graph-cache validation explicit and typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct GraphCacheMode {
+    /// Extraction cache version that produced the parsed module facts.
+    extraction_version: u32,
     /// Import resolver and tsconfig-relevant options.
     resolver_options: u64,
     /// Entry point set and reachability root options.
@@ -956,18 +958,26 @@ pub struct GraphCacheMode {
 }
 
 impl GraphCacheMode {
-    /// Build a mode from explicit hash dimensions.
+    /// Build a mode from the extraction cache version and explicit hash dimensions.
     #[must_use]
     pub const fn new(
+        extraction_version: u32,
         resolver_options_hash: u64,
         entry_points_hash: u64,
         plugin_config_hash: u64,
     ) -> Self {
         Self {
+            extraction_version,
             resolver_options: resolver_options_hash,
             entry_points: entry_points_hash,
             plugin_config: plugin_config_hash,
         }
+    }
+
+    /// Extraction cache version recorded for this graph cache entry.
+    #[must_use]
+    pub const fn extraction_version(&self) -> u32 {
+        self.extraction_version
     }
 }
 
@@ -1147,6 +1157,9 @@ impl GraphCacheManifest {
         if self.root != current.root {
             return Some(CacheRejection::RootMismatch);
         }
+        if self.mode.extraction_version != current.mode.extraction_version {
+            return Some(CacheRejection::VersionMismatch);
+        }
         if self.mode != current.mode {
             return Some(CacheRejection::ModeMismatch);
         }
@@ -1190,7 +1203,7 @@ mod tests {
     }
 
     fn mode() -> GraphCacheMode {
-        GraphCacheMode::new(1, 2, 3)
+        GraphCacheMode::new(0, 1, 2, 3)
     }
 
     fn content_hashes(pairs: &[(&str, u64)]) -> FxHashMap<PathBuf, u64> {
@@ -1788,9 +1801,28 @@ mod tests {
         let map = content_hashes(&[("/project/src/a.ts", 10)]);
 
         let cached = manifest(&files, mode(), &map);
-        let current = manifest(&files, GraphCacheMode::new(1, 99, 3), &map);
+        let current = manifest(&files, GraphCacheMode::new(0, 1, 99, 3), &map);
 
         assert!(!cached.matches_inputs(&current));
+        assert_eq!(
+            cached.classify_resolution_mismatch(&current),
+            Some(CacheRejection::ModeMismatch)
+        );
+    }
+
+    #[test]
+    fn manifest_misses_on_another_extraction_version() {
+        let files = vec![file(0, "/project/src/a.ts")];
+        let map = content_hashes(&[("/project/src/a.ts", 10)]);
+
+        let cached = manifest(&files, GraphCacheMode::new(100, 1, 2, 3), &map);
+        let current = manifest(&files, GraphCacheMode::new(101, 1, 2, 3), &map);
+
+        assert!(!cached.matches_inputs(&current));
+        assert_eq!(
+            cached.classify_resolution_mismatch(&current),
+            Some(CacheRejection::VersionMismatch)
+        );
     }
 
     #[test]
