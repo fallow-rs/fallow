@@ -34,7 +34,7 @@ use fallow_types::finding_filter_set::Selection;
 
 use super::audit_base_ref::resolve_audit_base_ref;
 use super::{
-    ProgrammaticResult, dead_code::run_dead_code_for_audit_in_context,
+    HealthInputs, ProgrammaticResult, dead_code::run_dead_code_for_audit_in_context,
     duplication::run_duplication_in_context, health_may_consume_dead_code_artifacts,
     health_may_consume_duplication_report, run_health_in_run, run_health_with_session_artifacts,
     type_aware_config,
@@ -913,7 +913,12 @@ fn run_audit_subanalyses_in_context(
                 .transpose()?,
             complexity: health
                 .then(|| {
-                    run_health_in_run(&subanalysis_options.complexity, side.resolved, side.run)
+                    run_health_in_run(
+                        &subanalysis_options.complexity,
+                        side.resolved,
+                        side.run,
+                        None,
+                    )
                 })
                 .transpose()?,
             unscoped_keys,
@@ -960,6 +965,7 @@ fn run_audit_subanalyses_in_context(
             &subanalysis_options.complexity,
             side.resolved,
             side.run,
+            None,
         )?),
         unscoped_keys,
     })
@@ -1032,6 +1038,7 @@ fn run_shared_dead_code_duplication_audit_subanalyses(
                 &options.complexity,
                 side.resolved,
                 side.run,
+                None,
             )?),
             unscoped_keys: output.unscoped_keys,
         })
@@ -1156,8 +1163,11 @@ fn run_all_audit_subanalyses_with_project_artifacts(
         side.resolved,
         session,
         changed_files,
-        output.dead_code_artifacts,
-        output.duplication_artifacts.map(std::sync::Arc::new),
+        HealthInputs {
+            dead_code: output.dead_code_artifacts,
+            duplication: output.duplication_artifacts.map(std::sync::Arc::new),
+            type_coupling: None,
+        },
     )?;
     Ok(AuditSubanalyses {
         dead_code: Some(output.dead_code),
@@ -1214,8 +1224,11 @@ fn run_dead_code_and_health_with_session(
         resolved,
         session,
         changed_files,
-        dead_code_artifacts,
-        None,
+        HealthInputs {
+            dead_code: dead_code_artifacts,
+            duplication: None,
+            type_coupling: None,
+        },
     )?;
     Ok((dead_code, complexity, unscoped_keys))
 }

@@ -194,6 +194,8 @@ pub struct CombinedOptions {
     pub duplication_options: DuplicationOptions,
     /// Options for the health domain.
     pub health_options: ComplexityOptions,
+    /// Host callback for the verified semantic companion used by health type coupling.
+    pub companion: Option<super::gates::health::TypeCoupling>,
 }
 
 impl CombinedFlags {
@@ -211,6 +213,7 @@ impl Default for CombinedOptions {
             flags: CombinedFlags::ALL_DOMAINS,
             duplication_options: DuplicationOptions::default(),
             health_options: ComplexityOptions::default(),
+            companion: None,
         }
     }
 }

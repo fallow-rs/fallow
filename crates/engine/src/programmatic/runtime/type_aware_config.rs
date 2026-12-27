@@ -70,6 +70,20 @@ pub(super) fn resolves_refinement(analysis: &AnalysisOptions) -> bool {
             || analysis.gates.type_aware_policy == super::gates::TypeAwarePolicy::Configured)
 }
 
+/// Whether a combined host supplies at least one callback for its selected
+/// type-aware sections and opts in to resolving inherited settings.
+pub(super) fn resolves_combined_type_aware(options: &crate::programmatic::CombinedOptions) -> bool {
+    use crate::programmatic::CombinedFlags;
+    let dead_code = options.flags.contains(CombinedFlags::DEAD_CODE);
+    let health = options.flags.contains(CombinedFlags::HEALTH);
+    let has_callback = (dead_code && options.analysis.semantic_refinement.is_some())
+        || (health && options.companion.is_some());
+    has_callback
+        && (options.analysis.type_aware.enabled.is_some()
+            || options.analysis.gates.type_aware_policy
+                == super::gates::TypeAwarePolicy::Configured)
+}
+
 /// Validate against the resolved selection before reading inherited settings.
 pub(super) fn reads_refinement(
     analysis: &AnalysisOptions,
@@ -97,6 +111,26 @@ pub(super) fn resolve_for_host(
 ) -> ProgrammaticResult<()> {
     if reads_refinement(analysis, run)? {
         analysis.type_aware = resolved_options(run)?;
+    }
+    Ok(())
+}
+
+/// Resolve inherited type-aware settings for a combined host using the
+/// callbacks available for its planned dead-code and health sections.
+pub(super) fn resolve_for_combined_host(
+    options: &mut crate::programmatic::CombinedOptions,
+    run: &ResolvedRun,
+) -> ProgrammaticResult<()> {
+    use crate::resolved_run::AnalysisSlot;
+    use fallow_config::PlannedAnalysis;
+    let runs = |kind| matches!(run.analysis(kind), AnalysisSlot::Runs(_));
+    let dead_code = runs(PlannedAnalysis::DeadCode);
+    let health = runs(PlannedAnalysis::Health);
+    let reads = run
+        .validate_type_aware_selection(dead_code, health)
+        .map_err(|message| ProgrammaticError::new(message, 2).with_code("FALLOW_INVALID_INPUT"))?;
+    if reads && resolves_combined_type_aware(options) {
+        options.analysis.type_aware = resolved_options(run)?;
     }
     Ok(())
 }

@@ -96,7 +96,9 @@ pub fn serialize_combined_programmatic_json(
                 .as_ref()
                 .and_then(|section| section.output.meta.as_ref())
                 .and_then(|meta| meta.type_aware.clone()),
-            health_type_aware: None,
+            health_type_aware: health
+                .as_ref()
+                .and_then(|section| section.type_aware.clone()),
             workspace_diagnostics,
             next_steps,
             telemetry_analysis_run_id: telemetry_analysis_run_id.as_deref(),

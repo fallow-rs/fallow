@@ -356,7 +356,7 @@ impl ProgrammaticHealthRunner for EngineHealthRunner {
             )?;
             let mut health = derive_programmatic_health_execution_options(&resolved, options);
             health.flags = health.flags.with(HealthExecutionFlags::STANDALONE);
-            run_programmatic_health_on_engine(&resolved, options, &health, &run)
+            run_programmatic_health_on_engine(&resolved, options, &health, &run, None)
         })
     }
 
@@ -386,6 +386,7 @@ fn run_programmatic_health_on_engine(
     options: &ComplexityOptions,
     health_options: &crate::health::HealthExecutionOptions<'_>,
     run: &ResolvedRun,
+    type_coupling: Option<fallow_types::envelope::TypeAwareMeta>,
 ) -> ProgrammaticResult<ProgrammaticHealthRun> {
     let health = run::runnable(run, PlannedAnalysis::Health)?;
     let loaded = crate::health::UngroupedHealthSession::load(health_options, &health)
@@ -411,6 +412,7 @@ fn run_programmatic_health_on_engine(
     let stale = crate::ignore_list_notes::health_ignore_diagnostics(&result.config, loaded.files());
     result.workspace_diagnostics.extend(stale);
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
+    result.type_aware_meta = type_coupling;
 
     Ok(programmatic_health_run_from_engine_result(
         result,
@@ -463,6 +465,15 @@ fn programmatic_health_run_from_engine_result<GroupResolver>(
     }
 }
 
+/// Optional pre-computed artifacts and semantic metadata passed into a
+/// shared-session health run.
+#[derive(Default)]
+pub(super) struct HealthInputs {
+    pub(super) dead_code: Option<DeadCodeAnalysisArtifacts>,
+    pub(super) duplication: Option<std::sync::Arc<DuplicationReport>>,
+    pub(super) type_coupling: Option<fallow_types::envelope::TypeAwareMeta>,
+}
+
 #[cfg(test)]
 pub(super) fn run_health_with_session(
     options: &ComplexityOptions,
@@ -470,7 +481,13 @@ pub(super) fn run_health_with_session(
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<PathBuf>>,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
-    run_health_with_session_artifacts(options, resolved, session, changed_files, None, None)
+    run_health_with_session_artifacts(
+        options,
+        resolved,
+        session,
+        changed_files,
+        HealthInputs::default(),
+    )
 }
 
 pub(super) fn run_health_with_session_artifacts(
@@ -478,11 +495,13 @@ pub(super) fn run_health_with_session_artifacts(
     resolved: &ProgrammaticAnalysisContext,
     session: &AnalysisSession,
     changed_files: Option<&FxHashSet<PathBuf>>,
-    pre_computed_analysis: Option<DeadCodeAnalysisArtifacts>,
-    pre_computed_duplication: Option<std::sync::Arc<DuplicationReport>>,
+    inputs: HealthInputs,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
     crate::programmatic::validate_complexity_options(options)?;
-    let health_options = derive_programmatic_health_execution_options(resolved, options);
+    let mut health_options = derive_programmatic_health_execution_options(resolved, options);
+    if let Some(meta) = inputs.type_coupling.as_ref() {
+        health_options.analysis_identity = meta.identity.clone().unwrap_or_default();
+    }
     let workspace_roots = workspace_roots_for_session(resolved, session)?;
     let host_provider = options.analysis.runtime_coverage_provider.map(|analyze| {
         crate::programmatic::extensions::HostCoverageProvider {
@@ -494,19 +513,20 @@ pub(super) fn run_health_with_session_artifacts(
         Some(provider) => provider,
         None => &crate::programmatic::extensions::ExtensionCoverageProvider,
     };
-    let result = crate::health::run_ungrouped_health_with_session_artifacts_and_provider(
+    let mut result = crate::health::run_ungrouped_health_with_session_artifacts_and_provider(
         crate::health::SessionHealthInputs {
             options: &health_options,
             ws_roots: workspace_roots,
             session,
             changed_files: changed_files.map(|files| files.iter().cloned().collect()),
-            pre_computed_analysis,
-            pre_computed_duplication,
+            pre_computed_analysis: inputs.dead_code,
+            pre_computed_duplication: inputs.duplication,
             provider,
         },
     )
     .map_err(|error| programmatic_health_error("health", error))?;
     resolved.record_changed_since_from_runner(result.changed_files_analyzed.as_deref());
+    result.type_aware_meta = inputs.type_coupling;
 
     Ok(assemble_health_programmatic_output(
         options,
@@ -715,15 +735,20 @@ pub(super) fn run_health_in_run(
     options: &ComplexityOptions,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
+    type_coupling: Option<fallow_types::envelope::TypeAwareMeta>,
 ) -> ProgrammaticResult<HealthProgrammaticOutput> {
     crate::programmatic::validate_complexity_options(options)?;
     crate::programmatic::analysis_context::ensure_options_not_cancelled(
         &options.analysis,
         "health analysis",
     )?;
-    let health_options = derive_programmatic_health_execution_options(resolved, options);
-    let health = resolved
-        .install(|| run_programmatic_health_on_engine(resolved, options, &health_options, run))?;
+    let mut health_options = derive_programmatic_health_execution_options(resolved, options);
+    if let Some(meta) = type_coupling.as_ref() {
+        health_options.analysis_identity = meta.identity.clone().unwrap_or_default();
+    }
+    let health = resolved.install(|| {
+        run_programmatic_health_on_engine(resolved, options, &health_options, run, type_coupling)
+    })?;
     Ok(assemble_health_programmatic_output(options, health))
 }
 

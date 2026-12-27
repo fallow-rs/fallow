@@ -745,8 +745,11 @@ fn run_health_with_session_artifacts_accepts_retained_dead_code_analysis() {
                 &resolved,
                 &session,
                 None,
-                Some(artifacts),
-                None,
+                HealthInputs {
+                    dead_code: Some(artifacts),
+                    duplication: None,
+                    type_coupling: None,
+                },
             )
         })
         .expect("health succeeds");
@@ -1397,8 +1400,11 @@ fn combined_health_dead_exports_drop_after_type_aware_refinement() {
                     &resolved,
                     &session,
                     None,
-                    Some(artifacts),
-                    None,
+                    HealthInputs {
+                        dead_code: Some(artifacts),
+                        duplication: None,
+                        type_coupling: None,
+                    },
                 )
             })
             .expect("health succeeds"),

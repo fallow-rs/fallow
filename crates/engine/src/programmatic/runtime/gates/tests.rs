@@ -455,3 +455,203 @@ fn health_min_score_uses_score_range_to_pass_skip_or_fail() {
         assert_eq!(super::min_score_unjudged(Some(&gates)), expected_unjudged);
     }
 }
+
+#[test]
+fn combined_health_decides_on_the_type_coupling_evidence() {
+    use crate::programmatic::{
+        CombinedFlags, CombinedOptions, run_combined, serialize_combined_programmatic_json,
+    };
+    use fallow_config::TypeAwareRequire::{BestEffort, Complete};
+    use fallow_types::envelope::TypeAwareMeta;
+    use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticCompleteness};
+
+    fn meta(completeness: SemanticCompleteness) -> TypeAwareMeta {
+        TypeAwareMeta {
+            identity: Some(SemanticAnalysisIdentity {
+                completeness,
+                ..Default::default()
+            }),
+            executed: true,
+            ..Default::default()
+        }
+    }
+
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.gates.findings_gate = false;
+    analysis.semantic_refinement =
+        Some(|_, _, _, _| Ok(Some(meta(SemanticCompleteness::Complete))));
+
+    let failed_coupling: super::health::TypeCoupling = |_, _, _| {
+        Err(fallow_output::ProgrammaticError::new("coupling failed", 2)
+            .with_code("FALLOW_TYPE_AWARE_FAILED"))
+    };
+    let evidences: [(&str, super::health::TypeCoupling); 3] = [
+        ("complete", |_, _, _| {
+            Ok(meta(SemanticCompleteness::Complete))
+        }),
+        ("partial", |_, _, _| Ok(meta(SemanticCompleteness::Partial))),
+        ("failed", failed_coupling),
+    ];
+
+    for flags in [
+        CombinedFlags::HEALTH,
+        CombinedFlags::HEALTH.with(CombinedFlags::DUPLICATION),
+        CombinedFlags::HEALTH.with(CombinedFlags::DEAD_CODE),
+    ] {
+        for (evidence_kind, companion) in evidences {
+            for policy in [BestEffort, Complete] {
+                let mut options = CombinedOptions {
+                    analysis: analysis.clone(),
+                    flags,
+                    companion: Some(companion),
+                    ..Default::default()
+                };
+                options.analysis.type_aware.require = policy;
+                let outcome = run_combined(&options);
+                if evidence_kind == "failed" && policy == Complete {
+                    assert_eq!(outcome.expect_err("required coupling failure").exit_code, 2);
+                    continue;
+                }
+                let report = serialize_combined_programmatic_json(outcome.expect("combined run"))
+                    .expect("report");
+                let health_meta = &report["_meta"]["health"]["type_aware"];
+                assert!(
+                    health_meta.is_object(),
+                    "{flags:?} {evidence_kind} {policy:?}: {report}"
+                );
+                let expected_policy = if policy == Complete {
+                    "complete"
+                } else {
+                    "best-effort"
+                };
+                assert_eq!(health_meta["required_completeness"], expected_policy);
+                if evidence_kind == "failed" {
+                    assert!(
+                        health_meta["warnings"]
+                            .as_array()
+                            .is_some_and(|warnings| !warnings.is_empty()),
+                        "{health_meta}"
+                    );
+                }
+                match (policy, evidence_kind) {
+                    (Complete, "complete") => {
+                        assert_eq!(report["exit_code"], 0, "{report}");
+                        assert_eq!(
+                            report["gate_outcomes"]["type-aware-require"]["status"], "pass",
+                            "{report}"
+                        );
+                    }
+                    (Complete, "partial") => {
+                        assert_eq!(report["exit_code"], 1, "{report}");
+                        assert_eq!(
+                            report["gate_outcomes"]["type-aware-require"]["status"], "fail",
+                            "{report}"
+                        );
+                    }
+                    (BestEffort, _) => {
+                        assert_eq!(report["exit_code"], 0, "{report}");
+                        assert!(report["gate_outcomes"].get("type-aware-require").is_none());
+                    }
+                    (Complete, _) => unreachable!(),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn combined_without_health_or_type_aware_skips_coupling_companion() {
+    use crate::programmatic::{CombinedFlags, CombinedOptions, run_combined};
+    use fallow_config::TypeAwareRequire::Complete;
+    use fallow_types::envelope::TypeAwareMeta;
+    use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticCompleteness};
+
+    let (_dir, mut analysis) = project();
+    analysis.type_aware.enabled = Some(true);
+    analysis.gates.findings_gate = false;
+    analysis.semantic_refinement = Some(|_, _, _, _| {
+        Ok(Some(TypeAwareMeta {
+            identity: Some(SemanticAnalysisIdentity {
+                completeness: SemanticCompleteness::Complete,
+                ..Default::default()
+            }),
+            executed: true,
+            ..Default::default()
+        }))
+    });
+
+    let fail_if_called: super::health::TypeCoupling = |_, _, _| {
+        Err(
+            fallow_output::ProgrammaticError::new("unexpected coupling call", 2)
+                .with_code("FALLOW_TYPE_AWARE_FAILED"),
+        )
+    };
+
+    let mut no_health = CombinedOptions {
+        analysis: analysis.clone(),
+        flags: CombinedFlags::DEAD_CODE,
+        companion: Some(fail_if_called),
+        ..Default::default()
+    };
+    no_health.analysis.type_aware.require = Complete;
+    assert_eq!(
+        run_combined(&no_health).expect("dead-code only").exit_code,
+        0
+    );
+
+    let mut disabled = CombinedOptions {
+        analysis,
+        flags: CombinedFlags::HEALTH,
+        companion: Some(fail_if_called),
+        ..Default::default()
+    };
+    disabled.analysis.type_aware.enabled = Some(false);
+    assert_eq!(run_combined(&disabled).expect("disabled").exit_code, 0);
+}
+
+#[test]
+fn combined_health_only_host_resolves_configured_type_aware_without_dead_code_callback() {
+    use crate::programmatic::{
+        CombinedFlags, CombinedOptions, run_combined, serialize_combined_programmatic_json,
+    };
+    use fallow_types::envelope::TypeAwareMeta;
+    use fallow_types::semantic::{SemanticAnalysisIdentity, SemanticCompleteness};
+
+    let (dir, mut analysis) = project();
+    fs::write(
+        dir.path().join(".fallowrc.json"),
+        r#"{"typeAware":{"enabled":true,"require":"complete"}}"#,
+    )
+    .expect("config");
+    analysis.gates.findings_gate = false;
+    analysis.gates.type_aware_policy = super::TypeAwarePolicy::Configured;
+
+    let options = CombinedOptions {
+        analysis,
+        flags: CombinedFlags::HEALTH,
+        companion: Some(|_, _, _| {
+            Ok(TypeAwareMeta {
+                identity: Some(SemanticAnalysisIdentity {
+                    completeness: SemanticCompleteness::Complete,
+                    ..Default::default()
+                }),
+                executed: true,
+                ..Default::default()
+            })
+        }),
+        ..Default::default()
+    };
+    let report =
+        serialize_combined_programmatic_json(run_combined(&options).expect("health-only run"))
+            .expect("report");
+    assert_eq!(report["exit_code"], 0, "{report}");
+    assert_eq!(
+        report["gate_outcomes"]["type-aware-require"]["status"], "pass",
+        "{report}"
+    );
+    assert_eq!(
+        report["_meta"]["health"]["type_aware"]["required_completeness"],
+        "complete"
+    );
+}

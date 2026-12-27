@@ -1389,11 +1389,24 @@ fn combined_type_aware_gate_outcome(
 }
 
 /// Whether the combined run asked for the type-aware completeness gate at all,
-/// read from the same config the exit path resolves it from.
+/// preferring the resolved section metadata over the raw project config.
 fn combined_type_aware_requested(
     check_result: Option<&CheckResult>,
     health_result: Option<&HealthResult>,
 ) -> bool {
+    let resolved = [
+        check_result
+            .and_then(|result| result.type_aware_meta.as_ref())
+            .and_then(|meta| meta.required_completeness),
+        health_result
+            .and_then(|result| result.type_aware_meta.as_ref())
+            .and_then(|meta| meta.required_completeness),
+    ];
+    if resolved.iter().any(Option::is_some) {
+        return resolved.contains(&Some(
+            fallow_types::semantic::SemanticCompletenessRequirement::Complete,
+        ));
+    }
     check_result
         .map(|result| result.config.type_aware.require)
         .or_else(|| health_result.map(|result| result.config.type_aware.require))

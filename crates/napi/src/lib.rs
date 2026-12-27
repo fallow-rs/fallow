@@ -1182,6 +1182,7 @@ fn combined_task(args: Value, env: EnvSnapshot) -> napi::Result<ProgrammaticTask
             INCLUDE_ENTRY_EXPORTS: value.include_entry_exports.unwrap_or(false),
             SHOW_CASCADE: value.show_cascade.unwrap_or(false),
         })),
+        companion: Some(fallow_type_aware::programmatic_coupling),
         ..Default::default()
     };
     Ok(ProgrammaticTask::new(move || {
