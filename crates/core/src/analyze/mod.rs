@@ -18,6 +18,7 @@ mod duplicate_export_aliases;
 mod duplicate_prop_shape;
 mod dynamic_segment_name_conflict;
 mod effect;
+mod finding_confidence;
 mod gitignored_targets;
 mod graph_confidence;
 mod iconify;
@@ -705,6 +706,7 @@ pub(crate) fn find_dead_code_full(
         graph_confidence::GraphConfidenceContext::for_run(graph, modules, &diagnostics, config)
             .with_incomplete_peer_manifests(incomplete_peer_manifests)
             .annotate(&mut results);
+        finding_confidence::annotate(&mut results, graph, modules, &config.root);
     }
 
     results.sort_with(|tasks| {

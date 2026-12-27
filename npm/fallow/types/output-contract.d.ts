@@ -2513,6 +2513,17 @@ export type AuditIntroduced = boolean
  */
 export type ReachabilityCaveat = ("incomplete-file-analysis" | "incomplete-import-graph" | "incomplete-peer-dependencies")
 /**
+ * How sure fallow is that a finding is correct.
+ */
+export type FindingConfidence = ("high" | "low")
+/**
+ * Why a finding has low confidence.
+ *
+ * The set is open. A newer version can write a reason that this version does
+ * not know. Treat such a value as one more reason, not as an error.
+ */
+export type ConfidenceReason = ("generated_file" | "off_graph_consumer_dir" | string)
+/**
  * How a consumer references a deprecated export.
  */
 export type DeprecatedConsumerKind = ("named-import" | "default-import" | "namespace-import" | "re-export" | "dynamic-import" | "side-effect-import")
@@ -7478,6 +7489,16 @@ effective_severity?: (EffectiveSeverity | null)
  * the removal of a caveated finding as low confidence.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
@@ -7558,6 +7579,16 @@ reachability_caveats?: ReachabilityCaveat[]
  * breaks these imports. Absent when no such file imports the export.
  */
 test_importers?: (TestImporters | null)
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * The reachable files outside the production scope that import an export.
@@ -7648,6 +7679,16 @@ reachability_caveats?: ReachabilityCaveat[]
  * `remove-export` action is not auto-fixable when the field is present.
  */
 test_importers?: (TestImporters | null)
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors
@@ -33110,6 +33151,16 @@ effective_severity?: (EffectiveSeverity | null)
  * the removal of a caveated finding as low confidence.
  */
 reachability_caveats?: ReachabilityCaveat[]
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
@@ -33203,6 +33254,16 @@ reachability_caveats?: ReachabilityCaveat[]
  * breaks these imports. Absent when no such file imports the export.
  */
 test_importers?: (TestImporters | null)
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * Wire-shape envelope for an [`UnusedExport`] finding consumed under the
@@ -33293,6 +33354,16 @@ reachability_caveats?: ReachabilityCaveat[]
  * `remove-export` action is not auto-fixable when the field is present.
  */
 test_importers?: (TestImporters | null)
+/**
+ * `low` when `confidence_reasons` has an entry. Absent means `high`. The
+ * value does not change the severity or the exit code.
+ */
+confidence?: (FindingConfidence | null)
+/**
+ * The reasons for a low confidence, in a fixed order. Absent when there
+ * is none. The set is open: accept a value that you do not know.
+ */
+confidence_reasons?: ConfidenceReason[]
 }
 /**
  * Wire-shape envelope for a [`PrivateTypeLeak`] finding. Mirrors

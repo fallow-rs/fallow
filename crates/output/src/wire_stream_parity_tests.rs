@@ -10,8 +10,8 @@ use fallow_types::duplication::{
 };
 use fallow_types::envelope::{BaselineMatch, RegressionResult, RegressionStatus};
 use fallow_types::output_dead_code::{
-    EffectiveSeverity, PropDrillingChainFinding, ReachabilityCaveat, TestImporters,
-    UnusedExportFinding, UnusedFileFinding,
+    ConfidenceReason, EffectiveSeverity, FindingConfidence, PropDrillingChainFinding,
+    ReachabilityCaveat, TestImporters, UnusedExportFinding, UnusedFileFinding,
 };
 use fallow_types::results::{
     AnalysisResults, PropDrillHop, PropDrillingChain, StaleSuppression, SuppressionOrigin,
@@ -78,6 +78,15 @@ fn sample_results_with_f1_tail(root: &Path) -> AnalysisResults {
         .push(UnusedFileFinding::with_actions(UnusedFile {
             path: root.join("src/orphan.ts"),
         }));
+    let mut low = UnusedFileFinding::with_actions(UnusedFile {
+        path: root.join("fixtures/__generated__/client.ts"),
+    });
+    low.confidence_reasons = vec![
+        ConfidenceReason::GeneratedFile,
+        ConfidenceReason::OffGraphConsumerDir,
+    ];
+    low.confidence = FindingConfidence::from_reasons(&low.confidence_reasons);
+    results.unused_files.push(low);
     results.unused_exports.push(export);
     results.stale_suppressions.push(StaleSuppression {
         path: root.join("src/lib.ts"),
