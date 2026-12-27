@@ -103,11 +103,20 @@ unsafe impl Allocator for CountingAllocator {
     }
 
     unsafe fn realloc(&mut self, ptr: *mut u8, new_size: usize) -> *mut u8 {
-        // SAFETY: the caller passes a null pointer or a live pointer of this
-        // allocator, so it came from `RustAllocator`.
+        if new_size == 0 {
+            if !ptr.is_null() {
+                // SAFETY: the caller passes a live pointer of this allocator.
+                unsafe { self.dealloc(ptr) };
+            }
+            return std::ptr::null_mut();
+        }
+        if ptr.is_null() {
+            return self.alloc(new_size);
+        }
+        // SAFETY: `ptr` is non-null and the caller passes a live pointer of
+        // this allocator, so it came from `RustAllocator`.
         let old = unsafe { Self::size_of(ptr) };
-        // SAFETY: the caller passes a pointer of this allocator, so it came
-        // from `RustAllocator`.
+        // SAFETY: `ptr` is non-null and came from `RustAllocator`.
         let new_ptr = unsafe { RustAllocator.realloc(ptr, new_size) };
         if !new_ptr.is_null() {
             Self::remove(old);
@@ -152,6 +161,31 @@ mod tests {
             CountingAllocator::in_use(),
             before,
             "the drop of the runtime must free each counted byte"
+        );
+    }
+
+    #[test]
+    fn realloc_to_zero_subtracts_freed_bytes_from_in_use() {
+        use rquickjs::allocator::Allocator;
+
+        let before = CountingAllocator::in_use();
+        let mut alloc = CountingAllocator;
+        let ptr = alloc.alloc(4096);
+        assert!(!ptr.is_null(), "allocation must succeed");
+        assert!(
+            CountingAllocator::in_use() >= before + 4096,
+            "alloc must add the allocated size to IN_USE"
+        );
+        // SAFETY: `ptr` is a live allocation returned by `CountingAllocator::alloc`.
+        let after_realloc = unsafe { alloc.realloc(ptr, 0) };
+        assert!(
+            after_realloc.is_null(),
+            "realloc(ptr, 0) frees ptr and returns null"
+        );
+        assert_eq!(
+            CountingAllocator::in_use(),
+            before,
+            "realloc(ptr, 0) must subtract the freed bytes from IN_USE"
         );
     }
 }

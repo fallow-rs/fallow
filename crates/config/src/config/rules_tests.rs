@@ -660,19 +660,24 @@ fn partial_rules_all_fields_json() {
 }
 
 #[test]
-fn rules_config_json_roundtrip() {
+fn rules_config_json_wire_names_and_roundtrip() {
     let rules = RulesConfig {
         unused_files: Severity::Warn,
         unused_exports: Severity::Off,
         type_only_dependencies: Severity::Error,
         ..RulesConfig::default()
     };
-    let json = serde_json::to_string(&rules).unwrap();
-    let restored: RulesConfig = serde_json::from_str(&json).unwrap();
+    let value = serde_json::to_value(&rules).unwrap();
+    assert_eq!(value["unused-file"], "warn");
+    assert_eq!(value["unused-export"], "off");
+    assert_eq!(value["type-only-dependency"], "error");
+    assert_eq!(value["unused-dependency"], "error");
+
+    let restored: RulesConfig = serde_json::from_value(value).unwrap();
     assert_eq!(restored.unused_files, Severity::Warn);
     assert_eq!(restored.unused_exports, Severity::Off);
     assert_eq!(restored.type_only_dependencies, Severity::Error);
-    assert_eq!(restored.unused_dependencies, Severity::Error); // default
+    assert_eq!(restored.unused_dependencies, Severity::Error);
 }
 
 /// The cap changes exactly the kinds of the list and no other rule.

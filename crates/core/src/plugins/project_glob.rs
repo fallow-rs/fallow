@@ -89,8 +89,11 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         .split('/')
         .filter(|segment| !segment.is_empty() && *segment != ".")
         .collect();
+    // Resolve the root once. A symlink in the literal base, or a symlinked
+    // file or directory in the walk, can point out of the project.
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if rest.is_empty() {
-        if walk_root.exists() {
+        if walk_root.exists() && resolves_inside(&walk_root, &root) {
             expansion.paths.push(walk_root);
         }
         return expansion;
@@ -98,9 +101,6 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
     if !walk_root.is_dir() {
         return expansion;
     }
-    // Resolve the root once. A symlink in the literal base, or a symlinked
-    // directory in the walk, can point out of the project.
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if !resolves_inside(&walk_root, &root) {
         return expansion;
     }
@@ -122,17 +122,18 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
     let max_depth = (!rest.iter().any(|segment| segment.contains("**"))).then_some(rest.len());
 
     let mut builder = fallow_config::source_walk_builder(&walk_root, move |entry| {
-        if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+        if entry.depth() == 0 {
             return true;
         }
-        if PRUNED_DIRS
-            .iter()
-            .any(|name| entry.file_name() == std::ffi::OsStr::new(name))
+        if entry.file_type().is_some_and(|kind| kind.is_dir())
+            && PRUNED_DIRS
+                .iter()
+                .any(|name| entry.file_name() == std::ffi::OsStr::new(name))
         {
             return false;
         }
-        // A real directory below an accepted directory is inside the
-        // root, so only a symlink needs the canonical check.
+        // Any real entry below an accepted directory stays inside `root`, so
+        // only a symlink (file or directory) needs the canonical check.
         !entry.path_is_symlink() || resolves_inside(entry.path(), &root)
     });
     builder
@@ -327,6 +328,43 @@ mod tests {
         assert_eq!(relative(root, &expansion), vec!["apps/a/vitest.config.ts"]);
         // Only `apps/a` and its config: the walk reads nothing in the target.
         assert_eq!(expansion.visited, 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_does_not_return_a_file_symlink_that_points_out_of_the_root() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let outside = tempfile::tempdir().expect("tempdir");
+        let root = temp.path();
+        touch(root, "apps/a/vitest.config.ts");
+        touch(root, "real/internal.config.ts");
+        touch(outside.path(), "secret.config.ts");
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.config.ts"),
+            root.join("apps/a/escape.config.ts"),
+        )
+        .expect("create outside file symlink");
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.config.ts"),
+            root.join("apps/escape-literal.config.ts"),
+        )
+        .expect("create outside literal file symlink");
+        std::os::unix::fs::symlink(
+            root.join("real/internal.config.ts"),
+            root.join("apps/a/internal.config.ts"),
+        )
+        .expect("create inside file symlink");
+
+        let expansion = expand(root, "apps/**/*.config.ts", root);
+        assert_eq!(
+            relative(root, &expansion),
+            vec!["apps/a/internal.config.ts", "apps/a/vitest.config.ts"]
+        );
+        assert!(
+            expand(root, "apps/escape-literal.config.ts", root)
+                .paths
+                .is_empty()
+        );
     }
 
     /// One directory can hold very many files, so the limit counts files too.

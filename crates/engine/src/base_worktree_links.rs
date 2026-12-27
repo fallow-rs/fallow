@@ -217,7 +217,7 @@ fn workspace_target(
 fn workspace_link_relative(entry: &Path, root: &Path) -> Option<PathBuf> {
     let text = fs::read_link(entry).ok()?;
     let parent = entry.parent()?;
-    let lexical = normalize(&parent.join(text));
+    let lexical = fallow_io::path_guard::lexically_normalized(&parent.join(text));
     if !lexical
         .strip_prefix(root)
         .is_ok_and(|inside| !in_dependencies(inside))
@@ -331,21 +331,6 @@ fn in_dependencies(relative: &Path) -> bool {
     relative
         .components()
         .any(|part| part.as_os_str() == "node_modules")
-}
-
-/// `path` without `.` and with each `..` applied to the name before it.
-fn normalize(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            other => result.push(other),
-        }
-    }
-    result
 }
 
 /// Create the managed directory `destination` with a marker and the links

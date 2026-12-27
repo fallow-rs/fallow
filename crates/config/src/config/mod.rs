@@ -1763,13 +1763,17 @@ mod tests {
     }
 
     #[test]
-    fn public_packages_serialize_roundtrip() {
+    fn public_packages_serialize_wire_key_and_roundtrip() {
         let config = FallowConfig {
             public_packages: vec!["@myorg/shared-lib".to_string()],
             ..FallowConfig::default()
         };
-        let json = serde_json::to_string(&config).unwrap();
-        let restored: FallowConfig = serde_json::from_str(&json).unwrap();
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            value["publicPackages"],
+            serde_json::json!(["@myorg/shared-lib"])
+        );
+        let restored: FallowConfig = serde_json::from_value(value).unwrap();
         assert_eq!(restored.public_packages, vec!["@myorg/shared-lib"]);
     }
 }

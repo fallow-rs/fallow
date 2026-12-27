@@ -249,17 +249,8 @@ fn record_entry_size_counts_the_sibling_cache_directory() {
     );
 }
 
-/// The resolver tests read the real env var tier, so they skip when the
-/// developer shell sets it.
-fn size_env_is_set() -> bool {
-    std::env::var(AUDIT_CACHE_MAX_SIZE_ENV).is_ok()
-}
-
 #[test]
 fn the_config_key_sets_the_cap_and_a_flag_wins_over_it() {
-    if size_env_is_set() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
         tmp.path().join(".fallowrc.json"),
@@ -267,17 +258,29 @@ fn the_config_key_sets_the_cap_and_a_flag_wins_over_it() {
     )
     .unwrap();
 
-    let from_config = super::super::resolve_cache_limits(
+    let from_config = super::super::limits::resolve_cache_limits_with_env(
         tmp.path(),
         None,
         false,
         super::super::CacheLimitFlags::default(),
+        |_| None,
     );
     assert_eq!(from_config.size.mb, 7);
     assert_eq!(from_config.size.source, CacheLimitSource::Config);
     assert_eq!(from_config.size.max_bytes, Some(7 * MB));
 
-    let from_flag = super::super::resolve_cache_limits(
+    let from_env = super::super::limits::resolve_cache_limits_with_env(
+        tmp.path(),
+        None,
+        false,
+        super::super::CacheLimitFlags::default(),
+        |name| (name == AUDIT_CACHE_MAX_SIZE_ENV).then(|| "12".to_owned()),
+    );
+    assert_eq!(from_env.size.mb, 12);
+    assert_eq!(from_env.size.source, CacheLimitSource::Env);
+    assert_eq!(from_env.size.max_bytes, Some(12 * MB));
+
+    let from_flag = super::super::limits::resolve_cache_limits_with_env(
         tmp.path(),
         None,
         false,
@@ -285,6 +288,7 @@ fn the_config_key_sets_the_cap_and_a_flag_wins_over_it() {
             max_age_days: None,
             max_size_mb: Some(0),
         },
+        |name| (name == AUDIT_CACHE_MAX_SIZE_ENV).then(|| "12".to_owned()),
     );
     assert_eq!(from_flag.size.source, CacheLimitSource::Flag);
     assert_eq!(from_flag.size.max_bytes, None);
@@ -292,15 +296,13 @@ fn the_config_key_sets_the_cap_and_a_flag_wins_over_it() {
 
 #[test]
 fn the_default_cap_applies_without_a_setting() {
-    if size_env_is_set() {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
-    let limits = super::super::resolve_cache_limits(
+    let limits = super::super::limits::resolve_cache_limits_with_env(
         tmp.path(),
         None,
         false,
         super::super::CacheLimitFlags::default(),
+        |_| None,
     );
     assert_eq!(limits.size.mb, DEFAULT_AUDIT_CACHE_MAX_SIZE_MB);
     assert_eq!(limits.size.source, CacheLimitSource::Default);

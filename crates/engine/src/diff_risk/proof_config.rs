@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::config_chain::ConfigChain;
 use super::config_change::rel_path;
-use super::policy_witness::{KeySide, normalize, pack_base};
+use super::policy_witness::{KeySide, pack_base};
 
 /// The rule kind text that both proof producer kinds contain.
 pub const PROOF_PRODUCER_KIND: &str = "proof-producer";
@@ -113,7 +113,11 @@ fn pack_paths(side: &KeySide, dir: &Path) -> Vec<PathBuf> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|pack| Some(normalize(&dir.join(pack.as_str()?))))
+        .filter_map(|pack| {
+            Some(fallow_io::path_guard::lexically_normalized(
+                &dir.join(pack.as_str()?),
+            ))
+        })
         .collect()
 }
 

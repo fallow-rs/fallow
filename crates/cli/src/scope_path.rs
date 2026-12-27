@@ -190,9 +190,6 @@ mod tests {
     fn rejects_outside_root() {
         let root = fixture_root();
         let outside = root.parent().expect("root has a parent").to_path_buf();
-        if outside == root {
-            return;
-        }
         let err = resolve_scope_path(&root, &outside).unwrap_err();
         assert!(err.contains("outside the project root"), "{err}");
     }

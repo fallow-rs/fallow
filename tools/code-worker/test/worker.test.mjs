@@ -60,8 +60,20 @@ function runWorker(configPath, root, options = {}) {
     child.stderr.on("data", (chunk) => {
       stderr += chunk;
     });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, frames, noise, stderr }));
+    let timer = options.timeoutMs
+      ? setTimeout(() => {
+          child.kill("SIGKILL");
+          reject(new Error(`worker timed out after ${options.timeoutMs}ms`));
+        }, options.timeoutMs)
+      : null;
+    child.on("error", (err) => {
+      if (timer) clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (timer) clearTimeout(timer);
+      resolve({ code, frames, noise, stderr });
+    });
     child.stdin.write(
       `${JSON.stringify({
         n: nonce,
@@ -499,6 +511,39 @@ test("eval_failed error frame includes tracked inputs including missing ctx.fs p
       missingEntry && missingEntry.sha256 === null,
       `expected missing demo-settings.json with null sha256: ${JSON.stringify(errorFrame.inputs)}`,
     );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ctx.fs.glob rejects inverted character ranges cleanly and avoids catastrophic backtracking", async () => {
+  const dir = makeTempProject();
+  try {
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "src", `${"a".repeat(40)}.ts`), "export const a = 1;\n");
+    const deepSegments = Array.from({ length: 12 }, () => "a").join("/");
+    fs.mkdirSync(path.join(dir, deepSegments), { recursive: true });
+    fs.writeFileSync(path.join(dir, deepSegments, "leaf.ts"), "export const b = 2;\n");
+
+    const configPath = path.join(dir, "fallow.config.ts");
+    fs.writeFileSync(
+      configPath,
+      `export default async (ctx) => {
+  const inverted = await ctx.fs.glob("src/[z-a]*.ts");
+  const negatedInverted = await ctx.fs.glob("src/[!z-a]*.ts");
+  const starBacktrack = await ctx.fs.glob("src/*a*a*a*a*a*a*a*a*a*a*a*a*b.ts");
+  const dirBacktrack = await ctx.fs.glob("**/**/**/**/**/**/**/**/missing.ts");
+  return {
+    entry: [...inverted, "|", ...negatedInverted, "|", ...starBacktrack, "|", ...dirBacktrack],
+  };
+};
+`,
+    );
+    const { code, frames } = await runWorker(configPath, dir, { timeoutMs: 5000 });
+    assert.equal(code, 0);
+    const result = frames.find((f) => f.kind === "eval_result");
+    assert.ok(result, `expected eval_result frame without SyntaxError: ${JSON.stringify(frames)}`);
+    assert.deepEqual(result.config.entry, ["|", `src/${"a".repeat(40)}.ts`, "|", "|"]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

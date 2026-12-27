@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn missing_subcommand_help_also_hides_rejected_globals() {
-        if Cli::command().find_subcommand("coverage").is_none() {
+        if !crate::ext_dispatch::COVERAGE_LINKED {
             return;
         }
         let err = filtered_missing_subcommand_error(["coverage"])

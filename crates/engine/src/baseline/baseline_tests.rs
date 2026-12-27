@@ -768,18 +768,26 @@ pub(super) fn make_health_finding_with(
 }
 
 #[test]
-fn health_baseline_roundtrip() {
+fn health_baseline_json_wire_shape_and_roundtrip() {
     let root = PathBuf::from("/project");
     let findings = vec![make_health_finding(&root, "parseExpression", 42)];
     let baseline = HealthBaselineData::from_findings(&findings, &[], &[], &root);
-    let json = serde_json::to_string(&baseline).unwrap();
-    let deserialized: HealthBaselineData = serde_json::from_str(&json).unwrap();
+    let value = serde_json::to_value(&baseline).unwrap();
+    assert_eq!(
+        value["identity_finding_counts"]["src/utils.ts\0parseExpression"]["complexity_high"]["count"],
+        1
+    );
+    assert!(
+        value["anchors"]["src/utils.ts\0parseExpression"].is_object(),
+        "anchors must record the complexity violation anchor on the wire"
+    );
+
+    let deserialized: HealthBaselineData = serde_json::from_value(value).unwrap();
     assert_eq!(
         deserialized.identity_finding_counts["src/utils.ts\0parseExpression"]["complexity_high"]
             .count,
         1
     );
-    assert!(json.contains("parseExpression"));
 }
 
 #[test]

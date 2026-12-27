@@ -301,24 +301,9 @@ pub fn resolve_git_hooks_dir(cwd: &Path) -> Result<PathBuf, ChangedFilesError> {
         )));
     }
     let base = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    Ok(normalize_lexically(&base.join(trimmed)))
-}
-
-/// Remove `.` and `..` components without touching the file system, for a
-/// path whose last folders may not exist yet.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+    Ok(fallow_io::path_guard::lexically_normalized(
+        &base.join(trimmed),
+    ))
 }
 
 /// Resolve the canonical git common directory and toplevel for `cwd` with

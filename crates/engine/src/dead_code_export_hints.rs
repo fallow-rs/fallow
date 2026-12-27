@@ -373,7 +373,12 @@ fn alias_folder(dir: &Path, alias: &str) -> Option<PathBuf> {
             .flat_map(|(prefix_len, target)| {
                 paths
                     .base_dirs()
-                    .map(move |base| (prefix_len, normalize(&base.join(&target))))
+                    .map(move |base| {
+                        (
+                            prefix_len,
+                            fallow_io::path_guard::lexically_normalized(&base.join(&target)),
+                        )
+                    })
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -385,21 +390,6 @@ fn alias_folder(dir: &Path, alias: &str) -> Option<PathBuf> {
             .map(|(_, folder)| folder)
             .find(|folder| folder.is_dir())
     })
-}
-
-/// Remove the `.` and `..` components of a path without a file system read.
-fn normalize(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 fn read_jsonc(path: &Path) -> Option<Value> {

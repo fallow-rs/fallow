@@ -1678,15 +1678,17 @@ fn zone_not_in_rules_is_unrestricted() {
 }
 
 #[test]
-fn boundary_preset_json_roundtrip() {
-    let presets = [
-        BoundaryPreset::Layered,
-        BoundaryPreset::Hexagonal,
-        BoundaryPreset::FeatureSliced,
-        BoundaryPreset::Bulletproof,
+fn boundary_preset_json_wire_names() {
+    let cases = [
+        (BoundaryPreset::Layered, "\"layered\""),
+        (BoundaryPreset::Hexagonal, "\"hexagonal\""),
+        (BoundaryPreset::FeatureSliced, "\"feature-sliced\""),
+        (BoundaryPreset::Bulletproof, "\"bulletproof\""),
+        (BoundaryPreset::DeepModules, "\"deep-modules\""),
     ];
-    for preset in presets {
+    for (preset, wire) in cases {
         let json = serde_json::to_string(&preset).unwrap();
+        assert_eq!(json, wire);
         let restored: BoundaryPreset = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, preset);
     }

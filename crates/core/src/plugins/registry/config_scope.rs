@@ -1,7 +1,9 @@
 //! The manifests that the packages of one config file count as used for.
 
 use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use fallow_io::path_guard::lexically_normalized;
 use std::sync::{Arc, RwLock};
 
 use rayon::prelude::*;
@@ -275,7 +277,7 @@ pub fn credit_config_package(
     config_path: &Path,
     project_root: &Path,
 ) {
-    let config_path = normalize_lexically(config_path);
+    let config_path = lexically_normalized(config_path);
     let Some(package_dir) = nearest_package_dir(&config_path, project_root) else {
         return;
     };
@@ -330,26 +332,10 @@ pub(super) fn scope_config_dependencies(
     if !has_credit || !scopes_config_dependencies(plugin) {
         return;
     }
-    let config_path = normalize_lexically(config_path);
+    let config_path = lexically_normalized(config_path);
     if let Some(package_dir) = nearest_package_dir(&config_path, project_root) {
         scope_package_dependencies(plugin_result, package_dir, project_root);
     }
-}
-
-/// Remove the `.` and `..` parts of `path` without a read of the disk. A
-/// script can name a config by a path such as `../b/.prettierrc.json`.
-fn normalize_lexically(path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other),
-        }
-    }
-    normalized
 }
 
 /// Move the shared credit of `plugin_result` to the manifest of `package_dir`
@@ -537,7 +523,7 @@ impl<'a> TsconfigLoader<'a> {
     }
 
     fn load(&self, path: &Path) -> Option<Arc<serde_json::Value>> {
-        let key = normalize_lexically(path);
+        let key = lexically_normalized(path);
         if let Ok(cache) = self.parsed.read()
             && let Some(cached) = cache.get(&key)
         {
@@ -559,7 +545,7 @@ impl<'a> TsconfigLoader<'a> {
 }
 
 fn canonical_key(path: &Path) -> PathBuf {
-    fallow_io::canonical_cache::canonicalize(path).unwrap_or_else(|_| normalize_lexically(path))
+    fallow_io::canonical_cache::canonicalize(path).unwrap_or_else(|_| lexically_normalized(path))
 }
 
 fn canonical_nearest_package_dir(
@@ -604,7 +590,7 @@ fn seed_tsconfig_queue(
     let mut explicit_targets: FxHashSet<PathBuf> = FxHashSet::default();
 
     let mut enqueue = |path: &Path| {
-        let normalized = normalize_lexically(path);
+        let normalized = lexically_normalized(path);
         if visited.insert(loader.canonical_key(&normalized)) {
             frontier.push(normalized);
         }
