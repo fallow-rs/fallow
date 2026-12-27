@@ -1,6 +1,7 @@
 pub mod coverage;
 #[cfg(test)]
 mod coverage_caller_tests;
+mod coverage_format;
 mod coverage_inputs;
 mod coverage_license;
 mod coverage_rows;

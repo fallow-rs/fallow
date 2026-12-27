@@ -1,5 +1,4 @@
-use std::ffi::OsStr;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{collections::BTreeMap, fs};
@@ -17,6 +16,7 @@ use rustc_hash::FxHashMap;
 use srcmap_sourcemap::{GeneratedLocation, GeneratedOffsetLookup, SourceMap};
 use tempfile::TempDir;
 
+use super::coverage_format::looks_like_istanbul;
 use super::coverage_inputs;
 use super::coverage_sidecar::signature_path;
 use crate::exit_codes::{
@@ -607,14 +607,17 @@ fn prepare_single_coverage_source(
     inner_iterations: &mut InnerIterationIndex,
     index: usize,
 ) -> Result<(), String> {
-    if looks_like_istanbul(path) {
+    let json = coverage_inputs::read_coverage_file(path);
+    if looks_like_istanbul(path, json.as_deref().ok()) {
         sources.push(CoverageSource::Istanbul {
             path: path.to_string_lossy().into_owned(),
         });
         return Ok(());
     }
+    let dump: V8CoverageDump = serde_json::from_str(&json?)
+        .map_err(|err| coverage_inputs::parse_error("v8", path, &err))?;
     let Some((remapped_path, residual_path)) =
-        preprocess_v8_coverage_file(root, path, temp_dir, inner_iterations, index)?
+        preprocess_v8_coverage_file(root, dump, temp_dir, inner_iterations, index)?
     else {
         sources.push(CoverageSource::V8 {
             path: path.to_string_lossy().into_owned(),
@@ -634,14 +637,11 @@ fn prepare_single_coverage_source(
 
 fn preprocess_v8_coverage_file(
     root: &Path,
-    path: &Path,
+    dump: V8CoverageDump,
     temp_dir: &mut Option<TempDir>,
     inner_iterations: &mut InnerIterationIndex,
     index: usize,
 ) -> Result<Option<coverage_inputs::PreparedDump>, String> {
-    let json = coverage_inputs::read_coverage_file(path)?;
-    let dump: V8CoverageDump = serde_json::from_str(&json)
-        .map_err(|err| coverage_inputs::parse_error("v8", path, &err))?;
     let cache = dump
         .source_map_cache
         .as_ref()
@@ -794,9 +794,19 @@ fn remap_script_with_source_map(
     let mut residual_functions = Vec::new();
 
     let base = source_map_base_dir(&script.url, entry.url.as_deref());
-    let resolve = |source: &str| resolve_original_source(source, base.as_deref(), Some(root));
+    let mut paths = FxHashMap::default();
+    let mut resolve = |index| {
+        paths
+            .entry(index)
+            .or_insert_with(|| {
+                let path =
+                    resolve_original_source(sourcemap.source(index), base.as_deref(), Some(root))?;
+                Some(dunce::canonicalize(&path).unwrap_or(path))
+            })
+            .clone()
+    };
     for function in &script.functions {
-        match remap_function(function, &sourcemap, &positions, &resolve) {
+        match remap_function(function, &sourcemap, &positions, &mut resolve) {
             Some(mapped) => remapped.push(mapped),
             None => residual_functions.push(function.clone()),
         }
@@ -933,11 +943,11 @@ fn remap_function(
     function: &fallow_v8_coverage::FunctionCoverage,
     sourcemap: &SourceMap,
     positions: &GeneratedPositionLookup<'_>,
-    resolve_source: &dyn Fn(&str) -> Option<PathBuf>,
+    resolve_source: &mut impl FnMut(u32) -> Option<PathBuf>,
 ) -> Option<RemappedFunction> {
     let outer = function.ranges.first().copied()?;
     let start_lookup = positions.original_position_for_offset(sourcemap, outer.start_offset)?;
-    let path = resolve_source(sourcemap.source(start_lookup.source))?;
+    let path = resolve_source(start_lookup.source)?;
     let end_lookup = positions
         .original_position_for_offset(sourcemap, outer.end_offset)
         .filter(|lookup| lookup.source == start_lookup.source);
@@ -956,7 +966,7 @@ fn remap_function(
         .unwrap_or_else(|| "(anonymous)".to_owned());
 
     Some(RemappedFunction {
-        path: dunce::canonicalize(&path).unwrap_or(path),
+        path,
         name,
         decl: Location {
             start: Position {
@@ -1059,44 +1069,6 @@ fn write_istanbul_coverage_file(
     })
 }
 
-fn looks_like_istanbul(path: &Path) -> bool {
-    if let Ok(json) = coverage_inputs::read_coverage_file(path)
-        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&json)
-    {
-        return is_istanbul_coverage_json(&value);
-    }
-
-    path.file_name()
-        .and_then(OsStr::to_str)
-        .is_some_and(|name| name == "coverage-final.json")
-}
-
-fn is_istanbul_coverage_json(value: &serde_json::Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-
-    if object
-        .get("result")
-        .is_some_and(serde_json::Value::is_array)
-    {
-        return false;
-    }
-
-    if object.is_empty() {
-        return true;
-    }
-
-    object.values().any(|entry| {
-        let Some(entry) = entry.as_object() else {
-            return false;
-        };
-        ["path", "statementMap", "fnMap", "branchMap", "s", "f", "b"]
-            .into_iter()
-            .all(|key| entry.contains_key(key))
-    })
-}
-
 /// Verify the Ed25519 signature of the resolved sidecar binary against
 /// `BINARY_SIGNING_VERIFY_KEY`. Runs on every spawn so file-system tampering
 /// between install and spawn cannot substitute a malicious binary.
@@ -1166,7 +1138,7 @@ fn run_sidecar(
     })?;
 
     if let Some(stdin) = child.take_stdin() {
-        write_sidecar_request(stdin, request)?;
+        write_sidecar_request(BufWriter::with_capacity(64 * 1024, stdin), request)?;
     }
 
     let output_data = child.wait_with_output().map_err(|err| {
@@ -1671,12 +1643,14 @@ mod tests {
 
     #[test]
     fn detects_istanbul_file_by_name() {
-        assert!(looks_like_istanbul(
-            PathBuf::from("coverage-final.json").as_path()
+        let root = make_temp_dir("coverage-missing");
+        let istanbul = prepare_coverage_sources(&root, &root.join("coverage-final.json"))
+            .expect("use the Istanbul filename when the read fails");
+        assert!(matches!(
+            &*istanbul.sources,
+            [CoverageSource::Istanbul { .. }]
         ));
-        assert!(!looks_like_istanbul(
-            PathBuf::from("coverage.json").as_path()
-        ));
+        assert!(prepare_coverage_sources(&root, &root.join("coverage.json")).is_err());
     }
 
     #[test]
@@ -1895,24 +1869,22 @@ mod tests {
         std::fs::create_dir_all(&root)
             .unwrap_or_else(|err| panic!("failed to create temp dir: {err}"));
         let coverage = root.join("prod-coverage.json");
-        std::fs::write(
-            &coverage,
-            serde_json::json!({
-                "src/app.ts": {
-                    "path": "src/app.ts",
-                    "statementMap": {},
-                    "fnMap": {},
-                    "branchMap": {},
-                    "s": {},
-                    "f": {},
-                    "b": {}
-                }
-            })
-            .to_string(),
-        )
-        .unwrap_or_else(|err| panic!("failed to write {}: {err}", coverage.display()));
+        let json = serde_json::json!({
+            "src/app.ts": {
+                "path": "src/app.ts",
+                "statementMap": {},
+                "fnMap": {},
+                "branchMap": {},
+                "s": {},
+                "f": {},
+                "b": {}
+            }
+        })
+        .to_string();
+        std::fs::write(&coverage, &json)
+            .unwrap_or_else(|err| panic!("failed to write {}: {err}", coverage.display()));
 
-        assert!(looks_like_istanbul(&coverage));
+        assert!(looks_like_istanbul(&coverage, Some(&json)));
 
         let prepared = prepare_coverage_sources(&root, &coverage)
             .unwrap_or_else(|err| panic!("failed to collect coverage sources: {err}"));
@@ -1931,10 +1903,11 @@ mod tests {
         std::fs::create_dir_all(&root)
             .unwrap_or_else(|err| panic!("failed to create temp dir: {err}"));
         let coverage = root.join("coverage-final.json");
-        std::fs::write(&coverage, serde_json::json!({ "result": [] }).to_string())
+        let json = r#"{"result":[]}"#;
+        std::fs::write(&coverage, json)
             .unwrap_or_else(|err| panic!("failed to write {}: {err}", coverage.display()));
 
-        assert!(!looks_like_istanbul(&coverage));
+        assert!(!looks_like_istanbul(&coverage, Some(json)));
 
         let prepared = prepare_coverage_sources(&root, &coverage)
             .unwrap_or_else(|err| panic!("failed to collect coverage sources: {err}"));
@@ -3461,9 +3434,17 @@ mod tests {
     /// source characters that the UTF-16 offset lookups walked.
     fn remap_chars_walked(root: &Path, functions: usize) -> (usize, usize, usize) {
         let mut generated = String::from("const smile = \"é\";\n");
+        let sources = ["even.ts", "odd.ts"];
+        let mut mappings = String::new();
         let mut starts = Vec::with_capacity(functions);
         let mut utf16_len = generated.encode_utf16().count();
         for i in 0..functions {
+            // Alternate between the two sources and advance a line after each pair.
+            mappings.push_str(match i {
+                0 => ";AAAA",
+                _ if i.is_multiple_of(2) => ";ADCA",
+                _ => ";ACAA",
+            });
             starts.push(utf16_len);
             let line = format!("function f{i}() {{}}\n");
             utf16_len += line.len();
@@ -3490,13 +3471,11 @@ mod tests {
                 "functions": ranges,
             }))
             .unwrap_or_else(|err| panic!("failed to build script coverage: {err}"));
-        // Each generated function line maps to the next line of the original.
-        let mappings = format!(";AAAA{}", ";AACA".repeat(functions.saturating_sub(1)));
         let entry: super::SourceMapCacheEntry = serde_json::from_value(serde_json::json!({
             "url": "bundle.js.map",
             "data": {
                 "version": 3,
-                "sources": ["../src/app.ts"],
+                "sources": sources,
                 "names": [],
                 "mappings": mappings
             }
@@ -3504,10 +3483,13 @@ mod tests {
         .unwrap_or_else(|err| panic!("failed to build source map entry: {err}"));
 
         super::UTF16_CHARS_WALKED.with(|walked| walked.set(0));
-        let remapped = super::remap_script_with_source_map(root, &script, &entry)
-            .map_or(0, |mapped| mapped.functions.len());
+        let remapped =
+            super::remap_script_with_source_map(root, &script, &entry).expect("remap both sources");
+        for (index, function) in remapped.functions.iter().enumerate() {
+            assert!(function.path.ends_with(sources[index % 2]));
+        }
         let walked = super::UTF16_CHARS_WALKED.with(std::cell::Cell::get);
-        (remapped, walked, generated.chars().count())
+        (remapped.functions.len(), walked, generated.chars().count())
     }
 
     #[test]
