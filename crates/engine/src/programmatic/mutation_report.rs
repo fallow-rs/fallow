@@ -462,7 +462,7 @@ pub fn report_relative_path(file: &str) -> Result<&Path, fallow_output::Programm
         })
     {
         return Err(report_input_error(
-            "The report path must be inside the project root.",
+            "The report path is not inside the project root.",
         ));
     }
     Ok(relative)

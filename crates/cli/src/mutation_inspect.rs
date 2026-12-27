@@ -344,10 +344,11 @@ mod tests {
     fn inspect_rejects_other_documents_unknown_ids_and_escaping_paths() {
         let error = parse_saved_report(br#"{"kind":"health","mutants":[]}"#).unwrap_err();
         assert!(
-            error.message.contains("`health` document"),
+            error.message.contains("invalid document kind"),
             "{}",
             error.message
         );
+        assert!(!error.message.contains("health"), "{}", error.message);
 
         let report = parse_saved_report(&report_json("m1", (0, 1), "ab")).unwrap();
         let error = inspect(&report, "m2", Path::new("/"), &AuthoredDocument::new()).unwrap_err();
