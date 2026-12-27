@@ -2309,3 +2309,348 @@ fn saved_bare_combined_report_preserves_group_by_in_markdown() {
         );
     }
 }
+
+fn extract_first_dup_id(text: &str) -> Option<String> {
+    let pos = text.find("dup:")?;
+    let candidate = &text[pos..];
+    let len = candidate
+        .bytes()
+        .skip(4)
+        .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        .count();
+    (len > 0).then(|| candidate[..4 + len].to_owned())
+}
+
+fn codeclimate_clone_assignments(json_text: &str) -> Vec<(String, u64, u64, String)> {
+    let rows: serde_json::Value = serde_json::from_str(json_text).expect("parse codeclimate JSON");
+    rows.as_array()
+        .expect("codeclimate rows")
+        .iter()
+        .map(|row| {
+            let path = row["location"]["path"]
+                .as_str()
+                .expect("location path")
+                .to_owned();
+            let begin = row["location"]["lines"]["begin"]
+                .as_u64()
+                .expect("begin line");
+            let end = row["location"]["lines"]["end"].as_u64().expect("end line");
+            let description = row["description"].as_str().expect("description");
+            let id = extract_first_dup_id(description).expect("clone id in description");
+            (path, begin, end, id)
+        })
+        .collect()
+}
+
+fn pr_comment_clone_assignments(markdown: &str) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = markdown
+        .lines()
+        .filter(|line| line.contains("clone group dup:"))
+        .map(|line| {
+            let columns: Vec<&str> = line.split('|').map(str::trim).collect();
+            let location = columns[3].to_owned();
+            let description = columns[4].to_owned();
+            (location, description)
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn review_github_clone_assignments(json_text: &str) -> Vec<(String, u64, String)> {
+    let envelope: serde_json::Value =
+        serde_json::from_str(json_text).expect("parse review-github JSON");
+    let mut rows = Vec::new();
+    for comment in envelope["comments"].as_array().expect("review comments") {
+        let path = comment["path"].as_str().expect("comment path").to_owned();
+        let line = comment["line"].as_u64().expect("comment line");
+        let body = comment["body"].as_str().expect("comment body");
+        for body_line in body.lines() {
+            if body_line.contains("clone group dup:") {
+                rows.push((path.clone(), line, body_line.to_owned()));
+            }
+        }
+    }
+    rows.sort();
+    rows
+}
+
+#[test]
+fn a_saved_report_without_fragments_keeps_the_clone_ids() {
+    let root = workspace_fixture("tests/fixtures/duplicate-code");
+    let json = run(
+        &root,
+        &analysis_args(Some("duplication"), &root, "json", &["--no-fragments"]),
+    );
+    assert!(
+        matches!(json.status.code(), Some(0 | 1)),
+        "duplication --no-fragments failed: {}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let saved_envelope: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("parse no-fragments JSON");
+    for finding in saved_envelope["findings"]
+        .as_array()
+        .expect("findings array")
+    {
+        if finding["rule"] != "code-duplication" {
+            continue;
+        }
+        for instance in finding["details"]["instances"]
+            .as_array()
+            .expect("clone instances")
+        {
+            assert!(
+                instance
+                    .get("fragment")
+                    .and_then(serde_json::Value::as_str)
+                    .is_none_or(str::is_empty),
+                "saved --no-fragments report must omit source fragments: {instance}"
+            );
+        }
+    }
+
+    let saved_dir = tempfile::tempdir().expect("saved report tempdir");
+    let saved_path = saved_dir.path().join("no-fragments.json");
+    std::fs::write(&saved_path, &json.stdout).expect("write saved report");
+
+    for format in ["codeclimate", "pr-comment-github", "review-github"] {
+        let direct = run(
+            &root,
+            &analysis_args(Some("duplication"), &root, format, &[]),
+        );
+        assert!(
+            matches!(direct.status.code(), Some(0 | 1)),
+            "direct {format} failed: {}",
+            String::from_utf8_lossy(&direct.stderr)
+        );
+        let saved = run(
+            &root,
+            &[
+                "report".to_owned(),
+                "--from".to_owned(),
+                saved_path.display().to_string(),
+                "--root".to_owned(),
+                root.display().to_string(),
+                "--quiet".to_owned(),
+                "--format".to_owned(),
+                format.to_owned(),
+            ],
+        );
+        assert!(
+            saved.status.success(),
+            "saved {format} failed: {}",
+            String::from_utf8_lossy(&saved.stderr)
+        );
+        let direct_text = String::from_utf8_lossy(&direct.stdout);
+        let saved_text = String::from_utf8_lossy(&saved.stdout);
+        match format {
+            "codeclimate" => {
+                let direct_rows = codeclimate_clone_assignments(&direct_text);
+                let saved_rows = codeclimate_clone_assignments(&saved_text);
+                assert!(!direct_rows.is_empty(), "direct codeclimate must emit ids");
+                assert_eq!(
+                    saved_rows, direct_rows,
+                    "saved codeclimate without fragments must keep each clone id at its location"
+                );
+            }
+            "pr-comment-github" => {
+                let direct_rows = pr_comment_clone_assignments(&direct_text);
+                let saved_rows = pr_comment_clone_assignments(&saved_text);
+                assert!(!direct_rows.is_empty(), "direct pr-comment must emit ids");
+                assert_eq!(
+                    saved_rows, direct_rows,
+                    "saved pr-comment-github without fragments must keep each clone id at its location"
+                );
+            }
+            "review-github" => {
+                let direct_rows = review_github_clone_assignments(&direct_text);
+                let saved_rows = review_github_clone_assignments(&saved_text);
+                assert!(
+                    !direct_rows.is_empty(),
+                    "direct review-github must emit ids"
+                );
+                assert_eq!(
+                    saved_rows, direct_rows,
+                    "saved review-github without fragments must keep each clone id at its location"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn write_saved_clone_id_variant(saved_dir: &Path, raw_json: &[u8], label: &str) -> PathBuf {
+    let mut envelope: serde_json::Value =
+        serde_json::from_slice(raw_json).expect("parse duplication JSON");
+    let findings = envelope["findings"].as_array_mut().expect("findings array");
+    let mut updated = 0usize;
+    for finding in findings {
+        if finding["rule"] != "code-duplication" {
+            continue;
+        }
+        let details = finding["details"]
+            .as_object_mut()
+            .expect("code-duplication details object");
+        match label {
+            "missing" => {
+                details.remove("fingerprint");
+            }
+            "v3-short" => {
+                details.insert(
+                    "fingerprint".to_owned(),
+                    serde_json::Value::String(format!(
+                        "dup:{:08x}",
+                        0x1234_5678_u32 + updated as u32
+                    )),
+                );
+            }
+            "duplicate-v4" => {
+                details.insert(
+                    "fingerprint".to_owned(),
+                    serde_json::Value::String("dup:0123456789abcdef".to_owned()),
+                );
+            }
+            _ => unreachable!(),
+        }
+        updated += 1;
+    }
+    assert!(
+        updated >= 2,
+        "fixture must report at least two clone groups"
+    );
+    let saved_path = saved_dir.join(format!("{label}.json"));
+    std::fs::write(
+        &saved_path,
+        serde_json::to_vec(&envelope).expect("encode JSON"),
+    )
+    .expect("write saved report");
+    saved_path
+}
+
+fn render_saved_clone_id_fallback(
+    root: &Path,
+    saved_dir: &Path,
+    raw_json: &[u8],
+    label: &str,
+    expected_count: usize,
+    expected_12_line_id: &str,
+) -> String {
+    let saved_path = write_saved_clone_id_variant(saved_dir, raw_json, label);
+    let saved = run(
+        root,
+        &[
+            "report".to_owned(),
+            "--from".to_owned(),
+            saved_path.display().to_string(),
+            "--root".to_owned(),
+            root.display().to_string(),
+            "--quiet".to_owned(),
+            "--format".to_owned(),
+            "codeclimate".to_owned(),
+        ],
+    );
+    assert!(
+        saved.status.success(),
+        "saved {label} codeclimate failed: {}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&saved.stdout).into_owned();
+    let assignments = codeclimate_clone_assignments(&stdout);
+    assert_eq!(
+        assignments.len(),
+        expected_count,
+        "{label} must keep the same finding count as direct run"
+    );
+    let mut group_28_ids = std::collections::BTreeSet::new();
+    let mut group_12_ids = std::collections::BTreeSet::new();
+    for (_, begin, end, id) in &assignments {
+        assert!(
+            fallow_config::is_valid_ignored_clone_key(&format!("{id}:2")),
+            "{label} must emit v4 clone ids, got {id}"
+        );
+        assert_ne!(
+            id, "dup:0123456789abcdef",
+            "{label} must not keep a duplicate saved clone id"
+        );
+        if *end - *begin + 1 == 28 {
+            group_28_ids.insert(id.clone());
+        } else {
+            group_12_ids.insert(id.clone());
+        }
+    }
+    assert_eq!(
+        group_28_ids.len(),
+        1,
+        "{label} instances of the 28-line group must share one computed id"
+    );
+    assert_eq!(
+        group_12_ids.len(),
+        1,
+        "{label} instances of the 12-line group must share one computed id"
+    );
+    assert_eq!(
+        group_12_ids.iter().next().expect("12-line id"),
+        expected_12_line_id,
+        "{label} must compute the direct v4 id for the 12-line clone group"
+    );
+    assert_ne!(
+        group_28_ids, group_12_ids,
+        "{label} distinct clone groups must compute distinct v4 ids"
+    );
+    stdout
+}
+
+#[test]
+fn a_saved_report_without_v4_clone_ids_computes_them() {
+    let root = workspace_fixture("tests/fixtures/duplicate-code");
+    let json = run(
+        &root,
+        &analysis_args(Some("duplication"), &root, "json", &[]),
+    );
+    assert!(
+        matches!(json.status.code(), Some(0 | 1)),
+        "duplication json failed: {}",
+        String::from_utf8_lossy(&json.stderr)
+    );
+    let direct = run(
+        &root,
+        &analysis_args(Some("duplication"), &root, "codeclimate", &[]),
+    );
+    assert!(
+        matches!(direct.status.code(), Some(0 | 1)),
+        "direct codeclimate failed: {}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    let direct_assignments =
+        codeclimate_clone_assignments(&String::from_utf8_lossy(&direct.stdout));
+    let expected_12_line_id = direct_assignments
+        .iter()
+        .find(|(_, begin, end, _)| *begin == 1 && *end == 12)
+        .map(|(_, _, _, id)| id.clone())
+        .expect("12-line clone id in direct output");
+
+    let saved_dir = tempfile::tempdir().expect("saved report tempdir");
+    let missing = render_saved_clone_id_fallback(
+        &root,
+        saved_dir.path(),
+        &json.stdout,
+        "missing",
+        direct_assignments.len(),
+        &expected_12_line_id,
+    );
+    for label in ["v3-short", "duplicate-v4"] {
+        let stdout = render_saved_clone_id_fallback(
+            &root,
+            saved_dir.path(),
+            &json.stdout,
+            label,
+            direct_assignments.len(),
+            &expected_12_line_id,
+        );
+        assert_eq!(
+            stdout, missing,
+            "{label} must fall back to the same computed codeclimate output as missing ids"
+        );
+    }
+}

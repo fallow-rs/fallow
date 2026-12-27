@@ -84,6 +84,31 @@ pub(super) fn saved_clone_group_flags(
         .collect()
 }
 
+/// The v4 clone id of each saved clone group, in report order.
+///
+/// Returns `None` when any group has no `fingerprint`, uses a non-v4 format, or
+/// duplicates another group's id, so the caller computes ids from the report
+/// instead.
+pub(super) fn saved_clone_fingerprints(
+    envelope: &serde_json::Value,
+    pointer: &str,
+) -> Option<Vec<String>> {
+    let groups = envelope.pointer(pointer)?.get("clone_groups")?.as_array()?;
+    let mut seen =
+        rustc_hash::FxHashSet::with_capacity_and_hasher(groups.len(), rustc_hash::FxBuildHasher);
+    let mut fingerprints = Vec::with_capacity(groups.len());
+    for group in groups {
+        let fingerprint = group.get("fingerprint")?.as_str()?;
+        if !fallow_config::is_valid_ignored_clone_key(&format!("{fingerprint}:2"))
+            || !seen.insert(fingerprint)
+        {
+            return None;
+        }
+        fingerprints.push(fingerprint.to_owned());
+    }
+    Some(fingerprints)
+}
+
 /// Annotate the dead-code findings of a saved section: the audit flag of each
 /// stale suppression, then the owner group.
 pub(super) fn annotate_saved_dead_code(
