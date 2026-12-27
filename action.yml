@@ -99,7 +99,7 @@ inputs:
     required: false
     default: ${{ github.token }}
   branded-token:
-    description: 'Post PR comments, check runs and reviews as the Fallow app (branded) when the workflow grants `permissions: id-token: write`. The action requests the branded token only on pull_request events when `comment`, `check-run`, or `review-comments` is true. `auto` (default) falls back to github-token silently when id-token is unavailable. `true` does the same, but logs one notice for the fallback. `false` always posts with github-token.'
+    description: 'Post PR comments, check runs and reviews as the Fallow app (branded) when the workflow grants `permissions: id-token: write`. The action requests the branded token only on pull_request events when `comment`, `check-run`, or `review-comments` is true. Each surface falls back to github-token when the broker does not grant its write permission. `auto` (default) falls back to github-token silently when id-token is unavailable. `true` does the same, but logs one notice for the fallback. `false` always posts with github-token.'
     required: false
     default: 'auto'
   broker-url:
@@ -612,6 +612,7 @@ runs:
       env:
         BRANDED_TOKEN: ${{ inputs.branded-token }}
         BROKER_URL: ${{ inputs.broker-url }}
+        BROKER_STICKY_COMMENT: ${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix') }}
       run: bash "${GITHUB_ACTION_PATH}/action/scripts/broker-token.sh"
 
     # `restore-keys` are literal string-prefix matches, so `inputs.root` cannot
@@ -842,7 +843,7 @@ runs:
         steps.analyze.outputs.findings != ''
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
+        GH_TOKEN: ${{ steps.fallow-token.outputs.branded_pr == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         GH_REPO: ${{ github.repository }}
         FALLOW_COMMAND: ${{ steps.analyze.outputs.command }}
@@ -883,7 +884,7 @@ runs:
             github.event_name == 'pull_request'))
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
+        GH_TOKEN: ${{ steps.fallow-token.outputs.branded_checks == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}
         EVENT_NAME: ${{ github.event_name }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
@@ -968,7 +969,7 @@ runs:
         steps.analyze.outputs.findings != ''
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.fallow-token.outputs.token || inputs.github-token }}
+        GH_TOKEN: ${{ steps.fallow-token.outputs.branded_pr == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_REPO: ${{ github.repository }}

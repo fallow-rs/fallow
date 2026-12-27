@@ -2009,11 +2009,23 @@ BROKER_WORK=$(mktemp -d)
 mkdir -p "$BROKER_WORK/bin"
 cat > "$BROKER_WORK/bin/curl" <<'CURL'
 #!/usr/bin/env bash
-case "$*" in *"--data @-"*) cat > /dev/null ;; esac
+case "$*" in
+  *"--data @-"*)
+    if [ -n "${BROKER_REQ_CAPTURE:-}" ]; then
+      cat > "$BROKER_REQ_CAPTURE"
+    else
+      cat > /dev/null
+    fi
+    ;;
+esac
 case "$*" in
   *"/v1/ci/github-token"*)
     [ "${FAKE_BROKER:-ok}" = "ok" ] || exit 28
-    printf '%s' '{"data":{"token":"branded-token"}}' ;;
+    if [ -n "${FAKE_BROKER_RESPONSE:-}" ]; then
+      printf '%s' "$FAKE_BROKER_RESPONSE"
+    else
+      printf '%s' '{"data":{"token":"branded-token"}}'
+    fi ;;
   *) printf '%s' '{"value":"oidc-token"}' ;;
 esac
 CURL
@@ -2022,21 +2034,32 @@ chmod +x "$BROKER_WORK/bin/curl"
 run_broker() {
   BROKER_OUTPUT="$BROKER_WORK/output"
   BROKER_ENV="$BROKER_WORK/env"
+  BROKER_STDOUT_FILE="$BROKER_WORK/stdout"
+  BROKER_REQ_FILE="$BROKER_WORK/request.json"
   : > "$BROKER_OUTPUT"
   : > "$BROKER_ENV"
+  : > "$BROKER_STDOUT_FILE"
+  rm -f "$BROKER_REQ_FILE"
   BROKER_STDERR=$(
     PATH="$BROKER_WORK/bin:$PATH" \
       GITHUB_OUTPUT="$BROKER_OUTPUT" \
       GITHUB_ENV="$BROKER_ENV" \
+      BROKER_REQ_CAPTURE="$BROKER_REQ_FILE" \
       ACTIONS_ID_TOKEN_REQUEST_URL="https://token.example/?x=1" \
       ACTIONS_ID_TOKEN_REQUEST_TOKEN="request-token" \
-      env "$@" bash "$SCRIPTS_DIR/broker-token.sh" 2>&1 > /dev/null
+      env "$@" bash "$SCRIPTS_DIR/broker-token.sh" 2>&1 > "$BROKER_STDOUT_FILE"
   )
   BROKER_EXIT=$?
+  BROKER_STDOUT=$(cat "$BROKER_STDOUT_FILE")
 }
 
+# Backward compatibility: older brokers omit data.permissions and grant both
+# pull_requests and checks.
 run_broker FAKE_BROKER="ok"
 assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: a minted token sets the step output"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=true" "broker: omitted permissions grants branded_pr"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=true" "broker: omitted permissions grants branded_checks"
+assert_contains "$(cat "$BROKER_OUTPUT")" "token=branded-token" "broker: a minted token emits token output"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=true" \
   "broker: a minted token reaches later steps"
 # The reason line is always written, so a branded run clears the cause that an
@@ -2046,6 +2069,115 @@ if grep -qx "FALLOW_TOKEN_FALLBACK_REASON=" "$BROKER_ENV"; then
 else
   fail "broker: a minted token clears the fallback cause" "no empty FALLOW_TOKEN_FALLBACK_REASON line"
 fi
+assert_json_value "$(cat "$BROKER_REQ_FILE")" '.stickyComment' "false" \
+  "broker: unset BROKER_STICKY_COMMENT sends stickyComment false"
+
+# Request body sends stickyComment matching BROKER_STICKY_COMMENT.
+run_broker BROKER_STICKY_COMMENT="true" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"pull_requests":"write","checks":"write"}}}'
+assert_json_value "$(cat "$BROKER_REQ_FILE")" '.token' "oidc-token" \
+  "broker: request body carries the OIDC token"
+assert_json_value "$(cat "$BROKER_REQ_FILE")" '.stickyComment' "true" \
+  "broker: BROKER_STICKY_COMMENT=true sends stickyComment true"
+assert_json_value "$(cat "$BROKER_REQ_FILE")" '.stickyComment | type' "boolean" \
+  "broker: stickyComment is a JSON boolean"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: full permissions sets branded=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=true" "broker: full permissions sets branded_pr=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=true" "broker: full permissions sets branded_checks=true"
+
+run_broker BROKER_STICKY_COMMENT="false" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"checks":"write"}}}'
+assert_json_value "$(cat "$BROKER_REQ_FILE")" '.stickyComment' "false" \
+  "broker: BROKER_STICKY_COMMENT=false sends stickyComment false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: checks-only sets branded=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" "broker: checks-only sets branded_pr=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=true" "broker: checks-only sets branded_checks=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "token=branded-token" "broker: checks-only still emits token output"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=true" "broker: checks-only records branded=true"
+
+# Hosted guardrail checks omit checks: write from data.permissions.
+run_broker BROKER_STICKY_COMMENT="true" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"pull_requests":"write"}}}'
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: pr-only sets branded=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=true" "broker: pr-only sets branded_pr=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" "broker: pr-only sets branded_checks=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "token=branded-token" "broker: pr-only emits token output"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=true" "broker: pr-only records branded=true"
+
+# Non-write checks permission does not enable branded_checks.
+run_broker BROKER_STICKY_COMMENT="true" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"pull_requests":"write","checks":"read"}}}'
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=true" "broker: checks read keeps branded_pr=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" "broker: checks read sets branded_checks=false"
+
+# Explicit null permissions preserves backward compatibility.
+run_broker FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":null}}'
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=true" "broker: null permissions grants branded_pr"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=true" "broker: null permissions grants branded_checks"
+
+# Read-only permissions (for example metadata: read) fall back cleanly without
+# failing the workflow or exposing the token output.
+run_broker BROKER_STICKY_COMMENT="false" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"metadata":"read"}}}'
+if [ "$BROKER_EXIT" -eq 0 ]; then
+  pass "broker: metadata-only permissions exits 0"
+else
+  fail "broker: metadata-only permissions exits 0" "exit ${BROKER_EXIT}"
+fi
+assert_contains "$BROKER_STDOUT" "::add-mask::branded-token" \
+  "broker: metadata-only response still masks the minted token"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=false" "broker: metadata-only sets branded=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" "broker: metadata-only sets branded_pr=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" "broker: metadata-only sets branded_checks=false"
+assert_not_contains "$(cat "$BROKER_OUTPUT")" "token=" "broker: metadata-only omits token output"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=false" \
+  "broker: metadata-only records branded=false"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker granted no write permissions" \
+  "broker: metadata-only records the fallback cause"
+
+# Malformed non-object permissions (including JSON false) fail closed.
+for bad_perms in 'false' '[]' '"write"'; do
+  run_broker FAKE_BROKER_RESPONSE="{\"data\":{\"token\":\"branded-token\",\"permissions\":${bad_perms}}}"
+  if [ "$BROKER_EXIT" -eq 0 ]; then
+    pass "broker: malformed permissions (${bad_perms}) exits 0"
+  else
+    fail "broker: malformed permissions (${bad_perms}) exits 0" "exit ${BROKER_EXIT}"
+  fi
+  assert_contains "$(cat "$BROKER_OUTPUT")" "branded=false" "broker: malformed permissions (${bad_perms}) sets branded=false"
+  assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" "broker: malformed permissions (${bad_perms}) sets branded_pr=false"
+  assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" "broker: malformed permissions (${bad_perms}) sets branded_checks=false"
+  assert_not_contains "$(cat "$BROKER_OUTPUT")" "token=" "broker: malformed permissions (${bad_perms}) omits token output"
+  assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker granted no write permissions" \
+    "broker: malformed permissions (${bad_perms}) records no-write-permissions fallback cause"
+done
+
+# Concatenated JSON documents or control characters in the token fail closed
+# without injecting extra GITHUB_OUTPUT lines.
+for bad_resp in \
+  '{"data":{"token":"a"}}{"data":{"token":"branded_pr=evil"}}' \
+  '{"data":{"token":"a\nbranded_pr=evil"}}'; do
+  run_broker FAKE_BROKER_RESPONSE="$bad_resp"
+  if [ "$BROKER_EXIT" -eq 0 ]; then
+    pass "broker: malformed token payload exits 0"
+  else
+    fail "broker: malformed token payload exits 0" "exit ${BROKER_EXIT}"
+  fi
+  assert_contains "$(cat "$BROKER_OUTPUT")" "branded=false" "broker: malformed token payload sets branded=false"
+  assert_not_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=evil" "broker: malformed token payload injects no output line"
+  assert_not_contains "$(cat "$BROKER_OUTPUT")" "token=" "broker: malformed token payload omits token output"
+done
+
+# When stickyComment was requested but the broker granted only checks: write,
+# PR comments fall back to GITHUB_TOKEN so FALLOW_TOKEN_BRANDED is false.
+run_broker BROKER_STICKY_COMMENT="true" \
+  FAKE_BROKER_RESPONSE='{"data":{"token":"branded-token","permissions":{"checks":"write"}}}'
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded=true" "broker: sticky requested with checks-only keeps branded=true"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" "broker: sticky requested with checks-only sets branded_pr=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=true" "broker: sticky requested with checks-only sets branded_checks=true"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=false" \
+  "broker: sticky requested with checks-only records FALLOW_TOKEN_BRANDED=false for PR comment author checks"
+assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker did not grant pull_requests write" \
+  "broker: sticky requested with checks-only records the PR fallback cause"
 
 run_broker FAKE_BROKER="timeout"
 if [ "$BROKER_EXIT" -eq 0 ]; then
@@ -2054,6 +2186,8 @@ else
   fail "broker: a broker timeout does not fail the step" "exit ${BROKER_EXIT}"
 fi
 assert_contains "$(cat "$BROKER_OUTPUT")" "branded=false" "broker: a timeout sets the step output"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" "broker: a timeout sets branded_pr=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" "broker: a timeout sets branded_checks=false"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_BRANDED=false" \
   "broker: a timeout reaches later steps"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=broker unavailable or declined" \
@@ -2074,6 +2208,10 @@ else
 fi
 assert_contains "$(cat "$BROKER_OUTPUT")" "branded=false" \
   "broker: the silent fallback still sets the step output"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_pr=false" \
+  "broker: the silent fallback sets branded_pr=false"
+assert_contains "$(cat "$BROKER_OUTPUT")" "branded_checks=false" \
+  "broker: the silent fallback sets branded_checks=false"
 assert_contains "$(cat "$BROKER_ENV")" "FALLOW_TOKEN_FALLBACK_REASON=no id-token permission" \
   "broker: the silent fallback still records the fallback cause"
 
@@ -2090,19 +2228,39 @@ assert_contains "$BROKER_STDERR" "no id-token permission" \
 assert_not_contains "$BROKER_STDERR" "permissions:" \
   "broker: an explicit true does not suggest more permissions"
 
-# The broker step mints a token only for a run that can post a comment or a
-# review. Other runs never request an OIDC token.
-BROKER_STEP_IF=$(sed -n '/name: Fallow branded token/,/run: bash/p' "$DIR/../../action.yml")
+# The broker step mints a token only for a run that can post a comment, check
+# run, or review. Other runs never request an OIDC token.
+BROKER_STEP_IF=$(sed -n '/name: Fallow branded token/,/shell: bash/p' "$DIR/../../action.yml")
+BROKER_STEP_BLOCK=$(sed -n '/name: Fallow branded token/,/run: bash/p' "$DIR/../../action.yml")
 assert_contains "$BROKER_STEP_IF" "inputs.comment == 'true'" \
   "action.yml: the broker step runs for PR comments"
+assert_contains "$BROKER_STEP_IF" "inputs.check-run == 'true'" \
+  "action.yml: the broker step runs for check runs"
 assert_contains "$BROKER_STEP_IF" "inputs.review-comments == 'true'" \
   "action.yml: the broker step runs for review comments"
 assert_contains "$BROKER_STEP_IF" "github.event_name == 'pull_request'" \
   "action.yml: the broker step runs only on pull_request events"
 assert_contains "$BROKER_STEP_IF" "inputs.command != 'security'" \
   "action.yml: the broker step skips the command that never posts"
+assert_contains "$BROKER_STEP_BLOCK" "BROKER_STICKY_COMMENT: \${{ inputs.comment == 'true' || (inputs.review-comments == 'true' && inputs.command != 'fix') }}" \
+  "action.yml: the broker step passes BROKER_STICKY_COMMENT matching PR comment or review posting"
 assert_contains "$(grep -A3 '^  branded-token:' "$DIR/../../action.yml")" "default: 'auto'" \
   "action.yml: branded-token defaults to auto"
+
+# Each posting step selects the branded token only when the broker granted the
+# matching write permission, falling back to inputs.github-token otherwise.
+COMMENT_STEP_BLOCK=$(sed -n '/name: Post PR comment/,/run: bash/p' "$DIR/../../action.yml")
+CHECK_RUN_STEP_BLOCK=$(sed -n '/name: Post check run/,/run: bash/p' "$DIR/../../action.yml")
+REVIEW_STEP_BLOCK=$(sed -n '/name: Post review comments/,/run: bash/p' "$DIR/../../action.yml")
+assert_contains "$COMMENT_STEP_BLOCK" \
+  "GH_TOKEN: \${{ steps.fallow-token.outputs.branded_pr == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}" \
+  "action.yml: Post PR comment gates branded token on branded_pr"
+assert_contains "$CHECK_RUN_STEP_BLOCK" \
+  "GH_TOKEN: \${{ steps.fallow-token.outputs.branded_checks == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}" \
+  "action.yml: Post check run gates branded token on branded_checks"
+assert_contains "$REVIEW_STEP_BLOCK" \
+  "GH_TOKEN: \${{ steps.fallow-token.outputs.branded_pr == 'true' && steps.fallow-token.outputs.token || inputs.github-token }}" \
+  "action.yml: Post review comments gates branded token on branded_pr"
 
 # artifacts-dir description must not promise removed fallow-analysis-args.sh and
 # must document step outputs and unique directories on repeated invocations.
