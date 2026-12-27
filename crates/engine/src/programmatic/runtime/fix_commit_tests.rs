@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use super::*;
+#[cfg(unix)]
 use crate::fix_plan::{FileEdits, classify_source};
 
 #[cfg(unix)]
