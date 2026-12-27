@@ -171,6 +171,8 @@ jobs:
               - 'crates/types/src/path_cmp.rs'
               - 'crates/core/src/discover/walk.rs'
               - 'crates/engine/src/type_aware_setup.rs'
+              - 'crates/engine/src/programmatic/runtime/fix_commit.rs'
+              - 'crates/engine/src/programmatic/runtime/fix_commit_tests.rs'
               - 'crates/engine/src/programmatic/runtime/fix_journal.rs'
               - 'crates/mutation-runner/src/runtime/mutation_workers.rs'
               - 'crates/code-mode/src/worker_host.rs'
