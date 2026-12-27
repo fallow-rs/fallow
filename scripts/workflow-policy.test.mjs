@@ -15,8 +15,44 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { CHANNEL_SKIPS } from "./release-channel.mjs";
+import {
+  checkCheckoutHardening,
+  checkCredentialEnvironmentApproval,
+  checkDependabotAutoMerge,
+  checkDependabotCaller,
+  checkExplicitPermissions,
+  checkGitMaintenanceHardening,
+  checkPackageManagerHardening,
+  checkPinnedActionShas,
+  checkPullRequestTriggers,
+  checkReusableWorkflowCallerPermissions,
+  commandSteps,
+  dumpWorkflow,
+  jobEnvironment,
+  jobNeeds,
+  matrixInclude,
+  parseWorkflow,
+  workflowJobs as parsedWorkflowJobs,
+  workflowRunsTests,
+  workflowTriggers,
+} from "./lib/workflow-policy.mjs";
 
 const readWorkflow = (path) => readFileSync(path, "utf8");
+const readParsedWorkflow = (path) => parseWorkflow(readWorkflow(path), path);
+
+const listWorkflowFiles = () =>
+  readdirSync(".github/workflows")
+    .filter((name) => /\.ya?ml$/u.test(name))
+    .toSorted();
+
+const listCompositeActionFiles = () => {
+  const nested = readdirSync(".github/actions", { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(".github/actions", entry.name, "action.yml"))
+    .filter(existsSync)
+    .toSorted();
+  return existsSync("action.yml") ? ["action.yml", ...nested] : nested;
+};
 
 const isIgnoredLine = (line) => line.trim() === "" || line.trimStart().startsWith("#");
 
@@ -1982,47 +2018,6 @@ test("release procedure dispatches the identity checks only when an input change
   assert.match(flat, /approve or cancel it before the publication dispatch/u);
 });
 
-// Reads the environment name of a job block, in the inline form
-// (`environment: release`) or the mapping form (`environment:` + `name:`).
-// Returns `undefined` when the job names no environment, and `null` when it
-// names one in a form that this reader cannot prove, so the caller fails.
-const jobEnvironment = (job) => {
-  const lines = job.split("\n");
-  const index = lines.findIndex((line) => /^ {4}environment:/u.test(line));
-  if (index === -1) return undefined;
-  const inline = /^ {4}environment:\s*(.*?)\s*$/u.exec(lines[index])[1];
-  const value =
-    inline === ""
-      ? lines
-          .slice(index + 1)
-          .find((line) => /^ {6}name:/u.test(line))
-          ?.replace(/^ {6}name:\s*/u, "")
-      : inline;
-  if (!value || /\$\{\{|[{}[\]]/u.test(value)) return null;
-  return value.replaceAll(/^["']|["']$/gu, "");
-};
-
-// Reads the `needs` of a job block, in the inline, flow-list or block-list form.
-const jobNeeds = (job) => {
-  const lines = job.split("\n");
-  const index = lines.findIndex((line) => /^ {4}needs:/u.test(line));
-  if (index === -1) return [];
-  const inline = /^ {4}needs:\s*(.*?)\s*$/u.exec(lines[index])[1];
-  if (inline !== "") {
-    return inline
-      .replaceAll(/[[\]"']/gu, "")
-      .split(/\s*,\s*/u)
-      .filter(Boolean);
-  }
-  const items = [];
-  for (const line of lines.slice(index + 1)) {
-    const item = /^ {6}- *["']?([\w-]+)["']?\s*$/u.exec(line);
-    if (!item) break;
-    items.push(item[1]);
-  }
-  return items;
-};
-
 // The `release` and `windows-signing` environments have no required
 // reviewers. One review of the `release-approval` environment approves a run,
 // so every job in a credential environment must need that approval job, and
@@ -2030,64 +2025,12 @@ const jobNeeds = (job) => {
 test("every credential environment job needs the release-approval job", () => {
   const procedure = readFileSync("docs/development/release-procedure.md", "utf8");
   const security = readFileSync("docs/development/release-security.md", "utf8");
-  const credentialEnvironments = new Set(["release", "windows-signing"]);
-  let credentialJobCount = 0;
-  const files = readdirSync(".github/workflows").filter((name) => /\.ya?ml$/u.test(name));
-  for (const file of files) {
-    const workflow = readWorkflow(`.github/workflows/${file}`);
-    if (!/^\s+environment:/mu.test(workflow)) continue;
-    const jobs = indentedBlock(workflow, "jobs", 0);
-    const names = Array.from(jobs.matchAll(/^ {2}([\w-]+):\s*$/gmu), (match) => match[1]);
-    const environments = new Map(
-      names.map((name) => [name, jobEnvironment(indentedBlock(workflow, name, 2))]),
-    );
-    for (const name of names) {
-      const job = indentedBlock(workflow, name, 2);
-      const environment = environments.get(name);
-      assert.notEqual(
-        environment,
-        null,
-        `${file}: ${name} names an environment in an unchecked form`,
-      );
-      if (environment === "release-approval") {
-        assert.equal(
-          name,
-          "release-approval",
-          `${file}: ${name} must not use the approval environment`,
-        );
-        assert.match(job, /^ {4}permissions: \{\}$/mu, `${file}: the approval job holds no token`);
-        assert.doesNotMatch(
-          job,
-          /secrets\.|vars\.|uses:|needs:/u,
-          `${file}: the approval job runs no code`,
-        );
-        continue;
-      }
-      if (!credentialEnvironments.has(environment)) continue;
-      credentialJobCount += 1;
-      assert.ok(
-        jobNeeds(job).includes("release-approval"),
-        `${file}: ${name} runs in ${environment} without the release-approval job`,
-      );
-      assert.equal(
-        environments.get("release-approval"),
-        "release-approval",
-        `${file}: the release-approval job must run in the release-approval environment`,
-      );
-      // A status function lets a job run after a failed or skipped need. A
-      // block scalar hides the condition from this line check.
-      assert.doesNotMatch(
-        job.match(/^ {4}if:.*$/mu)?.[0] ?? "",
-        /^ {4}if:\s*[|>]/u,
-        `${file}: ${name} must keep its condition on one line`,
-      );
-      assert.doesNotMatch(
-        job.match(/^ {4}if:.*$/mu)?.[0] ?? "",
-        /always\(|failure\(|cancelled\(|success\(/u,
-        `${file}: ${name} must not run when the approval job did not succeed`,
-      );
-    }
-  }
+  const workflows = listWorkflowFiles().map((file) => ({
+    file,
+    doc: readParsedWorkflow(join(".github/workflows", file)),
+  }));
+  const { violations, credentialJobCount } = checkCredentialEnvironmentApproval(workflows);
+  assert.deepEqual(violations, []);
   assert.ok(credentialJobCount >= 10, "the scan must find the credential jobs");
   assert.match(procedure, /environments\/release-approval\/deployment-branch-policies/u);
   assert.match(procedure, /release-approval environment has no required reviewer/u);
@@ -2095,15 +2038,17 @@ test("every credential environment job needs the release-approval job", () => {
 });
 
 test("the workflow job readers accept each YAML form and refuse an unchecked one", () => {
-  assert.equal(jobEnvironment("  a:\n    environment: release\n"), "release");
-  assert.equal(jobEnvironment("  a:\n    environment:\n      name: release\n"), "release");
-  assert.equal(jobEnvironment("  a:\n    environment: 'release'\n"), "release");
-  assert.equal(jobEnvironment("  a:\n    environment: ${{ inputs.env }}\n"), null);
-  assert.equal(jobEnvironment("  a:\n    environment: { name: release }\n"), null);
-  assert.equal(jobEnvironment("  a:\n    runs-on: x\n"), undefined);
-  assert.deepEqual(jobNeeds("  a:\n    needs: b\n"), ["b"]);
-  assert.deepEqual(jobNeeds("  a:\n    needs: [b, release-approval]\n"), ["b", "release-approval"]);
-  assert.deepEqual(jobNeeds("  a:\n    needs:\n      - b\n      - release-approval\n    if: x\n"), [
+  const job = (body) => parsedWorkflowJobs(parseWorkflow(`jobs:\n  a:\n${body}`)).a;
+  assert.equal(jobEnvironment(job("    environment: release\n")), "release");
+  assert.equal(jobEnvironment(job("    environment:\n      name: release\n")), "release");
+  assert.equal(jobEnvironment(job("    environment: 'release'\n")), "release");
+  assert.equal(jobEnvironment(job("    environment: { name: release }\n")), "release");
+  assert.equal(jobEnvironment(job("    environment: ${{ inputs.env }}\n")), null);
+  assert.equal(jobEnvironment(job("    environment: { name: '${{ inputs.env }}' }\n")), null);
+  assert.equal(jobEnvironment(job("    runs-on: x\n")), undefined);
+  assert.deepEqual(jobNeeds(job("    needs: b\n")), ["b"]);
+  assert.deepEqual(jobNeeds(job("    needs: [b, release-approval]\n")), ["b", "release-approval"]);
+  assert.deepEqual(jobNeeds(job("    needs:\n      - b\n      - release-approval\n    if: x\n")), [
     "b",
     "release-approval",
   ]);
@@ -2764,36 +2709,35 @@ test("the instrument package has one instrumenter version", () => {
 
 test("the instrument release publishes only an approved run", () => {
   const workflow = readWorkflow(".github/workflows/release-instrument.yml");
-  const names = Array.from(
-    indentedBlock(workflow, "jobs", 0).matchAll(/^ {2}([\w-]+):$/gmu),
-    (match) => match[1],
-  );
+  const parsed = parseWorkflow(workflow, ".github/workflows/release-instrument.yml");
+  const parsedJobs = parsedWorkflowJobs(parsed);
+  const names = Object.keys(parsedJobs);
   const jobs = Object.fromEntries(names.map((name) => [name, indentedBlock(workflow, name, 2)]));
   const having = (pattern) => names.filter((name) => pattern.test(jobs[name]));
 
   // A tag or push trigger publishes without a dispatch by a maintainer.
-  assert.deepEqual(
-    Array.from(indentedBlock(workflow, "on", 0).matchAll(/^ {2}(\w+):/gmu), (match) => match[1]),
-    ["workflow_dispatch"],
-  );
-  assert.match(workflow, /^permissions: \{\}$/mu);
+  assert.deepEqual(workflowTriggers(parsed), ["workflow_dispatch"]);
+  assert.deepEqual(parsed.permissions, {});
 
   // A dry run skips these jobs, so it needs no person and no credential.
   const privileged = ["release-approval", "publish", "tag"];
   assert.deepEqual(having(/^ {4}if: \$\{\{ inputs\.publish \}\}$/mu), privileged);
-  assert.deepEqual(having(/^ {4}environment:/mu), ["release-approval", "publish"]);
+  assert.deepEqual(
+    names.filter((name) => jobEnvironment(parsedJobs[name]) !== undefined),
+    ["release-approval", "publish"],
+  );
   assert.deepEqual(having(/id-token: write/u), ["publish"]);
   assert.deepEqual(having(/contents: write/u), ["tag"]);
   assert.doesNotMatch(workflow, /secrets\.|--allow-stage-publish/u);
   for (const name of names.filter((job) => !privileged.includes(job))) {
-    assert.match(jobs[name], /^ {4}permissions:\n {6}contents: read\n(?! {6}\S)/mu, name);
-    for (const need of jobNeeds(jobs[name])) {
+    assert.deepEqual(parsedJobs[name].permissions, { contents: "read" }, name);
+    for (const need of jobNeeds(parsedJobs[name])) {
       assert.ok(!privileged.includes(need), `${name} must not wait for ${need}`);
     }
   }
 
   // The publish job runs after all tests and installs no dependency.
-  assert.deepEqual(jobNeeds(jobs.publish).toSorted(), [
+  assert.deepEqual(jobNeeds(parsedJobs.publish).toSorted(), [
     "context",
     "pack",
     "release-approval",
@@ -2801,7 +2745,7 @@ test("the instrument release publishes only an approved run", () => {
     "validate",
   ]);
   assert.doesNotMatch(jobs.publish, /npm (?:ci|install)|npx /u);
-  assert.ok(jobNeeds(jobs.tag).includes("publish"));
+  assert.ok(jobNeeds(parsedJobs.tag).includes("publish"));
   // `inputs.version` is free text, so no shell line may contain it.
   assert.deepEqual(
     Array.from(
@@ -4534,32 +4478,15 @@ test("heavy admission reserves the actual job timeouts including overhead", asyn
 // fails with "unable to create temporary file". Fixture helpers set
 // `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`, so only command-scope config
 // from the environment reaches every one of them.
-const TEST_COMMAND =
-  /cargo (?:test|nextest|llvm-cov)|node --test|npm (?:run )?test\b|npm run verify|vitest|scripts\/test-/;
-
-const GIT_MAINTENANCE_OFF = [
-  "GIT_CONFIG_COUNT: '2'",
-  "GIT_CONFIG_KEY_0: maintenance.auto",
-  "GIT_CONFIG_VALUE_0: 'false'",
-  "GIT_CONFIG_KEY_1: gc.auto",
-  "GIT_CONFIG_VALUE_1: '0'",
-];
-
 test("every workflow that runs tests turns off git automatic maintenance", () => {
-  const testWorkflows = readdirSync(".github/workflows")
-    .filter((name) => /\.ya?ml$/.test(name))
-    .filter((name) => TEST_COMMAND.test(readWorkflow(join(".github/workflows", name))));
-
+  const parsed = listWorkflowFiles().map((name) => ({
+    name,
+    doc: readParsedWorkflow(join(".github/workflows", name)),
+  }));
+  const testWorkflows = parsed.filter(({ doc }) => workflowRunsTests(doc));
   assert.notEqual(testWorkflows.length, 0, "the test-command pattern must match a workflow");
-  for (const name of testWorkflows) {
-    const env = indentedBlock(readWorkflow(join(".github/workflows", name)), "env", 0);
-    for (const entry of GIT_MAINTENANCE_OFF) {
-      assert.ok(
-        env.split("\n").some((line) => line.trim() === entry),
-        `${name} runs tests, so its top-level env must set ${entry}`,
-      );
-    }
-  }
+  const violations = parsed.flatMap(({ name, doc }) => checkGitMaintenanceHardening(doc, name));
+  assert.deepEqual(violations, []);
 });
 
 // A job-level or step-level `GIT_CONFIG_COUNT` replaces the top-level one, and
@@ -4571,7 +4498,7 @@ test("the drift harness builds fallow-mcp, fallow-lsp and its test target in one
   const single =
     "cargo build -p fallow-cli -p fallow-mcp -p fallow-lsp --bin fallow-mcp --bin fallow-lsp --test drift";
   let drift = 0;
-  for (const name of readdirSync(".github/workflows").filter((file) => /\.ya?ml$/.test(file))) {
+  for (const name of listWorkflowFiles()) {
     const source = readWorkflow(join(".github/workflows", name));
     assert.doesNotMatch(
       source,
@@ -4586,13 +4513,12 @@ test("the drift harness builds fallow-mcp, fallow-lsp and its test target in one
 });
 
 test("only the top-level env of a workflow sets GIT_CONFIG variables", () => {
-  for (const name of readdirSync(".github/workflows").filter((file) => /\.ya?ml$/.test(file))) {
-    const source = readWorkflow(join(".github/workflows", name));
-    const nested = source
-      .split("\n")
-      .filter((line) => /^\s{4,}GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+):/.test(line));
-    assert.deepEqual(nested, [], `${name} sets GIT_CONFIG variables below the top-level env`);
-  }
+  const violations = listWorkflowFiles().flatMap((name) =>
+    checkGitMaintenanceHardening(readParsedWorkflow(join(".github/workflows", name)), name).filter(
+      (message) => message.includes("below top-level env"),
+    ),
+  );
+  assert.deepEqual(violations, []);
 });
 
 test("Miri runs the selected tests of each crate in parallel", () => {
@@ -4911,34 +4837,15 @@ test("root npm installs disable lifecycle scripts by default", (t) => {
 
 test("ordinary workflow npm installs suppress dependency lifecycle scripts", () => {
   for (const path of ["bench.yml", "ci.yml"]) {
-    const workflow = readWorkflow(`.github/workflows/${path}`);
-    const installs = workflow
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("#") && /\bnpm ci\b/u.test(line));
-    assert.ok(installs.length > 0, `${path} must exercise the npm install policy`);
-    for (const line of installs) {
-      assert.ok(
-        line.includes("--ignore-scripts"),
-        `${path} permits dependency lifecycle scripts: ${line.trim()}`,
-      );
-    }
+    const doc = readParsedWorkflow(`.github/workflows/${path}`);
+    assert.deepEqual(checkPackageManagerHardening(doc, path, { checkNpm: true }), []);
   }
 });
 
 test("workflow pnpm installs are frozen and suppress dependency lifecycle scripts", () => {
   for (const path of ["ci.yml", "commitlint.yml", "contributors.yml"]) {
-    const workflow = readWorkflow(`.github/workflows/${path}`);
-    const installs = workflow
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("#") && /\bpnpm install\b/u.test(line));
-    assert.ok(installs.length > 0, `${path} must install with pnpm`);
-    for (const line of installs) {
-      assert.ok(line.includes("--frozen-lockfile"), `${path} resolves a new graph: ${line.trim()}`);
-      assert.ok(
-        line.includes("--ignore-scripts"),
-        `${path} permits dependency lifecycle scripts: ${line.trim()}`,
-      );
-    }
+    const doc = readParsedWorkflow(`.github/workflows/${path}`);
+    assert.deepEqual(checkPackageManagerHardening(doc, path, { checkPnpm: true }), []);
   }
 });
 
@@ -5207,42 +5114,13 @@ const PACKAGE_SCRIPT_FORMS = [
 ];
 const PREFIX_OPTION = /\s--prefix\s+([\w./-]+)/u;
 const CD_COMMAND = /(?:^|&&|;|\|\||\s)cd\s+([\w./-]+)\s*(?:&&|;|$)/u;
-const JOB_KEY = /^ {2}[\w-]+:\s*$/u;
-const STEP_START =
-  /^\s*-\s+(?:name|uses|run|id|if|shell|env|with|working-directory|timeout-minutes|continue-on-error):/u;
-const WORKING_DIRECTORY = /^\s*(?:-\s+)?working-directory:\s*["']?([\w./-]+)["']?\s*$/u;
 const NODE_START_CALL =
-  /\b(?:spawnSync|execFileSync|spawn|execFile)\s*\(\s*process\.execPath\s*,\s*\[([^\]]*)\]/gu;
+  /\b(?:spawnSync|execFileSync|spawn|execFile)\s*\(\s*process\.execPath\s*\s*,\s*\[([^\]]*)\]/gu;
 
-const workflowSources = () => {
-  const actionFiles = readdirSync(".github/actions", { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => join(".github/actions", entry.name, "action.yml"))
-    .filter(existsSync);
-  const workflowFiles = readdirSync(".github/workflows")
-    .filter((name) => /\.ya?ml$/u.test(name))
-    .map((name) => join(".github/workflows", name));
-  return [...workflowFiles, ...actionFiles].map(readWorkflow);
+const parsedWorkflowDocuments = () => {
+  const workflowFiles = listWorkflowFiles().map((name) => join(".github/workflows", name));
+  return [...workflowFiles, ...listCompositeActionFiles()].map(readParsedWorkflow);
 };
-
-const chunk = (lines, isStart) =>
-  lines.reduce((chunks, line) => {
-    if (chunks.length === 0 || isStart(line)) chunks.push([]);
-    chunks.at(-1).push(line);
-    return chunks;
-  }, []);
-
-const directoryOf = (lines) =>
-  lines.map((line) => WORKING_DIRECTORY.exec(line)?.[1]).find((dir) => dir !== undefined);
-
-// A step runs in its own `working-directory`, or else in the
-// `defaults.run.working-directory` of its job.
-const commandSteps = (source) =>
-  chunk(source.split(/\r?\n/u), (line) => JOB_KEY.test(line)).flatMap((job) => {
-    const [header, ...steps] = chunk(job, (line) => STEP_START.test(line));
-    const jobDir = directoryOf(header) ?? ".";
-    return steps.map((lines) => ({ lines, dir: directoryOf(lines) ?? jobDir }));
-  });
 
 const packageScripts = (packageDir) => {
   const manifest = join(packageDir, "package.json");
@@ -5289,8 +5167,8 @@ const commandScripts = (lines, startDir, state) => {
 
 const workflowRunScripts = () => {
   const state = { seen: new Set(), unknown: [] };
-  const scripts = workflowSources().flatMap((source) =>
-    commandSteps(source).flatMap((step) => commandScripts(step.lines, step.dir, state)),
+  const scripts = parsedWorkflowDocuments().flatMap((doc) =>
+    commandSteps(doc).flatMap((step) => commandScripts(step.lines, step.dir, state)),
   );
   // CI runs the runner selectors from a checkout of main in `.ci-selectors`,
   // and the skill parity check from the pull request base in
@@ -5428,7 +5306,9 @@ test("the release channel decides the npm dist-tag and the final gate", () => {
   assert.match(ready, /RELEASE_NEEDS: \$\{\{ toJSON\(needs\) \}\}/u);
   assert.match(ready, /release-channel\.mjs gate --channel "\$RELEASE_CHANNEL"$/mu);
   assert.doesNotMatch(ready, /continue-on-error/u);
-  const needs = jobNeeds(ready);
+  const needs = jobNeeds(
+    parsedWorkflowJobs(parseWorkflow(workflow, ".github/workflows/release.yml"))["release-ready"],
+  );
   for (const job of Object.values(CHANNEL_SKIPS).flat()) {
     assert.ok(needs.includes(job), `release-ready must need ${job}`);
   }
@@ -5535,15 +5415,13 @@ const PULL_REQUEST_WORKFLOWS = [
 ];
 
 test("only reviewed workflows run on pull requests", () => {
-  const triggered = readdirSync(".github/workflows")
-    .filter((file) => /\.ya?ml$/u.test(file))
-    .filter((file) =>
-      /^ {2}pull_request(?:_target)?:/mu.test(readWorkflow(`.github/workflows/${file}`)),
-    )
-    .toSorted();
+  const workflows = listWorkflowFiles().map((file) => ({
+    file,
+    doc: readParsedWorkflow(join(".github/workflows", file)),
+  }));
   assert.deepEqual(
-    triggered,
-    PULL_REQUEST_WORKFLOWS,
+    checkPullRequestTriggers(workflows, PULL_REQUEST_WORKFLOWS),
+    [],
     "A workflow with a pull_request trigger must be a required check, catch a bug " +
       "that main cannot catch one commit later, or prepare the release pull request. " +
       "Read the Rule for new workflows in " +
@@ -5556,37 +5434,18 @@ test("only reviewed workflows run on pull requests", () => {
 // caused the event, so the merge job must also check the author of the pull
 // request.
 test("the Dependabot auto-merge workflow runs on pull_request, not pull_request_target", () => {
-  const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
-  assert.match(workflow, /^on:\n  pull_request:\n    branches: \[main\]$/mu);
-  assert.doesNotMatch(workflow, /^ {2}pull_request_target:/mu);
+  const doc = readParsedWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  assert.deepEqual(checkDependabotAutoMerge(doc, "dependabot-auto-merge.yml"), []);
 });
 
 test("the Dependabot auto-merge job runs only for a pull request that Dependabot wrote", () => {
-  const workflow = readWorkflow(".github/workflows/dependabot-auto-merge.yml");
-  assert.match(workflow, /github\.actor == 'dependabot\[bot\]'/u);
-  assert.match(workflow, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/u);
+  const doc = readParsedWorkflow(".github/workflows/dependabot-auto-merge.yml");
+  assert.deepEqual(checkDependabotAutoMerge(doc, "dependabot-auto-merge.yml"), []);
 });
 
 test("the Dependabot caller pins the org-wide workflow and passes only what it needs", () => {
-  const workflow = readWorkflow(".github/workflows/dependabot.yml");
-
-  assert.match(workflow, /^    branches: \['dependabot\/\*\*'\]$/mu);
-  assert.match(
-    workflow,
-    /^    uses: fallow-rs\/\.github\/\.github\/workflows\/dependabot\.yml@[0-9a-f]{40} # main$/mu,
-  );
-  assert.doesNotMatch(workflow, /secrets: inherit/u, "pass each secret by name");
-  // The reusable workflow checks the source repository too, but the caller
-  // must not hand secrets to a run that a fork started.
-  assert.match(
-    workflow,
-    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/u,
-  );
-  assert.doesNotMatch(
-    workflow,
-    /^\s+(?:contents|id-token): write$/mu,
-    "only the App token may push",
-  );
+  const doc = readParsedWorkflow(".github/workflows/dependabot.yml");
+  assert.deepEqual(checkDependabotCaller(doc, "dependabot.yml"), []);
 });
 
 test("release reads each platform package name from a path that Node resolves as a file", () => {
@@ -5629,16 +5488,24 @@ test("release reads each platform package name from a path that Node resolves as
 });
 
 test("the pull request title check lints the squash subject", () => {
-  const workflow = readWorkflow(".github/workflows/commitlint.yml");
-  const step = workflow.split("- name: Lint pull request title")[1]?.split("\n      - ")[0];
+  const doc = readParsedWorkflow(".github/workflows/commitlint.yml");
+  const step = Object.values(parsedWorkflowJobs(doc))
+    .flatMap((job) => job.steps ?? [])
+    .find((entry) => entry.name === "Lint pull request title");
   assert.ok(step, "commitlint.yml must lint the pull request title");
-  assert.match(step, /PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}/u);
-  assert.match(step, /printf '%s \(#%s\)\\n' "\$PR_TITLE" "\$PR_NUMBER" \| npm run commitlint/u);
+  assert.equal(step.env?.PR_NUMBER, "${{ github.event.pull_request.number }}");
+  assert.equal(step.env?.PR_HEAD_SHA, "${{ github.event.pull_request.head.sha }}");
+  assert.match(
+    step.run ?? "",
+    /printf '%s \(#%s\)\\n' "\$PR_TITLE" "\$PR_NUMBER" \| npm run commitlint/u,
+  );
   // With one commit, GitHub takes the commit subject as the squash subject.
-  assert.match(step, /PR_HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/u);
-  assert.match(step, /if \[ "\$PR_COMMITS" = "1" \]; then/u);
-  assert.match(step, /git log -1 --format=%s "\$PR_HEAD_SHA"/u);
-  assert.match(step, /printf '%s \(#%s\)\\n' "\$subject" "\$PR_NUMBER" \| npm run commitlint/u);
+  assert.match(step.run ?? "", /if \[ "\$PR_COMMITS" = "1" \]; then/u);
+  assert.match(step.run ?? "", /git log -1 --format=%s "\$PR_HEAD_SHA"/u);
+  assert.match(
+    step.run ?? "",
+    /printf '%s \(#%s\)\\n' "\$subject" "\$PR_NUMBER" \| npm run commitlint/u,
+  );
 });
 
 test("Cargo and CI use the default test thread stack", () => {
@@ -5657,11 +5524,13 @@ test("every Linux release target turns off the eager arena commit of mimalloc", 
   // memory eagerly, which raised peak RSS by about 150% on musl. A new Linux
   // target without this flag ships with that memory cost.
   const release = readWorkflow(".github/workflows/release.yml");
-  const build = indentedBlock(release, "build", 2);
-  const linuxEntries = matrixEntries(build).filter((entry) => /linux/u.test(entry));
+  const build = parsedWorkflowJobs(parseWorkflow(release, ".github/workflows/release.yml")).build;
+  const linuxEntries = matrixInclude(build).filter((entry) =>
+    /linux/u.test(String(entry.target ?? entry.os ?? "")),
+  );
   const linuxTargets = linuxEntries
-    .map((entry) => entry.match(/^target: (\S+-linux-\S+)$/mu)?.[1])
-    .filter(Boolean);
+    .map((entry) => entry.target)
+    .filter((target) => typeof target === "string" && /-linux-/u.test(target));
   assert.ok(linuxTargets.length > 0, "the release build has Linux targets");
   assert.equal(linuxTargets.length, linuxEntries.length, "each Linux entry has a readable target");
   // Cargo reads these values only from the `[env]` table. A CFLAGS value in
@@ -5723,16 +5592,15 @@ test("every --exact Rust test in release-validation.yml exists in its crate", ()
   // Rust's test harness exits 0 with 0 passed tests when an --exact filter
   // misses. Release-only Windows lifecycle tests must stay wired to real
   // functions and modules so a rename or cleanup PR cannot silently disable them.
-  const workflow = readWorkflow(".github/workflows/release-validation.yml");
+  const doc = readParsedWorkflow(".github/workflows/release-validation.yml");
   const crateDirs = crateDirByPackage();
-  const steps = workflow.split(/\n {6}- /u).slice(1);
   let checked = 0;
   let cliSource = "";
 
-  for (const step of steps) {
-    if (!/cargo test\b/u.test(step) || !/--exact\b/u.test(step)) continue;
-    const pkg = step.match(/(?:-p|--package)\s+([\w-]+)/u)?.[1];
-    assert.ok(pkg, `release-validation.yml --exact step must select a crate with -p:\n${step}`);
+  for (const step of commandSteps(doc)) {
+    if (!/cargo test\b/u.test(step.run) || !/--exact\b/u.test(step.run)) continue;
+    const pkg = step.run.match(/(?:-p|--package)\s+([\w-]+)/u)?.[1];
+    assert.ok(pkg, `release-validation.yml --exact step must select a crate with -p:\n${step.run}`);
     const crateDir = crateDirs.get(pkg);
     assert.ok(crateDir, `unknown crate ${pkg} in release-validation.yml`);
     const rustSource = [
@@ -5743,7 +5611,7 @@ test("every --exact Rust test in release-validation.yml exists in its crate", ()
       .join("\n");
     if (pkg === "fallow-cli") cliSource = rustSource;
     const filters = [
-      ...step.matchAll(/\b[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+\b/gu),
+      ...step.run.matchAll(/\b[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)+\b/gu),
     ].map((match) => match[0]);
     assert.ok(
       filters.length > 0,
@@ -5771,48 +5639,434 @@ test("every --exact Rust test in release-validation.yml exists in its crate", ()
 });
 
 test("release callers grant every permission of each called workflow job", () => {
-  function permissions(block, indent, inherited) {
-    const prefix = " ".repeat(indent);
-    const line = block.split("\n").find((row) => row.startsWith(prefix + "permissions:"));
-    if (!line) return inherited;
-    if (line.trim() === "permissions: {}") return {};
-    assert.equal(line.trim(), "permissions:", "use explicit permission blocks");
-    const result = {};
-    for (const row of indentedBlock(block, "permissions", indent).split("\n").slice(1)) {
-      if (isIgnoredLine(row)) continue;
-      const match = row.match(/^\s+([\w-]+): (read|write|none)\s*(?:#.*)?$/u);
-      assert.ok(match, row);
-      result[match[1]] = match[2];
-    }
-    return result;
-  }
+  const release = readParsedWorkflow(".github/workflows/release.yml");
+  const { violations, checked } = checkReusableWorkflowCallerPermissions(
+    release,
+    ".github/workflows/release.yml",
+    readParsedWorkflow,
+  );
+  assert.deepEqual(violations, []);
+  assert.ok(checked > 0, "release must call validation");
+});
 
-  function jobs(source) {
-    const block = indentedBlock(source, "jobs", 0);
-    const defaults = permissions(source, 0, {});
-    return Array.from(block.matchAll(/^  ([\w-]+):$/gmu), ([, name]) => {
-      const job = indentedBlock(block, name, 2);
-      return { name, job, grants: permissions(job, 4, defaults) };
-    });
-  }
+test("every workflow and composite action pins external references to a commit SHA", () => {
+  const workflowViolations = listWorkflowFiles().flatMap((file) =>
+    checkPinnedActionShas(readParsedWorkflow(join(".github/workflows", file)), file),
+  );
+  const actionViolations = listCompositeActionFiles().flatMap((file) =>
+    checkPinnedActionShas(readParsedWorkflow(file), file),
+  );
+  assert.deepEqual([...workflowViolations, ...actionViolations], []);
+});
 
-  const levels = { none: 0, read: 1, write: 2 };
-  let checked = 0;
-  for (const caller of jobs(readWorkflow(".github/workflows/release.yml"))) {
-    const file = caller.job.match(/^    uses: \.\/(\.github\/workflows\/[\w.-]+\.ya?ml)/mu)?.[1];
-    if (!file) continue;
-    const called = jobs(readWorkflow(file));
-    assert.ok(called.length, file);
-    for (const { name, grants } of called) {
-      for (const [scope, level] of Object.entries(grants)) {
-        const grant = caller.grants[scope] ?? "none";
-        assert.ok(
-          levels[level] <= levels[grant],
-          `${file} job ${name} requests ${scope}: ${level}, caller ${caller.name} grants ${grant}`,
-        );
+test("every workflow declares explicit least-privilege permissions", () => {
+  const violations = listWorkflowFiles().flatMap((file) =>
+    checkExplicitPermissions(readParsedWorkflow(join(".github/workflows", file)), file),
+  );
+  assert.deepEqual(violations, []);
+});
+
+const UNRESTRICTED_CHECKOUT_WORKFLOWS = new Set([
+  "ci.yml",
+  "coverage.yml",
+  "ecosystem-full.yml",
+  "test-action.yml",
+]);
+
+test("hardened workflows and credential jobs disable checkout credential persistence", () => {
+  const violations = listWorkflowFiles().flatMap((file) =>
+    checkCheckoutHardening(readParsedWorkflow(join(".github/workflows", file)), file, {
+      requireAllCheckouts: !UNRESTRICTED_CHECKOUT_WORKFLOWS.has(file),
+    }),
+  );
+  assert.deepEqual(violations, []);
+});
+
+test("YAML 1.2 parser handles workflow syntax and rejects invalid documents", () => {
+  const doc = parseWorkflow(
+    [
+      "name: Example",
+      "on: [push, pull_request]",
+      "permissions: {}",
+      "jobs:",
+      "  check:",
+      "    environment: { name: release }",
+      "    if: |",
+      "      github.event_name == 'push'",
+      "      && !cancelled()",
+      "    steps:",
+      "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "        with:",
+      "          persist-credentials: false",
+    ].join("\n"),
+  );
+  assert.deepEqual(workflowTriggers(doc), ["push", "pull_request"]);
+  assert.equal(jobEnvironment(parsedWorkflowJobs(doc).check), "release");
+  assert.match(parsedWorkflowJobs(doc).check.if, /!cancelled\(\)/u);
+
+  // YAML anchors and aliases in real workflows resolve structurally.
+  const actionWorkflow = readParsedWorkflow(".github/workflows/test-action.yml");
+  assert.equal(
+    parsedWorkflowJobs(actionWorkflow)["test-sarif"].steps.some((step) =>
+      String(step.uses ?? "").startsWith("actions/download-artifact@"),
+    ),
+    true,
+  );
+
+  assert.throws(() => parseWorkflow("- not\n- a\n- mapping\n"), /expected a YAML mapping/u);
+  assert.throws(() => parseWorkflow("on: [\n"), /unexpected end of the stream|YAMLException/u);
+});
+
+const mutateWorkflow = (file, mutate) => {
+  const doc = readParsedWorkflow(join(".github/workflows", file));
+  mutate(doc);
+  return parseWorkflow(dumpWorkflow(doc), file);
+};
+
+test("mutation tests: unpinned action and workflow references fail SHA pinning policy", () => {
+  const tagPinned = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.jobs["fuzz-smoke"].steps[0].uses = "actions/checkout@v7";
+  });
+  assert.match(
+    checkPinnedActionShas(tagPinned, "fuzz-smoke.yml").join("\n"),
+    /actions\/checkout@v7 must pin a 40-character commit SHA/u,
+  );
+
+  const branchPinned = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.jobs["fuzz-smoke"].steps[0].uses = "actions/checkout@main";
+  });
+  assert.match(
+    checkPinnedActionShas(branchPinned, "fuzz-smoke.yml").join("\n"),
+    /actions\/checkout@main must pin a 40-character commit SHA/u,
+  );
+
+  const shortSha = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.jobs["fuzz-smoke"].steps[0].uses = "actions/checkout@3d3c42e";
+  });
+  assert.match(
+    checkPinnedActionShas(shortSha, "fuzz-smoke.yml").join("\n"),
+    /actions\/checkout@3d3c42e must pin a 40-character commit SHA/u,
+  );
+
+  const unpinnedReusable = mutateWorkflow("dependabot.yml", (doc) => {
+    const firstJob = Object.values(doc.jobs)[0];
+    firstJob.uses = "fallow-rs/.github/.github/workflows/dependabot.yml@main";
+  });
+  assert.match(
+    checkPinnedActionShas(unpinnedReusable, "dependabot.yml").join("\n"),
+    /dependabot\.yml@main must pin a 40-character commit SHA/u,
+  );
+
+  const unpinnedDocker = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.jobs["fuzz-smoke"].steps[0].uses = "docker://alpine:3.20";
+  });
+  assert.match(
+    checkPinnedActionShas(unpinnedDocker, "fuzz-smoke.yml").join("\n"),
+    /docker:\/\/alpine:3\.20 must pin a sha256 digest/u,
+  );
+
+  const actionDoc = readParsedWorkflow(".github/actions/setup-rust/action.yml");
+  const toolchainStep = actionDoc.runs.steps.find(
+    (step) => typeof step.uses === "string" && step.uses.startsWith("dtolnay/rust-toolchain@"),
+  );
+  assert.ok(toolchainStep, "setup-rust action must pin dtolnay/rust-toolchain");
+  toolchainStep.uses = "dtolnay/rust-toolchain@stable";
+  const mutatedAction = parseWorkflow(
+    dumpWorkflow(actionDoc),
+    ".github/actions/setup-rust/action.yml",
+  );
+  assert.match(
+    checkPinnedActionShas(mutatedAction, ".github/actions/setup-rust/action.yml").join("\n"),
+    /dtolnay\/rust-toolchain@stable must pin a 40-character commit SHA/u,
+  );
+
+  const rootActionDoc = readParsedWorkflow("action.yml");
+  const cacheStep = rootActionDoc.runs.steps.find(
+    (step) => typeof step.uses === "string" && step.uses.startsWith("actions/cache@"),
+  );
+  assert.ok(cacheStep, "root action.yml must pin actions/cache");
+  cacheStep.uses = "actions/cache@v4";
+  const mutatedRootAction = parseWorkflow(dumpWorkflow(rootActionDoc), "action.yml");
+  assert.match(
+    checkPinnedActionShas(mutatedRootAction, "action.yml").join("\n"),
+    /actions\/cache@v4 must pin a 40-character commit SHA/u,
+  );
+});
+
+test("mutation tests: missing or overly broad permissions fail permission policy", () => {
+  const missingTop = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    delete doc.permissions;
+  });
+  assert.match(
+    checkExplicitPermissions(missingTop, "fuzz-smoke.yml").join("\n"),
+    /missing top-level permissions block/u,
+  );
+
+  const writeAll = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.permissions = "write-all";
+  });
+  assert.match(
+    checkExplicitPermissions(writeAll, "fuzz-smoke.yml").join("\n"),
+    /permissions must be an explicit mapping/u,
+  );
+
+  const readAll = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.permissions = "read-all";
+  });
+  assert.match(
+    checkExplicitPermissions(readAll, "fuzz-smoke.yml").join("\n"),
+    /permissions must be an explicit mapping/u,
+  );
+
+  const topWrite = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.permissions = { contents: "write" };
+  });
+  assert.match(
+    checkExplicitPermissions(topWrite, "fuzz-smoke.yml").join("\n"),
+    /top-level permissions must not grant contents: write/u,
+  );
+
+  const jobWriteAll = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    doc.jobs["fuzz-smoke"].permissions = "write-all";
+  });
+  assert.match(
+    checkExplicitPermissions(jobWriteAll, "fuzz-smoke.yml").join("\n"),
+    /job fuzz-smoke: permissions must be an explicit mapping/u,
+  );
+
+  const underGrantedCaller = mutateWorkflow("release.yml", (doc) => {
+    const caller = Object.values(doc.jobs).find(
+      (job) => typeof job.uses === "string" && job.uses.startsWith("./.github/workflows/"),
+    );
+    caller.permissions = {};
+  });
+  const callerResult = checkReusableWorkflowCallerPermissions(
+    underGrantedCaller,
+    ".github/workflows/release.yml",
+    readParsedWorkflow,
+  );
+  assert.ok(callerResult.violations.length > 0, "under-granted caller must fail");
+  assert.match(callerResult.violations.join("\n"), /grants none/u);
+});
+
+test("mutation tests: unsafe triggers and Dependabot bypasses fail trigger policy", () => {
+  const realWorkflows = listWorkflowFiles().map((file) => ({
+    file,
+    doc: readParsedWorkflow(join(".github/workflows", file)),
+  }));
+
+  const withPullRequestTarget = realWorkflows.map((entry) =>
+    entry.file === "ci.yml"
+      ? {
+          file: entry.file,
+          doc: mutateWorkflow("ci.yml", (doc) => {
+            doc.on.pull_request_target = { branches: ["main"] };
+          }),
+        }
+      : entry,
+  );
+  assert.match(
+    checkPullRequestTriggers(withPullRequestTarget, PULL_REQUEST_WORKFLOWS).join("\n"),
+    /ci\.yml: pull_request_target trigger is forbidden/u,
+  );
+
+  const withSequenceTarget = realWorkflows.map((entry) =>
+    entry.file === "fuzz-smoke.yml"
+      ? {
+          file: entry.file,
+          doc: mutateWorkflow("fuzz-smoke.yml", (doc) => {
+            doc.on = ["push", "pull_request_target"];
+          }),
+        }
+      : entry,
+  );
+  assert.match(
+    checkPullRequestTriggers(withSequenceTarget, PULL_REQUEST_WORKFLOWS).join("\n"),
+    /fuzz-smoke\.yml: pull_request_target trigger is forbidden/u,
+  );
+
+  const unreviewedPr = realWorkflows.map((entry) =>
+    entry.file === "fuzz-smoke.yml"
+      ? {
+          file: entry.file,
+          doc: mutateWorkflow("fuzz-smoke.yml", (doc) => {
+            doc.on.pull_request = { branches: ["main"] };
+          }),
+        }
+      : entry,
+  );
+  assert.match(
+    checkPullRequestTriggers(unreviewedPr, PULL_REQUEST_WORKFLOWS).join("\n"),
+    /fuzz-smoke\.yml: unreviewed pull_request trigger/u,
+  );
+
+  const dependabotTarget = mutateWorkflow("dependabot-auto-merge.yml", (doc) => {
+    doc.on = { pull_request_target: { branches: ["main"] } };
+  });
+  assert.match(
+    checkDependabotAutoMerge(dependabotTarget, "dependabot-auto-merge.yml").join("\n"),
+    /must not trigger on pull_request_target/u,
+  );
+
+  const dependabotMissingAuthor = mutateWorkflow("dependabot-auto-merge.yml", (doc) => {
+    const firstJob = Object.values(doc.jobs)[0];
+    firstJob.if = "github.actor == 'dependabot[bot]'";
+  });
+  assert.match(
+    checkDependabotAutoMerge(dependabotMissingAuthor, "dependabot-auto-merge.yml").join("\n"),
+    /pull_request\.user\.login/u,
+  );
+
+  const dependabotSecretsInherit = mutateWorkflow("dependabot.yml", (doc) => {
+    const firstJob = Object.values(doc.jobs)[0];
+    firstJob.secrets = "inherit";
+  });
+  assert.match(
+    checkDependabotCaller(dependabotSecretsInherit, "dependabot.yml").join("\n"),
+    /not inherit/u,
+  );
+
+  const dependabotNoForkGuard = mutateWorkflow("dependabot.yml", (doc) => {
+    const firstJob = Object.values(doc.jobs)[0];
+    firstJob.if = "github.event.workflow_run.conclusion == 'success'";
+  });
+  assert.match(
+    checkDependabotCaller(dependabotNoForkGuard, "dependabot.yml").join("\n"),
+    /fork workflow_run/u,
+  );
+});
+
+test("mutation tests: missing hardening fails checkout, package manager, git, and approval policies", () => {
+  const missingPersistFalse = mutateWorkflow("fuzz-smoke.yml", (doc) => {
+    delete doc.jobs["fuzz-smoke"].steps[0].with["persist-credentials"];
+  });
+  assert.match(
+    checkCheckoutHardening(missingPersistFalse, "fuzz-smoke.yml").join("\n"),
+    /persist-credentials: false/u,
+  );
+
+  const persistTrue = mutateWorkflow("verify-marketplace-identity.yml", (doc) => {
+    const checkout = doc.jobs.profile.steps.find((step) =>
+      String(step.uses ?? "").startsWith("actions/checkout@"),
+    );
+    checkout.with["persist-credentials"] = true;
+  });
+  assert.match(
+    checkCheckoutHardening(persistTrue, "verify-marketplace-identity.yml", {
+      requireAllCheckouts: false,
+    }).join("\n"),
+    /persist-credentials: false/u,
+  );
+
+  let mutatedNpmJob = null;
+  const unsafeNpmCi = mutateWorkflow("ci.yml", (doc) => {
+    for (const [jobName, job] of Object.entries(doc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && /\bnpm ci\b/u.test(step.run)) {
+          step.run = step.run.replace("--ignore-scripts", "");
+          mutatedNpmJob = jobName;
+          return;
+        }
       }
     }
-    checked++;
-  }
-  assert.ok(checked > 0, "release must call validation");
+  });
+  assert.ok(mutatedNpmJob, "ci.yml must contain an npm ci step");
+  const npmViolations = checkPackageManagerHardening(unsafeNpmCi, "ci.yml", { checkNpm: true });
+  assert.equal(npmViolations.length, 1);
+  assert.match(
+    npmViolations[0],
+    new RegExp(`ci\\.yml job ${mutatedNpmJob}: npm ci permits lifecycle scripts`, "u"),
+  );
+
+  let mutatedFrozenJob = null;
+  const unfrozenPnpm = mutateWorkflow("ci.yml", (doc) => {
+    for (const [jobName, job] of Object.entries(doc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && /\bpnpm install\b/u.test(step.run)) {
+          step.run = step.run.replace("--frozen-lockfile", "");
+          mutatedFrozenJob = jobName;
+          return;
+        }
+      }
+    }
+  });
+  assert.ok(mutatedFrozenJob, "ci.yml must contain a pnpm install step");
+  const frozenViolations = checkPackageManagerHardening(unfrozenPnpm, "ci.yml", {
+    checkPnpm: true,
+  });
+  assert.equal(frozenViolations.length, 1);
+  assert.match(
+    frozenViolations[0],
+    new RegExp(`ci\\.yml job ${mutatedFrozenJob}: pnpm install resolves a new graph`, "u"),
+  );
+
+  let mutatedScriptsJob = null;
+  const unsafePnpmScripts = mutateWorkflow("ci.yml", (doc) => {
+    for (const [jobName, job] of Object.entries(doc.jobs)) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.run === "string" && /\bpnpm install\b/u.test(step.run)) {
+          step.run = step.run.replace("--ignore-scripts", "");
+          mutatedScriptsJob = jobName;
+          return;
+        }
+      }
+    }
+  });
+  assert.ok(mutatedScriptsJob, "ci.yml must contain a pnpm install step");
+  const pnpmScriptViolations = checkPackageManagerHardening(unsafePnpmScripts, "ci.yml", {
+    checkPnpm: true,
+  });
+  assert.equal(pnpmScriptViolations.length, 1);
+  assert.match(
+    pnpmScriptViolations[0],
+    new RegExp(`ci\\.yml job ${mutatedScriptsJob}: pnpm install permits lifecycle scripts`, "u"),
+  );
+
+  const missingGitConfig = mutateWorkflow("ci.yml", (doc) => {
+    delete doc.env.GIT_CONFIG_COUNT;
+  });
+  assert.match(
+    checkGitMaintenanceHardening(missingGitConfig, "ci.yml").join("\n"),
+    /top-level env must set GIT_CONFIG_COUNT: '2'/u,
+  );
+
+  const nestedGitConfig = mutateWorkflow("ci.yml", (doc) => {
+    doc.jobs.check.env = { ...doc.jobs.check.env, GIT_CONFIG_COUNT: "1" };
+  });
+  assert.match(
+    checkGitMaintenanceHardening(nestedGitConfig, "ci.yml").join("\n"),
+    /job check: sets GIT_CONFIG_COUNT below top-level env/u,
+  );
+
+  const missingApprovalNeed = mutateWorkflow("release.yml", (doc) => {
+    doc.jobs["npm-publish"].needs = jobNeeds(doc.jobs["npm-publish"]).filter(
+      (need) => need !== "release-approval",
+    );
+  });
+  assert.match(
+    checkCredentialEnvironmentApproval([
+      { file: "release.yml", doc: missingApprovalNeed },
+    ]).violations.join("\n"),
+    /npm-publish runs in release without release-approval/u,
+  );
+
+  const blockScalarAlwaysBypass = mutateWorkflow("release.yml", (doc) => {
+    doc.jobs["npm-publish"].if = "always() &&\n!inputs.auth_check\n";
+  });
+  assert.match(
+    checkCredentialEnvironmentApproval([
+      { file: "release.yml", doc: blockScalarAlwaysBypass },
+    ]).violations.join("\n"),
+    /npm-publish must not run when release-approval did not succeed/u,
+  );
+
+  const dynamicEnvironment = mutateWorkflow("release.yml", (doc) => {
+    doc.jobs["npm-publish"].environment = "${{ inputs.target_env }}";
+  });
+  assert.match(
+    checkCredentialEnvironmentApproval([
+      { file: "release.yml", doc: dynamicEnvironment },
+    ]).violations.join("\n"),
+    /npm-publish names an environment in an unchecked form/u,
+  );
 });

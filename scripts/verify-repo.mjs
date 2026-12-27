@@ -239,6 +239,7 @@ const ROOT_INSTALL = "pnpm install";
 // Local installs that the gates need. The preflight checks all of them before
 // the first gate, so one run names every missing or stale install.
 const FAST_INSTALLS = [
+  { dependency: "js-yaml", resolveFrom: "package.json", installCommand: ROOT_INSTALL },
   { dependency: "oxlint", resolveFrom: "package.json", installCommand: ROOT_INSTALL },
   { dependency: "oxfmt", resolveFrom: "package.json", installCommand: ROOT_INSTALL },
   {
