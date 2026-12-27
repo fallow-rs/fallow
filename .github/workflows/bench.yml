@@ -213,9 +213,9 @@ jobs:
         # Keep PR feedback focused on deterministic API/session/cache paths.
         # The resource log shows the cause when the runner stops mid-build.
         env:
-          # Four parallel compiles of the large fallow crates, with full debug
-          # info, use more than the 16 GB of the runner (#4605).
-          CARGO_BUILD_JOBS: "2"
+          # Limit peak memory on cold cache and LSP builds. Each compiler
+          # emits full debug information for CodSpeed.
+          CARGO_BUILD_JOBS: ${{ (matrix.bench == 'component_cache' || matrix.bench == 'lsp_save_publish') && '1' || '2' }}
         run: bash scripts/ci-with-resource-log.sh cargo codspeed build -p ${{ matrix.package }} --bench ${{ matrix.bench }} --features codspeed
 
       - name: Run benchmark shard
