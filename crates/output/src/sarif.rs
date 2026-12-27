@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::codeclimate::codeclimate_fingerprint_hash;
+use crate::json_paths::{decode_sarif_uri, normalize_uri};
 use crate::sarif_document::{SarifDocument, SarifResultSink};
 
 /// Fingerprint key used in SARIF partialFingerprints and other CI formats.
@@ -387,7 +388,16 @@ struct SarifRelatedLocationRow<'a> {
 }
 
 /// The fingerprint of one result before the uniqueness pass.
+///
+/// The hash reads the path with only its brackets escaped, as the 3.x releases
+/// did. `input.uri` also escapes spaces, `#`, `%` and non-ASCII characters, and
+/// its hash would open a new alert for each such path.
 fn finding_fingerprint(input: &SarifFindingInput<'_>) -> String {
+    path_fingerprint(input, &normalize_uri(&decode_sarif_uri(input.uri)))
+}
+
+/// The fingerprint of `input` with `path` as the hashed path.
+fn path_fingerprint(input: &SarifFindingInput<'_>, path: &str) -> String {
     let line = input
         .region
         .map_or_else(String::new, |(line, _)| line.to_string());
@@ -410,8 +420,8 @@ fn finding_fingerprint(input: &SarifFindingInput<'_>) -> String {
     // one-line enum, and every dependency in a compact `package.json` into a
     // single alert.
     normalized_snippet.as_deref().map_or_else(
-        || codeclimate_fingerprint_hash(&[input.rule_id, input.uri, &line, &col]),
-        |snippet| codeclimate_fingerprint_hash(&[input.rule_id, input.uri, snippet, &col]),
+        || codeclimate_fingerprint_hash(&[input.rule_id, path, &line, &col]),
+        |snippet| codeclimate_fingerprint_hash(&[input.rule_id, path, snippet, &col]),
     )
 }
 
@@ -512,17 +522,22 @@ impl Serialize for FingerprintedFinding<'_> {
 /// When `region` is `Some((line, byte_col))`, a `region` block with 1-based
 /// `startLine` and `startColumn` is included in the physical location. The
 /// `startColumn` counts UTF-16 code units of the `snippet` line.
+///
+/// `input.uri` is a path without escapes. The location escapes it, and the
+/// fingerprint hashes it as it is, brackets included, as the 3.x releases did.
 #[must_use]
 pub fn build_sarif_result(input: SarifResultInput<'_>) -> Value {
     let uri = crate::json_paths::encode_sarif_uri(input.uri);
-    build_sarif_finding(&SarifFindingInput::new(
+    let mut finding = SarifFindingInput::new(
         input.rule_id,
         input.level,
         input.message,
         &uri,
         input.region,
         input.snippet,
-    ))
+    );
+    finding.fingerprint = Some(path_fingerprint(&finding, input.uri));
+    build_sarif_finding(&finding)
 }
 
 /// Build a SARIF result from a normalized finding.
@@ -852,6 +867,26 @@ mod tests {
             fingerprint_of(&at_column(10)),
             fingerprint_of(&at_column(17))
         );
+    }
+
+    /// `fallow report --from` renders a report without typed findings from raw
+    /// paths. The expected value is the output of fallow 3.59.1.
+    #[test]
+    fn a_raw_path_keeps_the_fingerprint_of_the_released_versions() {
+        let result = build_sarif_result(SarifResultInput {
+            rule_id: "fallow/unused-file",
+            level: "error",
+            message: "File is not reachable from any entry point",
+            uri: "src/[id]/a b.ts",
+            region: None,
+            snippet: None,
+        });
+
+        assert_eq!(
+            result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "src/%5Bid%5D/a%20b.ts"
+        );
+        assert_eq!(fingerprint_of(&result), "7620826d1b278dfb");
     }
 
     /// The column is the only position in the fingerprint: a snippet that

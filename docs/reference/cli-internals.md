@@ -293,7 +293,7 @@ incomparable scopes. A valid empty diff passes.
   same module owns the FNV-1a 64 helpers that CodeClimate and SARIF
   fingerprints and security ids use; do not add another copy.
 - A dead-code SARIF result has three `partialFingerprints` keys:
-  `tools.fallow.fingerprint/v1` and `primaryLocationLineHash/v1` (rule, URI,
+  `tools.fallow.fingerprint/v1` and `primaryLocationLineHash/v1` (rule, path,
   normalized snippet and column; GitHub code scanning reads the second) and
   `fallowFinding/v1` (the `finding_id`). `append_sarif_findings` in
   `crates/output/src/sarif.rs` writes the third key, and only for a finding
@@ -301,6 +301,10 @@ incomparable scopes. A valid empty diff passes.
   dependencies and duplicate exports do not write it.
   `ensure_unique_result_fingerprints` rewrites only the two location-based
   keys. Do not change their inputs: a change reopens every GitHub alert.
+  The path in the hash is not the escaped `artifactLocation.uri`.
+  `finding_fingerprint` decodes the URI and then escapes only `[` and `]`, as
+  the 3.x releases did. `build_sarif_result` renders a saved report that has
+  no typed form. It hashes the path without escapes, also as 3.x did.
 - `SarifDocument` (`crates/output/src/sarif_document.rs`) is the one SARIF
   report type. It holds the document without its results and gives the results
   one at a time while a writer serializes it. Print it with `emit_json`. Call
