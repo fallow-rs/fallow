@@ -57,6 +57,46 @@ fn line_ranges(dir: &std::path::Path, files: &[(&str, String)]) -> Vec<Vec<Strin
     groups
 }
 
+fn repeated_objects(next: &str) -> Vec<Vec<String>> {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let object = r#"  {
+    kind: "posted", rate: 12, codes: ["a", "b", "c", "d"],
+    limit: { low: 1, high: 200, step: 5 },
+    label: "first", retry: { count: 3, delay: 500 },
+    target: { host: "local", port: 8080, path: "/v1" },
+    notify: ["mail", "chat", "phone"], active: true,
+    owner: { name: "ops", team: "billing", region: "eu" },
+  },
+"#;
+    let list = format!("export const list = [\n{object}{object}  {next},\n];\n");
+    line_ranges(dir.path(), &[("list.js", list)])
+}
+
+#[test]
+fn two_equal_objects_in_a_row_are_a_clone() {
+    assert_eq!(
+        repeated_objects(r#"{ kind: "other" }"#),
+        [["list.js:10-17", "list.js:2-9"]]
+    );
+}
+
+#[test]
+fn two_equal_objects_before_null_do_not_change() {
+    assert_eq!(repeated_objects("null"), [["list.js:10-17", "list.js:2-9"]]);
+}
+
+#[test]
+fn consecutive_statement_blocks_have_one_group_when_the_next_block_starts_the_same() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let prefix = "send(first, 1, true);\nsend(second, 2, true);\nsend(third, 3, true);\n";
+    let block = format!(
+        "{prefix}send(fourth, 4, true);\nsend(fifth, 5, true);\nsend(sixth, 6, true);\nsend(last, 7, true);\n"
+    );
+    let source = format!("setup();\n{block}{block}{prefix}done();\n");
+    let groups = line_ranges(dir.path(), &[("a.js", source)]);
+    assert_eq!(groups, [["a.js:2-8", "a.js:9-15"]]);
+}
+
 #[test]
 fn css_clone_does_not_start_on_the_semicolon_of_a_different_declaration() {
     let dir = tempfile::tempdir().expect("temp dir");

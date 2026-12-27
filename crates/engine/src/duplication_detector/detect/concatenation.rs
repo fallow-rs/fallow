@@ -166,6 +166,10 @@ impl<I: SuffixIndex> FileIndex<I> {
         Self { starts, blocks }
     }
 
+    pub(super) fn start(&self, file: usize) -> usize {
+        self.starts[file].as_usize()
+    }
+
     /// The block limits the search to at most 255 more file starts.
     #[inline]
     pub(super) fn resolve(&self, pos: usize) -> Option<(usize, usize)> {
@@ -180,7 +184,7 @@ impl<I: SuffixIndex> FileIndex<I> {
             }
             file += 1;
         }
-        Some((file, pos - self.starts[file].as_usize()))
+        Some((file, pos - self.start(file)))
     }
 }
 

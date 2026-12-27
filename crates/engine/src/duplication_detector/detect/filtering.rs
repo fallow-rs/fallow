@@ -572,17 +572,32 @@ pub(super) fn build_groups<I: SuffixIndex>(
     let line_tables_us = t0.elapsed().as_micros();
 
     let t0 = std::time::Instant::now();
+    let mut previous_pair = None;
     let mut clone_groups: Vec<CloneGroup> = surviving
         .iter()
         .filter_map(|rg| {
-            build_clone_group_with_sources(
+            let group = build_clone_group_with_sources(
                 rg,
                 files,
                 &loaded_sources,
                 &line_tables,
                 min_lines,
                 skip_local,
-            )
+            )?;
+            // Pairs of the same length arrive in file and offset order.
+            // A pair that starts inside the first copy repeats the same tokens in a different order.
+            if let [(file, first), (other, second)] = rg.instances[..]
+                && file == other
+                && first + rg.length == second
+            {
+                if previous_pair.is_some_and(|(fid, length, end)| {
+                    file == fid && rg.length == length && first < end
+                }) {
+                    return None;
+                }
+                previous_pair = Some((file, rg.length, second));
+            }
+            Some(group)
         })
         .collect();
     drop(loaded_sources);
