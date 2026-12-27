@@ -9,6 +9,8 @@ Auto-removes unused exports, dependencies, enum members, and pnpm catalog entrie
 |---|---|---|---|
 | `--dry-run` | `bool` | `false` | Preview planned edits without modifying files. For a fix that adds a config rule, the preview shows a unified diff of the config file. In JSON output, the fix entry holds this diff in `proposed_diff`. |
 | `--plan` | `string` | - | Apply an approved JSON preview from --dry-run --format json. Use --plan - to read it from standard input. Repeat the scope and policy flags. A change to the plan stops all writes |
+| `--restore-journal` | `bool` | `false` | Restore files from a pending fix journal left by an interrupted apply |
+| `--discard-journal` | `bool` | `false` | Remove a pending fix journal without modifying workspace files |
 | `--yes` | `bool` | `false` | Require an approved --plan, even at a terminal. The same rule applies to --force |
 | `--no-create-config` | `bool` | `false` | Do not create a new config file if none exists. Recommended for pre-commit hooks, CI bots, and `fallow watch`. Source-file edits still apply. When no config file exists, fallow skips the duplicate-export config rules and gives a `skip_reason`. An existing config file still gets the rules. |
 

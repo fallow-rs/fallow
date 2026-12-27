@@ -50,7 +50,7 @@ pub(super) struct DiskReader {
 
 impl SourceReader for DiskReader {
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        let target = std::fs::canonicalize(path)?;
+        let target = dunce::canonicalize(path)?;
         let base = self
             .config
             .as_ref()
@@ -71,10 +71,10 @@ impl DiskReader {
     pub(super) fn new(root: &Path, config: Option<PathBuf>) -> std::io::Result<Self> {
         let config = config.map(|path| {
             let base = fallow_config::project_scope_base(root);
-            (path, std::fs::canonicalize(&base).unwrap_or(base))
+            (path, dunce::canonicalize(&base).unwrap_or(base))
         });
         Ok(Self {
-            canonical_root: std::fs::canonicalize(root)?,
+            canonical_root: dunce::canonicalize(root)?,
             config,
             targets: Mutex::default(),
         })
@@ -159,84 +159,195 @@ impl CommitBatch {
 
     #[cfg(test)]
     pub(super) fn commit(self) -> CommitOutcome {
-        self.commit_when(|| false, || true)
+        self.commit_when(None, || false, || true)
             .expect("the writes are allowed")
     }
 
-    /// Stage every entry to a sibling `NamedTempFile`, then promote each to
-    /// its final path.
+    /// Stage every entry to a sibling `NamedTempFile`, write and fsync the
+    /// recovery journal when `journal_cache_dir` is set, then promote each
+    /// staged file to its final path.
     ///
     /// `is_stopped` runs before each entry is staged or checked.
-    /// `begin_writes` runs after the last check and before the first
-    /// promotion. When one of them ends the commit, the staged files go away,
-    /// no target changes, and the result is `None`.
+    /// `begin_writes` runs after the last check and before the journal write
+    /// and first promotion. When one of them ends the commit, the staged files
+    /// go away, no target changes, and the result is `None`.
     pub(super) fn commit_when(
         self,
+        journal_cache_dir: Option<&Path>,
         is_stopped: impl Fn() -> bool,
         begin_writes: impl FnOnce() -> bool,
+    ) -> Option<CommitOutcome> {
+        self.commit_when_with_hook(journal_cache_dir, is_stopped, begin_writes, |_, _| true)
+    }
+
+    fn commit_when_with_hook(
+        self,
+        journal_cache_dir: Option<&Path>,
+        is_stopped: impl Fn() -> bool,
+        begin_writes: impl FnOnce() -> bool,
+        after_persist: impl FnMut(&Path, usize) -> bool,
     ) -> Option<CommitOutcome> {
         if self.entries.is_empty() {
             return Some(CommitOutcome::empty());
         }
 
-        let mut staged: Vec<StagedEntry> = Vec::with_capacity(self.entries.len());
-        for entry in self.entries {
-            if is_stopped() {
-                return None;
-            }
-            match stage_one(&self.canonical_root, entry) {
-                Ok(stage) => staged.push(stage),
-                Err(e) => {
+        let staged =
+            match stage_and_revalidate_batch(&self.canonical_root, self.entries, &is_stopped)? {
+                Ok(staged) => staged,
+                Err(failure) => {
                     return Some(CommitOutcome {
                         written: FxHashSet::default(),
-                        failed: vec![(e.0, e.1)],
+                        failed: vec![failure],
                     });
                 }
-            }
-        }
+            };
 
-        staged.sort_by(|a, b| a.requested.cmp(&b.requested));
-
-        for stage in &staged {
-            if is_stopped() {
-                return None;
-            }
-            if let Err(error) = revalidate_staged_target(&self.canonical_root, stage) {
-                return Some(CommitOutcome {
-                    written: FxHashSet::default(),
-                    failed: vec![(stage.requested.clone(), error)],
-                });
-            }
-        }
-        for stage in &staged {
-            if is_stopped() {
-                return None;
-            }
-            if let Err(error) = revalidate_expected_state(stage) {
-                return Some(CommitOutcome {
-                    written: FxHashSet::default(),
-                    failed: vec![(stage.requested.clone(), error)],
-                });
-            }
-        }
         if !begin_writes() {
             return None;
         }
 
-        let mut written = FxHashSet::default();
-        let mut failed = Vec::new();
-        for stage in staged {
-            match stage.handle.persist(&stage.resolved) {
-                Ok(_) => {
-                    written.insert(stage.requested);
+        let journal = match journal_cache_dir {
+            Some(cache_dir) => match create_batch_journal(cache_dir, &self.canonical_root, &staged)
+            {
+                Ok(journal) => Some(journal),
+                Err(failure) => {
+                    return Some(CommitOutcome {
+                        written: FxHashSet::default(),
+                        failed: vec![failure],
+                    });
                 }
-                Err(err) => {
-                    failed.push((stage.requested, err.error));
-                }
-            }
+            },
+            None => None,
+        };
+
+        let (outcome, persisted_dirs, completed) = persist_staged_batch(staged, after_persist);
+        if completed
+            && let Some(journal) = journal
+            && (outcome.failed.is_empty() || outcome.written.is_empty())
+        {
+            finish_batch_journal(journal, &persisted_dirs);
         }
 
-        Some(CommitOutcome { written, failed })
+        Some(outcome)
+    }
+}
+
+fn stage_and_revalidate_batch(
+    canonical_root: &Path,
+    entries: Vec<PlannedWrite>,
+    is_stopped: &impl Fn() -> bool,
+) -> Option<Result<Vec<StagedEntry>, (PathBuf, std::io::Error)>> {
+    let mut staged: Vec<StagedEntry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if is_stopped() {
+            return None;
+        }
+        match stage_one(canonical_root, entry) {
+            Ok(stage) => staged.push(stage),
+            Err(error) => return Some(Err(error)),
+        }
+    }
+
+    staged.sort_by(|a, b| a.requested.cmp(&b.requested));
+
+    for stage in &staged {
+        if is_stopped() {
+            return None;
+        }
+        if let Err(error) = revalidate_staged_target(canonical_root, stage) {
+            return Some(Err((stage.requested.clone(), error)));
+        }
+    }
+    for stage in &staged {
+        if is_stopped() {
+            return None;
+        }
+        if let Err(error) = revalidate_expected_state(stage) {
+            return Some(Err((stage.requested.clone(), error)));
+        }
+    }
+    Some(Ok(staged))
+}
+
+fn persist_staged_batch(
+    staged: Vec<StagedEntry>,
+    mut after_persist: impl FnMut(&Path, usize) -> bool,
+) -> (CommitOutcome, FxHashSet<PathBuf>, bool) {
+    let mut written = FxHashSet::default();
+    let mut failed = Vec::new();
+    let mut persisted_dirs = FxHashSet::default();
+    for (index, stage) in staged.into_iter().enumerate() {
+        let requested = stage.requested;
+        let resolved = stage.resolved;
+        let persist_result = match stage.expected {
+            ExpectedTargetState::Missing => stage
+                .handle
+                .persist_noclobber(&resolved)
+                .map_err(|e| e.error),
+            ExpectedTargetState::Present { .. } => {
+                stage.handle.persist(&resolved).map_err(|e| e.error)
+            }
+        };
+        match persist_result {
+            Ok(_) => {
+                if let Some(parent) = resolved.parent() {
+                    persisted_dirs.insert(parent.to_path_buf());
+                }
+                written.insert(requested.clone());
+            }
+            Err(error) => {
+                failed.push((requested.clone(), error));
+            }
+        }
+        if !after_persist(&requested, index) {
+            return (CommitOutcome { written, failed }, persisted_dirs, false);
+        }
+    }
+    (CommitOutcome { written, failed }, persisted_dirs, true)
+}
+
+fn create_batch_journal(
+    cache_dir: &Path,
+    canonical_root: &Path,
+    staged: &[StagedEntry],
+) -> Result<super::journal::FixJournal, (PathBuf, std::io::Error)> {
+    let targets: Vec<super::journal::JournalTarget<'_>> = staged
+        .iter()
+        .map(|stage| super::journal::JournalTarget {
+            resolved: &stage.resolved,
+            original: match &stage.expected {
+                ExpectedTargetState::Present { original, .. } => Some(original.as_slice()),
+                ExpectedTargetState::Missing => None,
+            },
+            sha256_after: stage.sha256_after.clone(),
+        })
+        .collect();
+    let journal = super::journal::FixJournal::create(cache_dir, canonical_root, &targets)
+        .map_err(|error| (canonical_root.to_path_buf(), error))?;
+
+    // Revalidate targets immediately before the first replacement so an edit
+    // that landed while writing the journal aborts before any target changes.
+    for stage in staged {
+        let recheck = revalidate_staged_target(canonical_root, stage)
+            .and_then(|()| revalidate_expected_state(stage));
+        if let Err(error) = recheck {
+            let _ = journal.remove();
+            return Err((stage.requested.clone(), error));
+        }
+    }
+    Ok(journal)
+}
+
+fn finish_batch_journal(journal: super::journal::FixJournal, persisted_dirs: &FxHashSet<PathBuf>) {
+    let mut dir_sync_ok = true;
+    for dir in persisted_dirs {
+        if let Err(error) = super::journal::sync_dir(dir) {
+            tracing::warn!("failed to sync target directory {}: {error}", dir.display());
+            dir_sync_ok = false;
+        }
+    }
+    if dir_sync_ok && let Err(error) = journal.remove() {
+        tracing::warn!("failed to remove completed fix journal: {error}");
     }
 }
 
@@ -250,6 +361,7 @@ struct StagedEntry {
     handle: NamedTempFile,
     requested: PathBuf,
     resolved: PathBuf,
+    sha256_after: String,
     expected: ExpectedTargetState,
     base: Option<PathBuf>,
     #[cfg_attr(
@@ -311,6 +423,7 @@ fn stage_one(
             ),
         )
     })?;
+    let sha256_after = crate::fix_plan::content_hash(&entry.content);
     let (mut handle, cleanup) =
         create_staging_file(dir).map_err(|error| (target.clone(), error))?;
     use std::io::Write;
@@ -326,6 +439,7 @@ fn stage_one(
         handle,
         requested: target,
         resolved,
+        sha256_after,
         expected: entry.expected,
         base: entry.base,
         cleanup,
@@ -333,7 +447,7 @@ fn stage_one(
 }
 
 fn resolve_target_for_staging(target: &Path) -> std::io::Result<PathBuf> {
-    match std::fs::canonicalize(target) {
+    match dunce::canonicalize(target) {
         Ok(resolved) => Ok(resolved),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let parent = target.parent().ok_or_else(|| {
@@ -348,14 +462,14 @@ fn resolve_target_for_staging(target: &Path) -> std::io::Result<PathBuf> {
                     "fix plan target has no file name",
                 )
             })?;
-            Ok(std::fs::canonicalize(parent)?.join(file_name))
+            Ok(dunce::canonicalize(parent)?.join(file_name))
         }
         Err(error) => Err(error),
     }
 }
 
 fn revalidate_staged_target(canonical_root: &Path, stage: &StagedEntry) -> std::io::Result<()> {
-    let current = match std::fs::canonicalize(&stage.requested) {
+    let current = match dunce::canonicalize(&stage.requested) {
         Ok(current) => current,
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
@@ -392,8 +506,7 @@ fn revalidate_expected_state(stage: &StagedEntry) -> std::io::Result<()> {
             let Some(expected_resolved) = resolved else {
                 return Err(changed());
             };
-            let current_resolved =
-                std::fs::canonicalize(&stage.requested).map_err(|_| changed())?;
+            let current_resolved = dunce::canonicalize(&stage.requested).map_err(|_| changed())?;
             if &current_resolved != expected_resolved {
                 return Err(changed());
             }
@@ -453,7 +566,11 @@ pub(super) fn commit_fix_plan(
             .write_gate
             .is_none_or(super::WriteGate::begin_writes)
     };
-    let outcome = plan.commit_when(|| opts.stop.is_cancelled(), begin_writes)?;
+    let outcome = plan.commit_when(
+        Some(&opts.config.cache_dir),
+        || opts.stop.is_cancelled(),
+        begin_writes,
+    )?;
     approval::record_writes(opts.root(), fixes, &outcome);
     let batch_aborted = outcome.written.is_empty() && !outcome.failed.is_empty();
     patch_applied_field_on_failure(fixes, &outcome.failed, batch_aborted);
@@ -510,7 +627,7 @@ mod tests {
         std::fs::write(&target, "before").unwrap();
         let mut plan = CommitBatch::for_root(&root).unwrap();
         plan.stage(target.clone(), b"after".to_vec());
-        assert!(plan.commit_when(|| false, || false).is_none());
+        assert!(plan.commit_when(None, || false, || false).is_none());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "before");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
     }
@@ -530,7 +647,7 @@ mod tests {
             most_staged.set(most_staged.get().max(staged));
             staged == 1
         };
-        assert!(plan.commit_when(is_stopped, || true).is_none());
+        assert!(plan.commit_when(None, is_stopped, || true).is_none());
         assert_eq!(most_staged.get(), 1);
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3);
         assert_eq!(
@@ -588,6 +705,80 @@ mod tests {
         let outcome = plan.commit();
         assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    #[test]
+    fn simulated_interrupt_between_persists_leaves_journal_and_restores_byte_for_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let cache_dir = root.join(".fallow");
+        let a = root.join("a.ts");
+        let b = root.join("b.ts");
+        let orig_a = b"export const a = 1;\r\n";
+        let orig_b = b"export const b = 2;\n";
+        std::fs::write(&a, orig_a).unwrap();
+        std::fs::write(&b, orig_b).unwrap();
+
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage(a.clone(), b"const a = 1;\r\n".to_vec());
+        plan.stage(b.clone(), b"const b = 2;\n".to_vec());
+
+        // Simulate a crash right after persisting the first file (index 0).
+        let outcome = plan
+            .commit_when_with_hook(
+                Some(&cache_dir),
+                || false,
+                || true,
+                |_path, index| index != 0,
+            )
+            .unwrap();
+        assert_eq!(outcome.written.len(), 1);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(std::fs::read(&a).unwrap(), b"const a = 1;\r\n");
+        assert_eq!(std::fs::read(&b).unwrap(), orig_b);
+
+        // Subsequent apply must be blocked with exit code 2 naming both recovery commands.
+        let err = super::super::journal::ensure_no_pending(&cache_dir, &root).unwrap_err();
+        assert_eq!(err.exit_code, 2);
+        assert!(
+            err.message.contains("fallow fix --restore-journal"),
+            "{}",
+            err.message
+        );
+        assert!(
+            err.message.contains("fallow fix --discard-journal"),
+            "{}",
+            err.message
+        );
+
+        // Restoring recovers all files byte-for-byte and removes the journal.
+        let report = super::super::journal::restore_pending_journal(&cache_dir, &root).unwrap();
+        assert_eq!(report.restored, vec!["a.ts"]);
+        assert_eq!(report.already_restored, vec!["b.ts"]);
+        assert!(report.not_restored.is_empty());
+        assert_eq!(std::fs::read(&a).unwrap(), orig_a);
+        assert_eq!(std::fs::read(&b).unwrap(), orig_b);
+        super::super::journal::ensure_no_pending(&cache_dir, &root).unwrap();
+        assert!(!cache_dir.join("fix-journal").exists());
+    }
+
+    #[test]
+    fn clean_commit_removes_fix_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let cache_dir = root.join(".fallow");
+        let a = root.join("a.ts");
+        std::fs::write(&a, b"before").unwrap();
+
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage(a.clone(), b"after".to_vec());
+
+        let outcome = plan
+            .commit_when(Some(&cache_dir), || false, || true)
+            .unwrap();
+        assert!(outcome.failed.is_empty());
+        assert_eq!(std::fs::read(&a).unwrap(), b"after");
+        assert!(!cache_dir.join("fix-journal").exists());
     }
 
     #[test]
@@ -912,7 +1103,7 @@ mod tests {
             let expected = match std::fs::read(&path) {
                 Ok(original) => ExpectedTargetState::Present {
                     original,
-                    resolved: path.canonicalize().ok(),
+                    resolved: dunce::canonicalize(&path).ok(),
                 },
                 Err(_) => ExpectedTargetState::Missing,
             };
@@ -933,7 +1124,7 @@ mod tests {
         ) {
             let expected = ExpectedTargetState::Present {
                 original: original.to_vec(),
-                resolved: path.canonicalize().ok(),
+                resolved: dunce::canonicalize(&path).ok(),
             };
             self.entries.push(PlannedWrite {
                 path,

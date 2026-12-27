@@ -5393,6 +5393,26 @@
           "description": "Apply an approved JSON preview from --dry-run --format json. Use --plan - to read it from standard input. Repeat the scope and policy flags. A change to the plan stops all writes"
         },
         {
+          "name": "--restore-journal",
+          "type": "bool",
+          "required": false,
+          "description": "Restore files from a pending fix journal left by an interrupted apply",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "--discard-journal",
+          "type": "bool",
+          "required": false,
+          "description": "Remove a pending fix journal without modifying workspace files",
+          "possible_values": [
+            "true",
+            "false"
+          ]
+        },
+        {
           "name": "--yes",
           "type": "bool",
           "required": false,

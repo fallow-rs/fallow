@@ -322,7 +322,10 @@ const fn flag_on(set: bool, flag: &'static str) -> Option<Given<bool>> {
 /// analyzes with the cache off, so a cache entry never decides what it
 /// removes.
 const fn writes_fix_edits(cli: &Cli) -> bool {
-    matches!(&cli.command, Some(Command::Fix(args)) if !args.dry_run)
+    matches!(
+        &cli.command,
+        Some(Command::Fix(args)) if !args.dry_run && !args.restore_journal && !args.discard_journal
+    )
 }
 
 /// The run inputs of a parsed command line. `None` for a command that loads

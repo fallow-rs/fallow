@@ -22,6 +22,8 @@ use super::{DeadCodeRetention, SessionDeadCode, run_dead_code};
 mod approval;
 #[path = "fix_commit.rs"]
 mod commit;
+#[path = "fix_journal.rs"]
+pub mod journal;
 use approval::AnalyzedProject;
 pub use approval::FixApproval;
 use commit::{commit_fix_plan, strip_target_sidechannel};
@@ -295,11 +297,14 @@ fn plan_edits(
 /// Returns an error for an invalid approval, an analysis failure or an
 /// incomplete recheck. Per-file failures remain in the returned report.
 pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
-    if opts.mode.is_approved() && !*opts.run.run().settings().no_cache.value() {
-        return Err(ProgrammaticError::new(
-            "Applying fixes requires an analysis with the cache disabled.",
-            2,
-        ));
+    if opts.mode.is_approved() {
+        if !*opts.run.run().settings().no_cache.value() {
+            return Err(ProgrammaticError::new(
+                "Applying fixes requires an analysis with the cache disabled.",
+                2,
+            ));
+        }
+        journal::ensure_no_pending(&opts.config.cache_dir, opts.root())?;
     }
     let config = opts.config;
     let run = opts.run;
@@ -360,6 +365,11 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
                 relative.to_string_lossy().replace('\\', "/")
             ))
             .into_owned(),
+        );
+    }
+    if outcome.had_failures() && !outcome.written.is_empty() {
+        messages.push(
+            "A fix journal was kept for recovery. Run `fallow fix --restore-journal` to restore the original files or `fallow fix --discard-journal` to keep the current files and clear the journal.".to_owned(),
         );
     }
     let recheck = if outcome.written.is_empty() {
