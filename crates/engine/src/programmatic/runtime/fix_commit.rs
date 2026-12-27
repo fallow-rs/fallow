@@ -43,6 +43,7 @@ impl CommitOutcome {
 }
 
 pub(super) struct DiskReader {
+    root: PathBuf,
     canonical_root: PathBuf,
     config: Option<(PathBuf, PathBuf)>,
     targets: Mutex<FxHashMap<PathBuf, PathBuf>>,
@@ -74,6 +75,7 @@ impl DiskReader {
             (path, dunce::canonicalize(&base).unwrap_or(base))
         });
         Ok(Self {
+            root: root.to_path_buf(),
             canonical_root: dunce::canonicalize(root)?,
             config,
             targets: Mutex::default(),
@@ -113,20 +115,81 @@ impl DiskReader {
         }));
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         CommitBatch {
+            root: self.root,
             canonical_root: self.canonical_root,
             entries,
             skipped: plan.skipped,
         }
     }
 }
+
+fn is_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+}
+
+#[derive(Clone, Copy)]
+struct BatchRoots<'a> {
+    root: &'a Path,
+    canonical_root: &'a Path,
+}
+
+impl BatchRoots<'_> {
+    fn display_target(self, path: &Path) -> String {
+        let relative = path
+            .strip_prefix(self.canonical_root)
+            .or_else(|_| path.strip_prefix(self.root))
+            .unwrap_or(path);
+        relative.to_string_lossy().replace('\\', "/")
+    }
+
+    fn source_symlink_error(self, requested: &Path, resolved: &Path) -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "fix target `{}` is a symbolic link to `{}`; refusing to edit through a source symbolic link",
+                self.display_target(requested),
+                self.display_target(resolved),
+            ),
+        )
+    }
+
+    fn shared_target_error(self, first: &Path, second: &Path, resolved: &Path) -> std::io::Error {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "fix targets `{}` and `{}` resolve to the same file `{}`",
+                self.display_target(first),
+                self.display_target(second),
+                self.display_target(resolved),
+            ),
+        )
+    }
+}
+
+struct PersistHooks<S, P, A> {
+    signal_stopped: S,
+    persist_entry: P,
+    after_persist: A,
+}
+
 pub(super) struct CommitBatch {
+    root: PathBuf,
     canonical_root: PathBuf,
     entries: Vec<PlannedWrite>,
     pub(super) skipped: Vec<SkippedFile>,
 }
 impl CommitBatch {
+    fn roots(&self) -> BatchRoots<'_> {
+        BatchRoots {
+            root: &self.root,
+            canonical_root: &self.canonical_root,
+        }
+    }
+
     /// Materialize the same source rewrites for preview and commit.
     pub(super) fn file_edits(&self) -> std::io::Result<Vec<fallow_output::FixFileEdit>> {
+        let roots = self.roots();
+        let mut seen_resolved: FxHashMap<PathBuf, &Path> = FxHashMap::default();
         self.entries
             .iter()
             .map(|entry| {
@@ -143,11 +206,17 @@ impl CommitBatch {
                     }
                 };
                 ensure_within_root(
-                    entry.base.as_deref().unwrap_or(&self.canonical_root),
+                    entry.base.as_deref().unwrap_or(roots.canonical_root),
                     &resolved,
                 )?;
+                if entry.base.is_none() && is_symlink_path(&entry.path) {
+                    return Err(roots.source_symlink_error(&entry.path, &resolved));
+                }
+                if let Some(first) = seen_resolved.insert(resolved.clone(), entry.path.as_path()) {
+                    return Err(roots.shared_target_error(first, &entry.path, &resolved));
+                }
                 super::approval::file_edit(
-                    &self.canonical_root,
+                    roots.canonical_root,
                     &entry.path,
                     &resolved,
                     original,
@@ -187,28 +256,54 @@ impl CommitBatch {
         begin_writes: impl FnOnce() -> bool,
         after_persist: impl FnMut(&Path, usize) -> bool,
     ) -> Option<CommitOutcome> {
+        self.commit_when_with_hooks(
+            journal_cache_dir,
+            is_stopped,
+            begin_writes,
+            PersistHooks {
+                signal_stopped: fallow_process::stop_requested,
+                persist_entry: persist_staged_entry,
+                after_persist,
+            },
+        )
+    }
+
+    fn commit_when_with_hooks<S, P, A>(
+        self,
+        journal_cache_dir: Option<&Path>,
+        is_stopped: impl Fn() -> bool,
+        begin_writes: impl FnOnce() -> bool,
+        hooks: PersistHooks<S, P, A>,
+    ) -> Option<CommitOutcome>
+    where
+        S: Fn() -> bool,
+        P: FnMut(&Path, NamedTempFile, &Path, bool) -> std::io::Result<()>,
+        A: FnMut(&Path, usize) -> bool,
+    {
         if self.entries.is_empty() {
             return Some(CommitOutcome::empty());
         }
 
-        let staged =
-            match stage_and_revalidate_batch(&self.canonical_root, self.entries, &is_stopped)? {
-                Ok(staged) => staged,
-                Err(failure) => {
-                    return Some(CommitOutcome {
-                        written: FxHashSet::default(),
-                        failed: vec![failure],
-                    });
-                }
-            };
+        let roots = BatchRoots {
+            root: &self.root,
+            canonical_root: &self.canonical_root,
+        };
+        let staged = match stage_and_revalidate_batch(roots, self.entries, &is_stopped)? {
+            Ok(staged) => staged,
+            Err(failure) => {
+                return Some(CommitOutcome {
+                    written: FxHashSet::default(),
+                    failed: vec![failure],
+                });
+            }
+        };
 
         if !begin_writes() {
             return None;
         }
 
         let journal = match journal_cache_dir {
-            Some(cache_dir) => match create_batch_journal(cache_dir, &self.canonical_root, &staged)
-            {
+            Some(cache_dir) => match create_batch_journal(cache_dir, roots, &staged) {
                 Ok(journal) => Some(journal),
                 Err(failure) => {
                     return Some(CommitOutcome {
@@ -220,20 +315,21 @@ impl CommitBatch {
             None => None,
         };
 
-        let (outcome, persisted_dirs, completed) = persist_staged_batch(staged, after_persist);
-        if completed
+        let result = persist_staged_batch(roots, staged, journal.is_some(), hooks);
+        if result.completed
             && let Some(journal) = journal
-            && (outcome.failed.is_empty() || outcome.written.is_empty())
+            && (result.outcome.failed.is_empty()
+                || (result.outcome.written.is_empty() && result.clean_rollback))
         {
-            finish_batch_journal(journal, &persisted_dirs);
+            finish_batch_journal(journal, &result.persisted_dirs);
         }
 
-        Some(outcome)
+        Some(result.outcome)
     }
 }
 
 fn stage_and_revalidate_batch(
-    canonical_root: &Path,
+    roots: BatchRoots<'_>,
     entries: Vec<PlannedWrite>,
     is_stopped: &impl Fn() -> bool,
 ) -> Option<Result<Vec<StagedEntry>, (PathBuf, std::io::Error)>> {
@@ -242,7 +338,7 @@ fn stage_and_revalidate_batch(
         if is_stopped() {
             return None;
         }
-        match stage_one(canonical_root, entry) {
+        match stage_one(roots.canonical_root, entry) {
             Ok(stage) => staged.push(stage),
             Err(error) => return Some(Err(error)),
         }
@@ -250,11 +346,27 @@ fn stage_and_revalidate_batch(
 
     staged.sort_by(|a, b| a.requested.cmp(&b.requested));
 
+    let mut seen_resolved: FxHashMap<&Path, &Path> = FxHashMap::default();
+    for stage in &staged {
+        if stage.base.is_none() && is_symlink_path(&stage.requested) {
+            return Some(Err((
+                stage.requested.clone(),
+                roots.source_symlink_error(&stage.requested, &stage.resolved),
+            )));
+        }
+        if let Some(first) = seen_resolved.insert(stage.resolved.as_path(), &stage.requested) {
+            return Some(Err((
+                stage.requested.clone(),
+                roots.shared_target_error(first, &stage.requested, &stage.resolved),
+            )));
+        }
+    }
+
     for stage in &staged {
         if is_stopped() {
             return None;
         }
-        if let Err(error) = revalidate_staged_target(canonical_root, stage) {
+        if let Err(error) = revalidate_staged_target(roots, stage) {
             return Some(Err((stage.requested.clone(), error)));
         }
     }
@@ -269,46 +381,261 @@ fn stage_and_revalidate_batch(
     Some(Ok(staged))
 }
 
-fn persist_staged_batch(
+struct PersistedEntry {
+    requested: PathBuf,
+    resolved: PathBuf,
+    sha256_after: String,
+    expected: ExpectedTargetState,
+    base: Option<PathBuf>,
+}
+
+struct PersistBatchResult {
+    outcome: CommitOutcome,
+    persisted_dirs: FxHashSet<PathBuf>,
+    completed: bool,
+    clean_rollback: bool,
+}
+
+fn persist_staged_entry(
+    _requested: &Path,
+    handle: NamedTempFile,
+    resolved: &Path,
+    noclobber: bool,
+) -> std::io::Result<()> {
+    if noclobber {
+        handle.persist_noclobber(resolved).map_err(|e| e.error)?;
+    } else {
+        handle.persist(resolved).map_err(|e| e.error)?;
+    }
+    Ok(())
+}
+
+fn persist_staged_batch<S, P, A>(
+    roots: BatchRoots<'_>,
     staged: Vec<StagedEntry>,
-    mut after_persist: impl FnMut(&Path, usize) -> bool,
-) -> (CommitOutcome, FxHashSet<PathBuf>, bool) {
-    let mut written = FxHashSet::default();
-    let mut failed = Vec::new();
+    has_journal: bool,
+    mut hooks: PersistHooks<S, P, A>,
+) -> PersistBatchResult
+where
+    S: Fn() -> bool,
+    P: FnMut(&Path, NamedTempFile, &Path, bool) -> std::io::Result<()>,
+    A: FnMut(&Path, usize) -> bool,
+{
+    let mut persisted: Vec<PersistedEntry> = Vec::with_capacity(staged.len());
     let mut persisted_dirs = FxHashSet::default();
     for (index, stage) in staged.into_iter().enumerate() {
-        let requested = stage.requested;
-        let resolved = stage.resolved;
-        let persist_result = match stage.expected {
-            ExpectedTargetState::Missing => stage
-                .handle
-                .persist_noclobber(&resolved)
-                .map_err(|e| e.error),
-            ExpectedTargetState::Present { .. } => {
-                stage.handle.persist(&resolved).map_err(|e| e.error)
-            }
-        };
+        if (hooks.signal_stopped)() {
+            let error =
+                std::io::Error::new(std::io::ErrorKind::Interrupted, "fix interrupted by signal");
+            return rollback_batch(
+                roots.canonical_root,
+                persisted,
+                (stage.requested, error),
+                persisted_dirs,
+                has_journal,
+            );
+        }
+        if let Err(error) =
+            revalidate_staged_target(roots, &stage).and_then(|()| revalidate_expected_state(&stage))
+        {
+            return rollback_batch(
+                roots.canonical_root,
+                persisted,
+                (stage.requested, error),
+                persisted_dirs,
+                has_journal,
+            );
+        }
+        let noclobber = matches!(stage.expected, ExpectedTargetState::Missing);
+        let persist_result =
+            (hooks.persist_entry)(&stage.requested, stage.handle, &stage.resolved, noclobber);
+        drop(stage.cleanup);
         match persist_result {
-            Ok(_) => {
-                if let Some(parent) = resolved.parent() {
+            Ok(()) => {
+                if let Some(parent) = stage.resolved.parent() {
                     persisted_dirs.insert(parent.to_path_buf());
                 }
-                written.insert(requested.clone());
+                let requested = stage.requested.clone();
+                persisted.push(PersistedEntry {
+                    requested: stage.requested,
+                    resolved: stage.resolved,
+                    sha256_after: stage.sha256_after,
+                    expected: stage.expected,
+                    base: stage.base,
+                });
+                if !(hooks.after_persist)(&requested, index) {
+                    let written = persisted.into_iter().map(|entry| entry.requested).collect();
+                    return PersistBatchResult {
+                        outcome: CommitOutcome {
+                            written,
+                            failed: Vec::new(),
+                        },
+                        persisted_dirs,
+                        completed: false,
+                        clean_rollback: false,
+                    };
+                }
             }
             Err(error) => {
-                failed.push((requested.clone(), error));
+                return rollback_batch(
+                    roots.canonical_root,
+                    persisted,
+                    (stage.requested, error),
+                    persisted_dirs,
+                    has_journal,
+                );
             }
         }
-        if !after_persist(&requested, index) {
-            return (CommitOutcome { written, failed }, persisted_dirs, false);
+    }
+    let written = persisted.into_iter().map(|entry| entry.requested).collect();
+    PersistBatchResult {
+        outcome: CommitOutcome {
+            written,
+            failed: Vec::new(),
+        },
+        persisted_dirs,
+        completed: true,
+        clean_rollback: true,
+    }
+}
+
+fn rollback_batch(
+    canonical_root: &Path,
+    persisted: Vec<PersistedEntry>,
+    first_failure: (PathBuf, std::io::Error),
+    mut persisted_dirs: FxHashSet<PathBuf>,
+    has_journal: bool,
+) -> PersistBatchResult {
+    let mut failed = vec![first_failure];
+    let mut clean_rollback = true;
+    for entry in persisted.into_iter().rev() {
+        if let Some(parent) = entry.resolved.parent() {
+            persisted_dirs.insert(parent.to_path_buf());
+        }
+        if let Err(error) = rollback_one(canonical_root, &entry, has_journal) {
+            clean_rollback = false;
+            failed.push((entry.requested, error));
         }
     }
-    (CommitOutcome { written, failed }, persisted_dirs, true)
+    PersistBatchResult {
+        outcome: CommitOutcome {
+            written: FxHashSet::default(),
+            failed,
+        },
+        persisted_dirs,
+        completed: true,
+        clean_rollback,
+    }
+}
+
+#[expect(
+    clippy::filetype_is_file,
+    reason = "restored and created targets must be regular files, never symlinks or special files"
+)]
+fn is_regular_file(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_file()
+}
+
+fn rollback_message(message: &str, has_journal: bool) -> std::io::Error {
+    if has_journal {
+        std::io::Error::other(format!(
+            "{message}; backup remains in the fix journal (run `fallow fix --restore-journal` or `fallow fix --discard-journal`)"
+        ))
+    } else {
+        std::io::Error::other(message)
+    }
+}
+
+fn rollback_error(context: &str, error: &std::io::Error, has_journal: bool) -> std::io::Error {
+    let message = format!("{context}: {error}");
+    rollback_message(&message, has_journal)
+}
+
+fn verify_rollback_target(
+    base: &Path,
+    resolved: &Path,
+    has_journal: bool,
+) -> std::io::Result<PathBuf> {
+    let meta = std::fs::symlink_metadata(resolved).map_err(|error| {
+        rollback_error(
+            "cannot inspect written file for rollback",
+            &error,
+            has_journal,
+        )
+    })?;
+    if !is_regular_file(&meta) {
+        return Err(rollback_message(
+            "rollback skipped because target is no longer a regular file",
+            has_journal,
+        ));
+    }
+    let current_resolved = dunce::canonicalize(resolved).map_err(|error| {
+        rollback_error(
+            "cannot resolve written file for rollback",
+            &error,
+            has_journal,
+        )
+    })?;
+    if current_resolved != resolved || ensure_within_root(base, &current_resolved).is_err() {
+        return Err(rollback_message(
+            "rollback skipped because target path changed",
+            has_journal,
+        ));
+    }
+    Ok(current_resolved)
+}
+
+fn rollback_one(
+    canonical_root: &Path,
+    entry: &PersistedEntry,
+    has_journal: bool,
+) -> std::io::Result<()> {
+    let base = entry.base.as_deref().unwrap_or(canonical_root);
+    match &entry.expected {
+        ExpectedTargetState::Present { original, .. } => {
+            let target = verify_rollback_target(base, &entry.resolved, has_journal)?;
+            let current = std::fs::read(&target).map_err(|error| {
+                rollback_error("cannot read written file for rollback", &error, has_journal)
+            })?;
+            if current == *original {
+                return Ok(());
+            }
+            if crate::fix_plan::content_hash(&current) != entry.sha256_after {
+                return Err(rollback_message(
+                    "rollback skipped because file changed after write",
+                    has_journal,
+                ));
+            }
+            fallow_io::atomic_file::replace_user_file(&target, original).map_err(|error| {
+                rollback_error("failed to restore original bytes", &error, has_journal)
+            })
+        }
+        ExpectedTargetState::Missing => {
+            if std::fs::symlink_metadata(&entry.resolved)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            {
+                return Ok(());
+            }
+            let target = verify_rollback_target(base, &entry.resolved, has_journal)?;
+            let current = std::fs::read(&target).map_err(|error| {
+                rollback_error("cannot read created file for rollback", &error, has_journal)
+            })?;
+            if crate::fix_plan::content_hash(&current) != entry.sha256_after {
+                return Err(rollback_message(
+                    "rollback skipped because created file changed after write",
+                    has_journal,
+                ));
+            }
+            std::fs::remove_file(&target).map_err(|error| {
+                rollback_error("failed to remove created file", &error, has_journal)
+            })
+        }
+    }
 }
 
 fn create_batch_journal(
     cache_dir: &Path,
-    canonical_root: &Path,
+    roots: BatchRoots<'_>,
     staged: &[StagedEntry],
 ) -> Result<super::journal::FixJournal, (PathBuf, std::io::Error)> {
     let targets: Vec<super::journal::JournalTarget<'_>> = staged
@@ -322,14 +649,14 @@ fn create_batch_journal(
             sha256_after: stage.sha256_after.clone(),
         })
         .collect();
-    let journal = super::journal::FixJournal::create(cache_dir, canonical_root, &targets)
-        .map_err(|error| (canonical_root.to_path_buf(), error))?;
+    let journal = super::journal::FixJournal::create(cache_dir, roots.canonical_root, &targets)
+        .map_err(|error| (roots.canonical_root.to_path_buf(), error))?;
 
     // Revalidate targets immediately before the first replacement so an edit
     // that landed while writing the journal aborts before any target changes.
     for stage in staged {
-        let recheck = revalidate_staged_target(canonical_root, stage)
-            .and_then(|()| revalidate_expected_state(stage));
+        let recheck =
+            revalidate_staged_target(roots, stage).and_then(|()| revalidate_expected_state(stage));
         if let Err(error) = recheck {
             let _ = journal.remove();
             return Err((stage.requested.clone(), error));
@@ -364,10 +691,6 @@ struct StagedEntry {
     sha256_after: String,
     expected: ExpectedTargetState,
     base: Option<PathBuf>,
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "held for its Drop; only tests read the id")
-    )]
     cleanup: SignalCleanup,
 }
 
@@ -468,7 +791,7 @@ fn resolve_target_for_staging(target: &Path) -> std::io::Result<PathBuf> {
     }
 }
 
-fn revalidate_staged_target(canonical_root: &Path, stage: &StagedEntry) -> std::io::Result<()> {
+fn revalidate_staged_target(roots: BatchRoots<'_>, stage: &StagedEntry) -> std::io::Result<()> {
     let current = match dunce::canonicalize(&stage.requested) {
         Ok(current) => current,
         Err(error)
@@ -479,7 +802,13 @@ fn revalidate_staged_target(canonical_root: &Path, stage: &StagedEntry) -> std::
         }
         Err(error) => return Err(error),
     };
-    ensure_within_root(stage.base.as_deref().unwrap_or(canonical_root), &current)?;
+    ensure_within_root(
+        stage.base.as_deref().unwrap_or(roots.canonical_root),
+        &current,
+    )?;
+    if stage.base.is_none() && is_symlink_path(&stage.requested) {
+        return Err(roots.source_symlink_error(&stage.requested, &current));
+    }
     if current != stage.resolved {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -889,15 +1218,16 @@ mod tests {
     #[test]
     fn retargeted_symlink_aborts_before_promotion() {
         let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("first.ts");
-        let second = dir.path().join("second.ts");
-        let link = dir.path().join("link.ts");
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let first = root.join("first.json");
+        let second = root.join("second.json");
+        let link = root.join(".fallowrc.json");
         std::fs::write(&first, "same content").unwrap();
         std::fs::write(&second, "same content").unwrap();
         std::os::unix::fs::symlink(&first, &link).unwrap();
 
-        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
-        plan.stage(link.clone(), b"fixed".to_vec());
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage_existing_within(link.clone(), root, b"same content", b"fixed".to_vec());
         std::fs::remove_file(&link).unwrap();
         std::os::unix::fs::symlink(&second, &link).unwrap();
 
@@ -960,13 +1290,14 @@ mod tests {
     #[test]
     fn commit_writes_through_symlink_to_the_real_target() {
         let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real.ts");
-        let link = dir.path().join("link.ts");
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let real = root.join("real.json");
+        let link = root.join(".fallowrc.json");
         std::fs::write(&real, "original").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        let mut plan = CommitBatch::for_root(dir.path()).unwrap();
-        plan.stage(link.clone(), b"rewritten".to_vec());
+        let mut plan = CommitBatch::for_root(&root).unwrap();
+        plan.stage_existing_within(link.clone(), root, b"original", b"rewritten".to_vec());
         let outcome = plan.commit();
         assert!(outcome.failed.is_empty());
 
@@ -1092,10 +1423,10 @@ mod tests {
     }
 
     impl CommitBatch {
-        fn for_root(root: &Path) -> std::io::Result<Self> {
+        pub(super) fn for_root(root: &Path) -> std::io::Result<Self> {
             Ok(DiskReader::new(root, None)?.bind(EditPlan::default()))
         }
-        fn stage(&mut self, path: PathBuf, content: Vec<u8>) {
+        pub(super) fn stage(&mut self, path: PathBuf, content: Vec<u8>) {
             if let Some(entry) = self.entries.iter_mut().find(|e| e.path == path) {
                 entry.content = content;
                 return;
@@ -1377,3 +1708,7 @@ mod tests {
         assert!(!meta.had_bom);
     }
 }
+
+#[cfg(test)]
+#[path = "fix_commit_tests.rs"]
+mod rollback_and_target_tests;
