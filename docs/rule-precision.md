@@ -59,11 +59,31 @@ makes the class member warning explicit.
 
 ## Corpus
 
-The `corpus` object of the ledger pins each project to a full commit SHA. The
-projects are public, and no earlier false-positive fix used them, so no rule
-was tuned on them. Do not tune a rule on a corpus project and then record its
-row from the same project. When a fix needs a project for tuning, record the
-row on the other projects, or add a new held-out project.
+The `corpus` object of the ledger pins each project to a full commit SHA and
+records its `role` and `tuned_by` history:
+
+- `role`: `"held_out"` or `"tuning"`. A `"held_out"` project has never been
+  used to tune a rule, so its `tuned_by` array must be empty. A `"tuning"`
+  project was used to develop or refine a rule fix, and its `tuned_by` array
+  must contain at least one `{ "ref", "date" }` entry.
+- `tuned_by`: list of `{ "ref": "<issue or PR URL>", "date": "YYYY-MM-DD" }`
+  records that explain when and why a project moved from `"held_out"` to
+  `"tuning"`.
+
+The transition from `"held_out"` to `"tuning"` is one-way. Once a project has
+been used to tune a rule, it cannot return to `"held_out"`. `sample` refuses
+to draw samples for a new row from any `"tuning"` project.
+
+To retire a corpus project after tuning a rule on it, run:
+
+```bash
+node scripts/rule-precision.mjs retire <project> \
+  --ref https://github.com/fallow-rs/fallow/pull/1234
+```
+
+Pass `--date YYYY-MM-DD` to record a specific UTC date; otherwise `retire` uses
+today's UTC date. When a fix needs a project for tuning, retire that project
+first and add a new `"held_out"` project if needed.
 
 A project with `"default": false` joins a sample only when `--projects` names
 it. Such a project holds the findings of rules that the default projects do

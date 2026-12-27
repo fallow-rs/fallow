@@ -12,7 +12,9 @@ import {
   findingAnchor,
   findingsByRule,
   ledgerErrors,
+  ledgerTransitionErrors,
   renderSummary,
+  retireProject,
   seededSample,
   selectProjects,
   clopperPearson,
@@ -23,7 +25,7 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "a".repeat(40);
 const finding = (id, extra = {}) => ({ finding_id: id, path: "src/a.ts", line: 3, ...extra });
-const corpus = { app: { repo: "owner/app", commit: SHA } };
+const corpus = { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } };
 const row = (projects) => ({
   rule: "unused-export",
   command: "dead-code",
@@ -369,7 +371,10 @@ test("a row measured at another commit than the corpus pin is an error", () => {
 });
 
 test("a project with default false joins a sample only by name", () => {
-  const mixed = { ...corpus, extra: { repo: "owner/extra", commit: SHA, default: false } };
+  const mixed = {
+    ...corpus,
+    extra: { repo: "owner/extra", commit: SHA, default: false, role: "held_out", tuned_by: [] },
+  };
   assert.deepEqual(selectProjects(mixed, null), { ok: true, names: ["app"] });
   assert.deepEqual(selectProjects(mixed, ["extra"]), { ok: true, names: ["extra"] });
   assert.deepEqual(selectProjects(mixed, ["app", "ghost"]), {
@@ -386,17 +391,193 @@ test("a project with default false joins a sample only by name", () => {
   });
   const errors = ledgerErrors({
     schema_version: 1,
-    corpus: { ...corpus, extra: { repo: "owner/extra", commit: SHA, default: "no" } },
+    corpus: {
+      ...corpus,
+      extra: { repo: "owner/extra", commit: SHA, default: "no", role: "held_out", tuned_by: [] },
+    },
     rows: [],
   });
   assert.deepEqual(errors, ["corpus extra: default must be true or false"]);
+});
+
+test("corpus role and tuned_by rules are enforced", () => {
+  const missingRole = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(missingRole, ['corpus app: role must be "held_out" or "tuning"']);
+
+  const invalidRole = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "eval", tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(invalidRole, ['corpus app: role must be "held_out" or "tuning"']);
+
+  const emptyTuning = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "tuning", tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(emptyTuning, ["corpus app: tuning project needs at least one tuned_by entry"]);
+
+  const revertedToHeldOut = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "held_out",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+    },
+    rows: [],
+  });
+  assert.equal(revertedToHeldOut.length, 1);
+  assert.match(revertedToHeldOut[0], /cannot return to held_out/);
+
+  const badTunedBy = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [
+          { ref: "http:x", date: "2026-02-30" },
+          { ref: "https://example.com/image.jpg", date: "2026-12-27" },
+        ],
+      },
+    },
+    rows: [],
+  });
+  assert.deepEqual(badTunedBy, [
+    "corpus app: tuned_by[0].ref must be an https issue or PR URL",
+    "corpus app: tuned_by[0].date must be a valid YYYY-MM-DD date",
+    "corpus app: tuned_by[1].ref must be an https issue or PR URL",
+  ]);
+
+  const duplicateRepo = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      dub: {
+        repo: "dubinc/dub",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+      dub2: { repo: "DubInc/dub", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [],
+  });
+  assert.deepEqual(duplicateRepo, [
+    "corpus dub2: duplicate repository DubInc/dub (already listed as dub)",
+  ]);
+
+  const baseLedger = {
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+    },
+    rows: [],
+  };
+  const revertedLedger = {
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [],
+  };
+  assert.deepEqual(ledgerTransitionErrors(baseLedger, revertedLedger), [
+    "corpus app: tuning project cannot return to held_out",
+    "corpus app: tuning history entry https://github.com/fallow-rs/fallow/pull/1 (2026-12-27) cannot be removed",
+  ]);
+  const aliasedLedger = {
+    schema_version: 1,
+    corpus: { app2: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [],
+  };
+  assert.deepEqual(ledgerTransitionErrors(baseLedger, aliasedLedger), [
+    "corpus app2: repository owner/app was tuning as app and cannot return to held_out",
+  ]);
+});
+
+test("retireProject marks a project as tuning and selectProjects refuses tuning projects", () => {
+  const ledger = {
+    schema_version: 1,
+    corpus: {
+      ...corpus,
+      extra: { repo: "owner/extra", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [],
+  };
+  const retired = retireProject(ledger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/pull/99",
+    date: "2026-12-27",
+  });
+  assert.equal(retired.ok, true);
+  assert.deepEqual(ledgerErrors(retired.ledger), []);
+  assert.equal(retired.ledger.corpus.app.role, "tuning");
+  assert.deepEqual(retired.ledger.corpus.app.tuned_by, [
+    { ref: "https://github.com/fallow-rs/fallow/pull/99", date: "2026-12-27" },
+  ]);
+
+  assert.deepEqual(selectProjects(retired.ledger.corpus, null), { ok: true, names: ["extra"] });
+  const refused = selectProjects(retired.ledger.corpus, ["app"]);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /app.*not a held_out project/);
+
+  const again = retireProject(retired.ledger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/issues/100",
+    date: "2026-12-28",
+  });
+  assert.equal(again.ok, true);
+  assert.equal(again.ledger.corpus.app.tuned_by.length, 2);
+
+  assert.equal(
+    retireProject(ledger, "missing", {
+      ref: "https://github.com/fallow-rs/fallow/pull/99",
+      date: "2026-12-27",
+    }).ok,
+    false,
+  );
+  assert.equal(retireProject(ledger, "app", { ref: "http:x", date: "2026-12-27" }).ok, false);
+  assert.equal(
+    retireProject(ledger, "app", { ref: "https://example.com/image.jpg", date: "2026-12-27" }).ok,
+    false,
+  );
+  const malformedLedger = {
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: {} } },
+    rows: [],
+  };
+  const malformedResult = retireProject(malformedLedger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/pull/99",
+    date: "2026-12-27",
+  });
+  assert.equal(malformedResult.ok, false);
+  assert.match(malformedResult.error, /tuned_by must be an array/);
+  assert.equal(
+    retireProject(ledger, "app", {
+      ref: "https://github.com/fallow-rs/fallow/pull/99",
+      date: "2026-13-01",
+    }).ok,
+    false,
+  );
 });
 
 test("ledger validation catches bad counts and unknown projects", () => {
   assert.deepEqual(ledgerErrors({ schema_version: 1, corpus, rows: [row([counts()])] }), []);
   const errors = ledgerErrors({
     schema_version: 1,
-    corpus: { ...corpus, lib: { repo: "owner/lib", commit: "main" } },
+    corpus: {
+      ...corpus,
+      lib: { repo: "owner/lib", commit: "main", role: "held_out", tuned_by: [] },
+    },
     rows: [row([counts({ real: 21 }), counts({ project: "ghost", sampled: 50, real: 40 })])],
   });
   assert.deepEqual(errors, [
@@ -578,7 +759,7 @@ else { console.log(${JSON.stringify(JSON.stringify(report))}); process.exit(1); 
 `,
   );
   chmodSync(fake, 0o755);
-  const ledgerCorpus = { app: { repo: "owner/app", commit } };
+  const ledgerCorpus = { app: { repo: "owner/app", commit, role: "held_out", tuned_by: [] } };
   return {
     root,
     commit,
@@ -910,4 +1091,57 @@ test("v4 security rows group by category", () => {
   });
 
   assert.deepEqual([...rules.keys()], ["ssrf"]);
+});
+
+test("retire CLI marks a project as tuning and sample refuses to sample it", () => {
+  const fixture = makeFixture();
+  try {
+    const cli = withLedger(fixture);
+    const retired = cli([
+      "retire",
+      "app",
+      "--ref",
+      "https://github.com/fallow-rs/fallow/pull/7777",
+      "--date",
+      "2026-12-27",
+    ]);
+    assert.equal(retired.status, 0, retired.stderr);
+    assert.match(retired.stdout, /retired app as tuning/);
+
+    const saved = JSON.parse(
+      readFileSync(join(fixture.root, "repo", "benchmarks", "rule-precision.json"), "utf8"),
+    );
+    assert.equal(saved.corpus.app.role, "tuning");
+    assert.deepEqual(saved.corpus.app.tuned_by, [
+      { ref: "https://github.com/fallow-rs/fallow/pull/7777", date: "2026-12-27" },
+    ]);
+
+    const refusedExplicit = cli([
+      "sample",
+      "--fallow-bin",
+      fixture.fake,
+      "--corpus-dir",
+      join(fixture.root, "corpus"),
+      "--out",
+      join(fixture.root, "out1"),
+      "--projects",
+      "app",
+    ]);
+    assert.equal(refusedExplicit.status, 2);
+    assert.match(refusedExplicit.stderr, /not a held_out project/);
+
+    const refusedDefault = cli([
+      "sample",
+      "--fallow-bin",
+      fixture.fake,
+      "--corpus-dir",
+      join(fixture.root, "corpus"),
+      "--out",
+      join(fixture.root, "out2"),
+    ]);
+    assert.equal(refusedDefault.status, 2);
+    assert.match(refusedDefault.stderr, /no held_out default projects/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
 });
