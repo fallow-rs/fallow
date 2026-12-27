@@ -8,15 +8,24 @@
 //! to a generated position through the source map, and the line lengths turn
 //! that position into the offset that the V8 ranges use.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use oxc_coverage_instrument::{
-    FileCoverage, Location, Position, V8CoverageRange, V8FunctionCoverage,
-};
+use oxc_coverage_instrument::{FileCoverage, Location, Position, V8FunctionCoverage};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use srcmap_sourcemap::{Bias, SourceMap};
 
-use super::source_map_cache::{SourceMapCacheEntry, resolve_original_source, source_map_base_dir};
+use super::source_map_cache::{SourceMapCacheEntry, resolve_original_source};
+use super::{
+    FileCounts, Files, Run, RunsByBase, V8ScriptScope, merge_file, project_path, read_source,
+    shift_first_line_columns,
+};
+
+struct RangeSet<'a> {
+    run: &'a Run,
+    counts: RangeCounts,
+}
 
 /// The generated side of a source-mapped script.
 pub(super) struct GeneratedScript {
@@ -54,40 +63,66 @@ impl GeneratedScript {
     /// left out.
     pub(super) fn source_paths(
         &self,
-        script_url: &str,
-        source_map_url: Option<&str>,
+        base_dir: Option<&Path>,
         root: Option<&Path>,
     ) -> Vec<(u32, PathBuf)> {
-        let base_dir = source_map_base_dir(script_url, source_map_url);
         self.map
             .sources
             .iter()
             .enumerate()
             .filter_map(|(index, source)| {
-                let path = resolve_original_source(source, base_dir.as_deref(), root)?;
+                let path = resolve_original_source(source, base_dir, root)?;
                 Some((u32::try_from(index).ok()?, path))
             })
             .collect()
     }
 
-    /// Whether the module-level range spans exactly the generated code that
-    /// the line lengths describe.
-    pub(super) fn matches(&self, functions: &[V8FunctionCoverage]) -> bool {
-        super::module_range_end(functions) == Some(self.generated_len)
-    }
-
-    /// Whether the embedded source text, when the map carries it, still
-    /// equals the file on disk.
-    pub(super) fn content_matches(&self, source_index: u32, text: &str) -> bool {
-        let strip = |value: &str| value.strip_prefix('\u{FEFF}').unwrap_or(value).to_owned();
-        match self
-            .map
-            .sources_content
-            .get(source_index as usize)
-            .and_then(Option::as_deref)
-        {
-            Some(content) => strip(content) == strip(text),
-            None => true,
+    /// Each worker owns the parsed map and its lazy reverse index.
+    pub(super) fn collect_counts(
+        &self,
+        groups: RunsByBase,
+        scope: &V8ScriptScope<'_>,
+        files: &mut Files,
+    ) {
+        for (base, runs) in groups {
+            let generated_len = self.generated_len;
+            let ranges: Vec<_> = runs
+                .par_iter()
+                .filter(|run| super::module_range_end(&run.functions) == Some(generated_len))
+                .map(|run| RangeSet {
+                    run,
+                    counts: RangeCounts::new(&run.functions),
+                })
+                .collect();
+            if ranges.is_empty() {
+                continue;
+            }
+            // Only the source text and offsets can cross worker boundaries.
+            // Keep the map and its lazy reverse index on this worker.
+            let contents = &self.map.sources_content;
+            let originals: Vec<_> = self
+                .source_paths(base.as_deref(), scope.project_root)
+                .into_par_iter()
+                .filter_map(|(index, source)| {
+                    let path = project_path(&source, scope)?;
+                    let embedded = contents.get(index as usize).and_then(Option::as_deref);
+                    Original::read(path, index, embedded, &ranges)
+                })
+                .collect();
+            for mut original in originals {
+                let unmapped = self.apply(&mut original.coverage, original.index, &original.views);
+                if original.bom {
+                    shift_first_line_columns(&mut original.coverage);
+                }
+                merge_file(
+                    files,
+                    original.path,
+                    FileCounts {
+                        coverage: original.coverage,
+                        unmapped,
+                    },
+                );
+            }
         }
     }
 
@@ -95,53 +130,50 @@ impl GeneratedScript {
     /// original source, from the ranges of the generated script. Returns the
     /// statement ids that have no generated code, such as a statement that a
     /// transpiler removed.
-    pub(super) fn apply(
+    fn apply(
         &self,
         coverage: &mut FileCoverage,
         source_index: u32,
-        functions: &[V8FunctionCoverage],
+        views: &[&RangeCounts],
     ) -> FxHashSet<String> {
-        let ranges = ranges_by_width(functions);
-        let source = self.map.source(source_index).to_owned();
+        let source = self.map.source(source_index);
         let count_at = |position: &Position| -> Option<u32> {
-            let offset = self.generated_offset(&source, position)?;
-            Some(smallest_range_count(&ranges, offset))
+            let offset = self.generated_offset(source, position)?;
+            Some(views.iter().fold(0u32, |total, ranges| {
+                total.saturating_add(ranges.at(offset))
+            }))
         };
 
         let mut unmapped = FxHashSet::default();
-        let mut statement_counts = Vec::with_capacity(coverage.statement_map.len());
+
         for (id, location) in &coverage.statement_map {
             match count_at(&location.start) {
-                Some(count) => statement_counts.push((id.clone(), count)),
+                Some(count) => {
+                    if let Some(slot) = coverage.s.get_mut(id) {
+                        *slot = count;
+                    }
+                }
                 None => {
                     unmapped.insert(id.clone());
                 }
             }
         }
-        for (id, count) in statement_counts {
-            coverage.s.insert(id, count);
-        }
         // A function start without a mapping takes the count of its first
         // mapped statement, so a function that ran does not report zero.
-        let function_counts: Vec<(String, u32)> = coverage
-            .fn_map
-            .iter()
-            .map(|(id, entry)| {
-                let count = count_at(&entry.loc.start).or_else(|| {
-                    coverage
-                        .statement_map
-                        .iter()
-                        .filter(|(statement, location)| {
-                            !unmapped.contains(*statement) && contains(&entry.loc, &location.start)
-                        })
-                        .min_by_key(|(_, location)| (location.start.line, location.start.column))
-                        .and_then(|(statement, _)| coverage.s.get(statement).copied())
-                });
-                (id.clone(), count.unwrap_or(0))
-            })
-            .collect();
-        for (id, count) in function_counts {
-            coverage.f.insert(id, count);
+        for (id, entry) in &coverage.fn_map {
+            let count = count_at(&entry.loc.start).or_else(|| {
+                coverage
+                    .statement_map
+                    .iter()
+                    .filter(|(statement, location)| {
+                        !unmapped.contains(*statement) && contains(&entry.loc, &location.start)
+                    })
+                    .min_by_key(|(_, location)| (location.start.line, location.start.column))
+                    .and_then(|(statement, _)| coverage.s.get(statement).copied())
+            });
+            if let Some(slot) = coverage.f.get_mut(id) {
+                *slot = count.unwrap_or(0);
+            }
         }
         unmapped
     }
@@ -166,32 +198,102 @@ impl GeneratedScript {
     }
 }
 
+struct Original<'a> {
+    path: PathBuf,
+    index: u32,
+    coverage: FileCoverage,
+    views: Vec<&'a RangeCounts>,
+    bom: bool,
+}
+
+impl<'a> Original<'a> {
+    fn read(
+        path: PathBuf,
+        index: u32,
+        embedded: Option<&str>,
+        ranges: &'a [RangeSet<'_>],
+    ) -> Option<Self> {
+        let text = read_source(&path)?;
+        let source = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
+        if embedded.is_some_and(|s| s.strip_prefix('\u{FEFF}').unwrap_or(s) != source) {
+            return None;
+        }
+        let bom = source.len() != text.len();
+        let len = std::cell::LazyCell::new(|| {
+            u32::try_from(source.encode_utf16().count()).unwrap_or(u32::MAX)
+        });
+        let views: Vec<_> = ranges
+            .iter()
+            .filter(|set| {
+                set.run.direct.as_ref() != Some(&path)
+                    || super::direct::offset(set.run, *len, bom).is_none()
+            })
+            .map(|set| &set.counts)
+            .collect();
+        if views.is_empty() {
+            return None;
+        }
+        let coverage =
+            oxc_coverage_instrument::v8_to_istanbul(source, &path.to_string_lossy(), &[], 0)
+                .ok()?;
+        Some(Self {
+            path,
+            index,
+            coverage,
+            views,
+            bom,
+        })
+    }
+}
+
 fn contains(location: &Location, position: &Position) -> bool {
     let key = |p: &Position| (p.line, p.column);
     key(&location.start) <= key(position) && key(position) < key(&location.end)
 }
 
-fn ranges_by_width(functions: &[V8FunctionCoverage]) -> Vec<V8CoverageRange> {
-    let mut ranges: Vec<V8CoverageRange> = functions
-        .iter()
-        .flat_map(|function| function.ranges.iter().copied())
-        .collect();
-    ranges.sort_by_key(|range| range.end_offset.saturating_sub(range.start_offset));
-    ranges
-}
+/// The hit count changes only at a range boundary. Record the count at
+/// each boundary once, even when the dumps have different ranges.
+struct RangeCounts(Vec<(u32, u32)>);
 
-/// The count of the smallest range that contains `offset`. V8 nests block
-/// ranges inside function ranges, so the smallest one is the most specific.
-fn smallest_range_count(ranges_by_width: &[V8CoverageRange], offset: u32) -> u32 {
-    ranges_by_width
-        .iter()
-        .find(|range| range.start_offset <= offset && offset < range.end_offset)
-        .map_or(0, |range| range.count)
+impl RangeCounts {
+    fn new(functions: &[V8FunctionCoverage]) -> Self {
+        let mut events = Vec::new();
+        for (index, range) in functions.iter().flat_map(|f| &f.ranges).enumerate() {
+            if range.start_offset >= range.end_offset {
+                continue;
+            }
+            // The narrowest range wins. Equal widths keep the input order.
+            let key = (range.end_offset - range.start_offset, index, range.count);
+            events.push((range.start_offset, true, key));
+            events.push((range.end_offset, false, key));
+        }
+        events.sort_unstable_by_key(|event| event.0);
+        let mut active = BTreeSet::new();
+        let mut counts = Vec::new();
+        for boundary in events.chunk_by(|a, b| a.0 == b.0) {
+            for &(_, start, key) in boundary {
+                if start {
+                    active.insert(key);
+                } else {
+                    active.remove(&key);
+                }
+            }
+            let count = active.first().map_or(0, |key| key.2);
+            counts.push((boundary[0].0, count));
+        }
+        Self(counts)
+    }
+
+    fn at(&self, offset: u32) -> u32 {
+        let end = self.0.partition_point(|(start, _)| *start <= offset);
+        self.0[..end].last().map_or(0, |&(_, count)| count)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxc_coverage_instrument::V8CoverageRange;
 
     #[test]
     fn line_lengths_give_line_starts_and_length() {
@@ -251,7 +353,8 @@ mod tests {
         };
         let script = GeneratedScript::parse(&entry).unwrap();
         let bundle = url::Url::from_file_path(dir.path().join("dist/bundle.js")).unwrap();
-        let paths = script.source_paths(bundle.as_str(), None, Some(dir.path()));
+        let base = crate::source_map_cache::source_map_base_dir(bundle.as_str(), None);
+        let paths = script.source_paths(base.as_deref(), Some(dir.path()));
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].0, 0);
         assert!(paths[0].1.ends_with(Path::new("src/a.ts")));
@@ -274,7 +377,8 @@ mod tests {
             }),
         };
         let script = GeneratedScript::parse(&entry).unwrap();
-        let paths = script.source_paths(&format!("{dir}bundle.js"), None, None);
+        let base = crate::source_map_cache::source_map_base_dir(&format!("{dir}bundle.js"), None);
+        let paths = script.source_paths(base.as_deref(), None);
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].0, 0);
         assert!(paths[0].1.ends_with(Path::new("dist/../src/a.ts")));
@@ -282,7 +386,7 @@ mod tests {
 
     #[test]
     fn smallest_range_wins() {
-        let ranges = ranges_by_width(&[V8FunctionCoverage {
+        let ranges = RangeCounts::new(&[V8FunctionCoverage {
             function_name: String::new(),
             is_block_coverage: true,
             ranges: vec![
@@ -296,10 +400,16 @@ mod tests {
                     end_offset: 60,
                     count: 0,
                 },
+                V8CoverageRange {
+                    start_offset: 40,
+                    end_offset: 60,
+                    count: 7,
+                },
             ],
         }]);
-        assert_eq!(smallest_range_count(&ranges, 10), 1);
-        assert_eq!(smallest_range_count(&ranges, 50), 0);
-        assert_eq!(smallest_range_count(&ranges, 100), 0);
+        assert_eq!(ranges.at(10), 1);
+        assert_eq!(ranges.at(50), 0);
+        assert_eq!(ranges.at(60), 1);
+        assert_eq!(ranges.at(100), 0);
     }
 }

@@ -43,7 +43,8 @@ oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 oxc_syntax = { workspace = true }
 oxc_coverage_types = "0.4.2"
-oxc_coverage_instrument = { workspace = true, optional = true }
+oxc_coverage_v8 = { version = "0.5.0", optional = true }
+oxc_coverage_instrument = { workspace = true, optional = true, features = ["ast-api"] }
 percent-encoding = "2"
 rayon = { workspace = true }
 rustc-hash = { workspace = true }
@@ -72,7 +73,7 @@ analysis = ["dep:fallow-core", "fallow-output/text-diff"]
 release-signatures = ["dep:ed25519-dalek", "dep:ml-dsa"]
 default = ["analysis", "remote-extends", "coverage", "mutation"]
 mutation = ["analysis", "dep:fallow-mutation"]
-coverage = ["dep:oxc_coverage_instrument", "dep:srcmap-sourcemap"]
+coverage = ["dep:oxc_coverage_instrument", "dep:oxc_coverage_v8", "dep:srcmap-sourcemap"]
 remote-extends = ["dep:ureq", "dep:rustls"]
 codspeed = []
 # Test constructors of the resolved run for the tests of this crate and of
