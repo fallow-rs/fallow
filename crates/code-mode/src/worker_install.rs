@@ -9,9 +9,8 @@
 //!   `<root>/.fallow`, never from `cache.dir`), the worker installs to
 //!   `<cache_root>/code-worker/<sha256>/` via atomic staging + rename and is
 //!   verified by SHA-256 before every spawn.
-//! - When caching is disabled (`--no-cache`) or the cache directory is
-//!   read-only, the worker installs into a private `0700` locked temporary
-//!   directory registered with `fallow-process` signal cleanup.
+//! - Fallow uses a private temporary directory for `--no-cache` or an unusable cache.
+//!   On Unix this includes directories that permit group or world write access.
 
 use std::collections::hash_map::RandomState;
 use std::fs::{self, File, OpenOptions};
@@ -148,17 +147,30 @@ fn install_files(
         match install_into_cache(cache_root, files) {
             Ok(installed) => return Ok(installed),
             Err(CacheInstallError::Tampered(message)) => return Err(message),
-            Err(CacheInstallError::Io) => {
-                // Fall back to a private temp directory when the cache path is read-only.
-            }
+            Err(CacheInstallError::Unavailable) => {}
         }
     }
     install_ephemeral(&std::env::temp_dir(), files)
 }
 
 enum CacheInstallError {
-    Io,
+    Unavailable,
     Tampered(String),
+}
+
+fn check_cache_directory(path: &Path) -> Result<(), CacheInstallError> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| CacheInstallError::Unavailable)?;
+    if !metadata.is_dir() {
+        return Err(CacheInstallError::Unavailable);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(CacheInstallError::Unavailable);
+        }
+    }
+    Ok(())
 }
 
 fn install_into_cache(
@@ -166,6 +178,14 @@ fn install_into_cache(
     files: &[EmbeddedFile],
 ) -> Result<InstalledWorker, CacheInstallError> {
     let parent = cache_root.join("code-worker");
+    // Check each directory before use. Its writers can replace the next component.
+    fs::create_dir_all(cache_root).map_err(|_| CacheInstallError::Unavailable)?;
+    check_cache_directory(cache_root)?;
+    private_dir_builder()
+        .recursive(true)
+        .create(&parent)
+        .map_err(|_| CacheInstallError::Unavailable)?;
+    check_cache_directory(&parent)?;
     let dir = parent.join(bundle_digest(files));
     let installed = InstalledWorker {
         files: files
@@ -176,8 +196,9 @@ fn install_into_cache(
         _ephemeral: None,
     };
     if !dir.is_dir() {
-        write_atomically(&parent, &dir, files).map_err(|_| CacheInstallError::Io)?;
+        write_atomically(&parent, &dir, files).map_err(|_| CacheInstallError::Unavailable)?;
     }
+    check_cache_directory(&dir)?;
     installed.verify().map_err(CacheInstallError::Tampered)?;
     Ok(installed)
 }
@@ -189,10 +210,9 @@ fn write_atomically(parent: &Path, dir: &Path, files: &[EmbeddedFile]) -> Result
             dir.display()
         )
     };
-    fs::create_dir_all(parent).map_err(io_err)?;
     let staging = parent.join(format!(".staging-{}", unique_suffix()));
     let result = (|| {
-        create_private_dir(&staging)?;
+        private_dir_builder().create(&staging)?;
         for file in files {
             let path = staging.join(file.path);
             if let Some(directory) = path.parent() {
@@ -265,7 +285,7 @@ fn install_ephemeral(parent: &Path, files: &[EmbeddedFile]) -> Result<InstalledW
 
 fn create_locked_dir(dir: &Path, lock_path: &Path) -> io::Result<File> {
     let lock = private_options().create_new(true).open(lock_path)?;
-    if let Err(error) = lock.lock().and_then(|()| create_private_dir(dir)) {
+    if let Err(error) = lock.lock().and_then(|()| private_dir_builder().create(dir)) {
         drop(lock);
         let _ = fs::remove_file(lock_path);
         return Err(error);
@@ -286,15 +306,17 @@ fn private_options() -> OpenOptions {
     options
 }
 
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+fn private_dir_builder() -> fs::DirBuilder {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new().mode(0o700).create(dir)
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
     }
     #[cfg(not(unix))]
     {
-        fs::create_dir(dir)
+        fs::DirBuilder::new()
     }
 }
 
@@ -335,9 +357,19 @@ mod tests {
         assert_eq!(embedded, on_disk);
     }
 
+    fn private_cache_root() -> tempfile::TempDir {
+        let builder = &mut tempfile::Builder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        builder.tempdir().expect("cache root")
+    }
+
     #[test]
     fn cache_install_verifies_and_detects_tampering() {
-        let temp = tempfile::tempdir().expect("tempdir");
+        let temp = private_cache_root();
         let dir = WorkerInstallDir::Cache(temp.path().to_path_buf());
         let installed = install_worker(&dir).expect("install");
         assert!(installed.entry().is_file());
@@ -346,6 +378,36 @@ mod tests {
         fs::write(installed.entry(), "// tampered\n").expect("tamper");
         let err = install_worker(&dir).expect_err("tampered worker must fail");
         assert!(err.contains("changed after install"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_cache_directories_use_a_private_install() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = private_cache_root();
+        let cache = WorkerInstallDir::Cache(root.path().to_owned());
+        let installed = install_worker(&cache).expect("cache install");
+        let parent = root.path().join("code-worker");
+        assert!(installed.dir.starts_with(&parent));
+
+        for path in [root.path(), &parent, &installed.dir] {
+            for mode in [0o770, 0o707] {
+                fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("shared mode");
+                let fallback = install_worker(&cache).expect("private install");
+                assert!(!fallback.dir.starts_with(root.path()), "{path:?} {mode:o}");
+                assert_eq!(
+                    fs::metadata(&fallback.dir)
+                        .expect("metadata")
+                        .permissions()
+                        .mode()
+                        & 0o777,
+                    0o700
+                );
+                fallback.verify().expect("verified worker");
+            }
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).expect("private mode");
+        }
     }
 
     #[cfg(unix)]

@@ -994,10 +994,13 @@ fn code_config_custom_rule_af1_tracks_rule_edits_and_env_without_shifting_json()
     let rule_source = |sentinel: &str| {
         format!(
             r#"export default (ctx: {{ env: {{ get(k: string): string | undefined }} }}) => {{
-  const mode = ctx.env.get("FALLOW_TEST_RULE_MODE") ?? "a";
+  if (ctx.env.get("FALLOW_TEST_RULE_MODE") !== undefined || process.env.FALLOW_TEST_RULE_MODE !== undefined) {{
+    throw new Error("unexpected parent variable");
+  }}
+  const tempDir = ctx.env.get("TMPDIR");
   return {{
     rules: {{ "unused-export": "warn" }},
-    customRules: [{{ namespace: "team", id: "env-rule", check() {{ if (mode === "{sentinel}") return []; }} }}],
+    customRules: [{{ namespace: "team", id: "env-rule", check() {{ if (tempDir === "{sentinel}") return []; }} }}],
   }};
 }};"#
         )
@@ -1038,8 +1041,22 @@ fn code_config_custom_rule_af1_tracks_rule_edits_and_env_without_shifting_json()
         "code config without customRules must keep the exact same af1: as static JSON"
     );
 
-    let fp_rule_a = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "a")]);
-    let fp_rule_b = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "b")]);
+    let rule_fp = |temp: &Path, mode: &str| {
+        run_fp(
+            &rule_code_cfg,
+            &[
+                ("TMPDIR", temp.to_str().unwrap()),
+                ("FALLOW_TEST_RULE_MODE", mode),
+            ],
+        )
+    };
+    let fp_rule_a = rule_fp(root, "a");
+    let fp_rule_b = rule_fp(&root.join("src"), "a");
+    assert_eq!(
+        fp_rule_a,
+        rule_fp(root, "b"),
+        "a filtered variable must not affect the fingerprint"
+    );
     assert_ne!(
         fp_static, fp_rule_a,
         "adding customRules must change af1: fingerprint"
@@ -1051,7 +1068,7 @@ fn code_config_custom_rule_af1_tracks_rule_edits_and_env_without_shifting_json()
 
     // Editing the rule source must also change af1:.
     std::fs::write(&rule_code_cfg, rule_source("edited")).unwrap();
-    let fp_rule_edited = run_fp(&rule_code_cfg, &[("FALLOW_TEST_RULE_MODE", "a")]);
+    let fp_rule_edited = rule_fp(root, "a");
     assert_ne!(
         fp_rule_a, fp_rule_edited,
         "editing a customRule implementation must change af1: fingerprint"
