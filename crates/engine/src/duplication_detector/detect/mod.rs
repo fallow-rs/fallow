@@ -366,14 +366,15 @@ impl CloneDetector {
         tracing::debug!(elapsed_us = sa_time.as_micros(), n, "step3_suffix_array");
 
         let t0 = std::time::Instant::now();
-        let lcp_arr = lcp::build_lcp_typed(text, sa);
+        let plcp = lcp::build_plcp(&text, sa);
         let lcp_time = t0.elapsed();
         tracing::debug!(elapsed_us = lcp_time.as_micros(), "step4_lcp_array");
 
         let t0 = std::time::Instant::now();
         let raw_groups = extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
             sa,
-            lcp: &lcp_arr,
+            plcp: &plcp,
+            text: &text,
             index: &index,
             min_tokens: self.min_tokens,
             files,

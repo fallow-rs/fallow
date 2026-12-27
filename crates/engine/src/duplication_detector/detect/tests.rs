@@ -681,10 +681,12 @@ fn extract_clone_groups_for_test(
         .iter()
         .map(|&v| u32::try_from(v).expect("test sa fits u32"))
         .collect();
-    let lcp_u32: Vec<u32> = lcp
-        .iter()
-        .map(|&v| u32::try_from(v).expect("test lcp fits u32"))
-        .collect();
+    let mut plcp = vec![0; sa.len()];
+    for (&pos, &length) in sa.iter().zip(lcp) {
+        plcp[pos] = u32::try_from(length).expect("test lcp fits u32");
+    }
+    let (text, _, _) = concatenation::concatenate_with_sentinels(&ranking::rank_reduce(files));
+    let (symbols, _) = suffix_array::test_symbols(&text);
     let index = concatenation::FileIndex::new(
         file_offsets.iter().copied().map(u32::from_usize).collect(),
         sa.len(),
@@ -694,7 +696,8 @@ fn extract_clone_groups_for_test(
     }
     extraction::extract_clone_groups(&extraction::CloneGroupExtractionInput {
         sa: &sa_u32,
-        lcp: &lcp_u32,
+        plcp: &plcp,
+        text: &symbols,
         index: &index,
         min_tokens,
         files,

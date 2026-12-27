@@ -4,8 +4,8 @@ use super::concatenation::SuffixIndex;
 
 /// Map each suffix to its lexicographic predecessor. In text order, replace
 /// each predecessor with the length of the common prefix (permuted LCP).
-/// The final gather reuses the symbol buffer.
-pub(super) fn build_lcp_typed<I: SuffixIndex>(mut text: Vec<I>, sa: &[I]) -> Vec<I> {
+/// The extractor reads these lengths in suffix order and still needs the symbols.
+pub(super) fn build_plcp<I: SuffixIndex>(text: &[I], sa: &[I]) -> Vec<I> {
     let mut previous = vec![I::EMPTY; sa.len()];
     for pair in sa.windows(2) {
         previous[pair[1].as_usize()] = pair[0];
@@ -25,15 +25,12 @@ pub(super) fn build_lcp_typed<I: SuffixIndex>(mut text: Vec<I>, sa: &[I]) -> Vec
         *slot = I::from_usize(matched);
         matched = matched.saturating_sub(1);
     }
-    text.pop();
-    for (slot, &pos) in text.iter_mut().zip(sa) {
-        *slot = previous[pos.as_usize()];
-    }
-    text
+    previous
 }
 
 #[cfg(test)]
 pub(super) fn build_lcp(text: &[i64], sa: &[usize]) -> Vec<usize> {
     let (symbols, _) = super::suffix_array::test_symbols::<usize>(text);
-    build_lcp_typed(symbols, sa)
+    let plcp = build_plcp(&symbols, sa);
+    sa.iter().map(|&pos| plcp[pos]).collect()
 }

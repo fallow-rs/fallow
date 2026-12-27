@@ -132,7 +132,8 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4008 adds the syntax without a token to the clone keys (#7389).
 /// Version 4009 folds code-config custom-rule digests into the config identity
 /// so editing a custom rule or its tracked env inputs invalidates base snapshots.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4009;
+/// Version 4010 includes clone keys for consecutive equal blocks before a similar block.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4010;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

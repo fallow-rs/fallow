@@ -2,6 +2,12 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## Consecutive equal blocks in v4 (2026-12-27)
+
+`fallow duplication` reports two consecutive equal blocks even when the next block starts with the same tokens.
+The extra clone group can cause a duplication gate to fail.
+For four or more equal blocks in a row, Fallow can report a longer clone with a different `dup:` ID.
+
 ## Optional `creditMergedNamespaces` configuration in v4.1 (2026-12-26)
 
 `FallowConfig` adds an optional `creditMergedNamespaces` boolean (default `false`).
