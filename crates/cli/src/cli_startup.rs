@@ -417,8 +417,17 @@ fn command_token(args: impl IntoIterator<Item = String>) -> Option<(String, bool
             break;
         }
         if arg.starts_with('-') {
-            skip_next = matches!(arg.as_str(), "--for" | "--only" | "--skip")
-                || global_flag_consumes_next(&arg);
+            skip_next = matches!(
+                arg.as_str(),
+                "--for"
+                    | "--only"
+                    | "--skip"
+                    | "--output"
+                    | "--coverage"
+                    | "--coverage-root"
+                    | "--trend-from"
+                    | "--churn-file"
+            ) || global_flag_consumes_next(&arg);
             continue;
         }
         return if arg == "help" {
@@ -633,8 +642,10 @@ fn migration_error(
     };
     let flag = argument.split([' ', '=']).next().unwrap_or_default();
     if let Some(message) = removed_value_hint(flag, error.get(ContextKind::InvalidValue)) {
-        return clap::Error::raw(ErrorKind::InvalidValue, message);
+        return clap::Error::raw(ErrorKind::InvalidValue, format!("{message}\n"));
     }
+    let combined = subcommand.is_none();
+    let mut from_combined = false;
     let hint = match flag {
         "--only" | "--skip" => {
             crate::cli_startup_hints::legacy_selector_hint(flag, argv, subcommand)
@@ -673,17 +684,26 @@ fn migration_error(
             format!("Use `fallow duplication --{}`.", &flag["--dupes-".len()..])
         }
         _ => match RemovedOption::find(flag) {
-            Some(option) => option.hint(),
+            Some(option) => {
+                from_combined = combined
+                    && matches!(
+                        option.change,
+                        removed_options::Change::HealthInput { .. }
+                    );
+                option.hint(combined)
+            }
             None => return error,
         },
     };
     if error.kind() != ErrorKind::UnknownArgument {
         return error;
     }
-    clap::Error::raw(
-        ErrorKind::UnknownArgument,
-        format!("`{flag}` was removed. {hint}"),
-    )
+    let message = if from_combined {
+        format!("`{flag}` was removed from a run without a command. {hint}\n")
+    } else {
+        format!("`{flag}` was removed. {hint}\n")
+    };
+    clap::Error::raw(ErrorKind::UnknownArgument, message)
 }
 
 /// A parsed command line.
@@ -790,7 +810,7 @@ fn check_command_path(
     }
     Err(clap::Error::raw(
         clap::error::ErrorKind::InvalidSubcommand,
-        message,
+        format!("{message}\n"),
     ))
 }
 
@@ -849,7 +869,7 @@ pub fn parse_host_args(
         return Err(clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
             format!(
-                "`{}` cannot be used with `fallow {family} {target}`.",
+                "`{}` cannot be used with `fallow {family} {target}`.\n",
                 arg.get_long()
                     .map_or_else(|| arg.get_id().to_string(), |long| format!("--{long}"))
             ),
@@ -901,7 +921,8 @@ fn handle_root_parse_error(
     {
         return unknown;
     }
-    migration_error(err, argv, first)
+    let subcommand = first.filter(|name| root.find_subcommand(name).is_some());
+    migration_error(err, argv, subcommand)
 }
 
 fn is_short_value_option(short: char) -> bool {
@@ -1089,7 +1110,7 @@ pub fn parse_cli_args() -> Result<(Cli, FormatConfig, Option<String>), ExitCode>
     {
         return Err(handle_cli_parse_error(&clap::Error::raw(
             clap::error::ErrorKind::InvalidValue,
-            message,
+            format!("{message}\n"),
         )));
     }
     warn_deprecated_options(&deprecated_options, cli.quiet);

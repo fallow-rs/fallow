@@ -751,3 +751,38 @@ fn unknown_command_before_version_or_help_is_rejected() {
     assert_eq!(err.kind(), ErrorKind::DisplayHelp);
     assert_eq!(err.exit_code(), 0);
 }
+
+#[test]
+fn removed_coverage_flag_names_single_run_options_only_without_a_subcommand() {
+    let combined = parse_host_args(
+        ["fallow", "--coverage", "c.json"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect(),
+        &[],
+    )
+    .err()
+    .expect("bare --coverage should be rejected")
+    .to_string();
+    assert!(
+        combined.contains("FALLOW_COVERAGE") && combined.contains("health.coverage"),
+        "unexpected combined error: {combined}"
+    );
+
+    for argv in [
+        ["fallow", "dead-code", "--coverage", "c.json"],
+        ["fallow", "--coverage", "c.json", "dead-code"],
+    ] {
+        let named = parse_host_args(
+            argv.into_iter().map(std::ffi::OsString::from).collect(),
+            &[],
+        )
+        .err()
+        .expect("named-command --coverage should be rejected")
+        .to_string();
+        assert!(
+            !named.contains("FALLOW_COVERAGE") && named.contains("fallow health --coverage"),
+            "unexpected named error for {argv:?}: {named}"
+        );
+    }
+}
