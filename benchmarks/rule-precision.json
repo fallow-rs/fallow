@@ -4,46 +4,62 @@
     "documenso": {
       "repo": "documenso/documenso",
       "commit": "cc491f1ec224bda8d3e09338e291ca11fe47641a",
-      "kind": "app monorepo"
+      "kind": "app monorepo",
+      "role": "held_out",
+      "tuned_by": []
     },
     "plane": {
       "repo": "makeplane/plane",
       "commit": "723bb178f97b87e80a23df9eed134eb1388d7465",
-      "kind": "app monorepo"
+      "kind": "app monorepo",
+      "role": "held_out",
+      "tuned_by": []
     },
     "immich": {
       "repo": "immich-app/immich",
       "commit": "7b27863b13d7ec52340e87637d71a39aa8d7efc0",
-      "kind": "app monorepo"
+      "kind": "app monorepo",
+      "role": "held_out",
+      "tuned_by": []
     },
     "react-hook-form": {
       "repo": "react-hook-form/react-hook-form",
       "commit": "f3fd1bf4a3cb1265171adfc778f279a3c7e06fc5",
-      "kind": "library"
+      "kind": "library",
+      "role": "held_out",
+      "tuned_by": []
     },
     "dub": {
       "repo": "dubinc/dub",
       "commit": "6b463b4bdd9ed2fd9aa416f67b5b77d317b1471e",
       "kind": "Next.js app monorepo",
-      "default": false
+      "default": false,
+      "role": "held_out",
+      "tuned_by": []
     },
     "ghostfolio": {
       "repo": "ghostfolio/ghostfolio",
       "commit": "9cad9e102795aca04a6a58232a22a3fadc680383",
       "kind": "Angular and NestJS app",
-      "default": false
+      "default": false,
+      "role": "held_out",
+      "tuned_by": []
     },
     "hoppscotch": {
       "repo": "hoppscotch/hoppscotch",
       "commit": "6177eae1875ea4cc8fc46604d65bf85478912d85",
       "kind": "Vue app monorepo",
-      "default": false
+      "default": false,
+      "role": "held_out",
+      "tuned_by": []
     },
     "uptime-kuma": {
       "repo": "louislam/uptime-kuma",
       "commit": "d35c3fafa1da1fe42d86de55e60632255fd9a225",
       "kind": "Vue and Node app",
-      "default": false
+      "default": false,
+      "role": "held_out",
+      "tuned_by": []
     }
   },
   "rows": [

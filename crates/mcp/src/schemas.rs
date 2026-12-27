@@ -79,11 +79,18 @@ mod tests {
 #[cfg(test)]
 mod precision {
     use fallow_output::explain::{all_rules, bare_rule_id, rule_command};
+    use rustc_hash::{FxHashMap, FxHashSet};
     use serde::Deserialize;
 
     #[derive(Deserialize)]
     struct Ledger {
+        corpus: FxHashMap<String, CorpusProject>,
         rows: Vec<Measurement>,
+    }
+
+    #[derive(Deserialize)]
+    struct CorpusProject {
+        role: String,
     }
 
     #[derive(Deserialize)]
@@ -91,17 +98,23 @@ mod precision {
         rule: String,
         command: String,
         args: Vec<String>,
-        projects: Vec<Project>,
+        projects: Vec<ProjectRow>,
     }
 
     #[derive(Deserialize)]
-    struct Project {
+    struct ProjectRow {
+        project: String,
         findings: u32,
         real: u32,
         noise: u32,
     }
 
-    fn check_precision(ledger: &Ledger, command: &str, rule: &str, args: &[&str]) {
+    fn check_precision(
+        ledger: &Ledger,
+        command: &str,
+        rule: &str,
+        args: &[&str],
+    ) -> Result<(), String> {
         let measurement = |source: &str| {
             ledger
                 .rows
@@ -117,23 +130,59 @@ mod precision {
                     None
                 }
             })
-            .unwrap_or_else(|| panic!("No measurement for {command} {args:?} {rule}"));
+            .ok_or_else(|| format!("No measurement for {command} {args:?} {rule}"))?;
         let mut judged = 0;
         let mut findings = 0;
         let mut estimated_real = 0.0;
-        for project in row.projects.iter().filter(|p| p.findings > 0) {
+        let mut seen_projects = FxHashSet::default();
+        for project in &row.projects {
+            if !seen_projects.insert(project.project.as_str()) {
+                return Err(format!("{rule} lists project {} twice", project.project));
+            }
+            let entry = ledger.corpus.get(&project.project).ok_or_else(|| {
+                format!(
+                    "{rule} references unknown corpus project {}",
+                    project.project
+                )
+            })?;
+            match entry.role.as_str() {
+                "held_out" => {}
+                "tuning" => continue,
+                other => {
+                    return Err(format!(
+                        "corpus project {} has invalid role {other:?}",
+                        project.project
+                    ));
+                }
+            }
+            if project.findings == 0 {
+                continue;
+            }
             let count = project.real + project.noise;
-            assert!(count > 0, "{rule} has a project with no verdict");
+            if count == 0 {
+                return Err(format!(
+                    "{rule} has held-out project {} with no verdict",
+                    project.project
+                ));
+            }
             judged += count;
             findings += project.findings;
             estimated_real +=
                 f64::from(project.findings) * f64::from(project.real) / f64::from(count);
         }
+        if findings == 0 {
+            return Err(format!(
+                "{rule} {args:?} needs 30 judged held-out samples and 80% weighted precision, got 0 held-out findings"
+            ));
+        }
         let precision = estimated_real / f64::from(findings);
-        assert!(
-            judged >= 30 && precision >= 0.80,
-            "{rule} {args:?} needs 30 judged samples and 80% weighted precision, got {judged} and {precision:.4}"
-        );
+        if judged >= 30 && precision >= 0.80 {
+            Ok(())
+        } else {
+            Err(format!(
+                "{rule} {args:?} needs 30 judged held-out samples and 80% weighted precision, got {judged} and {precision:.4}"
+            ))
+        }
     }
 
     /// Default errors without a precision measurement, each with the reason.
@@ -162,7 +211,11 @@ mod precision {
                 .peekable();
             assert!(rules.peek().is_some(), "No rule for rules.{key}");
             for rule in rules {
-                check_precision(&ledger, rule_command(rule), bare_rule_id(rule), &[]);
+                if let Err(err) =
+                    check_precision(&ledger, rule_command(rule), bare_rule_id(rule), &[])
+                {
+                    panic!("{err}");
+                }
             }
         }
         for (rule, reason) in FLOOR_EXCEPTIONS {
@@ -171,11 +224,109 @@ mod precision {
                 "{rule} needs no exception ({reason})"
             );
         }
-        check_precision(
+        if let Err(err) = check_precision(
             &ledger,
             "dead-code",
             "unused-class-member",
             &["--type-aware"],
-        );
+        ) {
+            panic!("{err}");
+        }
+    }
+
+    #[test]
+    fn precision_floor_counts_only_held_out_projects() {
+        let fixture: Ledger = serde_json::from_str(
+            r#"{
+                "corpus": {
+                    "tuned": { "role": "tuning" },
+                    "eval": { "role": "held_out" }
+                },
+                "rows": [
+                    {
+                        "rule": "unused-export",
+                        "command": "dead-code",
+                        "args": [],
+                        "projects": [
+                            { "project": "tuned", "findings": 1000, "real": 30, "noise": 0 },
+                            { "project": "eval", "findings": 40, "real": 15, "noise": 15 }
+                        ]
+                    }
+                ]
+            }"#,
+        )
+        .expect("fixture ledger");
+        let err = check_precision(&fixture, "dead-code", "unused-export", &[])
+            .expect_err("tuning project must not rescue a failing held-out precision");
+        assert!(err.contains("0.5000"), "unexpected error: {err}");
+
+        let held_out_passes: Ledger = serde_json::from_str(
+            r#"{
+                "corpus": {
+                    "tuned": { "role": "tuning" },
+                    "eval": { "role": "held_out" }
+                },
+                "rows": [
+                    {
+                        "rule": "unused-export",
+                        "command": "dead-code",
+                        "args": [],
+                        "projects": [
+                            { "project": "tuned", "findings": 1000, "real": 0, "noise": 30 },
+                            { "project": "eval", "findings": 40, "real": 30, "noise": 0 }
+                        ]
+                    }
+                ]
+            }"#,
+        )
+        .expect("fixture ledger");
+        assert!(check_precision(&held_out_passes, "dead-code", "unused-export", &[]).is_ok());
+
+        let too_few_held_out: Ledger = serde_json::from_str(
+            r#"{
+                "corpus": {
+                    "tuned": { "role": "tuning" },
+                    "eval": { "role": "held_out" }
+                },
+                "rows": [
+                    {
+                        "rule": "unused-export",
+                        "command": "dead-code",
+                        "args": [],
+                        "projects": [
+                            { "project": "tuned", "findings": 100, "real": 30, "noise": 0 },
+                            { "project": "eval", "findings": 29, "real": 29, "noise": 0 }
+                        ]
+                    }
+                ]
+            }"#,
+        )
+        .expect("fixture ledger");
+        let err = check_precision(&too_few_held_out, "dead-code", "unused-export", &[])
+            .expect_err("tuning judgments must not pad held-out sample minimum");
+        assert!(err.contains("got 29"), "unexpected error: {err}");
+
+        let duplicate_project: Ledger = serde_json::from_str(
+            r#"{
+                "corpus": {
+                    "eval": { "role": "held_out" }
+                },
+                "rows": [
+                    {
+                        "rule": "unused-export",
+                        "command": "dead-code",
+                        "args": [],
+                        "projects": [
+                            { "project": "eval", "findings": 20, "real": 19, "noise": 0 },
+                            { "project": "eval", "findings": 20, "real": 19, "noise": 0 }
+                        ]
+                    }
+                ]
+            }"#,
+        )
+        .expect("fixture ledger");
+        let err = check_precision(&duplicate_project, "dead-code", "unused-export", &[])
+            .expect_err("duplicate project rows must be rejected");
+        assert!(err.contains("twice"), "unexpected error: {err}");
     }
 }

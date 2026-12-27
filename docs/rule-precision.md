@@ -22,9 +22,10 @@ no findings, its precision is unknown.
 ## Default security categories
 
 To report a category by default without source evidence, `fallow security`
-requires a weighted precision estimate of at least 90%. The test in
+requires a weighted precision estimate of at least 90% across `"held_out"`
+projects. `"tuning"` projects do not count toward this floor. The test in
 [`scripts/rule-precision.test.mjs`](../scripts/rule-precision.test.mjs)
-checks the estimate for the command without flags. Each project with
+checks the estimate for the command without flags. Each held-out project with
 findings needs at least one `real` or `noise` verdict.
 
 For [#6673](https://github.com/fallow-rs/fallow/issues/6673), the v4 run
@@ -38,13 +39,15 @@ There were no verdicts, so the summary shows `n/a`. Without an estimate,
 
 ## Default errors
 
-A rule can default to `error` only if its weighted precision is at least 80%
-before rounding and its sample has at least 30 real or noise verdicts.
-Each project with findings must have at least one such verdict. The test
-`default_errors_meet_the_precision_floor` checks the default command without
-flags. It checks the conditional error for unused class members against the
-separate `dead-code --type-aware` row. A high score alone does not make a
-team convention an error.
+A rule can default to `error` only if its weighted precision across `"held_out"`
+projects is at least 80% before rounding and its held-out sample has at least
+30 real or noise verdicts. `"tuning"` projects do not count toward either check.
+Each held-out project with findings must have at least one such verdict. The
+test `default_errors_meet_the_precision_floor` checks the default command
+without flags, and `node scripts/rule-precision.mjs check` enforces the 30
+judged held-out sample minimum. It checks the conditional error for unused
+class members against the separate `dead-code --type-aware` row. A high score
+alone does not make a team convention an error.
 
 The rules `boundary-violation`, `boundary-coverage` and
 `boundary-call-violation` are exceptions to this floor, because the user
@@ -59,11 +62,31 @@ makes the class member warning explicit.
 
 ## Corpus
 
-The `corpus` object of the ledger pins each project to a full commit SHA. The
-projects are public, and no earlier false-positive fix used them, so no rule
-was tuned on them. Do not tune a rule on a corpus project and then record its
-row from the same project. When a fix needs a project for tuning, record the
-row on the other projects, or add a new held-out project.
+The `corpus` object of the ledger pins each project to a full commit SHA and
+records its `role` and `tuned_by` history:
+
+- `role`: `"held_out"` or `"tuning"`. A `"held_out"` project has never been
+  used to tune a rule, so its `tuned_by` array must be empty. A `"tuning"`
+  project was used to develop or refine a rule fix, and its `tuned_by` array
+  must contain at least one `{ "ref", "date" }` entry.
+- `tuned_by`: list of `{ "ref": "<issue or PR URL>", "date": "YYYY-MM-DD" }`
+  records that explain when and why a project moved from `"held_out"` to
+  `"tuning"`.
+
+The transition from `"held_out"` to `"tuning"` is one-way. Once a project has
+been used to tune a rule, it cannot return to `"held_out"`. `sample` refuses
+to draw samples for a new row from any `"tuning"` project.
+
+To retire a corpus project after tuning a rule on it, run:
+
+```bash
+node scripts/rule-precision.mjs retire <project> \
+  --ref https://github.com/fallow-rs/fallow/pull/1234
+```
+
+Pass `--date YYYY-MM-DD` to record a specific UTC date; otherwise `retire` uses
+today's UTC date. When a fix needs a project for tuning, retire that project
+first and add a new `"held_out"` project if needed.
 
 A project with `"default": false` joins a sample only when `--projects` names
 it. Such a project holds the findings of rules that the default projects do

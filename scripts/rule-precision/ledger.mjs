@@ -268,26 +268,37 @@ const ALPHA = 0.05;
  * or noise verdict). The estimate is unavailable (`null`) when such a project
  * exists, because its share of the findings has no measurement.
  */
-export const stratifiedPrecision = (projects) => {
+const weightedPrecision = (projects) => {
   const withFindings = projects.filter((p) => p.findings > 0);
   const unjudged = withFindings.filter((p) => p.real + p.noise === 0).map((p) => p.project);
-  if (withFindings.length === 0 || unjudged.length > 0) return { result: null, unjudged };
+  if (withFindings.length === 0 || unjudged.length > 0) return { ratio: null, unjudged };
+  const total = withFindings.reduce((sum, p) => sum + p.findings, 0);
+  let estimate = 0;
+  for (const p of withFindings) {
+    const judged = p.real + p.noise;
+    estimate += (p.findings / total) * (p.real / judged);
+  }
+  return { ratio: estimate, unjudged };
+};
+
+export const stratifiedPrecision = (projects) => {
+  const { ratio, unjudged } = weightedPrecision(projects);
+  if (ratio === null) return { result: null, unjudged };
+  const withFindings = projects.filter((p) => p.findings > 0);
   const total = withFindings.reduce((sum, p) => sum + p.findings, 0);
   const alpha = ALPHA / withFindings.length;
-  let estimate = 0;
   let low = 0;
   let high = 0;
   for (const p of withFindings) {
     const judged = p.real + p.noise;
     const weight = p.findings / total;
     const interval = clopperPearson(p.real, judged, alpha);
-    estimate += weight * (p.real / judged);
     low += weight * interval.low;
     high += weight * interval.high;
   }
   const percent = (x) => Math.round(Math.min(1, Math.max(0, x)) * 100);
   return {
-    result: { estimate: percent(estimate), low: percent(low), high: percent(high) },
+    result: { estimate: percent(ratio), low: percent(low), high: percent(high) },
     unjudged,
   };
 };
@@ -518,37 +529,293 @@ export const upsertRow = (ledger, row) => {
 };
 
 const COUNT_KEYS = ["findings", "sampled", "real", "noise", "unsure"];
+const CORPUS_ROLES = new Set(["held_out", "tuning"]);
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const corpusErrors = (corpus) =>
-  Object.entries(corpus).flatMap(([name, project]) => [
-    ...(/^[\w.-]+\/[\w.-]+$/.test(project.repo ?? "") ? [] : [`corpus ${name}: bad repo`]),
-    ...(/^[0-9a-f]{40}$/.test(project.commit ?? "")
-      ? []
-      : [`corpus ${name}: commit must be a full SHA`]),
-    ...(project.default === undefined || typeof project.default === "boolean"
-      ? []
-      : [`corpus ${name}: default must be true or false`]),
-  ]);
+export const DEFAULT_ERROR_FLOOR_EXCEPTIONS = new Set([
+  "boundary-violation",
+  "boundary-coverage",
+  "boundary-call-violation",
+]);
+export const DEFAULT_ERROR_MIN_SAMPLES = 30;
+export const SECURITY_FLOOR_PERCENT = 90;
+
+const projectsWithRole = (row, corpus, role) =>
+  (row.projects ?? []).filter((project) => corpus[project.project]?.role === role);
+
+/** Returns the row's project entries whose corpus role is `"held_out"`. */
+export const heldOutProjects = (row, corpus) => projectsWithRole(row, corpus, "held_out");
+
+/** Returns the row's project entries whose corpus role is `"tuning"`. */
+export const tuningProjects = (row, corpus) => projectsWithRole(row, corpus, "tuning");
+
+const argsEqual = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
+
+const findRowForRule = (rows, command, rule, args = []) => {
+  const match = (source) =>
+    rows.find(
+      (row) => row.command === source && row.rule === rule && argsEqual(rowArgs(row), args),
+    );
+  return match(command) ?? (command === "architecture" ? match("dead-code") : undefined);
+};
 
 /**
- * Picks the corpus projects of a sample run. Without names, the run takes
- * each project that does not set `default: false`, so a project that only
- * some rules need does not change the rows of the other rules.
+ * Checks that every default `error` rule has at least 30 judged (`real` +
+ * `noise`) samples from `"held_out"` corpus projects.
+ */
+export const defaultErrorSampleErrors = (ledger, defaultErrorRules) => {
+  const errors = [];
+  for (const { command, rule, args = [] } of defaultErrorRules) {
+    const row = findRowForRule(ledger.rows, command, rule, args);
+    const heldOut = row ? heldOutProjects(row, ledger.corpus) : [];
+    const judged = heldOut.reduce((sum, project) => sum + project.real + project.noise, 0);
+    if (judged < DEFAULT_ERROR_MIN_SAMPLES) {
+      const label = [command, ...args].join(" ");
+      errors.push(
+        `default error rule ${rule} (${label}) has ${judged} judged held-out samples (needs at least ${DEFAULT_ERROR_MIN_SAMPLES})`,
+      );
+    }
+  }
+  return errors;
+};
+
+/**
+ * Checks that every default security category meets the 90% weighted precision
+ * floor on `"held_out"` corpus projects before rounding.
+ */
+export const securityFloorErrors = (ledger, defaultSecurityCategories) => {
+  const errors = [];
+  const floor = SECURITY_FLOOR_PERCENT / 100;
+  for (const id of defaultSecurityCategories) {
+    const row = findRowForRule(ledger.rows, "security", id, []);
+    if (!row) {
+      errors.push(`Missing security measurement for ${id}`);
+      continue;
+    }
+    const { ratio } = weightedPrecision(heldOutProjects(row, ledger.corpus));
+    if (ratio === null || ratio < floor) {
+      errors.push(`${id} needs at least ${SECURITY_FLOOR_PERCENT}% held-out precision`);
+    }
+  }
+  return errors;
+};
+
+const isValidIsoDate = (value) => {
+  if (typeof value !== "string" || !ISO_DATE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
+const isTuningRefUrl = (value) => {
+  if (typeof value !== "string" || value.trim() !== value) return false;
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" &&
+      url.hostname.includes(".") &&
+      /^\/.+\/(?:issues|pull|merge_requests)\/\d+\/?$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+};
+
+const tunedByErrors = (name, tunedBy) => {
+  if (!Array.isArray(tunedBy)) return [`corpus ${name}: tuned_by must be an array`];
+  const errors = [];
+  tunedBy.forEach((entry, index) => {
+    const label = `corpus ${name}: tuned_by[${index}]`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${label} must be an object with ref and date`);
+      return;
+    }
+    if (!isTuningRefUrl(entry.ref)) {
+      errors.push(`${label}.ref must be an https issue or PR URL`);
+    }
+    if (!isValidIsoDate(entry.date)) {
+      errors.push(`${label}.date must be a valid YYYY-MM-DD date`);
+    }
+  });
+  return errors;
+};
+
+const corpusErrors = (corpus) => {
+  const seenRepos = new Map();
+  return Object.entries(corpus).flatMap(([name, project]) => {
+    const errors = [
+      ...(/^[\w.-]+\/[\w.-]+$/.test(project.repo ?? "") ? [] : [`corpus ${name}: bad repo`]),
+      ...(/^[0-9a-f]{40}$/.test(project.commit ?? "")
+        ? []
+        : [`corpus ${name}: commit must be a full SHA`]),
+      ...(project.default === undefined || typeof project.default === "boolean"
+        ? []
+        : [`corpus ${name}: default must be true or false`]),
+      ...(CORPUS_ROLES.has(project.role)
+        ? []
+        : [`corpus ${name}: role must be "held_out" or "tuning"`]),
+      ...tunedByErrors(name, project.tuned_by),
+    ];
+    if (typeof project.repo === "string" && project.repo !== "") {
+      const normalized = project.repo.toLowerCase();
+      const earlier = seenRepos.get(normalized);
+      if (earlier) {
+        errors.push(
+          `corpus ${name}: duplicate repository ${project.repo} (already listed as ${earlier})`,
+        );
+      } else {
+        seenRepos.set(normalized, name);
+      }
+    }
+    if (
+      project.role === "tuning" &&
+      Array.isArray(project.tuned_by) &&
+      project.tuned_by.length === 0
+    ) {
+      errors.push(`corpus ${name}: tuning project needs at least one tuned_by entry`);
+    }
+    if (
+      project.role === "held_out" &&
+      Array.isArray(project.tuned_by) &&
+      project.tuned_by.length > 0
+    ) {
+      errors.push(
+        `corpus ${name}: held_out project cannot have tuned_by entries; a tuning project cannot return to held_out`,
+      );
+    }
+    return errors;
+  });
+};
+
+const tunedByKey = (entry) => `${entry?.ref ?? ""}\0${entry?.date ?? ""}`;
+
+/**
+ * Checks that a ledger update does not reverse any retirement from a previous
+ * ledger snapshot or drop recorded `tuned_by` history.
+ */
+export const ledgerTransitionErrors = (previousLedger, nextLedger) => {
+  if (
+    !previousLedger ||
+    typeof previousLedger.corpus !== "object" ||
+    !nextLedger ||
+    typeof nextLedger.corpus !== "object"
+  ) {
+    return [];
+  }
+  const errors = [];
+  const nextByRepo = new Map();
+  for (const [name, project] of Object.entries(nextLedger.corpus)) {
+    if (typeof project?.repo === "string") {
+      nextByRepo.set(project.repo.toLowerCase(), { name, project });
+    }
+  }
+  for (const [name, prev] of Object.entries(previousLedger.corpus)) {
+    if (prev?.role !== "tuning") continue;
+    const next = nextLedger.corpus[name];
+    if (!next) {
+      const aliased =
+        typeof prev.repo === "string" ? nextByRepo.get(prev.repo.toLowerCase()) : null;
+      if (aliased && aliased.project.role !== "tuning") {
+        errors.push(
+          `corpus ${aliased.name}: repository ${prev.repo} was tuning as ${name} and cannot return to held_out`,
+        );
+      } else {
+        errors.push(`corpus ${name}: tuning project cannot be removed from the corpus`);
+      }
+      continue;
+    }
+    if (next.role !== "tuning") {
+      errors.push(`corpus ${name}: tuning project cannot return to ${next.role ?? "missing"}`);
+    }
+    const nextRefs = new Set((Array.isArray(next.tuned_by) ? next.tuned_by : []).map(tunedByKey));
+    for (const entry of Array.isArray(prev.tuned_by) ? prev.tuned_by : []) {
+      if (!nextRefs.has(tunedByKey(entry))) {
+        errors.push(
+          `corpus ${name}: tuning history entry ${entry.ref} (${entry.date}) cannot be removed`,
+        );
+      }
+    }
+  }
+  return errors;
+};
+
+/**
+ * Marks a corpus project as `"tuning"` and appends a `{ ref, date }` record to
+ * its `tuned_by` list. The transition is one-way: a retired project stays
+ * `"tuning"` and can record additional tuning references.
+ */
+export const retireProject = (ledger, name, { ref, date }) => {
+  if (!ledger || typeof ledger.corpus !== "object" || !(name in ledger.corpus)) {
+    return { ok: false, error: `project ${name} is not in the corpus` };
+  }
+  const project = ledger.corpus[name];
+  if (!project || typeof project !== "object") {
+    return { ok: false, error: `corpus ${name}: project entry is malformed` };
+  }
+  if (!CORPUS_ROLES.has(project.role)) {
+    return { ok: false, error: `corpus ${name}: role must be "held_out" or "tuning"` };
+  }
+  if (!Array.isArray(project.tuned_by)) {
+    return { ok: false, error: `corpus ${name}: tuned_by must be an array` };
+  }
+  const existingErrors = tunedByErrors(name, project.tuned_by);
+  if (existingErrors.length > 0) {
+    return { ok: false, error: existingErrors.join("; ") };
+  }
+  if (!isTuningRefUrl(ref)) {
+    return { ok: false, error: "--ref must be an https issue or PR URL" };
+  }
+  if (!isValidIsoDate(date)) {
+    return { ok: false, error: "--date must be a valid YYYY-MM-DD date" };
+  }
+  return {
+    ok: true,
+    ledger: {
+      ...ledger,
+      corpus: {
+        ...ledger.corpus,
+        [name]: {
+          ...project,
+          role: "tuning",
+          tuned_by: [...project.tuned_by, { ref, date }],
+        },
+      },
+    },
+  };
+};
+
+/**
+ * Picks the held-out corpus projects of a sample run. Without names, the run
+ * takes each held-out project that does not set `default: false`, so a project
+ * that only some rules need does not change the rows of the other rules.
+ * Tuning projects are never sampled for new rows.
  */
 export const selectProjects = (corpus, names) => {
   if (!names) {
-    return {
-      ok: true,
-      names: Object.keys(corpus).filter((name) => corpus[name].default !== false),
-    };
+    const heldOut = Object.keys(corpus).filter(
+      (name) => corpus[name].default !== false && corpus[name].role === "held_out",
+    );
+    return heldOut.length > 0
+      ? { ok: true, names: heldOut }
+      : { ok: false, error: "no held_out default projects in the corpus" };
   }
   const wanted = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
   if (wanted.length === 0)
     return { ok: false, error: "--projects needs at least one project name" };
   const unknown = wanted.filter((name) => !(name in corpus));
-  return unknown.length > 0
-    ? { ok: false, error: `--projects names ${unknown.join(", ")}, which is not in the corpus` }
-    : { ok: true, names: wanted };
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      error: `--projects names ${unknown.join(", ")}, which is not in the corpus`,
+    };
+  }
+  const notHeldOut = wanted.filter((name) => corpus[name].role !== "held_out");
+  if (notHeldOut.length > 0) {
+    return {
+      ok: false,
+      error: `--projects names ${notHeldOut.join(", ")}, which is not a held_out project and cannot be sampled`,
+    };
+  }
+  return { ok: true, names: wanted };
 };
 
 const agreementIsValid = (row) =>
@@ -595,7 +862,7 @@ const projectErrors = (project, row, where, corpus) => {
 };
 
 /** Returns the structural errors of a ledger. An empty list means valid. */
-export const ledgerErrors = (ledger) => {
+export const ledgerErrors = (ledger, options = {}) => {
   if (!ledger || typeof ledger.corpus !== "object" || !Array.isArray(ledger.rows)) {
     return ["the ledger needs a corpus object and a rows array"];
   }
@@ -610,9 +877,17 @@ export const ledgerErrors = (ledger) => {
     if (seen.has(key)) errors.push(`${label}: duplicate row`);
     seen.add(key);
     errors.push(...rowFieldErrors(row, label));
+    const seenProjects = new Set();
     for (const project of row.projects ?? []) {
+      if (seenProjects.has(project.project)) {
+        errors.push(`${label} ${project.project}: duplicate project in row`);
+      }
+      seenProjects.add(project.project);
       errors.push(...projectErrors(project, row, `${label} ${project.project}`, corpus));
     }
+  }
+  if (Array.isArray(options.defaultErrorRules) && options.defaultErrorRules.length > 0) {
+    errors.push(...defaultErrorSampleErrors(ledger, options.defaultErrorRules));
   }
   return errors;
 };
@@ -628,19 +903,22 @@ export const renderSummary = (ledger) => {
     "random sample of each rule's findings. Each project counts with its share of the",
     "findings, so a project with many findings weighs more than its sample. `unsure`",
     "verdicts are not in the ratio. The range weights the exact 95 percent interval of",
-    "each project, corrected for the count of projects.",
+    "each project, corrected for the count of projects. Held-out precision counts only",
+    "`held_out` projects and is the figure used by the precision floors; tuning precision",
+    "counts only `tuning` projects.",
     "See `docs/rule-precision.md` for the method.",
     "Reviews is the count of independent reviews; the percentage is how often the first two agree.",
     "",
-    "| Command | Rule | Findings | Sampled | Real | Noise | Unsure | Precision | Reviews | Measured on |",
-    "|---|---|---|---|---|---|---|---|---|---|",
+    "| Command | Rule | Findings | Sampled | Real | Noise | Unsure | Held-out precision | Tuning precision | Reviews | Measured on |",
+    "|---|---|---|---|---|---|---|---|---|---|---|",
   ];
   for (const row of ledger.rows) {
     const t = rowTotals(row);
-    const precision = precisionText(row.projects);
+    const heldOut = precisionText(heldOutProjects(row, ledger.corpus));
+    const tuning = precisionText(tuningProjects(row, ledger.corpus));
     const reviews = row.reviews === 1 ? "1" : `${row.reviews} (${row.agreement_percent}% agree)`;
     lines.push(
-      `| \`${[row.command, ...row.args].join(" ")}\` | \`${row.rule}\` | ${t.findings} | ${t.sampled} | ${t.real} | ${t.noise} | ${t.unsure} | ${precision} | ${reviews} | ${row.fallow_version}, ${row.reviewed_on} |`,
+      `| \`${[row.command, ...row.args].join(" ")}\` | \`${row.rule}\` | ${t.findings} | ${t.sampled} | ${t.real} | ${t.noise} | ${t.unsure} | ${heldOut} | ${tuning} | ${reviews} | ${row.fallow_version}, ${row.reviewed_on} |`,
     );
   }
   const withNoise = ledger.rows.filter((row) => row.noise_classes.length > 0);
@@ -659,10 +937,12 @@ export const renderSummary = (ledger) => {
       lines.push(`- ${heading}: ${classes}`);
     }
   }
-  lines.push("", "## Corpus", "", "| Project | Repository | Commit |", "|---|---|---|");
+  lines.push("", "## Corpus", "", "| Project | Role | Repository | Commit |", "|---|---|---|---|");
   for (const [name, project] of Object.entries(ledger.corpus)) {
     const label = project.default === false ? `${name} (by name only)` : name;
-    lines.push(`| ${label} | ${project.repo} | \`${project.commit.slice(0, 12)}\` |`);
+    lines.push(
+      `| ${label} | \`${project.role}\` | ${project.repo} | \`${project.commit.slice(0, 12)}\` |`,
+    );
   }
   return `${lines.join("\n")}\n`;
 };

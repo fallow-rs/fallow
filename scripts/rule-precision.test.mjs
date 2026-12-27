@@ -9,10 +9,14 @@ import {
   buildRow,
   carryVerdicts,
   combineReviews,
+  defaultErrorSampleErrors,
   findingAnchor,
   findingsByRule,
   ledgerErrors,
+  ledgerTransitionErrors,
   renderSummary,
+  retireProject,
+  securityFloorErrors,
   seededSample,
   selectProjects,
   clopperPearson,
@@ -23,7 +27,7 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHA = "a".repeat(40);
 const finding = (id, extra = {}) => ({ finding_id: id, path: "src/a.ts", line: 3, ...extra });
-const corpus = { app: { repo: "owner/app", commit: SHA } };
+const corpus = { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } };
 const row = (projects) => ({
   rule: "unused-export",
   command: "dead-code",
@@ -369,7 +373,10 @@ test("a row measured at another commit than the corpus pin is an error", () => {
 });
 
 test("a project with default false joins a sample only by name", () => {
-  const mixed = { ...corpus, extra: { repo: "owner/extra", commit: SHA, default: false } };
+  const mixed = {
+    ...corpus,
+    extra: { repo: "owner/extra", commit: SHA, default: false, role: "held_out", tuned_by: [] },
+  };
   assert.deepEqual(selectProjects(mixed, null), { ok: true, names: ["app"] });
   assert.deepEqual(selectProjects(mixed, ["extra"]), { ok: true, names: ["extra"] });
   assert.deepEqual(selectProjects(mixed, ["app", "ghost"]), {
@@ -386,17 +393,193 @@ test("a project with default false joins a sample only by name", () => {
   });
   const errors = ledgerErrors({
     schema_version: 1,
-    corpus: { ...corpus, extra: { repo: "owner/extra", commit: SHA, default: "no" } },
+    corpus: {
+      ...corpus,
+      extra: { repo: "owner/extra", commit: SHA, default: "no", role: "held_out", tuned_by: [] },
+    },
     rows: [],
   });
   assert.deepEqual(errors, ["corpus extra: default must be true or false"]);
+});
+
+test("corpus role and tuned_by rules are enforced", () => {
+  const missingRole = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(missingRole, ['corpus app: role must be "held_out" or "tuning"']);
+
+  const invalidRole = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "eval", tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(invalidRole, ['corpus app: role must be "held_out" or "tuning"']);
+
+  const emptyTuning = ledgerErrors({
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "tuning", tuned_by: [] } },
+    rows: [],
+  });
+  assert.deepEqual(emptyTuning, ["corpus app: tuning project needs at least one tuned_by entry"]);
+
+  const revertedToHeldOut = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "held_out",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+    },
+    rows: [],
+  });
+  assert.equal(revertedToHeldOut.length, 1);
+  assert.match(revertedToHeldOut[0], /cannot return to held_out/);
+
+  const badTunedBy = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [
+          { ref: "http:x", date: "2026-02-30" },
+          { ref: "https://example.com/image.jpg", date: "2026-12-27" },
+        ],
+      },
+    },
+    rows: [],
+  });
+  assert.deepEqual(badTunedBy, [
+    "corpus app: tuned_by[0].ref must be an https issue or PR URL",
+    "corpus app: tuned_by[0].date must be a valid YYYY-MM-DD date",
+    "corpus app: tuned_by[1].ref must be an https issue or PR URL",
+  ]);
+
+  const duplicateRepo = ledgerErrors({
+    schema_version: 1,
+    corpus: {
+      dub: {
+        repo: "dubinc/dub",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+      dub2: { repo: "DubInc/dub", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [],
+  });
+  assert.deepEqual(duplicateRepo, [
+    "corpus dub2: duplicate repository DubInc/dub (already listed as dub)",
+  ]);
+
+  const baseLedger = {
+    schema_version: 1,
+    corpus: {
+      app: {
+        repo: "owner/app",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+    },
+    rows: [],
+  };
+  const revertedLedger = {
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [],
+  };
+  assert.deepEqual(ledgerTransitionErrors(baseLedger, revertedLedger), [
+    "corpus app: tuning project cannot return to held_out",
+    "corpus app: tuning history entry https://github.com/fallow-rs/fallow/pull/1 (2026-12-27) cannot be removed",
+  ]);
+  const aliasedLedger = {
+    schema_version: 1,
+    corpus: { app2: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [],
+  };
+  assert.deepEqual(ledgerTransitionErrors(baseLedger, aliasedLedger), [
+    "corpus app2: repository owner/app was tuning as app and cannot return to held_out",
+  ]);
+});
+
+test("retireProject marks a project as tuning and selectProjects refuses tuning projects", () => {
+  const ledger = {
+    schema_version: 1,
+    corpus: {
+      ...corpus,
+      extra: { repo: "owner/extra", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [],
+  };
+  const retired = retireProject(ledger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/pull/99",
+    date: "2026-12-27",
+  });
+  assert.equal(retired.ok, true);
+  assert.deepEqual(ledgerErrors(retired.ledger), []);
+  assert.equal(retired.ledger.corpus.app.role, "tuning");
+  assert.deepEqual(retired.ledger.corpus.app.tuned_by, [
+    { ref: "https://github.com/fallow-rs/fallow/pull/99", date: "2026-12-27" },
+  ]);
+
+  assert.deepEqual(selectProjects(retired.ledger.corpus, null), { ok: true, names: ["extra"] });
+  const refused = selectProjects(retired.ledger.corpus, ["app"]);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /app.*not a held_out project/);
+
+  const again = retireProject(retired.ledger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/issues/100",
+    date: "2026-12-28",
+  });
+  assert.equal(again.ok, true);
+  assert.equal(again.ledger.corpus.app.tuned_by.length, 2);
+
+  assert.equal(
+    retireProject(ledger, "missing", {
+      ref: "https://github.com/fallow-rs/fallow/pull/99",
+      date: "2026-12-27",
+    }).ok,
+    false,
+  );
+  assert.equal(retireProject(ledger, "app", { ref: "http:x", date: "2026-12-27" }).ok, false);
+  assert.equal(
+    retireProject(ledger, "app", { ref: "https://example.com/image.jpg", date: "2026-12-27" }).ok,
+    false,
+  );
+  const malformedLedger = {
+    schema_version: 1,
+    corpus: { app: { repo: "owner/app", commit: SHA, role: "held_out", tuned_by: {} } },
+    rows: [],
+  };
+  const malformedResult = retireProject(malformedLedger, "app", {
+    ref: "https://github.com/fallow-rs/fallow/pull/99",
+    date: "2026-12-27",
+  });
+  assert.equal(malformedResult.ok, false);
+  assert.match(malformedResult.error, /tuned_by must be an array/);
+  assert.equal(
+    retireProject(ledger, "app", {
+      ref: "https://github.com/fallow-rs/fallow/pull/99",
+      date: "2026-13-01",
+    }).ok,
+    false,
+  );
 });
 
 test("ledger validation catches bad counts and unknown projects", () => {
   assert.deepEqual(ledgerErrors({ schema_version: 1, corpus, rows: [row([counts()])] }), []);
   const errors = ledgerErrors({
     schema_version: 1,
-    corpus: { ...corpus, lib: { repo: "owner/lib", commit: "main" } },
+    corpus: {
+      ...corpus,
+      lib: { repo: "owner/lib", commit: "main", role: "held_out", tuned_by: [] },
+    },
     rows: [row([counts({ real: 21 }), counts({ project: "ghost", sampled: 50, real: 40 })])],
   });
   assert.deepEqual(errors, [
@@ -412,7 +595,7 @@ test("the summary shows precision with its interval and leaves unsure out", () =
   const text = renderSummary({ schema_version: 1, corpus, rows: [row([counts()])] });
   assert.match(
     text,
-    /\| `dead-code` \| `unused-export` \| 40 \| 30 \| 20 \| 8 \| 2 \| 71% \(51 to 87\) \| 1 \|/,
+    /\| `dead-code` \| `unused-export` \| 40 \| 30 \| 20 \| 8 \| 2 \| 71% \(51 to 87\) \| n\/a \| 1 \|/,
   );
   const twice = renderSummary({
     schema_version: 1,
@@ -426,7 +609,32 @@ test("the summary shows precision with its interval and leaves unsure out", () =
     rows: [{ ...row([counts()]), command: "health", args: ["--css"] }],
   });
   assert.match(withArgs, /\| `health --css` \| `unused-export` \|/);
-  assert.match(text, /\| app \| owner\/app \| `aaaaaaaaaaaa` \|/);
+  assert.match(text, /\| app \| `held_out` \| owner\/app \| `aaaaaaaaaaaa` \|/);
+
+  const splitCorpus = {
+    ...corpus,
+    tuned: {
+      repo: "owner/tuned",
+      commit: SHA,
+      role: "tuning",
+      tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+    },
+  };
+  const splitSummary = renderSummary({
+    schema_version: 1,
+    corpus: splitCorpus,
+    rows: [
+      row([
+        counts({ project: "app", findings: 40, sampled: 30, real: 15, noise: 15, unsure: 0 }),
+        counts({ project: "tuned", findings: 100, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  });
+  assert.match(
+    splitSummary,
+    /\| `dead-code` \| `unused-export` \| 140 \| 60 \| 45 \| 15 \| 0 \| 50% \(31 to 69\) \| 100% \(88 to 100\) \| 1 \|/,
+  );
+  assert.match(splitSummary, /\| tuned \| `tuning` \| owner\/tuned \| `aaaaaaaaaaaa` \|/);
 });
 
 test("the tracked ledger is valid and its summary is current", () => {
@@ -436,10 +644,12 @@ test("the tracked ledger is valid and its summary is current", () => {
   assert.deepEqual(ledgerErrors(ledger), []);
   const summary = readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision-summary.md"), "utf8");
   assert.equal(summary, renderSummary(ledger));
+  const checked = run(["check"]);
+  assert.equal(checked.status, 0, checked.stderr);
 });
 
 test("default security categories meet the measured precision floor", () => {
-  const { rows } = JSON.parse(
+  const ledger = JSON.parse(
     readFileSync(resolve(REPO_ROOT, "benchmarks/rule-precision.json"), "utf8"),
   );
   const { security_categories } = JSON.parse(
@@ -447,14 +657,89 @@ test("default security categories meet the measured precision floor", () => {
   );
   const defaults = security_categories.categories.filter((c) => c.default_without_source);
   assert.ok(defaults.length > 0);
-  for (const { id } of defaults) {
-    const measurement = rows.find(
-      (r) => r.command === "security" && r.args.length === 0 && r.rule === id,
-    );
-    assert.ok(measurement, `Missing security measurement for ${id}`);
-    const { result } = stratifiedPrecision(measurement.projects);
-    assert.ok(result && result.estimate >= 90, `${id} needs at least 90% precision`);
-  }
+  assert.deepEqual(
+    securityFloorErrors(
+      ledger,
+      defaults.map((c) => c.id),
+    ),
+    [],
+  );
+});
+
+test("security floor and default-error sample check ignore tuning projects", () => {
+  const splitLedger = {
+    schema_version: 1,
+    corpus: {
+      tuned: {
+        repo: "owner/tuned",
+        commit: SHA,
+        role: "tuning",
+        tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+      },
+      eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] },
+    },
+    rows: [
+      {
+        ...row([
+          counts({ project: "tuned", findings: 1000, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+          counts({ project: "eval", findings: 40, sampled: 30, real: 15, noise: 15, unsure: 0 }),
+        ]),
+        command: "security",
+        rule: "client-server-leak",
+      },
+      row([
+        counts({ project: "tuned", findings: 1000, sampled: 30, real: 30, noise: 0, unsure: 0 }),
+        counts({ project: "eval", findings: 20, sampled: 12, real: 12, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  };
+
+  assert.deepEqual(securityFloorErrors(splitLedger, ["client-server-leak"]), [
+    "client-server-leak needs at least 90% held-out precision",
+  ]);
+  const belowNinetyBeforeRounding = {
+    schema_version: 1,
+    corpus: { eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [
+      {
+        ...row([
+          counts({ project: "eval", findings: 30, sampled: 30, real: 26, noise: 3, unsure: 1 }),
+        ]),
+        command: "security",
+        rule: "client-server-leak",
+      },
+    ],
+  };
+  assert.deepEqual(securityFloorErrors(belowNinetyBeforeRounding, ["client-server-leak"]), [
+    "client-server-leak needs at least 90% held-out precision",
+  ]);
+  const duplicateProjectRow = {
+    schema_version: 1,
+    corpus: { eval: { repo: "owner/eval", commit: SHA, role: "held_out", tuned_by: [] } },
+    rows: [
+      row([
+        counts({ project: "eval", findings: 20, sampled: 19, real: 19, noise: 0, unsure: 0 }),
+        counts({ project: "eval", findings: 20, sampled: 19, real: 19, noise: 0, unsure: 0 }),
+      ]),
+    ],
+  };
+  assert.deepEqual(ledgerErrors(duplicateProjectRow), [
+    "dead-code unused-export eval: duplicate project in row",
+  ]);
+  assert.deepEqual(
+    defaultErrorSampleErrors(splitLedger, [{ command: "dead-code", rule: "unused-export" }]),
+    [
+      "default error rule unused-export (dead-code) has 12 judged held-out samples (needs at least 30)",
+    ],
+  );
+  assert.deepEqual(
+    ledgerErrors(splitLedger, {
+      defaultErrorRules: [{ command: "dead-code", rule: "unused-export" }],
+    }),
+    [
+      "default error rule unused-export (dead-code) has 12 judged held-out samples (needs at least 30)",
+    ],
+  );
 });
 
 const review = (pairs) => ({
@@ -578,7 +863,7 @@ else { console.log(${JSON.stringify(JSON.stringify(report))}); process.exit(1); 
 `,
   );
   chmodSync(fake, 0o755);
-  const ledgerCorpus = { app: { repo: "owner/app", commit } };
+  const ledgerCorpus = { app: { repo: "owner/app", commit, role: "held_out", tuned_by: [] } };
   return {
     root,
     commit,
@@ -910,4 +1195,133 @@ test("v4 security rows group by category", () => {
   });
 
   assert.deepEqual([...rules.keys()], ["ssrf"]);
+});
+
+test("retire CLI marks a project as tuning and sample refuses to sample it", () => {
+  const fixture = makeFixture();
+  try {
+    const cli = withLedger(fixture);
+    const retired = cli([
+      "retire",
+      "app",
+      "--ref",
+      "https://github.com/fallow-rs/fallow/pull/7777",
+      "--date",
+      "2026-12-27",
+    ]);
+    assert.equal(retired.status, 0, retired.stderr);
+    assert.match(retired.stdout, /retired app as tuning/);
+
+    const saved = JSON.parse(
+      readFileSync(join(fixture.root, "repo", "benchmarks", "rule-precision.json"), "utf8"),
+    );
+    assert.equal(saved.corpus.app.role, "tuning");
+    assert.deepEqual(saved.corpus.app.tuned_by, [
+      { ref: "https://github.com/fallow-rs/fallow/pull/7777", date: "2026-12-27" },
+    ]);
+
+    const refusedExplicit = cli([
+      "sample",
+      "--fallow-bin",
+      fixture.fake,
+      "--corpus-dir",
+      join(fixture.root, "corpus"),
+      "--out",
+      join(fixture.root, "out1"),
+      "--projects",
+      "app",
+    ]);
+    assert.equal(refusedExplicit.status, 2);
+    assert.match(refusedExplicit.stderr, /not a held_out project/);
+
+    const refusedDefault = cli([
+      "sample",
+      "--fallow-bin",
+      fixture.fake,
+      "--corpus-dir",
+      join(fixture.root, "corpus"),
+      "--out",
+      join(fixture.root, "out2"),
+    ]);
+    assert.equal(refusedDefault.status, 2);
+    assert.match(refusedDefault.stderr, /no held_out default projects/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("check CLI fails when a default error rule has fewer than 30 judged held-out samples", () => {
+  const fixture = makeFixture();
+  try {
+    const cli = withLedger(fixture);
+    const repoDir = join(fixture.root, "repo");
+    mkdirSync(join(repoDir, "npm", "fallow"), { recursive: true });
+    writeFileSync(
+      join(repoDir, "npm", "fallow", "capabilities.json"),
+      JSON.stringify({
+        rules: [{ id: "unused-export", command: "dead-code", default_severity: "error" }],
+      }),
+    );
+    const ledger = {
+      schema_version: 1,
+      corpus: {
+        app: { repo: "owner/app", commit: fixture.commit, role: "held_out", tuned_by: [] },
+      },
+      rows: [
+        row([
+          counts({
+            project: "app",
+            commit: fixture.commit,
+            findings: 20,
+            sampled: 10,
+            real: 10,
+            noise: 0,
+            unsure: 0,
+          }),
+        ]),
+      ],
+    };
+    writeFileSync(join(repoDir, "benchmarks", "rule-precision.json"), JSON.stringify(ledger));
+    writeFileSync(join(repoDir, "benchmarks", "rule-precision-summary.md"), renderSummary(ledger));
+    const failed = cli(["check"]);
+    assert.equal(failed.status, 2);
+    assert.match(
+      failed.stderr,
+      /default error rule unused-export \(dead-code\) has 10 judged held-out samples/,
+    );
+
+    const baseFile = join(fixture.root, "base-ledger.json");
+    writeFileSync(
+      baseFile,
+      JSON.stringify({
+        ...ledger,
+        corpus: {
+          app: {
+            repo: "owner/app",
+            commit: fixture.commit,
+            role: "tuning",
+            tuned_by: [{ ref: "https://github.com/fallow-rs/fallow/pull/1", date: "2026-12-27" }],
+          },
+        },
+      }),
+    );
+    const reverted = cli(["check", "--base", baseFile]);
+    assert.equal(reverted.status, 2);
+    assert.match(reverted.stderr, /tuning project cannot return to held_out/);
+
+    writeFileSync(
+      join(repoDir, "npm", "fallow", "capabilities.json"),
+      JSON.stringify({ rules: [] }),
+    );
+    const emptyCaps = cli(["check"]);
+    assert.equal(emptyCaps.status, 2);
+    assert.match(emptyCaps.stderr, /has no rules array/);
+
+    rmSync(join(repoDir, "npm", "fallow", "capabilities.json"));
+    const missingCaps = cli(["check"]);
+    assert.equal(missingCaps.status, 2);
+    assert.match(missingCaps.stderr, /does not exist/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
 });

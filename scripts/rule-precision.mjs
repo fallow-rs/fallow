@@ -5,6 +5,7 @@
  *   sample   run fallow on the corpus projects, write review sheets
  *   carry    keep earlier verdicts for a new sample, list the new findings
  *   record   merge the verdicts of a review into the ledger
+ *   retire   mark a corpus project as tuning and record the tuning reference
  *   summary  write the summary from the ledger
  *   check    fail when the ledger is malformed or the summary is stale
  *
@@ -27,13 +28,16 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  DEFAULT_ERROR_FLOOR_EXCEPTIONS,
   buildRow,
   carryVerdicts,
   combineReviews,
   findingAnchor,
   findingsByRule,
   ledgerErrors,
+  ledgerTransitionErrors,
   renderSummary,
+  retireProject,
   reviewView,
   seededSample,
   selectProjects,
@@ -43,6 +47,7 @@ import {
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER = join(REPO_ROOT, "benchmarks/rule-precision.json");
 const SUMMARY = join(REPO_ROOT, "benchmarks/rule-precision-summary.md");
+const CAPABILITIES = join(REPO_ROOT, "npm/fallow/capabilities.json");
 const DEFAULT_SAMPLE_SIZE = 30;
 const SNIPPET_RADIUS = 8;
 const MAX_REPORT_BYTES = 1 << 30;
@@ -363,9 +368,61 @@ const carry = (values) => {
   console.log(`${result.carried[0].verdicts.length} carried, ${result.fresh.length} new`);
 };
 
-const check = () => {
+const retire = (positionals, values) => {
+  if (positionals.length !== 2) {
+    fail("usage: rule-precision.mjs retire <project> --ref <url> [--date YYYY-MM-DD]");
+  }
+  const projectName = positionals[1];
+  const ref = values.ref ?? fail("retire needs --ref <issue or PR URL>");
+  const date = values.date ?? new Date().toISOString().slice(0, 10);
   const ledger = readJson(LEDGER);
-  const errors = ledgerErrors(ledger);
+  const result = retireProject(ledger, projectName, { ref, date });
+  if (!result.ok) fail(result.error);
+  const errors = ledgerErrors(result.ledger);
+  if (errors.length > 0) fail(`ledger is invalid:\n  ${errors.join("\n  ")}`);
+  writeJson(LEDGER, result.ledger);
+  writeSummary(result.ledger);
+  console.log(`retired ${projectName} as tuning (${ref}, ${date})`);
+};
+
+const readBaseLedger = (basePath) => {
+  if (basePath) return readJson(basePath);
+  const run = git(REPO_ROOT, ["show", "origin/main:benchmarks/rule-precision.json"]);
+  if (run.status !== 0 || !run.stdout.trim()) return null;
+  try {
+    return JSON.parse(run.stdout);
+  } catch {
+    return null;
+  }
+};
+
+const defaultErrorRulesFromCapabilities = () => {
+  if (!existsSync(CAPABILITIES)) {
+    fail(`${CAPABILITIES} does not exist; cannot verify default error sample minimums`);
+  }
+  const capabilities = readJson(CAPABILITIES);
+  if (!Array.isArray(capabilities.rules) || capabilities.rules.length === 0) {
+    fail(`${CAPABILITIES} has no rules array; cannot verify default error sample minimums`);
+  }
+  const rules = capabilities.rules
+    .filter(
+      (rule) => rule.default_severity === "error" && !DEFAULT_ERROR_FLOOR_EXCEPTIONS.has(rule.id),
+    )
+    .map((rule) => ({ command: rule.command, rule: rule.id, args: [] }));
+  if (rules.length === 0) {
+    fail(`${CAPABILITIES} lists no default error rules; cannot verify sample minimums`);
+  }
+  rules.push({ command: "dead-code", rule: "unused-class-member", args: ["--type-aware"] });
+  return rules;
+};
+
+const check = (values) => {
+  const ledger = readJson(LEDGER);
+  const errors = ledgerErrors(ledger, {
+    defaultErrorRules: defaultErrorRulesFromCapabilities(),
+  });
+  const baseLedger = readBaseLedger(values.base);
+  if (baseLedger) errors.push(...ledgerTransitionErrors(baseLedger, ledger));
   if (errors.length > 0) fail(errors.join("\n  "));
   const summary = existsSync(SUMMARY) ? readFileSync(SUMMARY, "utf8") : "";
   if (summary !== renderSummary(ledger)) {
@@ -394,6 +451,9 @@ const parseCli = () => {
         in: { type: "string" },
         verdicts: { type: "string", multiple: true },
         from: { type: "string", multiple: true },
+        ref: { type: "string" },
+        date: { type: "string" },
+        base: { type: "string" },
       },
     });
   } catch (error) {
@@ -406,13 +466,14 @@ const subcommands = {
   sample: () => sample(values),
   carry: () => carry(values),
   record: () => record(values),
+  retire: () => retire(positionals, values),
   summary: () => {
     const ledger = readJson(LEDGER);
     const errors = ledgerErrors(ledger);
     if (errors.length > 0) fail(errors.join("\n  "));
     writeSummary(ledger);
   },
-  check,
+  check: () => check(values),
 };
 const run = subcommands[positionals[0]];
 if (!run) fail(`usage: rule-precision.mjs <${Object.keys(subcommands).join("|")}> [options]`);
