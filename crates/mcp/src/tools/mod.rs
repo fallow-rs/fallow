@@ -92,6 +92,8 @@ pub use list_boundaries::run_list_boundaries;
 pub use mutation::{run_mutation_inspect, run_mutation_plan, run_mutation_tasks};
 pub use project_info::run_project_info;
 pub use query::run_graph_query;
+#[cfg(all(test, unix))]
+pub use rust::contract as cargo_contract;
 pub use rust::{
     analyze_call, architecture_call, duplication_call, health_call, mutation_inspect_call,
     mutation_plan_call, resolve_cargo_fallow, run_rust_call, rust_manifest, unsupported_tool_body,

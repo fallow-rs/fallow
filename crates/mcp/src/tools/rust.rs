@@ -7,9 +7,9 @@
 //! (`schema_version`, `kind`, `language`, `gate_outcomes`, `actions` and the
 //! JSON error document), so the route passes its JSON through unchanged.
 //!
-//! A root with a `Cargo.toml` and no `package.json` takes the Rust route. A
-//! root with both files keeps the JavaScript route, and the result gets a
-//! `warnings` entry that points to `cargo fallow`.
+//! A Cargo root takes the Rust route if it has no JavaScript or TypeScript
+//! manifests or source files. A mixed root keeps the JavaScript route.
+//! The result then includes a warning that points to `cargo fallow`.
 //!
 //! The mutation tool does not compile code or run tests. The plan action
 //! lists mutants. The inspect action reads the cached coverage map.
@@ -51,6 +51,7 @@ const CONTEXT: &str = "rust";
 
 /// One tool call that the Rust route runs.
 #[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct RustCall {
     /// The MCP tool name, for the telemetry tag of the subprocess.
     pub tool: &'static str,
@@ -625,7 +626,12 @@ fn not_found_body(binary: &str) -> String {
 }
 
 #[cfg(test)]
+#[path = "cargo_contract.rs"]
+pub mod contract;
+
+#[cfg(test)]
 mod tests {
+    use super::contract::inspect_params;
     use super::*;
 
     fn workspace(files: &[&str]) -> tempfile::TempDir {
@@ -905,16 +911,23 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_report_with_findings_passes_through_as_a_success() {
-        let dir = workspace(&[]);
-        let report = r#"{"protocol_version":1,"schema_version":1,"kind":"dupes","language":"rust","total_findings":1,"gate_outcomes":{},"findings":[]}"#;
-        let stub = stub_binary(dir.path(), report, 1);
-        let call = duplication_call(&FindDuplicationParams::default(), Path::new("Cargo.toml"));
-        let result = run_rust_call(&stub, call).await.expect("tool result");
-        assert_ne!(result.is_error, Some(true));
-        let value: serde_json::Value =
-            serde_json::from_str(&result_text(&result)).expect("json body");
-        assert_eq!(value["language"], "rust");
-        assert_eq!(value["kind"], "dupes");
+        for case in contract::cases() {
+            let route = contract::route(case.id);
+            if route.error_code.is_some() {
+                continue;
+            }
+            let report = route.report();
+            for exit in route.exit_codes {
+                let dir = workspace(&[]);
+                let stub = stub_binary(dir.path(), &report.to_string(), exit);
+                let result = run_rust_call(&stub, Ok(case.call.clone()))
+                    .await
+                    .expect("tool result");
+                assert_ne!(result.is_error, Some(true), "{result:?}");
+                assert_eq!(error_value(&result_text(&result)), report);
+                assert_eq!(result.structured_content.as_ref(), Some(&report));
+            }
+        }
     }
 
     #[cfg(unix)]
@@ -1019,18 +1032,6 @@ mod tests {
         assert!(body.contains("mutually exclusive"));
     }
 
-    fn inspect_params(mutant_id: &str) -> MutationInspectParams {
-        MutationInspectParams {
-            mutant_id: mutant_id.into(),
-            report: None,
-            mutants: None,
-            root: None,
-            config: None,
-            allow_remote_extends: None,
-            package: None,
-        }
-    }
-
     #[test]
     fn mutation_inspect_reads_the_cache_only() {
         let params = MutationInspectParams {
@@ -1123,9 +1124,11 @@ mod tests {
     #[tokio::test]
     async fn a_missing_coverage_map_gives_an_error_that_keeps_the_help() {
         let dir = workspace(&[]);
-        let report = r#"{"error":true,"message":"the cache has no coverage map for this source of package `core`","exit_code":2,"code":"CARGO_FALLOW_NO_CACHED_MAP","help":"Run `cargo fallow mutants -p core --inspect m-1` once to build the map. Then run this command again."}"#;
-        let stub = stub_binary(dir.path(), report, 2);
-        let call = mutation_inspect_call(&inspect_params("m-1"), Path::new("Cargo.toml"));
+        let route = contract::route("mutants-inspect-no-cached-map");
+        let report = route.report();
+        let stub = stub_binary(dir.path(), &report.to_string(), route.exit_codes[0]);
+        let call =
+            mutation_inspect_call(&inspect_params(contract::MUTANT), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");
         assert_eq!(result.is_error, Some(true));
         let value: serde_json::Value =
@@ -1133,7 +1136,9 @@ mod tests {
         assert_eq!(value["code"], NO_CACHED_MAP_CODE);
         assert_eq!(value["context"], CONTEXT);
         let help = value["help"].as_str().expect("help");
-        assert!(help.starts_with("Run `cargo fallow mutants -p core --inspect m-1` once"));
+        assert!(help.starts_with(report["help"].as_str().expect("original help")));
+        assert_eq!(value["message"], report["message"]);
+        assert_eq!(value["exit_code"], report["exit_code"]);
         assert!(
             help.contains(
                 "The command in the first sentence compiles the workspace and runs the tests"
@@ -1248,8 +1253,15 @@ mod tests {
     async fn realistic_cargo_boundaries_report_passes_and_missing_protocol_version_hits_protocol_mismatch()
      {
         let dir = workspace(&[]);
-        let valid_report = r#"{"protocol_version":1,"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","summary":{"crate_rules":12,"source_rules":79},"total_issues":0,"findings":[],"gate_outcomes":{"boundary-violations":{"status":"pass","enforced":false,"observed":0.0}}}"#;
-        let stub = stub_binary(dir.path(), valid_report, 0);
+        let route = contract::route("boundaries");
+        let mut report = route.report();
+        report["summary"] = serde_json::json!({"crate_rules": 12, "source_rules": 79});
+        report["total_issues"] = serde_json::json!(0);
+        report["findings"] = serde_json::json!([]);
+        report["gate_outcomes"] = serde_json::json!({
+            "boundary-violations": {"status": "pass", "enforced": false, "observed": 0.0}
+        });
+        let stub = stub_binary(dir.path(), &report.to_string(), route.exit_codes[0]);
         let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&stub, call).await.expect("tool result");
         assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -1260,8 +1272,12 @@ mod tests {
         assert_eq!(value["total_issues"], 0);
 
         let unversioned_dir = workspace(&[]);
-        let legacy_report = r#"{"schema_version":1,"version":"0.4.0","kind":"boundaries","language":"rust","total_issues":0,"findings":[],"gate_outcomes":{}}"#;
-        let legacy_stub = stub_binary(unversioned_dir.path(), legacy_report, 0);
+        report.as_object_mut().unwrap().remove("protocol_version");
+        let legacy_stub = stub_binary(
+            unversioned_dir.path(),
+            &report.to_string(),
+            route.exit_codes[0],
+        );
         let call = architecture_call(&ArchitectureParams::default(), Path::new("Cargo.toml"));
         let result = run_rust_call(&legacy_stub, call)
             .await

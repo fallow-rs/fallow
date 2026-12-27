@@ -505,11 +505,12 @@ The runner checks it against the current files before it writes. See `crates/mcp
 
 ## Rust route
 
-`crates/mcp/src/tools/rust.rs` owns the Rust route. A root with a `Cargo.toml`
-and no `package.json` takes it. Without `root`, the server folder decides.
+`crates/mcp/src/tools/rust.rs` owns the Rust route. A Cargo root takes this
+route if it has no JavaScript or TypeScript manifests or source files.
+Without `root`, the server uses its current folder.
 
 - The route builds the `cargo-fallow` arguments and runs the binary through
-  `run_tool`. The timeout, the cancellation, the output cap and the exit-code
+  `run_child`. The timeout, the cancellation, the output cap and the exit-code
   policy are the same as for the JavaScript route.
 - The route passes the JSON of `cargo-fallow` through unchanged. The report has
   the shared contract fields and `language: "rust"`.
@@ -517,9 +518,9 @@ and no `package.json` takes it. Without `root`, the server folder decides.
   key that it does not map (`FALLOW_RUST_UNSUPPORTED_PARAMS`). `null` and
   `false` count as not set. A new parameter is so rejected until someone maps
   it.
-- `analyze` runs `check --only deps --only visibility`. `analyze` with `kind = duplication`,
-  `analyze` with `kind = health` and `analyze` with `kind = architecture` run `duplication`, `complexity` and
-  `boundaries`.
+- `analyze` with `kind = dead-code` runs `check --only deps --only visibility`.
+  The kinds `duplication`, `health` and `architecture` run `dupes`, `complexity`
+  and `boundaries`, respectively.
 - `mutation` with `kind = plan` runs `mutants --list`, and `mutation` with `kind = inspect` runs
   `mutants --inspect <id> --no-build`. Without `paths` or `changed_since`, the
   plan covers the whole package, because `cargo-fallow` has no base-ref
@@ -535,11 +536,18 @@ and no `package.json` takes it. Without `root`, the server folder decides.
 - `CARGO_FALLOW_BIN`, then a `cargo-fallow` binary next to `fallow-mcp`, then
   the `PATH` names the binary. A missing binary gives
   `FALLOW_RUST_BINARY_NOT_FOUND`.
-- The Rust tests of this route use a stub. In CI, the `Drift harness` job also
-  runs `scripts/cargo-fallow-mcp-smoke.mjs`. It sends each route, except
-  `mutation` with `kind = inspect`, to a published `cargo-fallow` release. The
-  script pins the version and the checksum of that release. Change both
-  together.
+- The [route contract](../../crates/mcp/tests/fixtures/cargo-fallow-contract.json)
+  supplies the arguments, exit codes and required JSON fields for the offline tests.
+  Replace each brace pair and its contents with one argument. For `{mode}`,
+  use the value from `mode_map` for the requested MCP mode.
+  For `--in-diff`, use a Git ref. For repeated `--file` arguments, use two
+  paths in the package. Only `dupes` can exit 1 with these arguments, when
+  the threshold gate fails.
+  The inspect error has a separate entry because it returns an error document.
+- In CI, the `Drift harness` job also runs `scripts/cargo-fallow-mcp-smoke.mjs`.
+  The script checks the default arguments of each command except
+  `mutants --inspect` against the minimum `cargo-fallow` release.
+  Update the checksum in the script when you change `min_cargo_fallow`.
 
 ## Telemetry consent form
 

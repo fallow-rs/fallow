@@ -17,9 +17,10 @@ const TIMEOUT_MS = 120_000;
 const CLOSE_MS = 5_000;
 
 /** The published release. Change the version and the checksum together. */
-const VERSION = "0.7.1";
+const contract = join(REPOSITORY, "crates/mcp/tests/fixtures/cargo-fallow-contract.json");
+const VERSION = JSON.parse(readFileSync(contract, "utf8")).min_cargo_fallow;
 const TARGET = "x86_64-unknown-linux-musl";
-const SHA256 = "785914386418f7a5508967fdf9341fdfe65f2db90b8a0568890dbebfcf9f898c";
+const SHA256 = "edaee1e58271248a1bae5d226f4eb946fc958d880bdeadd7f71c3c3fc1759ebe";
 
 /** Tool, arguments, and the `kind` of the cargo-fallow report. */
 const ROUTES = [

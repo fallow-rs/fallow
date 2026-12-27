@@ -10,6 +10,7 @@ use crate::params::{
     AnalyzeParams, CodeExecuteParams, FindDuplicationParams, MutationInspectParams,
     MutationPlanParams, ProjectInfoParams,
 };
+use crate::tools::cargo_contract;
 
 /// A stub binary that writes its arguments to `args.txt` and prints `stdout`.
 fn stub(dir: &Path, name: &str, stdout: &str) -> PathBuf {
@@ -34,6 +35,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(manifests: &[&str]) -> Self {
+        Self::for_route(manifests, "check")
+    }
+
+    fn for_route(manifests: &[&str], id: &str) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         for manifest in manifests {
             let content = if *manifest == "package.json" {
@@ -49,7 +54,7 @@ impl Fixture {
         let cargo_fallow = stub(
             &tools,
             "cargo-fallow",
-            r#"{"protocol_version":1,"kind":"rust","language":"rust"}"#,
+            &cargo_contract::route(id).report().to_string(),
         );
         let server = FallowMcp {
             binary: fallow.to_string_lossy().into_owned(),
@@ -127,7 +132,7 @@ async fn project_info_on_a_rust_root_is_a_typed_error_that_runs_nothing() {
 
 #[tokio::test]
 async fn mutation_plan_on_a_rust_root_lists_the_mutants() {
-    let fixture = Fixture::new(&["Cargo.toml"]);
+    let fixture = Fixture::for_route(&["Cargo.toml"], "mutants-list");
     let params = MutationPlanParams {
         root: Some(fixture.root()),
         package: Some("core".into()),
@@ -170,7 +175,7 @@ async fn a_mixed_root_keeps_the_javascript_route_and_gets_a_warning() {
 
 #[tokio::test]
 async fn mutation_inspect_on_a_rust_root_reads_the_cache_only() {
-    let fixture = Fixture::new(&["Cargo.toml"]);
+    let fixture = Fixture::for_route(&["Cargo.toml"], "mutants-inspect");
     let params = MutationInspectParams {
         mutant_id: "m-1".into(),
         report: None,
@@ -198,7 +203,7 @@ async fn mutation_inspect_on_a_rust_root_reads_the_cache_only() {
 /// folder, as a server that an agent starts in a Rust workspace does.
 #[tokio::test]
 async fn a_call_without_a_root_takes_the_route_of_the_server_folder() {
-    let fixture = Fixture::new(&[]);
+    let fixture = Fixture::for_route(&[], "dupes");
     let result = fixture
         .server
         .find_duplication(Parameters(FindDuplicationParams::default()))
