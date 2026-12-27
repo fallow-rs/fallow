@@ -51,6 +51,7 @@ const fakeRun = ({
   staged = "tarball",
   view = {},
   loggedIn = true,
+  whoamiError = "npm whoami exited with 1\nnpm error code ENEEDAUTH\nnpm error This command requires you to be logged in.",
   runView = {},
   version = VERSION,
   distTags = () => fail("a stable approval reads no dist-tag"),
@@ -58,7 +59,7 @@ const fakeRun = ({
   const calls = [];
   const queue = [...stages];
   const replies = new Map([
-    ["npm whoami", () => (loggedIn ? "maintainer\n" : fail("npm whoami exited with 1"))],
+    ["npm whoami", () => (loggedIn ? "maintainer\n" : fail(whoamiError))],
     ["npm stage list fallow --json", () => (queue.length > 1 ? queue.shift() : queue[0])],
     [
       `gh run view ${RUN_ID} --json workflowName,event,headBranch,headSha,displayTitle`,
@@ -363,6 +364,7 @@ test("verify-only checks run, stage, digest and pinned packages without calling 
     { ...deps(run, { workDirs }), log: (line) => logs.push(line) },
   );
   assert.equal(result.stageId, STAGE_ID);
+  assert.equal(result.stagedVerified, true);
   assert.equal(result.approved, false);
   assert.ok(!approved(calls), "verify-only must not call npm stage approve");
   assert.ok(
@@ -370,4 +372,80 @@ test("verify-only checks run, stage, digest and pinned packages without calling 
     `expected npmjs.com link in logs: ${logs.join("\n")}`,
   );
   assert.ok(workDirs.length > 0 && workDirs.every((dir) => !existsSync(dir)));
+});
+
+test("verify-only without npm login verifies run, built tarball digest, and pinned packages and warns about unverified stage", async () => {
+  for (const whoamiError of [
+    "npm whoami exited with 1\nnpm error code ENEEDAUTH",
+    "npm whoami exited with 1\nnpm error code E401\nnpm error Unable to authenticate",
+  ]) {
+    const workDirs = [];
+    const logs = [];
+    const { run, calls } = fakeRun({ stages: [], loggedIn: false, whoamiError });
+    const result = await approveNpmStage(
+      { ...options, verifyOnly: true },
+      { ...deps(run, { workDirs }), log: (line) => logs.push(line) },
+    );
+    assert.equal(result.stageId, null);
+    assert.equal(result.stagedVerified, false);
+    assert.equal(result.approved, false);
+    assert.match(result.digest, /^[0-9a-f]{64}$/u);
+    assert.ok(!approved(calls), "verify-only must not call npm stage approve");
+    assert.ok(
+      !calls.some((call) => call.command === "npm" && call.args[0] === "stage"),
+      "unauthenticated verify-only must skip npm stage CLI commands",
+    );
+    const finalLine = logs.at(-1) ?? "";
+    assert.match(finalLine, /NOT verified: the staged tarball, its tag, and its actor/u);
+    assert.match(finalLine, new RegExp(`sha256 ${result.digest}`, "u"));
+    assert.ok(
+      finalLine.includes("https://www.npmjs.com/package/fallow?activeTab=versions"),
+      `expected npmjs.com link in final log: ${finalLine}`,
+    );
+    assert.ok(workDirs.length > 0 && workDirs.every((dir) => !existsSync(dir)));
+  }
+});
+
+test("verify-only rethrows non-auth npm whoami errors instead of downgrading", async () => {
+  const { run, calls } = fakeRun({
+    stages: [],
+    loggedIn: false,
+    whoamiError: "spawnSync npm ENOENT",
+  });
+  await assert.rejects(approveNpmStage({ ...options, verifyOnly: true }, deps(run)), /ENOENT/u);
+  assert.equal(calls.length, 1);
+});
+
+test("verify-only without npm login still rejects bad release runs, missing pinned packages, and bad RC latest tags", async () => {
+  const badRun = fakeRun({
+    stages: [],
+    loggedIn: false,
+    runView: { headSha: "d".repeat(40) },
+  });
+  await assert.rejects(
+    approveNpmStage({ ...options, verifyOnly: true }, deps(badRun.run)),
+    /run headSha is/u,
+  );
+
+  const missingPinned = fakeRun({ stages: [], loggedIn: false });
+  await assert.rejects(
+    approveNpmStage(
+      { ...options, verifyOnly: true, waitMinutes: 2 },
+      deps(missingPinned.run, { missing: "darwin-arm64" }),
+    ),
+    /darwin-arm64@3\.58\.0 not public after 2 min/u,
+  );
+
+  const rcVersion = "4.0.0-rc.1";
+  const badRc = fakeRun({
+    stages: [],
+    loggedIn: false,
+    version: rcVersion,
+    runView: { displayTitle: `Release v${rcVersion} from ${COMMIT}` },
+    distTags: () => `latest: ${rcVersion}\n`,
+  });
+  await assert.rejects(
+    approveNpmStage({ ...options, version: rcVersion, verifyOnly: true }, deps(badRc.run)),
+    /not a stable release\. Do not approve/u,
+  );
 });

@@ -517,11 +517,11 @@ The steps below publish a stable release. A release candidate
     VSIX publishers wait for that approval because the VS Code extension
     downloads its binary from the GitHub Release of its own version, and that
     release is created after the approval. Before approving, prove that the
-    staged bytes are the tarball this exact run built. Two modes run the same
-    checks:
+    staged bytes are the tarball this exact run built. Two modes support
+    approval:
 
-    - **Approve on npmjs.com (preferred):** run `--verify-only` (no 2FA) to
-      complete steps 1 to 3, then approve the verified stage on
+    - **Approve on npmjs.com (preferred):** run `--verify-only` (no 2FA), then
+      approve the stage on
       `https://www.npmjs.com/package/fallow?activeTab=versions`:
 
       ```bash
@@ -529,18 +529,31 @@ The steps below publish a stable release. A release candidate
         --run "$RUN_ID" --commit "$RELEASE_COMMIT"
       ```
 
-    - **Approve in the terminal:** omit `--verify-only` to also run
-      `npm stage approve` (npm asks for 2FA) and verify public provenance:
+      With an active npm CLI login, `--verify-only` runs steps 1 to 3 and
+      proves the staged bytes match the `npm-tarballs` artifact. Without an
+      active npm CLI login (`ENEEDAUTH` or `E401` from `npm whoami`), it skips
+      step 2 and the staged-bytes comparison, runs step 1, computes the built
+      tarball sha256 from `npm-tarballs`, waits up to `--wait-minutes` for all
+      pinned platform packages to become public, and prints a warning that the
+      staged tarball, its tag, and its actor were not verified (and that the
+      stage may not exist yet until `Publish to npm` finishes). Compare the
+      stage on `npmjs.com` against that sha256 before approving, or run
+      `npm login` and rerun to verify the staged bytes automatically.
+
+    - **Approve in the terminal:** omit `--verify-only` to run steps 1 to 5,
+      including `npm stage approve` (npm asks for 2FA) and public provenance
+      verification:
 
       ```bash
       node scripts/approve-npm-stage.mjs --version "$VERSION" --run "$RUN_ID" \
         --commit "$RELEASE_COMMIT"
       ```
 
-    `$RUN_ID` is the run that the dispatch started. Run `npm login` first
-    when `npm whoami` fails. Start the script when the `Publish to npm` job
-    starts. The script waits until npm lists a stage of `fallow`, for 90
-    minutes at most. Then it does these steps:
+    `$RUN_ID` is the run that the dispatch started. Terminal approval requires
+    an active `npm login` session (`npm whoami`). Start the script when the
+    `Publish to npm` job starts. When logged in, the script waits until npm
+    lists a stage of `fallow`, for 90 minutes at most. Then it does these
+    steps:
 
     1. It requires that `$RUN_ID` is a `Release` dispatch on `main` with
        `$RELEASE_COMMIT` and `$VERSION`.
