@@ -23,7 +23,7 @@ pub(super) use fallow_engine::{
 };
 pub(super) use fallow_output::{MigrateV4Change as Change, text_diff::unified_diff};
 use fallow_types::MIGRATE_V4_HINT;
-use fallow_types::rules::{Rule, rule_group};
+use fallow_types::rules::{Rule, RuleSurface, rule_group};
 pub(super) use fallow_types::suppress::{
     closest_known_kind_name, parse_policy_rule_suppression_token,
 };
@@ -83,6 +83,36 @@ pub(super) fn group_member_codes(target: &str) -> impl Iterator<Item = &'static 
         .map(|rule| rule.descriptor().code)
 }
 
+/// The arrays of the v3 dead-code report, each with the v4 code of its rule.
+pub(super) fn result_rules() -> impl Iterator<Item = (&'static str, &'static str)> {
+    fallow_types::finding_meta::result_finding_metas().map(|meta| (meta.result_key, meta.code))
+}
+
+pub(super) fn is_architecture_rule(code: &str) -> bool {
+    has_surface(code, RuleSurface::Architecture)
+}
+
+pub(super) fn is_security_rule(code: &str) -> bool {
+    has_surface(code, RuleSurface::Security)
+}
+
+fn has_surface(code: &str, surface: RuleSurface) -> bool {
+    Rule::from_code(code).is_some_and(|rule| rule.descriptor().surface() == Some(surface))
+}
+
+pub(super) fn security_rule_code(finding: &Value) -> Option<&'static str> {
+    fallow_output::wire::security_rule(finding).map(|rule| rule.descriptor().code)
+}
+
+pub(super) fn is_test_file(root: &Path, relative: &str) -> bool {
+    fallow_engine::test_paths::is_test_code_path_str(root, relative)
+}
+
+/// Whether v4 reports this security rule by default without a source trace.
+pub(super) fn reports_without_source(code: &str) -> bool {
+    fallow_security::DEFAULT_SECURITY_CATEGORIES.contains(&code)
+}
+
 pub(super) fn is_v4_suppression_code(code: &str) -> bool {
     Rule::from_code(code).is_some()
 }
@@ -91,12 +121,11 @@ pub(super) fn is_v4_suppression_group(code: &str) -> bool {
     fallow_types::suppress::RuleGroup::parse(code).is_some()
 }
 
-#[cfg(test)]
 pub(super) use fallow_types::rules::legacy_rule_name;
 
 #[cfg(test)]
 pub(super) fn validate_selection(names: &[&str], architecture: bool) -> Result<(), String> {
-    use fallow_types::rules::{RuleSurface, resolve_rule_names};
+    use fallow_types::rules::resolve_rule_names;
     let surface = if architecture {
         RuleSurface::Architecture
     } else {
