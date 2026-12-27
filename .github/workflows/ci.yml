@@ -616,8 +616,8 @@ jobs:
           mkdir -p "$tmp/dirty/src" "$tmp/clean/src"
           printf '%s\n' '{"name":"dirty","type":"module","main":"src/index.ts","dependencies":{},"devDependencies":{}}' > "$tmp/dirty/package.json"
           printf '%s\n' '{"name":"clean","type":"module","main":"src/index.ts","dependencies":{},"devDependencies":{}}' > "$tmp/clean/package.json"
-          printf '%s\n' 'export const entry = 1;' > "$tmp/dirty/src/index.ts"
-          printf '%s\n' 'export const unused = 1;' > "$tmp/dirty/src/unused.ts"
+          printf '%s\n' 'import { used } from "./helper"; export const entry = used;' > "$tmp/dirty/src/index.ts"
+          printf '%s\n' 'export const used = 1; export const unused = 2;' > "$tmp/dirty/src/helper.ts"
           printf '%s\n' 'export const entry = 1;' > "$tmp/clean/src/index.ts"
 
           set +e
@@ -638,8 +638,8 @@ jobs:
           mkdir -p "$tmp/dirty/src" "$tmp/clean/src"
           printf '%s\n' '{"name":"dirty","type":"module","main":"src/index.ts","dependencies":{},"devDependencies":{}}' > "$tmp/dirty/package.json"
           printf '%s\n' '{"name":"clean","type":"module","main":"src/index.ts","dependencies":{},"devDependencies":{}}' > "$tmp/clean/package.json"
-          printf '%s\n' 'export const entry = 1;' > "$tmp/dirty/src/index.ts"
-          printf '%s\n' 'export const unused = 1;' > "$tmp/dirty/src/unused.ts"
+          printf '%s\n' 'import { used } from "./helper"; export const entry = used;' > "$tmp/dirty/src/index.ts"
+          printf '%s\n' 'export const used = 1; export const unused = 2;' > "$tmp/dirty/src/helper.ts"
           printf '%s\n' 'export const entry = 1;' > "$tmp/clean/src/index.ts"
           cp examples/docker/compose.yaml "$tmp/dirty/compose.yaml"
           cp examples/docker/compose.yaml "$tmp/clean/compose.yaml"
