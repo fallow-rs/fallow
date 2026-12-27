@@ -27,7 +27,6 @@ const SKIP_KEYS = new Set([
 const HAS_AUTHORITY_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 const HAS_WINDOWS_DRIVE_RE = /^[A-Za-z]:[/\\]/;
 const HAS_COLON_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const ASCII_CONTROL_RE = /[\x00-\x1f\x7f]/;
 
 const nativeRealpathSync = realpathSync.native ?? realpathSync;
 
@@ -60,11 +59,18 @@ function gitToplevel(rootDir) {
   }
 }
 
+function rejectAsciiControls(value, name) {
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      throw new Error(`${name} must not contain ASCII control characters.`);
+    }
+  }
+}
+
 export function normalizePrefixSegments(prefix) {
   if (typeof prefix !== "string" || prefix.length === 0) return [];
-  if (ASCII_CONTROL_RE.test(prefix)) {
-    throw new Error("SARIF path prefix must not contain ASCII control characters.");
-  }
+  rejectAsciiControls(prefix, "SARIF path prefix");
   const segments = [];
   for (const raw of prefix.replace(/\\/g, "/").split("/")) {
     if (raw.length === 0 || raw === ".") continue;
