@@ -13,6 +13,8 @@ mod env_policy;
 mod notices;
 mod option_values;
 #[cfg(any(test, feature = "testing"))]
+pub use env_policy::applies as env_var_applies;
+#[cfg(any(test, feature = "testing"))]
 pub mod parity;
 mod pick;
 mod resolve;

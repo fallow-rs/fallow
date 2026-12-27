@@ -141,6 +141,24 @@ fn schema<T: JsonSchema>() -> Value {
     schemars::schema_for!(T).to_value()
 }
 
+pub const ROUTER_INJECTED_GATE_PARAMS: &[(&str, Option<bool>, &str)] = &[
+    (
+        "report_only",
+        None,
+        "Report findings and gate verdicts without failing the analysis.",
+    ),
+    (
+        "findings_gate",
+        Some(true),
+        "Enforce default findings gates.",
+    ),
+    (
+        "fail_on_findings",
+        Some(false),
+        "Promote warnings to errors and fail on any clone group or security candidate.",
+    ),
+];
+
 impl Group {
     fn new(name: &'static str, variants: &[(&'static str, Schema)]) -> Self {
         let key = if variants.len() > 1 { "kind" } else { "" };
@@ -159,15 +177,13 @@ impl Group {
                         _ => {}
                     }
                     if matches!(name, "analyze" | "audit" | "security") {
-                        fields.insert("report_only".into(), json!({"type":"boolean"}));
-                        fields.insert(
-                            "findings_gate".into(),
-                            json!({"type":"boolean","default":true}),
-                        );
-                        fields.insert(
-                            "fail_on_findings".into(),
-                            json!({"type":"boolean","default":false}),
-                        );
+                        for &(param, default, description) in ROUTER_INJECTED_GATE_PARAMS {
+                            let mut entry = json!({"type": "boolean", "description": description});
+                            if let Some(default) = default {
+                                entry["default"] = json!(default);
+                            }
+                            fields.insert(param.into(), entry);
+                        }
                     }
                 }
                 if name == "explain" {
@@ -370,6 +386,14 @@ impl Group {
 
     pub fn validate(&self, args: &Arguments) -> Result<&'static str, String> {
         self.validate_route_args(args).map_err(|err| err.message)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn variant_schema(&self, kind: &str) -> Option<&Value> {
+        self.variants
+            .iter()
+            .find(|(variant, _)| *variant == kind)
+            .map(|(_, schema)| schema)
     }
 }
 
