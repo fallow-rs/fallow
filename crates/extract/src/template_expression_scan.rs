@@ -386,7 +386,7 @@ fn tag_position(bytes: &[u8], start: usize) -> TagPosition {
 /// matching code-span closer: a backtick run of exactly the same length, as
 /// CommonMark defines code spans. An unmatched run is literal text, so the
 /// scan resumes right after it instead of hiding the rest of the line.
-fn skip_inline_code_span(bytes: &[u8], open: usize) -> usize {
+pub fn skip_inline_code_span(bytes: &[u8], open: usize) -> usize {
     let run = backtick_run_len(bytes, open);
     let mut j = open + run;
     while j < bytes.len() {

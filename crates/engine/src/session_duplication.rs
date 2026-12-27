@@ -64,6 +64,7 @@ impl AnalysisSession {
             let mut resolved =
                 resolve_with_env_from((**config).clone(), &self.config.root, *options, env);
             given.apply(&mut resolved);
+            crate::core_backend::configure_markdown_sources(&mut resolved, &self.workspaces);
             // The walk of this config is a stage of the same run.
             resolved.diagnostics = self.config.diagnostics.clone();
             resolved
@@ -163,7 +164,10 @@ impl AnalysisSession {
             &self.config.root,
             files,
             Some(symlinks),
-            &duplication::with_stale_marker_check(config, &self.config),
+            &duplication::with_stale_marker_check(
+                config,
+                self.own_duplication_config().unwrap_or(&self.config),
+            ),
             cache_dir,
         );
         duplication::apply_duplication_marker_severities(&mut analysis.report, &self.config, false);
@@ -185,7 +189,10 @@ impl AnalysisSession {
             &self.config.root,
             files,
             Some(symlinks),
-            &duplication::with_stale_marker_check(config, &self.config),
+            &duplication::with_stale_marker_check(
+                config,
+                self.own_duplication_config().unwrap_or(&self.config),
+            ),
             changed_files,
             cache_dir,
         );

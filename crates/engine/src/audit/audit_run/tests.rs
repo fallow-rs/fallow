@@ -1006,6 +1006,10 @@ struct CountingBackend {
 }
 
 impl AuditBackend for CountingBackend {
+    fn has_changed_markdown_source(&self, changed: &FxHashSet<PathBuf>) -> bool {
+        changed.contains(&self.root.join("docs/start.md"))
+    }
+
     type Analyses = StubAnalyses;
     type Checkout = StubCheckout;
     type CacheKey = ();
@@ -1036,6 +1040,32 @@ impl AuditBackend for CountingBackend {
         base.results.unused_exports.clear();
         Ok(base)
     }
+}
+
+#[test]
+fn a_declared_markdown_change_needs_a_base_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = dunce::canonicalize(seeded_repo(tmp.path())).unwrap();
+    let backend = CountingBackend {
+        root: repo.clone(),
+        base_calls: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let changed_files = FxHashSet::from_iter([repo.join("docs/start.md")]);
+    let input = AuditRunInput {
+        root: &repo,
+        gate: AuditGate::NewOnly,
+        worsened: AuditWorsened::Warn,
+        fail_on_findings: false,
+        gate_test_files: false,
+        base_ref: "HEAD",
+        cache_dir: None,
+        changed_files,
+        inherited_base_refs: &[],
+        compare_line_counts: false,
+    };
+    let result = run(&backend, input).unwrap().unwrap();
+    assert!(!result.outcome.base_snapshot_skipped);
+    assert!(backend.base_calls.load(std::sync::atomic::Ordering::SeqCst) > 0);
 }
 
 /// A whitespace-only edit lets the head run stand in for the base: the run

@@ -45,7 +45,8 @@ pub fn inspect_parse_cache(config: &ResolvedConfig) -> ParseCacheStatus {
     let rejection = fallow_extract::cache::CacheStore::load(
         config.cache_target(),
         &config.root,
-        fallow_config::cache_config_hash(&config.external_plugins, &config.flags),
+        fallow_config::cache_config_hash(&config.external_plugins, &config.flags)
+            ^ config.markdown_sources.cache_key(&config.root),
         crate::project_config::resolve_cache_max_size_bytes(config),
     )
     .err();

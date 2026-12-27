@@ -678,13 +678,13 @@ fn lines_with_offsets(source: &str) -> impl Iterator<Item = (usize, &str)> {
 }
 
 #[derive(Clone, Copy)]
-struct CodeFence {
+pub(crate) struct CodeFence {
     marker: char,
     len: usize,
 }
 
 impl CodeFence {
-    fn opening(line: &str) -> Option<Self> {
+    pub(crate) fn opening(line: &str) -> Option<Self> {
         let marker = line.chars().next()?;
         if marker != '`' && marker != '~' {
             return None;
@@ -694,7 +694,7 @@ impl CodeFence {
         (len >= 3).then_some(Self { marker, len })
     }
 
-    fn is_closing_line(self, line: &str) -> bool {
+    pub(crate) fn is_closing_line(self, line: &str) -> bool {
         if !line.starts_with(self.marker) {
             return false;
         }

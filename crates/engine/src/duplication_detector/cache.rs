@@ -242,6 +242,22 @@ pub(super) struct TokenCacheMode {
 }
 
 impl TokenCacheMode {
+    /// An unchanged page can switch dialect when its plugin config changes.
+    pub(super) fn for_source(
+        self,
+        dialect: Option<fallow_types::discover::MarkdownDialect>,
+    ) -> Self {
+        use fallow_types::discover::MarkdownDialect;
+        let tag = match dialect {
+            None => return self,
+            Some(MarkdownDialect::VueScriptBlocks) => b"vue",
+            Some(MarkdownDialect::Mdx) => b"mdx",
+        };
+        Self {
+            hash: xxhash_rust::xxh3::xxh3_64_with_seed(tag, self.hash),
+        }
+    }
+
     #[must_use]
     pub(super) fn new(
         normalization: NormalizationPlan,

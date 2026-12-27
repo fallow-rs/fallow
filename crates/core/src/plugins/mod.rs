@@ -997,6 +997,24 @@ impl PartialEq<String> for PathRule {
     }
 }
 
+pub use fallow_types::discover::MarkdownDialect;
+
+/// Package scope for declarations before source discovery.
+pub struct PluginContext<'a> {
+    /// Directory of the package.
+    pub root: &'a Path,
+    /// Directory of the project that contains the package.
+    pub project_root: &'a Path,
+}
+
+/// A set of Markdown pages that consume source modules.
+pub struct MarkdownSource {
+    /// Glob relative to the package directory.
+    pub glob: String,
+    /// Syntax of the code in each page.
+    pub dialect: MarkdownDialect,
+}
+
 /// A framework/tool plugin that contributes to dead code analysis.
 pub trait Plugin: Send + Sync {
     /// Human-readable plugin name.
@@ -1077,6 +1095,11 @@ pub trait Plugin: Send + Sync {
                 script_packages.contains(*enabler)
             }
         })
+    }
+
+    /// Declare Markdown pages before the walk. Only active plugins contribute rules.
+    fn markdown_sources(&self, _ctx: &PluginContext<'_>) -> Vec<MarkdownSource> {
+        Vec::new()
     }
 
     /// Default glob patterns for entry point files.

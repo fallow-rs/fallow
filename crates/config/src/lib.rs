@@ -47,6 +47,8 @@ mod install_references;
 pub mod jsonc;
 pub mod levenshtein;
 mod manifest_pass;
+mod markdown;
+pub use markdown::{MarkdownRule, MarkdownSources};
 mod package_manager;
 mod parse_error;
 #[doc(hidden)]

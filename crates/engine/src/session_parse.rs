@@ -323,7 +323,7 @@ fn parse_files_observed(
         }
     };
     let read_started_ns = now_ns();
-    let parse_result = fallow_extract::parse_all_files_observed(
+    let parse_result = fallow_extract::parse_all_files_with_markdown(
         files,
         cache.as_ref(),
         &fallow_extract::ParseRequest {
@@ -333,6 +333,7 @@ fn parse_files_observed(
             mode: config.extraction_mode,
             observer,
         },
+        |path| config.markdown_sources.dialect(path),
     );
     record_source_diagnostics(
         config,

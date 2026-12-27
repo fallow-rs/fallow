@@ -133,10 +133,11 @@ pub(crate) fn mode_entry_with_rule_pack_root(
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> EngineResult<ModeEntry> {
-    let (inputs, inputs_before_resolve, config) =
+    let (inputs, inputs_before_resolve, mut config) =
         resolve_with_inputs(root, rule_pack_root, config, options, env);
     let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
         collect_workspace_metadata(&config)?;
+    crate::core_backend::configure_markdown_sources(&mut config, &workspaces);
     Ok(ModeEntry {
         config,
         inputs,
@@ -167,10 +168,11 @@ pub(crate) fn mode_entry_lossy_with_rule_pack_root(
     options: ResolveOptions,
     env: &EnvSnapshot,
 ) -> ModeEntry {
-    let (inputs, inputs_before_resolve, config) =
+    let (inputs, inputs_before_resolve, mut config) =
         resolve_with_inputs(root, rule_pack_root, config, options, env);
     let (workspaces, workspace_diagnostics, workspace_discovery_ms) =
         collect_workspace_metadata(&config).unwrap_or_default();
+    crate::core_backend::configure_markdown_sources(&mut config, &workspaces);
     ModeEntry {
         config,
         inputs,

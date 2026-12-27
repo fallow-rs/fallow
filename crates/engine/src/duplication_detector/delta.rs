@@ -273,7 +273,7 @@ fn tokenize_in_memory_file(
         return None;
     }
     let source = without_byte_order_mark(raw);
-    let file_tokens = tokenize_duplication_source(file, ctx, source);
+    let file_tokens = tokenize_duplication_source(file, ctx, raw);
     let entry = token_cache_entry(source, file_tokens, ctx.normalization);
     super::shared_parse::tokenized_file_from_entry(&file.path, entry, None, ctx.config.min_tokens)
 }

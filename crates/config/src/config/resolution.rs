@@ -369,6 +369,8 @@ pub struct ResolvedConfig {
     /// names), mixed into cache keys so plugin changes invalidate cached
     /// extractions instead of serving stale results.
     pub cache_config_hash: u64,
+    /// Package-relative Markdown declarations from active plugins.
+    pub markdown_sources: crate::MarkdownSources,
     /// Optional facts collected for this run. Immutable after session creation.
     pub extraction_mode: fallow_types::shared_state::ExtractionMode,
     /// Exact global root/slot pairs omitted from the inventory.
@@ -1251,6 +1253,7 @@ impl FallowConfig {
             }),
             cache_max_size_mb: cache.max_size_mb,
             cache_config_hash: cache.config_hash,
+            markdown_sources: crate::MarkdownSources::default(),
             extraction_mode: fallow_types::shared_state::ExtractionMode::Standard,
             shared_state_allowlist: self.shared_state_allowlist,
             ignore_dependencies: IgnoreDependencyMatcher::compile(&self.ignore_dependencies),

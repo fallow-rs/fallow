@@ -62,6 +62,8 @@ mod jsdoc_attach;
 mod jsdoc_deprecated;
 mod jsdoc_imports;
 mod literal_membership;
+mod markdown;
+pub use markdown::with_markdown_source;
 pub mod mdx;
 mod module_info;
 mod module_parse;
@@ -99,6 +101,7 @@ mod template_usage;
 /// Visitor utilities for AST extraction.
 pub mod visitor;
 
+use fallow_types::discover::MarkdownDialect;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -377,28 +380,25 @@ pub fn parse_all_files_observed(
     cache: Option<&CacheStore>,
     request: &ParseRequest<'_>,
 ) -> ParseResult {
-    let ParseRequest {
-        needs,
-        cancellation,
-        flag_patterns,
-        mode,
-        observer,
-    } = *request;
+    parse_all_files_with_markdown(files, cache, request, |_| None)
+}
+
+/// Parse a project with the same Markdown declarations that selected its files.
+/// The cache key must include the declarations.
+pub fn parse_all_files_with_markdown(
+    files: &[DiscoveredFile],
+    cache: Option<&CacheStore>,
+    request: &ParseRequest<'_>,
+    dialect: impl Fn(&Path) -> Option<MarkdownDialect> + Sync,
+) -> ParseResult {
     let parse_one = |file: &DiscoveredFile| {
-        if cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst)) {
+        if request
+            .cancellation
+            .is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
+        {
             return ParseFileResult::default();
         }
-        parse_single_file_cached(
-            file,
-            cache,
-            &ParseRequest {
-                needs,
-                cancellation,
-                flag_patterns,
-                mode,
-                observer,
-            },
-        )
+        parse_single_file_cached(file, cache, request, dialect(&file.path))
     };
     let results: Vec<ParseFileResult> = if files.len() <= PARALLEL_PARSE_FILE_THRESHOLD {
         files.iter().map(parse_one).collect()
@@ -485,20 +485,42 @@ pub fn parse_source_with_request(
     let source = strip_bom(raw_source);
     let content_hash = xxhash_rust::xxh3::xxh3_64(source.as_bytes());
     css_masked_bytes::take();
-    let module = module_parse::parse_source_without_bom(
-        file_id,
-        path,
-        source,
-        content_hash,
-        request.needs.contains(ParseNeeds::COMPLEXITY),
-        &module_parse::ExtractionOptions {
-            flag_patterns: request.flag_patterns,
-            mode: request.mode,
-            needs: request.needs,
-            observer: request.observer,
-        },
-    );
+    let module = parse_input(file_id, path, source, content_hash, request, None);
     let _ = css_masked_bytes::take();
+    module
+}
+
+fn parse_input(
+    file_id: FileId,
+    path: &Path,
+    source: &str,
+    content_hash: u64,
+    request: &ParseRequest<'_>,
+    dialect: Option<MarkdownDialect>,
+) -> ModuleInfo {
+    let mut module = with_markdown_source(path, source, dialect, |host, body, markup| {
+        let mut module = module_parse::parse_source_without_bom(
+            file_id,
+            host,
+            body,
+            content_hash,
+            request.needs.contains(ParseNeeds::COMPLEXITY),
+            &module_parse::ExtractionOptions {
+                flag_patterns: request.flag_patterns,
+                mode: request.mode,
+                needs: request.needs,
+                observer: request.observer,
+            },
+        );
+        if let Some(markup) = markup {
+            markdown::credit_markup(&mut module, markup);
+        }
+        module
+    });
+    if dialect.is_some() {
+        // The page can use each import in markup outside the script.
+        module.unused_import_bindings.clear();
+    }
     module
 }
 
@@ -609,14 +631,9 @@ fn parse_single_file_cached(
     file: &DiscoveredFile,
     cache: Option<&CacheStore>,
     request: &ParseRequest<'_>,
+    dialect: Option<MarkdownDialect>,
 ) -> ParseFileResult {
-    let ParseRequest {
-        needs,
-        flag_patterns,
-        mode,
-        observer,
-        ..
-    } = *request;
+    let needs = request.needs;
     let cached_by_path = cache.and_then(|store| store.get_by_path_only(&file.path));
 
     if let Some(cached) = cached_by_path
@@ -655,21 +672,7 @@ fn parse_single_file_cached(
     let parse_start = std::time::Instant::now();
     // Drop a count that a scan outside a parse left on this thread.
     css_masked_bytes::take();
-    let module = module_parse::parse_source_without_bom(
-        file.id,
-        &file.path,
-        source,
-        content_hash,
-        needs.contains(ParseNeeds::COMPLEXITY),
-        &module_parse::ExtractionOptions {
-            flag_patterns,
-            mode,
-            // A cache hit of the same run gives none of the facts that the run
-            // does not need, so a parsed module must not give them either.
-            needs,
-            observer,
-        },
-    );
+    let module = parse_input(file.id, &file.path, source, content_hash, request, dialect);
     let parse_cpu_nanos = u64::try_from(parse_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     let mut result =
         ParseFileResult::cache_miss(module, parse_cpu_nanos).with_source_bytes_read(raw.len());
