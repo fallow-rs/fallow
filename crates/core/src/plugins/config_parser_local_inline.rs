@@ -17,8 +17,9 @@ use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::const_inline::Inliner;
+use super::const_inline::changed_values::resolve_changed_objects_in_scopes;
 use super::const_inline::literals::{Candidate, Literals};
-use super::merge_config::is_merge_config_callee;
+use super::merge_config::{is_define_config_callee, is_merge_config_callee};
 use super::{
     MAX_CONFIG_BRANCH_DEPTH, MAX_CONFIG_WRAPPER_DEPTH, extract_object_from_expression,
     is_module_exports_target,
@@ -43,9 +44,35 @@ pub(super) fn inline_callback_locals<'a>(
     program: &mut Program<'a>,
     source_len: usize,
 ) {
-    if config_callbacks(program).is_empty() {
+    let has_function_callbacks = config_callbacks(program)
+        .iter()
+        .any(|cb| !matches!(cb, Callback::Exported(_)));
+    let has_exported = config_callbacks(program)
+        .iter()
+        .any(|cb| matches!(cb, Callback::Exported(_)));
+    if !has_function_callbacks && !has_exported {
         return;
     }
+
+    let directly_exported = directly_exported_names(program);
+
+    // Resolve mutated top-level object bindings once.
+    let top_level_changed = resolve_changed_objects_in_scopes(
+        allocator,
+        program,
+        &[&program.body],
+        &FxHashSet::default(),
+        &directly_exported,
+    );
+
+    if has_exported && !top_level_changed.values.is_empty() {
+        inline_exported_changed(allocator, program, &top_level_changed, source_len);
+    }
+
+    if !has_function_callbacks {
+        return;
+    }
+
     let mut literals = Literals::of_program(allocator, program);
     let functions = literals.function_names();
     let candidates = config_callbacks(program)
@@ -56,11 +83,16 @@ pub(super) fn inline_callback_locals<'a>(
                 &body.statements,
                 &functions,
             )),
-            Callback::Expression(_) => None,
+            Callback::Expression(_) | Callback::Exported(_) => None,
         })
         .flatten()
         .collect();
     literals.add_stable(program, candidates);
+
+    let (changed_values_map, changed_partial) =
+        collect_changed_literals(allocator, program, top_level_changed, &literals);
+    literals.add_resolved(changed_values_map, changed_partial);
+
     if literals.is_empty() {
         return;
     }
@@ -70,7 +102,262 @@ pub(super) fn inline_callback_locals<'a>(
         source_len.saturating_mul(LOCAL_BUDGET_FACTOR),
     );
     for callback in config_callbacks(program) {
-        callback.inline_returns(&mut inliner, &literals);
+        if !matches!(callback, Callback::Exported(_)) {
+            callback.inline_returns(&mut inliner, &literals);
+        }
+    }
+}
+
+fn collect_changed_literals<'a>(
+    allocator: &'a Allocator,
+    program: &Program<'a>,
+    top_level_changed: super::const_inline::changed_values::ResolvedChangedObjects<'a>,
+    literals: &Literals<'a>,
+) -> (FxHashMap<String, Expression<'a>>, FxHashSet<String>) {
+    let mut skip: FxHashSet<String> = FxHashSet::default();
+    let mut values: FxHashMap<String, Expression<'a>> = FxHashMap::default();
+    let mut partial = top_level_changed.partial;
+
+    for (name, expr) in top_level_changed.values {
+        if !literals.contains_value(&name) {
+            skip.insert(name.clone());
+            values.insert(name, expr);
+        }
+    }
+
+    let bodies = exported_callback_bodies_ref(program);
+    let scopes: Vec<&[Statement<'a>]> = bodies.iter().map(|b| b.statements.as_slice()).collect();
+    add_resolved_body_names(&bodies, literals, &mut skip);
+
+    let callback_changed = resolve_changed_objects_in_scopes(
+        allocator,
+        program,
+        &scopes,
+        &skip,
+        &FxHashSet::default(),
+    );
+    partial.extend(callback_changed.partial);
+    for (name, expr) in callback_changed.values {
+        if !literals.contains_value(&name) {
+            values.insert(name, expr);
+        }
+    }
+    (values, partial)
+}
+
+fn add_resolved_body_names(
+    bodies: &[&FunctionBody<'_>],
+    literals: &Literals<'_>,
+    skip: &mut FxHashSet<String>,
+) {
+    for body in bodies {
+        for stmt in &body.statements {
+            let Statement::VariableDeclaration(decl) = stmt else {
+                continue;
+            };
+            for declarator in &decl.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                    && literals.contains_value(id.name.as_str())
+                {
+                    skip.insert(id.name.to_string());
+                }
+            }
+        }
+    }
+}
+
+/// Inline resolved mutated top-level object bindings into non-function exports
+/// without re-running Pass 1's constant inlining over already-expanded lists.
+fn inline_exported_changed<'a>(
+    allocator: &'a Allocator,
+    program: &mut Program<'a>,
+    top_level_changed: &super::const_inline::changed_values::ResolvedChangedObjects<'a>,
+    source_len: usize,
+) {
+    let mut exported_literals = Literals::default();
+    exported_literals.add_resolved(
+        top_level_changed
+            .values
+            .iter()
+            .map(|(k, v)| (k.clone(), oxc_allocator::CloneIn::clone_in(v, allocator)))
+            .collect(),
+        top_level_changed.partial.clone(),
+    );
+    let mut inliner = Inliner::new(
+        allocator,
+        &exported_literals,
+        source_len.saturating_mul(LOCAL_BUDGET_FACTOR),
+    );
+    for callback in config_callbacks(program) {
+        if matches!(callback, Callback::Exported(_)) {
+            callback.inline_returns(&mut inliner, &exported_literals);
+        }
+    }
+}
+
+/// Top-level binding names directly exported as the config value, such as
+/// `module.exports = c`, `export default c`, or `export default defineConfig(c)`.
+fn directly_exported_names(program: &Program<'_>) -> FxHashSet<String> {
+    let mut names = FxHashSet::default();
+    for statement in &program.body {
+        match statement {
+            Statement::ExportDefaultDeclaration(decl) => {
+                if let Some(expr) = decl.declaration.as_expression() {
+                    collect_direct_export_name(expr, MAX_CONFIG_WRAPPER_DEPTH, &mut names);
+                }
+            }
+            Statement::ExpressionStatement(stmt) => {
+                if let Expression::AssignmentExpression(assign) = &stmt.expression
+                    && is_module_exports_target(&assign.left)
+                {
+                    collect_direct_export_name(&assign.right, MAX_CONFIG_WRAPPER_DEPTH, &mut names);
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+fn collect_direct_export_name(expr: &Expression<'_>, depth: u8, names: &mut FxHashSet<String>) {
+    match expr.get_inner_expression() {
+        Expression::Identifier(id) => {
+            names.insert(id.name.to_string());
+        }
+        Expression::CallExpression(call)
+            if depth > 0
+                && (is_define_config_callee(&call.callee)
+                    || is_merge_config_callee(&call.callee)) =>
+        {
+            for arg in &call.arguments {
+                if let Some(expr) = arg.as_expression() {
+                    collect_direct_export_name(expr, depth - 1, names);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Collect immutable references to every exported callback body (matching
+/// `config_callbacks`), skipping unrelated top-level function bindings.
+fn exported_callback_bodies_ref<'p, 'a>(program: &'p Program<'a>) -> Vec<&'p FunctionBody<'a>> {
+    let mut bodies = Vec::new();
+    let mut exported_names = Vec::new();
+    let mut declarations = Vec::new();
+    for statement in &program.body {
+        collect_exported_statement_ref(
+            statement,
+            &mut bodies,
+            &mut exported_names,
+            &mut declarations,
+        );
+    }
+    for decl in declarations {
+        for declarator in &decl.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &declarator.id
+                && exported_names.iter().any(|name| name == id.name.as_str())
+                && let Some(init) = &declarator.init
+            {
+                collect_callback_bodies_ref(init, MAX_CONFIG_WRAPPER_DEPTH, &mut bodies);
+            }
+        }
+    }
+    bodies
+}
+
+fn collect_exported_statement_ref<'p, 'a>(
+    statement: &'p Statement<'a>,
+    bodies: &mut Vec<&'p FunctionBody<'a>>,
+    exported_names: &mut Vec<String>,
+    declarations: &mut Vec<&'p VariableDeclaration<'a>>,
+) {
+    match statement {
+        Statement::ExportDefaultDeclaration(decl) => {
+            collect_export_default_ref(&decl.declaration, bodies, exported_names);
+        }
+        Statement::ExpressionStatement(stmt) => {
+            if let Expression::AssignmentExpression(assign) = &stmt.expression
+                && is_module_exports_target(&assign.left)
+            {
+                collect_exported_expr_ref(&assign.right, bodies, exported_names);
+            }
+        }
+        Statement::VariableDeclaration(decl) => declarations.push(&**decl),
+        Statement::ExportDeclaration(export) => {
+            if let Declaration::VariableDeclaration(decl) = &export.declaration {
+                declarations.push(&**decl);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_export_default_ref<'p, 'a>(
+    declaration: &'p ExportDefaultDeclarationKind<'a>,
+    bodies: &mut Vec<&'p FunctionBody<'a>>,
+    exported_names: &mut Vec<String>,
+) {
+    if let ExportDefaultDeclarationKind::FunctionDeclaration(func) = declaration {
+        if !func.generator
+            && let Some(body) = &func.body
+        {
+            bodies.push(&**body);
+        }
+        return;
+    }
+    if let Some(expr) = declaration.as_expression() {
+        collect_exported_expr_ref(expr, bodies, exported_names);
+    }
+}
+
+fn collect_exported_expr_ref<'p, 'a>(
+    expr: &'p Expression<'a>,
+    bodies: &mut Vec<&'p FunctionBody<'a>>,
+    exported_names: &mut Vec<String>,
+) {
+    if let Expression::Identifier(id) = expr.get_inner_expression() {
+        exported_names.push(id.name.to_string());
+    } else {
+        collect_callback_bodies_ref(expr, MAX_CONFIG_WRAPPER_DEPTH, bodies);
+    }
+}
+
+fn collect_callback_bodies_ref<'e, 'a>(
+    expr: &'e Expression<'a>,
+    depth: u8,
+    bodies: &mut Vec<&'e FunctionBody<'a>>,
+) {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => {
+            collect_callback_bodies_ref(&paren.expression, depth, bodies);
+        }
+        Expression::TSAsExpression(ts_as) => {
+            collect_callback_bodies_ref(&ts_as.expression, depth, bodies);
+        }
+        Expression::TSSatisfiesExpression(ts_sat) => {
+            collect_callback_bodies_ref(&ts_sat.expression, depth, bodies);
+        }
+        Expression::ArrowFunctionExpression(arrow) => {
+            if let ArrowFunctionBody::FunctionBody(body) = &arrow.body {
+                bodies.push(body);
+            }
+        }
+        Expression::FunctionExpression(func) => {
+            if !func.generator
+                && let Some(body) = &func.body
+            {
+                bodies.push(body);
+            }
+        }
+        Expression::CallExpression(call) if depth > 0 => {
+            for argument in &call.arguments {
+                if let Some(expr) = argument.as_expression() {
+                    collect_callback_bodies_ref(expr, depth - 1, bodies);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -87,11 +374,12 @@ pub(super) fn keep_stable<N: Eq + std::hash::Hash, V>(
         .collect()
 }
 
-/// The body of a config callback: a function body, or the expression body of
-/// an arrow.
+/// The body of a config callback: a function body, the expression body of an
+/// arrow, or an exported non-function config expression.
 enum Callback<'p, 'a> {
     Body(&'p mut FunctionBody<'a>),
     Expression(&'p mut Expression<'a>),
+    Exported(&'p mut Expression<'a>),
 }
 
 impl<'a> Callback<'_, 'a> {
@@ -111,7 +399,7 @@ impl<'a> Callback<'_, 'a> {
     fn inline_returns(self, inliner: &mut Inliner<'a, '_>, literals: &Literals<'a>) {
         let body = match self {
             Callback::Body(body) => body,
-            Callback::Expression(expr) => {
+            Callback::Expression(expr) | Callback::Exported(expr) => {
                 inline_returned_value(inliner, expr);
                 return;
             }
@@ -139,15 +427,25 @@ impl<'a> Callback<'_, 'a> {
     }
 }
 
-/// Inline a returned value. A returned `mergeConfig(a, b)` gives the config
-/// through its arguments, so each argument that names a local is a value too.
+/// Inline a returned or exported value. Wrapper calls such as `defineConfig(c)`
+/// and `mergeConfig(a, b)` pass their config through arguments, so each
+/// argument that names a local or mutated config is inlined too.
 fn inline_returned_value<'a>(inliner: &mut Inliner<'a, '_>, value: &mut Expression<'a>) {
-    if let Expression::CallExpression(call) = value
-        && is_merge_config_callee(&call.callee)
+    inline_returned_value_depth(inliner, value, MAX_CONFIG_WRAPPER_DEPTH);
+}
+
+fn inline_returned_value_depth<'a>(
+    inliner: &mut Inliner<'a, '_>,
+    value: &mut Expression<'a>,
+    depth: u8,
+) {
+    if depth > 0
+        && let Expression::CallExpression(call) = value.get_inner_expression_mut()
+        && (is_merge_config_callee(&call.callee) || is_define_config_callee(&call.callee))
     {
         for argument in &mut call.arguments {
             if let Some(argument) = argument.as_expression_mut() {
-                inliner.inline_value(argument);
+                inline_returned_value_depth(inliner, argument, depth - 1);
             }
         }
         return;
@@ -230,9 +528,30 @@ fn collect_exported<'p, 'a>(
 ) {
     if let Expression::Identifier(id) = expr.get_inner_expression() {
         exported_names.push(id.name.to_string());
+        callbacks.push(Callback::Exported(expr));
         return;
     }
-    collect_callbacks(expr, MAX_CONFIG_WRAPPER_DEPTH, callbacks);
+    if has_callback(expr, MAX_CONFIG_WRAPPER_DEPTH) {
+        collect_callbacks(expr, MAX_CONFIG_WRAPPER_DEPTH, callbacks);
+    } else {
+        callbacks.push(Callback::Exported(expr));
+    }
+}
+
+fn has_callback(expr: &Expression<'_>, depth: u8) -> bool {
+    match expr {
+        Expression::ParenthesizedExpression(paren) => has_callback(&paren.expression, depth),
+        Expression::TSAsExpression(ts_as) => has_callback(&ts_as.expression, depth),
+        Expression::TSSatisfiesExpression(ts_sat) => has_callback(&ts_sat.expression, depth),
+        Expression::ArrowFunctionExpression(_) => true,
+        Expression::FunctionExpression(func) => !func.generator && func.body.is_some(),
+        Expression::CallExpression(call) if depth > 0 => call
+            .arguments
+            .iter()
+            .filter_map(Argument::as_expression)
+            .any(|arg| has_callback(arg, depth - 1)),
+        _ => false,
+    }
 }
 
 fn collect_callbacks<'p, 'a>(
@@ -948,9 +1267,7 @@ mod tests {
     fn unstable_or_unknown_locals_do_not_resolve() {
         let cases = [
             r#"module.exports = () => { const common = { resolve: { alias: { a: "./a.ts" } } }; common.resolve = {}; return common; };"#,
-            r#"module.exports = () => { const common = { resolve: { alias: { a: "./a.ts" } } }; common.plugins.push(1); return common; };"#,
             r#"module.exports = () => { const common = { resolve: { alias: { a: "./a.ts" } } }; const f = (common) => common; return common; };"#,
-            r#"module.exports = () => { var common = { resolve: { alias: { a: "./a.ts" } } }; return common; };"#,
             r#"module.exports = () => { const common = merge(a, { resolve: { alias: { a: "./a.ts" } } }); return { ...common }; };"#,
             r#"module.exports = () => ({ ...require("./base"), entry: "./a.ts" });"#,
             r#"module.exports = () => { const helper = () => { const common = { resolve: { alias: { a: "./a.ts" } } }; return common; }; return helper(); };"#,
