@@ -1293,7 +1293,14 @@ fn run_workspace_fast_with_manifest(
     manifest: &serde_json::Value,
     extra_files: &[&str],
 ) -> (AggregatedPluginResult, PathBuf, PathBuf) {
-    let registry = PluginRegistry::default();
+    run_workspace_with_registry(&PluginRegistry::default(), manifest, extra_files)
+}
+
+fn run_workspace_with_registry(
+    registry: &PluginRegistry,
+    manifest: &serde_json::Value,
+    extra_files: &[&str],
+) -> (AggregatedPluginResult, PathBuf, PathBuf) {
     let matchers = registry.config_matchers();
     let tmp = tempfile::tempdir().unwrap();
     let ws_dir = tmp.path().join("apps/web");
@@ -1320,6 +1327,42 @@ fn run_workspace_fast_with_manifest(
         ws_dir.join("package.json"),
         tmp.path().join("package.json"),
     )
+}
+
+#[test]
+fn workspace_keeps_the_rust_test_role_when_an_external_plugin_shares_its_name() {
+    let mut external = make_external("vitest", &["vitest"], &[]);
+    external.entry_points.push("extra.js".to_owned());
+    let registry = PluginRegistry::new(vec![external]);
+    let manifest = serde_json::json!({"devDependencies": {"vitest": "*", "grunt": "*"}});
+    let (result, _, _) = run_workspace_with_registry(&registry, &manifest, &["extra.js"]);
+    assert!(
+        result
+            .entry_patterns
+            .iter()
+            .any(|(rule, _)| rule == "extra.js")
+    );
+    assert_eq!(
+        result.entry_point_roles.get("vitest"),
+        Some(&EntryPointRole::Test)
+    );
+    let patterns = builtin_config_patterns_of(&result.plugin_names_for_builtin_patterns());
+    assert!(patterns.contains(&"Gruntfile.{js,cjs,coffee}"));
+}
+
+#[test]
+fn external_replacement_does_not_restore_bundled_patterns_by_name() {
+    let external = make_external("grunt", &["grunt"], &["custom.js"]);
+    let registry = PluginRegistry::new(vec![external]);
+    let result = registry.run(&make_pkg_dev(&["grunt"]), Path::new("/project"), &[]);
+    assert!(
+        result
+            .config_patterns
+            .iter()
+            .any(|pattern| pattern == "custom.js")
+    );
+    let patterns = builtin_config_patterns_of(&result.plugin_names_for_builtin_patterns());
+    assert!(!patterns.contains(&"Gruntfile.{js,cjs,coffee}"));
 }
 
 fn prettier_string_manifest() -> serde_json::Value {
@@ -1628,7 +1671,14 @@ fn process_external_plugins_prefix_enabler_requires_slash() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@organism".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
+    helpers::process_external_plugins(
+        std::iter::once((&ext, PluginOrigin::External)),
+        &deps,
+        Path::new("/project"),
+        &[],
+        None,
+        &mut result,
+    );
     assert!(
         !result.active_plugins.contains(&"prefix-strict".to_string()),
         "@org/ prefix should not match @organism"
@@ -1654,7 +1704,14 @@ fn process_external_plugins_prefix_enabler_matches_scoped() {
     };
     let mut result = AggregatedPluginResult::default();
     let deps = vec!["@org/core".to_string()];
-    helpers::process_external_plugins(&[ext], &deps, Path::new("/project"), &[], None, &mut result);
+    helpers::process_external_plugins(
+        std::iter::once((&ext, PluginOrigin::External)),
+        &deps,
+        Path::new("/project"),
+        &[],
+        None,
+        &mut result,
+    );
     assert!(
         result.active_plugins.contains(&"prefix-match".to_string()),
         "@org/ prefix should match @org/core"
@@ -2166,7 +2223,7 @@ fn pattern_collision_owners_in_registration_order_not_alphabetical() {
     let z = make_external("z-plugin", &["acme"], &["custom.config.js"]);
     let a = make_external("a-plugin", &["acme"], &["custom.config.js"]);
     let actives = [&z, &a];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
 
     assert_eq!(findings.len(), 1);
     match &findings[0] {
@@ -2174,7 +2231,7 @@ fn pattern_collision_owners_in_registration_order_not_alphabetical() {
             assert_eq!(owners[0], "z-plugin");
             assert_eq!(owners[1], "a-plugin");
         }
-        other @ PluginDiagnostic::EnablerTypo { .. } => {
+        other => {
             panic!("expected PatternCollision, got {other:?}")
         }
     }
@@ -2185,7 +2242,7 @@ fn pattern_collision_no_finding_when_patterns_disjoint() {
     let a = make_external("plugin-a", &["acme"], &["a.config.js"]);
     let b = make_external("plugin-b", &["acme"], &["b.config.js"]);
     let actives = [&a, &b];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
     assert!(findings.is_empty(), "disjoint patterns must not collide");
 }
 
@@ -2197,7 +2254,7 @@ fn pattern_collision_no_false_positive_for_self_repeated_pattern() {
         &["custom.config.js", "custom.config.js"],
     );
     let actives = [&a];
-    let findings = detect_pattern_collisions(&[], &actives[..]);
+    let findings = detect_pattern_collisions(&[], &[], &actives[..]);
     assert!(
         findings.is_empty(),
         "single plugin repeating a pattern must not trigger a self-collision"
@@ -2217,7 +2274,7 @@ fn pattern_collision_silent_for_builtin_only() {
     let vite = crate::plugins::vite::VitePlugin;
     let tanstack = crate::plugins::tanstack_router::TanstackRouterPlugin;
     let builtins: [&dyn Plugin; 2] = [&vite, &tanstack];
-    let findings = detect_pattern_collisions(&builtins, &[]);
+    let findings = detect_pattern_collisions(&builtins, &[], &[]);
     assert!(
         findings.is_empty(),
         "built-in-only collision must be silent, got {findings:?}"
@@ -2235,10 +2292,26 @@ fn pattern_collision_silent_when_external_shadows_builtin_name() {
     let builtins: [&dyn Plugin; 2] = [&vite, &tanstack];
     let shadow = make_external("vite", &["acme"], &["unrelated.config.js"]);
     let actives = [&shadow];
-    let findings = detect_pattern_collisions(&builtins, &actives[..]);
+    let findings = detect_pattern_collisions(&builtins, &[], &actives[..]);
     assert!(
         findings.is_empty(),
         "an external sharing a built-in name must not re-enable a built-in-only collision, got {findings:?}"
+    );
+}
+
+#[test]
+fn bundled_collisions_warn_only_for_user_patterns() {
+    let vite = crate::plugins::vite::VitePlugin;
+    let pattern = "vite.config.{ts,js,mts,mjs}";
+    let bundled = make_external("bundled", &["vite"], &[pattern]);
+    let external = make_external("custom", &["vite"], &[pattern]);
+    assert!(detect_pattern_collisions(&[&vite], &[&bundled], &[]).is_empty());
+    assert_eq!(
+        detect_pattern_collisions(&[&vite], &[&bundled], &[&external]),
+        [PluginDiagnostic::PatternCollision {
+            pattern: pattern.into(),
+            owners: vec!["vite".into(), "bundled".into(), "custom".into()],
+        }]
     );
 }
 
@@ -2251,7 +2324,7 @@ fn pattern_collision_warns_for_builtin_vs_external() {
     let builtins: [&dyn Plugin; 1] = [&vite];
     let ext = make_external("my-vite-addon", &["acme"], &["vite.config.{ts,js,mts,mjs}"]);
     let actives = [&ext];
-    let findings = detect_pattern_collisions(&builtins, &actives[..]);
+    let findings = detect_pattern_collisions(&builtins, &[], &actives[..]);
 
     assert_eq!(findings.len(), 1);
     match &findings[0] {
@@ -2260,7 +2333,7 @@ fn pattern_collision_warns_for_builtin_vs_external() {
             assert!(owners.contains(&"vite".to_string()));
             assert!(owners.contains(&"my-vite-addon".to_string()));
         }
-        other @ PluginDiagnostic::EnablerTypo { .. } => {
+        other => {
             panic!("expected PatternCollision, got {other:?}")
         }
     }
@@ -2283,7 +2356,7 @@ fn enabler_typo_warns_with_suggestion() {
             assert_eq!(enabler, "@vue/cor");
             assert_eq!(suggestion, "@vue/core");
         }
-        other @ PluginDiagnostic::PatternCollision { .. } => {
+        other => {
             panic!("expected EnablerTypo, got {other:?}")
         }
     }

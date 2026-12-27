@@ -85,6 +85,7 @@ mod baselines_prune_type_aware_tests;
 mod baselines_prune_v4_tests;
 mod boundary_preset_public_files_tests;
 mod boundary_unknown_keys_tests;
+mod bundled_plugin_tests;
 mod cache_eviction_warning_tests;
 mod cache_symlink_tests;
 mod callee_every_site_tests;

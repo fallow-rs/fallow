@@ -1,4 +1,4 @@
-//! Diagnostics of the silent-fail plugin checks: config pattern collisions and enabler typos.
+//! Diagnostics for plugin overrides, config pattern collisions and enabler typos.
 
 use rustc_hash::FxHashSet;
 
@@ -15,6 +15,8 @@ use super::should_warn;
 /// each variant into one `tracing::warn!` line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PluginDiagnostic {
+    /// A project definition replaces a bundled definition before activation.
+    BundledOverride { plugin: String },
     /// Two or more plugins declared an identical `config_patterns` entry.
     PatternCollision {
         pattern: String,
@@ -49,13 +51,11 @@ pub(super) enum PluginDiagnostic {
 /// `generatedRouteTree` path (#808). A finding is therefore emitted only when
 /// at least one owner is an external (user-authored) plugin.
 ///
-/// Precedence rule when two plugins claim the same pattern: the one registered
-/// first wins. For built-in plugins, registration order is defined in
-/// [`super::builtin::create_builtin_plugins`]. External plugins (file-loaded plus
-/// inline `framework[]`) run AFTER built-ins, so they cannot displace a
-/// built-in's `resolve_config` result for the same file.
+/// Rust plugins run first, then bundled definitions in file name order.
+/// Project definitions run last and replace bundled definitions of the same name.
 pub(super) fn detect_pattern_collisions(
     builtin_active: &[&dyn Plugin],
+    bundled_active: &[&ExternalPluginDef],
     external_active: &[&ExternalPluginDef],
 ) -> Vec<PluginDiagnostic> {
     use rustc_hash::FxHashMap;
@@ -81,7 +81,7 @@ pub(super) fn detect_pattern_collisions(
             );
         }
     }
-    for ext in external_active {
+    for ext in bundled_active.iter().chain(external_active) {
         for pat in &ext.config_patterns {
             record(&mut pattern_owners, pat.clone(), ext.name.clone());
         }
@@ -93,7 +93,11 @@ pub(super) fn detect_pattern_collisions(
     // and emitting only when an owner is NOT built-in is robust even if a
     // user-authored external plugin happens to share a built-in's name: the
     // built-in owner alone never re-enables the warning.
-    let builtin_names: FxHashSet<&str> = builtin_active.iter().map(|p| p.name()).collect();
+    let builtin_names: FxHashSet<&str> = builtin_active
+        .iter()
+        .map(|p| p.name())
+        .chain(bundled_active.iter().map(|p| p.name.as_str()))
+        .collect();
 
     let mut findings: Vec<PluginDiagnostic> = pattern_owners
         .into_iter()
@@ -174,6 +178,13 @@ pub(super) fn detect_enabler_typos(
 pub(super) fn emit_plugin_diagnostics(findings: &[PluginDiagnostic]) {
     for finding in findings {
         match finding {
+            PluginDiagnostic::BundledOverride { plugin } => {
+                if should_warn(format!("bundled-override::{plugin}")) {
+                    tracing::warn!(
+                        "external plugin '{plugin}' replaces the bundled plugin of the same name"
+                    );
+                }
+            }
             PluginDiagnostic::PatternCollision { pattern, owners } => {
                 let key = format!("collision::{pattern}::{owners:?}");
                 if !should_warn(key) {

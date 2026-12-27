@@ -397,18 +397,23 @@ pub fn is_external_plugin_active(
     })
 }
 
-/// Process external plugin definitions, checking activation and aggregating patterns.
-pub fn process_external_plugins(
-    external_plugins: &[ExternalPluginDef],
+/// Collect rules from active bundled and external definitions.
+pub fn process_external_plugins<'a>(
+    definitions: impl Iterator<Item = (&'a ExternalPluginDef, super::PluginOrigin)>,
     all_deps: &[String],
     root: &Path,
     discovered_files: &[PathBuf],
     ignored_workspaces: Option<(&Path, &fallow_config::BoundIgnoreWorkspacesSnapshot)>,
     result: &mut AggregatedPluginResult,
 ) {
-    for ext in external_plugins {
+    for (ext, origin) in definitions {
         let is_active = is_external_plugin_active(ext, all_deps, root, discovered_files);
         if is_active {
+            if origin == super::PluginOrigin::Bundled {
+                result
+                    .active_plugin_scopes
+                    .push((ext.name.clone(), String::new()));
+            }
             if !(ext.is_copy && result.active_plugins.contains(&ext.name)) {
                 result.active_plugins.push(ext.name.clone());
             }

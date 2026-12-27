@@ -17,6 +17,8 @@ use crate::{discover::project_read, scripts};
 use super::{PathRule, Plugin, PluginResult, PluginUsedExportRule, ProvidedDependencyRule};
 
 pub(crate) mod builtin;
+pub(crate) mod bundled;
+pub use bundled::PluginOrigin;
 mod config_files;
 mod config_scope;
 pub(crate) mod default_test_files;
@@ -47,6 +49,16 @@ pub use virtual_module::{VirtualModuleMatch, VirtualModuleProviderRule};
 /// (`fallow schema`) can list plugins without a hand-maintained mirror.
 #[must_use]
 pub fn builtin_plugin_names() -> Vec<&'static str> {
+    let mut names = rust_plugin_names();
+    names.extend(
+        bundled::definitions()
+            .iter()
+            .map(|plugin| plugin.name.as_str()),
+    );
+    names
+}
+
+pub(crate) fn rust_plugin_names() -> Vec<&'static str> {
     builtin::create_builtin_plugins()
         .iter()
         .map(|plugin| plugin.name())
@@ -59,13 +71,7 @@ pub fn builtin_plugin_names() -> Vec<&'static str> {
 /// under `**/`.
 #[must_use]
 pub fn builtin_config_patterns() -> Vec<&'static str> {
-    let mut patterns: Vec<&'static str> = builtin::create_builtin_plugins()
-        .iter()
-        .flat_map(|plugin| plugin.config_patterns().iter().copied())
-        .collect();
-    patterns.sort_unstable();
-    patterns.dedup();
-    patterns
+    config_patterns_matching(|_| true)
 }
 
 /// The config file globs of the named built-in plugins, sorted and without
@@ -73,11 +79,21 @@ pub fn builtin_config_patterns() -> Vec<&'static str> {
 /// is relative to the directory the plugin searches.
 #[must_use]
 pub fn builtin_config_patterns_of(plugin_names: &[String]) -> Vec<&'static str> {
-    let mut patterns: Vec<&'static str> = builtin::create_builtin_plugins()
+    config_patterns_matching(|plugin| plugin_names.iter().any(|name| name == plugin))
+}
+
+fn config_patterns_matching(include: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    let mut patterns: Vec<_> = builtin::create_builtin_plugins()
         .iter()
-        .filter(|plugin| plugin_names.iter().any(|name| name == plugin.name()))
+        .filter(|plugin| include(plugin.name()))
         .flat_map(|plugin| plugin.config_patterns().iter().copied())
         .collect();
+    patterns.extend(
+        bundled::definitions()
+            .iter()
+            .filter(|plugin| include(&plugin.name))
+            .flat_map(|p| p.config_patterns.iter().map(String::as_str)),
+    );
     patterns.sort_unstable();
     patterns.dedup();
     patterns
@@ -95,6 +111,7 @@ pub fn builtin_config_lookup(
         .iter()
         .find(|plugin| plugin.name() == plugin_name)
         .map(|plugin| (plugin.config_patterns(), plugin.script_config_binaries()))
+        .or_else(|| bundled::config_patterns(plugin_name).map(|patterns| (patterns, &[][..])))
 }
 
 /// The always-used globs of the active built-in plugins, sorted and without
@@ -107,6 +124,12 @@ pub fn builtin_always_used_patterns_of(plugin_names: &[String]) -> Vec<&'static 
         .filter(|plugin| plugin_names.iter().any(|name| name == plugin.name()))
         .flat_map(|plugin| plugin.always_used().iter().copied())
         .collect();
+    patterns.extend(
+        bundled::definitions()
+            .iter()
+            .filter(|plugin| plugin_names.contains(&plugin.name))
+            .flat_map(|p| p.always_used.iter().map(String::as_str)),
+    );
     patterns.sort_unstable();
     patterns.dedup();
     patterns
@@ -279,7 +302,7 @@ fn compute_relative_files(
 /// Registry of all available plugins (built-in + external).
 pub struct PluginRegistry {
     plugins: Vec<Box<dyn Plugin>>,
-    external_plugins: Vec<ExternalPluginDef>,
+    definitions: bundled::Definitions,
     ignored_workspaces: Option<(PathBuf, fallow_config::BoundIgnoreWorkspacesSnapshot)>,
 }
 
@@ -851,7 +874,7 @@ impl PluginRegistry {
     pub fn new(external: Vec<ExternalPluginDef>) -> Self {
         Self {
             plugins: builtin::create_builtin_plugins(),
-            external_plugins: external,
+            definitions: bundled::Definitions::new(external),
             ignored_workspaces: None,
         }
     }
@@ -1049,7 +1072,7 @@ impl PluginRegistry {
                             tooling_evidence::collect_plugin_tooling(
                                 &tooling_evidence::ToolingEvidenceInput {
                                     active: &active,
-                                    external_plugins: &self.external_plugins,
+                                    external_plugins: &self.definitions.all,
                                     all_deps: &all_deps,
                                     roots: &[root],
                                     // Production mode turns the unused devDependency check off, so a
@@ -1168,7 +1191,7 @@ impl PluginRegistry {
         self.emit_silent_fail_diagnostics(&active, &all_deps, input.root, &workspace_files);
 
         process_external_plugins(
-            &self.external_plugins,
+            self.definitions.iter(),
             &all_deps,
             input.root,
             &workspace_files,
@@ -1190,7 +1213,7 @@ impl PluginRegistry {
         tooling_evidence::record_plugin_tooling(
             &tooling_evidence::ToolingEvidenceInput {
                 active: &active,
-                external_plugins: &self.external_plugins,
+                external_plugins: &self.definitions.all,
                 all_deps: &all_deps,
                 roots: evidence_roots,
                 extra_roots: &[],
@@ -1454,7 +1477,7 @@ impl PluginRegistry {
         }
         process_package_json_metadata(active, pkg, (root, root), &mut res, &mut errs);
         process_external_plugins(
-            &self.external_plugins,
+            self.definitions.iter(),
             all_deps,
             root,
             discovered_files,
@@ -1536,13 +1559,22 @@ impl PluginRegistry {
         root: &Path,
         discovered_files: &[PathBuf],
     ) {
-        let active_external: Vec<&ExternalPluginDef> = self
-            .external_plugins
+        let external = self.definitions.external();
+        if external.is_empty() {
+            return;
+        }
+        let is_active = |ext: &&ExternalPluginDef| {
+            is_external_plugin_active(ext, all_deps, root, discovered_files)
+        };
+        let active_bundled: Vec<_> = self
+            .definitions
+            .bundled()
             .iter()
-            .filter(|ext| is_external_plugin_active(ext, all_deps, root, discovered_files))
+            .filter(is_active)
             .collect();
-        let mut diagnostics = detect_pattern_collisions(active, &active_external);
-        diagnostics.extend(detect_enabler_typos(&self.external_plugins, all_deps));
+        let active_external: Vec<_> = external.iter().filter(is_active).collect();
+        let mut diagnostics = detect_pattern_collisions(active, &active_bundled, &active_external);
+        diagnostics.extend(detect_enabler_typos(external, all_deps));
         emit_plugin_diagnostics(&diagnostics);
     }
 }

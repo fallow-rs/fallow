@@ -1,0 +1,6 @@
+{
+  "name": "grunt",
+  "enablers": ["grunt"],
+  "configPatterns": ["Gruntfile.{js,cjs,coffee}", "gruntfile.{js,cjs,coffee}"],
+  "toolingDependencies": ["grunt"]
+}

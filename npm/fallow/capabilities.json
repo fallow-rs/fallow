@@ -12706,7 +12706,7 @@
     ]
   },
   "plugins": {
-    "count": 181,
+    "count": 182,
     "note": "Built-in framework plugins, auto-activated when their enabler dependency is present; run fallow project info --plugins for the set active in a specific project",
     "names": [
       "nextjs",
@@ -12889,7 +12889,8 @@
       "railway",
       "serverless-framework",
       "osls",
-      "flue"
+      "flue",
+      "grunt"
     ]
   },
   "task_matrix": [

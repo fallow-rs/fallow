@@ -105,22 +105,34 @@ fn config_candidate_basename_globs() -> &'static [String] {
     static GLOBS: OnceLock<Vec<String>> = OnceLock::new();
     GLOBS.get_or_init(|| {
         let mut set: FxHashSet<String> = FxHashSet::default();
-        for plugin in crate::plugins::registry::builtin::create_builtin_plugins() {
-            for pattern in plugin.config_patterns() {
-                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
+        let rust = crate::plugins::registry::builtin::create_builtin_plugins();
+        let bundled = crate::plugins::registry::bundled::definitions();
+        let configs = rust
+            .iter()
+            .flat_map(|p| p.config_patterns().iter().copied())
+            .chain(
+                bundled
+                    .iter()
+                    .flat_map(|p| p.config_patterns.iter().map(String::as_str)),
+            );
+        for pattern in configs {
+            set.insert(pattern.rsplit('/').next().unwrap_or(pattern).to_string());
+        }
+        // A wildcard in an always-used rule would admit every file.
+        let tooling = rust
+            .iter()
+            .filter(|p| !p.tooling_dependencies().is_empty())
+            .flat_map(|p| p.always_used().iter().copied())
+            .chain(
+                bundled
+                    .iter()
+                    .filter(|p| !p.tooling_dependencies.is_empty())
+                    .flat_map(|p| p.always_used.iter().map(String::as_str)),
+            );
+        for pattern in tooling {
+            let basename = pattern.rsplit('/').next().unwrap_or(pattern);
+            if !basename.starts_with('!') && !basename.contains(['*', '?', '[']) {
                 set.insert(basename.to_string());
-            }
-            // Tooling evidence resolves always-used files, such as `.c8rc.json`,
-            // in workspace directories against the candidate index. A wildcard
-            // basename such as `*` would capture every file, so it stays out.
-            if plugin.tooling_dependencies().is_empty() {
-                continue;
-            }
-            for pattern in plugin.always_used() {
-                let basename = pattern.rsplit('/').next().unwrap_or(pattern);
-                if !basename.starts_with('!') && !basename.contains(['*', '?', '[']) {
-                    set.insert(basename.to_string());
-                }
             }
         }
         let mut globs: Vec<String> = set.into_iter().collect();
