@@ -24,8 +24,13 @@ BOUNDING_PAGERS = {"tail", "head", "less", "more", "wc", "grep", "rg"}
 # npm-style wrappers that fetch and run a *different* fallow binary.
 WRAPPERS = {"npx", "bunx"}
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-# Paths where a package manager installs the released binary.
-INSTALLED_PATH = re.compile(r"(?:^/opt/homebrew|^/usr/local|/\.cargo)/bin/fallow$")
+# Folders where a package manager installs the released binary. The guard adds
+# the folders of `PATH`.
+INSTALLED_PATH = re.compile(
+    r"(?:/homebrew/bin|/usr/local/bin|/\.(?:cargo|bun|volta)/bin|/shims|/mise/installs/.+)/fallow$"
+)
+VERSION_FLAGS = {"--version", "-V", "-v"}
+CD_OPTIONS = {"--", "-L", "-P"}
 # The gitignored folder for probe projects and saved builds.
 SCRATCH_FOLDER = ".plans"
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
@@ -153,36 +158,69 @@ def runs_foreign_fallow(command: str, cwd: Path) -> bool:
             continue
         if at_start and not ENV_ASSIGN.match(token):
             at_start = False
-            foreign_segment = is_foreign_fallow(tokens, index)
-        if (
-            foreign_segment
-            and is_foreign_fallow(tokens, index)
-            and not is_version_query(tokens, index)
-            and targets_checkout(token, shell)
-        ):
+            runs_wrapper = Path(token).name in WRAPPERS and tokens[index + 1 : index + 2] == ["fallow"]
+            foreign_segment = runs_wrapper or is_foreign_fallow(token)
+        if foreign_segment and is_foreign_fallow(token) and analyzes_checkout(tokens, index, shell):
             return True
     return False
 
 
-def is_foreign_fallow(tokens: list[str], index: int) -> bool:
-    token = tokens[index]
-    if Path(token).name == "fallow":
-        return not is_local_target(token)
-    return Path(token).name in WRAPPERS and tokens[index + 1 : index + 2] == ["fallow"]
+def is_foreign_fallow(token: str) -> bool:
+    return Path(token).name == "fallow" and not is_local_target(token)
 
 
-def is_version_query(tokens: list[str], index: int) -> bool:
-    argument = tokens[index + 1] if index + 1 < len(tokens) else ""
-    return argument.rstrip(";)") in {"--version", "-V"}
+def analyzes_checkout(tokens: list[str], index: int, shell: "ShellState") -> bool:
+    arguments = arguments_of(tokens, index)
+    if arguments and arguments[0].rstrip(";)") in VERSION_FLAGS:
+        return False
+    if names_saved_build(tokens[index], shell):
+        return False
+    return any(
+        directory is None or is_guarded(directory)
+        for directory in analyzed_directories(arguments, shell)
+    )
 
 
-def targets_checkout(executable: str, shell: "ShellState") -> bool:
-    """A path to a saved binary names its build, so only an installed copy counts."""
-    if "/" in executable and Path(executable).name == "fallow":
-        in_node_modules = "node_modules/" in executable and not executable.startswith(("/", "~", "$"))
-        if not in_node_modules and not INSTALLED_PATH.search(executable):
-            return False
-    return shell.directory is None or is_guarded(shell.directory)
+def arguments_of(tokens: list[str], index: int) -> list[str]:
+    arguments: list[str] = []
+    for token in tokens[index + 1 :]:
+        if token in SEPARATORS or Path(token).name == "fallow":
+            break
+        arguments.append(token)
+        if token.endswith(";"):
+            break
+    return arguments
+
+
+def analyzed_directories(arguments: list[str], shell: "ShellState") -> list[Path | None]:
+    """The directory of `--root`, or the working directory.
+
+    `-r` only adds a directory, because it can belong to a command on the next
+    line, for example `rm -r`.
+    """
+    directories = [shell.directory]
+    for position, argument in enumerate(arguments):
+        value = arguments[position + 1] if position + 1 < len(arguments) else ""
+        if argument.startswith("--root="):
+            return [shell.resolve(argument.removeprefix("--root="))]
+        if argument == "--root":
+            return [shell.resolve(value)]
+        if argument == "-r":
+            directories.append(shell.resolve(value))
+    return directories
+
+
+def names_saved_build(executable: str, shell: "ShellState") -> bool:
+    """Whether the path names one build, not the copy that a package manager installs."""
+    if "/" not in executable or INSTALLED_PATH.search(executable):
+        return False
+    path = shell.resolve(executable)
+    if path is None:
+        return True
+    search_path = os.environ.get("PATH", "").split(os.pathsep)
+    if INSTALLED_PATH.search(str(path)) or str(path.parent) in search_path:
+        return False
+    return "node_modules" not in path.parts or not is_guarded(path.parent)
 
 
 def is_guarded(directory: Path) -> bool:
@@ -215,7 +253,7 @@ class ShellState:
         if ENV_ASSIGN.match(word):
             self.assign(tokens, index, word)
         elif word == "cd":
-            self.change_directory(tokens[index + 1] if index + 1 < len(tokens) else "")
+            self.change_directory(tokens[index + 1 :])
         elif word in {"pushd", "popd"}:
             self.directory = None
 
@@ -225,14 +263,17 @@ class ShellState:
             value = " ".join(tokens[index : index + 4]).split("=", 1)[1]
         self.variables[name] = self.expand(value.rstrip(";"))
 
-    def change_directory(self, target: str) -> None:
-        path = self.expand(target.rstrip(";)"))
-        if not path or path == "-":
-            self.directory = None
-        elif path.startswith("/"):
-            self.directory = Path(path)
-        elif self.directory is not None:
-            self.directory = self.directory / path
+    def change_directory(self, words: list[str]) -> None:
+        target = next((word for word in words if word not in CD_OPTIONS), "")
+        self.directory = None if target.rstrip(";)") == "-" else self.resolve(target)
+
+    def resolve(self, text: str) -> Path | None:
+        path = self.expand(text.rstrip(";)"))
+        if not path:
+            return None
+        if path.startswith("/"):
+            return Path(path)
+        return self.directory / path if self.directory is not None else None
 
     def expand(self, text: str) -> str | None:
         """Expand known variables, `~` and `mktemp -d`. None for all other expansions."""

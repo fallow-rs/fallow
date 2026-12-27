@@ -20,7 +20,7 @@ assert.equal(spawnSync("git", ["init", "-q", checkout]).status, 0);
 const denies = (command) => {
   const run = spawnSync("python3", [guard], {
     encoding: "utf8",
-    env: { ...process.env, HOME: home },
+    env: { ...process.env, HOME: home, PATH: `${process.env.PATH}:${join(home, "tools")}` },
     input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: checkout }),
   });
   assert.equal(run.status, 0, run.stderr);
@@ -43,6 +43,13 @@ test("the Bash guard refuses an installed fallow on this checkout", () => {
     "x=1; (mkdir -p y; cd ~/other) && fallow dead-code",
     "cd $UNKNOWN && fallow dead-code",
     "pushd ~/other && fallow dead-code",
+    "cd .plans && cd -- .. && fallow dead-code",
+    "cd ~/other && fallow dead-code --root ~/fallow",
+    'cd ~/other && fallow dead-code --root "$OLDPWD"',
+    "cd ~/other && fallow dead-code -r ~/fallow",
+    "fallow dead-code\nrm -r ~/other/old",
+    "$HOME/.local/share/mise/shims/fallow dead-code",
+    "~/tools/fallow dead-code",
   ]) {
     assert.ok(denies(command), `must refuse: ${command}`);
   }
@@ -54,6 +61,8 @@ test("the Bash guard permits a saved build, a version query and a run on another
     "./target/debug/fallow audit",
     'echo "a && fallow b"',
     "fallow --version",
+    "npx fallow -v",
+    "fallow dead-code --root ~/other",
     "/opt/homebrew/bin/fallow --version; git log -1",
     ".plans/probe/fallow-4.1.0/fallow dead-code",
     "$OLD/node_modules/.bin/fallow dead-code",
