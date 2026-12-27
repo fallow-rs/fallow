@@ -389,12 +389,7 @@ impl<'a> ModuleInfoExtractor {
         match body {
             BodyRef::Block(_) => {
                 let same_origin_frame = self.push_same_origin_frame(statements);
-                for statement in statements {
-                    self.visit_statement(statement);
-                    if self.namespace_depth == 0 {
-                        self.record_fail_closed_guard_after_statement(statement);
-                    }
-                }
+                self.visit_guarded_statements(statements, self.namespace_depth == 0);
                 self.pop_same_origin_frame(same_origin_frame);
             }
             BodyRef::Concise(expr) => self.visit_expression(expr),
@@ -612,7 +607,7 @@ impl<'a> ModuleInfoExtractor {
                 crate::visitor::helpers::try_extract_factory_new_class_origin(&call.arguments)
                     .map(|(_, span)| span);
             self.record_binding_class_proof(id.name.as_str(), &class_name, origin);
-            self.insert_class_binding_target_if_absent(id.name.to_string(), class_name);
+            self.insert_scoped_class_binding_target(id.name.to_string(), class_name);
         }
 
         // `await Cls.create()` gives the instance of an async static factory

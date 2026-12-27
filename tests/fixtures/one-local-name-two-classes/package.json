@@ -1,0 +1,10 @@
+{
+  "name": "one-local-name-two-classes",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "pinia": "3.0.3",
+    "react": "19.2.0",
+    "svelte": "5.54.1"
+  }
+}

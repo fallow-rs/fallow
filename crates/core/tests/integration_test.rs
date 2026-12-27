@@ -571,6 +571,8 @@ mod ci_working_directory;
 mod in_operator_member_probe;
 #[path = "integration_test/inheritance_members.rs"]
 mod inheritance_members;
+#[path = "integration_test/instanceof_guard_positions.rs"]
+mod instanceof_guard_positions;
 #[path = "integration_test/issue_1441_factory_return_member.rs"]
 mod issue_1441_factory_return_member;
 #[path = "integration_test/issue_1640_commit_and_tag_version_updater.rs"]
@@ -639,6 +641,8 @@ mod issue_2952_package_imports_workspace_dep;
 mod issue_2954_lint_targets_not_entries;
 #[path = "integration_test/issue_6220_sentry_tanstackstart.rs"]
 mod issue_6220_sentry_tanstackstart;
+#[path = "integration_test/one_local_name_two_classes.rs"]
+mod one_local_name_two_classes;
 #[path = "integration_test/orphan_module_declaration_files.rs"]
 mod orphan_module_declaration_files;
 #[path = "integration_test/workspace_hoisted_package_imports.rs"]

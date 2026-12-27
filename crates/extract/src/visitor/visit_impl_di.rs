@@ -67,7 +67,7 @@ impl ModuleInfoExtractor {
         let Expression::CallExpression(call) = init else {
             return None;
         };
-        if call.arguments.len() != 1 || !self.is_module_scope() {
+        if call.arguments.len() != 1 || !self.is_module_or_function_runtime_scope() {
             return None;
         }
         let [ty] = call.type_arguments.as_ref()?.params.as_slice() else {
@@ -77,7 +77,7 @@ impl ModuleInfoExtractor {
             return None;
         };
         let name = callee.name.as_str();
-        if !self.imports_for_local(name).any(|import| {
+        if self.nested_binding_shadows(name) || !self.imports_for_local(name).any(|import| {
             !import.is_type_only
                 && import.source == "svelte"
                 && matches!(import.imported_name(), super::ImportedName::Named(api) if api == "getContext")
@@ -108,7 +108,7 @@ impl ModuleInfoExtractor {
             if decl.kind == VariableDeclarationKind::Const
                 && let Some(class) = self.svelte_context_type(init)
             {
-                self.insert_class_binding_target_if_absent(id.name.to_string(), class);
+                self.insert_scoped_class_binding_target(id.name.to_string(), class);
                 return;
             }
         }

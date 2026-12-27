@@ -11792,13 +11792,11 @@ fn scoped_package_transport_target_is_credited() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Range 6877-6898: collect_instanceof_narrowings (&&-chained, parenthesized)
+// An instanceof test inside parentheses still identifies the class.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn instanceof_narrowing_parenthesized_condition_credits_class_member() {
-    // `if ((x instanceof MyClass)) { x.run() }` - parenthesized condition.
-    // `collect_instanceof_narrowings` must recurse through ParenthesizedExpression.
     let info = parse(
         r"
         import { MyClass } from './my-class'

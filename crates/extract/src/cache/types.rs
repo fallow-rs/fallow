@@ -19,7 +19,8 @@ use crate::MemberKind;
 /// 4066: mark filesystem read path references as `AssetReference`.
 /// 4067: ignore `<script>` and `<style>` openings inside Svelte `{@html ...}` expressions.
 /// 4068: record whether the header of a file marks it as generated code.
-pub const CACHE_VERSION: u32 = 4068;
+/// 4069: retain the class of each guarded or local member read.
+pub const CACHE_VERSION: u32 = 4069;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

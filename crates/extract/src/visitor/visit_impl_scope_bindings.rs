@@ -1,6 +1,6 @@
 //! Scope-local binding state helpers for the visitor implementation.
 
-use crate::visitor::VisitorFlags;
+use crate::visitor::{VisitorFlags, WalkOrderClass};
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::ScopeFlags;
@@ -296,8 +296,9 @@ impl ModuleInfoExtractor {
     ) {
         self.clear_non_instance_binding(&binding);
         self.track_binding_scope(&binding);
+        self.save_outer_class(&binding);
         self.walk_order_class_bindings
-            .insert(binding.clone(), target.clone());
+            .insert(binding.clone(), WalkOrderClass::Known(target.clone()));
         let target = super::super::BindingTarget::Class(target);
         self.binding_target_names
             .entry(binding)
@@ -317,12 +318,62 @@ impl ModuleInfoExtractor {
         self.clear_non_instance_binding(&binding);
         self.track_binding_scope(&binding);
         if !self.binding_target_names.contains_key(&binding) {
+            self.save_outer_class(&binding);
             self.walk_order_class_bindings
-                .insert(binding.clone(), target.clone());
+                .entry(binding.clone())
+                .or_insert_with(|| WalkOrderClass::Known(target.clone()));
         }
         self.binding_target_names
             .entry(binding)
             .or_insert(super::super::BindingTarget::Class(target));
+    }
+
+    /// Templates and paths use the first class in the module map. A read
+    /// in this scope also needs the class of its own declaration.
+    pub(in crate::visitor) fn insert_scoped_class_binding_target(
+        &mut self,
+        binding: String,
+        target: String,
+    ) {
+        self.clear_non_instance_binding(&binding);
+        self.track_binding_scope(&binding);
+        self.save_outer_class(&binding);
+        // An annotation or a factory can already supply the class of this
+        // declaration. A possible store call must keep that class.
+        self.walk_order_class_bindings
+            .entry(binding.clone())
+            .or_insert_with(|| WalkOrderClass::Known(target.clone()));
+        self.binding_target_names
+            .entry(binding)
+            .or_insert(super::super::BindingTarget::Class(target));
+    }
+
+    /// The direct binding scopes already put each `var` in its function
+    /// and each lexical declaration in its block. Save the outer class once.
+    pub(super) fn save_outer_class(&mut self, binding: &str) {
+        let root = binding.split_once('.').map_or(binding, |(root, _)| root);
+        if let Some(owner) = self
+            .scoped_direct_object_binding_roots
+            .iter()
+            .rposition(|roots| roots.contains(root))
+        {
+            self.saved_class_bindings[owner]
+                .entry(binding.to_string())
+                .or_insert_with(|| self.walk_order_class_bindings.remove(binding));
+        }
+    }
+
+    fn restore_class_bindings(&mut self) {
+        let Some(saved) = self.saved_class_bindings.pop() else {
+            return;
+        };
+        for (name, previous) in saved {
+            if let Some(class) = previous {
+                self.walk_order_class_bindings.insert(name, class);
+            } else {
+                self.walk_order_class_bindings.remove(&name);
+            }
+        }
     }
 
     /// Track whether only a nested scope declares the class binding
@@ -1023,6 +1074,7 @@ impl ModuleInfoExtractor {
         self.direct_object_binding_generation =
             self.direct_object_binding_generation.saturating_add(1);
         self.scoped_direct_object_binding_roots.push(roots);
+        self.saved_class_bindings.push(FxHashMap::default());
         self.scoped_map_binding_value_types
             .push(FxHashMap::default());
         self.scoped_direct_object_binding_targets
@@ -1041,6 +1093,7 @@ impl ModuleInfoExtractor {
         self.direct_object_binding_generation =
             self.direct_object_binding_generation.saturating_add(1);
         self.scoped_direct_object_binding_roots.pop();
+        self.restore_class_bindings();
         self.scoped_map_binding_value_types.pop();
         self.scoped_direct_object_binding_targets.pop();
         self.scoped_direct_object_binding_generations.pop();
