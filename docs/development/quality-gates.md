@@ -477,6 +477,7 @@ sh scripts/check-conflict-markers.sh --staged
 node scripts/check-comment-quality.mjs --staged
 cargo fallow boundaries --fail-on-issues --quiet
 node scripts/check-miri-fs-tests.mjs
+node scripts/check-windows-path-filter.mjs
 node scripts/check-host-reads.mjs
 cargo fallow size --staged --fail-on-growth --quiet
 sh scripts/hook-file-length.sh HEAD
@@ -517,6 +518,15 @@ A test under `not(miri)` or with a plain `#[ignore]` passes. The check reads
 only the body of the test. A file system call or a rayon pool start in a
 function that a test calls needs a Miri run, as the `Miri` CI item describes.
 The check runs in `verify:fast` and in the pre-commit hook.
+
+The Windows path filter check (`npm run check:windows-path-filter`) reads the
+staged files, or every file under `crates/` when `ci.yml` is staged. It fails
+when a Rust file has Windows-specific code and no entry in the `windows-rust`
+or `windows-type-aware` path filter of `ci.yml`. It also fails when the
+`windows-clippy` step does not lint the crate of that file, and when a filter
+entry names a file that does not exist. The message gives the entry to add. The
+workflow policy test uses the same rules for every file in CI and in
+`verify:fast`.
 
 The host path read check (`npm run check:host-reads`) reads every Rust file
 under `crates/` and `fuzz/fuzz_targets/`. `fallow_process::HostPaths` in
