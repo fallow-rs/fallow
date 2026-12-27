@@ -1239,8 +1239,17 @@ export default async (ctx) => ({
             format!(
                 r#"import {{ spawn }} from "node:child_process";
 import fs from "node:fs";
-const child = spawn(process.execPath, ["-e", "setInterval(() => {{}}, 10000)"], {{ stdio: "ignore" }});
-fs.writeFileSync({:?}, String(child.pid));
+if (typeof Deno !== "undefined") {{
+  for (const name of ["run", "write"]) {{
+    if (Deno.permissions.querySync({{ name }}).state === "granted") {{
+      throw new Error("unexpected Deno permission: " + name);
+    }}
+  }}
+  setInterval(() => {{}}, 10000);
+}} else {{
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {{}}, 10000)"], {{ stdio: "ignore" }});
+  fs.writeFileSync({:?}, String(child.pid));
+}}
 export default await new Promise(() => {{}});
 "#,
                 pid_file.to_string_lossy()
