@@ -160,6 +160,22 @@ pub(super) fn remove_covered_groups(
     covering: &[CloneGroup],
     can_cover: impl Fn(&CloneGroup, &CloneGroup) -> bool,
 ) {
+    let by_file = groups_by_file(covering);
+    groups.retain(|group| {
+        let candidates = group
+            .instances
+            .first()
+            .and_then(|first| by_file.get(first.file.as_path()));
+        !candidates.is_some_and(|candidates| {
+            candidates.iter().any(|outer| {
+                instances_cover(&outer.instances, &group.instances) && can_cover(outer, group)
+            })
+        })
+    });
+}
+
+/// Index each group once per file, in the order of the input.
+pub(super) fn groups_by_file(covering: &[CloneGroup]) -> FxHashMap<&Path, Vec<&CloneGroup>> {
     let mut by_file: FxHashMap<&Path, Vec<&CloneGroup>> = FxHashMap::default();
     for group in covering {
         for instance in &group.instances {
@@ -173,17 +189,7 @@ pub(super) fn remove_covered_groups(
             }
         }
     }
-    groups.retain(|group| {
-        let candidates = group
-            .instances
-            .first()
-            .and_then(|first| by_file.get(first.file.as_path()));
-        !candidates.is_some_and(|candidates| {
-            candidates.iter().any(|outer| {
-                instances_cover(&outer.instances, &group.instances) && can_cover(outer, group)
-            })
-        })
-    });
+    by_file
 }
 
 #[cfg(test)]

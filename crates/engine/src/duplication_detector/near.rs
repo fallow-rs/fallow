@@ -882,10 +882,18 @@ pub(super) fn suppress_exact_covered_near_groups(
     near_groups: &mut Vec<NearCloneGroup>,
     exact_groups: &[CloneGroup],
 ) {
+    if near_groups.is_empty() || exact_groups.is_empty() {
+        return;
+    }
+    let by_file = super::exact_copies::groups_by_file(exact_groups);
     near_groups.retain(|near| {
-        !exact_groups
-            .iter()
-            .any(|exact| instances_cover(&exact.instances, &near.instances))
+        // A group that covers every instance must include the first file.
+        let file = near.instances[0].file.as_path();
+        !by_file.get(file).is_some_and(|candidates| {
+            candidates
+                .iter()
+                .any(|exact| instances_cover(&exact.instances, &near.instances))
+        })
     });
 }
 
@@ -1194,7 +1202,11 @@ mod tests {
             ..Default::default()
         };
         let covering = CloneGroup {
-            instances: vec![instance("a.ts", 1, 9), instance("b.ts", 11, 19)],
+            instances: vec![
+                instance("0.ts", 1, 9),
+                instance("a.ts", 1, 9),
+                instance("b.ts", 11, 19),
+            ],
             token_count: 40,
             line_count: 9,
             similarity: None,
@@ -1202,9 +1214,9 @@ mod tests {
         };
 
         let mut groups = vec![near];
-        suppress_exact_covered_near_groups(&mut groups, &[partial]);
+        suppress_exact_covered_near_groups(&mut groups, std::slice::from_ref(&partial));
         assert_eq!(groups.len(), 1);
-        suppress_exact_covered_near_groups(&mut groups, &[covering]);
+        suppress_exact_covered_near_groups(&mut groups, &[partial, covering]);
         assert!(groups.is_empty());
     }
 
