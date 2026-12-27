@@ -988,19 +988,38 @@ const CODECLIMATE_FRAGMENT_PREFIX_CHARS: usize = 64;
 ///
 /// The caller supplies the fingerprint of each group in the report.
 #[must_use]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "line numbers are bounded by source size"
-)]
 pub fn build_duplication_codeclimate<M: CloneMetadata>(
     report: &DuplicationReport,
     root: &Path,
 ) -> Vec<CodeClimateFinding> {
-    let (fingerprints, _) = M::fingerprints(&report.clone_groups);
+    let (_, clone_fingerprints) = M::fingerprints(&report.clone_groups);
+    build_duplication_codeclimate_with_fingerprints(report, root, &clone_fingerprints)
+}
+
+/// Build CodeClimate findings from duplication analysis results with precomputed
+/// clone ids, one per group in report order.
+///
+/// # Panics
+///
+/// Panics if `clone_fingerprints.len()` does not equal `report.clone_groups.len()`.
+#[must_use]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "line numbers are bounded by source size"
+)]
+pub fn build_duplication_codeclimate_with_fingerprints(
+    report: &DuplicationReport,
+    root: &Path,
+    clone_fingerprints: &[String],
+) -> Vec<CodeClimateFinding> {
+    assert_eq!(
+        clone_fingerprints.len(),
+        report.clone_groups.len(),
+        "clone_fingerprints must match report.clone_groups in length"
+    );
     let mut findings = Vec::new();
 
-    for group in &report.clone_groups {
-        let clone_fingerprint = M::fingerprint_for_group(&fingerprints, group);
+    for (group, clone_fingerprint) in report.clone_groups.iter().zip(clone_fingerprints) {
         let token_str = group.token_count.to_string();
         let line_count_str = group.line_count.to_string();
         let fragment_prefix: String = group
@@ -1066,6 +1085,17 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
         }
     }
     push_stale_marker_findings(&mut findings, report, root);
+    push_range_marker_findings(&mut findings, report, root);
+
+    findings
+}
+
+/// One finding per invalid suppression range marker.
+fn push_range_marker_findings(
+    findings: &mut Vec<CodeClimateFinding>,
+    report: &DuplicationReport,
+    root: &Path,
+) {
     for marker in &report.range_marker_problems {
         let path = codeclimate_path(&marker.path, root);
         let line = marker.problem.line;
@@ -1097,8 +1127,6 @@ pub fn build_duplication_codeclimate<M: CloneMetadata>(
             .map(crate::dead_code_codeclimate::audit_review_context);
         findings.push(row);
     }
-
-    findings
 }
 
 /// One finding per stale `code-duplication` marker.

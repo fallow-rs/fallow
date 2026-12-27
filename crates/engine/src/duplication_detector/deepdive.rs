@@ -170,6 +170,9 @@ impl CloneFingerprintSet {
         let mut ordered = Vec::with_capacity(groups.len());
         for group in groups {
             let handle = group.handle.clone()?;
+            if !fallow_config::is_valid_ignored_clone_key(&format!("{handle}:2")) {
+                return None;
+            }
             let key = CloneFingerprintKey::from_group(group);
             if let Some(other) = key_by_fingerprint.insert(handle.clone(), key.clone())
                 && other != key

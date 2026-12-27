@@ -22,7 +22,8 @@ use crate::runtime_support::ConfigFlags;
 mod saved_grouping;
 use saved_grouping::{
     annotate_dead_code_owner, annotate_duplication_groups, annotate_health_groups,
-    annotate_saved_dead_code, annotate_saved_fallback_grouping, saved_clone_group_flags,
+    annotate_saved_dead_code, annotate_saved_fallback_grouping, saved_clone_fingerprints,
+    saved_clone_group_flags,
 };
 
 /// Rebase every finding path onto the repository root.
@@ -282,9 +283,7 @@ fn saved_native_codeclimate_findings(
         EnvelopeKind::Duplication => {
             let report =
                 parse_saved_section::<DuplicationReport>(envelope, "duplication envelope")?;
-            let mut cc_rows = fallow_output::duplication_output::build_duplication_codeclimate::<
-                EngineCloneMetadata,
-            >(&report, root);
+            let mut cc_rows = saved_duplication_codeclimate(envelope, "", &report, root);
             annotate_duplication_groups(&mut cc_rows, &report, root, resolver);
             Ok(cc_rows)
         }
@@ -999,9 +998,7 @@ fn saved_multi_analysis_codeclimate(
     }
     if let Some(report) = duplication {
         let mut duplication_findings =
-            fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
-                &report, root,
-            );
+            saved_duplication_codeclimate(envelope, duplication_pointer, &report, root);
         if let Some(introduced) = saved_clone_group_flags(envelope, duplication_pointer) {
             fallow_output::duplication_output::set_duplication_audit_attribution(
                 &mut duplication_findings,
@@ -1023,6 +1020,27 @@ fn saved_multi_analysis_codeclimate(
         cc_rows.extend(health_findings);
     }
     Ok(cc_rows)
+}
+
+fn saved_duplication_codeclimate(
+    envelope: &serde_json::Value,
+    pointer: &str,
+    report: &DuplicationReport,
+    root: &Path,
+) -> Vec<CodeClimateFinding> {
+    if let Some(fingerprints) = saved_clone_fingerprints(envelope, pointer)
+        && fingerprints.len() == report.clone_groups.len()
+    {
+        fallow_output::duplication_output::build_duplication_codeclimate_with_fingerprints(
+            report,
+            root,
+            &fingerprints,
+        )
+    } else {
+        fallow_output::duplication_output::build_duplication_codeclimate::<EngineCloneMetadata>(
+            report, root,
+        )
+    }
 }
 
 fn parse_optional_section<T: serde::de::DeserializeOwned>(
