@@ -8,6 +8,7 @@
     reason = "the external Criterion macro owns the benchmark lifecycle"
 )]
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
@@ -126,6 +127,96 @@ fn make_repeated_token_run_files(n: usize, run_tokens: usize) -> DupeInput {
             )
         })
         .collect()
+}
+
+#[derive(Clone, Copy)]
+enum NearCorpus {
+    Mixed,
+    ManyExactGroups,
+}
+
+/// Loose normalization preserves the patterns but ignores the weights.
+/// Each change to a weight separates two exact fragments of a near pair.
+fn write_score_function(source: &mut String, corpus: NearCorpus, id: u32, variant: u32) {
+    writeln!(
+        source,
+        "export function score{id}_{variant}(input: string) {{\n  let score = {variant};"
+    )
+    .unwrap();
+    let rules = match corpus {
+        NearCorpus::Mixed => 3 + id % 6,
+        NearCorpus::ManyExactGroups => 6,
+    };
+    for rule in 0..rules {
+        let delta = match corpus {
+            NearCorpus::Mixed if rule + 1 < rules => 0,
+            _ => variant,
+        };
+        let weight = 100 * id + 10 * rule + delta;
+        writeln!(
+            source,
+            "  score += /^item-{id}-{rule}$/.test(input) ? {weight} : 0;"
+        )
+        .unwrap();
+    }
+    source.push_str("  return score;\n}\n");
+}
+
+fn near_detector(corpus: NearCorpus) -> impl Fn() -> DuplicationReport {
+    use fallow_config::DuplicationConfig;
+    use fallow_engine::duplication::find_duplication;
+    use fallow_types::discover::{DiscoveredFile, FileId};
+
+    let (pairs, min_tokens) = match corpus {
+        NearCorpus::Mixed => (400, 50),
+        NearCorpus::ManyExactGroups => (1_000, 12),
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut files = Vec::new();
+    for file in 0..500 {
+        let path = root.path().join(format!("module{file}.ts"));
+        let mut source = String::new();
+        for index in 4 * file..4 * file + 4 {
+            // The second half of the files contains the copies.
+            let (id, variant) = if (1_000..1_000 + pairs).contains(&index) {
+                (index - 1_000, 1)
+            } else {
+                (index, 0)
+            };
+            write_score_function(&mut source, corpus, id, variant);
+        }
+        std::fs::write(&path, &source).unwrap();
+        files.push(DiscoveredFile {
+            id: FileId(file),
+            path,
+            size_bytes: source.len() as u64,
+        });
+    }
+    let config = DuplicationConfig {
+        near: true,
+        min_tokens,
+        min_lines: 2,
+        ..DuplicationConfig::default()
+    };
+    move || find_duplication(root.path(), &files, &config)
+}
+
+fn near_full(c: &mut Criterion) {
+    let detect = near_detector(NearCorpus::Mixed);
+    let report = detect();
+    assert_eq!(report.near_clone_groups.len(), 400);
+    assert!(!report.clone_groups.is_empty());
+    drop(report);
+    c.bench_function("near_full", |bencher| bencher.iter(&detect));
+}
+
+fn near_many_exact_groups(c: &mut Criterion) {
+    let detect = near_detector(NearCorpus::ManyExactGroups);
+    let report = detect();
+    assert_eq!(report.near_clone_groups.len(), 1_000);
+    assert_eq!(report.clone_groups.len(), 5_000);
+    drop(report);
+    c.bench_function("near_many_exact_groups", |bencher| bencher.iter(&detect));
 }
 
 fn make_family_grouping_report(family_count: usize, groups_per_family: usize) -> DuplicationReport {
@@ -363,6 +454,8 @@ criterion_group!(
     dupe_detect_80x20x80_interval_pressure,
     dupe_detect_2x5000_identical,
     dupe_detect_5x5000_repeated_token_run,
+    near_full,
+    near_many_exact_groups,
     clone_family_grouping_1000x3,
     clone_group_spread_high_occurrence
 );
