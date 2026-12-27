@@ -2,6 +2,8 @@
 
 use super::*;
 
+const NEAR_MATCH_LABEL: &str = "Near match";
+
 /// Name what a display limit withheld from the listing below, so the corpus
 /// counts in the heading and summary are not read as the size of the listing.
 ///
@@ -44,7 +46,18 @@ pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> St
     let mut out = String::new();
 
     if report.clone_groups.is_empty() {
-        out.push_str("## Fallow: no code duplication found\n");
+        let count = report.near_clone_groups.len();
+        if count == 0 {
+            out.push_str("## Fallow: no code duplication found\n");
+        } else {
+            let _ = write!(
+                out,
+                "## Fallow: {count} near match{} found\n\n\
+                 _With `--top`, the heading counts only the near matches shown._\n\n",
+                if count == 1 { "" } else { "es" },
+            );
+            write_near_matches(&mut out, report, root);
+        }
         write_test_harness_profile(&mut out, report, root);
         write_duplication_markers(&mut out, report, root);
         return out;
@@ -67,6 +80,7 @@ pub fn build_duplication_markdown(report: &DuplicationReport, root: &Path) -> St
 
     write_duplication_groups(&mut out, report, root);
     write_duplication_families(&mut out, report, root);
+    write_near_matches(&mut out, report, root);
     write_test_harness_profile(&mut out, report, root);
     write_duplication_markers(&mut out, report, root);
 
@@ -166,6 +180,17 @@ fn write_duplication_families(out: &mut String, report: &DuplicationReport, root
     }
 }
 
+fn write_near_matches(out: &mut String, report: &DuplicationReport, root: &Path) {
+    if report.near_clone_groups.is_empty() {
+        return;
+    }
+    out.push_str("### Near matches\n\n");
+    out.push_str("_Fallow excludes near matches from the duplication percentage._\n\n");
+    for (i, group) in report.near_clone_groups.iter().enumerate() {
+        write_advisory_group(out, NEAR_MATCH_LABEL, i + 1, group, root);
+    }
+}
+
 /// Write the non-gating test-harness duplication profile subsection when present.
 fn write_test_harness_profile(out: &mut String, report: &DuplicationReport, root: &Path) {
     let Some(profile) = &report.test_harness_profile else {
@@ -213,10 +238,14 @@ fn write_advisory_group(
     let drifted = if group.drifted { ", drifted" } else { "" };
     let _ = write!(
         out,
-        "**{label} {ordinal}** ({} lines, {instance_count} instance{}{drifted})\n\n",
+        "**{label} {ordinal}** ({} lines, {instance_count} instance{}",
         group.line_count,
         plural(instance_count)
     );
+    if let (NEAR_MATCH_LABEL, Some(similarity)) = (label, group.similarity) {
+        let _ = write!(out, ", {:.0}% similar", similarity * 100.0);
+    }
+    let _ = write!(out, "{drifted})\n\n");
     for instance in &group.instances {
         let relative = normalize_uri(&relative_path(&instance.file, root).display().to_string());
         let location = format!("{relative}:{}-{}", instance.start_line, instance.end_line);

@@ -82,11 +82,6 @@ const GAPS: &[(&str, &str, &str)] = &[
         EDITOR,
         "defect: the editor drops near matches",
     ),
-    (
-        "duplication.near",
-        "markdown",
-        "defect: markdown drops near matches",
-    ),
     ("duplication.near", "sarif", NEAR_IS_ADVISORY),
     ("duplication.near", "compact", NEAR_IS_ADVISORY),
     ("duplication.near", "codeclimate", NEAR_IS_ADVISORY),

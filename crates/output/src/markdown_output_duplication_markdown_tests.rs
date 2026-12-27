@@ -79,6 +79,41 @@ fn an_untruncated_listing_carries_no_omission_note() {
         "got: {md}"
     );
     assert!(!md.contains("withheld by a display limit"), "got: {md}");
+    assert!(!md.contains("### Near matches"), "got: {md}");
+}
+
+#[test]
+fn near_matches_follow_families_and_leave_clone_totals_unchanged() {
+    let mut report = capped_report(3, 3, 1);
+    report.near_clone_groups.push(CloneGroup {
+        instances: ["b.ts", "c.ts"]
+            .map(|name| CloneInstance {
+                file: Path::new("/project/src").join(name),
+                start_line: 2,
+                end_line: 11,
+                ..CloneInstance::default()
+            })
+            .into(),
+        line_count: 10,
+        similarity: Some(0.85),
+        ..CloneGroup::default()
+    });
+
+    let md = build_duplication_markdown(&report, Path::new("/project"));
+    assert!(
+        md.starts_with("## Fallow: 3 clone groups found (25.2% duplication)\n"),
+        "{md}"
+    );
+    let (before, near) = md.split_once("### Near matches\n\n").expect("near matches");
+    assert!(before.contains("### Clone Families"), "{md}");
+    assert!(
+        near.contains("**Near match 1** (10 lines, 2 instances, 85% similar)"),
+        "{md}"
+    );
+    assert!(
+        near.ends_with("**Summary:** 252 duplicated lines (25.2%) across 12 files\n"),
+        "{md}"
+    );
 }
 
 #[test]
@@ -119,11 +154,15 @@ fn near_only_test_harness_profile_renders_near_matches() {
     };
 
     let md = build_duplication_markdown(&report, Path::new("/project"));
-    assert!(
-        md.contains("### Test Harness Duplication (report-only, non-gating)"),
-        "got: {md}"
+    assert_eq!(
+        md,
+        concat!(
+            "## Fallow: no code duplication found\n\n",
+            "### Test Harness Duplication (report-only, non-gating)\n\n",
+            "_1 test near match (excluded from duplication percentage)_\n\n",
+            "**Test near match 1** (11 lines, 2 instances, drifted)\n\n",
+            "- `tests/a.test.ts:1-10`\n",
+            "- `tests/b.test.ts:1-11`\n\n",
+        )
     );
-    assert!(md.contains("1 test near match"), "got: {md}");
-    assert!(md.contains("**Test near match 1**"), "got: {md}");
-    assert!(!md.contains("0 test clone groups"), "got: {md}");
 }

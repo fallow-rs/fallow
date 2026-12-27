@@ -47,3 +47,14 @@ fn duplication_near_reports_gapped_function_similarity() {
             .any(|group| group["similarity"].as_f64().is_some())
     }));
 }
+
+#[test]
+fn markdown_lists_a_near_match() {
+    let output = run_gapped_functions("markdown");
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let md = output.stdout;
+    assert!(md.starts_with("## Fallow: 1 near match found\n"), "{md}");
+    assert!(md.contains("### Near matches\n"), "{md}");
+    assert!(md.contains("`a.ts:1-"), "{md}");
+    assert!(md.contains("`b.ts:1-"), "{md}");
+}
