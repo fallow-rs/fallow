@@ -3,6 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   readdirSync,
@@ -52,7 +53,7 @@ function gitToplevel(rootDir) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5000,
-    }).trim();
+    }).replace(/\r?\n$/, "");
     return out.length > 0 ? canonicalPath(out) : null;
   } catch {
     return null;
@@ -97,11 +98,20 @@ export function resolveSarifPrefix({
     return { prefix: segments.join("/"), rootDir };
   }
 
+  const toplevel = gitToplevel(rootDir);
   if (typeof workspace === "string" && workspace.length > 0 && existsSync(workspace)) {
     const wsDir = canonicalPath(workspace, cwdDir);
-    const rel = relativeInside(wsDir, rootDir);
-    if (rel !== null) {
-      return { prefix: rel, rootDir };
+    const workspacePrefix = relativeInside(wsDir, rootDir);
+    if (workspacePrefix !== null) {
+      const repoPrefix =
+        toplevel !== null && relativeInside(wsDir, toplevel) !== null
+          ? relativeInside(toplevel, rootDir)
+          : null;
+      return {
+        prefix: repoPrefix ?? workspacePrefix,
+        rootDir,
+        checkoutPath: repoPrefix === null ? undefined : toplevel,
+      };
     }
     // When cwd is inside GITHUB_WORKSPACE, a root outside the workspace does
     // not belong to the checkout that upload-sarif resolves against.
@@ -110,7 +120,6 @@ export function resolveSarifPrefix({
     }
   }
 
-  const toplevel = gitToplevel(rootDir);
   if (toplevel !== null && relativeInside(toplevel, cwdDir) !== null) {
     const rel = relativeInside(toplevel, rootDir);
     if (rel !== null) {
@@ -502,7 +511,13 @@ export function rebaseSarifFile(sarifPath, options = {}) {
     throw new Error("SARIF file path must be a regular file.");
   }
 
-  const { prefix, rootDir } = resolveSarifPrefix(options);
+  const { prefix, rootDir, checkoutPath } = resolveSarifPrefix(options);
+  if (checkoutPath && options.githubOutput) {
+    rejectAsciiControls(checkoutPath, "The checkout path");
+    // The upload action trims its inputs. A final separator protects spaces in the folder name.
+    const uploadPath = /\s$/.test(checkoutPath) ? `${checkoutPath}/` : checkoutPath;
+    appendFileSync(options.githubOutput, `sarif_checkout_path=${uploadPath}\n`);
+  }
   if (prefix.length === 0) {
     return false;
   }
@@ -551,6 +566,7 @@ if (isEntryPoint) {
       explicitPrefix: process.env.FALLOW_SARIF_PREFIX || "",
       resultsPath: process.env.FALLOW_SARIF_RESULTS_FILE || "",
       workspace: process.env.GITHUB_WORKSPACE || "",
+      githubOutput: process.env.GITHUB_OUTPUT,
       cwd: process.cwd(),
     });
   } catch (error) {

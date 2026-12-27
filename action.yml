@@ -828,6 +828,7 @@ runs:
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         sarif_file: ${{ steps.analyze.outputs.sarif }}
+        checkout_path: ${{ steps.analyze.outputs.sarif_checkout_path || github.workspace }}
         category: fallow
         token: ${{ inputs.github-token }}
 

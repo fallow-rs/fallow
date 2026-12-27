@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   lstatSync,
   mkdirSync,
@@ -308,6 +308,93 @@ test("resolves nested root prefix and preserves default dot and explicit prefix 
       }),
     /parent directory/,
   );
+});
+
+test("a checkout below the workspace gives paths from the top of its repository", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "fallow-sarif-checkout-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const prefixFor = (root) => resolveSarifPrefix({ root, workspace, cwd: workspace }).prefix;
+
+  execFileSync("git", ["init", "-q", join(workspace, "app")]);
+  mkdirSync(join(workspace, "app", "packages", "web"), { recursive: true });
+  assert.equal(prefixFor("app"), "");
+  assert.equal(prefixFor("app/packages/web"), "packages/web");
+
+  if (process.platform !== "win32") {
+    execFileSync("git", ["init", "-q", join(workspace, "api ")]);
+    assert.equal(prefixFor("api "), "");
+  }
+});
+
+test("a package of a checkout in the workspace keeps its folder in the path", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "fallow-sarif-workspace-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q", workspace]);
+  mkdirSync(join(workspace, "packages", "app"), { recursive: true });
+
+  const root = "packages/app";
+  assert.equal(resolveSarifPrefix({ root, workspace, cwd: workspace }).prefix, "packages/app");
+});
+
+test("the SARIF upload reads the source from the checkout or submodule", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "fallow-sarif-upload-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const app = join(workspace, "app");
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd });
+  git(workspace, "init", "-q", app);
+  mkdirSync(join(app, "pkg", "src"), { recursive: true });
+  mkdirSync(join(app, "src"));
+  writeFileSync(join(app, "pkg", "src", "index.ts"), "checkout");
+  writeFileSync(join(app, "src", "index.ts"), "submodule");
+  git(app, "add", "pkg", "src");
+  git(
+    app,
+    "-c",
+    "user.name=test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "Add source",
+  );
+
+  const sarif = join(workspace, "report.sarif");
+  const output = join(workspace, "output");
+  const checkUpload = (root, expectedUri, source) => {
+    const doc = sampleSarif();
+    const location = doc.runs[0].results[0].locations[0].physicalLocation;
+    location.artifactLocation.uri = "src/index.ts";
+    writeFileSync(sarif, JSON.stringify(doc));
+    writeFileSync(output, "");
+    execFileSync(process.execPath, [join(SCRIPTS_DIR, "rebase-sarif.mjs"), sarif], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_OUTPUT: output,
+        FALLOW_SARIF_ROOT: root,
+      },
+    });
+    const result = JSON.parse(readFileSync(sarif, "utf8")).runs[0].results[0];
+    const uri = result.locations[0].physicalLocation.artifactLocation.uri;
+    assert.equal(uri, expectedUri);
+    const checkout = readFileSync(output, "utf8").match(/^sarif_checkout_path=(.+)$/m)?.[1];
+    assert.equal(readFileSync(join(checkout?.trim() || workspace, uri), "utf8"), source);
+  };
+  checkUpload("app/pkg", "pkg/src/index.ts", "checkout");
+
+  git(workspace, "init", "-q");
+  git(workspace, "-c", "protocol.file.allow=always", "submodule", "add", "-q", app, "libs/sub");
+  mkdirSync(join(workspace, "src"));
+  writeFileSync(join(workspace, "src", "index.ts"), "parent");
+  checkUpload("libs/sub", "src/index.ts", "submodule");
+
+  if (process.platform !== "win32") {
+    git(workspace, "clone", "-q", app, "api ");
+    checkUpload("api /pkg", "pkg/src/index.ts", "checkout");
+  }
 });
 
 test("refuses symlink SARIF file and leaves default root file byte-identical", (t) => {
