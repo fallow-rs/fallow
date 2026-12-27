@@ -206,7 +206,7 @@ pub fn validate_inputs(
     cli: &crate::Cli,
     args: &crate::cli_args::FixArgs,
 ) -> Result<(), ProgrammaticError> {
-    if args.restore_journal || args.discard_journal {
+    if args.journal.action().is_some() {
         if args.yes {
             return Err(ProgrammaticError::new(
                 "Cannot combine --yes or --force with --restore-journal or --discard-journal.",

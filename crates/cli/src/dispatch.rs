@@ -783,18 +783,14 @@ fn dispatch_fix_command(
     let crate::cli_args::FixArgs {
         plan,
         dry_run,
-        restore_journal,
-        discard_journal,
+        journal,
         yes: _,
         no_create_config,
         path,
     } = args;
 
-    if *restore_journal {
-        return dispatch_fix_journal(dispatch, fix::JournalAction::Restore);
-    }
-    if *discard_journal {
-        return dispatch_fix_journal(dispatch, fix::JournalAction::Discard);
+    if let Some(action) = journal.action() {
+        return dispatch_fix_journal(dispatch, action);
     }
 
     let scope = match crate::scope_path::resolve_command_scope(

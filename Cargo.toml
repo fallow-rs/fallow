@@ -366,7 +366,7 @@ paths = ["crates"]
 deny = ["clippy::struct_excessive_bools", "clippy::fn_params_excessive_bools"]
 message = "{path} exempts a struct from the bool limit. Use fallow_types::flag_set!, or add the file here with a reason when the struct is a clap struct or a public format"
 allow = [
-    { path = "crates/cli/src/cli_args.rs", max = 2 },
+    { path = "crates/cli/src/cli_args.rs", max = 1 },
     { path = "crates/cli/src/cli_args_analysis.rs", max = 3 },
     { path = "crates/cli/src/cli_args_metrics.rs", max = 2 },
     { path = "crates/cli/src/cli_args_root.rs", max = 1 },
