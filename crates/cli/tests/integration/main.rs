@@ -21,6 +21,7 @@ mod linked_cwd_root_tests;
 mod absent_component_prop_tests;
 mod advisory_component_gate_tests;
 mod agent_tests;
+mod analysis_coverage_tests;
 mod architecture_tests;
 mod audit_analysis_selection_tests;
 mod audit_base_identity_tests;

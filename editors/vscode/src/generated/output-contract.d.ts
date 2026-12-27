@@ -3561,6 +3561,10 @@ attribution?: {
 }
 details: AttributedCloneGroupFindingDetails
 }
+/**
+ * Which class of report fact a blind spot comes from.
+ */
+export type BlindSpotOrigin = ("workspace_diagnostic" | "omission" | "skipped_analysis")
 export type ArchitectureSchemaVersion = 1
 export type ImpactReportSchemaVersion = 1
 /**
@@ -20743,6 +20747,12 @@ _meta?: (Meta | null)
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
+ * Whether the analysis saw everything it needed, for the full analysis
+ * before finding grouping. See [`CheckOutput::analysis_coverage`] for the
+ * contract.
+ */
+analysis_coverage?: (AnalysisCoverage | null)
+/**
  * Read-only follow-up commands computed from the full (ungrouped) findings.
  * See [`CheckOutput::next_steps`] for the contract.
  */
@@ -20799,6 +20809,54 @@ cascade_hidden?: number
  */
 misplaced_dependencies_hidden?: (number | null)
 findings: CheckFinding[]
+}
+/**
+ * Whether the analysis saw everything it needed, and what it did not see.
+ *
+ * This object repeats facts of the same report. It does not change a finding,
+ * a verdict or the exit code.
+ */
+export interface AnalysisCoverage {
+/**
+ * `true` when `blind_spots` is empty.
+ */
+complete: boolean
+/**
+ * What the analysis did not see, one entry per `kind`. Diagnostics come
+ * first, in the order of their `kind`. Skipped analyses follow.
+ */
+blind_spots: BlindSpot[]
+}
+/**
+ * One kind of fact that limits what the analysis saw.
+ */
+export interface BlindSpot {
+/**
+ * Name of the limit. For the origin `workspace_diagnostic` it is equal to
+ * `workspace_diagnostics[].kind`. The skipped analyses are
+ * `type-aware-unavailable` (no semantic evidence), `type-aware-partial`
+ * (some semantic queries have no complete answer),
+ * `type-aware-unresolved-types` (the checker did not have some types) and
+ * `unused-load-data-keys-abstained` (the rule did not run safely). The
+ * set is open: read an unknown value as "some limit".
+ */
+kind: string
+origin: BlindSpotOrigin
+/**
+ * Number of facts of this kind in the report. It is 1 for a skipped
+ * analysis.
+ */
+count: number
+/**
+ * The analyses whose result the limit can change, for example
+ * `dead-code`. The set is open.
+ */
+affects: string[]
+/**
+ * JSON Pointer (RFC 6901) from the report root to the member that holds
+ * the detail.
+ */
+pointer: string
 }
 /**
  * Counts without individual findings for `--summary`.
@@ -20999,6 +21057,12 @@ _meta?: (Meta | null)
  * See [`CheckOutput::workspace_diagnostics`] for the contract.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Whether the analysis saw everything it needed, for the full analysis
+ * before finding grouping. See [`CheckOutput::analysis_coverage`] for the
+ * contract.
+ */
+analysis_coverage?: (AnalysisCoverage | null)
 /**
  * Read-only follow-up commands computed from the full (ungrouped) findings.
  * See [`CheckOutput::next_steps`] for the contract.
@@ -22929,6 +22993,15 @@ _meta?: (Meta | null)
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
 /**
+ * Whether the analysis saw everything it needed, and what it did not
+ * see. A view of `workspace_diagnostics`, `_meta.type_aware` and the
+ * abstention flag. The JSON writers add it to a dead-code report root. It
+ * is absent in an architecture report, in a section of a combined or
+ * audit report, and in a `--summary` report. See
+ * [`crate::AnalysisCoverage`].
+ */
+analysis_coverage?: (AnalysisCoverage | null)
+/**
  * Read-only follow-up commands computed from this run's findings, emitted
  * at the JSON root so an agent acting on the output is pointed at fallow's
  * adjacent verification capabilities (trace, complexity breakdown, audit,
@@ -23246,6 +23319,15 @@ _meta?: (Meta | null)
  * about.
  */
 workspace_diagnostics?: WorkspaceDiagnostic[]
+/**
+ * Whether the analysis saw everything it needed, and what it did not
+ * see. A view of `workspace_diagnostics`, `_meta.type_aware` and the
+ * abstention flag. The JSON writers add it to a dead-code report root. It
+ * is absent in an architecture report, in a section of a combined or
+ * audit report, and in a `--summary` report. See
+ * [`crate::AnalysisCoverage`].
+ */
+analysis_coverage?: (AnalysisCoverage | null)
 /**
  * Read-only follow-up commands computed from this run's findings, emitted
  * at the JSON root so an agent acting on the output is pointed at fallow's

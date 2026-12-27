@@ -351,6 +351,7 @@ pub fn serialize_grouped_check_json_for_mode(
         gate_outcomes: input.gate_outcomes,
         meta,
         workspace_diagnostics: input.workspace_diagnostics,
+        analysis_coverage: None,
         next_steps: input.next_steps,
     };
 

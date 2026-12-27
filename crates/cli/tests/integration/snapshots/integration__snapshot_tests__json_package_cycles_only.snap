@@ -57,6 +57,10 @@ expression: redact_version(&json_str)
       "package-cycle": 2
     }
   },
+  "analysis_coverage": {
+    "complete": true,
+    "blind_spots": []
+  },
   "exit_code": 0,
   "findings": [
     {

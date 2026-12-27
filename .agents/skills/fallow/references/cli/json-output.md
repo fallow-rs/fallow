@@ -12,6 +12,10 @@ Read `gate_outcomes`, `request_outcomes`, `workspace_diagnostics` and
 `baseline_staleness` at the root when present. A report with multiple
 sections keys its baselines by section. Abstention flags are in `_meta`.
 
+A `dead-code` report also has `analysis_coverage`. When `complete` is `false`,
+`blind_spots` lists what the analysis did not see, and `pointer` names the
+member with the detail. Read it before you trust an empty `findings` array.
+
 ## `dead-code` output
 
 ```json

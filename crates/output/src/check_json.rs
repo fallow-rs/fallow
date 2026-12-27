@@ -32,6 +32,9 @@ impl<'a> CheckOutputInput<&'a AnalysisResults> {
         let config_fixable = self.config_fixable;
         let mut output = check_envelope(self);
         add_sections(&mut output);
+        if let Some(command) = command {
+            output.add_analysis_coverage(command);
+        }
         let mut run_id = run_id;
         if let Some(telemetry) = output
             .meta
@@ -167,6 +170,9 @@ impl Serialize for Report<'_> {
             } else {
                 map.serialize_entry("workspace_diagnostics", &diagnostics)?;
             }
+        }
+        if let Some(coverage) = &output.analysis_coverage {
+            map.serialize_entry("analysis_coverage", coverage)?;
         }
         if !output.next_steps.is_empty() {
             map.serialize_entry("next_steps", &relative(&output.next_steps, &prefix))?;

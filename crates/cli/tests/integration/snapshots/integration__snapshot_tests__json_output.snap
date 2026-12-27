@@ -83,6 +83,10 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       "unused-type": 1
     }
   },
+  "analysis_coverage": {
+    "complete": true,
+    "blind_spots": []
+  },
   "next_steps": [
     {
       "id": "trace-unused-export",
