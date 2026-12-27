@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -672,13 +673,13 @@ pub fn discover_config_files<'a>(
     if roots.is_empty() {
         return Vec::new();
     }
-    struct ExpandedPluginPatterns<'p> {
+    struct ExpandedPluginPatterns<'p, 'i> {
         plugin: &'p dyn Plugin,
-        patterns: Vec<(String, bool, CompiledConfigPattern)>,
+        patterns: Vec<(Option<&'i ConfigCandidateIndex>, CompiledConfigPattern)>,
     }
     // Filter, brace-expand, and pre-compile each plugin's patterns once
     // instead of repeating glob compilation for every workspace root.
-    let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a>> = config_matchers
+    let expanded_by_plugin: Vec<ExpandedPluginPatterns<'a, '_>> = config_matchers
         .iter()
         .filter_map(|(plugin, _)| {
             let mut patterns = Vec::new();
@@ -687,13 +688,9 @@ pub fn discover_config_files<'a>(
                     continue;
                 }
                 for alt in expand_brace_pattern(pat) {
-                    let needs_fs = pattern_needs_filesystem(&alt);
-                    let compiled = if candidate_index.is_some() && !needs_fs {
-                        compile_config_pattern(&alt)
-                    } else {
-                        CompiledConfigPattern::Empty
-                    };
-                    patterns.push((alt, needs_fs, compiled));
+                    // The index omits some directories, such as `build` and `.config`.
+                    let index = candidate_index.filter(|_| !pattern_needs_filesystem(&alt));
+                    patterns.push((index, compile_config_pattern(&alt)));
                 }
             }
             (!patterns.is_empty()).then_some(ExpandedPluginPatterns {
@@ -707,37 +704,23 @@ pub fn discover_config_files<'a>(
     // root once, because the lookup hashes the full path of the root.
     let roots: Vec<ConfigSearchRoot<'_>> = roots
         .iter()
-        .map(|root| ConfigSearchRoot {
-            path: root,
-            names: candidate_index.and_then(|index| index.names_in_dir(root)),
-        })
+        .map(|root| ConfigSearchRoot::new(root, candidate_index))
         .collect();
-    let mut pending: Vec<(
-        &'a dyn Plugin,
-        &ConfigSearchRoot<'_>,
-        &str,
-        bool,
-        &CompiledConfigPattern,
-    )> = Vec::new();
+    let mut pending = Vec::new();
     for entry in &expanded_by_plugin {
         for root in &roots {
-            for (expanded, needs_fs, compiled) in &entry.patterns {
-                pending.push((entry.plugin, root, expanded.as_str(), *needs_fs, compiled));
+            for pattern in &entry.patterns {
+                pending.push((entry.plugin, root, pattern));
             }
         }
     }
 
     let hits: Vec<(PathBuf, &'a dyn Plugin)> = pending
         .par_iter()
-        .flat_map_iter(|&(plugin, root, expanded, needs_fs, compiled)| {
-            let paths = match candidate_index {
-                // A pattern under a non-allowlisted hidden directory
-                // (e.g. `.config/prisma.ts`) is never descended by the
-                // discovery walk, so it cannot be in the in-memory
-                // index; probe the filesystem for those few patterns
-                // even on the fast path so they stay discoverable.
-                Some(index) if !needs_fs => match_compiled_pattern_in_index(root, compiled, index),
-                _ => discover_pattern_matches(root.path, expanded),
+        .flat_map_iter(|&(plugin, root, (index, compiled))| {
+            let paths = match index {
+                Some(index) => match_compiled_pattern_in_index(root, compiled, index),
+                None => match_compiled_pattern_on_disk(root, compiled),
             };
             paths
                 .into_iter()
@@ -848,6 +831,18 @@ struct ConfigSearchRoot<'a> {
     path: &'a Path,
     /// The file names that the candidate index holds directly in `path`.
     names: Option<&'a FxHashSet<OsString>>,
+    /// All wildcard patterns at this root share one directory scope check.
+    can_list: OnceLock<bool>,
+}
+
+impl<'a> ConfigSearchRoot<'a> {
+    fn new(path: &'a Path, index: Option<&'a ConfigCandidateIndex>) -> Self {
+        Self {
+            path,
+            names: index.and_then(|index| index.names_in_dir(path)),
+            can_list: OnceLock::new(),
+        }
+    }
 }
 
 fn match_compiled_pattern_in_index(
@@ -883,10 +878,6 @@ fn match_compiled_pattern_in_index(
     }
 }
 
-/// In-memory equivalent of [`discover_pattern_matches`], resolving `pattern`
-/// against `index` instead of the filesystem. Mirrors that function's structure
-/// arm-for-arm (plain path, `**/` strip, parent/glob split) so the two produce
-/// identical hits for any file the index contains.
 #[cfg(test)]
 fn match_pattern_in_index(
     root: &Path,
@@ -894,59 +885,82 @@ fn match_pattern_in_index(
     index: &ConfigCandidateIndex,
 ) -> Vec<PathBuf> {
     let compiled = compile_config_pattern(pattern);
-    let root = ConfigSearchRoot {
-        path: root,
-        names: index.names_in_dir(root),
-    };
+    let root = ConfigSearchRoot::new(root, Some(index));
     match_compiled_pattern_in_index(&root, &compiled, index)
 }
 
+#[cfg(test)]
 fn discover_pattern_matches(root: &Path, pattern: &str) -> Vec<PathBuf> {
-    if !pattern_has_glob(pattern) {
-        let path = root.join(pattern);
-        return if crate::discover::project_read::is_project_file(root, &path) {
-            vec![path]
-        } else {
-            Vec::new()
-        };
-    }
-
-    if let Some(stripped) = pattern.strip_prefix("**/") {
-        return discover_pattern_matches(root, stripped);
-    }
-
-    let (dir, file_pattern) = match pattern.rsplit_once('/') {
-        Some((parent, file_pattern)) if !pattern_has_glob(parent) => {
-            (root.join(parent), file_pattern)
-        }
-        Some(_) => return Vec::new(),
-        None => (root.to_path_buf(), pattern),
-    };
-
-    scan_dir_for_pattern(root, &dir, file_pattern)
+    match_compiled_pattern_on_disk(
+        &ConfigSearchRoot::new(root, None),
+        &compile_config_pattern(pattern),
+    )
 }
 
-fn scan_dir_for_pattern(root: &Path, dir: &Path, file_pattern: &str) -> Vec<PathBuf> {
-    // The caller probes each pattern at every search root, and most roots do
-    // not have the directory. One stat rules it out. The scope check of
-    // `read_project_dir` resolves the full path of the root and of `dir`,
-    // which costs one system call per path component.
-    if !dir.is_dir() {
-        return Vec::new();
+fn match_compiled_pattern_on_disk(
+    root: &ConfigSearchRoot<'_>,
+    compiled: &CompiledConfigPattern,
+) -> Vec<PathBuf> {
+    match compiled {
+        CompiledConfigPattern::ExactRoot(name) | CompiledConfigPattern::ExactNested(name) => {
+            let path = root.path.join(name);
+            if crate::discover::project_read::is_project_file(root.path, &path) {
+                vec![path]
+            } else {
+                Vec::new()
+            }
+        }
+        CompiledConfigPattern::DirGlob { parent, matcher } => {
+            scan_dir_for_pattern(root, parent.as_deref(), matcher)
+        }
+        CompiledConfigPattern::Empty => Vec::new(),
     }
-    let compiled = globset::Glob::new(file_pattern).ok();
-    let Some(matcher) = compiled.and_then(|g| fallow_config::try_compile_matcher(&g).ok()) else {
-        return Vec::new();
-    };
-    let Some(entries) = crate::discover::project_read::read_project_dir(root, dir) else {
-        return Vec::new();
+}
+
+fn scan_dir_for_pattern(
+    root: &ConfigSearchRoot<'_>,
+    parent: Option<&str>,
+    matcher: &fallow_config::PathMatcher,
+) -> Vec<PathBuf> {
+    use crate::discover::project_read::{
+        is_inside_scope, is_project_file, read_project_dir, with_listed_dir_entries,
     };
 
+    // A shared listing can cross search roots. Check the directory before
+    // the first lookup, even when another root already read its names.
+    let nested = parent.map(|name| root.path.join(name));
+    let dir = nested.as_deref().unwrap_or(root.path);
+    let can_list = || dir.is_dir() && is_inside_scope(root.path, dir);
+    let allowed = if nested.is_some() {
+        can_list()
+    } else {
+        *root.can_list.get_or_init(can_list)
+    };
+    if !allowed {
+        return Vec::new();
+    }
+
+    let match_name = |name: &OsStr| {
+        if !matcher.is_match(Path::new(name)) {
+            return None;
+        }
+        let path = dir.join(name);
+        is_project_file(root.path, &path).then_some(path)
+    };
+    if let Some(paths) = with_listed_dir_entries(dir, |entries| {
+        entries
+            .iter()
+            .filter_map(|entry| match_name(OsStr::new(entry.name.as_ref())))
+            .collect()
+    }) {
+        return paths;
+    }
+    let Some(entries) = read_project_dir(root.path, dir) else {
+        return Vec::new();
+    };
     entries
         .filter_map(Result::ok)
-        .filter(|entry| matcher.is_match(std::path::Path::new(&entry.file_name())))
-        .map(|entry| entry.path())
-        .filter(|path| crate::discover::project_read::is_project_file(root, path))
+        .filter_map(|entry| match_name(&entry.file_name()))
         .collect()
 }
 
@@ -1611,6 +1625,26 @@ mod tests {
                 root.display()
             );
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn glob_probe_reuses_the_listing_and_checks_each_file() {
+        use crate::discover::project_read::{ListingScope, guarded_dir_reads_for_test};
+
+        let base = tempfile::tempdir().unwrap();
+        let root = base.path().join("project");
+        std::fs::create_dir_all(root.join("webpack.dir")).unwrap();
+        let config = root.join("webpack.prod.js");
+        std::fs::write(&config, "").unwrap();
+        let outside = base.path().join("outside.js");
+        std::fs::write(&outside, "").unwrap();
+        std::os::unix::fs::symlink(outside, root.join("webpack.link.js")).unwrap();
+
+        let _scope = ListingScope::enter();
+        let before = guarded_dir_reads_for_test();
+        assert_eq!(discover_pattern_matches(&root, "**/webpack.*"), [config]);
+        assert_eq!(guarded_dir_reads_for_test(), before);
     }
 
     #[test]
