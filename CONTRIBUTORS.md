@@ -118,6 +118,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [jafern14](https://github.com/jafern14)
 - [james2doyle](https://github.com/james2doyle)
 - [JasonHassold](https://github.com/JasonHassold)
+- [jay23606](https://github.com/jay23606)
 - [Jerc92](https://github.com/Jerc92)
 - [Jgordon-pencilwrench](https://github.com/Jgordon-pencilwrench)
 - [jleifeld](https://github.com/jleifeld)
