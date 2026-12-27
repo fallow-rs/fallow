@@ -174,7 +174,6 @@ fn write_test_harness_profile(out: &mut String, report: &DuplicationReport, root
     if profile.clone_groups.is_empty() && profile.near_clone_groups.is_empty() {
         return;
     }
-    let rel = |p: &Path| normalize_uri(&relative_path(p, root).display().to_string());
     out.push_str("\n### Test Harness Duplication (report-only, non-gating)\n\n");
     if !profile.clone_groups.is_empty() {
         let _ = write!(
@@ -187,7 +186,7 @@ fn write_test_harness_profile(out: &mut String, report: &DuplicationReport, root
             plural(profile.stats.files_with_clones),
         );
         for (i, group) in profile.clone_groups.iter().enumerate() {
-            write_test_harness_group(out, "Test clone group", i + 1, group, &rel);
+            write_advisory_group(out, "Test clone group", i + 1, group, root);
         }
     }
     if !profile.near_clone_groups.is_empty() {
@@ -198,17 +197,17 @@ fn write_test_harness_profile(out: &mut String, report: &DuplicationReport, root
             if count == 1 { "" } else { "es" },
         );
         for (i, group) in profile.near_clone_groups.iter().enumerate() {
-            write_test_harness_group(out, "Test near match", i + 1, group, &rel);
+            write_advisory_group(out, "Test near match", i + 1, group, root);
         }
     }
 }
 
-fn write_test_harness_group(
+fn write_advisory_group(
     out: &mut String,
     label: &str,
     ordinal: usize,
     group: &fallow_types::duplication::CloneGroup,
-    rel: &impl Fn(&Path) -> String,
+    root: &Path,
 ) {
     let instance_count = group.instances.len();
     let drifted = if group.drifted { ", drifted" } else { "" };
@@ -219,7 +218,7 @@ fn write_test_harness_group(
         plural(instance_count)
     );
     for instance in &group.instances {
-        let relative = rel(&instance.file);
+        let relative = normalize_uri(&relative_path(&instance.file, root).display().to_string());
         let location = format!("{relative}:{}-{}", instance.start_line, instance.end_line);
         let _ = writeln!(out, "- {}", markdown_code_span(&location));
     }
