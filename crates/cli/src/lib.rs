@@ -29,6 +29,8 @@ mod baselines;
 mod exit_code_tests;
 #[cfg(test)]
 mod http_contract_tests;
+#[cfg(test)]
+mod option_contract_tests;
 /// Re-exported for integration tests so they hash reusable-cache roots through
 /// the exact production path (`dunce` canonicalization + platform path-identity
 /// bytes) rather than an approximation that diverges on Windows.

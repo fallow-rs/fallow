@@ -1,0 +1,1395 @@
+{
+  "schema_version": 1,
+  "description": "Shared named option flags, parameters, fields, keys, and settings supported by three or more Fallow hosts (cli, mcp, napi, lsp, vscode), excluding positional targets and route discriminators. Each host entry either names the host-specific binding or records an explicit unsupported_reason.",
+  "hosts": ["cli", "mcp", "napi", "lsp", "vscode"],
+  "unsupported_shape": "An omitted host entry is an object with a single non-empty string field `unsupported_reason`.",
+  "options": [
+    {
+      "id": "allow_remote_extends",
+      "type": "boolean",
+      "doc": "Allow trusted config files to extend HTTPS URLs.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--allow-remote-extends", "env": null },
+        "mcp": { "param": "allow_remote_extends" },
+        "napi": { "field": "allowRemoteExtends" },
+        "lsp": { "key": "allowRemoteExtends" },
+        "vscode": { "setting": "fallow.allowRemoteExtends" }
+      }
+    },
+    {
+      "id": "audit_base",
+      "type": "string",
+      "doc": "Compare changed files in audit against this git ref.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--changed-since", "alias": "--base", "env": "FALLOW_AUDIT_BASE" },
+        "mcp": { "param": "base" },
+        "napi": { "field": "base" },
+        "lsp": { "unsupported_reason": "LSP analyzes the workspace against changedSince rather than running git audit." },
+        "vscode": { "unsupported_reason": "VS Code forwards fallow.changedSince to audit rather than exposing a separate audit base setting." }
+      }
+    },
+    {
+      "id": "audit_css",
+      "type": "boolean",
+      "doc": "Enable or disable styling analytics in audit.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--no-css", "env": null, "inverted": true },
+        "mcp": { "param": "css" },
+        "napi": { "field": "css" },
+        "lsp": { "unsupported_reason": "LSP does not run audit." },
+        "vscode": { "unsupported_reason": "VS Code defers styling analytics in audit to the project config." }
+      }
+    },
+    {
+      "id": "audit_css_deep",
+      "type": "boolean",
+      "doc": "Enable project-wide styling reachability narrowed to changed files in audit.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--css-deep", "negated_flag": "--no-css-deep", "env": null },
+        "mcp": { "param": "css_deep" },
+        "napi": { "field": "cssDeep" },
+        "lsp": { "unsupported_reason": "LSP does not run audit." },
+        "vscode": { "unsupported_reason": "VS Code defers deep CSS reachability in audit to the project config." }
+      }
+    },
+    {
+      "id": "audit_gate",
+      "type": "enum",
+      "values": ["new-only", "all"],
+      "doc": "Select which findings affect the audit verdict.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--gate", "env": null },
+        "mcp": { "param": "gate" },
+        "napi": { "field": "gate" },
+        "lsp": { "unsupported_reason": "LSP does not compute audit verdicts." },
+        "vscode": { "setting": "fallow.audit.gate" }
+      }
+    },
+    {
+      "id": "audit_gate_test_files",
+      "type": "boolean",
+      "doc": "Gate complexity findings in test files like findings in other files during audit.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--gate-test-files", "negated_flag": "--no-gate-test-files", "env": null },
+        "mcp": { "param": "gate_test_files" },
+        "napi": { "field": "gateTestFiles" },
+        "lsp": { "unsupported_reason": "LSP does not compute audit verdicts." },
+        "vscode": { "unsupported_reason": "VS Code defers test-file gating in audit to the project config." }
+      }
+    },
+    {
+      "id": "audit_worsened",
+      "type": "enum",
+      "values": ["warn", "error", "off"],
+      "doc": "Select how a worsened complexity finding affects the audit verdict.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--worsened", "env": null },
+        "mcp": { "param": "worsened" },
+        "napi": { "field": "worsened" },
+        "lsp": { "unsupported_reason": "LSP does not compute audit verdicts." },
+        "vscode": { "setting": "fallow.audit.worsened" }
+      }
+    },
+    {
+      "id": "baseline",
+      "type": "string",
+      "doc": "Compare findings against a saved baseline file.",
+      "commands": ["dead-code", "architecture", "duplication", "health"],
+      "hosts": {
+        "cli": { "flag": "--baseline", "env": null },
+        "mcp": { "param": "baseline" },
+        "napi": { "field": "baseline" },
+        "lsp": { "unsupported_reason": "LSP reads committed baselines from the project config file." },
+        "vscode": { "unsupported_reason": "VS Code uses the project config baselines section." }
+      }
+    },
+    {
+      "id": "changed_since",
+      "type": "string",
+      "doc": "Report only findings in files changed since this git ref.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "security",
+        "similar-code",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--changed-since", "alias": "--base", "env": null },
+        "mcp": { "param": "changed_since" },
+        "napi": { "field": "changedSince" },
+        "lsp": { "key": "changedSince" },
+        "vscode": { "setting": "fallow.changedSince" }
+      }
+    },
+    {
+      "id": "changed_workspaces",
+      "type": "string",
+      "doc": "Scope output to workspaces changed since this git ref.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "fix",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--changed-workspaces", "env": null },
+        "mcp": {
+          "param": "changed_workspaces",
+          "omitted_commands": {
+            "combined": "MCP analyze combined scopes workspaces with workspace and changed_since.",
+            "dead-code": "MCP analyze dead-code scopes workspaces with workspace and changed_since.",
+            "architecture": "MCP analyze architecture scopes workspaces with workspace and changed_since.",
+            "duplication": "MCP analyze duplication scopes workspaces with workspace and changed_since.",
+            "health": "MCP analyze health scopes workspaces with workspace and changed_since.",
+            "flags": "MCP analyze flags scopes workspaces with workspace.",
+            "audit": "MCP audit scopes workspaces with workspace and base.",
+            "fix": "MCP fix scopes workspaces with workspace.",
+            "project-suppressions": "MCP project suppressions scopes workspaces with workspace and changed_since."
+          }
+        },
+        "napi": { "field": "changedWorkspaces" },
+        "lsp": { "unsupported_reason": "LSP scopes files with changedSince rather than workspace diffs." },
+        "vscode": { "unsupported_reason": "VS Code selects one workspace interactively or via fallow.workspace." }
+      }
+    },
+    {
+      "id": "churn_file",
+      "type": "string",
+      "doc": "Import change history from a fallow-churn/v1 file for hotspots, ownership, and targets.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--churn-file", "env": null },
+        "mcp": { "param": "churn_file" },
+        "napi": { "field": "churnFile" },
+        "lsp": { "unsupported_reason": "LSP does not compute git churn hotspots." },
+        "vscode": { "unsupported_reason": "VS Code reads git history directly for the Health view." }
+      }
+    },
+    {
+      "id": "code_config",
+      "type": "enum",
+      "values": ["allow", "deny"],
+      "doc": "Set the execution policy for JavaScript and TypeScript code config files.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--code-config", "env": "FALLOW_CODE_CONFIG" },
+        "mcp": { "unsupported_reason": "MCP inherits FALLOW_CODE_CONFIG from the host environment instead of accepting per-request opt-ins." },
+        "napi": { "field": "codeConfig" },
+        "lsp": { "key": "codeConfig" },
+        "vscode": { "setting": "fallow.codeConfig" }
+      }
+    },
+    {
+      "id": "complexity",
+      "type": "boolean",
+      "doc": "Show only complexity findings for functions that exceed thresholds.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--complexity", "env": null },
+        "mcp": { "param": "complexity" },
+        "napi": { "field": "complexity" },
+        "lsp": { "unsupported_reason": "LSP publishes complexity lenses for open documents without section selectors." },
+        "vscode": { "unsupported_reason": "VS Code shows all Health view sections under fallow.health.enabled." }
+      }
+    },
+    {
+      "id": "complexity_breakdown",
+      "type": "boolean",
+      "doc": "Include per-decision-point complexity weights on each complexity finding.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--complexity-breakdown", "env": null },
+        "mcp": { "param": "complexity_breakdown" },
+        "napi": { "field": "complexityBreakdown" },
+        "lsp": { "unsupported_reason": "VS Code requests breakdown data via fallow health --complexity-breakdown." },
+        "vscode": { "setting": "fallow.complexity.breakdownEnabled" }
+      }
+    },
+    {
+      "id": "config",
+      "type": "string",
+      "doc": "Path to a Fallow configuration file.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--config", "env": null },
+        "mcp": { "param": "config" },
+        "napi": { "field": "configPath" },
+        "lsp": { "key": "configPath" },
+        "vscode": { "setting": "fallow.configPath" }
+      }
+    },
+    {
+      "id": "coverage",
+      "type": "string",
+      "doc": "Path to Istanbul or V8 coverage data for measured per-function CRAP scores.",
+      "commands": ["health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--coverage", "env": "FALLOW_COVERAGE" },
+        "mcp": { "param": "coverage" },
+        "napi": { "field": "coverage" },
+        "lsp": { "unsupported_reason": "LSP does not compute CRAP scores from test coverage files." },
+        "vscode": { "unsupported_reason": "VS Code reads health.coverage from the project config." }
+      }
+    },
+    {
+      "id": "coverage_gaps",
+      "type": "boolean",
+      "doc": "Show only static test coverage gaps for files and exports without test paths.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--coverage-gaps", "env": null },
+        "mcp": { "param": "coverage_gaps" },
+        "napi": { "field": "coverageGaps" },
+        "lsp": { "unsupported_reason": "LSP does not compute health section views." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a separate coverage-gaps toggle." }
+      }
+    },
+    {
+      "id": "coverage_root",
+      "type": "string",
+      "doc": "Absolute path prefix to strip from coverage file paths before matching.",
+      "commands": ["health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--coverage-root", "env": "FALLOW_COVERAGE_ROOT" },
+        "mcp": { "param": "coverage_root" },
+        "napi": { "field": "coverageRoot" },
+        "lsp": { "unsupported_reason": "LSP does not compute CRAP scores from test coverage files." },
+        "vscode": { "unsupported_reason": "VS Code reads health.coverageRoot from the project config." }
+      }
+    },
+    {
+      "id": "css",
+      "type": "boolean",
+      "doc": "Include structural CSS metrics in the health report.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--css", "env": null },
+        "mcp": { "param": "css" },
+        "napi": { "field": "css" },
+        "lsp": { "unsupported_reason": "LSP does not report health CSS metrics." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a CSS metrics toggle in the Health view." }
+      }
+    },
+    {
+      "id": "dead_code_baseline",
+      "type": "string",
+      "doc": "Compare dead-code findings in audit against a saved baseline file.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--dead-code-baseline", "env": null },
+        "mcp": { "param": "dead_code_baseline" },
+        "napi": { "field": "deadCodeBaseline" },
+        "lsp": { "unsupported_reason": "LSP does not run audit." },
+        "vscode": { "unsupported_reason": "VS Code reads baselines.deadCode from the project config." }
+      }
+    },
+    {
+      "id": "duplication_baseline",
+      "type": "string",
+      "doc": "Compare clone groups in audit against a saved baseline file.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--duplication-baseline", "env": null },
+        "mcp": { "param": "duplication_baseline" },
+        "napi": { "field": "duplicationBaseline" },
+        "lsp": { "unsupported_reason": "LSP does not run audit." },
+        "vscode": { "unsupported_reason": "VS Code reads baselines.duplication from the project config." }
+      }
+    },
+    {
+      "id": "duplication_cross_language",
+      "type": "boolean",
+      "doc": "Strip TypeScript type annotations to match clones across TS and JS files.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--cross-language", "env": null },
+        "mcp": { "param": "cross_language" },
+        "napi": { "field": "crossLanguage" },
+        "lsp": { "key": "duplication.crossLanguage" },
+        "vscode": { "setting": "fallow.duplication.crossLanguage" }
+      }
+    },
+    {
+      "id": "duplication_ignore_imports",
+      "type": "boolean",
+      "doc": "Exclude imports, re-exports, and top-level static require bindings from clone detection.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--ignore-imports", "negated_flag": "--no-ignore-imports", "env": null },
+        "mcp": { "param": "ignore_imports" },
+        "napi": { "field": "ignoreImports" },
+        "lsp": { "key": "duplication.ignoreImports" },
+        "vscode": { "setting": "fallow.duplication.ignoreImports" }
+      }
+    },
+    {
+      "id": "duplication_ignore_symlinks",
+      "type": "boolean",
+      "doc": "Exclude files and directories reached through symlinks from clone detection.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--ignore-symlinks", "negated_flag": "--no-ignore-symlinks", "env": null },
+        "mcp": { "param": "ignore_symlinks" },
+        "napi": { "field": "ignoreSymlinks" },
+        "lsp": { "key": "duplication.ignoreSymlinks" },
+        "vscode": { "setting": "fallow.duplication.ignoreSymlinks" }
+      }
+    },
+    {
+      "id": "duplication_min_lines",
+      "type": "integer",
+      "doc": "Minimum line count for a clone group.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--min-lines", "env": null },
+        "mcp": { "param": "min_lines" },
+        "napi": { "field": "minLines" },
+        "lsp": { "key": "duplication.minLines" },
+        "vscode": { "setting": "fallow.duplication.minLines" }
+      }
+    },
+    {
+      "id": "duplication_min_occurrences",
+      "type": "integer",
+      "doc": "Minimum number of instances before reporting a clone group.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--min-occurrences", "env": null },
+        "mcp": { "param": "min_occurrences" },
+        "napi": { "field": "minOccurrences" },
+        "lsp": { "key": "duplication.minOccurrences" },
+        "vscode": { "setting": "fallow.duplication.minOccurrences" }
+      }
+    },
+    {
+      "id": "duplication_min_tokens",
+      "type": "integer",
+      "doc": "Minimum token count for a clone group.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--min-tokens", "env": null },
+        "mcp": { "param": "min_tokens" },
+        "napi": { "field": "minTokens" },
+        "lsp": { "key": "duplication.minTokens" },
+        "vscode": { "setting": "fallow.duplication.minTokens" }
+      }
+    },
+    {
+      "id": "duplication_mode",
+      "type": "enum",
+      "values": ["exact", "structural", "loose"],
+      "doc": "Select the duplication detection mode.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--mode", "env": null },
+        "mcp": { "param": "mode" },
+        "napi": { "field": "mode" },
+        "lsp": { "key": "duplication.mode" },
+        "vscode": { "setting": "fallow.duplication.mode" }
+      }
+    },
+    {
+      "id": "duplication_near",
+      "type": "boolean",
+      "doc": "Enable function-scoped near-miss clone detection.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--near", "env": null },
+        "mcp": { "param": "near" },
+        "napi": { "field": "near" },
+        "lsp": { "key": "duplication.near" },
+        "vscode": { "setting": "fallow.duplication.near" }
+      }
+    },
+    {
+      "id": "duplication_skip_local",
+      "type": "boolean",
+      "doc": "Report only clone groups with instances in two or more directories.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--skip-local", "env": null },
+        "mcp": { "param": "skip_local" },
+        "napi": { "field": "skipLocal" },
+        "lsp": { "key": "duplication.skipLocal" },
+        "vscode": { "setting": "fallow.duplication.skipLocal" }
+      }
+    },
+    {
+      "id": "duplication_test_profile",
+      "type": "enum",
+      "values": ["standard", "report-only"],
+      "doc": "Select the reporting and gating profile for test-only clone groups.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--test-profile", "env": null },
+        "mcp": { "param": "test_profile" },
+        "napi": { "field": "testProfile" },
+        "lsp": { "unsupported_reason": "LSP defers test-only duplication profile to the project config." },
+        "vscode": { "unsupported_reason": "VS Code defers test-only duplication profile to the project config." }
+      }
+    },
+    {
+      "id": "duplication_threshold",
+      "type": "number",
+      "doc": "Maximum duplication percentage before the duplication gate fails.",
+      "commands": ["duplication"],
+      "hosts": {
+        "cli": { "flag": "--threshold", "env": null },
+        "mcp": { "param": "threshold" },
+        "napi": { "field": "threshold" },
+        "lsp": { "key": "duplication.threshold" },
+        "vscode": { "setting": "fallow.duplication.threshold" }
+      }
+    },
+    {
+      "id": "effort",
+      "type": "enum",
+      "values": ["low", "medium", "high"],
+      "doc": "Filter refactoring targets by effort level.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--effort", "env": null },
+        "mcp": { "param": "effort" },
+        "napi": { "field": "effort" },
+        "lsp": { "unsupported_reason": "LSP does not list refactoring targets." },
+        "vscode": { "unsupported_reason": "VS Code shows all refactoring targets in the Health view." }
+      }
+    },
+    {
+      "id": "explain_skipped",
+      "type": "boolean",
+      "doc": "Include per-pattern counts of skipped files.",
+      "commands": ["duplication", "audit"],
+      "hosts": {
+        "cli": { "flag": "--explain-skipped", "env": null },
+        "mcp": { "param": "explain_skipped" },
+        "napi": { "field": "explainSkipped" },
+        "lsp": { "unsupported_reason": "LSP publishes editor diagnostics rather than skip-count summaries." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a skipped-file explanation toggle." }
+      }
+    },
+    {
+      "id": "fail_on_findings",
+      "type": "boolean",
+      "doc": "Promote warnings to errors and fail on any clone group or security candidate.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "audit",
+        "security"
+      ],
+      "hosts": {
+        "cli": { "flag": "--fail-on-findings", "env": null },
+        "mcp": { "param": "fail_on_findings" },
+        "napi": { "field": "failOnFindings" },
+        "lsp": { "unsupported_reason": "LSP reports diagnostics without process exit gates." },
+        "vscode": { "unsupported_reason": "VS Code displays findings without process exit gates." }
+      }
+    },
+    {
+      "id": "fail_on_regression",
+      "type": "boolean",
+      "doc": "Fail if finding counts increase beyond tolerance compared to a regression baseline.",
+      "commands": ["dead-code"],
+      "hosts": {
+        "cli": { "flag": "--fail-on-regression", "env": null },
+        "mcp": { "param": "fail_on_regression" },
+        "napi": { "field": "failOnRegression" },
+        "lsp": { "unsupported_reason": "LSP does not run regression-count CI gates." },
+        "vscode": { "unsupported_reason": "VS Code does not run regression-count CI gates." }
+      }
+    },
+    {
+      "id": "file_scores",
+      "type": "boolean",
+      "doc": "Show only per-file health scores.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--file-scores", "env": null },
+        "mcp": { "param": "file_scores" },
+        "napi": { "field": "fileScores" },
+        "lsp": { "unsupported_reason": "LSP does not compute per-file health score tables." },
+        "vscode": { "unsupported_reason": "VS Code shows all Health view sections under fallow.health.enabled." }
+      }
+    },
+    {
+      "id": "files",
+      "type": "string_list",
+      "doc": "Report only findings in the specified project-relative files.",
+      "commands": [
+        "dead-code",
+        "architecture",
+        "security",
+        "similar-code",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--file", "env": null },
+        "mcp": { "param": "files" },
+        "napi": { "field": "files" },
+        "lsp": { "unsupported_reason": "LSP publishes diagnostics for open documents automatically." },
+        "vscode": { "unsupported_reason": "VS Code filters diagnostics by the open workspace and active editor." }
+      }
+    },
+    {
+      "id": "finding_ids",
+      "type": "string_list",
+      "doc": "Report only findings that match these finding_id values.",
+      "commands": ["dead-code", "architecture"],
+      "hosts": {
+        "cli": { "flag": "--finding-id", "env": null },
+        "mcp": {
+          "param": "finding_ids",
+          "omitted_commands": {
+            "architecture": "MCP architecture does not expose finding_ids."
+          }
+        },
+        "napi": { "field": "findingIds" },
+        "lsp": { "unsupported_reason": "LSP publishes full document diagnostics rather than finding-id queries." },
+        "vscode": { "unsupported_reason": "VS Code copies finding IDs from diagnostics rather than querying by ID." }
+      }
+    },
+    {
+      "id": "findings_gate",
+      "type": "boolean",
+      "doc": "Enforce default findings gates.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "audit",
+        "security"
+      ],
+      "hosts": {
+        "cli": { "flag": "--no-findings-gate", "env": null, "inverted": true },
+        "mcp": { "param": "findings_gate" },
+        "napi": { "field": "findingsGate" },
+        "lsp": { "unsupported_reason": "LSP reports diagnostics without process exit gates." },
+        "vscode": { "unsupported_reason": "VS Code displays findings without process exit gates." }
+      }
+    },
+    {
+      "id": "group",
+      "type": "string_list",
+      "doc": "Keep only matching groups from a grouped health run.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--group", "env": null },
+        "mcp": { "param": "group", "wire_type": "string" },
+        "napi": { "field": "group", "wire_type": "string" },
+        "lsp": { "unsupported_reason": "LSP does not group health reports." },
+        "vscode": { "unsupported_reason": "VS Code does not filter health views by group key." }
+      }
+    },
+    {
+      "id": "group_by",
+      "type": "enum",
+      "values": ["owner", "directory", "package", "section"],
+      "doc": "Group findings by owner, directory, workspace package, or GitLab CODEOWNERS section.",
+      "commands": ["dead-code", "architecture", "duplication", "health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--group-by", "env": null },
+        "mcp": { "param": "group_by" },
+        "napi": { "field": "groupBy" },
+        "lsp": { "unsupported_reason": "LSP publishes per-file editor diagnostics without report grouping." },
+        "vscode": { "unsupported_reason": "VS Code groups findings by sidebar view and file path." }
+      }
+    },
+    {
+      "id": "health_baseline",
+      "type": "string",
+      "doc": "Compare health findings in audit against a saved baseline file.",
+      "commands": ["audit"],
+      "hosts": {
+        "cli": { "flag": "--health-baseline", "env": null },
+        "mcp": { "param": "health_baseline" },
+        "napi": { "field": "healthBaseline" },
+        "lsp": { "unsupported_reason": "LSP does not run audit." },
+        "vscode": { "unsupported_reason": "VS Code reads baselines.health from the project config." }
+      }
+    },
+    {
+      "id": "hotspots",
+      "type": "boolean",
+      "doc": "Show files that are both complex and frequently changed in git history.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--hotspots", "env": null },
+        "mcp": { "param": "hotspots" },
+        "napi": { "field": "hotspots" },
+        "lsp": { "unsupported_reason": "LSP does not compute git churn hotspots." },
+        "vscode": { "setting": "fallow.health.hotspots" }
+      }
+    },
+    {
+      "id": "include_entry_exports",
+      "type": "boolean",
+      "doc": "Report unused exports in entry points instead of marking them as used.",
+      "commands": ["combined", "dead-code", "audit"],
+      "hosts": {
+        "cli": { "flag": "--include-entry-exports", "env": null },
+        "mcp": { "param": "include_entry_exports" },
+        "napi": { "field": "includeEntryExports" },
+        "lsp": { "unsupported_reason": "LSP reads includeEntryExports from the project config file." },
+        "vscode": { "unsupported_reason": "VS Code reads includeEntryExports from the project config file." }
+      }
+    },
+    {
+      "id": "inspect_churn",
+      "type": "boolean",
+      "doc": "Include git churn metrics for the inspected target file.",
+      "commands": ["inspect"],
+      "hosts": {
+        "cli": { "flag": "--churn", "env": null },
+        "mcp": { "param": "include_churn" },
+        "napi": { "field": "includeChurn" },
+        "lsp": { "unsupported_reason": "LSP does not run inspect target bundles." },
+        "vscode": { "unsupported_reason": "VS Code invokes inspect with default options." }
+      }
+    },
+    {
+      "id": "inspect_symbol_chain",
+      "type": "boolean",
+      "doc": "Include a syntactic call chain in the inspect target report.",
+      "commands": ["inspect"],
+      "hosts": {
+        "cli": { "flag": "--symbol-chain", "env": null },
+        "mcp": { "param": "symbol_chain" },
+        "napi": { "field": "symbolChain" },
+        "lsp": { "unsupported_reason": "LSP does not run inspect target bundles." },
+        "vscode": { "unsupported_reason": "VS Code invokes inspect with default options." }
+      }
+    },
+    {
+      "id": "max_cognitive",
+      "type": "integer",
+      "doc": "Override the maximum cognitive complexity threshold.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--max-cognitive", "env": null },
+        "mcp": { "param": "max_cognitive" },
+        "napi": { "field": "maxCognitive" },
+        "lsp": { "unsupported_reason": "LSP reads health.maxCognitive from the project config." },
+        "vscode": { "unsupported_reason": "VS Code reads health.maxCognitive from the project config." }
+      }
+    },
+    {
+      "id": "max_crap",
+      "type": "number",
+      "doc": "Override the maximum CRAP score threshold.",
+      "commands": ["health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--max-crap", "env": null },
+        "mcp": { "param": "max_crap" },
+        "napi": { "field": "maxCrap" },
+        "lsp": { "unsupported_reason": "LSP reads health.maxCrap from the project config." },
+        "vscode": { "unsupported_reason": "VS Code reads health.maxCrap from the project config." }
+      }
+    },
+    {
+      "id": "max_cyclomatic",
+      "type": "integer",
+      "doc": "Override the maximum cyclomatic complexity threshold.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--max-cyclomatic", "env": null },
+        "mcp": { "param": "max_cyclomatic" },
+        "napi": { "field": "maxCyclomatic" },
+        "lsp": { "unsupported_reason": "LSP reads health.maxCyclomatic from the project config." },
+        "vscode": { "unsupported_reason": "VS Code reads health.maxCyclomatic from the project config." }
+      }
+    },
+    {
+      "id": "max_file_lines",
+      "type": "integer",
+      "doc": "Override the maximum physical lines per file threshold.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--max-file-lines", "env": null },
+        "mcp": { "param": "max_file_lines" },
+        "napi": { "field": "maxFileLines" },
+        "lsp": { "unsupported_reason": "LSP reads health.maxFileLines from the project config." },
+        "vscode": { "unsupported_reason": "VS Code reads health.maxFileLines from the project config." }
+      }
+    },
+    {
+      "id": "min_commits",
+      "type": "integer",
+      "doc": "Minimum commit count for a file to appear in hotspot rankings.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--min-commits", "env": null },
+        "mcp": { "param": "min_commits" },
+        "napi": { "field": "minCommits" },
+        "lsp": { "unsupported_reason": "LSP does not compute git churn hotspots." },
+        "vscode": { "unsupported_reason": "VS Code uses the default hotspot commit threshold." }
+      }
+    },
+    {
+      "id": "min_score",
+      "type": "number",
+      "doc": "Fail if the project health score is below this threshold.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--min-score", "env": null },
+        "mcp": { "param": "min_score" },
+        "napi": { "field": "minScore" },
+        "lsp": { "unsupported_reason": "LSP reports diagnostics without health score gates." },
+        "vscode": { "unsupported_reason": "VS Code shows the health score without a failure gate." }
+      }
+    },
+    {
+      "id": "min_severity",
+      "type": "enum",
+      "values": ["moderate", "high", "critical"],
+      "doc": "Fail only on health findings at or above this severity.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--min-severity", "env": null },
+        "mcp": { "param": "min_severity" },
+        "napi": { "field": "minSeverity" },
+        "lsp": { "unsupported_reason": "LSP reports diagnostics without health severity gates." },
+        "vscode": { "unsupported_reason": "VS Code shows all health findings without a severity gate." }
+      }
+    },
+    {
+      "id": "no_baseline",
+      "type": "boolean",
+      "doc": "Ignore baseline files configured under the baselines config section.",
+      "commands": ["combined", "dead-code", "architecture", "duplication", "health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--no-baseline", "env": null },
+        "mcp": { "param": "no_baseline" },
+        "napi": { "field": "noBaseline" },
+        "lsp": { "unsupported_reason": "LSP uses the project config baselines section." },
+        "vscode": { "unsupported_reason": "VS Code uses the project config baselines section." }
+      }
+    },
+    {
+      "id": "no_cache",
+      "type": "boolean",
+      "doc": "Disable the incremental parse cache for this run.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--no-cache", "env": null },
+        "mcp": { "param": "no_cache" },
+        "napi": { "field": "noCache" },
+        "lsp": { "unsupported_reason": "LSP manages its own incremental in-memory cache across edits." },
+        "vscode": { "unsupported_reason": "VS Code relies on the LSP server incremental cache." }
+      }
+    },
+    {
+      "id": "no_package_baselines",
+      "type": "boolean",
+      "doc": "Ignore per-package refs configured under workspaces.changedSince.",
+      "commands": ["dead-code", "duplication"],
+      "hosts": {
+        "cli": { "flag": "--no-package-baselines", "env": "FALLOW_PACKAGE_BASELINES" },
+        "mcp": { "param": "no_package_baselines" },
+        "napi": { "field": "noPackageBaselines" },
+        "lsp": { "key": "packageBaselines", "inverted": true },
+        "vscode": { "setting": "fallow.packageBaselines", "inverted": true }
+      }
+    },
+    {
+      "id": "only_analyses",
+      "type": "string_list",
+      "doc": "Run only the listed analyses in combined or audit mode.",
+      "commands": ["combined", "audit"],
+      "hosts": {
+        "cli": { "flag": "--only-analyses", "env": null },
+        "mcp": { "param": "only_analyses" },
+        "napi": { "field": "onlyAnalyses" },
+        "lsp": { "unsupported_reason": "LSP selects diagnostic categories with the rules map." },
+        "vscode": { "unsupported_reason": "VS Code toggles views with per-view settings." }
+      }
+    },
+    {
+      "id": "only_rules",
+      "type": "string_list",
+      "doc": "Report only the listed rule codes or groups.",
+      "commands": ["dead-code", "architecture", "duplication", "health", "security"],
+      "hosts": {
+        "cli": { "flag": "--only-rules", "env": null },
+        "mcp": { "param": "only_rules" },
+        "napi": { "field": "onlyRules" },
+        "lsp": { "unsupported_reason": "LSP uses a per-rule boolean map in initializationOptions.rules." },
+        "vscode": { "unsupported_reason": "VS Code uses the fallow.rules boolean map to hide diagnostics." }
+      }
+    },
+    {
+      "id": "ownership",
+      "type": "boolean",
+      "doc": "Attach ownership metrics to hotspot entries.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--ownership", "env": null },
+        "mcp": { "param": "ownership" },
+        "napi": { "field": "ownership" },
+        "lsp": { "unsupported_reason": "LSP does not compute git ownership metrics." },
+        "vscode": { "unsupported_reason": "VS Code does not display hotspot ownership metrics." }
+      }
+    },
+    {
+      "id": "ownership_emails",
+      "type": "enum",
+      "values": ["raw", "handle", "anonymized"],
+      "doc": "Select the privacy mode for author emails emitted with ownership metrics.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--ownership-emails", "env": null },
+        "mcp": { "param": "ownership_email_mode" },
+        "napi": { "field": "ownershipEmails" },
+        "lsp": { "unsupported_reason": "LSP does not compute git ownership metrics." },
+        "vscode": { "unsupported_reason": "VS Code does not display hotspot ownership metrics." }
+      }
+    },
+    {
+      "id": "production",
+      "type": "boolean",
+      "doc": "Analyze only production code and exclude test, story, and dev files.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--production", "negated_flag": "--no-production", "env": "FALLOW_PRODUCTION" },
+        "mcp": {
+          "param": "production",
+          "omitted_commands": {
+            "duplication": "MCP duplication does not expose production mode."
+          }
+        },
+        "napi": { "field": "production" },
+        "lsp": { "key": "production" },
+        "vscode": { "setting": "fallow.production", "wire_type": "string" }
+      }
+    },
+    {
+      "id": "regression_baseline",
+      "type": "string",
+      "doc": "Path to the regression baseline file.",
+      "commands": ["dead-code"],
+      "hosts": {
+        "cli": { "flag": "--regression-baseline", "env": null },
+        "mcp": { "param": "regression_baseline" },
+        "napi": { "field": "regressionBaseline" },
+        "lsp": { "unsupported_reason": "LSP does not run regression-count CI gates." },
+        "vscode": { "unsupported_reason": "VS Code does not run regression-count CI gates." }
+      }
+    },
+    {
+      "id": "report_only",
+      "type": "boolean",
+      "doc": "Report findings and gate verdicts without failing the analysis.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security"
+      ],
+      "hosts": {
+        "cli": { "flag": "--report-only", "env": null },
+        "mcp": { "param": "report_only" },
+        "napi": { "field": "reportOnly" },
+        "lsp": { "unsupported_reason": "LSP reports diagnostics without process exit gates." },
+        "vscode": { "unsupported_reason": "VS Code displays findings without process exit gates." }
+      }
+    },
+    {
+      "id": "root",
+      "type": "string",
+      "doc": "Project root directory to analyze.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--root", "env": null },
+        "mcp": { "param": "root" },
+        "napi": { "field": "root" },
+        "lsp": { "unsupported_reason": "LSP receives the workspace root from InitializeParams.workspaceFolders or rootUri." },
+        "vscode": { "unsupported_reason": "VS Code supplies the workspace folder path automatically." }
+      }
+    },
+    {
+      "id": "runtime_coverage",
+      "type": "string",
+      "doc": "Path to a local V8 or Istanbul runtime coverage capture.",
+      "commands": ["health", "audit"],
+      "hosts": {
+        "cli": { "flag": "--runtime-coverage", "env": null },
+        "mcp": { "param": "runtime_coverage" },
+        "napi": { "unsupported_reason": "The Node addon has no runtime coverage sidecar provider." },
+        "lsp": { "unsupported_reason": "LSP does not load runtime coverage captures." },
+        "vscode": { "setting": "fallow.coverage.capturePath" }
+      }
+    },
+    {
+      "id": "score",
+      "type": "boolean",
+      "doc": "Show only the project health score and letter grade.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--score", "env": null },
+        "mcp": { "param": "score" },
+        "napi": { "field": "score" },
+        "lsp": { "unsupported_reason": "LSP does not compute the project health score." },
+        "vscode": { "unsupported_reason": "VS Code controls the health score bar with fallow.health.statusBar." }
+      }
+    },
+    {
+      "id": "security_candidates",
+      "type": "boolean",
+      "doc": "Include unverified matches from all enabled security categories for review.",
+      "commands": ["security"],
+      "hosts": {
+        "cli": { "flag": "--candidates", "env": null },
+        "mcp": { "param": "candidates" },
+        "napi": { "field": "candidates" },
+        "lsp": { "unsupported_reason": "LSP does not run the opt-in security scanner." },
+        "vscode": { "unsupported_reason": "VS Code toggles the Security Candidates view with fallow.security.enabled." }
+      }
+    },
+    {
+      "id": "security_gate",
+      "type": "enum",
+      "values": ["new", "newly-reachable"],
+      "doc": "Select the regression gate mode for security candidates.",
+      "commands": ["security"],
+      "hosts": {
+        "cli": { "flag": "--gate", "env": null },
+        "mcp": { "param": "gate" },
+        "napi": { "field": "gate" },
+        "lsp": { "unsupported_reason": "LSP does not run security regression gates." },
+        "vscode": { "unsupported_reason": "VS Code shows security candidates without a CI gate." }
+      }
+    },
+    {
+      "id": "security_surface",
+      "type": "boolean",
+      "doc": "Include the attack-surface inventory in the security report.",
+      "commands": ["security"],
+      "hosts": {
+        "cli": { "flag": "--surface", "env": null },
+        "mcp": { "param": "surface" },
+        "napi": { "field": "surface" },
+        "lsp": { "unsupported_reason": "LSP does not run the opt-in security scanner." },
+        "vscode": { "unsupported_reason": "VS Code does not display the attack-surface inventory." }
+      }
+    },
+    {
+      "id": "shallow_directories",
+      "type": "boolean",
+      "doc": "Show only shallow directories whose public interface is as large as their internals.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--shallow-directories", "env": null },
+        "mcp": { "param": "shallow_directories" },
+        "napi": { "field": "shallowDirectories" },
+        "lsp": { "unsupported_reason": "LSP does not compute shallow-directory reports." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a shallow-directories view toggle." }
+      }
+    },
+    {
+      "id": "show_cascade",
+      "type": "boolean",
+      "doc": "Include unused symbols inside unused files instead of hiding them.",
+      "commands": ["combined", "dead-code", "audit", "fix"],
+      "hosts": {
+        "cli": { "flag": "--show-cascade", "env": null },
+        "mcp": { "param": "show_cascade" },
+        "napi": { "field": "showCascade" },
+        "lsp": { "unsupported_reason": "LSP hides cascaded findings inside unused files by default." },
+        "vscode": { "unsupported_reason": "VS Code follows the default cascade hiding behavior." }
+      }
+    },
+    {
+      "id": "similar_code_min_lines",
+      "type": "integer",
+      "doc": "Minimum source lines per extracted function for similar-code discovery.",
+      "commands": ["similar-code"],
+      "hosts": {
+        "cli": { "flag": "--min-lines", "env": null },
+        "mcp": { "param": "min_lines" },
+        "napi": { "field": "minLines" },
+        "lsp": { "unsupported_reason": "LSP does not run semantic similar-code discovery." },
+        "vscode": { "unsupported_reason": "VS Code does not expose similar-code discovery." }
+      }
+    },
+    {
+      "id": "similar_code_threshold",
+      "type": "number",
+      "doc": "Minimum cosine similarity score for a similar-code candidate pair.",
+      "commands": ["similar-code"],
+      "hosts": {
+        "cli": { "flag": "--threshold", "env": null },
+        "mcp": { "param": "threshold" },
+        "napi": { "field": "threshold" },
+        "lsp": { "unsupported_reason": "LSP does not run semantic similar-code discovery." },
+        "vscode": { "unsupported_reason": "VS Code does not expose similar-code discovery." }
+      }
+    },
+    {
+      "id": "since",
+      "type": "string",
+      "doc": "Git history window for hotspots, change coupling, and dispersion.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--since", "env": null },
+        "mcp": { "param": "since" },
+        "napi": { "field": "since" },
+        "lsp": { "unsupported_reason": "LSP does not compute git churn hotspots." },
+        "vscode": { "unsupported_reason": "VS Code uses the default 12m hotspot history window." }
+      }
+    },
+    {
+      "id": "skip_analyses",
+      "type": "string_list",
+      "doc": "Omit the listed analyses in combined or audit mode.",
+      "commands": ["combined", "audit"],
+      "hosts": {
+        "cli": { "flag": "--skip-analyses", "env": null },
+        "mcp": { "param": "skip_analyses" },
+        "napi": { "field": "skipAnalyses" },
+        "lsp": { "unsupported_reason": "LSP selects diagnostic categories with the rules map." },
+        "vscode": { "unsupported_reason": "VS Code toggles views with per-view settings." }
+      }
+    },
+    {
+      "id": "skip_rules",
+      "type": "string_list",
+      "doc": "Exclude the listed rule codes or groups from the report.",
+      "commands": ["dead-code", "architecture", "duplication", "health", "security"],
+      "hosts": {
+        "cli": { "flag": "--skip-rules", "env": null },
+        "mcp": { "param": "skip_rules" },
+        "napi": { "field": "skipRules" },
+        "lsp": { "unsupported_reason": "LSP uses a per-rule boolean map in initializationOptions.rules." },
+        "vscode": { "unsupported_reason": "VS Code uses the fallow.rules boolean map to hide diagnostics." }
+      }
+    },
+    {
+      "id": "sort",
+      "type": "enum",
+      "values": ["severity", "cyclomatic", "cognitive", "lines"],
+      "doc": "Select the sort order for complexity findings.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--sort", "env": null },
+        "mcp": { "param": "sort" },
+        "napi": { "field": "sort" },
+        "lsp": { "unsupported_reason": "LSP does not sort health tables." },
+        "vscode": { "unsupported_reason": "VS Code uses the default complexity sort order." }
+      }
+    },
+    {
+      "id": "summary",
+      "type": "boolean",
+      "doc": "Return category counts without individual findings.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security"
+      ],
+      "hosts": {
+        "cli": { "flag": "--summary", "env": null },
+        "mcp": { "param": "summary" },
+        "napi": { "field": "summary" },
+        "lsp": { "unsupported_reason": "LSP publishes individual editor diagnostics and summary counts together." },
+        "vscode": { "unsupported_reason": "VS Code displays full findings in the sidebar and counts in the status bar." }
+      }
+    },
+    {
+      "id": "targets",
+      "type": "boolean",
+      "doc": "Show only ranked refactoring targets in the health report.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--targets", "env": null },
+        "mcp": { "param": "targets" },
+        "napi": { "field": "targets" },
+        "lsp": { "unsupported_reason": "LSP does not list refactoring targets." },
+        "vscode": { "unsupported_reason": "VS Code shows refactoring targets inside the Health view." }
+      }
+    },
+    {
+      "id": "threads",
+      "type": "integer",
+      "doc": "Number of worker threads to use for analysis.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-info",
+        "project-boundaries",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--threads", "env": null },
+        "mcp": { "param": "threads" },
+        "napi": { "field": "threads" },
+        "lsp": { "unsupported_reason": "LSP sizes its worker pool automatically." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a worker thread count setting." }
+      }
+    },
+    {
+      "id": "tolerance",
+      "type": "string",
+      "doc": "Allowed finding count increase before flagging a regression.",
+      "commands": ["dead-code"],
+      "hosts": {
+        "cli": { "flag": "--tolerance", "env": null },
+        "mcp": { "param": "tolerance" },
+        "napi": { "field": "tolerance" },
+        "lsp": { "unsupported_reason": "LSP does not run regression-count CI gates." },
+        "vscode": { "unsupported_reason": "VS Code does not run regression-count CI gates." }
+      }
+    },
+    {
+      "id": "top",
+      "type": "integer",
+      "doc": "Limit the number of top-ranked results returned.",
+      "commands": ["dead-code", "duplication", "health", "flags", "similar-code"],
+      "hosts": {
+        "cli": { "flag": "--top", "env": null },
+        "mcp": {
+          "param": "top",
+          "omitted_commands": {
+            "dead-code": "MCP dead-code returns full JSON findings without human-only top truncation."
+          }
+        },
+        "napi": { "field": "top" },
+        "lsp": { "unsupported_reason": "LSP publishes all diagnostics for open documents." },
+        "vscode": { "setting": "fallow.health.topFindings" }
+      }
+    },
+    {
+      "id": "trend",
+      "type": "boolean",
+      "doc": "Compare current health metrics against the most recent saved snapshot.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--trend", "env": null },
+        "mcp": { "param": "trend" },
+        "napi": { "field": "trend" },
+        "lsp": { "unsupported_reason": "LSP does not compute health snapshot trends." },
+        "vscode": { "unsupported_reason": "VS Code does not display health snapshot trends." }
+      }
+    },
+    {
+      "id": "trend_from",
+      "type": "string",
+      "doc": "Compare current health metrics against a specific saved snapshot file.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--trend-from", "env": null },
+        "mcp": { "param": "trend_from" },
+        "napi": { "field": "trendFrom" },
+        "lsp": { "unsupported_reason": "LSP does not compute health snapshot trends." },
+        "vscode": { "unsupported_reason": "VS Code does not display health snapshot trends." }
+      }
+    },
+    {
+      "id": "type_aware",
+      "type": "boolean",
+      "doc": "Enable TypeScript semantic symbol resolution for project-wide analysis.",
+      "commands": ["combined", "dead-code", "health", "audit", "inspect"],
+      "hosts": {
+        "cli": { "flag": "--type-aware", "negated_flag": "--no-type-aware", "env": "FALLOW_TYPE_AWARE" },
+        "mcp": { "param": "type_aware" },
+        "napi": { "field": "typeAware.enabled" },
+        "lsp": { "key": "typeAware.enabled" },
+        "vscode": { "setting": "fallow.typeAware.enabled" }
+      }
+    },
+    {
+      "id": "type_aware_projects",
+      "type": "string_list",
+      "doc": "Explicit tsconfig.json paths for TypeScript type-aware analysis.",
+      "commands": ["combined", "dead-code", "health", "audit", "inspect"],
+      "hosts": {
+        "cli": { "flag": "--type-aware-project", "env": "FALLOW_TYPE_AWARE_PROJECTS" },
+        "mcp": { "param": "type_aware_projects" },
+        "napi": { "field": "typeAware.projects" },
+        "lsp": { "key": "typeAware.projects" },
+        "vscode": { "setting": "fallow.typeAware.projects" }
+      }
+    },
+    {
+      "id": "type_aware_require",
+      "type": "enum",
+      "values": ["best-effort", "complete"],
+      "doc": "Control whether incomplete type-aware evidence stays advisory or fails the gate.",
+      "commands": ["combined", "dead-code", "health", "audit", "inspect"],
+      "hosts": {
+        "cli": { "flag": "--type-aware-require", "env": "FALLOW_TYPE_AWARE_REQUIRE" },
+        "mcp": { "param": "type_aware_require" },
+        "napi": { "field": "typeAware.require" },
+        "lsp": { "key": "typeAware.require" },
+        "vscode": { "setting": "fallow.typeAware.require" }
+      }
+    },
+    {
+      "id": "type_coupling",
+      "type": "boolean",
+      "doc": "Show advisory public-signature type coupling between local modules.",
+      "commands": ["health"],
+      "hosts": {
+        "cli": { "flag": "--type-coupling", "env": null },
+        "mcp": { "param": "type_coupling" },
+        "napi": { "field": "typeCoupling" },
+        "lsp": { "unsupported_reason": "LSP does not compute type-coupling health tables." },
+        "vscode": { "unsupported_reason": "VS Code does not expose a type-coupling view toggle." }
+      }
+    },
+    {
+      "id": "workspace",
+      "type": "string_list",
+      "doc": "Scope output to selected monorepo workspace packages.",
+      "commands": [
+        "combined",
+        "dead-code",
+        "architecture",
+        "duplication",
+        "health",
+        "flags",
+        "audit",
+        "security",
+        "similar-code",
+        "inspect",
+        "fix",
+        "project-suppressions"
+      ],
+      "hosts": {
+        "cli": { "flag": "--workspace", "env": null },
+        "mcp": { "param": "workspace", "wire_type": "string" },
+        "napi": { "field": "workspace" },
+        "lsp": { "unsupported_reason": "LSP analyzes the entire open workspace folder." },
+        "vscode": { "setting": "fallow.workspace", "wire_type": "string" }
+      }
+    }
+  ]
+}

@@ -23,6 +23,8 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 mod nearest;
+#[cfg(test)]
+mod option_contract_tests;
 mod outside_config;
 mod params;
 mod resources;

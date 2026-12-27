@@ -72,8 +72,11 @@ pub struct AnalyzeParams {
     #[serde(flatten)]
     #[schemars(skip)]
     pub findings: FindingsParams,
+    /// Scope findings to files changed since this git ref.
     pub changed_since: Option<String>,
+    /// Report only these rule codes or groups.
     pub only_rules: Option<Vec<String>>,
+    /// Exclude these rule codes or groups.
     pub skip_rules: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
@@ -172,7 +175,9 @@ pub struct CombinedParams {
     #[serde(flatten)]
     #[schemars(skip)]
     pub findings: FindingsParams,
+    /// Run only the listed analyses in combined mode.
     pub only_analyses: Option<Vec<String>>,
+    /// Omit the listed analyses in combined mode.
     pub skip_analyses: Option<Vec<String>>,
     /// Project root; defaults to the working directory.
     pub root: Option<String>,
@@ -349,6 +354,7 @@ pub struct SecurityCandidatesParams {
     pub only_rules: Option<Vec<String>>,
     /// Exclude these rule codes or groups.
     pub skip_rules: Option<Vec<String>>,
+    /// Include unverified matches from all enabled security categories for review.
     pub candidates: Option<bool>,
     /// Return counts without individual findings, as with CLI `--summary`.
     pub summary: Option<bool>,
