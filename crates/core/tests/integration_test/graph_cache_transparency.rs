@@ -412,24 +412,63 @@ fn manifest_matches_only_on_identical_inputs() {
     let manifest_a = GraphCacheManifest::from_discovered_files(
         &config.root,
         &files,
-        GraphCacheMode::new(1, 2, 3),
+        GraphCacheMode::new(0, 1, 2, 3),
         content_hash_provider,
     );
     let manifest_same = GraphCacheManifest::from_discovered_files(
         &config.root,
         &files,
-        GraphCacheMode::new(1, 2, 3),
+        GraphCacheMode::new(0, 1, 2, 3),
         content_hash_provider,
     );
     let manifest_other_mode = GraphCacheManifest::from_discovered_files(
         &config.root,
         &files,
-        GraphCacheMode::new(1, 99, 3),
+        GraphCacheMode::new(0, 1, 99, 3),
         content_hash_provider,
     );
 
     assert!(manifest_a.matches_inputs(&manifest_same));
     assert!(!manifest_a.matches_inputs(&manifest_other_mode));
+}
+
+#[test]
+fn the_persisted_graph_names_the_version_of_the_extraction() {
+    let temp = tempfile::tempdir().expect("create temp dir");
+    let root = temp.path().join("project");
+    copy_fixture_tree(&fixture_path("barrel-exports"), &root);
+    let cache_dir = temp.path().join("cache");
+
+    let config = create_config_with_cache(root, cache_dir.clone());
+    crate::run(&config).expect("cold analysis succeeds");
+
+    let mut store = fallow_core::graph_cache::GraphCacheStore::load(
+        fallow_io::path_guard::CacheTarget::inside(&cache_dir),
+    )
+    .expect("persisted graph cache exists after cold run");
+    assert_eq!(
+        store.manifest.mode.extraction_version(),
+        fallow_extract::cache::CACHE_VERSION
+    );
+
+    store.manifest.mode = GraphCacheMode::new(
+        fallow_extract::cache::CACHE_VERSION.wrapping_add(1),
+        0,
+        0,
+        0,
+    );
+    assert!(store.save(fallow_io::path_guard::CacheTarget::inside(&cache_dir)));
+
+    let warm = crate::common::trace(&config).expect("warm analysis succeeds");
+    let timings = warm.timings.expect("trace timings retained");
+    assert_eq!(
+        timings.graph_cache_rejection,
+        Some(fallow_types::cache_rejection::CacheRejection::VersionMismatch)
+    );
+    assert!(
+        timings.counters.resolve_specifier_calls > 0,
+        "a mismatched extraction version must reject both the graph and resolver payload"
+    );
 }
 
 #[test]

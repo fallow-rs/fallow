@@ -533,7 +533,7 @@ mod tests {
         GraphCacheManifest::from_discovered_files(
             Path::new("/project"),
             &files,
-            GraphCacheMode::new(1, 2, 3),
+            GraphCacheMode::new(0, 1, 2, 3),
             |_| hashes,
         )
     }

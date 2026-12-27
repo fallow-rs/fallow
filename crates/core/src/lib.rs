@@ -1712,7 +1712,7 @@ mod tests {
     #[test]
     fn graph_cache_manifest_still_rejects_a_different_file_set() {
         let dir_a = tempfile::tempdir().expect("create temp dir a");
-        let mode = crate::graph_cache::GraphCacheMode::new(1, 2, 3);
+        let mode = crate::graph_cache::GraphCacheMode::new(0, 1, 2, 3);
         let files_a = [crate::discover::DiscoveredFile {
             id: crate::discover::FileId(0),
             path: dir_a.path().join("src/a.ts"),

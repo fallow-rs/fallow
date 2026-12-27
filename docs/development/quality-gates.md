@@ -856,10 +856,11 @@ key has no binary version, so a change to how the graph is built must bump
 the crate and pins a hash of its tokens to the version. When that code
 changes, the test fails. Bump the version when the persisted graph can hold
 other facts, then set the pin to the values that the failure prints. Comments,
-formatting and code that compiles only with `test` do not change the hash. The
-pin covers only `fallow-graph`. A change in a crate that feeds the graph, such
-as the extraction or the plugin config code, still needs a decision without a
-test.
+formatting and code that compiles only with `test` do not change the hash. The pin covers only `fallow-graph`. An extraction change that preserves the
+serialized graph format raises only `CACHE_VERSION`, because the graph cache key
+includes `CACHE_VERSION`. A change to the serialized graph format or to plugin
+code that alters the graph without a new hash input still raises
+`GRAPH_CACHE_VERSION`.
 
 ## Evidence standard
 
