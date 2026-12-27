@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SOURCE_EXTENSIONS = new Set([
   ".astro",
@@ -562,13 +562,25 @@ const isGuardedPath = (path) => {
   }
 };
 
+// Append the verdict of a Claude hook to the local gate ledger. spawnSync
+// returns a failure instead of throwing it, so the verdict never depends on
+// the log. See docs/development/quality-gates.md#gate-ledger.
+const logVerdict = (gate, findings) => {
+  const script = fileURLToPath(new URL("gate-log.sh", import.meta.url));
+  spawnSync("sh", [script, gate, findings.length === 0 ? "pass" : "fail"], {
+    stdio: "ignore",
+    timeout: 5000,
+  });
+};
+
 const runPreTool = () => {
   const hookInput = readHookInput();
   const path = hookInput?.tool_input?.file_path;
-  if (typeof path !== "string" || !isGuardedPath(path)) {
+  if (typeof path !== "string" || !isSourcePath(path) || !isGuardedPath(path)) {
     return;
   }
   const findings = scanProposedEdit(hookInput, readIfPresent);
+  logVerdict("edit-guard/comment-quality", findings);
   if (findings.length === 0) {
     return;
   }
@@ -615,6 +627,10 @@ const run = () => {
       ...scanDiff(["HEAD", "--diff-filter=ACMR"], (path) => readFileSync(path, "utf8")),
       ...scanUntrackedFiles(),
     ];
+  }
+
+  if (args.has("--claude-hook")) {
+    logVerdict("stop-guard/comment-quality", findings);
   }
 
   if (findings.length === 0) {

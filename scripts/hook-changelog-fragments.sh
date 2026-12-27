@@ -12,4 +12,5 @@ for base in origin/main upstream/main; do
 done
 
 echo "pre-commit: no origin/main or upstream/main ref; skipping the changelog fragment check (CI still checks it)." >&2
+sh "${0%/*}/hook-not-run.sh" || :
 exit 0

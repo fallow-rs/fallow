@@ -9,18 +9,21 @@
 set -e
 
 if ! command -v node >/dev/null 2>&1; then
+  sh "${0%/*}/hook-not-run.sh" || :
   exit 0
 fi
 
 if [ "$1" != "--all" ]; then
   changed=$(git diff --cached --name-only --diff-filter=ACMR | node scripts/js-lint-scopes.mjs --filter-staged)
   if [ -z "$changed" ]; then
+    sh "${0%/*}/hook-not-run.sh" || :
     exit 0
   fi
 fi
 
 if [ ! -d node_modules ]; then
   echo "js-lint: node_modules is missing; skipping oxlint and oxfmt (CI still enforces them). Run: pnpm install" >&2
+  sh "${0%/*}/hook-not-run.sh" || :
   exit 0
 fi
 

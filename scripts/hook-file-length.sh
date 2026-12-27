@@ -16,6 +16,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 skip() {
   echo "file-length: $1; skipping the .mjs and .ts file-length check (CI still checks it). Run: cargo build --bin fallow" >&2
+  sh "${0%/*}/hook-not-run.sh" || :
   exit 0
 }
 
@@ -47,4 +48,5 @@ for base in "$@"; do
 done
 
 echo "file-length: no ref of '$*' exists; skipping the .mjs and .ts file-length check (CI still checks it)." >&2
+sh "${0%/*}/hook-not-run.sh" || :
 exit 0

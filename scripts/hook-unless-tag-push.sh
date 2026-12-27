@@ -47,6 +47,7 @@ done
 
 if [ "$tags" -eq 1 ] && [ "$other" -eq 0 ]; then
   echo "pre-push: only tags on commits of the main branch; skipping: $*" >&2
+  sh "${0%/*}/hook-not-run.sh" || :
   exit 0
 fi
 
