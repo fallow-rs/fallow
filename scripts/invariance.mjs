@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { cargoFallowBin } from "./cargo-target.mjs";
@@ -25,9 +26,10 @@ const REPO_ROOT = resolve(SCRIPT_DIR, "..");
 export const DEFAULT_REPORT_PATH = "invariance-report.json";
 export const DEFAULT_CLOCK_EPOCH = "1700000000";
 export const DEFAULT_THREADS = 8;
-export const SUPPORTED_TRANSFORMATIONS = ["threads", "cache", "root"];
+export const SUPPORTED_TRANSFORMATIONS = ["threads", "cache", "root", "crlf", "bom"];
 
 const SKIPPED_COPY_ENTRIES = new Set([".git", ".fallow"]);
+const SKIPPED_TRANSFORM_DIRS = new Set([".git", ".fallow", "node_modules"]);
 const FALLOW_CONFIG_FILES = [
   ".fallowrc.json",
   ".fallowrc.jsonc",
@@ -39,6 +41,46 @@ const FALLOW_CONFIG_FILES = [
   "fallow.config.mjs",
 ];
 const WORKSPACE_ROOT_MARKERS = [...FALLOW_CONFIG_FILES, "package.json", "pnpm-workspace.yaml"];
+const BINARY_EXTENSIONS = new Set([
+  ".7z",
+  ".avif",
+  ".bmp",
+  ".bz2",
+  ".db",
+  ".dll",
+  ".dylib",
+  ".eot",
+  ".exe",
+  ".gif",
+  ".gz",
+  ".ico",
+  ".jpeg",
+  ".jpg",
+  ".mov",
+  ".mp3",
+  ".mp4",
+  ".node",
+  ".ogg",
+  ".otf",
+  ".pdf",
+  ".png",
+  ".so",
+  ".sqlite",
+  ".tar",
+  ".tgz",
+  ".ttf",
+  ".wasm",
+  ".wav",
+  ".webm",
+  ".webp",
+  ".woff",
+  ".woff2",
+  ".xz",
+  ".zip",
+]);
+const UTF8_BOM_BYTES = Buffer.from([0xef, 0xbb, 0xbf]);
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+const BINARY_PROBE_BYTES = 8192;
 const MAX_OUTPUT_BUFFER = 64 * 1024 * 1024;
 const PATH_SEPARATOR = /[\\/]/;
 const NON_NEGATIVE_INTEGER = /^\d+$/;
@@ -586,13 +628,174 @@ const runRootVariant = ({ fallowBin, target, isolatedReferenceReport, options })
   }
 };
 
+export const stripFindingIdSuffix = (findingId) => findingId.replace(/~\d+$/, "");
+
+const formatSingleLocation = (loc) => {
+  if (!loc || typeof loc !== "object") {
+    return "none";
+  }
+  const path = typeof loc.path === "string" ? loc.path : "";
+  const line = typeof loc.line === "number" ? String(loc.line) : "none";
+  return path ? `${path}:${line}` : line;
+};
+
+const findingLocationDescriptor = (finding) => {
+  const primary = formatSingleLocation(finding?.location);
+  const locations = finding?.details?.locations;
+  if (Array.isArray(locations) && locations.length > 0) {
+    const all = locations.map(formatSingleLocation).toSorted();
+    return `${primary}|locations:[${all.join(",")}]`;
+  }
+  return primary;
+};
+
+export const compareFindingIdsAndLines = (referenceReport, variantReport) => {
+  const refError = validateDeadCodeReport(referenceReport);
+  if (refError) {
+    return {
+      equal: false,
+      only_reference: [],
+      only_variant: [],
+      reason: `invalid reference report: ${refError}`,
+    };
+  }
+  const varError = validateDeadCodeReport(variantReport);
+  if (varError) {
+    return {
+      equal: false,
+      only_reference: [],
+      only_variant: [],
+      reason: `invalid variant report: ${varError}`,
+    };
+  }
+  const toKey = (finding) =>
+    `${stripFindingIdSuffix(finding.finding_id)}@${findingLocationDescriptor(finding)}`;
+  const refKeys = referenceReport.findings.map(toKey);
+  const varKeys = variantReport.findings.map(toKey);
+  const diff = multisetDiff(refKeys, varKeys);
+  return {
+    equal: diff.onlyReference.length === 0 && diff.onlyVariant.length === 0,
+    only_reference: diff.onlyReference,
+    only_variant: diff.onlyVariant,
+  };
+};
+
+export const isBinaryFile = (filePath, buffer) => {
+  if (BINARY_EXTENSIONS.has(extname(filePath).toLowerCase())) {
+    return true;
+  }
+  const probeLength = Math.min(buffer.length, BINARY_PROBE_BYTES);
+  for (let index = 0; index < probeLength; index += 1) {
+    if (buffer[index] === 0) {
+      return true;
+    }
+  }
+  try {
+    UTF8_DECODER.decode(buffer);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+const walkTransformableFiles = (dir) => {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIPPED_TRANSFORM_DIRS.has(entry.name)) {
+        files.push(...walkTransformableFiles(fullPath));
+      }
+    } else if (entry.isFile()) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+};
+
+export const convertTreeToCrlf = (rootDir) => {
+  for (const filePath of walkTransformableFiles(rootDir)) {
+    const buffer = readFileSync(filePath);
+    if (isBinaryFile(filePath, buffer)) {
+      continue;
+    }
+    const text = UTF8_DECODER.decode(buffer);
+    const crlf = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+    writeFileSync(filePath, crlf, "utf8");
+  }
+};
+
+const hasUtf8Bom = (buffer) =>
+  buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+
+export const prependBomToTree = (rootDir) => {
+  for (const filePath of walkTransformableFiles(rootDir)) {
+    const buffer = readFileSync(filePath);
+    if (isBinaryFile(filePath, buffer) || hasUtf8Bom(buffer)) {
+      continue;
+    }
+    writeFileSync(filePath, Buffer.concat([UTF8_BOM_BYTES, buffer]));
+  }
+};
+
+const runTextCopyVariant = ({
+  fallowBin,
+  target,
+  isolatedReferenceReport,
+  options,
+  label,
+  transformTree,
+}) => {
+  const tempBase = mkdtempSync(join(tmpdir(), `fallow-invariance-${label}-`));
+  try {
+    assertCleanTempAncestry(tempBase);
+    const copyDir = join(tempBase, "project");
+    copyProjectDirectory(target.dir, copyDir);
+    transformTree(copyDir);
+    const variant = runFallowDeadCode({
+      fallowBin,
+      projectDir: copyDir,
+      threads: 1,
+      noCache: true,
+      clockEpoch: options.clockEpoch,
+    });
+    if (!variant.ok) {
+      return {
+        status: "fail",
+        only_reference: [],
+        only_variant: [],
+        reason: `${label} variant failed: ${variant.error}`,
+      };
+    }
+    return formatDiffOutcome(compareFindingIdsAndLines(isolatedReferenceReport, variant.report));
+  } finally {
+    rmSync(tempBase, { recursive: true, force: true });
+  }
+};
+
+const runCrlfVariant = (context) =>
+  runTextCopyVariant({
+    ...context,
+    label: "crlf",
+    transformTree: convertTreeToCrlf,
+  });
+
+const runBomVariant = (context) =>
+  runTextCopyVariant({
+    ...context,
+    label: "bom",
+    transformTree: prependBomToTree,
+  });
+
 const TRANSFORMATION_RUNNERS = {
   threads: runThreadsVariant,
   cache: runCacheVariant,
   root: runRootVariant,
+  crlf: runCrlfVariant,
+  bom: runBomVariant,
 };
 
-const ISOLATED_TRANSFORMATIONS = new Set(["root"]);
+const ISOLATED_TRANSFORMATIONS = new Set(["root", "crlf", "bom"]);
 
 const runIsolatedBaseline = ({ fallowBin, target, options }) => {
   const tempBase = mkdtempSync(join(tmpdir(), "fallow-invariance-baseline-"));

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,12 +16,17 @@ import { fileURLToPath } from "node:url";
 
 import {
   assertCleanTempAncestry,
+  compareFindingIdsAndLines,
   compareNormalizedJson,
+  convertTreeToCrlf,
   findException,
+  isBinaryFile,
   loadExceptions,
   main,
   normalizeReport,
   parseArgs,
+  prependBomToTree,
+  stripFindingIdSuffix,
   validateDeadCodeReport,
 } from "./invariance.mjs";
 
@@ -239,8 +245,8 @@ process.stdout.write(JSON.stringify(report));
     assert.equal(exitCode, 1);
     assert.equal(existsSync(reportPath), true);
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
-    assert.equal(report.summary.total, 3);
-    assert.equal(report.summary.pass, 2);
+    assert.equal(report.summary.total, 5);
+    assert.equal(report.summary.pass, 4);
     assert.equal(report.summary.fail, 1);
 
     const threadsEntry = report.entries.find((entry) => entry.transformation === "threads");
@@ -250,7 +256,7 @@ process.stdout.write(JSON.stringify(report));
     assert.match(threadsEntry.only_reference[0], /dc1:unused-export:aaaaaaaaaaaaaaaa/);
     assert.match(threadsEntry.only_variant[0], /dc1:unused-export:bbbbbbbbbbbbbbbb/);
 
-    for (const name of ["cache", "root"]) {
+    for (const name of ["cache", "root", "crlf", "bom"]) {
       const entry = report.entries.find((item) => item.transformation === name);
       assert.equal(entry.status, "pass", `expected ${name} to pass`);
     }
@@ -320,8 +326,199 @@ process.stdout.write(JSON.stringify({
     assert.equal(skipped.status, "skipped");
     assert.equal(skipped.reason, "known nondeterminism tracked for follow-up");
     assert.equal(report.summary.skipped, 1);
-    assert.equal(report.summary.pass, 2);
+    assert.equal(report.summary.pass, 4);
     assert.equal(report.summary.fail, 0);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("compareFindingIdsAndLines strips ~k suffixes and checks all location paths and lines", () => {
+  assert.equal(
+    stripFindingIdSuffix("dc1:unused-class-member:a3ee22677020117f~2"),
+    "dc1:unused-class-member:a3ee22677020117f",
+  );
+
+  const ref = {
+    kind: "dead-code",
+    findings: [
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f",
+        location: { path: "src/a.ts", line: 10 },
+      },
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f~1",
+        location: { path: "src/a.ts", line: 20 },
+      },
+    ],
+  };
+  const sameWithSwappedSuffix = {
+    kind: "dead-code",
+    findings: [
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f~1",
+        location: { path: "src/a.ts", line: 10 },
+      },
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f",
+        location: { path: "src/a.ts", line: 20 },
+      },
+    ],
+  };
+  const shiftedLine = {
+    kind: "dead-code",
+    findings: [
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f",
+        location: { path: "src/a.ts", line: 11 },
+      },
+      {
+        finding_id: "dc1:unused-class-member:a3ee22677020117f~1",
+        location: { path: "src/a.ts", line: 20 },
+      },
+    ],
+  };
+
+  assert.equal(compareFindingIdsAndLines(ref, sameWithSwappedSuffix).equal, true);
+
+  const shiftedDiff = compareFindingIdsAndLines(ref, shiftedLine);
+  assert.equal(shiftedDiff.equal, false);
+  assert.deepEqual(shiftedDiff.only_reference, [
+    "dc1:unused-class-member:a3ee22677020117f@src/a.ts:10",
+  ]);
+  assert.deepEqual(shiftedDiff.only_variant, [
+    "dc1:unused-class-member:a3ee22677020117f@src/a.ts:11",
+  ]);
+
+  const dupRef = {
+    kind: "dead-code",
+    findings: [
+      {
+        rule: "duplicate-export",
+        finding_id: "dc1:duplicate-export:66ad46e3374c8797",
+        location: { path: "src/module-a.ts", line: 2 },
+        details: {
+          locations: [
+            { path: "src/module-a.ts", line: 2 },
+            { path: "src/module-b.ts", line: 2 },
+          ],
+        },
+      },
+    ],
+  };
+  const dupSecondaryShifted = {
+    kind: "dead-code",
+    findings: [
+      {
+        rule: "duplicate-export",
+        finding_id: "dc1:duplicate-export:66ad46e3374c8797",
+        location: { path: "src/module-a.ts", line: 2 },
+        details: {
+          locations: [
+            { path: "src/module-a.ts", line: 2 },
+            { path: "src/module-b.ts", line: 3 },
+          ],
+        },
+      },
+    ],
+  };
+  const dupDiff = compareFindingIdsAndLines(dupRef, dupSecondaryShifted);
+  assert.equal(dupDiff.equal, false);
+  assert.equal(dupDiff.only_reference.length, 1);
+  assert.equal(dupDiff.only_variant.length, 1);
+});
+
+test("convertTreeToCrlf and prependBomToTree skip binary and invalid UTF-8 files without doubling BOM", () => {
+  const tempDir = makeTempDir("fallow-invariance-text-");
+  try {
+    const crlfTree = join(tempDir, "crlf");
+    const bomTree = join(tempDir, "bom");
+    mkdirSync(crlfTree, { recursive: true });
+    mkdirSync(bomTree, { recursive: true });
+
+    const binaryBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0a, 0x00]);
+    const invalidUtf8NoNul = Buffer.from([0xff, 0xfe, 0x80, 0x0a, 0xfe]);
+    const bomBytes = Buffer.from([0xef, 0xbb, 0xbf]);
+
+    writeFileSync(join(crlfTree, "a.ts"), "export const a = 1;\nexport const b = 2;\n", "utf8");
+    writeFileSync(join(crlfTree, "already.ts"), "const x = 1;\r\nconst y = 2;\r\n", "utf8");
+    writeFileSync(join(crlfTree, "blob.dat"), binaryBytes);
+    writeFileSync(join(crlfTree, "latin1.dat"), invalidUtf8NoNul);
+
+    convertTreeToCrlf(crlfTree);
+    assert.equal(
+      readFileSync(join(crlfTree, "a.ts"), "utf8"),
+      "export const a = 1;\r\nexport const b = 2;\r\n",
+    );
+    assert.equal(
+      readFileSync(join(crlfTree, "already.ts"), "utf8"),
+      "const x = 1;\r\nconst y = 2;\r\n",
+    );
+    assert.deepEqual(readFileSync(join(crlfTree, "blob.dat")), binaryBytes);
+    assert.deepEqual(readFileSync(join(crlfTree, "latin1.dat")), invalidUtf8NoNul);
+    assert.equal(isBinaryFile("blob.dat", binaryBytes), true);
+    assert.equal(isBinaryFile("latin1.dat", invalidUtf8NoNul), true);
+    assert.equal(isBinaryFile("logo.png", Buffer.from("plain")), true);
+
+    writeFileSync(join(bomTree, "plain.ts"), "export const a = 1;\n", "utf8");
+    writeFileSync(
+      join(bomTree, "with-bom.ts"),
+      Buffer.concat([bomBytes, Buffer.from("export const b = 2;\n", "utf8")]),
+    );
+    writeFileSync(join(bomTree, "blob.dat"), binaryBytes);
+    writeFileSync(join(bomTree, "latin1.dat"), invalidUtf8NoNul);
+
+    prependBomToTree(bomTree);
+    assert.deepEqual(
+      readFileSync(join(bomTree, "plain.ts")),
+      Buffer.concat([bomBytes, Buffer.from("export const a = 1;\n", "utf8")]),
+    );
+    assert.deepEqual(
+      readFileSync(join(bomTree, "with-bom.ts")),
+      Buffer.concat([bomBytes, Buffer.from("export const b = 2;\n", "utf8")]),
+    );
+    assert.deepEqual(readFileSync(join(bomTree, "blob.dat")), binaryBytes);
+    assert.deepEqual(readFileSync(join(bomTree, "latin1.dat")), invalidUtf8NoNul);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("symlinked project root is never mutated by crlf or bom transformations", () => {
+  const tempDir = makeTempDir("fallow-invariance-symlink-");
+  try {
+    const realProject = join(tempDir, "real-project");
+    const linkProject = join(tempDir, "link-project");
+    mkdirSync(realProject, { recursive: true });
+    const original = "export const value = 1;\n";
+    writeFileSync(join(realProject, "index.ts"), original, "utf8");
+    symlinkSync(realProject, linkProject);
+
+    const reportPath = join(tempDir, "report.json");
+    const stubBin = writeStubBinary(
+      tempDir,
+      `
+process.stdout.write(JSON.stringify({
+  kind: "dead-code",
+  elapsed_ms: 1,
+  _meta: { telemetry: { analysis_run_id: "run_1" } },
+  findings: [],
+}));
+`,
+    );
+
+    const exitCode = main([
+      "--fallow-bin",
+      stubBin,
+      "--project",
+      `../escape=${linkProject}`,
+      "--transformations",
+      "root,crlf,bom",
+      "--report",
+      reportPath,
+    ]);
+    assert.equal(exitCode, 0);
+    assert.equal(readFileSync(join(realProject, "index.ts"), "utf8"), original);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -382,6 +579,62 @@ process.stdout.write(JSON.stringify({
     assert.match(rootEntry.reason, /root variant threw/);
   } finally {
     chmodSync(blockedFile, 0o644);
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("main catches a planted CRLF line shift via stub binary", () => {
+  const tempDir = makeTempDir("fallow-invariance-crlf-planted-");
+  try {
+    const projectDir = join(tempDir, "app");
+    mkdirSync(projectDir, { recursive: true });
+    writeFileSync(join(projectDir, "index.ts"), "export const a = 1;\nexport const b = 2;\n");
+
+    const reportPath = join(tempDir, "report.json");
+    const stubBin = writeStubBinary(
+      tempDir,
+      `
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const root = args[args.indexOf("--root") + 1];
+const text = readFileSync(join(root, "index.ts"), "utf8");
+const hasCrlf = text.includes("\\r\\n");
+process.stdout.write(JSON.stringify({
+  kind: "dead-code",
+  elapsed_ms: 1,
+  _meta: { telemetry: { analysis_run_id: "run_1" } },
+  findings: [
+    {
+      rule: "unused-export",
+      finding_id: "dc1:unused-export:cccccccccccccccc",
+      location: { path: "index.ts", line: hasCrlf ? 3 : 2, col: 0 },
+    },
+  ],
+}));
+`,
+    );
+
+    const exitCode = main([
+      "--fallow-bin",
+      stubBin,
+      "--project-dir",
+      projectDir,
+      "--transformations",
+      "crlf,bom",
+      "--report",
+      reportPath,
+    ]);
+    assert.equal(exitCode, 1);
+    const report = JSON.parse(readFileSync(reportPath, "utf8"));
+    const crlfEntry = report.entries.find((entry) => entry.transformation === "crlf");
+    const bomEntry = report.entries.find((entry) => entry.transformation === "bom");
+    assert.equal(crlfEntry.status, "fail");
+    assert.deepEqual(crlfEntry.only_reference, ["dc1:unused-export:cccccccccccccccc@index.ts:2"]);
+    assert.deepEqual(crlfEntry.only_variant, ["dc1:unused-export:cccccccccccccccc@index.ts:3"]);
+    assert.equal(bomEntry.status, "pass");
+  } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
 });

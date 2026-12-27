@@ -1,0 +1,9 @@
+{
+  "name": "invariance-crlf-bom",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "vue": "^3.4.0",
+    "unused-package": "1.0.0"
+  }
+}
