@@ -243,6 +243,14 @@ pub struct CheckOutput<R = AnalysisResults> {
     /// about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
+    /// Whether the analysis saw everything it needed, and what it did not
+    /// see. A view of `workspace_diagnostics`, `_meta.type_aware` and the
+    /// abstention flag. The JSON writers add it to a dead-code report root. It
+    /// is absent in an architecture report, in a section of a combined or
+    /// audit report, and in a `--summary` report. See
+    /// [`crate::AnalysisCoverage`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_coverage: Option<crate::AnalysisCoverage>,
     /// Read-only follow-up commands computed from this run's findings, emitted
     /// at the JSON root so an agent acting on the output is pointed at fallow's
     /// adjacent verification capabilities (trace, complexity breakdown, audit,
@@ -348,6 +356,11 @@ pub struct CheckGroupedOutput {
     /// See [`CheckOutput::workspace_diagnostics`] for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_diagnostics: Vec<WorkspaceDiagnostic>,
+    /// Whether the analysis saw everything it needed, for the full analysis
+    /// before finding grouping. See [`CheckOutput::analysis_coverage`] for the
+    /// contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_coverage: Option<crate::AnalysisCoverage>,
     /// Read-only follow-up commands computed from the full (ungrouped) findings.
     /// See [`CheckOutput::next_steps`] for the contract.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -459,7 +472,23 @@ pub fn check_envelope<R: std::borrow::Borrow<AnalysisResults>>(
         package_baselines: Vec::new(),
         meta,
         workspace_diagnostics: input.workspace_diagnostics,
+        analysis_coverage: None,
         next_steps: input.next_steps,
+    }
+}
+
+impl<R: std::borrow::Borrow<AnalysisResults>> CheckOutput<R> {
+    /// Add the coverage view to a report root of `command`. Call it after the
+    /// metadata and the diagnostics are final. An architecture report has no
+    /// coverage view.
+    pub(crate) fn add_analysis_coverage(&mut self, command: CheckEnvelope) {
+        self.analysis_coverage = (command == CheckEnvelope::DeadCode).then(|| {
+            crate::AnalysisCoverage::derive(
+                &self.workspace_diagnostics,
+                self.meta.as_ref().and_then(|meta| meta.type_aware.as_ref()),
+                self.results.borrow().unused_load_data_keys_global_abstain,
+            )
+        });
     }
 }
 
@@ -479,9 +508,10 @@ fn serialize_check_family_json_output<T: Serialize>(
 ///
 /// Returns a serde error when the dead-code output cannot be converted to JSON.
 pub fn serialize_check_json_output(
-    output: CheckOutput,
+    mut output: CheckOutput,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    output.add_analysis_coverage(CheckEnvelope::DeadCode);
     serialize_check_family_json_output(output, "dead-code", analysis_run_id)
 }
 
@@ -492,9 +522,17 @@ pub fn serialize_check_json_output(
 /// Returns a serde error when the grouped dead-code output cannot be converted
 /// to JSON.
 pub fn serialize_check_grouped_json_output(
-    output: CheckGroupedOutput,
+    mut output: CheckGroupedOutput,
     analysis_run_id: Option<&str>,
 ) -> Result<serde_json::Value, serde_json::Error> {
+    output.analysis_coverage = Some(crate::AnalysisCoverage::derive(
+        &output.workspace_diagnostics,
+        output
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.type_aware.as_ref()),
+        output.unused_load_data_keys_global_abstain,
+    ));
     serialize_check_family_json_output(output, "dead-code-grouped", analysis_run_id)
 }
 
@@ -1364,6 +1402,7 @@ mod tests {
                     error: "permission denied".to_string(),
                 },
             )],
+            analysis_coverage: None,
             next_steps: Vec::new(),
         };
 
@@ -1371,6 +1410,7 @@ mod tests {
             .expect("grouped check output should serialize");
 
         assert_eq!(value["kind"], "dead-code-grouped");
+        assert_eq!(value["analysis_coverage"]["complete"], false);
         assert_eq!(value["_meta"]["telemetry"]["analysis_run_id"], "run-group");
         assert_eq!(
             value["workspace_diagnostics"][0]["path"],
@@ -1402,12 +1442,49 @@ mod tests {
             misplaced_dependencies_hidden: None,
             meta: None,
             workspace_diagnostics: Vec::new(),
+            analysis_coverage: None,
             next_steps: Vec::new(),
         };
         let grouped = serialize_architecture_grouped_json_output(output, None)
             .expect("grouped architecture output should serialize");
         assert_eq!(grouped["kind"], "architecture-grouped");
         assert_eq!(grouped["schema_version"], ARCHITECTURE_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn the_coverage_view_adds_one_root_member_and_changes_no_other_byte() {
+        let root = std::path::Path::new("/project");
+        let output = || {
+            build_check_output(CheckOutputInput {
+                schema_version: CHECK_SCHEMA_VERSION,
+                version: "0.0.0".to_string(),
+                elapsed: Duration::from_millis(1),
+                results: AnalysisResults {
+                    unused_files: vec![UnusedFileFinding::with_actions(UnusedFile {
+                        path: root.join("src/dead.ts"),
+                    })],
+                    ..AnalysisResults::default()
+                },
+                config_fixable: false,
+                meta: None,
+                workspace_diagnostics: vec![WorkspaceDiagnostic::new(
+                    root,
+                    root.join("src/unreadable.ts"),
+                    WorkspaceDiagnosticKind::SourceReadFailure {
+                        error: "permission denied".to_string(),
+                    },
+                )],
+                next_steps: Vec::new(),
+            })
+        };
+        let without = render_model(output(), "dead-code").expect("report without the view");
+        let mut with = serialize_check_json_output(output(), None).expect("report with the view");
+        let view = with
+            .as_object_mut()
+            .and_then(|report| report.shift_remove("analysis_coverage"))
+            .expect("the report root has the view");
+        assert_eq!(view["complete"], false);
+        assert_eq!(with.to_string(), without.to_string());
     }
 
     #[test]

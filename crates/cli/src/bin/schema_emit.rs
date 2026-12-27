@@ -285,6 +285,9 @@ fn normalize_output_punctuation(value: &mut Value) {
 
 /// Definitions owned by this binary; everything else is copied from the committed schema.
 const DERIVED_DEFINITION_NAMES: &[&str] = &[
+    "AnalysisCoverage",
+    "BlindSpot",
+    "BlindSpotOrigin",
     "BoundaryViolation",
     "CircularDependency",
     "DuplicateExport",

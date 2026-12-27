@@ -52,6 +52,7 @@ pub use maintenance_envelopes::{
 mod account_envelopes;
 mod affected_tests;
 mod agent_setup;
+mod analysis_coverage;
 mod analysis_sarif;
 mod audit_branching;
 mod audit_brief;
@@ -223,6 +224,7 @@ pub use affected_tests::{
     AffectedTestOutput, AffectedTestsListing, AffectedTestsWorkspace, FullRunReason,
     FullRunReasonOutput, UntestedChangeOutput, UntestedChangeReason,
 };
+pub use analysis_coverage::{AnalysisCoverage, BlindSpot, BlindSpotOrigin};
 pub use analysis_sarif::{
     DuplicationSarifInput, annotate_sarif_results, build_duplication_sarif,
     build_grouped_duplication_sarif, build_health_sarif, duplication_run_sarif_document,

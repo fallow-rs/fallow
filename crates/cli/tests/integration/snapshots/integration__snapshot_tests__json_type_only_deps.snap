@@ -57,6 +57,10 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       "type-only-dependency": 2
     }
   },
+  "analysis_coverage": {
+    "complete": true,
+    "blind_spots": []
+  },
   "exit_code": 0,
   "findings": [
     {

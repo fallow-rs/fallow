@@ -241,7 +241,9 @@ pub fn project(defs: &mut Definitions) -> Result<(), String> {
     }
     split_check_summary(defs)?;
     defs["ArchitectureOutput"]["properties"]["summary"] = reference("ArchitectureSummary");
-    defs.insert("DeadCodeSection".into(), defs["CheckOutput"].clone());
+    let mut section = defs["CheckOutput"].clone();
+    remove(&mut section, "analysis_coverage");
+    defs.insert("DeadCodeSection".into(), section);
     defs["CombinedMeta"]["properties"]["architecture"] = reference("Meta");
     for name in ["AuditOutput", "CombinedOutput", "ReviewBriefWireOutput"] {
         defs[name]["properties"]["dead_code"]["anyOf"][0] = reference("DeadCodeSection");

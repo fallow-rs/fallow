@@ -643,6 +643,7 @@ pub fn write_check_wire_json(
     output.regression = input.extras.regression;
     output.gate_outcomes = input.extras.gate_outcomes;
     output.request_outcomes = input.extras.request_outcomes;
+    output.add_analysis_coverage(command);
     if let Some(telemetry) = output
         .meta
         .as_mut()
@@ -812,6 +813,9 @@ fn write_check_envelope_tail(
         } else {
             obj.field("workspace_diagnostics", &diagnostics)?;
         }
+    }
+    if let Some(coverage) = &output.analysis_coverage {
+        obj.field("analysis_coverage", coverage)?;
     }
     if !output.next_steps.is_empty() {
         obj.field("next_steps", &relative(&output.next_steps, prefix))?;

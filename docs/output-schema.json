@@ -1649,6 +1649,17 @@
           },
           "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
         },
+        "analysis_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AnalysisCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the analysis saw everything it needed, and what it did not\nsee. A view of `workspace_diagnostics`, `_meta.type_aware` and the\nabstention flag. The JSON writers add it to a dead-code report root. It\nis absent in an architecture report, in a section of a combined or\naudit report, and in a `--summary` report. See\n[`crate::AnalysisCoverage`]."
+        },
         "next_steps": {
           "type": "array",
           "items": {
@@ -1821,6 +1832,17 @@
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
           "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
+        },
+        "analysis_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AnalysisCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the analysis saw everything it needed, for the full analysis\nbefore finding grouping. See [`CheckOutput::analysis_coverage`] for the\ncontract."
         },
         "next_steps": {
           "type": "array",
@@ -34969,6 +34991,17 @@
           },
           "description": "Diagnostics collected for the full analysis before finding grouping.\nSee [`CheckOutput::workspace_diagnostics`] for the contract."
         },
+        "analysis_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AnalysisCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the analysis saw everything it needed, for the full analysis\nbefore finding grouping. See [`CheckOutput::analysis_coverage`] for the\ncontract."
+        },
         "next_steps": {
           "type": "array",
           "items": {
@@ -35186,6 +35219,17 @@
             "$ref": "#/definitions/WorkspaceDiagnostic"
           },
           "description": "Non-fatal diagnostics about the project itself, from all three stages\nthat record them (issue #473):\n\n- workspace discovery, at config load: `undeclared-workspace`,\n  `malformed-package-json`, `glob-matched-no-package-json`,\n  `workspace-glob-outside-root`, `workspace-pattern-dir-missing`,\n  `nested-project-root`, `malformed-tsconfig`,\n  `tsconfig-reference-dir-missing`;\n- source discovery, during the file walk: `skipped-large-file`,\n  `skipped-minified-file`, `skipped-source-dotdir`,\n  `excluded-by-default-ignore`, `source-read-failure`,\n  `source-parse-degraded`, `source-nesting-too-deep`;\n- dead-code analysis, from the dependency-catalog and override\n  detectors: `malformed-pnpm-workspace-yaml`,\n  `bun-lockb-override-resolution-skipped`;\n- framework plugins, while they read their own build configs:\n  `plugin-config-unreadable`, `plugin-effect-not-modeled`;\n- the dead-code result, for config patterns that matched nothing:\n  `ignore-dependencies-glob-unmatched`,\n  `ignore-findings-pattern-unmatched`.\n\nAnalysis-stage and plugin-stage kinds therefore reach only the envelopes\nwhose run includes a dead-code analyze pass, never a standalone\n`fallow duplication --format json`. `path` is project-root-relative with\nforward slashes; the array is omitted when empty. The same list is\nrepeated on each top-level command's envelope so single-command\nconsumers see it without having to look at a separate top-level field.\n\nA diagnostic here is advisory and never withholds a finding. Where an\nentry reports a source file this run never fully analyzed\n(`source-parse-degraded`, `source-nesting-too-deep`,\n`source-read-failure`, `skipped-large-file`, `skipped-minified-file`,\n`skipped-source-dotdir`) it can distort a verdict, so the affected\n`unused_files[]`, `unused_exports[]`, and dependency entries\nadditionally carry the caveat themselves in their own\noptional `reachability_caveats[]` array, and a reader who never scrolls\nback up to this list still sees it. `fallow fix` reads the same array\nand withholds the removal while a caveat stands.\n\n`excluded-by-default-ignore` is the one source-discovery kind that\nreports unseen files without raising a caveat. It names a built-in\nignore pattern (`**/dist/**`, `**/build/**`, `**/coverage/**`, or one\nof the four minified-bundle globs) that removed candidate source files\nfrom the walk, which is designed behavior on generated output rather\nthan a degraded run, so it is advisory only and no finding inherits it.\nOne entry per pattern, never per file, so the array stays bounded on a\nproject of any size. Gitignored trees are pruned before the walk sees\nthem and count zero, and `**/node_modules/**` is never reported:\ninstalled dependencies are not the first-party source the kind is\nabout."
+        },
+        "analysis_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AnalysisCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the analysis saw everything it needed, and what it did not\nsee. A view of `workspace_diagnostics`, `_meta.type_aware` and the\nabstention flag. The JSON writers add it to a dead-code report root. It\nis absent in an architecture report, in a section of a combined or\naudit report, and in a `--summary` report. See\n[`crate::AnalysisCoverage`]."
         },
         "next_steps": {
           "type": "array",
@@ -55771,6 +55815,83 @@
         "actions"
       ],
       "description": "Wire-shape envelope for a [`MissingPackageTarget`] finding under the\n`missing_package_targets` key."
+    },
+    "AnalysisCoverage": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "`true` when `blind_spots` is empty."
+        },
+        "blind_spots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/BlindSpot"
+          },
+          "description": "What the analysis did not see, one entry per `kind`. Diagnostics come\nfirst, in the order of their `kind`. Skipped analyses follow."
+        }
+      },
+      "required": [
+        "complete",
+        "blind_spots"
+      ],
+      "description": "Whether the analysis saw everything it needed, and what it did not see.\n\nThis object repeats facts of the same report. It does not change a finding,\na verdict or the exit code."
+    },
+    "BlindSpot": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Name of the limit. For the origin `workspace_diagnostic` it is equal to\n`workspace_diagnostics[].kind`. The skipped analyses are\n`type-aware-unavailable` (no semantic evidence), `type-aware-partial`\n(some semantic queries have no complete answer),\n`type-aware-unresolved-types` (the checker did not have some types) and\n`unused-load-data-keys-abstained` (the rule did not run safely). The\nset is open: read an unknown value as \"some limit\"."
+        },
+        "origin": {
+          "description": "Which class of report fact the entry comes from.",
+          "$ref": "#/definitions/BlindSpotOrigin"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Number of facts of this kind in the report. It is 1 for a skipped\nanalysis."
+        },
+        "affects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The analyses whose result the limit can change, for example\n`dead-code`. The set is open."
+        },
+        "pointer": {
+          "type": "string",
+          "description": "JSON Pointer (RFC 6901) from the report root to the member that holds\nthe detail."
+        }
+      },
+      "required": [
+        "kind",
+        "origin",
+        "count",
+        "affects",
+        "pointer"
+      ],
+      "description": "One kind of fact that limits what the analysis saw."
+    },
+    "BlindSpotOrigin": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "workspace_diagnostic",
+          "description": "An entry of `workspace_diagnostics[]`: the run did not read a source\nfile, or the diagnostic has `degrades_analysis: true`."
+        },
+        {
+          "type": "string",
+          "const": "omission",
+          "description": "The report leaves out data that the analysis has."
+        },
+        {
+          "type": "string",
+          "const": "skipped_analysis",
+          "description": "An analysis or a rule that did not run, or did not finish."
+        }
+      ],
+      "description": "Which class of report fact a blind spot comes from."
     },
     "FindingLocation": {
       "type": "object",

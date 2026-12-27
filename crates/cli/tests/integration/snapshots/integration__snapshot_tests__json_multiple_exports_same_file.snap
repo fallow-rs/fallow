@@ -57,6 +57,10 @@ expression: redact_version(&json_str)
       "unused-export": 3
     }
   },
+  "analysis_coverage": {
+    "complete": true,
+    "blind_spots": []
+  },
   "next_steps": [
     {
       "id": "trace-unused-export",
