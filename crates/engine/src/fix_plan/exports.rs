@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat, TestImporters};
+use fallow_types::path_util::is_off_graph_consumer_path;
 use fallow_types::results::{AnalysisResults, UnusedExport};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -382,48 +383,6 @@ use importers::{
 
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
 use super::{QueueOutcome, SourceEdit, line_deletions, line_edit, read_source_snapshot};
-
-/// Directory names whose contents are commonly consumed through paths
-/// fallow's static graph cannot see: Vitest / Jest `__mocks__` aliases,
-/// Playwright / Cypress e2e suites, published-package `examples`, and
-/// fixture / golden harnesses wired up by a build step. Removing an
-/// `export` from a file under any of these is low confidence; `fallow fix`
-/// withholds the rewrite (see [`SkipReason::LowConfidenceOffGraph`]).
-///
-/// Matched against every directory component of the file's
-/// project-root-relative path.
-///
-/// Deliberately EXCLUDED (documented so the set does not silently grow):
-/// `test` / `tests` / `__tests__` (genuinely-dead test helpers are common
-/// and SHOULD auto-remove), bare `mocks` (too generic), `stories` /
-/// `.storybook` (frequently a declared entry point, so skipping would
-/// regress). Issue #602.
-const OFF_GRAPH_CONSUMER_DIRS: &[&str] = &[
-    "__mocks__",
-    "__fixtures__",
-    "fixtures",
-    "e2e",
-    "e2e-tests",
-    "cypress",
-    "playwright",
-    "examples",
-    "evals",
-    "golden",
-];
-
-/// True when any directory component of `relative` is an off-graph
-/// consumer surface (see [`OFF_GRAPH_CONSUMER_DIRS`]). The final component
-/// (the file name) is matched too, which is harmless: source files are not
-/// named exactly `e2e` / `golden` / etc. in practice, and a directory by
-/// that name anywhere in the path is the signal we want.
-pub(super) fn is_off_graph_consumer_path(relative: &Path) -> bool {
-    relative.components().any(|component| {
-        component
-            .as_os_str()
-            .to_str()
-            .is_some_and(|segment| OFF_GRAPH_CONSUMER_DIRS.contains(&segment))
-    })
-}
 
 /// Decide whether export removals in `path` should be withheld as low
 /// confidence, and why. Off-graph directory membership is checked first

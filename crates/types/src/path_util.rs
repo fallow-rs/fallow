@@ -57,6 +57,52 @@ fn looks_like_windows_drive_absolute(bytes: &[u8]) -> bool {
         && matches!(bytes[2], b'/' | b'\\')
 }
 
+/// Directory names whose contents are commonly consumed through paths
+/// fallow's static graph cannot see: Vitest / Jest `__mocks__` aliases,
+/// Playwright / Cypress e2e suites, published-package `examples`, and
+/// fixture / golden harnesses wired up by a build step. Removing an
+/// `export` from a file under any of these is low confidence: `fallow fix`
+/// withholds the rewrite, and the finding has the confidence reason
+/// `off_graph_consumer_dir`.
+///
+/// Matched against every directory component of the file's
+/// project-root-relative path.
+///
+/// Deliberately EXCLUDED (documented so the set does not silently grow):
+/// `test` / `tests` / `__tests__` (genuinely-dead test helpers are common
+/// and SHOULD auto-remove), bare `mocks` (too generic), `stories` /
+/// `.storybook` (frequently a declared entry point, so skipping would
+/// regress). Issue #602.
+const OFF_GRAPH_CONSUMER_DIRS: &[&str] = &[
+    "__mocks__",
+    "__fixtures__",
+    "fixtures",
+    "e2e",
+    "e2e-tests",
+    "cypress",
+    "playwright",
+    "examples",
+    "evals",
+    "golden",
+];
+
+/// Whether a directory in `relative`, the path of a file below the project
+/// root, is an off-graph consumer surface such as `e2e` or `fixtures`. The file
+/// name does not count, so a script `bin/e2e` is not a match.
+#[must_use]
+pub fn is_off_graph_consumer_path(relative: &Path) -> bool {
+    relative
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+        .any(|component| {
+            component
+                .as_os_str()
+                .to_str()
+                .is_some_and(|segment| OFF_GRAPH_CONSUMER_DIRS.contains(&segment))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +178,40 @@ mod tests {
         assert!(!looks_like_windows_absolute_path("C:"));
         assert!(!looks_like_windows_absolute_path("CC:/foo"));
         assert!(!looks_like_windows_absolute_path(""));
+    }
+
+    #[test]
+    fn is_off_graph_consumer_path_matches_every_listed_dir() {
+        for dir in OFF_GRAPH_CONSUMER_DIRS {
+            let p = format!("src/{dir}/file.ts");
+            assert!(
+                is_off_graph_consumer_path(Path::new(&p)),
+                "{dir} should match"
+            );
+        }
+        assert!(is_off_graph_consumer_path(Path::new(
+            "packages/app/e2e/utils/helper.ts"
+        )));
+        assert!(is_off_graph_consumer_path(Path::new(
+            "src/components/__mocks__/api.ts"
+        )));
+    }
+
+    #[test]
+    fn is_off_graph_consumer_path_rejects_normal_and_excluded_dirs() {
+        for p in [
+            "src/utils.ts",
+            "src/components/App.tsx",
+            "test/foo.ts",
+            "tests/foo.ts",
+            "__tests__/foo.ts",
+            "src/stories/Button.stories.ts",
+            "src/mocks/handlers.ts",
+            "src/fixtured/data.ts",
+            "src/golden-path/route.ts",
+            "bin/e2e",
+        ] {
+            assert!(!is_off_graph_consumer_path(Path::new(p)), "{p} matched");
+        }
     }
 }
