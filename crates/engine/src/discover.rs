@@ -206,8 +206,26 @@ pub struct AnalysisDiscovery {
     config_candidates: Vec<PathBuf>,
     source_diagnostics: Vec<WorkspaceDiagnostic>,
     symlinks: fallow_types::discover::DiscoveredSymlinks,
+    production_excluded: Option<crate::core_backend::ProductionExcludedSources>,
     discover_ms: f64,
     workspaces_ms: f64,
+}
+
+/// Non-production discovery reconstructed from a production walk's kept and
+/// excluded files without walking the filesystem a second time.
+#[derive(Debug)]
+pub(crate) struct FullDiscoveryFromProduction {
+    /// Full non-production discovery (production plus excluded files, config
+    /// candidates, symlinks, workspaces, and root manifest).
+    pub(crate) discovery: AnalysisDiscovery,
+    /// Maps each production `FileId` (`old_id.0 as usize`) to its `FileId` in
+    /// `discovery.files()`.
+    pub(crate) prod_to_full: Vec<FileId>,
+    /// Excluded source files only, assigned dense `FileId(0..len)` for parsing
+    /// and parse-cache updates.
+    pub(crate) extra_files: Vec<DiscoveredFile>,
+    /// Maps each dense `extra_files` index to its `FileId` in `discovery.files()`.
+    pub(crate) extra_to_full: Vec<FileId>,
 }
 
 impl AnalysisDiscovery {
@@ -225,9 +243,100 @@ impl AnalysisDiscovery {
             config_candidates: sources.config_candidates,
             source_diagnostics: sources.diagnostics,
             symlinks: sources.symlinks,
+            production_excluded: sources.production_excluded,
             discover_ms,
             workspaces_ms,
         }
+    }
+
+    /// Reconstruct the full non-production discovery from a production walk's
+    /// kept files and captured production-excluded entries.
+    ///
+    /// Returns `None` when this discovery did not capture production-excluded
+    /// entries.
+    pub(crate) fn to_non_production_discovery(
+        &self,
+        scan_config: &ResolvedConfig,
+    ) -> Option<FullDiscoveryFromProduction> {
+        let excluded = self.production_excluded.as_ref()?;
+        let mut excluded_kept = crate::core_backend::filter_production_excluded_sources(
+            scan_config,
+            excluded.raw_files.clone(),
+        );
+        excluded_kept.sort_unstable_by(|a, b| fallow_types::cmp_paths(&a.0, &b.0));
+
+        let prod_files = &self.files;
+        let total_len = prod_files.len() + excluded_kept.len();
+        let mut full_files = Vec::with_capacity(total_len);
+        let mut prod_to_full = vec![FileId(0); prod_files.len()];
+        let mut extra_files = Vec::with_capacity(excluded_kept.len());
+        let mut extra_to_full = Vec::with_capacity(excluded_kept.len());
+
+        let mut p = 0;
+        let mut e = 0;
+        while p < prod_files.len() || e < excluded_kept.len() {
+            let take_prod = match (prod_files.get(p), excluded_kept.get(e)) {
+                (Some(pf), Some((ep, _))) => {
+                    fallow_types::cmp_paths(&pf.path, ep) != std::cmp::Ordering::Greater
+                }
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+            let full_id = FileId(full_files.len() as u32);
+            if take_prod {
+                let pf = &prod_files[p];
+                prod_to_full[pf.id.0 as usize] = full_id;
+                full_files.push(DiscoveredFile {
+                    id: full_id,
+                    path: pf.path.clone(),
+                    size_bytes: pf.size_bytes,
+                });
+                p += 1;
+            } else {
+                let (path, size_bytes) = excluded_kept[e].clone();
+                let dense_id = FileId(extra_files.len() as u32);
+                extra_files.push(DiscoveredFile {
+                    id: dense_id,
+                    path: path.clone(),
+                    size_bytes,
+                });
+                extra_to_full.push(full_id);
+                full_files.push(DiscoveredFile {
+                    id: full_id,
+                    path,
+                    size_bytes,
+                });
+                e += 1;
+            }
+        }
+
+        let mut config_candidates =
+            Vec::with_capacity(self.config_candidates.len() + excluded.config_candidates.len());
+        config_candidates.extend(self.config_candidates.iter().cloned());
+        config_candidates.extend(excluded.config_candidates.iter().cloned());
+        config_candidates.sort_unstable();
+
+        let mut symlinks = self.symlinks.clone();
+        symlinks.merge(excluded.symlinks.clone());
+        symlinks.sort();
+
+        Some(FullDiscoveryFromProduction {
+            discovery: Self {
+                files: full_files,
+                workspaces: self.workspaces.clone(),
+                root_pkg: self.root_pkg.clone(),
+                config_candidates,
+                source_diagnostics: Vec::new(),
+                symlinks,
+                production_excluded: None,
+                discover_ms: 0.0,
+                workspaces_ms: 0.0,
+            },
+            prod_to_full,
+            extra_files,
+            extra_to_full,
+        })
     }
 
     /// Discovered source files, indexed by stable `FileId` for this session.

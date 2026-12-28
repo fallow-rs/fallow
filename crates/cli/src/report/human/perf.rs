@@ -226,6 +226,12 @@ fn push_analysis_stage_lines(lines: &mut Vec<String>, t: &PipelineTimings) {
         lines,
         &format!("│  analyze:          {:>8.1}ms", t.analyze_ms),
     );
+    if let Some(test_side_scan_ms) = t.test_side_scan_ms {
+        push_dimmed(
+            lines,
+            &format!("│  test-side scan:   {test_side_scan_ms:>8.1}ms"),
+        );
+    }
 }
 
 /// Subdivide the entry-point stage into its discovery sections.
@@ -312,6 +318,7 @@ fn displayed_stage_sum(t: &PipelineTimings) -> f64 {
         + t.resolve_imports_ms
         + t.build_graph_ms
         + t.analyze_ms
+        + t.test_side_scan_ms.unwrap_or(0.0)
 }
 
 /// Print the unattributed remainder and the TOTAL row.
@@ -593,6 +600,7 @@ mod tests {
             resolve_imports_ms: 8.0,
             build_graph_ms: 15.0,
             analyze_ms: 10.0,
+            test_side_scan_ms: None,
             duplication_ms: Some(7.2),
             total_ms: 102.7,
             counters: PipelineCounters::default(),
@@ -647,6 +655,7 @@ mod tests {
             resolve_imports_ms: 3.0,
             build_graph_ms: 5.0,
             analyze_ms: 4.0,
+            test_side_scan_ms: None,
             duplication_ms: None,
             total_ms: 46.8,
             counters: PipelineCounters::default(),
@@ -685,6 +694,7 @@ mod tests {
             resolve_imports_ms: 3.0,
             build_graph_ms: 5.0,
             analyze_ms: 4.0,
+            test_side_scan_ms: None,
             duplication_ms: None,
             total_ms: 46.8,
             counters: PipelineCounters::default(),
@@ -1117,6 +1127,7 @@ mod tests {
             resolve_imports_ms: 3.0,
             build_graph_ms: 5.0,
             analyze_ms: 4.0,
+            test_side_scan_ms: None,
             duplication_ms: None,
             total_ms: 200.0,
             counters: PipelineCounters::default(),
@@ -1153,6 +1164,22 @@ mod tests {
         assert!(
             text.contains("3.2ms"),
             "(other) must reconcile sequential stages only (3.2ms), not clamp to 0 from the 500ms concurrent duplication: {text}"
+        );
+    }
+
+    #[test]
+    fn test_side_scan_is_displayed_and_subtracted_from_other() {
+        let mut t = pipeline_timings_with_parse(20.0, 20.0);
+        t.total_ms = 100.0;
+        t.test_side_scan_ms = Some(45.0);
+        let text = plain(&build_performance_human_lines(&t));
+        assert!(
+            text.contains("│  test-side scan:       45.0ms"),
+            "test-side scan row must appear: {text}"
+        );
+        assert!(
+            text.contains("│  (other):               8.2ms"),
+            "(other) must subtract test-side scan from total: {text}"
         );
     }
 

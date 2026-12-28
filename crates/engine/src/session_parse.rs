@@ -20,7 +20,7 @@ pub(super) fn parse_needs(
 }
 
 /// The metrics of a run that reuses parsed modules and parses no file.
-pub(super) fn reused_parse_metrics() -> core_backend::ParseMetrics {
+pub fn reused_parse_metrics() -> core_backend::ParseMetrics {
     core_backend::ParseMetrics {
         parse_ms: 0.0,
         cache_ms: 0.0,
@@ -43,6 +43,61 @@ pub(super) fn parse_files_with_config(
     cancellation: Option<&AtomicBool>,
 ) -> ParsedModules {
     parse_files_observed(config, files, need_complexity, cancellation, None)
+}
+
+/// Parse only the production-excluded files for the test-side import scan,
+/// using `config`'s isolated cache directory and minimal extraction needs.
+pub fn parse_files_for_test_side_scan(
+    config: &ResolvedConfig,
+    files: &[DiscoveredFile],
+) -> Vec<ModuleInfo> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let cache_max_size_bytes = crate::project_config::resolve_cache_max_size_bytes(config);
+    let mut cache = if config.no_cache() {
+        None
+    } else {
+        fallow_extract::cache::CacheStore::load(
+            config.cache_target(),
+            &config.root,
+            config.cache_config_hash,
+            cache_max_size_bytes,
+        )
+        .ok()
+    };
+    let read_started_ns = now_ns();
+    let needs = fallow_extract::ParseNeeds::default();
+    let parse_result = fallow_extract::parse_all_files_with_markdown(
+        files,
+        cache.as_ref(),
+        &fallow_extract::ParseRequest {
+            needs,
+            cancellation: None,
+            flag_patterns: &config.flags.patterns(),
+            mode: config.extraction_mode,
+            observer: None,
+        },
+        |path| config.markdown_sources.dialect(path),
+    );
+    let mut modules = parse_result.modules;
+    for module in &mut modules {
+        module.prepare_analysis_facts();
+    }
+    write_parse_cache(
+        config,
+        &mut cache,
+        &ParseCacheWrite {
+            modules: &modules,
+            files,
+            needs,
+            metadata_hits: &parse_result.metadata_hits,
+            fingerprint_of: &|file: &DiscoveredFile| {
+                source_fingerprint(&file.path).for_content_read_at(read_started_ns)
+            },
+        },
+    );
+    modules
 }
 
 #[cfg(test)]

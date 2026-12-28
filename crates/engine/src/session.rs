@@ -1136,10 +1136,12 @@ struct SourceProblems {
 mod duplication;
 #[path = "session_parse.rs"]
 mod parsing;
+pub(crate) use crate::session_graph::analyze_dead_code_with_parse_result_from_config;
 use parsing::{
-    ParseCacheWrite, parse_files_with_config, parse_needs, reused_parse_metrics,
-    source_fingerprints_for_files, write_parse_cache,
+    ParseCacheWrite, parse_files_with_config, parse_needs, source_fingerprints_for_files,
+    write_parse_cache,
 };
+pub(crate) use parsing::{parse_files_for_test_side_scan, reused_parse_metrics};
 fn token_is_set(cancellation: Option<&AtomicBool>) -> bool {
     cancellation.is_some_and(|cancelled| cancelled.load(Ordering::SeqCst))
 }
@@ -1159,24 +1161,24 @@ fn record_source_diagnostics(
     diagnostics
 }
 
-struct EngineDeadCodePipelineInput<'a> {
+pub(crate) struct EngineDeadCodePipelineInput<'a> {
     /// The read scopes of the run. The caller opens them once, because a
     /// second open clears the path data that the prelude already found.
-    read_scopes: &'a core_backend::AnalysisReadScopes,
-    config: &'a ResolvedConfig,
-    discovery: &'a crate::discover::AnalysisDiscovery,
+    pub(crate) read_scopes: &'a core_backend::AnalysisReadScopes,
+    pub(crate) config: &'a ResolvedConfig,
+    pub(crate) discovery: &'a crate::discover::AnalysisDiscovery,
     /// The prelude when the caller built it beside the parse, else `None`.
-    prelude: Option<EngineResult<core_backend::DeadCodeBackendPrelude<'a>>>,
-    modules: Arc<[ModuleInfo]>,
-    metrics: core_backend::ParseMetrics,
-    collect_usages: bool,
-    graph: crate::session_graph::GraphChoice,
-    retain_modules: bool,
-    retain_files: bool,
-    cancellation: Option<&'a Arc<AtomicBool>>,
+    pub(crate) prelude: Option<EngineResult<core_backend::DeadCodeBackendPrelude<'a>>>,
+    pub(crate) modules: Arc<[ModuleInfo]>,
+    pub(crate) metrics: core_backend::ParseMetrics,
+    pub(crate) collect_usages: bool,
+    pub(crate) graph: crate::session_graph::GraphChoice,
+    pub(crate) retain_modules: bool,
+    pub(crate) retain_files: bool,
+    pub(crate) cancellation: Option<&'a Arc<AtomicBool>>,
 }
 
-fn run_engine_owned_dead_code_pipeline(
+pub(crate) fn run_engine_owned_dead_code_pipeline(
     input: EngineDeadCodePipelineInput<'_>,
 ) -> EngineResult<SharedDeadCodeAnalysisArtifacts> {
     let EngineDeadCodePipelineInput {
@@ -1212,7 +1214,11 @@ fn run_engine_owned_dead_code_pipeline(
         graph,
         graph_cache_rejection,
     } = discover_entry_points_and_graph(config, &prelude, &modules, retention.traces(), &stopped)?;
-    parsing::release_dead_code_module_payloads(config, &prelude, retain_modules, &mut modules);
+    // Production runs keep full module payloads until the test-side import scan
+    // finishes so it can reuse the parsed production modules without re-parsing.
+    if !config.production() {
+        parsing::release_dead_code_module_payloads(config, &prelude, retain_modules, &mut modules);
+    }
     stopped("the dead-code detectors")?;
     let mut detector = core_backend::run_dead_code_detectors(
         &prelude,
@@ -1222,25 +1228,27 @@ fn run_engine_owned_dead_code_pipeline(
         &entry_points,
         core_backend::DetectorRunOptions::new(collect_usages, cancellation.cloned()),
     )?;
-    detector.results.shared_state = crate::shared_state::inventory(
+    crate::session_graph::finalize_pipeline_results(
         config,
+        discovery,
         &modules,
         &resolved.project.modules,
-        graph.graph.as_graph(),
+        &graph.graph,
+        &mut detector.results,
     );
-    if let Some(inventory) = &mut detector.results.shared_state {
-        inventory.complete &= modules.len() == discovery.files().len()
-            && crate::shared_state::sources_complete(config, discovery);
-    }
-    // Stamp ids on the full set, before any filter removes a finding.
-    crate::dead_code::stamp_finding_ids(&mut detector.results, &config.root);
-    // Security ids too, so every surface reads the id this pipeline set.
-    crate::security::stamp_security_finding_ids(&mut detector.results, &config.root);
-    crate::dead_code::filter_configured_ignored_findings(&mut detector.results, config);
-    if config.production() {
-        stopped("the test-side import scan")?;
-        crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
-    }
+    let test_side_scan_ms = crate::test_side_imports::attach_for_pipeline(
+        &mut detector.results,
+        config,
+        crate::test_side_imports::ProductionScanContext::new(
+            discovery,
+            &prelude,
+            &entry_points,
+            &modules,
+            &resolved,
+            graph.graph_skip.is_some(),
+        ),
+        &stopped,
+    )?;
     // The detectors are the longest uninterruptible stage. Without this a
     // token set inside them yields a complete report, so the same request
     // would be answered with results or with `cancelled` depending only on
@@ -1260,6 +1268,7 @@ fn run_engine_owned_dead_code_pipeline(
             file_count: discovery.files().len(),
             workspace_count: discovery.workspaces().len(),
             graph_cache_rejection,
+            test_side_scan_ms,
         });
     let script_used_packages = prelude.script_used_packages();
     retention.finalize_trace(&config.root, &mut trace_provenance, &mut detector.results);
@@ -1276,34 +1285,6 @@ fn run_engine_owned_dead_code_pipeline(
         trace_provenance,
         file_hashes,
     })
-}
-
-pub(crate) fn analyze_dead_code_with_parse_result_from_config(
-    config: &ResolvedConfig,
-    modules: &[ModuleInfo],
-) -> EngineResult<DeadCodeAnalysisArtifacts> {
-    let (workspaces, _diagnostics, workspaces_ms) =
-        crate::project_config::collect_workspace_metadata(config)?;
-    let discovery = crate::discover::prepare_analysis_discovery_with_workspaces(
-        config,
-        &workspaces,
-        workspaces_ms,
-    );
-    let read_scopes = core_backend::begin_analysis_read_scopes();
-    run_engine_owned_dead_code_pipeline(EngineDeadCodePipelineInput {
-        read_scopes: &read_scopes,
-        config,
-        discovery: &discovery,
-        prelude: None,
-        modules: Arc::from(modules),
-        metrics: reused_parse_metrics(),
-        collect_usages: true,
-        graph: crate::session_graph::GraphChoice::WithTrace,
-        retain_modules: false,
-        retain_files: false,
-        cancellation: None,
-    })
-    .map(SharedDeadCodeAnalysisArtifacts::into_owned)
 }
 
 #[cfg(test)]

@@ -2,15 +2,119 @@
 //! the boundary zones and policy files that production mode empties.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use fallow_config::{
     BannedDependencyEntry, PathMatcher, ResolvedBoundaryConfig, ResolvedConfig, Severity,
     WorkspaceDiagnostic, WorkspaceDiagnosticKind, compile_path_glob, try_compile_matcher,
 };
+use fallow_types::discover::DiscoveredSymlinks;
 use rustc_hash::FxHashSet;
 
 use super::bin_scripts::BinScripts;
-use super::walk::is_probably_minified_generated_js;
+
+/// Source files, config candidates, and symlinks skipped only by production
+/// exclude patterns during one walk.
+#[derive(Debug, Clone, Default)]
+pub struct ProductionExcludedSources {
+    /// Excluded source files as `(path, size_bytes)` before size and
+    /// minified-JS filtering.
+    pub raw_files: Vec<(PathBuf, u64)>,
+    /// Excluded non-source config candidates.
+    pub config_candidates: Vec<PathBuf>,
+    /// Symlinks recorded among `raw_files`.
+    pub symlinks: DiscoveredSymlinks,
+}
+
+/// Shared collector for files skipped only by production exclude patterns.
+pub(super) struct ExcludedWalkShared {
+    files: Mutex<(Vec<SizedFile>, DiscoveredSymlinks)>,
+    configs: Mutex<Vec<PathBuf>>,
+}
+
+impl ExcludedWalkShared {
+    pub(super) fn new() -> Self {
+        Self {
+            files: Mutex::new((Vec::new(), DiscoveredSymlinks::empty_known())),
+            configs: Mutex::new(Vec::new()),
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "the collector lock must remain usable")]
+    pub(super) fn into_sources(self) -> ProductionExcludedSources {
+        let (raw_files, mut symlinks) = self.files.into_inner().expect("excluded walk lock");
+        symlinks.sort();
+        let config_candidates = self.configs.into_inner().expect("excluded config lock");
+        ProductionExcludedSources {
+            raw_files,
+            config_candidates,
+            symlinks,
+        }
+    }
+}
+
+/// Per-worker buffer for files skipped only by production exclude patterns.
+pub(super) struct ExcludedWalkLocal {
+    files: Vec<SizedFile>,
+    symlinks: DiscoveredSymlinks,
+    configs: Vec<PathBuf>,
+}
+
+impl ExcludedWalkLocal {
+    pub(super) fn new() -> Self {
+        Self {
+            files: Vec::new(),
+            symlinks: DiscoveredSymlinks::empty_known(),
+            configs: Vec::new(),
+        }
+    }
+
+    pub(super) fn record_entry(
+        &mut self,
+        entry: &ignore::DirEntry,
+        is_source: bool,
+        symlink_info: Option<(PathBuf, u64)>,
+    ) {
+        if is_source {
+            let size_bytes = super::walk_types::record_source_entry_size(
+                entry,
+                symlink_info,
+                &mut self.symlinks,
+            );
+            self.files.push((entry.path().to_path_buf(), size_bytes));
+        } else {
+            self.configs.push(entry.path().to_path_buf());
+        }
+    }
+
+    #[expect(clippy::expect_used, reason = "the collector lock must remain usable")]
+    pub(super) fn flush_into(&mut self, shared: &ExcludedWalkShared) {
+        if !self.files.is_empty() || self.symlinks.has_symlinks() {
+            let mut guard = shared.files.lock().expect("excluded walk lock");
+            guard.0.append(&mut self.files);
+            guard.1.merge(std::mem::take(&mut self.symlinks));
+        }
+        if !self.configs.is_empty() {
+            shared
+                .configs
+                .lock()
+                .expect("excluded config lock")
+                .append(&mut self.configs);
+        }
+    }
+}
+
+/// Apply the source size and minified-JS discovery filters to `raw` without
+/// recording diagnostics.
+#[must_use]
+pub fn filter_production_excluded_sources(
+    config: &ResolvedConfig,
+    raw: Vec<(PathBuf, u64)>,
+) -> Vec<(PathBuf, u64)> {
+    let (kept, _) = partition_by_size(raw, config.max_file_size_bytes);
+    let (kept, _) = partition_minified_generated_js(kept, config.max_file_size_bytes);
+    kept
+}
 
 /// A discovered file path paired with its on-disk size in bytes, as collected
 /// by the parallel walker before file ids are assigned.
@@ -199,6 +303,61 @@ pub(super) fn report_skipped_large_files(
         }
     }
     diagnostics
+}
+
+/// Minimum size for content-shape based minified-bundle skipping. Smaller
+/// one-line files can be hand-written utilities, while multi-MB one-line JS is
+/// generated output in practice.
+pub(super) const MINIFIED_FILE_SKIP_BYTES: u64 = 1024 * 1024;
+
+/// Number of bytes inspected when deciding whether a large JS file is minified.
+const MINIFIED_SAMPLE_BYTES: usize = 256 * 1024;
+
+/// A single line this long in a multi-MB JS file is treated as generated
+/// minified output. This avoids parsing assets that can expand to huge ASTs.
+const MINIFIED_LONG_LINE_BYTES: usize = 128 * 1024;
+
+fn is_plain_js_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("js" | "mjs" | "cjs")
+    )
+}
+
+fn has_minified_line_shape(path: &Path) -> bool {
+    use std::io::Read;
+
+    let Ok((mut file, _)) = fallow_io::read_guard::open_regular_file(path) else {
+        return false;
+    };
+    let mut sample = vec![0; MINIFIED_SAMPLE_BYTES];
+    let Ok(len) = file.read(&mut sample) else {
+        return false;
+    };
+    sample.truncate(len);
+    if sample.is_empty() {
+        return false;
+    }
+
+    let mut current_line = 0usize;
+    for byte in sample {
+        if byte == b'\n' || byte == b'\r' {
+            current_line = 0;
+            continue;
+        }
+        current_line += 1;
+        if current_line >= MINIFIED_LONG_LINE_BYTES {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn is_probably_minified_generated_js(path: &Path, size_bytes: u64) -> bool {
+    size_bytes >= MINIFIED_FILE_SKIP_BYTES
+        && is_plain_js_file(path)
+        && !is_declaration_file(path)
+        && has_minified_line_shape(path)
 }
 
 /// Split discovered `(path, size)` pairs into files kept for parsing and files

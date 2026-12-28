@@ -273,6 +273,90 @@ pub fn resolve_dead_code_imports_capturing_delta(
     )
 }
 
+/// Resolve imports for a subset of `modules` against the full discovered file
+/// list of `prelude`.
+#[must_use]
+pub fn resolve_dead_code_subset_imports(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    subset_modules: &[extract::ModuleInfo],
+) -> DeadCodeResolvedModules {
+    let shared = prelude.shared_input();
+    let t = Instant::now();
+    let project = resolve_analysis_imports_shared(&shared, subset_modules);
+    DeadCodeResolvedModules {
+        project,
+        elapsed_ms: t.elapsed().as_secs_f64() * 1000.0,
+    }
+}
+
+/// Build the module graph without writing to the persisted graph cache.
+/// Used after partial import resolution whose probe set does not cover every
+/// module in the project.
+#[must_use]
+pub fn build_dead_code_graph_without_cache(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    project: &mut resolve::ResolvedProject,
+    entry_points: &crate::DeadCodeEntryPoints,
+    modules: &[extract::ModuleInfo],
+) -> crate::DeadCodeGraphRun {
+    let shared = prelude.shared_input();
+    let graph =
+        crate::build_analysis_graph_timed(&shared, project, &entry_points.inner, modules, false);
+    crate::DeadCodeGraphRun {
+        graph: graph.graph,
+        elapsed_ms: graph.elapsed_ms,
+        graph_rejection: None,
+        graph_skip: graph.graph_skip,
+    }
+}
+
+/// True when two preludes supply identical plugin resolver inputs and adding
+/// `extra_files` cannot alter React Native platform families, wildcard aliases,
+/// or auto-import targets for unchanged production modules.
+#[must_use]
+pub fn can_reuse_production_resolutions(
+    prod: &DeadCodeBackendPrelude<'_>,
+    scan: &DeadCodeBackendPrelude<'_>,
+    extra_files: &[crate::discover::DiscoveredFile],
+) -> bool {
+    let a = prod.plugin_result();
+    let b = scan.plugin_result();
+    let prod_rn = resolve::has_react_native_plugin(&a.active_plugins);
+    let scan_rn = resolve::has_react_native_plugin(&b.active_plugins);
+    if prod_rn != scan_rn
+        || !b.wildcard_aliases.is_empty()
+        || a.path_aliases != b.path_aliases
+        || a.scoped_path_aliases != b.scoped_path_aliases
+        || a.wildcard_aliases != b.wildcard_aliases
+        || a.auto_imports != b.auto_imports
+        || a.jsx_import_sources != b.jsx_import_sources
+        || a.scss_include_paths != b.scss_include_paths
+        || a.style_load_paths != b.style_load_paths
+        || a.static_dir_mappings != b.static_dir_mappings
+        || a.framework_static_dir_mappings != b.framework_static_dir_mappings
+    {
+        return false;
+    }
+    if scan_rn
+        && extra_files
+            .iter()
+            .any(|file| resolve::platform_family_key(&file.path).is_some())
+    {
+        return false;
+    }
+    if !b.auto_imports.is_empty() {
+        let extra_paths: rustc_hash::FxHashSet<&Path> =
+            extra_files.iter().map(|file| file.path.as_path()).collect();
+        if b.auto_imports
+            .iter()
+            .any(|rule| extra_paths.contains(rule.source.as_path()))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Re-resolve only `changed_indices` against `delta`, reusing every unchanged
 /// module's pre-upgrade resolution output.
 #[must_use]

@@ -178,6 +178,11 @@ impl DeadCodeEntryPoints {
     pub fn all(&self) -> &[EntryPoint] {
         self.inner.all()
     }
+
+    /// Files excluded by production-mode support-only rules.
+    pub fn production_excluded(&self) -> &[PathBuf] {
+        self.inner.production_excluded()
+    }
 }
 
 pub struct DeadCodeResolvedModules {
@@ -291,6 +296,8 @@ pub fn discover_files_and_config_candidates(
 /// Source files, config candidates, and the source-discovery diagnostics of
 /// one walk, re-exported so engine modules never name the core type directly.
 pub use fallow_core::discover::DiscoveredSources;
+pub use fallow_core::discover::ProductionExcludedSources;
+pub use fallow_core::discover::filter_production_excluded_sources;
 
 /// Extensionless package `bin` scripts that source discovery admits.
 pub use fallow_core::discover::BinScripts;
@@ -514,6 +521,25 @@ pub fn resolve_dead_code_imports(
     }
 }
 
+pub fn resolve_dead_code_subset_imports(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    subset_modules: &[ModuleInfo],
+) -> DeadCodeResolvedModules {
+    let resolved = fallow_core::resolve_dead_code_subset_imports(&prelude.inner, subset_modules);
+    DeadCodeResolvedModules {
+        project: resolved.project,
+        elapsed_ms: resolved.elapsed_ms,
+    }
+}
+
+pub fn can_reuse_production_resolutions(
+    prod: &DeadCodeBackendPrelude<'_>,
+    scan: &DeadCodeBackendPrelude<'_>,
+    extra_files: &[DiscoveredFile],
+) -> bool {
+    fallow_core::can_reuse_production_resolutions(&prod.inner, &scan.inner, extra_files)
+}
+
 pub fn resolve_dead_code_imports_capturing_delta(
     prelude: &DeadCodeBackendPrelude<'_>,
     modules: &[ModuleInfo],
@@ -555,6 +581,25 @@ pub fn build_dead_code_graph(
 ) -> DeadCodeGraphRun {
     let graph =
         fallow_core::build_dead_code_graph(&prelude.inner, project, &entry_points.inner, modules);
+    DeadCodeGraphRun {
+        graph: RetainedModuleGraph::from(graph.graph),
+        elapsed_ms: graph.elapsed_ms,
+        graph_skip: graph.graph_skip,
+    }
+}
+
+pub fn build_dead_code_graph_without_cache(
+    prelude: &DeadCodeBackendPrelude<'_>,
+    project: &mut fallow_graph::resolve::ResolvedProject,
+    entry_points: &DeadCodeEntryPoints,
+    modules: &[ModuleInfo],
+) -> DeadCodeGraphRun {
+    let graph = fallow_core::build_dead_code_graph_without_cache(
+        &prelude.inner,
+        project,
+        &entry_points.inner,
+        modules,
+    );
     DeadCodeGraphRun {
         graph: RetainedModuleGraph::from(graph.graph),
         elapsed_ms: graph.elapsed_ms,
@@ -635,6 +680,8 @@ pub struct DeadCodePipelineProfileInput<'a> {
     pub workspace_count: usize,
     /// Why the persisted module graph was not reused, when it was not.
     pub graph_cache_rejection: Option<CacheRejection>,
+    /// Time spent running the production test-side import scan, when it ran.
+    pub test_side_scan_ms: Option<f64>,
 }
 
 pub fn dead_code_pipeline_profile(
@@ -653,6 +700,7 @@ pub fn dead_code_pipeline_profile(
         file_count,
         workspace_count,
         graph_cache_rejection,
+        test_side_scan_ms,
     } = input;
     EngineDeadCodePipelineProfile {
         timings: retain_timings.then_some(PipelineTimings {
@@ -678,6 +726,7 @@ pub fn dead_code_pipeline_profile(
             resolve_imports_ms: resolved.elapsed_ms,
             build_graph_ms: graph.elapsed_ms,
             analyze_ms: detector.elapsed_ms,
+            test_side_scan_ms,
             duplication_ms: None,
             total_ms: prelude.elapsed_ms(),
             counters: pipeline_counters(&parse_metrics, &resolved.project.work),

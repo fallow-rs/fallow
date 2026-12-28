@@ -101,7 +101,7 @@ pub fn try_load_analysis_graph_cache(
         .then_some(CacheRejection::FingerprintChanged);
     let mut project = restore_cached_resolved_project(input, modules, &store.resolved_project)?;
     tracing::debug!("Graph resolver cache hit: skipping import resolution and rebuilding graph");
-    let graph = build_analysis_graph_timed(input, &mut project, entry_points, modules);
+    let graph = build_analysis_graph_timed(input, &mut project, entry_points, modules, true);
 
     Ok(GraphCacheHit {
         graph: graph.graph,

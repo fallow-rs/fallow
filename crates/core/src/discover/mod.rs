@@ -63,6 +63,7 @@ pub(crate) use parse_scripts::CommandRefContext;
 pub(crate) use production_excludes::production_exclude_globs;
 pub use production_excludes::{PRODUCTION_EXCLUDE_PATTERNS, test_file_patterns};
 pub use project_read::ListingScope;
+pub use source_partition::{ProductionExcludedSources, filter_production_excluded_sources};
 pub(crate) use source_probe::{
     probe_directory_index, probe_directory_index_where, probe_runnable_file,
     probe_runnable_file_where,

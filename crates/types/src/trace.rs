@@ -1120,6 +1120,10 @@ pub struct PipelineTimings {
     pub build_graph_ms: f64,
     /// Time spent running analysis.
     pub analyze_ms: f64,
+    /// Time spent scanning test-side importers of unused exports and types
+    /// during a production run, when the scan ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_side_scan_ms: Option<f64>,
     /// Time spent running duplicate-code analysis, when included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duplication_ms: Option<f64>,

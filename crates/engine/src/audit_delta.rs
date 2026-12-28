@@ -797,7 +797,7 @@ fn run_dead_code_pipeline_capturing_delta(
     let (
         EntryPointsAndGraph {
             entry_points,
-            mut trace_provenance,
+            trace_provenance,
             resolved,
             graph,
             graph_cache_rejection,
@@ -827,17 +827,86 @@ fn run_dead_code_pipeline_capturing_delta(
         &graph.graph,
         &mut detector.results,
     );
-    if config.production() {
-        stopped("the test-side import scan")?;
-        crate::test_side_imports::attach_test_importers(&mut detector.results, config)?;
-    }
+    let test_side_scan_ms = crate::test_side_imports::attach_for_pipeline(
+        &mut detector.results,
+        config,
+        crate::test_side_imports::ProductionScanContext::new(
+            discovery,
+            &prelude,
+            &entry_points,
+            &modules,
+            &resolved,
+            graph.graph_skip.is_some(),
+        ),
+        &stopped,
+    )?;
     stopped("assembling the dead-code report")?;
+    Ok(finalize_delta_artifacts(DeltaFinalizeInput {
+        session,
+        prelude,
+        prelude_timings,
+        parse_metrics: metrics,
+        entry_points,
+        modules,
+        resolved,
+        delta_resolve,
+        delta_slot,
+        detector,
+        graph,
+        graph_cache_rejection,
+        test_side_scan_ms,
+        trace_provenance,
+        retention,
+        retain_modules,
+    }))
+}
+
+struct DeltaFinalizeInput<'a> {
+    session: &'a AnalysisSession,
+    prelude: core_backend::DeadCodeBackendPrelude<'a>,
+    prelude_timings: core_backend::DeadCodePreludeTimings,
+    parse_metrics: core_backend::ParseMetrics,
+    entry_points: core_backend::DeadCodeEntryPoints,
+    modules: Arc<[ModuleInfo]>,
+    resolved: core_backend::DeadCodeResolvedModules,
+    delta_resolve: Option<core_backend::DeltaResolveState>,
+    delta_slot: &'a AuditDeadCodeDeltaSlot,
+    detector: core_backend::DeadCodeDetectorRun,
+    graph: core_backend::DeadCodeGraphRun,
+    graph_cache_rejection: Option<fallow_types::cache_rejection::CacheRejection>,
+    test_side_scan_ms: Option<f64>,
+    trace_provenance: fallow_types::trace::TraceProvenance,
+    retention: crate::session_graph::GraphChoice,
+    retain_modules: bool,
+}
+
+fn finalize_delta_artifacts(input: DeltaFinalizeInput<'_>) -> SharedDeadCodeAnalysisArtifacts {
+    let DeltaFinalizeInput {
+        session,
+        prelude,
+        prelude_timings,
+        parse_metrics,
+        entry_points,
+        modules,
+        resolved,
+        delta_resolve,
+        delta_slot,
+        mut detector,
+        graph,
+        graph_cache_rejection,
+        test_side_scan_ms,
+        mut trace_provenance,
+        retention,
+        retain_modules,
+    } = input;
+    let config = &session.config;
+    let discovery = &session.discovery;
     let profile =
         core_backend::dead_code_pipeline_profile(core_backend::DeadCodePipelineProfileInput {
             retain_timings: retention.traces(),
             prelude: &prelude,
             prelude_timings,
-            parse_metrics: metrics,
+            parse_metrics,
             module_count: modules.len(),
             entry_points: &entry_points,
             resolved: &resolved,
@@ -846,6 +915,7 @@ fn run_dead_code_pipeline_capturing_delta(
             file_count: discovery.files().len(),
             workspace_count: discovery.workspaces().len(),
             graph_cache_rejection,
+            test_side_scan_ms,
         });
     let script_used_packages = prelude.script_used_packages();
     retention.finalize_trace(&config.root, &mut trace_provenance, &mut detector.results);
@@ -860,7 +930,7 @@ fn run_dead_code_pipeline_capturing_delta(
         delta_resolve,
     );
 
-    Ok(SharedDeadCodeAnalysisArtifacts {
+    SharedDeadCodeAnalysisArtifacts {
         results: detector.results,
         timings: profile.timings,
         graph: retention.keeps_graph().then_some(graph.graph),
@@ -869,7 +939,7 @@ fn run_dead_code_pipeline_capturing_delta(
         script_used_packages,
         trace_provenance,
         file_hashes,
-    })
+    }
 }
 
 fn store_delta_state(
