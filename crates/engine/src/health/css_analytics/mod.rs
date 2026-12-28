@@ -275,7 +275,7 @@ impl CssTokenSets {
         self.record_custom_properties(analytics, rel);
         self.record_keyframes(analytics, rel);
         self.record_declaration_blocks(analytics, rel);
-        self.record_font_faces_and_layers(analytics, rel);
+        self.record_font_faces(analytics, rel);
         self.record_raw_style_values(analytics, rel);
     }
 
@@ -386,11 +386,7 @@ impl CssTokenSets {
         }
     }
 
-    fn record_font_faces_and_layers(
-        &mut self,
-        analytics: &fallow_types::extract::CssAnalytics,
-        rel: &str,
-    ) {
+    fn record_font_faces(&mut self, analytics: &fallow_types::extract::CssAnalytics, rel: &str) {
         for family in &analytics.referenced_font_families {
             self.referenced_font_families.insert(family.clone());
         }
@@ -400,7 +396,6 @@ impl CssTokenSets {
                 .entry(family.clone())
                 .or_insert_with(|| rel.to_owned());
         }
-        self.layers.record(analytics, rel);
     }
 
     fn record_raw_style_values(
@@ -1041,6 +1036,7 @@ pub(super) struct CssAnalyticsComputation {
 }
 
 struct ParsedCssItem {
+    panda_layers: Vec<String>,
     analytics: fallow_types::extract::CssAnalytics,
     stylesheet_tokens: Vec<fallow_extract::css::StylesheetTokens>,
     policy: GradePolicy,
@@ -1113,7 +1109,10 @@ fn parse_css_file(
             }
             stylesheet_tokens.push(fallow_extract::css::scan_stylesheet_tokens(&layer));
         }
+        let panda_layers =
+            panda_layer_markers(&ctx.config.root, &file.path, &item.source, &analytics);
         items.push(ParsedCssItem {
+            panda_layers,
             analytics,
             stylesheet_tokens,
             policy: item.policy,
@@ -1166,6 +1165,10 @@ fn fold_parsed_css_file(parsed: ParsedCssFile, accum: &mut CssWalkAccum) {
                 .record_stylesheet_tokens(sheet_tokens, &parsed.rel);
         }
         record_css_analytics_summary(&mut accum.summary, &item.analytics);
+        accum
+            .tokens
+            .layers
+            .record(&item.analytics, &parsed.rel, &item.panda_layers);
         if item.from_preprocessor {
             accum
                 .tokens

@@ -937,6 +937,12 @@ impl PluginRegistry {
         Ok(())
     }
 
+    /// The layer names that Panda requires in one `PostCSS` statement.
+    #[must_use]
+    pub fn panda_postcss_layers(root: &Path, stylesheet: &Path) -> Option<[String; 5]> {
+        super::pandacss::postcss_layers(root, stylesheet)
+    }
+
     /// The preload files of the `bunfig.toml` at `root`, as absolute paths.
     /// Bun runs them before the tests of each `bun test` run, also when no
     /// package enables the Bun plugin.

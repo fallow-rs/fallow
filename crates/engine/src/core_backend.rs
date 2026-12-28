@@ -830,6 +830,10 @@ impl BackendUsedExportNames {
     }
 }
 
+pub fn panda_postcss_layers(root: &Path, stylesheet: &Path) -> Option<[String; 5]> {
+    fallow_core::plugins::PluginRegistry::panda_postcss_layers(root, stylesheet)
+}
+
 /// The preload files of the root `bunfig.toml`. Bun runs them before the
 /// tests, also when no package enables the Bun plugin.
 pub fn bun_preload_files(root: &Path) -> Vec<PathBuf> {

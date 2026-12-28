@@ -59,6 +59,57 @@ impl LayerImportContext {
     }
 }
 
+/// Panda reads one complete order statement before it generates CSS (#7849).
+/// The extracted layer set also contains blocks and separate statements.
+pub(super) fn panda_layer_markers(
+    root: &Path,
+    path: &Path,
+    source: &str,
+    analytics: &CssAnalytics,
+) -> Vec<String> {
+    if analytics.declared_layers.len() < 5
+        || path.extension().is_none_or(|ext| ext != "css")
+        || !source.contains("@layer")
+    {
+        return Vec::new();
+    }
+    let Some(required) = crate::core_backend::panda_postcss_layers(root, path) else {
+        return Vec::new();
+    };
+    let css = super::blank_comments(source, super::BlockComments::Blank);
+    for (statement, end) in super::keyframe_hints::statements(&css) {
+        if end == b';'
+            && let Some(list) = statement.trim_start().strip_prefix("@layer")
+            && list.starts_with(char::is_whitespace)
+            && let Some(names) = panda_order(list, &required)
+        {
+            return names;
+        }
+    }
+    Vec::new()
+}
+
+/// A sublayer can supply a missing name. Prefer the name itself so that
+/// unrelated sublayers in the same list still get a check.
+fn panda_order(list: &str, required: &[String; 5]) -> Option<Vec<String>> {
+    let names = list.split(',').map(str::trim);
+    required
+        .iter()
+        .map(|name| {
+            names
+                .clone()
+                .find(|&item| item == name)
+                .or_else(|| {
+                    names.clone().find(|item| {
+                        item.strip_prefix(name)
+                            .is_some_and(|rest| rest.starts_with('.'))
+                    })
+                })
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
 /// Project-level inputs needed to find stylesheets directly imported outside CSS.
 #[derive(Clone, Copy)]
 pub(super) struct LayerResolutionInputs<'a> {
@@ -75,7 +126,7 @@ pub(super) struct LayerGraph {
 }
 
 impl LayerGraph {
-    pub(super) fn record(&mut self, analytics: &CssAnalytics, rel: &str) {
+    pub(super) fn record(&mut self, analytics: &CssAnalytics, rel: &str, panda_layers: &[String]) {
         if analytics.declared_layers.is_empty()
             && analytics.populated_layers.is_empty()
             && analytics.layer_imports.is_empty()
@@ -86,9 +137,13 @@ impl LayerGraph {
             self.file_order.push(rel.to_owned());
             FileLayerFacts::default()
         });
-        entry
-            .declared_layers
-            .extend(analytics.declared_layers.iter().cloned());
+        entry.declared_layers.extend(
+            analytics
+                .declared_layers
+                .iter()
+                .filter(|name| !panda_layers.contains(name))
+                .cloned(),
+        );
         entry
             .populated_layers
             .extend(analytics.populated_layers.iter().cloned());
@@ -484,7 +539,7 @@ mod tests {
         for &(rel, source) in files {
             let analytics = fallow_extract::css_metrics::compute_css_analytics(source)
                 .expect("standard CSS parses");
-            graph.record(&analytics, rel);
+            graph.record(&analytics, rel, &[]);
         }
         graph
     }
