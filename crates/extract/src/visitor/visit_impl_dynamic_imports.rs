@@ -3,8 +3,8 @@
 use super::*;
 use crate::js_text::JsText;
 use crate::visitor::{
-    LoaderImport, LocalImportLoader, collect_loader_imports, collect_returned_imports,
-    namespace_import,
+    LoaderImport, LocalImportLoader, cache_busted_path, collect_loader_imports,
+    collect_returned_imports, namespace_import,
 };
 
 /// The default-export contract of an imported component loader.
@@ -179,6 +179,10 @@ enum ConstSpecifier {
     /// A site path below the base URL of the app. Only a worker URL can name
     /// such a path, so an `import()` of the name gives no specifier.
     BaseUrlPath(String),
+    /// The path of a module URL with a run-time query, see
+    /// [`cache_busted_path`]. An `import()` or a worker URL loads the file
+    /// without the query. A build entry point of the same text names no file.
+    QueriedPath(String),
 }
 
 /// The `const` locals with a string value, such as `const pkg = 'pkg'`, that
@@ -333,7 +337,11 @@ impl<'a> ModuleInfoExtractor {
         let value = match const_string_value(init) {
             Some(text) if text.is_empty() => None,
             Some(text) => Some(ConstSpecifier::Text(text)),
-            None => base_url_path(init.get_inner_expression()).map(ConstSpecifier::BaseUrlPath),
+            None => cache_busted_path(init)
+                .map(ConstSpecifier::QueriedPath)
+                .or_else(|| {
+                    base_url_path(init.get_inner_expression()).map(ConstSpecifier::BaseUrlPath)
+                }),
         };
         let Some(value) = value else {
             return;
@@ -354,6 +362,14 @@ impl<'a> ModuleInfoExtractor {
     pub(in crate::visitor) fn const_specifier(&self, name: &str) -> Option<&str> {
         match self.const_value(name)? {
             ConstSpecifier::Text(text) => Some(text),
+            ConstSpecifier::BaseUrlPath(_) | ConstSpecifier::QueriedPath(_) => None,
+        }
+    }
+
+    /// The specifier that `import(name)` loads.
+    fn const_import_specifier(&self, name: &str) -> Option<&str> {
+        match self.const_value(name)? {
+            ConstSpecifier::Text(text) | ConstSpecifier::QueriedPath(text) => Some(text),
             ConstSpecifier::BaseUrlPath(_) => None,
         }
     }
@@ -396,7 +412,7 @@ impl<'a> ModuleInfoExtractor {
             return;
         }
         if let Expression::Identifier(ident) = source.get_inner_expression()
-            && let Some(value) = self.const_specifier(ident.name.as_str())
+            && let Some(value) = self.const_import_specifier(ident.name.as_str())
         {
             sources.push(value.to_string());
         }
@@ -1354,7 +1370,8 @@ impl<'a> ModuleInfoExtractor {
             Expression::StringLiteral(_) => {}
             Expression::TemplateLiteral(tpl) if tpl.expressions.is_empty() => {}
             Expression::Identifier(ident)
-                if self.const_specifier(ident.name.as_str()).is_some() => {}
+                if self.const_import_specifier(ident.name.as_str()).is_some() => {}
+            branch if cache_busted_path(branch).is_some() => {}
             branch => self.record_dynamic_import_pattern(branch, span),
         }
     }

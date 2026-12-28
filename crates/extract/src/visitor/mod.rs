@@ -78,7 +78,7 @@ use import_index::{ImportIndex, ImportPresenceFlags, join_dot};
 use interface_types::InterfaceTypeLinks;
 use worker_env::WorkerEnvBodies;
 mod static_imports;
-use static_imports::collect_static_import_specifiers;
+use static_imports::{cache_busted_path, collect_static_import_specifiers};
 
 pub(crate) const ROUTE_LOADER_DATA_OBJECT: &str = "$fallow.routeLoaderData";
 const MAX_DIRECT_OBJECT_BINDING_MEMBER_ACCESSES: usize = 8192;

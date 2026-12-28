@@ -116,11 +116,14 @@ fn object_array_record_map_conditionals_spreads_and_const_bindings_are_supported
         import { build } from "esbuild";
 
         const harness = "./src/runner/harness.ts";
+        // A build entry point keeps its query, so this names no entry file.
+        const queried = `./src/queried.ts?v=${version}`;
 
         await build({
             ...sharedOpts,
             entryPoints: [
                 harness,
+                queried,
                 { in: "./src/obj-in.ts", out: "obj-out" },
                 { "in": "src/quoted-in.ts", out: "quoted-out" },
                 ...(includeExtra ? ["src/spread-a.ts", { in: "src/spread-b.ts", out: "b" }] : []),
