@@ -16,6 +16,7 @@
 //!
 //! If `cargo-fallow` cannot apply a parameter, the caller gets a typed error.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -85,6 +86,10 @@ const JS_TS_SOURCE_EXTENSIONS: &[&str] = &[
 
 const SKIP_DIRS: &[&str] = &["target", "node_modules", ".git", "dist", "build"];
 
+/// Maximum directory entries inspected while checking a Cargo workspace for
+/// JS/TS files, so huge Cargo-only trees cannot stall an MCP request.
+const MAX_JS_TS_SCAN_ENTRIES: usize = 10_000;
+
 /// Classify `dir` using both manifests and JS/TS source files so a Cargo
 /// package that contains JS/TS fixtures or sources without a `package.json`
 /// stays on the mixed JavaScript route instead of failing closed as Cargo-only.
@@ -99,29 +104,76 @@ pub fn classify_root(dir: &Path) -> RootKind {
     }
 }
 
+/// Outcome of scanning a Cargo workspace for JS/TS manifests or source files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsTsScan {
+    Found,
+    NotFound,
+    LimitReached,
+}
+
 fn has_js_ts_files(dir: &Path) -> bool {
-    if JS_TS_MANIFESTS.iter().any(|name| dir.join(name).is_file()) {
-        return true;
+    match run_blocking_scan(|| scan_for_js_ts_files(dir, MAX_JS_TS_SCAN_ENTRIES)) {
+        JsTsScan::Found => true,
+        JsTsScan::NotFound => false,
+        JsTsScan::LimitReached => {
+            // Keep large Cargo-only workspaces on the Rust route when no root
+            // manifest or shallow JS/TS file was found within the scan cap.
+            tracing::debug!(
+                path = %dir.display(),
+                limit = MAX_JS_TS_SCAN_ENTRIES,
+                "stopped scanning Cargo workspace for JS/TS files at entry limit"
+            );
+            false
+        }
     }
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(current) = stack.pop() {
+}
+
+/// Move synchronous directory traversal off a Tokio multi-threaded worker
+/// thread without spawning a nested blocking task (which could deadlock when
+/// called from a `spawn_blocking` thread on a saturated blocking pool).
+fn run_blocking_scan<T>(work: impl FnOnce() -> T) -> T {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return work();
+    };
+    if handle.runtime_flavor() != tokio::runtime::RuntimeFlavor::MultiThread {
+        return work();
+    }
+    tokio::task::block_in_place(work)
+}
+
+fn scan_for_js_ts_files(dir: &Path, max_entries: usize) -> JsTsScan {
+    if JS_TS_MANIFESTS.iter().any(|name| dir.join(name).is_file()) {
+        return JsTsScan::Found;
+    }
+    if max_entries == 0 {
+        return JsTsScan::LimitReached;
+    }
+    let mut visited = 0usize;
+    let mut queue = VecDeque::from([dir.to_path_buf()]);
+    while let Some(current) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&current) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_dir() {
-                if is_walkable_subdir(&entry.file_name()) {
-                    stack.push(entry.path());
+        for entry in entries {
+            visited += 1;
+            if let Ok(entry) = entry
+                && let Ok(file_type) = entry.file_type()
+            {
+                if file_type.is_dir() {
+                    if is_walkable_subdir(&entry.file_name()) {
+                        queue.push_back(entry.path());
+                    }
+                } else if !file_type.is_symlink() && is_js_ts_entry(&entry) {
+                    return JsTsScan::Found;
                 }
-            } else if !file_type.is_symlink() && is_js_ts_entry(&entry) {
-                return true;
+            }
+            if visited >= max_entries {
+                return JsTsScan::LimitReached;
             }
         }
     }
-    false
+    JsTsScan::NotFound
 }
 
 fn is_walkable_subdir(name: &std::ffi::OsStr) -> bool {
@@ -295,18 +347,15 @@ fn unsupported_error(tool: &str, unsupported: &[String], supported: &[&str]) -> 
 fn base_args(command: &str, manifest: &Path) -> Vec<String> {
     vec![
         command.to_string(),
-        "--manifest-path".to_string(),
-        manifest.to_string_lossy().into_owned(),
-        "--format".to_string(),
-        "json".to_string(),
+        format!("--manifest-path={}", manifest.to_string_lossy()),
+        "--format=json".to_string(),
         "--quiet".to_string(),
     ]
 }
 
 fn push_value(args: &mut Vec<String>, flag: &str, value: Option<impl ToString>) {
     if let Some(value) = value {
-        args.push(flag.to_string());
-        args.push(value.to_string());
+        args.push(format!("{flag}={}", value.to_string()));
     }
 }
 
@@ -344,7 +393,7 @@ fn check_package(package: Option<&str>) -> Result<(), String> {
 pub fn analyze_call(params: &AnalyzeParams, manifest: &Path) -> Result<RustCall, String> {
     check_params("analyze", params, ANALYZE_PARAMS)?;
     let mut args = base_args("check", manifest);
-    args.extend(["--only", "deps", "--only", "visibility"].map(String::from));
+    args.extend(["--only=deps", "--only=visibility"].map(String::from));
     Ok(RustCall {
         tool: "analyze",
         args,
@@ -403,7 +452,8 @@ pub fn mutation_inspect_call(
         "--package",
         params.package.as_deref().map(str::trim),
     );
-    args.extend(["--inspect", mutant_id, "--no-build"].map(String::from));
+    push_value(&mut args, "--inspect", Some(mutant_id));
+    args.push("--no-build".to_string());
     Ok(RustCall {
         tool: "mutation",
         args,
@@ -725,19 +775,13 @@ mod tests {
                 call.args,
                 [
                     "dupes",
-                    "--manifest-path",
-                    "/repo/Cargo.toml",
-                    "--format",
-                    "json",
+                    "--manifest-path=/repo/Cargo.toml",
+                    "--format=json",
                     "--quiet",
-                    "--mode",
-                    flag_value,
-                    "--min-tokens",
-                    "40",
-                    "--min-lines",
-                    "4",
-                    "--threshold",
-                    "2.5"
+                    &format!("--mode={flag_value}"),
+                    "--min-tokens=40",
+                    "--min-lines=4",
+                    "--threshold=2.5"
                 ]
             );
         }
@@ -833,8 +877,8 @@ mod tests {
         let call = health_call(&params, Path::new("Cargo.toml")).expect("supported");
         assert_eq!(call.tool, "analyze");
         assert_eq!(
-            call.args[6..],
-            ["--max-cyclomatic", "25", "--max-cognitive", "18"]
+            call.args[4..],
+            ["--max-cyclomatic=25", "--max-cognitive=18"]
         );
         assert_eq!(call.args[0], "complexity");
         let scored = HealthParams {
@@ -963,7 +1007,7 @@ mod tests {
         let call = analyze_call(&params, Path::new("/repo/Cargo.toml")).expect("supported");
         assert_eq!(call.tool, "analyze");
         assert_eq!(call.args[0], "check");
-        assert_eq!(call.args[6..], ["--only", "deps", "--only", "visibility"]);
+        assert_eq!(call.args[4..], ["--only=deps", "--only=visibility"]);
     }
 
     #[test]
@@ -990,15 +1034,12 @@ mod tests {
         assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
-            call.args[6..],
+            call.args[4..],
             [
                 "--list",
-                "--package",
-                "core",
-                "--file",
-                "src/lib.rs",
-                "--file",
-                "src/a"
+                "--package=core",
+                "--file=src/lib.rs",
+                "--file=src/a"
             ]
         );
         let changed = MutationPlanParams {
@@ -1006,13 +1047,13 @@ mod tests {
             ..MutationPlanParams::default()
         };
         let call = mutation_plan_call(&changed, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.args[6..], ["--list", "--in-diff", "origin/main"]);
+        assert_eq!(call.args[4..], ["--list", "--in-diff=origin/main"]);
         let all = MutationPlanParams {
             all: Some(true),
             ..MutationPlanParams::default()
         };
         let call = mutation_plan_call(&all, Path::new("Cargo.toml")).expect("supported");
-        assert_eq!(call.args[6..], ["--list"]);
+        assert_eq!(call.args[4..], ["--list"]);
     }
 
     #[test]
@@ -1042,8 +1083,8 @@ mod tests {
         assert_eq!(call.tool, "mutation");
         assert_eq!(call.args[0], "mutants");
         assert_eq!(
-            call.args[6..],
-            ["--package", "core", "--inspect", "m-12", "--no-build"]
+            call.args[4..],
+            ["--package=core", "--inspect=m-12", "--no-build"]
         );
     }
 
@@ -1190,12 +1231,11 @@ mod tests {
         };
         let call =
             duplication_call(&neg_zero, Path::new("Cargo.toml")).expect("-0.0 must normalize to 0");
-        let idx = call
-            .args
-            .iter()
-            .position(|arg| arg == "--threshold")
-            .expect("--threshold arg");
-        assert_eq!(call.args[idx + 1], "0");
+        assert!(
+            call.args.contains(&"--threshold=0".to_string()),
+            "expected --threshold=0 in {:?}",
+            call.args
+        );
     }
 
     #[cfg(unix)]
@@ -1286,5 +1326,128 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&result_text(&result)).expect("json body");
         assert_eq!(value["code"], "FALLOW_MCP_PROTOCOL_MISMATCH", "{value}");
+    }
+
+    #[test]
+    fn rust_route_binds_flag_values_with_equals() {
+        let manifest = Path::new("-repo/Cargo.toml");
+        let plan = MutationPlanParams {
+            package: Some("-weird".into()),
+            paths: Some(vec!["--flag.rs".into()]),
+            ..MutationPlanParams::default()
+        };
+        let call = mutation_plan_call(&plan, manifest).expect("supported");
+        assert!(
+            call.args
+                .contains(&"--manifest-path=-repo/Cargo.toml".to_string()),
+            "{:?}",
+            call.args
+        );
+        assert!(
+            call.args.contains(&"--format=json".to_string()),
+            "{:?}",
+            call.args
+        );
+        assert!(
+            call.args.contains(&"--package=-weird".to_string()),
+            "{:?}",
+            call.args
+        );
+        assert!(
+            call.args.contains(&"--file=--flag.rs".to_string()),
+            "{:?}",
+            call.args
+        );
+        assert!(
+            !call
+                .args
+                .iter()
+                .any(|arg| arg == "-weird" || arg == "--flag.rs"),
+            "values must not be passed as standalone argv entries: {:?}",
+            call.args
+        );
+
+        let inspect = MutationInspectParams {
+            package: Some("-pkg".into()),
+            ..inspect_params("--help")
+        };
+        let call = mutation_inspect_call(&inspect, manifest).expect("supported");
+        assert!(
+            call.args.contains(&"--inspect=--help".to_string()),
+            "{:?}",
+            call.args
+        );
+        assert!(
+            !call.args.iter().any(|arg| arg == "--help"),
+            "mutant_id must not be passed as a standalone argv entry: {:?}",
+            call.args
+        );
+    }
+
+    #[test]
+    fn has_js_ts_files_stops_at_entry_limit_on_large_trees() {
+        let dir = workspace(&["Cargo.toml"]);
+        let deep = dir.path().join("deep/nested");
+        std::fs::create_dir_all(&deep).expect("deep dir");
+        for idx in 0..80 {
+            std::fs::write(dir.path().join(format!("file_{idx:03}.rs")), "fn f() {}\n")
+                .expect("write rust file");
+        }
+        std::fs::write(deep.join("sample.ts"), "export const x = 1;\n").expect("write ts file");
+
+        assert_eq!(
+            scan_for_js_ts_files(dir.path(), 20),
+            JsTsScan::LimitReached,
+            "bounded walk must report LimitReached once the entry budget is exhausted"
+        );
+        assert_eq!(
+            scan_for_js_ts_files(dir.path(), 500),
+            JsTsScan::Found,
+            "walk with sufficient budget must still detect nested JS/TS files"
+        );
+
+        let rust_only = workspace(&["Cargo.toml"]);
+        std::fs::write(rust_only.path().join("lib.rs"), "pub fn f() {}\n").expect("write rs");
+        assert_eq!(
+            scan_for_js_ts_files(rust_only.path(), 100),
+            JsTsScan::NotFound
+        );
+    }
+
+    #[test]
+    fn run_blocking_scan_yields_worker_and_avoids_nested_blocking_deadlock() {
+        // Use 1 worker thread and 1 blocking thread:
+        // 1. A concurrent async task must still run while `run_blocking_scan`
+        //    is active (proving the scan left the async worker thread).
+        // 2. Calling `classify_root` from inside `spawn_blocking` must not
+        //    deadlock waiting for a second blocking thread.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .max_blocking_threads(1)
+            .enable_all()
+            .build()
+            .expect("multi-thread runtime");
+
+        runtime.block_on(async {
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let helper = tokio::spawn(async move {
+                tx.send(()).expect("signal from concurrent async task");
+            });
+            let received = run_blocking_scan(move || {
+                rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+            });
+            helper.await.expect("helper task");
+            assert!(
+                received,
+                "blocking scan must allow concurrent async tasks to run on a 1-worker runtime"
+            );
+
+            let dir = workspace(&["Cargo.toml"]);
+            let nested = dir.path().to_path_buf();
+            let from_blocking = tokio::task::spawn_blocking(move || classify_root(&nested))
+                .await
+                .expect("nested blocking scan must not deadlock");
+            assert_eq!(from_blocking, RootKind::CargoOnly);
+        });
     }
 }

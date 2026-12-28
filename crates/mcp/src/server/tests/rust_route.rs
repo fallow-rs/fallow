@@ -102,8 +102,8 @@ async fn analyze_on_a_rust_root_runs_the_combined_check() {
         .expect("result");
     assert_eq!(json_of(&result)["language"], "rust");
     let args = fixture.args_of("cargo-fallow").expect("cargo-fallow ran");
-    assert!(args.starts_with("check --manifest-path"), "{args}");
-    assert!(args.ends_with("--only deps --only visibility\n"), "{args}");
+    assert!(args.starts_with("check --manifest-path="), "{args}");
+    assert!(args.ends_with("--only=deps --only=visibility\n"), "{args}");
 }
 
 #[tokio::test]
@@ -145,8 +145,8 @@ async fn mutation_plan_on_a_rust_root_lists_the_mutants() {
         .expect("result");
     assert_ne!(result.is_error, Some(true), "{result:?}");
     let args = fixture.args_of("cargo-fallow").expect("cargo-fallow ran");
-    assert!(args.starts_with("mutants --manifest-path"), "{args}");
-    assert!(args.ends_with("--list --package core\n"), "{args}");
+    assert!(args.starts_with("mutants --manifest-path="), "{args}");
+    assert!(args.ends_with("--list --package=core\n"), "{args}");
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn mutation_inspect_on_a_rust_root_reads_the_cache_only() {
     assert_eq!(json_of(&result)["language"], "rust");
     let args = fixture.args_of("cargo-fallow").expect("cargo-fallow ran");
     assert!(
-        args.ends_with("--package core --inspect m-1 --no-build\n"),
+        args.ends_with("--package=core --inspect=m-1 --no-build\n"),
         "{args}"
     );
 }
@@ -212,7 +212,7 @@ async fn a_call_without_a_root_takes_the_route_of_the_server_folder() {
     assert_eq!(json_of(&result)["language"], "rust");
     let args = fixture.args_of("cargo-fallow").expect("cargo-fallow ran");
     assert!(
-        args.starts_with("dupes --manifest-path ./Cargo.toml"),
+        args.starts_with("dupes --manifest-path=./Cargo.toml"),
         "{args}"
     );
 

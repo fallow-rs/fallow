@@ -73,7 +73,9 @@ impl Route {
         self.argv
             .iter()
             .map(|arg| match arg.as_str() {
-                "{mode}" => self.mode_map.as_ref().unwrap()[mode.unwrap()].clone(),
+                "--mode={mode}" => {
+                    format!("--mode={}", self.mode_map.as_ref().unwrap()[mode.unwrap()])
+                }
                 _ => arg.clone(),
             })
             .collect()

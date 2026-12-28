@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -136,7 +138,15 @@ fn execute_code_mode_in(
     request: Option<CancellationToken>,
     cwd: &Path,
 ) -> Result<String, String> {
-    execute_code_mode_with(HostDispatch::Local { binary }, params, request, cwd)
+    execute_code_mode_with(
+        HostDispatch::Local {
+            binary,
+            cwd: cwd.to_path_buf(),
+        },
+        params,
+        request,
+        cwd,
+    )
 }
 
 /// Run one snippet in this process, with `host` as the route of its host
@@ -163,7 +173,6 @@ fn execute_code_mode_with(
     let state = Rc::new(RefCell::new(CodeModeState::with_host(
         host,
         params.root,
-        cwd.to_path_buf(),
         deadline,
         request,
         max_output_bytes,
@@ -405,9 +414,9 @@ fn parse_batch_requests(requests_json: Option<String>) -> Result<Vec<(String, St
 /// The route of the host calls of a snippet.
 enum HostDispatch {
     /// Run each host call in this process, with `binary` as the fallow CLI
-    /// of the subprocess-backed calls.
+    /// of the subprocess-backed calls and `cwd` as the server folder.
     #[cfg(test)]
-    Local { binary: String },
+    Local { binary: String, cwd: PathBuf },
     /// Send each host call to the server over the stdio of this snippet
     /// process.
     Server(code_mode_worker::ServerLink),
@@ -416,8 +425,6 @@ enum HostDispatch {
 struct CodeModeState {
     host: HostDispatch,
     default_root: Option<String>,
-    /// The server folder: the root of a host call without a root.
-    cwd: PathBuf,
     deadline: Instant,
     /// Cancellation token of the MCP request that runs the snippet.
     request: Option<CancellationToken>,
@@ -460,9 +467,8 @@ impl CodeModeState {
         max_output_bytes: usize,
     ) -> Self {
         Self::with_host(
-            HostDispatch::Local { binary },
+            HostDispatch::Local { binary, cwd },
             default_root,
-            cwd,
             deadline,
             request,
             max_output_bytes,
@@ -472,7 +478,6 @@ impl CodeModeState {
     fn with_host(
         host: HostDispatch,
         default_root: Option<String>,
-        cwd: PathBuf,
         deadline: Instant,
         request: Option<CancellationToken>,
         max_output_bytes: usize,
@@ -480,7 +485,6 @@ impl CodeModeState {
         Self {
             host,
             default_root,
-            cwd,
             deadline,
             request,
             max_output_bytes,
@@ -505,20 +509,22 @@ impl CodeModeState {
     /// Validate a host call before it can cost anything: resolve the tool
     /// name, merge the default root, and derive the memo key.
     fn resolve(&self, tool: &str, params_json: &str) -> Result<ResolvedHostCall, String> {
-        let root = if tool == "explain" {
-            None
-        } else {
-            self.default_root.as_deref()
-        };
+        let root = (tool != "explain")
+            .then_some(self.default_root.as_deref())
+            .flatten();
         let mut params = merge_default_root(params_json, root)?;
         let tool = CodeModeTool::resolve(tool, &mut params)?;
-        if let HostDispatch::Server(link) = &self.host
-            && !link.allows(tool.name())
-        {
-            return Err(crate::scope::disabled_message(tool.name()));
+        match &self.host {
+            #[cfg(test)]
+            HostDispatch::Local { cwd, .. } if !matches!(tool, CodeModeTool::FallowExplain) => {
+                reject_rust_root(&params, cwd)?;
+            }
+            HostDispatch::Server(link) if !link.allows(tool.name()) => {
+                return Err(crate::scope::disabled_message(tool.name()));
+            }
+            _ => {}
         }
         reject_file_write_params(tool, &params)?;
-        reject_rust_root(&params, &self.cwd)?;
         let key = memo_key(tool, &params);
         Ok(ResolvedHostCall { tool, params, key })
     }
@@ -653,20 +659,25 @@ impl CodeModeState {
             return Err(self.record_refusal(call, error));
         }
 
-        self.dispatched += 1;
-        let outcome = match &mut self.host {
+        let (outcome, refused) = match &mut self.host {
             #[cfg(test)]
-            HostDispatch::Local { binary } => dispatch_host_call(
-                binary,
-                resolved.tool,
-                resolved.params,
-                self.deadline,
-                self.request.as_ref(),
-                budget,
+            HostDispatch::Local { binary, .. } => (
+                dispatch_host_call(
+                    binary,
+                    resolved.tool,
+                    resolved.params,
+                    self.deadline,
+                    self.request.as_ref(),
+                    budget,
+                ),
+                false,
             ),
             HostDispatch::Server(link) => link.call(resolved.tool, resolved.params, budget),
         };
         call.duration_ms = started.elapsed().as_millis();
+        if !refused {
+            self.dispatched += 1;
+        }
         match outcome {
             Ok(stdout) => {
                 call.output_bytes = stdout.len();
@@ -677,6 +688,7 @@ impl CodeModeState {
                 self.record_success(call);
                 Ok(stdout)
             }
+            Err(err) if refused => Err(self.record_refusal(call, err)),
             Err(err) => Err(self.record_failure(call, err)),
         }
     }
@@ -775,34 +787,47 @@ impl CodeModeState {
         if pending.is_empty() {
             return FxHashMap::default();
         }
-        let share = self.remaining_output_bytes() / pending.len();
-        if share == 0 {
-            let error = format!(
-                "code mode host output exceeded {} bytes",
-                self.max_output_bytes
-            );
-            return pending
-                .into_iter()
-                .map(|call| {
-                    (
-                        call.key,
-                        BatchOutcome {
-                            duration_ms: 0,
-                            result: Err(error.clone()),
-                            refused: true,
-                        },
-                    )
-                })
-                .collect();
-        }
-        self.dispatched += pending.len();
+        let remaining = self.remaining_output_bytes();
         match &mut self.host {
             #[cfg(test)]
-            HostDispatch::Local { binary } => {
+            HostDispatch::Local { binary, .. } => {
+                let share = remaining / pending.len();
+                if share == 0 {
+                    return self.refuse_batch_output_budget(pending);
+                }
+                self.dispatched += pending.len();
                 run_batch_dispatches(binary, self.deadline, self.request.as_ref(), share, pending)
             }
-            HostDispatch::Server(link) => link.batch(share, pending),
+            HostDispatch::Server(link) => {
+                let outcomes = link.batch(remaining, pending);
+                self.dispatched += outcomes.values().filter(|outcome| !outcome.refused).count();
+                outcomes
+            }
         }
+    }
+
+    #[cfg(test)]
+    fn refuse_batch_output_budget(
+        &self,
+        pending: Vec<PendingHostCall>,
+    ) -> FxHashMap<String, BatchOutcome> {
+        let error = format!(
+            "code mode host output exceeded {} bytes",
+            self.max_output_bytes
+        );
+        pending
+            .into_iter()
+            .map(|call| {
+                (
+                    call.key,
+                    BatchOutcome {
+                        duration_ms: 0,
+                        result: Err(error.clone()),
+                        refused: true,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Charge, memoize, and record the batch in element order so the response
@@ -997,7 +1022,13 @@ fn dispatch_host_call(
             super::Presentation::from_args(args).apply(&mut value);
         }
         super::strip_static_mcp_meta(&mut value);
-        return Ok(serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string()));
+        let serialized = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
+        if serialized.len() > max_output_bytes {
+            return Err(format!(
+                "code mode host output exceeded {max_output_bytes} bytes"
+            ));
+        }
+        return Ok(serialized);
     }
     let report_only = params["report_only"] == true;
     let mut args = cloud_args(tool, params)?;
@@ -1269,6 +1300,10 @@ fn is_false(value: &bool) -> bool {
 mod deadline_tests;
 
 #[cfg(test)]
+#[path = "code_mode_hardening_tests.rs"]
+mod hardening_tests;
+
+#[cfg(test)]
 mod tests {
     use super::code_mode_rust::execute_code_mode_off_rust;
     use super::*;
@@ -1317,49 +1352,6 @@ mod tests {
                 .iter()
                 .any(|(alias, _)| { matches!(*alias, "findSimilarCode" | "inspectSimilarCode") })
         );
-    }
-
-    #[test]
-    fn default_root_is_injected_into_object_params() {
-        let params = merge_default_root(r#"{"sections":["files"]}"#, Some("/tmp/project")).unwrap();
-        assert_eq!(params["root"], "/tmp/project");
-        assert_eq!(params["sections"][0], "files");
-    }
-
-    #[test]
-    fn explicit_root_wins_over_default_root() {
-        let params = merge_default_root(r#"{"root":"/tmp/other"}"#, Some("/tmp/project")).unwrap();
-        assert_eq!(params["root"], "/tmp/other");
-    }
-
-    #[test]
-    fn non_object_params_are_rejected() {
-        let err = merge_default_root("[]", Some("/tmp/project")).unwrap_err();
-        assert!(err.contains("params must be an object"));
-    }
-
-    #[test]
-    fn oversized_code_is_rejected_before_runtime() {
-        let output = execute_code_mode_off_rust(
-            "fallow".to_string(),
-            CodeExecuteParams {
-                code: "x".repeat(MAX_CODE_BYTES + 1),
-                root: None,
-                timeout_ms: Some(1_000),
-                max_output_bytes: Some(10_000),
-            },
-            None,
-        )
-        .expect_err("oversized snippets should be rejected");
-
-        let json: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert_eq!(json["ok"].as_bool(), Some(false));
-        assert!(
-            json["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("exceeded 20000 bytes"))
-        );
-        assert_eq!(json["calls"].as_array().map(Vec::len), Some(0));
     }
 
     #[test]
