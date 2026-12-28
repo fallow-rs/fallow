@@ -67,6 +67,7 @@ mod edit_tests;
 mod equivalent;
 mod filtered_lookups;
 mod opt_in;
+mod server_fn;
 
 use compile_time::CompileTimeCalls;
 pub use equivalent::{SkipReason, TruthFlip};
@@ -211,6 +212,7 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
         filtered_lookups,
         logging_globals: crate::logging_only::LoggingGlobals::scan(program, source),
         compile_time_calls: CompileTimeCalls::scan(program),
+        server_fn_calls: server_fn::calls(program),
         const_declaration: false,
         const_initializer: false,
         logger_call_depth: 0,
@@ -277,6 +279,8 @@ struct Collector<'s> {
     logging_globals: crate::logging_only::LoggingGlobals,
     /// The calls whose arguments must stay as written. See `compile_time`.
     compile_time_calls: CompileTimeCalls,
+    /// Calls that the TanStack Start compiler needs in their original chain.
+    server_fn_calls: BTreeSet<(u32, u32)>,
     /// True while the visitor is in the declarators of a `const`
     /// declaration.
     const_declaration: bool,
@@ -1811,10 +1815,12 @@ impl<'a> Visit<'a> for Collector<'_> {
         if let Expression::ChainExpression(chain) = callee_without_wrappers(&it.callee) {
             self.no_wrap.insert(pair(chain.span));
         }
-        if self.const_initializer && self.frames.is_empty() {
-            self.chain_link(it);
+        if !self.server_fn_calls.contains(&pair(it.span)) {
+            if self.const_initializer && self.frames.is_empty() {
+                self.chain_link(it);
+            }
+            self.call_candidates(it);
         }
-        self.call_candidates(it);
         if self.compile_time_calls.contains(it) {
             self.visit_expression(&it.callee);
             return;
