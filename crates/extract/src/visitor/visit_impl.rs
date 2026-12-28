@@ -1199,7 +1199,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
 
     fn visit_object_property(&mut self, prop: &ObjectProperty<'a>) {
         self.capture_factory_property_observation(&prop.value);
-        self.record_astro_hook(prop);
+        self.record_astro_hook_key(&prop.key);
 
         if let Some((import_expr, sources)) = try_extract_property_callback_import(prop) {
             self.push_dynamic_import_branches(
@@ -1220,6 +1220,23 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.record_property_function_name(prop);
 
         walk::walk_object_property(self, prop);
+    }
+
+    fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'a>) {
+        self.record_astro_hook_key(&prop.key);
+        if let Some((import_expr, sources)) =
+            super::dynamic_import_shapes::try_extract_method_property_callback_import(prop)
+        {
+            self.push_dynamic_import_branches(
+                &sources,
+                import_expr.span,
+                &["default".to_string()],
+                None,
+            );
+            self.handled_import_spans.insert(import_expr.span);
+        }
+        self.record_method_property_function_name(prop);
+        walk::walk_object_method_property(self, prop);
     }
 
     fn visit_object_expression(&mut self, obj: &ObjectExpression<'a>) {
@@ -1793,8 +1810,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         let direct_scope_roots = class
             .id
             .as_ref()
-            .map(|id| FxHashSet::from_iter([id.name.to_string()]))
-            .unwrap_or_default();
+            .map_or_default(|id| FxHashSet::from_iter([id.name.to_string()]));
         self.push_direct_object_binding_scope(direct_scope_roots);
         // `this` in the class body is the instance of this class, also when
         // the class is declared in a function with its own `this`.

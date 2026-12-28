@@ -24,7 +24,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
   },
   "mutants": [
     {
-      "mutant_id": "c661025bff429dc9",
+      "mutant_id": "5318940897b9bf27",
       "file": "src/math.ts",
       "line": 2,
       "column": 10,
@@ -50,7 +50,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "af2c40e2af23f131",
+      "mutant_id": "e8269f1e25591126",
       "file": "src/math.ts",
       "line": 2,
       "column": 12,
@@ -76,7 +76,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "01f21d9714235e42",
+      "mutant_id": "06d0e4e3f2d6c8b4",
       "file": "src/math.ts",
       "line": 6,
       "column": 10,
@@ -102,7 +102,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "de98933d59ff6fa0",
+      "mutant_id": "912d118a627e948c",
       "file": "src/math.ts",
       "line": 6,
       "column": 10,
@@ -128,7 +128,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "4948ccea99aca3a7",
+      "mutant_id": "a762ca19e6c1e2c2",
       "file": "src/math.ts",
       "line": 6,
       "column": 12,
@@ -154,7 +154,7 @@ expression: "serde_json::to_string_pretty(&value).unwrap()"
       }
     },
     {
-      "mutant_id": "e0bcc585169a7368",
+      "mutant_id": "cb8b48f0c22aa503",
       "file": "src/math.ts",
       "line": 6,
       "column": 12,

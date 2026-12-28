@@ -286,10 +286,9 @@ impl<'a> Context<'a> {
             child_roots: FxHashMap::default(),
             child_covered: FxHashSet::default(),
             database_files: database_files(graph),
-            build_tool: inputs
-                .framework_config_exports
-                .map(|exports| super::build_tool::build_tool_reach(graph, inputs.root, exports))
-                .unwrap_or_default(),
+            build_tool: inputs.framework_config_exports.map_or_default(|exports| {
+                super::build_tool::build_tool_reach(graph, inputs.root, exports)
+            }),
             constant_parameters: super::constant_condition::ConstantParameters::new(
                 &inputs.results.constant_parameters,
             ),

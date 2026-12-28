@@ -543,7 +543,7 @@ impl ModuleInfoExtractor {
                 pair.elements
                     .iter()
                     .take(2)
-                    .flatten()
+                    .filter_map(ArrayPatternElement::as_binding_pattern)
                     .filter_map(BindingPattern::get_identifier_name)
                     .map(|name| name.to_string())
                     .collect()

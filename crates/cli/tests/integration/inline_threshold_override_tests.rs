@@ -58,15 +58,12 @@ fn health(root: &Path, extra: &[&str]) -> (i32, serde_json::Value, String) {
 }
 
 fn finding_names(json: &serde_json::Value) -> Vec<String> {
-    json["findings"]
-        .as_array()
-        .map(|findings| {
-            findings
-                .iter()
-                .filter_map(|f| f["name"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    json["findings"].as_array().map_or_default(|findings| {
+        findings
+            .iter()
+            .filter_map(|f| f["name"].as_str().map(str::to_string))
+            .collect()
+    })
 }
 
 fn inline_rows(json: &serde_json::Value) -> Vec<serde_json::Value> {

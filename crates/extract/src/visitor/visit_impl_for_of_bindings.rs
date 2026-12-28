@@ -84,7 +84,11 @@ impl ModuleInfoExtractor {
         let BindingPattern::ArrayPattern(pattern) = &declarator.id else {
             return;
         };
-        if let Some(Some(BindingPattern::BindingIdentifier(value))) = pattern.elements.get(1) {
+        if let Some(BindingPattern::BindingIdentifier(value)) = pattern
+            .elements
+            .get(1)
+            .and_then(ArrayPatternElement::as_binding_pattern)
+        {
             self.record_binding_declaration(value.name.as_str(), value.span);
             self.bind_iteration_class_proof(
                 &self.qualify_this_scope(map_name),

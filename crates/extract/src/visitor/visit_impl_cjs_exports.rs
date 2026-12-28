@@ -148,12 +148,16 @@ impl<'a> ModuleInfoExtractor {
                 self.is_computed_cjs_assignment_target(member)
             }
             AssignmentTarget::ArrayAssignmentTarget(array) => {
-                array.elements.iter().flatten().any(|element| {
-                    self.assignment_target_maybe_default_mutates_cjs_exports(element)
-                }) || array
-                    .rest
-                    .as_ref()
-                    .is_some_and(|rest| self.assignment_target_mutates_cjs_exports(&rest.target))
+                array
+                    .elements
+                    .iter()
+                    .filter_map(ArrayAssignmentTargetElement::as_assignment_target_maybe_default)
+                    .any(|element| {
+                        self.assignment_target_maybe_default_mutates_cjs_exports(element)
+                    })
+                    || array.rest.as_ref().is_some_and(|rest| {
+                        self.assignment_target_mutates_cjs_exports(&rest.target)
+                    })
             }
             AssignmentTarget::ObjectAssignmentTarget(object) => {
                 object.properties.iter().any(|property| match property {
@@ -208,13 +212,13 @@ impl<'a> ModuleInfoExtractor {
     fn is_static_cjs_object_map(obj: &ObjectExpression<'_>) -> bool {
         let mut names = FxHashSet::default();
         for property in &obj.properties {
-            let oxc_ast::ast::ObjectPropertyKind::ObjectProperty(property) = property else {
+            let Some(key) = property.key() else {
                 return false;
             };
-            if property.computed {
+            if key.is_computed() {
                 return false;
             }
-            let Some(name) = property.key.static_name() else {
+            let Some(name) = key.static_name() else {
                 return false;
             };
             if !names.insert(name.clone()) {
@@ -249,10 +253,8 @@ impl<'a> ModuleInfoExtractor {
                 );
                 if let Some(object_map) = object_map {
                     for property in &object_map.properties {
-                        if let oxc_ast::ast::ObjectPropertyKind::ObjectProperty(property) = property
-                            && let Some(name) = property.key.static_name()
-                        {
-                            self.push_cjs_named_export(name.text().into_owned(), property.span);
+                        if let Some(name) = property.key().and_then(PropertyKey::static_name) {
+                            self.push_cjs_named_export(name.text().into_owned(), property.span());
                         }
                     }
                 }
@@ -290,7 +292,11 @@ impl<'a> ModuleInfoExtractor {
                 }
             }
             AssignmentTarget::ArrayAssignmentTarget(array) => {
-                for element in array.elements.iter().flatten() {
+                for element in array
+                    .elements
+                    .iter()
+                    .filter_map(ArrayAssignmentTargetElement::as_assignment_target_maybe_default)
+                {
                     self.invalidate_assignment_target_default_proof(element);
                 }
                 if let Some(rest) = &array.rest {

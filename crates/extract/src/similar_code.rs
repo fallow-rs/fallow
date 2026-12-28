@@ -15,8 +15,8 @@ use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentExpression, AwaitExpression, CallExpression, Class,
     ClassElement, ComputedMemberExpression, Declaration, ExportDefaultDeclarationKind, Function,
     ImportExpression, JSXElement, JSXFragment, MethodDefinitionKind, NewExpression,
-    ObjectExpression, ObjectPropertyKind, PrivateFieldExpression, Program, PropertyKind, Statement,
-    StaticMemberExpression, TaggedTemplateExpression, ThrowStatement, UnaryExpression,
+    ObjectExpression, ObjectMethodKind, ObjectPropertyKind, PrivateFieldExpression, Program,
+    Statement, StaticMemberExpression, TaggedTemplateExpression, ThrowStatement, UnaryExpression,
     UpdateExpression, VariableDeclaration, YieldExpression,
 };
 use oxc_ast_visit::{Visit, walk};
@@ -347,7 +347,7 @@ impl<'a> ExtractionBuilder<'a> {
                 self.record_skip(SimilarCodeExtractionSkipReason::DeclarationWithoutBody, 1);
                 continue;
             }
-            if method.kind != MethodDefinitionKind::Method || method.computed {
+            if method.kind != MethodDefinitionKind::Method || method.key.is_computed() {
                 self.record_skip(SimilarCodeExtractionSkipReason::UnsupportedFunctionForm, 1);
                 continue;
             }
@@ -366,22 +366,17 @@ impl<'a> ExtractionBuilder<'a> {
 
     fn collect_object_methods(&mut self, object: &ObjectExpression<'_>, binding_name: &str) {
         for property in &object.properties {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
+            let ObjectPropertyKind::MethodProperty(property) = property else {
                 continue;
             };
-            if !property.method {
-                continue;
-            }
-            let oxc_ast::ast::Expression::FunctionExpression(function) = &property.value else {
-                continue;
-            };
+            let function = &property.value;
             self.classified_spans
                 .insert((function.span.start, function.span.end));
             if function.body.is_none() {
                 self.record_skip(SimilarCodeExtractionSkipReason::DeclarationWithoutBody, 1);
                 continue;
             }
-            if property.kind != PropertyKind::Init || property.computed {
+            if property.kind != ObjectMethodKind::Method || property.key.is_computed() {
                 self.record_skip(SimilarCodeExtractionSkipReason::UnsupportedFunctionForm, 1);
                 continue;
             }

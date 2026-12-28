@@ -685,8 +685,7 @@ fn resolve_bundler_virtual_route_config(
 
     let refs = if let Expression::Identifier(identifier) = &prop.value {
         find_variable_init_expression(program, identifier.name.as_str())
-            .map(|expr| collect_virtual_route_expression_refs(program, expr))
-            .unwrap_or_default()
+            .map_or_default(|expr| collect_virtual_route_expression_refs(program, expr))
     } else {
         collect_virtual_route_expression_refs(program, &prop.value)
     };

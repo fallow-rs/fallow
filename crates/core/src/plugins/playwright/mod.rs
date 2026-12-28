@@ -771,11 +771,18 @@ fn scope_property<'a>(obj: &'a ObjectExpression<'a>, key: &str) -> ScopeValue<&'
         match property {
             ObjectPropertyKind::SpreadProperty(_) => return ScopeValue::Dynamic,
             ObjectPropertyKind::ObjectProperty(property) => {
-                if property.computed {
+                if property.key.is_computed() {
                     return ScopeValue::Dynamic;
                 }
                 if property.key.static_name().is_some_and(|name| name == key) {
                     return ScopeValue::Static(&property.value);
+                }
+            }
+            ObjectPropertyKind::MethodProperty(property) => {
+                if property.key.is_computed()
+                    || property.key.static_name().is_some_and(|name| name == key)
+                {
+                    return ScopeValue::Dynamic;
                 }
             }
         }

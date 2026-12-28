@@ -1022,17 +1022,13 @@ pub fn build_duplication_codeclimate_with_fingerprints(
     for (group, clone_fingerprint) in report.clone_groups.iter().zip(clone_fingerprints) {
         let token_str = group.token_count.to_string();
         let line_count_str = group.line_count.to_string();
-        let fragment_prefix: String = group
-            .instances
-            .first()
-            .map(|inst| {
-                inst.fragment
-                    .chars()
-                    .filter(|&c| c != '\r')
-                    .take(CODECLIMATE_FRAGMENT_PREFIX_CHARS)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let fragment_prefix: String = group.instances.first().map_or_default(|inst| {
+            inst.fragment
+                .chars()
+                .filter(|&c| c != '\r')
+                .take(CODECLIMATE_FRAGMENT_PREFIX_CHARS)
+                .collect()
+        });
 
         for (instance_index, instance) in group.instances.iter().enumerate() {
             let path = codeclimate_path(&instance.file, root);

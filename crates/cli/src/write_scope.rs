@@ -391,14 +391,13 @@ fn write_targets(cli: &Cli, root: &Path) -> Vec<(&'static str, PathBuf, WriteTar
             .as_ref()
             .and_then(|value| value.as_deref())
             .filter(|path| !path.is_empty())
-            .map(|path| {
+            .map_or_default(|path| {
                 vec![(
                     "--save-regression-baseline",
                     PathBuf::from(path),
                     WriteTarget::Path,
                 )]
             })
-            .unwrap_or_default()
     } else {
         Vec::new()
     };

@@ -847,7 +847,7 @@ fn build_status_payload(status: &LicenseStatus, license_path: String) -> License
         state: status_state(status),
         tier: claims.map(|c| c.tier.clone()),
         seats: claims.map(|c| c.seats),
-        features: claims.map(|c| c.features.clone()).unwrap_or_default(),
+        features: claims.map_or_default(|c| c.features.clone()),
         days_until_expiry,
         days_since_expiry,
         refresh_suggested: refresh_suggested(status),

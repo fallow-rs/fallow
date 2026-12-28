@@ -644,8 +644,7 @@ fn select_sites(
     let protected = input
         .text
         .role
-        .map(|role| blocks::protected_spans(input.program, role))
-        .unwrap_or_default();
+        .map_or_default(|role| blocks::protected_spans(input.program, role));
     let mut selected = Selected::default();
     let mut kept_flips = rustc_hash::FxHashSet::default();
     let mut last_unary_deletion = None;

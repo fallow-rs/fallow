@@ -187,8 +187,7 @@ fn inline_survivors(
 ) -> Vec<fallow_output::CodeClimateFinding> {
     evidence
         .filter(|_| !matches!(target, ReportTarget::Sarif))
-        .map(MutationEvidence::codeclimate_findings)
-        .unwrap_or_default()
+        .map_or_default(MutationEvidence::codeclimate_findings)
 }
 
 /// The parsed input of one saved render, shared by every target.
@@ -1229,8 +1228,9 @@ fn saved_group_resolver(
     let ignore_workspaces = explicit
         .as_ref()
         .or(discovered.as_ref())
-        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
-        .unwrap_or_default();
+        .map_or_default(|config| {
+            fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces)
+        });
     crate::runtime_support::build_ownership_resolver_for_mode(
         grouped_by,
         root,

@@ -389,7 +389,9 @@ fn proves_default_convention(ast: &config_parser::ParsedConfigAst<'_, '_>, root:
     };
     if config.properties.iter().any(|prop| {
         matches!(prop, ObjectPropertyKind::SpreadProperty(_))
-            || prop.as_property().is_some_and(|p| p.computed)
+            || prop
+                .key()
+                .is_some_and(oxc_ast::ast::PropertyKey::is_computed)
     }) {
         return false;
     }

@@ -590,9 +590,7 @@ fn build_module_node<'a>(
 /// Copy a resolved module's own exports into fresh `ExportSymbol` entries
 /// (references start empty; they are populated in Phase 2).
 fn build_export_symbols(resolved: Option<&ResolvedModule>) -> Vec<ExportSymbol> {
-    resolved
-        .map(|m| m.exports.iter().map(ExportSymbol::from_export).collect())
-        .unwrap_or_default()
+    resolved.map_or_default(|m| m.exports.iter().map(ExportSymbol::from_export).collect())
 }
 
 /// Add a synthetic `ExportSymbol` for each named re-export that does not already

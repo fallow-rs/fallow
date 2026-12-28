@@ -20,8 +20,7 @@
 
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    ArrayExpressionElement, BindingPattern, Expression, ObjectPropertyKind, PropertyKind,
-    UnaryOperator,
+    ArrayExpressionElement, BindingPattern, Expression, ObjectPropertyKind, UnaryOperator,
 };
 use oxc_ast_visit::Visit;
 use oxc_semantic::{AstNodes, NodeId, SymbolId};
@@ -92,7 +91,7 @@ impl<'a> SchemaShapes<'_, 'a> {
             }
             BindingPattern::ArrayPattern(array) => {
                 for (index, element) in array.elements.iter().enumerate() {
-                    if let Some(element) = element {
+                    if let Some(element) = element.as_binding_pattern() {
                         add(element, &index.to_string());
                     }
                 }
@@ -259,9 +258,6 @@ fn literal_member<'e, 'a>(literal: &'e Expression<'a>, key: &str) -> Option<Memb
                 }
             }
             let property = found?;
-            if property.kind != PropertyKind::Init {
-                return None;
-            }
             value_member(&property.value)
         }
         Expression::ArrayExpression(array) => {

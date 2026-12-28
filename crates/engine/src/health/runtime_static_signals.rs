@@ -139,6 +139,7 @@ impl FunctionSpans {
                 }
                 AstKind::ArrowFunctionExpression(arrow) => spans.starts.push(arrow.span),
                 AstKind::MethodDefinition(method) => spans.starts.push(method.span),
+                AstKind::ObjectMethodProperty(method) => spans.starts.push(method.span),
                 AstKind::ObjectProperty(property)
                     if function_expression_span(&property.value).is_some() =>
                 {

@@ -391,24 +391,45 @@ impl ModuleInfoExtractor {
     /// or a field config object with a `subscribe` or `resolve` function.
     fn record_graphql_type_map(&mut self, resolvers: &ObjectExpression<'_>) {
         for resolver in &resolvers.properties {
-            let ObjectPropertyKind::ObjectProperty(resolver) = resolver else {
-                continue;
-            };
-            let Expression::ObjectExpression(config) = unwrap_parens(&resolver.value) else {
-                self.record_graphql_resolver_args_source(&resolver.value);
-                continue;
-            };
-            for field in &config.properties {
-                let ObjectPropertyKind::ObjectProperty(field) = field else {
-                    continue;
-                };
-                let is_config_function = field.key.static_name().is_some_and(|key| {
-                    GRAPHQL_FIELD_CONFIG_FUNCTIONS
-                        .contains(&crate::js_text::static_name_text(key).as_ref())
-                });
-                if is_config_function {
-                    self.record_graphql_resolver_args_source(&field.value);
+            match resolver {
+                ObjectPropertyKind::MethodProperty(method) => {
+                    self.record_graphql_resolver_params(&method.value.params);
                 }
+                ObjectPropertyKind::ObjectProperty(resolver) => {
+                    let Expression::ObjectExpression(config) = unwrap_parens(&resolver.value)
+                    else {
+                        self.record_graphql_resolver_args_source(&resolver.value);
+                        continue;
+                    };
+                    for field in &config.properties {
+                        match field {
+                            ObjectPropertyKind::MethodProperty(method) => {
+                                let is_config_function =
+                                    method.key.static_name().is_some_and(|key| {
+                                        GRAPHQL_FIELD_CONFIG_FUNCTIONS.contains(
+                                            &crate::js_text::static_name_text(key).as_ref(),
+                                        )
+                                    });
+                                if is_config_function {
+                                    self.record_graphql_resolver_params(&method.value.params);
+                                }
+                            }
+                            ObjectPropertyKind::ObjectProperty(field) => {
+                                let is_config_function =
+                                    field.key.static_name().is_some_and(|key| {
+                                        GRAPHQL_FIELD_CONFIG_FUNCTIONS.contains(
+                                            &crate::js_text::static_name_text(key).as_ref(),
+                                        )
+                                    });
+                                if is_config_function {
+                                    self.record_graphql_resolver_args_source(&field.value);
+                                }
+                            }
+                            ObjectPropertyKind::SpreadProperty(_) => {}
+                        }
+                    }
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {}
             }
         }
     }
@@ -417,6 +438,10 @@ impl ModuleInfoExtractor {
         let Some(params) = function_like_params(expr) else {
             return;
         };
+        self.record_graphql_resolver_params(params);
+    }
+
+    fn record_graphql_resolver_params(&mut self, params: &FormalParameters<'_>) {
         let Some(param) = params.items.get(1) else {
             return;
         };

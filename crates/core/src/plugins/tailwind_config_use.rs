@@ -213,9 +213,8 @@ fn drop_named<P: AsRef<Path> + Sync>(candidates: &mut Vec<&Path>, readers: &[P],
         .par_iter()
         .flat_map_iter(|reader| {
             let reader = reader.as_ref();
-            let mentions = read_project_file(root, reader)
-                .map(|text| mentions(reader, &text))
-                .unwrap_or_default();
+            let mentions =
+                read_project_file(root, reader).map_or_default(|text| mentions(reader, &text));
             if mentions.is_empty() {
                 return Vec::new();
             }

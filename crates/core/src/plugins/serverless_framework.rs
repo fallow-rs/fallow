@@ -376,13 +376,11 @@ fn string_or_sequence(node: YamlNode<'_>) -> Vec<String> {
     if let Some(value) = node.as_str() {
         return vec![value.to_string()];
     }
-    node.as_sequence()
-        .map(|items| {
-            items
-                .filter_map(|item| item.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    node.as_sequence().map_or_default(|items| {
+        items
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect()
+    })
 }
 
 /// A parsed `${file(path):selector}` variable.

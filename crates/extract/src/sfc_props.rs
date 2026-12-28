@@ -20,6 +20,7 @@ use crate::js_text::JsText;
 use fallow_types::extract::{ComponentEmit, ComponentProp, ComponentPropSource};
 use oxc_ast::ast::*;
 use oxc_semantic::SemanticBuilder;
+use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[path = "sfc_prop_harvest.rs"]
@@ -395,17 +396,14 @@ fn collect_define_props_names(
         match first {
             Expression::ObjectExpression(obj) => {
                 for prop in &obj.properties {
-                    match prop {
-                        ObjectPropertyKind::ObjectProperty(p) => {
-                            if let Some(name) = property_key_name(&p.key) {
-                                prop_names.push((name, p.span.start));
-                            }
+                    if let Some(key) = prop.key() {
+                        if let Some(name) = property_key_name(key) {
+                            prop_names.push((name, prop.span().start));
                         }
+                    } else {
                         // Spread inside the props object (`{ ...base }`) hides
                         // names: abstain on the whole file.
-                        ObjectPropertyKind::SpreadProperty(_) => {
-                            harvest.flags = harvest.flags.with(PropFlags::HAS_UNHARVESTABLE_PROPS);
-                        }
+                        harvest.flags = harvest.flags.with(PropFlags::HAS_UNHARVESTABLE_PROPS);
                     }
                 }
             }
@@ -1242,12 +1240,9 @@ fn options_has_mixin_or_extends(obj: &ObjectExpression<'_>) -> bool {
 /// property). A `setup` receives the props object as its first parameter and can
 /// read any prop opaquely, so the caller credits a whole-object props use.
 fn options_has_setup_method(obj: &ObjectExpression<'_>) -> bool {
-    obj.properties.iter().any(|prop| match prop {
-        ObjectPropertyKind::ObjectProperty(p) => {
-            property_key_name(&p.key).as_deref() == Some("setup")
-        }
-        ObjectPropertyKind::SpreadProperty(_) => false,
-    })
+    obj.properties
+        .iter()
+        .any(|prop| prop.key().and_then(property_key_name).as_deref() == Some("setup"))
 }
 
 /// Harvest Options-API declared props and abstain flags from a non-setup
@@ -1333,21 +1328,10 @@ fn collect_options_prop_names(
         // `props: { foo: { type: String }, bar: Number }`.
         Expression::ObjectExpression(obj) => {
             for prop in &obj.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        if let Some(name) = property_key_name(&p.key) {
-                            // Anchor on the property span, matching the setup
-                            // object form (`p.span.start`).
-                            prop_names.push((name, p.span.start));
-                        } else {
-                            // A computed key (`[dynamic]: {...}`) hides the name.
-                            harvest.flags = harvest.flags.with(PropFlags::HAS_UNHARVESTABLE_PROPS);
-                        }
-                    }
-                    // `{ ...sharedProps }` hides names: abstain.
-                    ObjectPropertyKind::SpreadProperty(_) => {
-                        harvest.flags = harvest.flags.with(PropFlags::HAS_UNHARVESTABLE_PROPS);
-                    }
+                if let Some(name) = prop.key().and_then(property_key_name) {
+                    prop_names.push((name, prop.span().start));
+                } else {
+                    harvest.flags = harvest.flags.with(PropFlags::HAS_UNHARVESTABLE_PROPS);
                 }
             }
         }
@@ -1434,17 +1418,10 @@ fn collect_options_emit_names(
     match value {
         Expression::ObjectExpression(obj) => {
             for prop in &obj.properties {
-                match prop {
-                    ObjectPropertyKind::ObjectProperty(p) => {
-                        if let Some(name) = property_key_name(&p.key) {
-                            emit_names.push((name, p.span.start));
-                        } else {
-                            harvest.has_unharvestable_emits = true;
-                        }
-                    }
-                    ObjectPropertyKind::SpreadProperty(_) => {
-                        harvest.has_unharvestable_emits = true;
-                    }
+                if let Some(name) = prop.key().and_then(property_key_name) {
+                    emit_names.push((name, prop.span().start));
+                } else {
+                    harvest.has_unharvestable_emits = true;
                 }
             }
         }

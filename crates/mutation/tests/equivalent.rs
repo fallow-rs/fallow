@@ -265,9 +265,7 @@ fn the_removal_of_a_fallback_that_names_a_function_is_no_skip() {
         assert_eq!(result.mutants.len() + result.skipped.len(), 1, "{source}");
         let skipped = result.skipped.first().map(|entry| &entry.mutant);
         let mutant = skipped.or_else(|| result.mutants.first());
-        let mutated = mutant
-            .map(|mutant| apply(&source, mutant))
-            .unwrap_or_default();
+        let mutated = mutant.map_or_default(|mutant| apply(&source, mutant));
         let same = run_node(&source) == run_node(&mutated);
         (skipped.is_some(), same)
     };
@@ -328,7 +326,7 @@ fn a_skipped_mutant_keeps_the_ids_of_its_duplicates() {
     assert_ne!(result.skipped[0].mutant.id, result.skipped[1].mutant.id);
     assert_eq!(
         ids(Operator::ArithmeticOperator),
-        ["37e0c1d711daffd1", "37d5c2808af6c09e"]
+        ["28e87249c24e2125", "e453be8006ef8818"]
     );
 }
 

@@ -1300,7 +1300,11 @@ fn property_reads(pattern: &BindingPattern<'_>, reads: &mut Vec<(String, String)
             }
         }
         BindingPattern::ArrayPattern(array) => {
-            for element in array.elements.iter().flatten() {
+            for element in array
+                .elements
+                .iter()
+                .filter_map(ArrayPatternElement::as_binding_pattern)
+            {
                 property_reads(element, reads);
             }
         }

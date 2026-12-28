@@ -324,8 +324,7 @@ pub fn reusable_worktree_lock_path(reusable_path: &Path) -> PathBuf {
 fn sidecar_path(reusable_path: &Path, suffix: &str) -> PathBuf {
     let mut name = reusable_path
         .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_default();
+        .map_or_default(std::ffi::OsString::from);
     name.push(suffix);
     reusable_path
         .parent()

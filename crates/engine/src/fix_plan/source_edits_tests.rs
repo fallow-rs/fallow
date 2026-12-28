@@ -27,7 +27,7 @@ fn split_and_join(
     replacement: Option<&[String]>,
 ) -> String {
     let mut lines: Vec<String> = content.split(line_ending).map(str::to_owned).collect();
-    let new_lines: Vec<String> = replacement.map(<[String]>::to_vec).unwrap_or_default();
+    let new_lines: Vec<String> = replacement.map_or_default(<[String]>::to_vec);
     lines.splice(first..=last, new_lines);
     let mut result = lines.join(line_ending);
     if content.ends_with(line_ending) && !result.ends_with(line_ending) {

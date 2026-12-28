@@ -118,22 +118,39 @@ impl ModuleInfoExtractor {
                 if !self.charge_binding_conditions(object.properties.len()) {
                     return None;
                 }
-                let mut getter = None;
+                let mut getter_expr = None;
+                let mut getter_fn = None;
                 let mut keys = rustc_hash::FxHashSet::default();
                 for property in &object.properties {
-                    let ObjectPropertyKind::ObjectProperty(property) = property else {
-                        return None;
+                    let key = match property {
+                        ObjectPropertyKind::ObjectProperty(property) => {
+                            let key = property.key.static_name()?;
+                            if key == "get" {
+                                getter_expr = Some(&property.value);
+                                getter_fn = None;
+                            }
+                            key
+                        }
+                        ObjectPropertyKind::MethodProperty(method) => {
+                            let key = method.key.static_name()?;
+                            if key == "get" {
+                                getter_fn = (method.kind == ObjectMethodKind::Method)
+                                    .then_some(method.value.as_ref());
+                                getter_expr = None;
+                            }
+                            key
+                        }
+                        ObjectPropertyKind::SpreadProperty(_) => return None,
                     };
-                    let key = property.key.static_name()?;
-                    if !keys.insert(key.text().into_owned()) || property.kind != PropertyKind::Init
-                    {
+                    if !keys.insert(key.text().into_owned()) {
                         return None;
-                    }
-                    if key == "get" {
-                        getter = Some(&property.value);
                     }
                 }
-                let mut proof = self.callback_result_proof(getter?)?;
+                let mut proof = if let Some(expr) = getter_expr {
+                    self.callback_result_proof(expr)?
+                } else {
+                    self.callback_function_proof(getter_fn?)?
+                };
                 if proof.getter {
                     return None;
                 }
@@ -146,17 +163,23 @@ impl ModuleInfoExtractor {
                     function.params.span,
                     function.return_type.as_deref(),
                 ),
-            Expression::FunctionExpression(function)
-                if !function.r#async && !function.generator =>
-            {
-                self.callback_body_proof(
-                    BodyRef::Block(function.body.as_deref()?),
-                    function.params.span,
-                    function.return_type.as_deref(),
-                )
-            }
+            Expression::FunctionExpression(function) => self.callback_function_proof(function),
             _ => None,
         }
+    }
+
+    pub(super) fn callback_function_proof(
+        &mut self,
+        function: &Function<'_>,
+    ) -> Option<super::super::CallbackResultProof> {
+        if function.r#async || function.generator {
+            return None;
+        }
+        self.callback_body_proof(
+            BodyRef::Block(function.body.as_deref()?),
+            function.params.span,
+            function.return_type.as_deref(),
+        )
     }
 
     pub(super) fn callback_body_proof(
@@ -290,8 +313,7 @@ impl ModuleInfoExtractor {
     ) {
         let mut value = self
             .direct_binding_value(name)
-            .map(|(value, _)| self.projection_value_view(value).clone())
-            .unwrap_or_default();
+            .map_or_default(|(value, _)| self.projection_value_view(value).clone());
         value.callback_result = Some(callback);
         if let Some(value) = self.allocate_projection_value(value) {
             self.attach_direct_binding_value(name, value);

@@ -665,12 +665,19 @@ fn collect_object_idents(obj: &ObjectExpression<'_>, out: &mut Vec<String>) {
             ObjectPropertyKind::ObjectProperty(prop) => {
                 // A computed key carries data too: `{ [name]: value }` writes a
                 // header or field whose name comes from `name`.
-                if prop.computed
+                if prop.key.is_computed()
                     && let Some(key) = prop.key.as_expression()
                 {
                     collect_idents_into(key, out);
                 }
                 collect_idents_into(&prop.value, out);
+            }
+            ObjectPropertyKind::MethodProperty(prop) => {
+                if prop.key.is_computed()
+                    && let Some(key) = prop.key.as_expression()
+                {
+                    collect_idents_into(key, out);
+                }
             }
             ObjectPropertyKind::SpreadProperty(spread) => {
                 collect_idents_into(&spread.argument, out);

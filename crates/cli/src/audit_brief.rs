@@ -595,8 +595,7 @@ fn search_gap_lines(facts: Option<&fallow_output::SearchGapFacts>) -> Vec<String
             let hint = consumer
                 .search_as
                 .as_deref()
-                .map(|name| format!(", search {}", elide_symbol(name, 20)))
-                .unwrap_or_default();
+                .map_or_default(|name| format!(", search {}", elide_symbol(name, 20)));
             lines.push(format!(
                 "           {level} {}{hint}",
                 elide_path(&consumer.consumer_file, 40),

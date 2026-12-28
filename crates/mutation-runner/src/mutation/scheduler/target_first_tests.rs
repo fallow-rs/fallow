@@ -49,8 +49,7 @@ fn killers_of(mutant: &str) -> Vec<String> {
     MUTANTS
         .iter()
         .find(|(id, _, _)| *id == mutant)
-        .map(|(_, _, killers)| killers.iter().map(|test| tid(test)).collect())
-        .unwrap_or_default()
+        .map_or_default(|(_, _, killers)| killers.iter().map(|test| tid(test)).collect())
 }
 
 /// A run in which the killers of the active mutant fail. `flaky` names a

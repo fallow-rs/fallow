@@ -69,8 +69,7 @@ pub fn synthesize_command_script_edges(
         let module_dir_prefix = resolved_module
             .path
             .parent()
-            .map(|dir| relative_prefix(&config.root, dir))
-            .unwrap_or_default();
+            .map_or_default(|dir| relative_prefix(&config.root, dir));
 
         add_module_command_edges(
             resolved_module,
@@ -379,8 +378,7 @@ fn owning_workspace_root<'a>(
 fn relative_prefix(root: &Path, dir: &Path) -> String {
     dir.strip_prefix(root)
         .ok()
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default()
+        .map_or_default(|rel| rel.to_string_lossy().replace('\\', "/"))
 }
 
 fn command_script_edge(raw: &str, span_start: u32, target_id: FileId) -> ResolvedImport {

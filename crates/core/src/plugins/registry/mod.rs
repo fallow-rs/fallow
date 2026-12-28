@@ -412,8 +412,7 @@ impl fmt::Display for PluginRegexValidationError {
         let location = self
             .config_path
             .as_ref()
-            .map(|path| format!(" in {}", path.display()))
-            .unwrap_or_default();
+            .map_or_default(|path| format!(" in {}", path.display()));
         write!(
             f,
             "plugin '{}'{}: regex '{}' in {}.{} for path rule '{}' {}",

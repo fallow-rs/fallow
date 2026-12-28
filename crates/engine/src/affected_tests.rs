@@ -327,8 +327,7 @@ fn selected_tests(
             changed_ids.dedup();
             let blocked: FxHashSet<FileId> = masks
                 .get(&test)
-                .map(|targets| targets.iter().copied().collect())
-                .unwrap_or_default();
+                .map_or_default(|targets| targets.iter().copied().collect());
             affected_test(input, sources, test, &changed_ids, &blocked)
         })
         .collect();

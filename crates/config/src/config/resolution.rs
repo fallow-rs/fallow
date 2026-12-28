@@ -555,9 +555,7 @@ fn canonical_json(mut value: serde_json::Value) -> String {
 }
 
 fn canonical_json_string<T: Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .map(canonical_json)
-        .unwrap_or_default()
+    serde_json::to_value(value).map_or_default(canonical_json)
 }
 
 /// The canonical JSON of the detection-affecting user config keys.
@@ -773,8 +771,7 @@ fn per_root_cache_subdir(root: &Path) -> String {
     let hash = xxhash_rust::xxh3::xxh3_64(path.as_bytes());
     let name: String = root
         .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_default()
+        .map_or_default(|name| name.to_string_lossy())
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
@@ -1137,15 +1134,13 @@ fn resolve_workspace_settings(
     BTreeMap<String, String>,
     super::ResolvedWorkspaceSettings,
 ) {
-    workspaces
-        .map(|workspaces| {
-            (
-                workspaces.patterns,
-                workspaces.changed_since,
-                super::ResolvedWorkspaceSettings::compile(&workspaces.settings),
-            )
-        })
-        .unwrap_or_default()
+    workspaces.map_or_default(|workspaces| {
+        (
+            workspaces.patterns,
+            workspaces.changed_since,
+            super::ResolvedWorkspaceSettings::compile(&workspaces.settings),
+        )
+    })
 }
 
 impl FallowConfig {

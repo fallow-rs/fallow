@@ -87,8 +87,7 @@ impl ExcludedByPattern {
                     .cmp(right_count)
                     .then_with(|| right_path.cmp(left_path))
             })
-            .map(|(path, _)| path.clone())
-            .unwrap_or_default()
+            .map_or_default(|(path, _)| path.clone())
     }
 }
 

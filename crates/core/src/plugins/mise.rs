@@ -583,8 +583,7 @@ fn config_root(config_dir: &Path, file_name: &str) -> PathBuf {
     let dir_name = |path: &Path| {
         path.file_name()
             .and_then(|name| name.to_str())
-            .map(str::to_owned)
-            .unwrap_or_default()
+            .map_or_default(str::to_owned)
     };
     let parent = |path: &Path| {
         path.parent()

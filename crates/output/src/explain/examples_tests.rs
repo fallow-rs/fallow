@@ -124,13 +124,12 @@ fn read_meta(example: &Path) -> Meta {
         object
             .get(key)
             .and_then(serde_json::Value::as_array)
-            .map(|items| {
+            .map_or_default(|items| {
                 items
                     .iter()
                     .map(|item| item.as_str().expect("a string").to_string())
                     .collect()
             })
-            .unwrap_or_default()
     };
     let file_level = match object.get("anchor") {
         None => false,

@@ -134,8 +134,7 @@ pub fn discover_workspaces_serial(root: &Path) -> Vec<WorkspaceInfo> {
         &crate::IgnoreWorkspacesMatcher::default(),
         WorkspaceIo::Serial,
     )
-    .map(|(workspaces, _)| workspaces)
-    .unwrap_or_default()
+    .map_or_default(|(workspaces, _)| workspaces)
 }
 
 /// Like [`discover_workspaces`], with the `workspaces.patterns` of the fallow
@@ -674,8 +673,7 @@ fn collect_shallow_workspace_candidate(
 /// Extract the directory name as a string, for workspace name fallback.
 fn dir_name(dir: &Path) -> String {
     dir.file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().to_string())
 }
 
 /// Build the issue-2366 repository shape: one glob declared in both

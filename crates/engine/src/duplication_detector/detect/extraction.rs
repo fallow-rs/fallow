@@ -124,9 +124,8 @@ impl<I: SuffixIndex> LargeInterval<I> {
             .enumerate()
             .max_by_key(|(_, child)| child.positions.len())
             .map(|(index, _)| index);
-        let mut positions = largest
-            .map(|index| std::mem::take(&mut children[index].positions))
-            .unwrap_or_default();
+        let mut positions =
+            largest.map_or_default(|index| std::mem::take(&mut children[index].positions));
 
         let mut cursor = interval.begin;
         for child in children {

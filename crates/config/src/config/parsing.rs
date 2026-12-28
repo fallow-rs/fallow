@@ -1055,9 +1055,7 @@ impl FallowConfig {
     #[must_use]
     pub fn local_source_files(path: &Path) -> Vec<PathBuf> {
         if matches!(ConfigFormat::from_path(path), ConfigFormat::Code) {
-            return dunce::canonicalize(path)
-                .map(|p| vec![p])
-                .unwrap_or_default();
+            return dunce::canonicalize(path).map_or_default(|p| vec![p]);
         }
         let options = ConfigLoadOptions::new(true).with_remote_fetcher(Arc::new(NoRemoteFetcher));
         let mut resolver = ExtendsResolver::new(options);
@@ -1623,8 +1621,7 @@ pub(super) fn unknown_field_hint(path: &Path, reason: &str) -> String {
         .clone()
         .find(|known| known.eq_ignore_ascii_case(unknown))
         .or_else(|| crate::levenshtein::closest_match(unknown, &mut known))
-        .map(|known| format!(" (did you mean `{known}`?)"))
-        .unwrap_or_default()
+        .map_or_default(|known| format!(" (did you mean `{known}`?)"))
 }
 
 fn reason_starts_with_key(reason: &str, key: &str) -> bool {

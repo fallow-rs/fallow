@@ -89,7 +89,7 @@ test("a failed job that no rerun started again stays failed in the last attempt"
     failedFirst: ["Check / Run", "Deny / Run"],
     failedLast: ["Check / Run"],
   });
-  assert.equal(gateName({ name: "MSRV (1.97)", steps: { nodes: [] } }), "MSRV (1.97) / no step");
+  assert.equal(gateName({ name: "MSRV (1.98)", steps: { nodes: [] } }), "MSRV (1.98) / no step");
 });
 
 test("only a push gate can be flaky in the local log, and a skip keeps its reason", () => {

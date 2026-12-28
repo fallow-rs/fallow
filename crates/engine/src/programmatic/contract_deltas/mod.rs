@@ -534,10 +534,9 @@ fn classify_removed_exports(
 ) {
     for (name, base_exp) in &base.exports {
         if !head.exports.contains_key(name) {
-            let split = file
-                .file_id
-                .map(|id| removed_export_consumers(ctx.graph, ctx.root, id, name, ctx.in_diff_ids))
-                .unwrap_or_default();
+            let split = file.file_id.map_or_default(|id| {
+                removed_export_consumers(ctx.graph, ctx.root, id, name, ctx.in_diff_ids)
+            });
             deltas.removed.push(RemovedContract {
                 file: file.rel_path.clone(),
                 export_name: name.clone(),
@@ -553,14 +552,12 @@ fn classify_removed_exports(
 
 fn export_split(file: &ComparedFile, name: &str, ctx: &ClassifyContext<'_>) -> ConsumerSplit {
     file.file_id
-        .map(|id| export_consumers(ctx.graph, ctx.root, id, name, ctx.in_diff_ids))
-        .unwrap_or_default()
+        .map_or_default(|id| export_consumers(ctx.graph, ctx.root, id, name, ctx.in_diff_ids))
 }
 
 fn file_consumers(file: &ComparedFile, ctx: &ClassifyContext<'_>) -> ConsumerSplit {
     file.file_id
-        .map(|id| all_file_consumers(ctx.graph, ctx.root, id, ctx.in_diff_ids))
-        .unwrap_or_default()
+        .map_or_default(|id| all_file_consumers(ctx.graph, ctx.root, id, ctx.in_diff_ids))
 }
 
 fn push_file_incomplete(

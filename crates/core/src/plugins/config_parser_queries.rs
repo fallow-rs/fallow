@@ -607,6 +607,7 @@ fn collect_object_nested_alias_targets(
                             nested_alias_targets(&find, &prop.value, 0, &mut out);
                         }
                     }
+                    ObjectPropertyKind::MethodProperty(_) => {}
                     ObjectPropertyKind::SpreadProperty(spread) => {
                         let more = collect_object_nested_alias_targets(
                             program,
@@ -647,9 +648,9 @@ fn resolve_identifier_nested_alias_targets(
     if !state.active.insert(name.to_owned()) {
         return Vec::new();
     }
-    let targets = find_variable_init_expression(program, name)
-        .map(|init| collect_object_nested_alias_targets(program, init, state, depth + 1))
-        .unwrap_or_default();
+    let targets = find_variable_init_expression(program, name).map_or_default(|init| {
+        collect_object_nested_alias_targets(program, init, state, depth + 1)
+    });
     state.active.remove(name);
     state.resolved.insert(key, targets.clone());
     targets

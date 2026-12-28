@@ -814,7 +814,7 @@ mod tests {
                         columns,
                         nulls_equal,
                     } => {
-                        let name = name.map(|name| name.text).unwrap_or_default();
+                        let name = name.map_or_default(|name| name.text);
                         let columns: Vec<String> =
                             columns.into_iter().map(|name| name.text).collect();
                         let nulls = if nulls_equal { " nulls equal" } else { "" };

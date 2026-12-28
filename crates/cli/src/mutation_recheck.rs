@@ -138,8 +138,7 @@ impl Selection {
         let mut entries = report
             .authored
             .take()
-            .map(|authored| authored.mutants)
-            .unwrap_or_default();
+            .map_or_default(|authored| authored.mutants);
         for earlier in &self.previous_authored {
             if selected.contains(earlier.id.as_str()) {
                 continue;
@@ -350,8 +349,7 @@ pub fn select(
     let previous_authored = report
         .authored
         .as_ref()
-        .map(crate::mutation_authored_saved::SavedAuthored::entries)
-        .unwrap_or_default();
+        .map_or_default(crate::mutation_authored_saved::SavedAuthored::entries);
     let (operator_ids, authored_entries) = split_ids(&report, &previous_authored, ids);
     let chosen = if ids.is_empty() || !operator_ids.is_empty() {
         chosen_mutants(&report, &operator_ids)?

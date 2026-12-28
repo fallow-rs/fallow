@@ -117,7 +117,7 @@ pub(super) fn object_option_expr<'a, 'b>(
             ObjectPropertyKind::ObjectProperty(prop)
                 if prop.key.static_name().is_some_and(|name| name == key) =>
             {
-                return (prop.kind == PropertyKind::Init && !prop.method).then_some(&prop.value);
+                return Some(&prop.value);
             }
             ObjectPropertyKind::SpreadProperty(spread) => {
                 if let Expression::ObjectExpression(spread_obj) =
@@ -127,7 +127,12 @@ pub(super) fn object_option_expr<'a, 'b>(
                     return Some(value);
                 }
             }
-            ObjectPropertyKind::ObjectProperty(_) => {}
+            ObjectPropertyKind::MethodProperty(prop)
+                if prop.key.static_name().is_some_and(|name| name == key) =>
+            {
+                return None;
+            }
+            ObjectPropertyKind::ObjectProperty(_) | ObjectPropertyKind::MethodProperty(_) => {}
         }
     }
     None
@@ -615,16 +620,24 @@ impl ModuleInfoExtractor {
                             added.push(key_str);
                         }
                     }
-                    if prop.kind == PropertyKind::Init && !prop.method {
-                        let mut prop_entries = Vec::new();
-                        self.collect_esbuild_single_entry(
-                            &prop.value,
-                            ctx.working_dir,
-                            depth + 1,
-                            &mut prop_entries,
-                        );
-                        prop_entries.reverse();
-                        ctx.out_rev.extend(prop_entries);
+                    let mut prop_entries = Vec::new();
+                    self.collect_esbuild_single_entry(
+                        &prop.value,
+                        ctx.working_dir,
+                        depth + 1,
+                        &mut prop_entries,
+                    );
+                    prop_entries.reverse();
+                    ctx.out_rev.extend(prop_entries);
+                }
+                ObjectPropertyKind::MethodProperty(prop) => {
+                    if let Some(key) = prop.key.static_name() {
+                        let key_str = key.text().into_owned();
+                        if ctx.overridden_keys.insert(key_str.clone())
+                            && let Some(added) = added_keys.as_deref_mut()
+                        {
+                            added.push(key_str);
+                        }
                     }
                 }
                 ObjectPropertyKind::SpreadProperty(spread) => {

@@ -150,8 +150,7 @@ fn a_bound_vercel_flag_call_is_a_definition() {
     assert!(!evaluate.facts.definition(), "evaluate reads the flag");
     let definitions = facts
         .registry_facts
-        .map(|registry| registry.definitions)
-        .unwrap_or_default();
+        .map_or_default(|registry| registry.definitions);
     assert_eq!(
         definitions,
         vec![FlagDefinition {

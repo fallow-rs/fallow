@@ -183,12 +183,11 @@ fn summary_line_with_live_diff_filter(
     let mut merged: std::collections::BTreeMap<String, Value> = envelope
         .get("request_outcomes")
         .and_then(Value::as_object)
-        .map(|map| {
+        .map_or_default(|map| {
             map.iter()
                 .map(|(name, entry)| (name.clone(), entry.clone()))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     merged.insert("diff-filter".to_owned(), live);
     let merged: serde_json::Map<String, Value> = merged.into_iter().collect();
     summary_line(&serde_json::json!({ "request_outcomes": Value::Object(merged) }))

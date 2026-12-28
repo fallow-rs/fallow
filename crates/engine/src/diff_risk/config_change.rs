@@ -408,18 +408,15 @@ fn list_entries(value: &Lookup<'_>) -> Option<(Vec<Value>, Option<PathBuf>)> {
         Lookup::Unknown => None,
         Lookup::Unset => Some((Vec::new(), None)),
         Lookup::Set { value, abs } => Some((
-            value
-                .as_array()
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .map(|entry| match entry {
-                            Value::String(text) => Value::String(normalize(text)),
-                            other => other.clone(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            value.as_array().map_or_default(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| match entry {
+                        Value::String(text) => Value::String(normalize(text)),
+                        other => other.clone(),
+                    })
+                    .collect()
+            }),
             Some(abs.to_path_buf()),
         )),
     }
@@ -537,15 +534,15 @@ fn append_workspace_exception_weakenings(
     if removed_exceptions.is_empty() || head_list.hidden.is_empty() {
         return;
     }
-    let head_ws_patterns: Vec<String> =
-        list_entries(&head.lookup(|map| nested(map, &["workspaces", "patterns"])))
-            .map(|(entries, _)| {
-                entries
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
+    let head_ws_patterns: Vec<String> = list_entries(
+        &head.lookup(|map| nested(map, &["workspaces", "patterns"])),
+    )
+    .map_or_default(|(entries, _)| {
+        entries
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    });
     let workspaces = fallow_config::discover_workspaces_with_patterns(root, &head_ws_patterns);
     if workspaces.is_empty() {
         return;

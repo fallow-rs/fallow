@@ -2,7 +2,7 @@
 name = "fallow"
 version = "4.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/fallow-rs/fallow"
 homepage = "https://fallow.tools/docs/"

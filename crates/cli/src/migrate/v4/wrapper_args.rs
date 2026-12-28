@@ -559,8 +559,7 @@ impl Pipeline {
         );
         let defaults = root
             .get("variables")
-            .map(|vars| mapping_lines(source, vars))
-            .unwrap_or_default();
+            .map_or_default(|vars| mapping_lines(source, vars));
         self.default_line = defaults.first().copied();
         let any_selector =
             !self.defaults.is_empty() || groups.iter().any(|group| has_selector(lines, group));

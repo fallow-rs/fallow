@@ -111,7 +111,7 @@ fn audit(dir: &Path) -> Attribution {
     let json = parse_analysis(&output);
     let findings: Vec<(u64, u64, String, bool)> = json["complexity"]["findings"]
         .as_array()
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .map(|item| {
@@ -123,8 +123,7 @@ fn audit(dir: &Path) -> Attribution {
                     )
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     let attribution = Attribution {
         code: output.code,
         verdict: json["verdict"].as_str().unwrap().to_string(),

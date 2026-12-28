@@ -977,18 +977,18 @@ impl FactCollector<'_, '_> {
                     MethodDefinitionKind::Get => "get",
                     MethodDefinitionKind::Set => "set",
                 };
-                key(kind, method.r#static, method.computed, &method.key)
+                key(kind, method.r#static, method.key.is_computed(), &method.key)
             }
             ClassElement::PropertyDefinition(property) => key(
                 "property",
                 property.r#static,
-                property.computed,
+                property.key.is_computed(),
                 &property.key,
             ),
             ClassElement::AccessorProperty(accessor) => key(
                 "accessor",
                 accessor.r#static,
-                accessor.computed,
+                accessor.key.is_computed(),
                 &accessor.key,
             ),
             ClassElement::StaticBlock(_) => "static block".to_owned(),

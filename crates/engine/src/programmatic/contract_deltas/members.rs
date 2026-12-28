@@ -397,16 +397,12 @@ impl<'a> ExtractCtx<'a> {
             if let Expression::Identifier(id) = &heritage.expression {
                 record_type_name(id.name.as_str(), own_generics, refs);
             }
-            let super_tp = heritage
-                .type_arguments
-                .as_ref()
-                .map(|args| {
-                    for arg in &args.params {
-                        collect_type_refs(arg, own_generics, refs);
-                    }
-                    self.norm(args.span)
-                })
-                .unwrap_or_default();
+            let super_tp = heritage.type_arguments.as_ref().map_or_default(|args| {
+                for arg in &args.params {
+                    collect_type_refs(arg, own_generics, refs);
+                }
+                self.norm(args.span)
+            });
             format!(
                 " extends {}{super_tp}",
                 self.norm(heritage.expression.span())
@@ -692,7 +688,11 @@ fn collect_binding_identifiers(pat: &BindingPattern<'_>, out: &mut Vec<String>) 
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr
+                .elements
+                .iter()
+                .filter_map(oxc_ast::ast::ArrayPatternElement::as_binding_pattern)
+            {
                 collect_binding_identifiers(elem, out);
             }
             if let Some(rest) = &arr.rest {

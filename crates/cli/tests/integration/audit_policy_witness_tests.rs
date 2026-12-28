@@ -53,15 +53,12 @@ fn audit_json(dir: &Path) -> (i32, serde_json::Value) {
 
 /// The records of `key`.
 fn records<'a>(json: &'a serde_json::Value, key: &str) -> Vec<&'a serde_json::Value> {
-    json["policy_changes"]
-        .as_array()
-        .map(|changes| {
-            changes
-                .iter()
-                .filter(|change| change["key"] == key)
-                .collect()
-        })
-        .unwrap_or_default()
+    json["policy_changes"].as_array().map_or_default(|changes| {
+        changes
+            .iter()
+            .filter(|change| change["key"] == key)
+            .collect()
+    })
 }
 
 const LAYERS: &[(&str, &str)] = &[

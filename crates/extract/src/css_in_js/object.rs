@@ -733,7 +733,9 @@ fn serialize_nested(
                         *dropped = true;
                     }
                 }
-                ObjectPropertyKind::SpreadProperty(_) => *dropped = true,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    *dropped = true;
+                }
             }
         }
         return;
@@ -785,7 +787,7 @@ fn is_static_stylex_condition(
     property: &oxc_ast::ast::ObjectProperty<'_>,
     context: &ObjectSerializationContext<'_, '_>,
 ) -> bool {
-    if !property.computed {
+    if !property.key.is_computed() {
         return property
             .key
             .static_name()

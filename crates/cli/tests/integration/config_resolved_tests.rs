@@ -26,14 +26,11 @@ fn parity_case(name: &str) -> (TempDir, Vec<(String, String)>) {
     for (file, content) in case["files"].as_object().unwrap() {
         fs::write(tmp.path().join(file), content.as_str().unwrap()).unwrap();
     }
-    let env = case["env"]
-        .as_object()
-        .map(|vars| {
-            vars.iter()
-                .map(|(name, value)| (name.clone(), value.as_str().unwrap().to_owned()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let env = case["env"].as_object().map_or_default(|vars| {
+        vars.iter()
+            .map(|(name, value)| (name.clone(), value.as_str().unwrap().to_owned()))
+            .collect()
+    });
     (tmp, env)
 }
 

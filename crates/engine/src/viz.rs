@@ -2031,11 +2031,8 @@ fn build_clones(
                 inst.end_line.saturating_sub(inst.start_line) + 1;
         }
 
-        let (preview, highlight_start, highlight_lines) = group
-            .instances
-            .first()
-            .map(build_clone_preview)
-            .unwrap_or_default();
+        let (preview, highlight_start, highlight_lines) =
+            group.instances.first().map_or_default(build_clone_preview);
 
         clones.push(VizCloneGroup {
             lines: group.line_count,

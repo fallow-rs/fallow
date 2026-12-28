@@ -8,7 +8,7 @@ impl ContractCollector<'_, '_> {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return None;
             };
-            if static_key(&property.key, property.computed).as_deref() != Some("props") {
+            if static_key(&property.key).as_deref() != Some("props") {
                 return None;
             }
             let Expression::ObjectExpression(props) = &property.value else {
@@ -17,13 +17,21 @@ impl ContractCollector<'_, '_> {
             Some(props)
         });
         let Some(runtime) = runtime else { return };
-        let has_unknown_options = object.properties.iter().any(|property| !matches!(property, ObjectPropertyKind::ObjectProperty(property) if !property.computed && property.kind == PropertyKind::Init))
-            || runtime.properties.iter().any(|property| !matches!(property, ObjectPropertyKind::ObjectProperty(property) if !property.computed && property.kind == PropertyKind::Init));
+        let has_unknown_options = object
+            .properties
+            .iter()
+            .any(|property| property.key().is_none_or(PropertyKey::is_computed))
+            || runtime.properties.iter().any(|property| {
+                !matches!(
+                    property,
+                    ObjectPropertyKind::ObjectProperty(property) if !property.key.is_computed()
+                )
+            });
         for property in &runtime.properties {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 continue;
             };
-            let Some(name) = static_key(&property.key, property.computed) else {
+            let Some(name) = static_key(&property.key) else {
                 continue;
             };
             let mut required = false;
@@ -31,18 +39,23 @@ impl ContractCollector<'_, '_> {
             let mut incomplete = has_unknown_options;
             if let Expression::ObjectExpression(options) = &property.value {
                 for option in &options.properties {
-                    let ObjectPropertyKind::ObjectProperty(option) = option else {
-                        incomplete = true;
-                        continue;
-                    };
-                    match static_key(&option.key, option.computed).as_deref() {
-                        Some("required") => {
-                            if let Expression::BooleanLiteral(value) = &option.value {
-                                required = value.value;
-                            } else {
-                                incomplete = true;
-                            }
+                    let (key, value) = match option {
+                        ObjectPropertyKind::ObjectProperty(option) => {
+                            (static_key(&option.key), Some(&option.value))
                         }
+                        ObjectPropertyKind::MethodProperty(option) => {
+                            (static_key(&option.key), None)
+                        }
+                        ObjectPropertyKind::SpreadProperty(_) => {
+                            incomplete = true;
+                            continue;
+                        }
+                    };
+                    match key.as_deref() {
+                        Some("required") => match value {
+                            Some(Expression::BooleanLiteral(value)) => required = value.value,
+                            _ => incomplete = true,
+                        },
                         Some("default") => has_default = true,
                         None => incomplete = true,
                         _ => {}
@@ -143,7 +156,7 @@ impl ContractCollector<'_, '_> {
             let ClassElement::PropertyDefinition(property) = element else {
                 continue;
             };
-            let Some(local) = static_key(&property.key, property.computed) else {
+            let Some(local) = static_key(&property.key) else {
                 continue;
             };
             let mut name = local.clone();
@@ -237,7 +250,7 @@ impl ContractCollector<'_, '_> {
                 let ObjectPropertyKind::ObjectProperty(property) = property else {
                     continue;
                 };
-                if static_key(&property.key, property.computed).as_deref() == Some("templateUrl")
+                if static_key(&property.key).as_deref() == Some("templateUrl")
                     && let Expression::StringLiteral(url) = &property.value
                 {
                     self.facts.external_templates.push(
@@ -292,7 +305,7 @@ impl ContractCollector<'_, '_> {
             if property.r#static {
                 continue;
             }
-            let Some(name) = static_key(&property.key, property.computed) else {
+            let Some(name) = static_key(&property.key) else {
                 continue;
             };
             if !property.decorators.iter().any(|decorator| {
@@ -345,10 +358,10 @@ impl ContractCollector<'_, '_> {
                 let ObjectPropertyKind::ObjectProperty(option) = option else {
                     return None;
                 };
-                if option.computed {
+                if option.key.is_computed() {
                     return None;
                 }
-                if static_key(&option.key, option.computed).as_deref() == Some("attribute") {
+                if static_key(&option.key).as_deref() == Some("attribute") {
                     match &option.value {
                         Expression::StringLiteral(alias) => {
                             aliases.push(alias.value.text().to_ascii_lowercase());
@@ -494,7 +507,7 @@ fn argument_shapes(signatures: &[TSSignature<'_>]) -> Option<Vec<PropShape>> {
         let TSSignature::TSPropertySignature(property) = signature else {
             return None;
         };
-        if static_key(&property.key, property.computed).as_deref() != Some("Args") {
+        if static_key(&property.key).as_deref() != Some("Args") {
             return None;
         }
         type_literal_shapes(&property.type_annotation.as_ref()?.type_annotation)
@@ -516,7 +529,7 @@ fn read_input_options(
             *incomplete = true;
             continue;
         };
-        match static_key(&option.key, option.computed).as_deref() {
+        match static_key(&option.key).as_deref() {
             Some("alias") => {
                 if let Expression::StringLiteral(alias) = &option.value {
                     *name = alias.value.text().into_owned();
@@ -575,7 +588,7 @@ fn angular_metadata<'s>(
                 incomplete = true;
                 continue;
             };
-            match static_key(&property.key, property.computed).as_deref() {
+            match static_key(&property.key).as_deref() {
                 Some("template") => {
                     template = original_literal(source, &property.value);
                 }

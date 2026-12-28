@@ -274,14 +274,12 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
 
     fn workspace_patterns(&self) -> Vec<String> {
         self.config()
-            .map(|config| config.workspace_patterns.clone())
-            .unwrap_or_default()
+            .map_or_default(|config| config.workspace_patterns.clone())
     }
 
     fn ignore_workspaces(&self) -> fallow_config::IgnoreWorkspacesMatcher {
         self.config()
-            .map(|config| config.ignore_workspaces.clone())
-            .unwrap_or_default()
+            .map_or_default(|config| config.ignore_workspaces.clone())
     }
 
     fn workspace_scope(

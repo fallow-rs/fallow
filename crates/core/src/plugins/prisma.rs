@@ -93,8 +93,7 @@ fn is_schema_file_path(path: &Path) -> bool {
 
 fn read_schema_provider_dependencies(root: &Path, path: &Path) -> Vec<String> {
     crate::discover::project_read::read_project_file(root, path)
-        .map(|source| parse_generator_providers(&source))
-        .unwrap_or_default()
+        .map_or_default(|source| parse_generator_providers(&source))
 }
 
 fn read_schema_folder_provider_dependencies(root: &Path, path: &Path) -> Vec<String> {

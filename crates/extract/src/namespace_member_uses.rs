@@ -480,7 +480,7 @@ fn object_holder(nodes: &AstNodes<'_>, chain: &Chain) -> Option<Holder> {
     let AstKind::ObjectProperty(property) = nodes.kind(property_id) else {
         return None;
     };
-    if property.computed || property.value.span() != outer_span {
+    if property.key.is_computed() || property.value.span() != outer_span {
         return None;
     }
     let key = property.key.static_name()?.as_str()?.to_string();
@@ -727,7 +727,7 @@ fn is_class_field_value(nodes: &AstNodes<'_>, chain: &Chain) -> bool {
         nodes.parent_kind(outer),
         AstKind::PropertyDefinition(property)
             if !property.r#static
-                && !property.computed
+                && !property.key.is_computed()
                 && property.value.as_ref().map(GetSpan::span) == Some(outer_span)
     )
 }
@@ -1021,8 +1021,10 @@ fn static_pattern_keys(object: &ObjectPattern<'_>) -> Option<Vec<String>> {
         .properties
         .iter()
         .map(|property| match &property.key {
-            PropertyKey::StaticIdentifier(key) if !property.computed => Some(key.name.to_string()),
-            PropertyKey::StringLiteral(key) => Some(key.value.text().into_owned()),
+            PropertyKey::StaticIdentifier(key) => Some(key.name.to_string()),
+            PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) => {
+                Some(key.value.text().into_owned())
+            }
             _ => None,
         })
         .collect()

@@ -311,8 +311,7 @@ fn format_finding(finding: &Finding<'_>) -> String {
             "/hops/0/line",
         ],
     )
-    .map(|line| format!(":{}", clean(&text(line))))
-    .unwrap_or_default();
+    .map_or_default(|line| format!(":{}", clean(&text(line))));
     let detail = first(
         value,
         &[
@@ -328,8 +327,7 @@ fn format_finding(finding: &Finding<'_>) -> String {
             "/message",
         ],
     )
-    .map(text)
-    .unwrap_or_default();
+    .map_or_default(text);
     let detail = if detail.is_empty() {
         String::new()
     } else {

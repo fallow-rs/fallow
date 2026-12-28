@@ -497,20 +497,16 @@ fn member_values(
     let mut values = Vec::with_capacity(declaration.body.members.len());
     for member in &declaration.body.members {
         let name = enum_member_name(&member.id);
-        let (deps, opaque_deps) = member
-            .initializer
-            .as_ref()
-            .map(|initializer| {
-                let mut collector = EnumMemberDepCollector {
-                    enum_name,
-                    declared: &declared_names,
-                    deps: Vec::new(),
-                    opaque: false,
-                };
-                collector.visit_expression(initializer);
-                (collector.deps, collector.opaque)
-            })
-            .unwrap_or_default();
+        let (deps, opaque_deps) = member.initializer.as_ref().map_or_default(|initializer| {
+            let mut collector = EnumMemberDepCollector {
+                enum_name,
+                declared: &declared_names,
+                deps: Vec::new(),
+                opaque: false,
+            };
+            collector.visit_expression(initializer);
+            (collector.deps, collector.opaque)
+        });
         let number = match &member.initializer {
             Some(initializer) => literal_integer(initializer),
             None if ambient => None,

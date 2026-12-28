@@ -389,7 +389,11 @@ impl ModelRefWriteVisitor<'_> {
     fn credit_target(&mut self, target: &AssignmentTarget<'_>) {
         match target {
             AssignmentTarget::ArrayAssignmentTarget(array) => {
-                for element in array.elements.iter().flatten() {
+                for element in array
+                    .elements
+                    .iter()
+                    .filter_map(ArrayAssignmentTargetElement::as_assignment_target_maybe_default)
+                {
                     self.credit_target_maybe_default(element);
                 }
                 if let Some(rest) = &array.rest {

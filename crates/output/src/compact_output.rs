@@ -1091,16 +1091,14 @@ fn push_health_findings_compact(
             Some(crap) => {
                 let coverage = finding
                     .coverage_pct
-                    .map(|pct| format!(",coverage_pct={pct:.1}"))
-                    .unwrap_or_default();
+                    .map_or_default(|pct| format!(",coverage_pct={pct:.1}"));
                 format!(",crap={crap:.1}{coverage}")
             }
             None => String::new(),
         };
-        let file_lines_suffix = finding
-            .max_file_lines
-            .map(|max| format!(",line_count={},max_file_lines={max}", finding.line_count))
-            .unwrap_or_default();
+        let file_lines_suffix = finding.max_file_lines.map_or_default(|max| {
+            format!(",line_count={},max_file_lines={max}", finding.line_count)
+        });
         let code = finding.exceeded.rule_code().unwrap_or("complexity");
         lines.push(format!(
             "{code}:{}:{}:{}:cyclomatic={},cognitive={},severity={},exceeded={}{}{}",

@@ -595,12 +595,9 @@ fn option_keys(scoping: &Scoping, param: &FormalParameter<'_>) -> Vec<OptionKeyF
     }
     let mut keys: Vec<OptionKeyFact> = Vec::new();
     for property in &pattern.properties {
-        if property.computed {
-            continue;
-        }
         let key = match &property.key {
             PropertyKey::StaticIdentifier(id) => id.name.as_str().to_string(),
-            PropertyKey::StringLiteral(literal) => literal.value.text().to_string(),
+            PropertyKey::StaticStringLiteral(literal) => literal.value.text().to_string(),
             _ => continue,
         };
         if values::PROTOTYPE_KEYS.contains(&key.as_str()) || key.len() > values::MAX_KEY_BYTES {
@@ -758,20 +755,14 @@ struct BodyScan<'s, 'p> {
 impl<'a> BodyScan<'_, '_> {
     /// The parts of a class element that run in the enclosing scope.
     fn visit_class_element_outer(&mut self, element: &ClassElement<'a>) {
-        let (decorators, key, computed) = match element {
-            ClassElement::MethodDefinition(method) => {
-                (&method.decorators, &method.key, method.computed)
-            }
-            ClassElement::PropertyDefinition(property) => {
-                (&property.decorators, &property.key, property.computed)
-            }
-            ClassElement::AccessorProperty(accessor) => {
-                (&accessor.decorators, &accessor.key, accessor.computed)
-            }
+        let (decorators, key) = match element {
+            ClassElement::MethodDefinition(method) => (&method.decorators, &method.key),
+            ClassElement::PropertyDefinition(property) => (&property.decorators, &property.key),
+            ClassElement::AccessorProperty(accessor) => (&accessor.decorators, &accessor.key),
             ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => return,
         };
         self.visit_decorators(decorators);
-        if computed {
+        if key.is_computed() {
             self.visit_property_key(key);
         }
         // A parameter decorator of a method runs when the class is defined.

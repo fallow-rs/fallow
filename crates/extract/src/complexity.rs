@@ -794,6 +794,15 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         self.pending_identity = None;
     }
 
+    fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'ast>) {
+        if let Some(name) = prop.key.static_name() {
+            self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
+        }
+        self.split.own_name_method(&prop.value);
+        walk::walk_object_method_property(self, prop);
+        self.pending_identity = None;
+    }
+
     fn visit_export_default_declaration(&mut self, decl: &ExportDefaultDeclaration<'ast>) {
         self.pending_identity = Some(FunctionIdentity::public("default"));
         if let ExportDefaultDeclarationKind::FunctionDeclaration(function) = &decl.declaration {

@@ -456,8 +456,7 @@ impl ScriptCatalog {
     fn selected_packages(&self, selectors: &[PackageSelector]) -> Vec<&WorkspacePackage> {
         self.workspaces
             .as_deref()
-            .map(|workspaces| workspaces.select(selectors, &self.base_dir))
-            .unwrap_or_default()
+            .map_or_default(|workspaces| workspaces.select(selectors, &self.base_dir))
     }
 
     /// The workspace packages in which a command at `location` runs: the

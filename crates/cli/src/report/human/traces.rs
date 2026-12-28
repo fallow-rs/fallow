@@ -899,8 +899,7 @@ fn push_clone_group_lines(
 ) {
     let similarity = group
         .similarity
-        .map(|value| format!(", {:.0}% similar", value * 100.0))
-        .unwrap_or_default();
+        .map_or_default(|value| format!(", {:.0}% similar", value * 100.0));
     lines.push(String::new());
     lines.push(format!(
         "  {}  {} ({} lines, {} tokens, {} instance{}, spread {}{})",

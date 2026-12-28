@@ -660,8 +660,7 @@ fn cva_blocks_for(root: &Path, relative: &str) -> Vec<fallow_output::CvaDuplicat
     .unwrap();
     let button = write_file(root, 0, relative, DUPLICATE_CVA_BUTTON);
     css_computation(root, &[button])
-        .map(|computation| computation.report.cva_duplicate_variant_blocks)
-        .unwrap_or_default()
+        .map_or_default(|computation| computation.report.cva_duplicate_variant_blocks)
 }
 
 #[test]

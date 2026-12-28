@@ -50,7 +50,7 @@ fn write_finding_repro(root: &Path) {
 fn stale_markers(json: &serde_json::Value) -> Vec<(String, u64, bool, bool)> {
     json["stale_suppressions"]
         .as_array()
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .iter()
                 .map(|entry| {
@@ -65,7 +65,6 @@ fn stale_markers(json: &serde_json::Value) -> Vec<(String, u64, bool, bool)> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn finding_repro_markers() -> Vec<(String, u64, bool, bool)> {

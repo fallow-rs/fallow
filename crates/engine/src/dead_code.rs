@@ -587,8 +587,7 @@ fn extends_key(root: &Path, path: &Path) -> String {
             format!(
                 "extends:{}",
                 path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|name| name.to_string_lossy().into_owned())
             )
         },
         |relative| StableFileKey::from_relative(relative).as_str().to_owned(),

@@ -183,7 +183,7 @@ mod tests {
     #[test]
     fn the_inventory_has_the_identities_of_the_instrumenter() {
         type Case<'a> = (&'a str, &'a str, &'a [(&'a str, u32)]);
-        let cases: [Case<'_>; 7] = [
+        let cases: [Case<'_>; 8] = [
             (
                 "private.ts",
                 "class A {\n  #m() { return 1; }\n  run() { return this.#m(); }\n  \"#s\"() {}\n}\n(() => new A().run())();\n",
@@ -214,6 +214,29 @@ mod tests {
                 "line-terminators.ts",
                 "const a = '\u{1F600}'; const b = () => (1);\r\n// x\u{2028}const c = () => ({ d() {} });\n",
                 &[("b", 1), ("c", 3), ("d", 3)],
+            ),
+            (
+                "ts-wrappers.ts",
+                concat!(
+                    "type F = () => number;\n",
+                    "const cast = (() => 1) as F;\n",
+                    "const sat = (() => 1) satisfies F;\n",
+                    "const nn = (() => 1)!;\n",
+                    "const angle = <F>(() => 1);\n",
+                    "const obj = { prop: (() => 1) as F };\n",
+                    "let assigned: F; assigned = (() => 1) as F;\n",
+                    "declare function foo(cb: F): void;\n",
+                    "foo((() => 1) as F);\n",
+                ),
+                &[
+                    ("cast", 2),
+                    ("sat", 3),
+                    ("nn", 4),
+                    ("angle", 5),
+                    ("prop", 6),
+                    ("assigned", 7),
+                    ("(anonymous_6)", 9),
+                ],
             ),
         ];
         for (path, source, expected) in cases {

@@ -1423,9 +1423,7 @@ fn relativize(path: &Path, root: &Path) -> PathBuf {
 /// Group the unresolved callees in a security report by file and reason.
 pub fn build_blind_spots_output(output: &SecurityOutput) -> SecurityBlindSpotsOutput {
     let diagnostics = output.unresolved_callee_diagnostics.as_ref();
-    let groups = diagnostics
-        .map(group_blind_spot_samples)
-        .unwrap_or_default();
+    let groups = diagnostics.map_or_default(group_blind_spot_samples);
     let sampled_callee_sites = diagnostics.map_or(0, |diagnostics| diagnostics.sampled.len());
     let unresolved_callee_sites =
         diagnostics.map_or(output.unresolved_callee_sites, |diagnostics| {

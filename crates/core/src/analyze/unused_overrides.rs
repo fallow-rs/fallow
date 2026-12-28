@@ -983,9 +983,8 @@ packages:
     const BUN_LOCKB_PLACEHOLDER: &[u8] = b"\x00binary lockfile\x01\x02";
 
     fn write_bun_manifest(root: &std::path::Path, overrides: Option<&str>) {
-        let overrides_field = overrides
-            .map(|value| format!(",\n  \"overrides\": {value}"))
-            .unwrap_or_default();
+        let overrides_field =
+            overrides.map_or_default(|value| format!(",\n  \"overrides\": {value}"));
         std::fs::write(
             root.join(ROOT_PACKAGE_JSON),
             format!(
@@ -1428,15 +1427,12 @@ packages:
         overrides: Option<&str>,
         resolutions: Option<&str>,
     ) {
-        let package_manager_field = package_manager
-            .map(|value| format!(",\n  \"packageManager\": \"{value}\""))
-            .unwrap_or_default();
-        let overrides_field = overrides
-            .map(|value| format!(",\n  \"overrides\": {value}"))
-            .unwrap_or_default();
-        let resolutions_field = resolutions
-            .map(|value| format!(",\n  \"resolutions\": {value}"))
-            .unwrap_or_default();
+        let package_manager_field =
+            package_manager.map_or_default(|value| format!(",\n  \"packageManager\": \"{value}\""));
+        let overrides_field =
+            overrides.map_or_default(|value| format!(",\n  \"overrides\": {value}"));
+        let resolutions_field =
+            resolutions.map_or_default(|value| format!(",\n  \"resolutions\": {value}"));
         std::fs::write(
             root.join(ROOT_PACKAGE_JSON),
             format!(

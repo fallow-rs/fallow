@@ -131,12 +131,11 @@ impl TypeAwareSessionProcess {
         self.stderr_reader
             .take()
             .and_then(|reader| join_sidecar_worker("stderr reader", reader).ok())
-            .map(|bytes| {
+            .map_or_default(|bytes| {
                 super::process::bounded_text(&bytes, MAX_STDERR_CHARS)
                     .trim()
                     .to_owned()
             })
-            .unwrap_or_default()
     }
 }
 

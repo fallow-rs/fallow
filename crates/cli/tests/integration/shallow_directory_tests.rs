@@ -200,12 +200,11 @@ fn shallow_report(root: &Path, extra: &[&str]) -> Value {
 fn directory_paths(report: &Value) -> Vec<&str> {
     report["shallow_directories"]["directories"]
         .as_array()
-        .map(|dirs| {
+        .map_or_default(|dirs| {
             dirs.iter()
                 .map(|dir| dir["path"].as_str().unwrap())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]

@@ -313,22 +313,42 @@ impl ModuleInfoExtractor {
                 self.record_projection_source(name, span, &awaited.argument);
             }
             Expression::ObjectExpression(object) => {
-                if object.properties.iter().any(|property| !matches!(property,
-                    ObjectPropertyKind::ObjectProperty(property) if !property.computed && property.key.static_name().is_some()))
-                { return; }
+                if object.properties.iter().any(|property| {
+                    !property
+                        .key()
+                        .is_some_and(|key| !key.is_computed() && key.static_name().is_some())
+                }) {
+                    return;
+                }
                 let mut seen = rustc_hash::FxHashSet::default();
                 for property in object.properties.iter().rev() {
-                    let ObjectPropertyKind::ObjectProperty(property) = property else {
-                        continue;
-                    };
-                    let Some(key) = property.key.static_name() else {
+                    let Some(key) = property
+                        .key()
+                        .and_then(oxc_ast::ast::PropertyKey::static_name)
+                    else {
                         continue;
                     };
                     if let Some(path) = projection_property_path(name, &key.text())
                         && seen.insert(key.text().into_owned())
-                        && property.kind == oxc_ast::ast::PropertyKind::Init
                     {
-                        self.record_projection_source(&path, span, &property.value);
+                        match property {
+                            ObjectPropertyKind::ObjectProperty(property) => {
+                                self.record_projection_source(&path, span, &property.value);
+                            }
+                            ObjectPropertyKind::MethodProperty(method)
+                                if method.kind == oxc_ast::ast::ObjectMethodKind::Method =>
+                            {
+                                if path.contains('.')
+                                    && let Some(callback) =
+                                        self.callback_function_proof(&method.value)
+                                    && self.prepare_projection_path(&path, span)
+                                {
+                                    self.retain_callback_result(&path, span, callback);
+                                }
+                            }
+                            ObjectPropertyKind::MethodProperty(_)
+                            | ObjectPropertyKind::SpreadProperty(_) => {}
+                        }
                     }
                 }
             }

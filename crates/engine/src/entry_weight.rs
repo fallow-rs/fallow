@@ -215,8 +215,7 @@ fn relative_path(graph: &ModuleGraph, id: FileId, root: &Path) -> String {
     graph
         .modules()
         .get(id.0 as usize)
-        .map(|module| crate::trace::trace_impl::relativize(&module.path, root))
-        .unwrap_or_default()
+        .map_or_default(|module| crate::trace::trace_impl::relativize(&module.path, root))
 }
 
 fn is_stylesheet(path: &Path) -> bool {

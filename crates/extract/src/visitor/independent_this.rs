@@ -223,10 +223,22 @@ impl ModuleInfoExtractor {
         }
     }
 
-    /// `{ run() {} }` and `{ run: function () {} }` get the name `run`.
+    /// `{ run: function () {} }` gets the name `run`.
     pub(super) fn record_property_function_name(&mut self, prop: &ObjectProperty<'_>) {
         if let Some(name) = prop.key.static_name() {
             self.record_function_value_name(&name.text(), &prop.value);
+        }
+    }
+
+    /// `{ run() {} }` gets the name `run`.
+    pub(super) fn record_method_property_function_name(
+        &mut self,
+        prop: &oxc_ast::ast::ObjectMethodProperty<'_>,
+    ) {
+        if let Some(name) = prop.key.static_name() {
+            self.independent_this
+                .function_value_names
+                .insert(prop.value.span, name.text().into_owned());
         }
     }
 
@@ -234,8 +246,16 @@ impl ModuleInfoExtractor {
     /// object literal next to `this` run with the instance as `this`.
     fn record_this_bound_methods(&mut self, object: &ObjectExpression<'_>) {
         for property in &object.properties {
-            if let ObjectPropertyKind::ObjectProperty(property) = property {
-                self.record_this_bound_value(&property.value);
+            match property {
+                ObjectPropertyKind::ObjectProperty(property) => {
+                    self.record_this_bound_value(&property.value);
+                }
+                ObjectPropertyKind::MethodProperty(method) => {
+                    self.independent_this
+                        .bound_function_spans
+                        .insert(method.value.span);
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {}
             }
         }
     }

@@ -46,10 +46,9 @@ pub fn render(section: &MutationAuthoredOutput) -> String {
             .result
             .as_ref()
             .and_then(|result| result.mode)
-            .map(|mode| match mode {
+            .map_or_default(|mode| match mode {
                 AuthoredMutantMode::Overlay => "  whole file",
-            })
-            .unwrap_or_default();
+            });
         let _ = writeln!(
             text,
             "  {}  {location}  {}{reason}{mode}  {}",

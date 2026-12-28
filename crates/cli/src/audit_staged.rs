@@ -168,8 +168,7 @@ fn staged_worktree_path() -> Option<PathBuf> {
 fn workspace_patterns(root: &Path, config: crate::runtime_support::ConfigFlags<'_>) -> Vec<String> {
     crate::runtime_support::loaded_config(root, config.path, config.file_options())
         .and_then(|config| config.workspaces)
-        .map(|workspaces| workspaces.patterns)
-        .unwrap_or_default()
+        .map_or_default(|workspaces| workspaces.patterns)
 }
 
 #[cfg(test)]

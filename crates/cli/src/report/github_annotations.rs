@@ -825,8 +825,7 @@ fn collect_check_boundaries(env: &Value, out: &mut Vec<Annotation>) {
         let message_suffix = violation
             .get("message")
             .and_then(Value::as_str)
-            .map(|message| format!("\n\n{message}"))
-            .unwrap_or_default();
+            .map_or_default(|message| format!("\n\n{message}"));
         push(
             out,
             Rule::PolicyViolation.report_id(),
@@ -1165,8 +1164,7 @@ fn stale_suppression_message(item: &Value) -> (String, String) {
     let kind_clause = origin
         .get("finding_kind")
         .and_then(Value::as_str)
-        .map(|kind| format!(" for '{kind}'"))
-        .unwrap_or_default();
+        .map_or_default(|kind| format!(" for '{kind}'"));
     (
         "Stale suppression".to_owned(),
         format!(
@@ -1272,8 +1270,7 @@ fn collect_check_catalog(env: &Value, out: &mut Vec<Annotation>) {
             let hint = it
                 .get("hint")
                 .and_then(Value::as_str)
-                .map(|hint| format!("{hint}.\n"))
-                .unwrap_or_default();
+                .map_or_default(|hint| format!("{hint}.\n"));
             format!(
                 "Override `{}` forces `{target}` to `{}` but no workspace package depends on `{target}`.\n\n{hint}Delete the entry, or scope it under a real parent (`pkg>{target}`) if it pins a transitive.",
                 s(it, "raw_key"),
@@ -1400,8 +1397,7 @@ fn collect_range_marker_problems(env: &Value, out: &mut Vec<Annotation>) {
         let token = problem
             .get("token")
             .and_then(Value::as_str)
-            .map(|token| format!(" (`{token}`)"))
-            .unwrap_or_default();
+            .map_or_default(|token| format!(" (`{token}`)"));
         out.push(Annotation {
             rule_id: Rule::InvalidSuppressionMarker.report_id(),
             level: gate_level(problem, AnnotationLevel::Warning),
@@ -1505,8 +1501,7 @@ fn complexity_annotation(finding: &Value, ctx: &ComplexityThresholds) -> (String
     let crap_line = finding
         .get("crap")
         .filter(|crap| !crap.is_null())
-        .map(|crap| format!("- CRAP: {} (threshold: {})\n", fmt_num(crap), ctx.crap))
-        .unwrap_or_default();
+        .map_or_default(|crap| format!("- CRAP: {} (threshold: {})\n", fmt_num(crap), ctx.crap));
     match s(finding, "exceeded") {
         "file_lines" => (
             "Long file".to_owned(),
@@ -1711,14 +1706,13 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
         .filter(|value| !value.is_null())
         .or_else(|| env.get("refactoring_targets"))
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
     // Annotate only the first five targets.
     for target in targets.iter().take(5) {
         let factors = target
             .get("factors")
             .and_then(Value::as_array)
-            .map(|factors| {
+            .map_or_default(|factors| {
                 factors
                     .iter()
                     .map(|factor| {
@@ -1730,8 +1724,7 @@ fn collect_targets(env: &Value, out: &mut Vec<Annotation>) {
                     })
                     .collect::<Vec<_>>()
                     .join("\n")
-            })
-            .unwrap_or_default();
+            });
         push(
             out,
             "fallow/refactoring-target",

@@ -1009,7 +1009,10 @@ fn object_has_spread_or_dynamic_key(obj: &ObjectExpression<'_>) -> bool {
     obj.properties.iter().any(|prop| match prop {
         ObjectPropertyKind::SpreadProperty(_) => true,
         ObjectPropertyKind::ObjectProperty(prop) => {
-            prop.computed && prop.key.static_name().is_none()
+            prop.key.is_computed() && prop.key.static_name().is_none()
+        }
+        ObjectPropertyKind::MethodProperty(prop) => {
+            prop.key.is_computed() && prop.key.static_name().is_none()
         }
     })
 }

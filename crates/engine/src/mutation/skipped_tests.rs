@@ -153,7 +153,7 @@ fn option_kind(options: &ObjectExpression<'_>) -> Option<SkipKind> {
             (skip, todo) = (Flag::Unknown, Flag::Unknown);
             continue;
         };
-        if property.computed {
+        if property.key.is_computed() {
             (skip, todo) = (Flag::Unknown, Flag::Unknown);
             continue;
         }
@@ -179,7 +179,7 @@ fn option_kind(options: &ObjectExpression<'_>) -> Option<SkipKind> {
 fn key_name<'a>(key: &'a PropertyKey<'_>) -> Option<&'a str> {
     match key {
         PropertyKey::StaticIdentifier(name) => Some(name.name.as_str()),
-        PropertyKey::StringLiteral(name) => name.value.as_str(),
+        PropertyKey::StaticStringLiteral(name) => name.value.as_str(),
         _ => None,
     }
 }

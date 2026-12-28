@@ -283,18 +283,16 @@ fn build_coverage_gap_data(
     seam_scope: Option<&rustc_hash::FxHashSet<std::path::PathBuf>>,
     root: &std::path::Path,
 ) -> CoverageGapData {
-    let mocked_seams = seam_coverage
-        .map(|coverage| {
-            let importers: Vec<FileId> = scan
-                .runtime_ids
-                .iter()
-                .zip(&scan.runtime_paths)
-                .filter(|(_, path)| seam_scope.is_none_or(|scope| scope.contains(*path)))
-                .map(|(&id, _)| id)
-                .collect();
-            super::mocked_seams::collect(coverage, &importers, root)
-        })
-        .unwrap_or_default();
+    let mocked_seams = seam_coverage.map_or_default(|coverage| {
+        let importers: Vec<FileId> = scan
+            .runtime_ids
+            .iter()
+            .zip(&scan.runtime_paths)
+            .filter(|(_, path)| seam_scope.is_none_or(|scope| scope.contains(*path)))
+            .map(|(&id, _)| id)
+            .collect();
+        super::mocked_seams::collect(coverage, &importers, root)
+    });
     let CoverageGapScan {
         runtime_files,
         covered_files,

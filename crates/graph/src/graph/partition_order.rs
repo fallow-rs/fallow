@@ -332,8 +332,7 @@ fn kahn_min_pick(units: &[ReviewUnit], deps: &[FxHashSet<usize>]) -> Vec<String>
 /// file (no parent component) maps to the empty string (the root group).
 fn module_dir_key(path: &Path) -> String {
     path.parent()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default()
+        .map_or_default(|p| p.to_string_lossy().replace('\\', "/"))
 }
 
 /// Root-relativize a `module_dir` key (a forward-slashed directory string).

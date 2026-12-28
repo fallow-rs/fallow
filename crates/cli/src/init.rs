@@ -1850,7 +1850,7 @@ mod tests {
         let config = FallowConfig::load(&path)
             .unwrap_or_else(|e| panic!("init JSON scaffold must load through the loader: {e:?}"));
         assert_eq!(
-            config.workspaces.map(|w| w.patterns).unwrap_or_default(),
+            config.workspaces.map_or_default(|w| w.patterns),
             info.workspace_patterns,
             "workspace patterns must survive the round-trip"
         );
@@ -1879,7 +1879,7 @@ mod tests {
         let config = FallowConfig::load(&path)
             .unwrap_or_else(|e| panic!("init TOML scaffold must load through the loader: {e:?}"));
         assert_eq!(
-            config.workspaces.map(|w| w.patterns).unwrap_or_default(),
+            config.workspaces.map_or_default(|w| w.patterns),
             info.workspace_patterns,
             "workspace patterns must survive the round-trip under the `patterns` key"
         );

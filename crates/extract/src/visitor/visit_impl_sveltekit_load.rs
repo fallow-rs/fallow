@@ -193,7 +193,21 @@ fn harvest_load_return_keys(
             ObjectPropertyKind::SpreadProperty(_) => return Err(()),
             ObjectPropertyKind::ObjectProperty(prop) => {
                 // A computed key (`return { [k]: v }`) is unknowable: abstain.
-                if prop.computed {
+                if prop.key.is_computed() {
+                    return Err(());
+                }
+                let Some(name) = prop.key.static_name() else {
+                    return Err(());
+                };
+                let span = prop.key.span();
+                keys.push(fallow_types::extract::LoadReturnKey {
+                    name: name.text().into_owned(),
+                    span_start: span.start,
+                    span_end: span.end,
+                });
+            }
+            ObjectPropertyKind::MethodProperty(prop) => {
+                if prop.key.is_computed() {
                     return Err(());
                 }
                 let Some(name) = prop.key.static_name() else {

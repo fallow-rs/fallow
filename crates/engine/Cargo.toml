@@ -42,8 +42,8 @@ oxc_parser = { workspace = true }
 oxc_semantic = { workspace = true }
 oxc_span = { workspace = true }
 oxc_syntax = { workspace = true }
-oxc_coverage_types = "0.4.2"
-oxc_coverage_v8 = { version = "0.5.0", optional = true }
+oxc_coverage_types = { workspace = true }
+oxc_coverage_v8 = { workspace = true, optional = true }
 oxc_coverage_instrument = { workspace = true, optional = true, features = ["ast-api"] }
 percent-encoding = "2"
 rayon = { workspace = true }

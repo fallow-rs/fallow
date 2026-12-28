@@ -192,8 +192,7 @@ impl WriteScope {
                 self.work_tree
                     .as_deref()
                     .filter(|tree| *tree != self.root)
-                    .map(|tree| format!(" or its Git work tree {}", tree.display()))
-                    .unwrap_or_default(),
+                    .map_or_default(|tree| format!(" or its Git work tree {}", tree.display())),
             ),
             Refusal::Link { link, kind } => format!(
                 "{flag} {} goes through {}, which resolves {}. No symlink on the path may resolve into a .git or node_modules directory, and a symlink in the project must resolve inside the project. Choose a path without the symlink.",

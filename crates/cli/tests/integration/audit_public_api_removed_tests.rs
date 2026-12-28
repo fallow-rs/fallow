@@ -77,16 +77,13 @@ fn removed_entries(json: &serde_json::Value) -> Vec<(String, Vec<String>)> {
         .iter()
         .map(|entry| {
             let export = entry["export"].as_str().unwrap_or_default().to_string();
-            let consumers = entry["consumers"]
-                .as_array()
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .unwrap_or_default();
+            let consumers = entry["consumers"].as_array().map_or_default(|values| {
+                values
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            });
             (export, consumers)
         })
         .collect()

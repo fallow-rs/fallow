@@ -129,7 +129,7 @@ impl Plugin for EggPlugin {
         pkg: &fallow_config::PackageJson,
         _root: &Path,
     ) -> Vec<String> {
-        pkg.egg.as_ref().map(egg_block_packages).unwrap_or_default()
+        pkg.egg.as_ref().map_or_default(egg_block_packages)
     }
 
     fn resolve_config(
@@ -205,7 +205,7 @@ fn resolve_load_unit(unit_dir: &Path, root: &Path, result: &mut PluginResult) {
         let mut files = Vec::new();
         collect_unit_files(unit_dir, root, &mut files);
         push_file_entries(&files, root, result);
-        egg.as_ref().map(egg_block_packages).unwrap_or_default()
+        egg.as_ref().map_or_default(egg_block_packages)
     };
     // Without `egg.framework`, `egg-bin` and `egg-scripts` start the unit with
     // the `egg` framework, so a CommonJS app never imports it.
@@ -522,7 +522,9 @@ impl<'a> Visit<'a> for PackageValueCollector {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
         let is_package_key = match &property.key {
             PropertyKey::StaticIdentifier(identifier) => identifier.name == "package",
-            PropertyKey::StringLiteral(literal) => literal.value == "package",
+            PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+                literal.value == "package"
+            }
             _ => false,
         };
         if is_package_key

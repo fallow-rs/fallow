@@ -959,13 +959,12 @@ fn health_suppress_line_comment(action: &HealthFindingAction) -> Option<&str> {
 fn parse_suppress_line_comment(comment: &str) -> Vec<String> {
     comment
         .strip_prefix("// fallow-ignore-next-line ")
-        .map(|rest| {
+        .map_or_default(|rest| {
             rest.split(|c: char| c == ',' || c.is_whitespace())
                 .filter(|token| !token.is_empty())
                 .map(str::to_string)
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn sort_suppression_kinds(kinds: &mut [String]) {

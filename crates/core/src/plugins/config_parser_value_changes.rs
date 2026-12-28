@@ -633,6 +633,7 @@ impl Collector<'_> {
                             self.bind_held(name, prefix, &property.value, holds, suffix);
                             holds.pop();
                         }
+                        ObjectPropertyKind::MethodProperty(_) => {}
                         ObjectPropertyKind::SpreadProperty(spread) => {
                             let literal = matches!(
                                 spread.argument.get_inner_expression(),
@@ -645,7 +646,8 @@ impl Collector<'_> {
                                         ObjectPropertyKind::ObjectProperty(later) => {
                                             static_property_key(later).map(str::to_owned)
                                         }
-                                        ObjectPropertyKind::SpreadProperty(_) => None,
+                                        ObjectPropertyKind::MethodProperty(_)
+                                        | ObjectPropertyKind::SpreadProperty(_) => None,
                                     })
                                     .collect();
                                 holds.push(Hold::Spread(overridden));
@@ -939,16 +941,12 @@ fn pattern_names(
         }
         BindingPattern::ObjectPattern(object) => {
             for property in &object.properties {
-                let key = if property.computed {
-                    None
-                } else {
-                    match &property.key {
-                        PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-                        PropertyKey::StringLiteral(literal) => {
-                            literal.value.as_str().map(str::to_owned)
-                        }
-                        _ => None,
+                let key = match &property.key {
+                    PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
+                    PropertyKey::StaticStringLiteral(literal) => {
+                        literal.value.as_str().map(str::to_owned)
                     }
+                    _ => None,
                 };
                 prefix.push(key);
                 pattern_names(&property.value, prefix, names);
@@ -959,7 +957,11 @@ fn pattern_names(
             }
         }
         BindingPattern::ArrayPattern(array) => {
-            for element in array.elements.iter().flatten() {
+            for element in array
+                .elements
+                .iter()
+                .filter_map(oxc_ast::ast::ArrayPatternElement::as_binding_pattern)
+            {
                 prefix.push(None);
                 pattern_names(element, prefix, names);
                 prefix.pop();
@@ -992,7 +994,9 @@ fn pattern_targets<'e>(
     match target {
         AssignmentTarget::AssignmentTargetIdentifier(id) => names.push(id.name.to_string()),
         AssignmentTarget::ArrayAssignmentTarget(array) => {
-            for element in array.elements.iter().flatten() {
+            for element in array.elements.iter().filter_map(
+                oxc_ast::ast::ArrayAssignmentTargetElement::as_assignment_target_maybe_default,
+            ) {
                 maybe_default_targets(element, names, members);
             }
             if let Some(rest) = &array.rest {
@@ -1045,12 +1049,9 @@ fn maybe_default_targets<'e>(
 /// The key of a property that is not computed, such as `entry` in `{ entry }`
 /// or in `{ "entry": value }`.
 fn static_property_key<'p>(property: &'p ObjectProperty<'_>) -> Option<&'p str> {
-    if property.computed {
-        return None;
-    }
     match &property.key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-        PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+        PropertyKey::StaticStringLiteral(literal) => literal.value.as_str(),
         _ => None,
     }
 }

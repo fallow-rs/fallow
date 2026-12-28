@@ -1822,13 +1822,7 @@ impl ModuleInfoExtractor {
         }
         let mut seen_keys = FxHashSet::default();
         for prop in &obj.properties {
-            let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-                self.invalidate_direct_binding_proof(object_path, true);
-                self.remove_direct_targets_preserving_barrier(object_path, scope);
-                seen_keys.clear();
-                continue;
-            };
-            let Some(key_name) = prop.key.static_name() else {
+            let Some(key_name) = prop.key().and_then(PropertyKey::static_name) else {
                 self.invalidate_direct_binding_proof(object_path, true);
                 self.remove_direct_targets_preserving_barrier(object_path, scope);
                 seen_keys.clear();
@@ -1839,6 +1833,9 @@ impl ModuleInfoExtractor {
                 self.remove_direct_targets_preserving_barrier(&binding_path, scope);
             }
             self.invalidate_direct_binding_proof(&binding_path, false);
+            let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+                continue;
+            };
             match &prop.value {
                 Expression::NewExpression(new_expr) => {
                     if let Some(class_name) = self.direct_new_expression_class_name(new_expr) {
@@ -1909,14 +1906,13 @@ impl ModuleInfoExtractor {
         if let Some(index) = self.direct_object_binding_scope_index(scope, root_name) {
             let removed = self.scoped_direct_object_binding_paths_by_root[index]
                 .get(root_name)
-                .map(|paths| {
+                .map_or_default(|paths| {
                     paths
                         .iter()
                         .filter(|path| *path == prefix || path.starts_with(&nested_prefix))
                         .cloned()
                         .collect::<FxHashSet<_>>()
-                })
-                .unwrap_or_default();
+                });
             for path in &removed {
                 self.scoped_direct_object_binding_targets[index].remove(path);
                 self.scoped_direct_object_binding_generations[index].remove(path);
@@ -1937,14 +1933,13 @@ impl ModuleInfoExtractor {
             let removed = self
                 .module_direct_object_binding_paths_by_root
                 .get(root_name)
-                .map(|paths| {
+                .map_or_default(|paths| {
                     paths
                         .iter()
                         .filter(|path| *path == prefix || path.starts_with(&nested_prefix))
                         .cloned()
                         .collect::<FxHashSet<_>>()
-                })
-                .unwrap_or_default();
+                });
             for path in &removed {
                 self.module_direct_object_binding_targets.remove(path);
                 self.module_direct_object_binding_generations.remove(path);
@@ -1973,10 +1968,7 @@ impl ModuleInfoExtractor {
         obj: &ObjectExpression<'_>,
     ) {
         for prop in &obj.properties {
-            let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-                continue;
-            };
-            let Some(key_name) = prop.key.static_name() else {
+            let Some(key_name) = prop.key().and_then(PropertyKey::static_name) else {
                 continue;
             };
 

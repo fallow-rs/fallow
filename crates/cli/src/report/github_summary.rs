@@ -858,8 +858,7 @@ fn health_thresholds_footer(env: &Value) -> String {
     let file_lines = summary
         .get("max_file_lines_threshold")
         .filter(|value| !value.is_null())
-        .map(|value| format!(", file lines > {}", fmt_num(value)))
-        .unwrap_or_default();
+        .map_or_default(|value| format!(", file lines > {}", fmt_num(value)));
     format!(
         "\n\nA bold value exceeds its threshold.\n\n**{files}** {}, **{functions}** {} analyzed (thresholds: cyclomatic > {}, cognitive > {}, CRAP >= {}{file_lines})",
         count_word(&files, "file", "files"),

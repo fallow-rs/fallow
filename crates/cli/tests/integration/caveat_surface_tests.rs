@@ -420,10 +420,11 @@ fn the_combined_envelope_carries_the_caveat_under_dead_code() {
     assert!(
         envelope.get("check").is_none(),
         "the combined envelope names its dead-code block `dead_code`: {}",
-        envelope
-            .as_object()
-            .map(|map| map.keys().cloned().collect::<Vec<_>>().join(", "))
-            .unwrap_or_default()
+        envelope.as_object().map_or_default(|map| map
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", "))
     );
     assert_eq!(
         envelope["dead_code"]["findings"][0]["details"]["reachability_caveats"][0],

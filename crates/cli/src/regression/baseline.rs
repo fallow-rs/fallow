@@ -93,9 +93,8 @@ pub fn save_regression_baseline_with_identity(
     // `project info --entry-weight` and `flags --retirement` write their blocks into
     // the same file, so a save of the finding counts keeps them.
     let existing = existing_baseline_for_replace(path, output)?;
-    let (entry_weight, flags) = existing
-        .map(|existing| (existing.entry_weight, existing.flags))
-        .unwrap_or_default();
+    let (entry_weight, flags) =
+        existing.map_or_default(|existing| (existing.entry_weight, existing.flags));
     let baseline = RegressionBaseline {
         schema_version: REGRESSION_SCHEMA_VERSION,
         fallow_version: env!("CARGO_PKG_VERSION").to_string(),

@@ -44,8 +44,7 @@ pub fn discover_workspaces_for_patterns_and_ignores(
         ignore_workspaces,
         super::WorkspaceIo::Parallel,
     )
-    .map(|(workspaces, _)| workspaces)
-    .unwrap_or_default()
+    .map_or_default(|(workspaces, _)| workspaces)
 }
 
 /// Like [`super::discover_workspaces_with_diagnostics_and_patterns`], excluding

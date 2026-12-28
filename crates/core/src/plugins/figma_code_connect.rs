@@ -158,8 +158,7 @@ impl Plugin for FigmaCodeConnectPlugin {
             return PluginResult::default();
         }
         read_project_file(&project_root, &config)
-            .map(|source| resolve_source(&source, &config, &project_root))
-            .unwrap_or_default()
+            .map_or_default(|source| resolve_source(&source, &config, &project_root))
     }
 
     fn resolve_config(&self, ast: &ParsedConfigAst<'_, '_>, root: &Path) -> PluginResult {

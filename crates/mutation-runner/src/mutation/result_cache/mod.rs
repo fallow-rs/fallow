@@ -379,13 +379,12 @@ impl ResultCache {
                 state.format_version == FORMAT_VERSION
                     && state.id_epoch == fallow_engine::mutation::IdEpoch::CURRENT.0
             })
-            .map(|mut state| {
+            .map_or_default(|mut state| {
                 state
                     .entries
                     .retain(|_, entry| is_cacheable(entry.status, entry.timeout_cause));
                 state
-            })
-            .unwrap_or_default();
+            });
         Self {
             state: Mutex::new(state),
             ..cache

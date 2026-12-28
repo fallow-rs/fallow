@@ -30,7 +30,7 @@ fn nested_property_count(object: &ObjectExpression<'_>) -> usize {
                 Expression::ObjectExpression(nested) => 1 + nested_property_count(nested),
                 _ => 1,
             },
-            ObjectPropertyKind::SpreadProperty(_) => 1,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => 1,
         })
         .sum()
 }

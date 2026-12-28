@@ -234,8 +234,7 @@ impl LockGraph {
     /// graph. `removed` has the dependencies that the fix removes.
     fn read(lock_dir: &Path, removed: &FxHashSet<Edge>) -> Self {
         read_to_string_inside(lock_dir, Path::new("pnpm-lock.yaml"), MAX_LOCKFILE_BYTES)
-            .map(|source| Self::parse(&source, removed))
-            .unwrap_or_default()
+            .map_or_default(|source| Self::parse(&source, removed))
     }
 
     fn parse(source: &str, removed: &FxHashSet<Edge>) -> Self {
@@ -386,13 +385,12 @@ fn used_sections(source: &str) -> String {
 /// The entries of a mapping node, by their text keys.
 fn entries(node: Option<YamlNode<'_>>) -> Vec<(&str, YamlNode<'_>)> {
     node.and_then(YamlNode::as_mapping)
-        .map(|mapping| {
+        .map_or_default(|mapping| {
             mapping
                 .iter()
                 .filter_map(|(key, value)| Some((key.scalar_text()?, value)))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// The key in `snapshots` for a dependency on `name` with `version`. The

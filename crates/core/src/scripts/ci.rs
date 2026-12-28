@@ -232,8 +232,7 @@ fn extract_ci_signals_in(
         let dir = step
             .working_directory
             .as_deref()
-            .map(parse_working_directory)
-            .unwrap_or_default();
+            .map_or_default(parse_working_directory);
         let text = rewrite_anchors(&step.text, dir.len(), action_dir).into_owned();
         match groups.iter_mut().find(|(group_dir, _)| *group_dir == dir) {
             Some((_, commands)) => commands.push(text),

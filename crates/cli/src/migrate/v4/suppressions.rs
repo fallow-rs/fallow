@@ -271,8 +271,7 @@ fn unknown_note(line: u32, token: &str) -> String {
             TokenRewrite::Replace(code) | TokenRewrite::Boundary(code) => code,
             TokenRewrite::Keep | TokenRewrite::Unknown => name.to_owned(),
         })
-        .map(|code| format!(" Did you mean {code}?"))
-        .unwrap_or_default();
+        .map_or_default(|code| format!(" Did you mean {code}?"));
     format!(
         "{line}: {token} is not a rule code.{hint} Correct or remove it. v4 reports an \
          unknown token as a stale suppression."

@@ -130,9 +130,7 @@ impl ParsedConfigAst<'_, '_> {
     /// The `require('...')` sources in the `key` property of all configs.
     pub(crate) fn each_config_require_strings(&self, key: &str) -> Vec<String> {
         dedup(self.each_config(|_, object| {
-            find_property(object, key)
-                .map(|prop| collect_require_sources(&prop.value))
-                .unwrap_or_default()
+            find_property(object, key).map_or_default(|prop| collect_require_sources(&prop.value))
         }))
     }
 
@@ -140,8 +138,7 @@ impl ParsedConfigAst<'_, '_> {
     pub(crate) fn each_config_shallow_strings(&self, key: &str) -> Vec<String> {
         dedup(self.each_config(|_, object| {
             find_property(object, key)
-                .map(|prop| collect_shallow_string_values(&prop.value))
-                .unwrap_or_default()
+                .map_or_default(|prop| collect_shallow_string_values(&prop.value))
         }))
     }
 }

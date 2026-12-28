@@ -936,8 +936,7 @@ pub(crate) fn write_combined_wire_json_with_fingerprints<M: CloneMetadata>(
         .map(|c| c.results);
     let health_chains = input
         .health
-        .map(|health| health_only_prop_drilling(health, dead_code))
-        .unwrap_or_default();
+        .map_or_default(|health| health_only_prop_drilling(health, dead_code));
     let health_counts = input
         .health
         .map(|health| count_health_rules(health, health_chains.len()));

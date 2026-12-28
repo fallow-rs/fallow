@@ -1092,7 +1092,7 @@ fn collect_class_element(
             if let Some(value) = &prop.value {
                 bucket.mutator.visit_expression(value);
             }
-            let key = (!prop.computed)
+            let key = (!prop.key.is_computed())
                 .then(|| prop.key.static_name().map(|name| name.text().into_owned()))
                 .flatten();
             let Some(key) = key else {
@@ -1113,7 +1113,7 @@ fn collect_class_element(
             if let Some(value) = &prop.value {
                 bucket.mutator.visit_expression(value);
             }
-            let key = (!prop.computed)
+            let key = (!prop.key.is_computed())
                 .then(|| prop.key.static_name().map(|name| name.text().into_owned()))
                 .flatten();
             match key {
@@ -1163,7 +1163,7 @@ fn collect_class_method(
     if let Some(body) = &method.value.body {
         bucket.mutator.visit_function_body(body);
     }
-    let key = (!method.computed)
+    let key = (!method.key.is_computed())
         .then(|| {
             method
                 .key
@@ -1209,21 +1209,44 @@ pub(super) fn inert_value_binding(value: &Expression<'_>) -> Option<SinkBinding>
 fn inert_object_literal_binding(object: &ObjectExpression<'_>) -> Option<SinkBinding> {
     let mut methods: FxHashMap<String, InertGlobals> = FxHashMap::default();
     for property in &object.properties {
-        let ObjectPropertyKind::ObjectProperty(property) = property else {
-            methods.clear();
-            continue;
-        };
-        let Some(key) = property.key.static_name().filter(|_| !property.computed) else {
-            methods.clear();
-            continue;
-        };
-        let key = key.text().into_owned();
-        if property.kind == PropertyKind::Init
-            && let Some(used_globals) = inert_function_value_globals(&property.value)
-        {
-            methods.insert(key, used_globals);
-        } else {
-            methods.remove(&key);
+        match property {
+            ObjectPropertyKind::ObjectProperty(property) => {
+                let Some(key) = property
+                    .key
+                    .static_name()
+                    .filter(|_| !property.key.is_computed())
+                else {
+                    methods.clear();
+                    continue;
+                };
+                let key = key.text().into_owned();
+                if let Some(used_globals) = inert_function_value_globals(&property.value) {
+                    methods.insert(key, used_globals);
+                } else {
+                    methods.remove(&key);
+                }
+            }
+            ObjectPropertyKind::MethodProperty(method) => {
+                let Some(key) = method
+                    .key
+                    .static_name()
+                    .filter(|_| !method.key.is_computed())
+                else {
+                    methods.clear();
+                    continue;
+                };
+                let key = key.text().into_owned();
+                if method.kind == ObjectMethodKind::Method
+                    && let Some(used_globals) = inert_function_globals(&method.value)
+                {
+                    methods.insert(key, used_globals);
+                } else {
+                    methods.remove(&key);
+                }
+            }
+            ObjectPropertyKind::SpreadProperty(_) => {
+                methods.clear();
+            }
         }
     }
     (!methods.is_empty()).then(|| SinkBinding::InertMethods(Arc::new(methods)))
@@ -1436,7 +1459,7 @@ fn module_inert_functions(program: &Program<'_>) -> FxHashMap<String, InertGloba
             Statement::ExportDeclaration(export) => Some(&export.declaration),
             _ => statement.as_declaration(),
         };
-        for (name, value) in declaration.map(declared_bindings).unwrap_or_default() {
+        for (name, value) in declaration.map_or_default(declared_bindings) {
             if let Some(globals) = value.inert_globals() {
                 inert.insert(name.to_string(), globals);
             } else {

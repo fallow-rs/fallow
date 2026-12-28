@@ -166,14 +166,10 @@ fn extract_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> TextlintModu
         let obj = config_parser::find_config_object(program)?;
         Some(TextlintModules {
             rules: config_parser::property_object(obj, "rules")
-                .map(|rules| object_keys(rules, true))
-                .unwrap_or_default(),
+                .map_or_default(|rules| object_keys(rules, true)),
             filters: config_parser::property_object(obj, "filters")
-                .map(|filters| object_keys(filters, false))
-                .unwrap_or_default(),
-            plugins: config_parser::property_expr(obj, "plugins")
-                .map(plugin_keys)
-                .unwrap_or_default(),
+                .map_or_default(|filters| object_keys(filters, false)),
+            plugins: config_parser::property_expr(obj, "plugins").map_or_default(plugin_keys),
         })
     })
     .unwrap_or_default()
@@ -194,16 +190,14 @@ fn extract_yaml_modules(source: &str) -> TextlintModules {
                 .map(|name| ModuleKey::Name(name.to_string()))
                 .collect();
         }
-        node.as_mapping()
-            .map(|mapping| {
-                mapping
-                    .iter()
-                    .filter(|(_, value)| !(skip_disabled && is_yaml_falsy(*value)))
-                    .filter_map(|(key, _)| key.as_str())
-                    .map(|name| ModuleKey::Name(name.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default()
+        node.as_mapping().map_or_default(|mapping| {
+            mapping
+                .iter()
+                .filter(|(_, value)| !(skip_disabled && is_yaml_falsy(*value)))
+                .filter_map(|(key, _)| key.as_str())
+                .map(|name| ModuleKey::Name(name.to_string()))
+                .collect()
+        })
     };
     TextlintModules {
         rules: keys("rules", true),

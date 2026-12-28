@@ -869,8 +869,7 @@ fn build_setup_envelope(
     let primary = primary_member.map_or_else(|| fallback.clone(), |member| member.context.clone());
     let package_manager = primary.script_runner();
     let primary_prefix = primary_member
-        .map(|member| member_path_prefix(&display_member_path(root, &member.root)))
-        .unwrap_or_default();
+        .map_or_default(|member| member_path_prefix(&display_member_path(root, &member.root)));
     let primary_surface =
         primary_member.and_then(|member| setup_cloud::member_surface(root, member, members.len()));
     let primary_target = target.with_surface(primary_surface.as_deref());

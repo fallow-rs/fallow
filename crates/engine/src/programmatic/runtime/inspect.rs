@@ -114,8 +114,7 @@ pub fn run_inspect(
     let mut semantic = target
         .export_name
         .as_deref()
-        .map(|name| host.semantic(&session, &target.file, name))
-        .unwrap_or_default();
+        .map_or_default(|name| host.semantic(&session, &target.file, name));
     if let Some(error) = semantic.companion_error.take() {
         return Err(error);
     }
@@ -686,14 +685,13 @@ fn filter_path_array(value: &Value, file: &str, key: &str) -> Value {
     let matched = value
         .get(key)
         .and_then(Value::as_array)
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .filter(|item| value_mentions_file(item, file))
                 .cloned()
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     let matched_count = matched.len();
 
     json!({

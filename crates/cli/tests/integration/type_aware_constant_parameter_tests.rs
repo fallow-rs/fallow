@@ -38,7 +38,7 @@ fn project() -> tempfile::TempDir {
 fn findings(output: &serde_json::Value) -> Vec<(String, String, String, Option<String>)> {
     output["constant_parameters"]
         .as_array()
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .map(|item| {
@@ -57,7 +57,6 @@ fn findings(output: &serde_json::Value) -> Vec<(String, String, String, Option<S
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]

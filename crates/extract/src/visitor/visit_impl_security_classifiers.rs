@@ -321,7 +321,7 @@ pub(super) fn is_static_write_head_headers(expr: &Expression<'_>) -> bool {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return false;
             };
-            !property.computed
+            !property.key.is_computed()
                 && property.key.static_name().is_some()
                 && is_static_header_value(&property.value)
         }),
@@ -457,11 +457,7 @@ pub(super) fn object_key_metadata(expr: &Expression<'_>) -> ObjectKeyMetadata {
     let mut keys = Vec::new();
     let mut complete = true;
     for prop in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-            complete = false;
-            continue;
-        };
-        let Some(key) = prop.key.static_name() else {
+        let Some(key) = prop.key().and_then(oxc_ast::ast::PropertyKey::static_name) else {
             complete = false;
             continue;
         };

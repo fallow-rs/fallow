@@ -580,7 +580,7 @@ impl<'a> ModuleInfoExtractor {
 
         if let Expression::CallExpression(call) = init
             && let BindingPattern::ArrayPattern(arr_pat) = &declarator.id
-            && let Some(Some(BindingPattern::BindingIdentifier(id))) = arr_pat.elements.first()
+            && let Some(ArrayPatternElement::BindingIdentifier(id)) = arr_pat.elements.first()
             && let Some(class_name) =
                 crate::visitor::helpers::try_extract_factory_new_class(&call.arguments)
         {

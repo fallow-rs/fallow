@@ -7,7 +7,7 @@ use std::borrow::Cow;
 
 use oxc_ast::ast::{
     ArrayExpression, ArrayExpressionElement, Expression, LogicalOperator, ObjectExpression,
-    ObjectPropertyKind, PropertyKind,
+    ObjectPropertyKind,
 };
 
 use crate::js_text::JsText;
@@ -120,9 +120,7 @@ fn collect_option_props<'a, 'b>(
                     collect_option_props(spread_obj, resolved, spread_depth + 1);
                 }
             }
-            ObjectPropertyKind::ObjectProperty(prop)
-                if prop.kind == PropertyKind::Init && !prop.method =>
-            {
+            ObjectPropertyKind::ObjectProperty(prop) => {
                 let Some(key) = prop.key.static_name() else {
                     continue;
                 };
@@ -180,9 +178,7 @@ fn collect_env_entries<'a, 'b>(
                     collect_env_entries(spread_obj, entries, spread_depth + 1);
                 }
             }
-            ObjectPropertyKind::ObjectProperty(entry)
-                if entry.kind == PropertyKind::Init && !entry.method =>
-            {
+            ObjectPropertyKind::ObjectProperty(entry) => {
                 let Some(key) = entry.key.static_name() else {
                     continue;
                 };

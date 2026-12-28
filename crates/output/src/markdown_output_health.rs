@@ -749,8 +749,7 @@ fn write_findings_section(out: &mut String, report: &crate::HealthReport, root: 
         crap = s.max_crap_threshold,
         file_lines = s
             .max_file_lines_threshold
-            .map(|max| format!(", file lines > {max}"))
-            .unwrap_or_default(),
+            .map_or_default(|max| format!(", file lines > {max}")),
     );
 }
 

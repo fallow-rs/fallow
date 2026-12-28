@@ -494,8 +494,7 @@ fn unresolved_chain_config_changes(
     let mut policy_changes = err
         .head
         .as_ref()
-        .map(|head| policy_change::unresolved_base(head, root))
-        .unwrap_or_default();
+        .map_or_default(|head| policy_change::unresolved_base(head, root));
     policy_changes.extend(policy_witness::unresolved(
         err.head.as_ref(),
         err.side,

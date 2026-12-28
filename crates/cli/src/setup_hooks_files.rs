@@ -46,8 +46,7 @@ const SETTINGS_BACKUP_SUFFIX: &str = ".fallow-bak";
 pub(super) fn settings_backup_path(path: &Path) -> PathBuf {
     let mut name = path
         .file_name()
-        .map(std::ffi::OsStr::to_os_string)
-        .unwrap_or_default();
+        .map_or_default(std::ffi::OsStr::to_os_string);
     name.push(SETTINGS_BACKUP_SUFFIX);
     path.with_file_name(name)
 }

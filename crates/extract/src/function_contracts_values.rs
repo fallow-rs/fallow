@@ -10,8 +10,8 @@ use fallow_types::extract::{
 };
 use oxc_ast::ast::{
     BindingPattern, Declaration, ExportDefaultDeclarationKind, Expression, ModuleExportName,
-    ObjectExpression, ObjectPropertyKind, Program, PropertyKey, PropertyKind, Statement,
-    TSEnumDeclaration, TSEnumMemberName, VariableDeclaration, VariableDeclarationKind,
+    ObjectExpression, ObjectPropertyKind, Program, PropertyKey, Statement, TSEnumDeclaration,
+    TSEnumMemberName, VariableDeclaration, VariableDeclarationKind,
 };
 use oxc_semantic::{Scoping, Semantic, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -223,15 +223,14 @@ pub fn object_arg(
     }
     let mut keys: Vec<KeyArg> = Vec::with_capacity(object.properties.len());
     for property in &object.properties {
-        let ObjectPropertyKind::ObjectProperty(property) = property else {
-            return ArgFact::Unknown;
+        let (prop_key, value_expr) = match property {
+            ObjectPropertyKind::ObjectProperty(property) => (&property.key, Some(&property.value)),
+            ObjectPropertyKind::MethodProperty(method) => (&method.key, None),
+            ObjectPropertyKind::SpreadProperty(_) => return ArgFact::Unknown,
         };
-        if property.computed {
-            return ArgFact::Unknown;
-        }
-        let key = match &property.key {
+        let key = match prop_key {
             PropertyKey::StaticIdentifier(id) => id.name.as_str().to_string(),
-            PropertyKey::StringLiteral(literal) => literal.value.text().to_string(),
+            PropertyKey::StaticStringLiteral(literal) => literal.value.text().to_string(),
             _ => return ArgFact::Unknown,
         };
         // `__proto__: x` sets the prototype, so the object can inherit any
@@ -239,10 +238,9 @@ pub fn object_arg(
         if key == "__proto__" || key.len() > MAX_KEY_BYTES {
             return ArgFact::Unknown;
         }
-        let value = if property.kind == PropertyKind::Init && !property.method {
-            key_value(scoping, values, &key, &property.value, pass_through)
-        } else {
-            KeyValue::Unknown
+        let value = match value_expr {
+            Some(expr) => key_value(scoping, values, &key, expr, pass_through),
+            None => KeyValue::Unknown,
         };
         match keys.iter_mut().find(|existing| *existing.key == *key) {
             Some(existing) => existing.value = value,

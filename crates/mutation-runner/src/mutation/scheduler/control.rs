@@ -426,8 +426,7 @@ impl ControlMemo {
     pub(super) fn failed(&self) -> BTreeMap<String, String> {
         self.failed_tests
             .lock()
-            .map(|failed| failed.clone())
-            .unwrap_or_default()
+            .map_or_default(|failed| failed.clone())
     }
 }
 

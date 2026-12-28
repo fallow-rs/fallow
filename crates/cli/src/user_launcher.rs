@@ -126,8 +126,7 @@ fn is_version_manager_shim(file: &Path, volta_home: Option<&Path>) -> bool {
         if !hop.is_symlink() {
             let name = hop
                 .file_name()
-                .map(|name| name.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().to_lowercase());
             let name = name.strip_suffix(".exe").unwrap_or(&name);
             return SHIM_PROGRAMS.contains(&name);
         }

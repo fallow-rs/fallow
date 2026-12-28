@@ -145,6 +145,10 @@ impl<'a> Visit<'a> for NameTaker {
     fn visit_object_property(&mut self, _property: &ObjectProperty<'a>) {
         self.first.get_or_insert(Taker::Named);
     }
+
+    fn visit_object_method_property(&mut self, _property: &oxc_ast::ast::ObjectMethodProperty<'a>) {
+        self.first.get_or_insert(Taker::Named);
+    }
 }
 
 #[cfg(test)]

@@ -120,7 +120,7 @@ fn store_member_names(info: &crate::ModuleInfo, export: &str) -> Vec<String> {
     info.exports
         .iter()
         .find(|e| e.name.to_string() == export)
-        .map(|e| {
+        .map_or_default(|e| {
             let mut names: Vec<String> = e
                 .members()
                 .iter()
@@ -130,7 +130,6 @@ fn store_member_names(info: &crate::ModuleInfo, export: &str) -> Vec<String> {
             names.sort();
             names
         })
-        .unwrap_or_default()
 }
 
 fn store_member_accesses(info: &crate::ModuleInfo) -> Vec<(String, String)> {
@@ -8684,8 +8683,7 @@ fn method_declared_return_type_records_call_instance_binding() {
         .class_heritage
         .iter()
         .find(|heritage| heritage.export_name == "Manager")
-        .map(|heritage| heritage.instance_bindings.clone())
-        .unwrap_or_default();
+        .map_or_default(|heritage| heritage.instance_bindings.clone());
     assert_eq!(
         bindings,
         vec![
@@ -9436,8 +9434,7 @@ fn self_returning_instance_method_flagged() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, crate::ExportName::Named(n) if n == "Builder"))
-        .map(|e| e.members().iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|e| e.members().iter().collect());
 
     let set_x = builder_members
         .iter()
@@ -9495,8 +9492,7 @@ fn static_factory_with_declared_return_type_qualifies() {
         .exports
         .iter()
         .find(|e| matches!(&e.name, crate::ExportName::Named(n) if n == "Builder"))
-        .map(|e| e.members().iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|e| e.members().iter().collect());
 
     let create_with_defaults = builder_members
         .iter()

@@ -47,8 +47,7 @@ fn analyze(files: &[(&str, &str)]) -> Outcome {
                 .dep
                 .imported_from
                 .first()
-                .map(|site| site.path.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
+                .map_or_default(|site| site.path.to_string_lossy().replace('\\', "/"));
             let package = site
                 .rsplit_once("/src/")
                 .map_or("", |(before, _)| before)
@@ -66,8 +65,7 @@ fn analyze(files: &[(&str, &str)]) -> Outcome {
                 diagnostic
                     .path
                     .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|name| name.to_string_lossy().into_owned()),
                 key,
                 reason,
             )),

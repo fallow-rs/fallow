@@ -265,14 +265,11 @@ impl DuplicationHumanBuilder<'_> {
         } else {
             String::new()
         };
-        let similarity_label = group
-            .similarity
-            .map(|similarity| {
-                format!("  {:.0}% similar", similarity * 100.0)
-                    .dimmed()
-                    .to_string()
-            })
-            .unwrap_or_default();
+        let similarity_label = group.similarity.map_or_default(|similarity| {
+            format!("  {:.0}% similar", similarity * 100.0)
+                .dimmed()
+                .to_string()
+        });
         let drift_label = if group.drifted {
             match group.drift_score {
                 Some(score) => format!("  drifted ({:.0}%)", score * 100.0)
@@ -756,14 +753,11 @@ fn print_grouped_duplication_finding(
 ) {
     let cg = &finding.group;
     let spread_label = format!("  spread {}", finding.spread).dimmed().to_string();
-    let similarity_label = cg
-        .similarity
-        .map(|similarity| {
-            format!("  {:.0}% similar", similarity * 100.0)
-                .dimmed()
-                .to_string()
-        })
-        .unwrap_or_default();
+    let similarity_label = cg.similarity.map_or_default(|similarity| {
+        format!("  {:.0}% similar", similarity * 100.0)
+            .dimmed()
+            .to_string()
+    });
     outln!(
         "  {} lines  {} instance{}{}{}{}",
         colored_clone_line_count(cg.line_count),

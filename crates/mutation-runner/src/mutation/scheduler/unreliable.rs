@@ -447,13 +447,12 @@ fn unreliable_finding(
     let example = contradicted
         .iter()
         .next()
-        .map(|(test, (_, error))| {
+        .map_or_default(|(test, (_, error))| {
             let error = error
                 .as_deref()
                 .map_or_else(String::new, |error| format!(": {}", first_line(error)));
             format!(" For example: {test}{error}")
-        })
-        .unwrap_or_default();
+        });
     let lost = match unproven {
         0 => String::new(),
         1 => " 1 mutant lost a covering test and has the status `runtime_error`.".to_owned(),

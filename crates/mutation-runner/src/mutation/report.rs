@@ -741,20 +741,18 @@ fn first_message_line(message: &str) -> Option<&str> {
 
 /// The public baseline failures of a schedule.
 pub fn baseline_failures(outcome: Option<&ScheduleOutcome>) -> Vec<MutationBaselineFailure> {
-    outcome
-        .map(|outcome| {
-            outcome
-                .baseline_failures
-                .iter()
-                .map(|failure| MutationBaselineFailure {
-                    file: failure.file.clone(),
-                    test_id: failure.test_id.clone(),
-                    message: failure.message.clone(),
-                    mutant_ids: failure.mutant_ids.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    outcome.map_or_default(|outcome| {
+        outcome
+            .baseline_failures
+            .iter()
+            .map(|failure| MutationBaselineFailure {
+                file: failure.file.clone(),
+                test_id: failure.test_id.clone(),
+                message: failure.message.clone(),
+                mutant_ids: failure.mutant_ids.clone(),
+            })
+            .collect()
+    })
 }
 
 /// The most skipped tests that the `skipped-tests` entry names.
@@ -799,20 +797,18 @@ pub fn skipped_tests_finding(plan: &MutationPlan) -> Option<MutationRunFinding> 
 
 /// The public findings of a schedule.
 pub fn findings(outcome: Option<&ScheduleOutcome>) -> Vec<MutationRunFinding> {
-    outcome
-        .map(|outcome| {
-            outcome
-                .findings
-                .iter()
-                .map(|finding| MutationRunFinding {
-                    code: finding.code.to_owned(),
-                    message: finding.message.clone(),
-                    mutant_id: finding.mutant_id.clone(),
-                    stderr_tail: finding.stderr_tail.clone(),
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    outcome.map_or_default(|outcome| {
+        outcome
+            .findings
+            .iter()
+            .map(|finding| MutationRunFinding {
+                code: finding.code.to_owned(),
+                message: finding.message.clone(),
+                mutant_id: finding.mutant_id.clone(),
+                stderr_tail: finding.stderr_tail.clone(),
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]

@@ -284,8 +284,7 @@ pub fn build_direction(
                 out_of_diff,
                 expert: expert_by_file
                     .get(unit.file.as_str())
-                    .map(|experts| experts.to_vec())
-                    .unwrap_or_default(),
+                    .map_or_default(|experts| experts.to_vec()),
                 test_adjacency: test_adjacency.get(&unit.file).copied(),
             }
         })

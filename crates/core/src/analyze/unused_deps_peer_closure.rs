@@ -479,8 +479,7 @@ pub fn peer_dependency_hosts(
     extra_seeds: &PeerClosureSeeds,
 ) -> Vec<String> {
     let root_declared = PackageJson::load(&project_root.join("package.json"))
-        .map(|pkg| pkg.all_dependency_names())
-        .unwrap_or_default();
+        .map_or_default(|pkg| pkg.all_dependency_names());
     let workspace_manifests: Vec<(&Path, Vec<String>)> = workspace_roots
         .iter()
         .copied()

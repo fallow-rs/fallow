@@ -500,7 +500,7 @@ fn object_property_key_is(key: &oxc_ast::ast::PropertyKey, name: &str) -> bool {
     use oxc_ast::ast::PropertyKey;
     match key {
         PropertyKey::StaticIdentifier(id) => id.name == name,
-        PropertyKey::StringLiteral(s) => s.value == name,
+        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => s.value == name,
         _ => false,
     }
 }

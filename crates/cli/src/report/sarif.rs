@@ -1000,8 +1000,7 @@ pub(super) fn saved_report_rules(
     let mut rules = report_config
         .explicit(root)
         .or_else(|| report_config.discovered(root))
-        .map(|config| config.rules)
-        .unwrap_or_default();
+        .map_or_default(|config| config.rules);
     let production = ["/production", "/check/production", "/dead_code/production"]
         .into_iter()
         .any(|pointer| envelope.pointer(pointer) == Some(&serde_json::Value::Bool(true)));

@@ -76,7 +76,7 @@ const DEAD_CODE_CONFIG: &str = r#"{"entry": ["src/index.js"], "duplication": {"m
 fn unused_exports(json: &Value) -> Vec<(String, bool)> {
     let mut exports: Vec<(String, bool)> = json["dead_code"]["unused_exports"]
         .as_array()
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .map(|item| {
@@ -86,8 +86,7 @@ fn unused_exports(json: &Value) -> Vec<(String, bool)> {
                     )
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     exports.sort();
     exports
 }
@@ -308,13 +307,12 @@ fn cloned(name: &str, factor: usize) -> String {
 fn clone_groups(json: &Value) -> Vec<bool> {
     json["duplication"]["clone_groups"]
         .as_array()
-        .map(|groups| {
+        .map_or_default(|groups| {
             groups
                 .iter()
                 .map(|group| group["introduced"].as_bool().expect("introduced flag"))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]

@@ -272,16 +272,13 @@ pub fn run_project_info(
             ),
             None => (None, None),
         };
-        let plugin_diagnostics = plugin_result
-            .as_ref()
-            .map(|result| {
-                result
-                    .plugin_diagnostics(&config.root)
-                    .into_iter()
-                    .map(|diagnostic| diagnostic.into_root_relative(&config.root))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let plugin_diagnostics = plugin_result.as_ref().map_or_default(|result| {
+            result
+                .plugin_diagnostics(&config.root)
+                .into_iter()
+                .map(|diagnostic| diagnostic.into_root_relative(&config.root))
+                .collect()
+        });
         let boundaries = options
             .flags
             .contains(ProjectInfoFlags::BOUNDARIES)

@@ -698,8 +698,7 @@ impl PackageJson {
     pub fn production_dependency_names(&self) -> Vec<String> {
         self.dependencies
             .as_ref()
-            .map(|d| d.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|d| d.keys().cloned().collect())
     }
 
     /// Get dev dependency names only.
@@ -707,8 +706,7 @@ impl PackageJson {
     pub fn dev_dependency_names(&self) -> Vec<String> {
         self.dev_dependencies
             .as_ref()
-            .map(|d| d.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|d| d.keys().cloned().collect())
     }
 
     /// Get optional dependency names only.
@@ -716,8 +714,7 @@ impl PackageJson {
     pub fn optional_dependency_names(&self) -> Vec<String> {
         self.optional_dependencies
             .as_ref()
-            .map(|d| d.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|d| d.keys().cloned().collect())
     }
 
     /// Get every peer dependency name, required or optional.
@@ -725,8 +722,7 @@ impl PackageJson {
     pub fn peer_dependency_names(&self) -> Vec<String> {
         self.peer_dependencies
             .as_ref()
-            .map(|deps| deps.keys().cloned().collect())
-            .unwrap_or_default()
+            .map_or_default(|deps| deps.keys().cloned().collect())
     }
 
     /// Whether `peerDependenciesMeta` marks the peer `dep` as optional.
@@ -818,12 +814,11 @@ impl PackageJson {
             Some(serde_json::Value::Object(obj)) => obj
                 .get("packages")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
+                .map_or_default(|arr| {
                     arr.iter()
                         .filter_map(|v| v.as_str().map(String::from))
                         .collect()
-                })
-                .unwrap_or_default(),
+                }),
             _ => Vec::new(),
         }
     }

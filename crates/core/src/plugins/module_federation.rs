@@ -759,8 +759,7 @@ fn read_exposes(
 fn exposed_target_strings(value: &Expression<'_>) -> Vec<String> {
     match config_parser::object_expression(value) {
         Some(descriptor) => config_parser::property_expr(descriptor, "import")
-            .map(config_parser::expression_to_string_or_array)
-            .unwrap_or_default(),
+            .map_or_default(config_parser::expression_to_string_or_array),
         None => config_parser::expression_to_string_or_array(value),
     }
 }
@@ -1008,11 +1007,7 @@ fn unwrap_expression<'a>(expr: &'a Expression<'a>) -> &'a Expression<'a> {
 }
 
 fn property_key_name(key: &PropertyKey<'_>) -> Option<String> {
-    match key {
-        PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.text().into_owned()),
-        _ => None,
-    }
+    key.static_name().map(|name| name.text().into_owned())
 }
 
 /// Whether a name is a bare specifier. A remote alias needs this form because

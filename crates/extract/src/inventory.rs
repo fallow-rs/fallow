@@ -64,7 +64,7 @@
 //! reports the same functions with the same names and lines.
 //!
 //! Reference implementation:
-//! `oxc-coverage-instrument` `src/transform/names.rs` (`resolve_function_name`,
+//! `oxc_coverage_transform` `src/names.rs` (`resolve_function_name`,
 //! `infer_name_for_value` and `callback_argument_name`).
 
 use std::path::Path;
@@ -267,8 +267,9 @@ impl<'a> InventoryVisitor<'a> {
     }
 
     /// Give `name` to `value` when it is a function or arrow, through
-    /// parentheses, as the instrumenter's `infer_name_for_value` does. Any
-    /// other value (a class among them) takes no name.
+    /// parentheses and TypeScript type wrappers, as the instrumenter's
+    /// `infer_name_for_value` does. Any other value (a class among them) takes
+    /// no name.
     fn infer_name_for_value(&mut self, value: &Expression<'_>, name: Option<String>) {
         let Some(name) = name else { return };
         if let Some(start) = function_value_start(value) {
@@ -285,7 +286,7 @@ impl<'a> InventoryVisitor<'a> {
             return;
         };
         for argument in arguments {
-            if let Some(start) = argument.as_expression().and_then(function_value_start) {
+            if let Some(start) = argument.as_expression().and_then(callback_value_start) {
                 self.callback_names.insert(start, name.clone());
             }
         }
@@ -459,21 +460,31 @@ impl<'ast> Visit<'ast> for InventoryVisitor<'_> {
     }
 
     /// Carry an object-literal key into the function it holds, matching the
-    /// instrumenter's `register_object_property`: shorthand methods, accessors
-    /// (prefixed `get ` / `set `), and function-valued data properties inherit
-    /// the key name. A data property holding anything else (a call whose
-    /// argument is a callback, most of all) inherits nothing, so the callback
-    /// still takes its own callee's name.
+    /// instrumenter's `register_object_property`: function-valued data
+    /// properties inherit the key name. A data property holding anything else
+    /// (a call whose argument is a callback, most of all) inherits nothing, so
+    /// the callback still takes its own callee's name.
     fn visit_object_property(&mut self, prop: &ObjectProperty<'ast>) {
-        let name = prop.key.static_name().map(|name| {
-            accessor_label(
-                matches!(prop.kind, PropertyKind::Get),
-                matches!(prop.kind, PropertyKind::Set),
-                &name.text(),
-            )
-        });
+        let name = prop.key.static_name().map(|name| name.text().into_owned());
         self.infer_name_for_value(&prop.value, name);
         walk::walk_object_property(self, prop);
+    }
+
+    /// Carry an object-literal method or accessor key into its function,
+    /// prefixing getters and setters with `get ` / `set ` as the instrumenter
+    /// does.
+    fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'ast>) {
+        if let Some(name) = prop.key.static_name() {
+            self.inferred_names.insert(
+                prop.value.span.start,
+                accessor_label(
+                    matches!(prop.kind, ObjectMethodKind::Get),
+                    matches!(prop.kind, ObjectMethodKind::Set),
+                    &name.text(),
+                ),
+            );
+        }
+        walk::walk_object_method_property(self, prop);
     }
 
     /// Carry an assignment target into the function assigned to it
@@ -598,12 +609,24 @@ fn accessor_label(is_getter: bool, is_setter: bool, name: &str) -> String {
     name.to_owned()
 }
 
-/// The start of a value that is a function or arrow, with the parentheses
-/// around it removed. Only such a value takes the name of a binding, a property
-/// key, an assignment target or a callee, as in the instrumenter's
-/// `infer_name_for_value`. A class value takes no name. A function with its own
-/// name keeps it, because `resolve_name` ranks the own name first.
+/// The start of a value that is a function or arrow, through parentheses and
+/// TypeScript type wrappers (`as`, `satisfies`, `!`, `<T>`, instantiation).
+/// Only such a value takes the name of a binding, a property key, an
+/// assignment target or a default value, as in the instrumenter's
+/// `infer_name_for_value`. A class value takes no name. A function with its
+/// own name keeps it, because `resolve_name` ranks the own name first.
 fn function_value_start(value: &Expression<'_>) -> Option<u32> {
+    match value.get_inner_expression() {
+        Expression::FunctionExpression(func) => Some(func.span.start),
+        Expression::ArrowFunctionExpression(arrow) => Some(arrow.span.start),
+        _ => None,
+    }
+}
+
+/// The start of a direct call or `new` argument that is a function or arrow,
+/// with only parentheses removed, matching the instrumenter's
+/// `callback_argument_name`.
+fn callback_value_start(value: &Expression<'_>) -> Option<u32> {
     match value.without_parentheses() {
         Expression::FunctionExpression(func) => Some(func.span.start),
         Expression::ArrowFunctionExpression(arrow) => Some(arrow.span.start),
@@ -1656,7 +1679,7 @@ mod component_tests {
                 "filter:15",
                 "map:16",
                 "open:24",
-                "(anonymous_7):26",
+                "cast:26",
                 "never:27",
                 "inPage:28",
                 "(anonymous_10):29",
@@ -1681,7 +1704,7 @@ mod component_tests {
                 "$effect:29",
                 "onMount:30",
                 "click:31",
-                "(anonymous_7):32",
+                "cast:32",
                 "(anonymous_8):33",
             ]
         );

@@ -98,8 +98,7 @@ fn add_root_entry_patterns(
     let config_dir = config_path
         .parent()
         .and_then(|dir| dir.strip_prefix(root).ok())
-        .map(config_parser::path_to_config_string)
-        .unwrap_or_default();
+        .map_or_default(config_parser::path_to_config_string);
     if vite_root.is_empty() || vite_root == config_dir {
         return;
     }

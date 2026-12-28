@@ -184,15 +184,15 @@ fn ignore_findings_takes_a_covered_file_out_of_the_gate() {
             "`{command}`: {}",
             json["gate_outcomes"]
         );
-        let kinds: Vec<&str> = json["workspace_diagnostics"]
-            .as_array()
-            .map(|diagnostics| {
-                diagnostics
-                    .iter()
-                    .filter_map(|diagnostic| diagnostic["kind"].as_str())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let kinds: Vec<&str> =
+            json["workspace_diagnostics"]
+                .as_array()
+                .map_or_default(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .filter_map(|diagnostic| diagnostic["kind"].as_str())
+                        .collect()
+                });
         assert!(
             !kinds.contains(&"source-parse-degraded"),
             "`{command}` reports no covered file: {kinds:?}"

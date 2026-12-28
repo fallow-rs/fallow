@@ -93,7 +93,7 @@ fn yaml_static_schema_property(obj: &oxc_ast::ast::ObjectExpression<'_>) -> Opti
         let ObjectPropertyKind::ObjectProperty(prop) = prop else {
             return None;
         };
-        if prop.computed || prop.key.static_name()? != "schema" {
+        if prop.key.is_computed() || prop.key.static_name()? != "schema" {
             return None;
         }
         static_yaml_schema_name(&prop.value)

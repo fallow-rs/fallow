@@ -234,8 +234,7 @@ impl ModuleInfoExtractor {
         };
         first_arg
             .as_expression()
-            .map(|expr| self.node_module_register_sources_from_expression(expr))
-            .unwrap_or_default()
+            .map_or_default(|expr| self.node_module_register_sources_from_expression(expr))
     }
 
     pub(super) fn node_module_register_sources_from_expression(

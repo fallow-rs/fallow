@@ -240,8 +240,7 @@ pub fn is_reusable_audit_worktree_path(path: &Path) -> bool {
 pub fn reusable_worktree_cache_dir(reusable_path: &Path) -> PathBuf {
     let mut name = reusable_path
         .file_name()
-        .map(std::ffi::OsString::from)
-        .unwrap_or_default();
+        .map_or_default(std::ffi::OsString::from);
     name.push(REUSABLE_CACHE_DIR_SUFFIX);
     reusable_path
         .parent()

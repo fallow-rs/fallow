@@ -47,8 +47,7 @@ pub fn has_workspaces_for(root: &Path) -> Option<bool> {
 pub fn workspace_patterns() -> Vec<String> {
     WORKSPACE_PATTERNS
         .lock()
-        .map(|patterns| patterns.clone())
-        .unwrap_or_default()
+        .map_or_default(|patterns| patterns.clone())
 }
 
 /// What the `recheck-baseline` next step needs about the loaded baseline.

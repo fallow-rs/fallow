@@ -78,8 +78,7 @@ fn apps<'a>(program: &'a Program<'a>) -> Vec<&'a ObjectExpression<'a>> {
             .iter()
             .find_map(|key| exported_binding(program, key))
             .and_then(|local| find_exported_init(program, Some(local)))
-            .map(app_objects)
-            .unwrap_or_default();
+            .map_or_default(app_objects);
     }
     // Only a literal shows the apps. The result of a call, such as
     // `Object.assign(...)`, is not known.
@@ -88,9 +87,7 @@ fn apps<'a>(program: &'a Program<'a>) -> Vec<&'a ObjectExpression<'a>> {
         Some(export) => Some(export),
         // A JSON file has no export.
         None => {
-            return find_config_object(program)
-                .map(root_apps)
-                .unwrap_or_default();
+            return find_config_object(program).map_or_default(root_apps);
         }
     };
     let Some(config) = config else {
@@ -99,7 +96,7 @@ fn apps<'a>(program: &'a Program<'a>) -> Vec<&'a ObjectExpression<'a>> {
     if array_expression(config).is_some() {
         return app_objects(config);
     }
-    object_expression(config).map(root_apps).unwrap_or_default()
+    object_expression(config).map_or_default(root_apps)
 }
 
 /// The apps of the root object of a config.
@@ -130,9 +127,9 @@ fn is_static_object(object: &ObjectExpression<'_>) -> bool {
     let mut keys = FxHashSet::default();
     object.properties.iter().all(|property| match property {
         ObjectPropertyKind::ObjectProperty(property) => {
-            !property.computed && keys.insert(property_key_to_string(&property.key))
+            !property.key.is_computed() && keys.insert(property_key_to_string(&property.key))
         }
-        ObjectPropertyKind::SpreadProperty(_) => false,
+        ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => false,
     })
 }
 

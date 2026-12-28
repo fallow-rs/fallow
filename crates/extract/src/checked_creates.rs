@@ -389,7 +389,9 @@ impl<'s> Reader<'s> {
             BindingPattern::ArrayPattern(array) if promise_all(value).is_some() => {
                 let values = promise_all(value).unwrap_or_default();
                 for (element, value) in array.elements.iter().zip(values) {
-                    if let (Some(element), Some(value)) = (element, value.as_expression()) {
+                    if let (Some(element), Some(value)) =
+                        (element.as_binding_pattern(), value.as_expression())
+                    {
                         // `Promise.all` awaits each element.
                         let target = CallChain::of(value).and_then(|chain| self.add_read(&chain));
                         self.bind_target(element, target);
@@ -413,7 +415,7 @@ impl<'s> Reader<'s> {
             BindingPattern::ArrayPattern(array) => {
                 let first = target.and_then(|(read, shape)| Some((read, shape.first()?)));
                 for (index, element) in array.elements.iter().enumerate() {
-                    if let Some(element) = element {
+                    if let Some(element) = element.as_binding_pattern() {
                         self.bind_target(element, first.filter(|_| index == 0));
                     }
                 }
@@ -482,7 +484,9 @@ impl<'s> Reader<'s> {
                         is_repeated: self.is_repeated(&property.value, 0),
                     })
                 }
-                ObjectPropertyKind::SpreadProperty(_) => None,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    None
+                }
             })
             .collect()
     }

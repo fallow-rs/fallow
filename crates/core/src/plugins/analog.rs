@@ -353,11 +353,9 @@ fn analog_options(obj: &ObjectExpression<'_>) -> AnalogOptions {
         .and_then(|nitro| config_parser::property_string(nitro, "srcDir"));
     AnalogOptions {
         additional_pages_dirs: config_parser::property_expr(obj, "additionalPagesDirs")
-            .map(config_parser::expression_to_string_or_array)
-            .unwrap_or_default(),
+            .map_or_default(config_parser::expression_to_string_or_array),
         additional_api_dirs: config_parser::property_expr(obj, "additionalAPIDirs")
-            .map(config_parser::expression_to_string_or_array)
-            .unwrap_or_default(),
+            .map_or_default(config_parser::expression_to_string_or_array),
         nitro_src_dir,
         entry_server: config_parser::property_string(obj, "entryServer"),
     }
@@ -368,8 +366,7 @@ fn analog_options(obj: &ObjectExpression<'_>) -> AnalogOptions {
 fn nitro_plugin_options(obj: &ObjectExpression<'_>) -> AnalogOptions {
     let mut options = config_parser::property_expr(obj, "analog")
         .and_then(config_parser::object_expression)
-        .map(analog_options)
-        .unwrap_or_default();
+        .map_or_default(analog_options);
     if let Some(src_dir) = config_parser::property_string(obj, "srcDir") {
         options.nitro_src_dir = Some(src_dir);
     }

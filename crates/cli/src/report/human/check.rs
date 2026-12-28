@@ -545,9 +545,7 @@ fn push_category_header(lines: &mut Vec<String>, label: &str) {
 /// other per-finding annotations render. Empty when there is no caveat, so a
 /// project that parses cleanly renders byte-identically.
 fn dimmed_caveat_suffix(caveats: &[ReachabilityCaveat]) -> String {
-    caveat_suffix(caveats)
-        .map(|suffix| suffix.dimmed().to_string())
-        .unwrap_or_default()
+    caveat_suffix(caveats).map_or_default(|suffix| suffix.dimmed().to_string())
 }
 
 fn format_unused_export(e: &UnusedExport, caveats: &[ReachabilityCaveat]) -> String {
@@ -2650,8 +2648,7 @@ fn circular_dependency_hub_groups<'a>(
         let hub = cycle
             .files
             .first()
-            .map(|path| format_display_path(path, root))
-            .unwrap_or_default();
+            .map_or_default(|path| format_display_path(path, root));
         if let Some(&idx) = hub_map.get(&hub) {
             hub_groups[idx].1.push(cycle);
         } else {
@@ -2744,8 +2741,7 @@ fn build_re_export_cycles_section(
         let first_path = cycle
             .files
             .first()
-            .map(|p| format_display_path(p, root))
-            .unwrap_or_default();
+            .map_or_default(|p| format_display_path(p, root));
         lines.push(format!("  {}", format_path(&first_path)));
         let header_line = match cycle.kind {
             fallow_types::results::ReExportCycleKind::SelfLoop => "Self-loop (1 file):".to_string(),

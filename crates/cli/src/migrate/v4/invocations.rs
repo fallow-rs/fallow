@@ -1257,8 +1257,7 @@ pub(super) fn path_hints(line: &str) -> Vec<String> {
         for view in paths::views(row, &words) {
             let suffix = child
                 .and_then(|name| view.child(name))
-                .map(|name| format!(" {name}"))
-                .unwrap_or_default();
+                .map_or_default(|name| format!(" {name}"));
             hints.push(view.advice(&format!("`fallow {}{suffix}`", view.new)));
         }
     }

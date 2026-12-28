@@ -116,8 +116,7 @@ impl Split {
         let held = self
             .held
             .lock()
-            .map(|mut held| std::mem::take(&mut *held))
-            .unwrap_or_default();
+            .map_or_default(|mut held| std::mem::take(&mut *held));
         let killed = attempt.is_some_and(|attempt| attempt.status == MutantStatus::Killed);
         (held, killed)
     }

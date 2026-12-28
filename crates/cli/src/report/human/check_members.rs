@@ -343,8 +343,7 @@ fn build_write_outside_transaction_section(
             let write = &w.write;
             let fix = write
                 .replacement()
-                .map(|replacement| format!(" (use {replacement})"))
-                .unwrap_or_default();
+                .map_or_default(|replacement| format!(" (use {replacement})"));
             format!(
                 "{} {} {}",
                 format!(":{}", write.line).dimmed(),

@@ -108,9 +108,8 @@ fn managed_entries(
             continue;
         };
         if file_type.is_dir() && is_scope(&entry.file_name()) {
-            let children: Vec<_> = fs::read_dir(&path)
-                .map(|children| children.flatten().collect())
-                .unwrap_or_default();
+            let children: Vec<_> =
+                fs::read_dir(&path).map_or_default(|children| children.flatten().collect());
             let targets: Vec<_> = children
                 .iter()
                 .map(|child| {

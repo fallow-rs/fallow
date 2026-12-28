@@ -493,8 +493,7 @@ pub fn validate_mutation_laws(
     }
     let changed_paths = match &start {
         Some(start) => take_worktree_snapshot(&root, &planned.cache_dir, &[], Some(start))?
-            .map(|end| start.changed_paths(&end))
-            .unwrap_or_default(),
+            .map_or_default(|end| start.changed_paths(&end)),
         None => Vec::new(),
     };
     Ok(MutationLawsOutput {

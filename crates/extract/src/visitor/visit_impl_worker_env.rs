@@ -188,16 +188,29 @@ impl ModuleInfoExtractor {
             return;
         };
         for property in &object.properties {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
-                continue;
+            let (name, handler) = match property {
+                ObjectPropertyKind::ObjectProperty(property) => (
+                    property.key.static_name(),
+                    handler_function(&property.value)
+                        .map(|(params, body)| (params, body.span().start)),
+                ),
+                ObjectPropertyKind::MethodProperty(method) => (
+                    method.key.static_name(),
+                    method
+                        .value
+                        .body
+                        .as_deref()
+                        .map(|body| (&*method.value.params, body.span.start)),
+                ),
+                ObjectPropertyKind::SpreadProperty(_) => continue,
             };
-            let Some(name) = property.key.static_name() else {
+            let Some(name) = name else {
                 continue;
             };
             if !EXPORTED_HANDLER_NAMES.contains(&&*name.text()) {
                 continue;
             }
-            let Some((params, body)) = handler_function(&property.value) else {
+            let Some((params, body_start)) = handler else {
                 continue;
             };
             let Some(param) = params.items.get(1) else {
@@ -211,7 +224,7 @@ impl ModuleInfoExtractor {
             }
             self.worker_env_bodies
                 .handler_env_params
-                .insert(body.span().start, (id.name.to_string(), env_type.clone()));
+                .insert(body_start, (id.name.to_string(), env_type.clone()));
         }
     }
 

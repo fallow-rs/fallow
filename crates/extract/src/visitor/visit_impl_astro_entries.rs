@@ -198,8 +198,8 @@ fn string_specifiers(raw: &str) -> Vec<String> {
 
 impl ModuleInfoExtractor {
     /// Note that this file has an Astro integration hook.
-    pub(in crate::visitor) fn record_astro_hook(&mut self, property: &ObjectProperty<'_>) {
-        if let PropertyKey::StringLiteral(key) = &property.key
+    pub(in crate::visitor) fn record_astro_hook_key(&mut self, key: &PropertyKey<'_>) {
+        if let PropertyKey::StaticStringLiteral(key) | PropertyKey::StringLiteral(key) = key
             && INTEGRATION_HOOKS.contains(&&*key.value.text())
         {
             self.flags = self.flags.with(VisitorFlags::HAS_ASTRO_HOOK);

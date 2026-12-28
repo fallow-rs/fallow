@@ -46,7 +46,7 @@ pub(super) fn propagate_callback_factory_accesses(
             .or_insert_with(|| {
                 imports
                     .get(&(module.file_id, access.callee_name.as_str()))
-                    .map(|import| {
+                    .map_or_default(|import| {
                         callback_producer(
                             graph,
                             import,
@@ -54,7 +54,6 @@ pub(super) fn propagate_callback_factory_accesses(
                             &vue_bindings,
                         )
                     })
-                    .unwrap_or_default()
             });
         let class = if producer.vue {
             if access.property_path != "value" {

@@ -140,11 +140,12 @@ impl<'a> TokenExtractor<'_, 'a> {
                 let holes = it.elements.iter().map(ArrayExpressionElement::is_elision);
                 self.mark_holes(holes);
             }
-            AstKind::ObjectProperty(it) => self.mark_flags_before(&[
-                (it.kind == PropertyKind::Get, "get"),
-                (it.kind == PropertyKind::Set, "set"),
-                (it.method, "method"),
-                (it.computed, "[]"),
+            AstKind::ObjectProperty(it) => self.mark_flags_before(&[(it.key.is_computed(), "[]")]),
+            AstKind::ObjectMethodProperty(it) => self.mark_flags_before(&[
+                (it.kind == ObjectMethodKind::Get, "get"),
+                (it.kind == ObjectMethodKind::Set, "set"),
+                (it.kind == ObjectMethodKind::Method, "method"),
+                (it.key.is_computed(), "[]"),
             ]),
             _ => self.mark_binding_node(kind),
         }
@@ -158,11 +159,15 @@ impl<'a> TokenExtractor<'_, 'a> {
             }
             AstKind::ArrayPattern(it) => {
                 self.mark_before("[");
-                self.mark_holes(it.elements.iter().map(Option::is_none));
+                self.mark_holes(it.elements.iter().map(ArrayPatternElement::is_elision));
             }
             AstKind::ArrayAssignmentTarget(it) => {
                 self.mark_before("[");
-                self.mark_holes(it.elements.iter().map(Option::is_none));
+                self.mark_holes(
+                    it.elements
+                        .iter()
+                        .map(ArrayAssignmentTargetElement::is_elision),
+                );
             }
             AstKind::ObjectPattern(_) | AstKind::ObjectAssignmentTarget(_) => {
                 self.mark_before("{");
@@ -174,9 +179,9 @@ impl<'a> TokenExtractor<'_, 'a> {
                 self.mark_flags_before(&[(it.init.is_some(), "=")]);
             }
             AstKind::AssignmentTargetPropertyProperty(it) => {
-                self.mark_flags_before(&[(it.computed, "[]")]);
+                self.mark_flags_before(&[(it.name.is_computed(), "[]")]);
             }
-            AstKind::BindingProperty(it) => self.mark_flags_before(&[(it.computed, "[]")]),
+            AstKind::BindingProperty(it) => self.mark_flags_before(&[(it.key.is_computed(), "[]")]),
             AstKind::VariableDeclaration(it) => self.mark_flags_after(&[
                 (it.kind == VariableDeclarationKind::Using, "using"),
                 (
@@ -208,7 +213,7 @@ impl<'a> TokenExtractor<'_, 'a> {
                     (it.r#static, "static"),
                     (it.kind == MethodDefinitionKind::Get, "get"),
                     (it.kind == MethodDefinitionKind::Set, "set"),
-                    (it.computed, "[]"),
+                    (it.key.is_computed(), "[]"),
                 ],
                 it.accessibility,
                 &[
@@ -219,7 +224,7 @@ impl<'a> TokenExtractor<'_, 'a> {
             ),
             AstKind::PropertyDefinition(it) => self.mark_class_member(
                 &it.key,
-                &[(it.r#static, "static"), (it.computed, "[]")],
+                &[(it.r#static, "static"), (it.key.is_computed(), "[]")],
                 it.accessibility,
                 &[
                     (it.declare, "declare"),
@@ -235,7 +240,7 @@ impl<'a> TokenExtractor<'_, 'a> {
                 &[
                     (true, "accessor"),
                     (it.r#static, "static"),
-                    (it.computed, "[]"),
+                    (it.key.is_computed(), "[]"),
                 ],
                 it.accessibility,
                 &[
@@ -326,13 +331,13 @@ impl<'a> TokenExtractor<'_, 'a> {
             AstKind::TSPropertySignature(it) => self.mark_flags_before(&[
                 (it.optional, "?"),
                 (it.readonly, "readonly"),
-                (it.computed, "[]"),
+                (it.key.is_computed(), "[]"),
             ]),
             AstKind::TSMethodSignature(it) => self.mark_flags_before(&[
                 (it.kind == TSMethodSignatureKind::Get, "get"),
                 (it.kind == TSMethodSignatureKind::Set, "set"),
                 (it.optional, "?"),
-                (it.computed, "[]"),
+                (it.key.is_computed(), "[]"),
             ]),
             AstKind::TSIndexSignature(it) => self.mark_flags_after(&[
                 (true, "[key]"),

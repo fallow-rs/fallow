@@ -1338,8 +1338,8 @@ identified!(
     parts: |f, p| {
         let origin = f.chain.hops.first();
         vec![
-            origin.map(|hop| p.key(&hop.file)).unwrap_or_default(),
-            origin.map(|hop| hop.component.clone()).unwrap_or_default(),
+            origin.map_or_default(|hop| p.key(&hop.file)),
+            origin.map_or_default(|hop| hop.component.clone()),
             f.chain.prop.clone(),
         ]
     },

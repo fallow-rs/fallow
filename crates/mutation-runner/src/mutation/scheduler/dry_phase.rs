@@ -171,8 +171,7 @@ fn run_share(
     let probes = config
         .reach
         .as_ref()
-        .map(|reach| take_probes(files, &mut dry, &reach.probe_only))
-        .unwrap_or_default();
+        .map_or_default(|reach| take_probes(files, &mut dry, &reach.probe_only));
     Ok((
         link,
         dry,

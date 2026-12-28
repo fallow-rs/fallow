@@ -294,6 +294,5 @@ fn optional_dependencies(package_dir: &Path) -> Vec<String> {
     fallow_config::PackageJson::load(&package_dir.join("package.json"))
         .ok()
         .and_then(|manifest| manifest.optional_dependencies)
-        .map(|dependencies| dependencies.keys().cloned().collect())
-        .unwrap_or_default()
+        .map_or_default(|dependencies| dependencies.keys().cloned().collect())
 }

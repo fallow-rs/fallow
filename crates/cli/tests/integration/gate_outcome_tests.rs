@@ -1093,13 +1093,12 @@ fn the_annotation_verdict_comes_before_the_findings() {
 fn assert_scope_projection_agrees(staleness: &Value, expected: &[&str]) {
     let reasons = staleness["scope_reasons"]
         .as_array()
-        .map(|reasons| {
+        .map_or_default(|reasons| {
             reasons
                 .iter()
                 .map(|reason| reason.as_str().expect("a reason is a string"))
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        });
     assert_eq!(reasons, expected, "staleness was {staleness}");
     assert_eq!(
         staleness["change_scoped"],

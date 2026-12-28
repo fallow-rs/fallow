@@ -470,8 +470,7 @@ fn catalogs_match(
             }
             let removed = key
                 .scalar_text()
-                .map(|name| removed_in(removed_entries, name))
-                .unwrap_or_default();
+                .map_or_default(|name| removed_in(removed_entries, name));
             catalog_matches(*value, after_value, &removed)
         })
 }

@@ -201,17 +201,15 @@ fn read_runner_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Option<Ru
 fn read_project(obj: &ObjectExpression<'_>) -> ProjectConfig {
     let strings = |key: &str| {
         config_parser::property_expr(obj, key)
-            .map(config_parser::expression_to_string_or_array)
-            .unwrap_or_default()
+            .map_or_default(config_parser::expression_to_string_or_array)
     };
-    let exclude = config_parser::property_expr(obj, "exclude")
-        .map(|expr| match config_parser::object_expression(expr) {
+    let exclude = config_parser::property_expr(obj, "exclude").map_or_default(|expr| {
+        match config_parser::object_expression(expr) {
             Some(exclude) => config_parser::property_expr(exclude, "patterns")
-                .map(config_parser::expression_to_string_or_array)
-                .unwrap_or_default(),
+                .map_or_default(config_parser::expression_to_string_or_array),
             None => config_parser::expression_to_string_or_array(expr),
-        })
-        .unwrap_or_default();
+        }
+    });
     let test_environment = config_parser::property_expr(obj, "testEnvironment").and_then(|expr| {
         match config_parser::object_expression(expr) {
             Some(env) => config_parser::property_string(env, "name"),
@@ -246,7 +244,7 @@ fn read_aliases(obj: &ObjectExpression<'_>) -> Vec<(String, Vec<String>)> {
         .iter()
         .filter_map(|property| match property {
             ObjectPropertyKind::ObjectProperty(property) => Some(property),
-            ObjectPropertyKind::SpreadProperty(_) => None,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
         })
         .filter_map(|property| {
             let name = property.key.static_name()?.text().into_owned();

@@ -319,7 +319,7 @@ fn constant(
 fn unresolved_imports(report: &serde_json::Value) -> Vec<(String, String)> {
     let mut imports: Vec<(String, String)> = report["unresolved_imports"]
         .as_array()
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .map(|item| {
@@ -329,8 +329,7 @@ fn unresolved_imports(report: &serde_json::Value) -> Vec<(String, String)> {
                     )
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     imports.sort();
     imports
 }

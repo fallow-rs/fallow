@@ -163,9 +163,8 @@ fn pattern_names(pattern: &ObjectPattern<'_>) -> Option<Vec<String>> {
         .properties
         .iter()
         .map(|property| match &property.key {
-            _ if property.computed => None,
             PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-            PropertyKey::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
+            PropertyKey::StaticStringLiteral(literal) => literal.value.as_str().map(str::to_owned),
             _ => None,
         })
         .collect()
@@ -563,21 +562,19 @@ impl<'a> Pass<'_, 'a> {
             return false;
         };
         let binds_this = literal.properties.iter().any(|property| match property {
+            ObjectPropertyKind::MethodProperty(_) => true,
             ObjectPropertyKind::ObjectProperty(property) => {
-                property.method
-                    || property.kind != oxc_ast::ast::PropertyKind::Init
-                    || (!property.computed
-                        && match &property.key {
-                            PropertyKey::StaticIdentifier(id) => id.name == "__proto__",
-                            PropertyKey::StringLiteral(literal) => {
-                                literal.value.as_str() == Some("__proto__")
-                            }
-                            _ => false,
-                        })
-                    || matches!(
-                        property.value.without_parentheses(),
-                        Expression::FunctionExpression(_) | Expression::ClassExpression(_)
-                    )
+                matches!(
+                    &property.key,
+                    PropertyKey::StaticIdentifier(id) if id.name == "__proto__"
+                ) || matches!(
+                    &property.key,
+                    PropertyKey::StaticStringLiteral(literal)
+                        if literal.value.as_str() == Some("__proto__")
+                ) || matches!(
+                    property.value.without_parentheses(),
+                    Expression::FunctionExpression(_) | Expression::ClassExpression(_)
+                )
             }
             ObjectPropertyKind::SpreadProperty(_) => false,
         });
@@ -595,9 +592,8 @@ impl<'a> Pass<'_, 'a> {
             }
             if let ObjectPropertyKind::ObjectProperty(property) = property {
                 let name = match &property.key {
-                    _ if property.computed => None,
                     PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-                    PropertyKey::StringLiteral(literal) => {
+                    PropertyKey::StaticStringLiteral(literal) => {
                         literal.value.as_str().map(str::to_owned)
                     }
                     _ => None,

@@ -205,7 +205,7 @@ impl<'s, 'a> Bindings<'s, 'a> {
                     && pattern.rest.is_none()
                 {
                     for (target, element) in pattern.elements.iter().zip(elements) {
-                        if let Some(target) = target {
+                        if let Some(target) = target.as_binding_pattern() {
                             let value = self.optional_origins(element.as_expression());
                             self.bind(target, value);
                         }
@@ -299,7 +299,11 @@ impl<'s, 'a> Bindings<'s, 'a> {
             // The position of each element is not known here, so each name
             // gets the origins of the whole array.
             BindingPattern::ArrayPattern(array) => {
-                for element in array.elements.iter().flatten() {
+                for element in array
+                    .elements
+                    .iter()
+                    .filter_map(oxc_ast::ast::ArrayPatternElement::as_binding_pattern)
+                {
                     self.bind(element, value);
                 }
                 if let Some(rest) = &array.rest {
@@ -627,6 +631,11 @@ fn is_read_option(value: &Expression<'_>) -> bool {
         Expression::ObjectExpression(options) => {
             options.properties.iter().all(|property| match property {
                 ObjectPropertyKind::SpreadProperty(_) => false,
+                ObjectPropertyKind::MethodProperty(property) => match property.key.static_name() {
+                    None => false,
+                    Some(name) if name == "flag" || name == "flags" => false,
+                    Some(_) => true,
+                },
                 ObjectPropertyKind::ObjectProperty(property) => match property.key.static_name() {
                     None => false,
                     Some(name) if name == "flag" || name == "flags" => {

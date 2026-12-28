@@ -521,9 +521,7 @@ fn planned_text(path: &Path, snapshot: &SourceSnapshot) -> TextNow {
         .map(|(_, edit)| edit.clone())
         .collect();
     let text = apply_edits(path, &snapshot.content, snapshot.meta.line_ending, edits);
-    SourceFacts::collect(path, &text)
-        .map(|facts| TextNow::of(&facts))
-        .unwrap_or_default()
+    SourceFacts::collect(path, &text).map_or_default(|facts| TextNow::of(&facts))
 }
 
 /// The distinct group numbers of the queued edits, in queue order.

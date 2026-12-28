@@ -82,7 +82,7 @@ impl ExtraNodeModulesCollector {
 
 impl<'a> Visit<'a> for ExtraNodeModulesCollector {
     fn visit_object_property(&mut self, property: &oxc_ast::ast::ObjectProperty<'a>) {
-        if !property.computed && is_extra_node_modules_key(&property.key) {
+        if !property.key.is_computed() && is_extra_node_modules_key(&property.key) {
             self.add_keys(&property.value);
         }
         walk::walk_object_property(self, property);
@@ -107,7 +107,7 @@ fn object_keys(object: &ObjectExpression<'_>) -> Vec<String> {
         .properties
         .iter()
         .filter_map(|property| match property {
-            ObjectPropertyKind::ObjectProperty(property) if !property.computed => {
+            ObjectPropertyKind::ObjectProperty(property) if !property.key.is_computed() => {
                 config_parser::property_key_to_string(&property.key)
             }
             _ => None,

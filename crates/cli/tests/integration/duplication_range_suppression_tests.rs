@@ -341,8 +341,7 @@ fn suppressions_inventory_lists_ranges_and_marks_malformed_markers() {
         files
             .iter()
             .find(|f| f["path"] == path)
-            .map(|f| f["suppressions"].as_array().unwrap().clone())
-            .unwrap_or_default()
+            .map_or_default(|f| f["suppressions"].as_array().unwrap().clone())
     };
     assert_eq!(
         entries("c.ts"),

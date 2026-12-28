@@ -876,8 +876,7 @@ fn compute_appeared_move_keys(
     for (rel, findings) in current_findings {
         let prior_ids: FxHashSet<&str> = frontier
             .get(rel)
-            .map(|f| f.findings.iter().map(|x| x.id.as_str()).collect())
-            .unwrap_or_default();
+            .map_or_default(|f| f.findings.iter().map(|x| x.id.as_str()).collect());
         for ff in findings {
             if !prior_ids.contains(ff.id.as_str()) {
                 *appeared_move_keys.entry(ff.move_key()).or_default() += 1;
@@ -1002,8 +1001,7 @@ fn classify_file_disappearances(input: &mut FileDisappearancesInput<'_>) {
     for (rel, prior) in prior_files {
         let now_ids: FxHashSet<&str> = current_findings
             .get(rel)
-            .map(|fs| fs.iter().map(|f| f.id.as_str()).collect())
-            .unwrap_or_default();
+            .map_or_default(|fs| fs.iter().map(|f| f.id.as_str()).collect());
         let now_supps = current_supps.get(rel).unwrap_or(&empty_supps);
         let prior_supps: FxHashSet<&str> = prior.suppressions.iter().map(String::as_str).collect();
         let new_supp_kinds: FxHashSet<String> = now_supps

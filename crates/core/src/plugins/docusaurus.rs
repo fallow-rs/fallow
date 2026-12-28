@@ -610,8 +610,7 @@ fn parse_static_directories(
     root: &Path,
 ) -> Vec<String> {
     let directories = config_parser::property_expr(config, "staticDirectories")
-        .map(config_parser::expression_to_path_values)
-        .unwrap_or_default()
+        .map_or_default(config_parser::expression_to_path_values)
         .into_iter()
         .filter_map(|raw| normalize_project_path(&raw, config_path, root))
         .collect::<Vec<_>>();
@@ -842,9 +841,7 @@ fn property_project_path(
 }
 
 fn property_path_values(obj: &ObjectExpression<'_>, key: &str) -> Vec<PathBuf> {
-    config_parser::property_expr(obj, key)
-        .map(config_parser::expression_to_path_values)
-        .unwrap_or_default()
+    config_parser::property_expr(obj, key).map_or_default(config_parser::expression_to_path_values)
 }
 
 fn property_array_object_paths(obj: &ObjectExpression<'_>, key: &str, field: &str) -> Vec<String> {

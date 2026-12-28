@@ -605,8 +605,7 @@ fn update_await_branch_locals(
     if let Some(index) = scopes.innermost_index_of(SvelteBlockKind::Await) {
         let locals = captures
             .name("binding")
-            .map(|m| extract_pattern_binding_names(m.as_str()))
-            .unwrap_or_default();
+            .map_or_default(|m| extract_pattern_binding_names(m.as_str()));
         scopes.replace_locals(index, locals);
     }
 }

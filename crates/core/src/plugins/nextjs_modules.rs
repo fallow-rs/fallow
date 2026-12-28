@@ -211,7 +211,7 @@ fn property_values<'a>(
         .iter()
         .filter_map(|property| match property {
             ObjectPropertyKind::ObjectProperty(property) => Some(&property.value),
-            ObjectPropertyKind::SpreadProperty(_) => None,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
         })
 }
 
@@ -258,7 +258,7 @@ struct WebpackHookNames(Vec<String>);
 
 impl<'a> Visit<'a> for WebpackHookNames {
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
-        if is_webpack_key(property)
+        if is_webpack_key(&property.key)
             && let Expression::Identifier(name) = property.value.get_inner_expression()
         {
             self.0.push(name.name.to_string());
@@ -284,8 +284,8 @@ fn is_webpack_target(target: &AssignmentTarget<'_>) -> bool {
     )
 }
 
-fn is_webpack_key(property: &ObjectProperty<'_>) -> bool {
-    property_key_to_string(&property.key).is_some_and(|key| key == "webpack")
+fn is_webpack_key(key: &oxc_ast::ast::PropertyKey<'_>) -> bool {
+    property_key_to_string(key).is_some_and(|key| key == "webpack")
 }
 
 /// Reads each webpack rule that a `webpack()` hook adds to `module.rules`.
@@ -368,8 +368,14 @@ impl<'a> Visit<'a> for WebpackRules<'_> {
         {
             collect_rules(&rules.value, self.loaders);
         }
-        self.visit_as_hook(is_webpack_key(property), |visitor| {
+        self.visit_as_hook(is_webpack_key(&property.key), |visitor| {
             walk::walk_object_property(visitor, property);
+        });
+    }
+
+    fn visit_object_method_property(&mut self, property: &oxc_ast::ast::ObjectMethodProperty<'a>) {
+        self.visit_as_hook(is_webpack_key(&property.key), |visitor| {
+            walk::walk_object_method_property(visitor, property);
         });
     }
 }

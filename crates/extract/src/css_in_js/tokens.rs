@@ -24,13 +24,13 @@ use std::path::Path;
 use oxc_ast::{
     AstKind,
     ast::{
-        Argument, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
-        AssignmentTargetMaybeDefault, AssignmentTargetProperty, BindingPattern, BlockStatement,
-        CallExpression, ComputedMemberExpression, Declaration, Expression, Function,
-        IdentifierReference, ImportDeclarationSpecifier, NumericLiteral, ObjectExpression,
-        ObjectPropertyKind, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-        UnaryExpression, UnaryOperator, UpdateExpression, VariableDeclarationKind,
-        VariableDeclarator,
+        Argument, ArrayAssignmentTargetElement, ArrayPatternElement, ArrowFunctionExpression,
+        AssignmentExpression, AssignmentTarget, AssignmentTargetMaybeDefault,
+        AssignmentTargetProperty, BindingPattern, BlockStatement, CallExpression,
+        ComputedMemberExpression, Declaration, Expression, Function, IdentifierReference,
+        ImportDeclarationSpecifier, NumericLiteral, ObjectExpression, ObjectPropertyKind, Program,
+        SimpleAssignmentTarget, Statement, StaticMemberExpression, UnaryExpression, UnaryOperator,
+        UpdateExpression, VariableDeclarationKind, VariableDeclarator,
     },
 };
 use oxc_ast_visit::{Visit, walk};
@@ -1265,7 +1265,7 @@ fn is_static_stylex_theme_object<'a>(
 ) -> bool {
     object.properties.iter().all(|property| match property {
         ObjectPropertyKind::ObjectProperty(property) => {
-            if property.computed {
+            if property.key.is_computed() {
                 let Some(key) = property.key.as_expression() else {
                     return false;
                 };
@@ -1289,6 +1289,7 @@ fn is_static_stylex_theme_object<'a>(
                 visiting,
             )
         }
+        ObjectPropertyKind::MethodProperty(_) => false,
         ObjectPropertyKind::SpreadProperty(spread) => is_static_stylex_theme_override_object(
             &spread.argument,
             before,
@@ -1467,7 +1468,7 @@ fn resolve_static_stylex_object_property<'a>(
     for property in resolved_object.object.properties.iter().rev() {
         match property {
             ObjectPropertyKind::ObjectProperty(property) => {
-                let key = if property.computed {
+                let key = if property.key.is_computed() {
                     resolve_static_stylex_member_key(
                         property.key.as_expression()?,
                         resolver,
@@ -1483,6 +1484,7 @@ fn resolve_static_stylex_object_property<'a>(
                     });
                 }
             }
+            ObjectPropertyKind::MethodProperty(_) => {}
             ObjectPropertyKind::SpreadProperty(spread) => {
                 let spread_resolver = StyleXStaticResolver {
                     before: resolved_object.before,
@@ -2660,8 +2662,12 @@ fn collect_assignment_target_root_bindings<'a, 'b: 'a>(
             bindings.extend(expression_root_binding(&expression.expression));
         }
         AssignmentTarget::ArrayAssignmentTarget(array) => {
-            for element in array.elements.iter().flatten() {
-                collect_assignment_target_maybe_default_root_bindings(element, bindings);
+            for e in array
+                .elements
+                .iter()
+                .filter_map(ArrayAssignmentTargetElement::as_assignment_target_maybe_default)
+            {
+                collect_assignment_target_maybe_default_root_bindings(e, bindings);
             }
             if let Some(rest) = &array.rest {
                 collect_assignment_target_root_bindings(&rest.target, bindings);
@@ -2943,20 +2949,14 @@ impl<'a> TokenDefCollector<'a> {
     /// recognized binding source.
     fn binding_name(decl: &VariableDeclarator<'a>, source: BindingSource) -> Option<&'a str> {
         match source {
-            BindingSource::LhsIdent => match &decl.id {
-                BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+            BindingSource::LhsIdent => decl.id.get_identifier_name().map(|n| n.as_str()),
+            BindingSource::TupleElement(index) => match &decl.id {
+                BindingPattern::ArrayPattern(arr) => match arr.elements.get(index)? {
+                    ArrayPatternElement::BindingIdentifier(id) => Some(id.name.as_str()),
+                    _ => None,
+                },
                 _ => None,
             },
-            BindingSource::TupleElement(index) => {
-                let BindingPattern::ArrayPattern(arr) = &decl.id else {
-                    return None;
-                };
-                let element = arr.elements.get(index)?.as_ref()?;
-                match element {
-                    BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
-                    _ => None,
-                }
-            }
         }
     }
 
@@ -3118,7 +3118,7 @@ fn is_stylex_conditional_object(
         let ObjectPropertyKind::ObjectProperty(prop) = prop else {
             return false;
         };
-        let key = if prop.computed {
+        let key = if prop.key.is_computed() {
             match prop.key.as_expression() {
                 Some(Expression::Identifier(id)) => {
                     let Some(reference_id) = id.reference_id.get() else {
@@ -3496,20 +3496,18 @@ mod tests {
     fn paths(defs: &[CssInJsTokenDef], binding: &str) -> Vec<String> {
         defs.iter()
             .find(|d| d.binding == binding)
-            .map(|d| d.tokens.iter().map(|t| t.path.clone()).collect())
-            .unwrap_or_default()
+            .map_or_default(|d| d.tokens.iter().map(|t| t.path.clone()).collect())
     }
 
     fn token_values(defs: &[CssInJsTokenDef], binding: &str) -> Vec<(String, Option<String>)> {
         defs.iter()
             .find(|d| d.binding == binding)
-            .map(|d| {
+            .map_or_default(|d| {
                 d.tokens
                     .iter()
                     .map(|t| (t.path.clone(), t.value.clone()))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     fn theme_defs(source: &str) -> Vec<CssInJsTokenDef> {

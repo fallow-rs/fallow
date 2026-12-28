@@ -703,8 +703,7 @@ fn format_markdown_policy_violation(
         v.violation
             .message
             .as_deref()
-            .map(|m| format!(" ({})", escape_markdown_inline(m)))
-            .unwrap_or_default(),
+            .map_or_default(|m| format!(" ({})", escape_markdown_inline(m))),
     )]
 }
 
@@ -768,8 +767,7 @@ fn format_markdown_write_outside_transaction(
     let write = &w.write;
     let fix = write
         .replacement()
-        .map(|replacement| format!(" (use {})", markdown_code_span(&replacement)))
-        .unwrap_or_default();
+        .map_or_default(|replacement| format!(" (use {})", markdown_code_span(&replacement)));
     vec![format!(
         "- {}:{} {} runs outside the transaction from line {}{fix}",
         markdown_code_span(&rel(&write.path)),

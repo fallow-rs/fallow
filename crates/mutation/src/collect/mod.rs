@@ -1334,7 +1334,7 @@ impl<'a> Visit<'a> for Collector<'_> {
         });
         self.owners.push(OwnerSegment::member(
             &it.key,
-            it.computed,
+            it.key.is_computed(),
             it.kind.into(),
             it.r#static,
         ));
@@ -1350,7 +1350,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.member_value(
                 it.span,
                 &it.key,
-                OwnerSegment::member(&it.key, it.computed, MemberKind::Field, it.r#static),
+                OwnerSegment::member(
+                    &it.key,
+                    it.key.is_computed(),
+                    MemberKind::Field,
+                    it.r#static,
+                ),
                 value,
             );
         }
@@ -1361,7 +1366,12 @@ impl<'a> Visit<'a> for Collector<'_> {
             self.member_value(
                 it.span,
                 &it.key,
-                OwnerSegment::member(&it.key, it.computed, MemberKind::Field, it.r#static),
+                OwnerSegment::member(
+                    &it.key,
+                    it.key.is_computed(),
+                    MemberKind::Field,
+                    it.r#static,
+                ),
                 value,
             );
         }
@@ -1371,9 +1381,25 @@ impl<'a> Visit<'a> for Collector<'_> {
         self.member_value(
             it.span,
             &it.key,
-            OwnerSegment::member(&it.key, it.computed, MemberKind::property(it), false),
+            OwnerSegment::member(&it.key, it.key.is_computed(), MemberKind::Field, false),
             &it.value,
         );
+    }
+
+    fn visit_object_method_property(&mut self, it: &oxc_ast::ast::ObjectMethodProperty<'a>) {
+        let segment = OwnerSegment::member(&it.key, it.key.is_computed(), it.kind.into(), false);
+        let outer = self.member;
+        if segment.is_some() {
+            self.member = Some(pair(it.span));
+        }
+        self.owners.push(segment);
+        self.pending = Some(PendingFunction {
+            name: key_name(&it.key),
+            constructor: false,
+        });
+        self.visit_function(&it.value, ScopeFlags::Function);
+        self.owners.pop();
+        self.member = outer;
     }
 
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {

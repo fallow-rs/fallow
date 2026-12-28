@@ -226,7 +226,7 @@ pub trait AuditAnalyses {
         self.view()
             .dead_code
             .filter(|side| side.config.type_aware.enabled)
-            .map(|side| {
+            .map_or_default(|side| {
                 side.config
                     .type_aware
                     .projects
@@ -234,7 +234,6 @@ pub trait AuditAnalyses {
                     .map(PathBuf::from)
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     /// Record the warning of a degraded type-aware comparison on the
@@ -1249,17 +1248,13 @@ fn diff_risk_of<A: AuditAnalyses>(
     } else {
         crate::diff_risk::DiffRiskRules::Rules(&default_rules)
     };
-    let head_clone_groups = view
-        .duplication
-        .as_ref()
-        .map(|duplication| {
-            duplication
-                .clone_groups
-                .iter()
-                .map(|group| crate::diff_risk::clone_spans(group, duplication.root))
-                .collect()
-        })
-        .unwrap_or_default();
+    let head_clone_groups = view.duplication.as_ref().map_or_default(|duplication| {
+        duplication
+            .clone_groups
+            .iter()
+            .map(|group| crate::diff_risk::clone_spans(group, duplication.root))
+            .collect()
+    });
     // A skipped base pass reuses the head keys, so no clone copy can differ.
     let base_clone_groups = if outcome.base_snapshot_skipped || view.duplication.is_none() {
         None

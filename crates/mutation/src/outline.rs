@@ -40,7 +40,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
     ArrayExpressionElement, Declaration, ExportDefaultDeclarationKind, Expression,
-    ImportDeclarationSpecifier, ObjectPropertyKind, Program, PropertyKind, Statement,
+    ImportDeclarationSpecifier, ObjectMethodKind, ObjectPropertyKind, Program, Statement,
     UnaryOperator,
 };
 use oxc_ast_visit::Visit;
@@ -284,10 +284,15 @@ fn is_pure_export(expression: &Expression<'_>) -> bool {
 
 fn has_accessor(expression: &Expression<'_>) -> bool {
     match expression.without_parentheses() {
-        Expression::ObjectExpression(object) => object.properties.iter().any(|property| {
-            matches!(property, ObjectPropertyKind::ObjectProperty(property)
-                if property.kind != PropertyKind::Init || has_accessor(&property.value))
-        }),
+        Expression::ObjectExpression(object) => {
+            object.properties.iter().any(|property| match property {
+                ObjectPropertyKind::ObjectProperty(property) => has_accessor(&property.value),
+                ObjectPropertyKind::MethodProperty(method) => {
+                    method.kind != ObjectMethodKind::Method
+                }
+                ObjectPropertyKind::SpreadProperty(_) => false,
+            })
+        }
         Expression::ArrayExpression(array) => array
             .elements
             .iter()
@@ -320,8 +325,9 @@ fn is_pure(expression: &Expression<'_>) -> bool {
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => {
-                    !property.computed && is_pure(&property.value)
+                    !property.key.is_computed() && is_pure(&property.value)
                 }
+                ObjectPropertyKind::MethodProperty(method) => !method.key.is_computed(),
                 ObjectPropertyKind::SpreadProperty(_) => false,
             })
         }

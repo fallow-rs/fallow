@@ -42,14 +42,11 @@ fn dead_code(root: &Path) -> serde_json::Value {
 }
 
 fn unused_export_keys(output: &serde_json::Value) -> Vec<String> {
-    output["unused_exports"]
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .map(|entry| format!("{}:{}", entry["path"], entry["export_name"]))
-                .collect()
-        })
-        .unwrap_or_default()
+    output["unused_exports"].as_array().map_or_default(|list| {
+        list.iter()
+            .map(|entry| format!("{}:{}", entry["path"], entry["export_name"]))
+            .collect()
+    })
 }
 
 fn assert_traced_from_consumer(root: &Path) {
@@ -95,15 +92,12 @@ fn fix_leaves_export_assignment_forwarder_intact() {
     let applied = crate::common::apply_fix_plan(root, &["--format", "json", "--quiet"]);
     assert_ne!(applied.code, 2, "{}", applied.stderr);
     let applied = parse_analysis(&applied);
-    let export_fixes: Vec<_> = applied["fixes"]
-        .as_array()
-        .map(|fixes| {
-            fixes
-                .iter()
-                .filter(|fix| fix["type"] == "remove_export")
-                .collect()
-        })
-        .unwrap_or_default();
+    let export_fixes: Vec<_> = applied["fixes"].as_array().map_or_default(|fixes| {
+        fixes
+            .iter()
+            .filter(|fix| fix["type"] == "remove_export")
+            .collect()
+    });
     assert!(export_fixes.is_empty(), "{applied}");
     assert_eq!(
         fs::read_to_string(root.join("src/fwd.ts")).expect("read forwarder"),

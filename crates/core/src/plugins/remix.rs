@@ -310,19 +310,21 @@ fn has_route_config_file(root: &Path, app_dir: &str) -> bool {
 fn object_proves_default_remix_routes(obj: &ObjectExpression<'_>) -> bool {
     const DISALLOWED_KEYS: &[&str] = &["routes", "ignoredRouteFiles", "presets", "v3_routeConfig"];
     for prop in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-            return false;
+        let (prop_key, prop_value) = match prop {
+            ObjectPropertyKind::ObjectProperty(prop) => (&prop.key, Some(&prop.value)),
+            ObjectPropertyKind::MethodProperty(method) => (&method.key, None),
+            ObjectPropertyKind::SpreadProperty(_) => return false,
         };
-        if prop.computed {
+        if prop_key.is_computed() {
             return false;
         }
-        let Some(key) = config_parser::property_key_to_string(&prop.key) else {
+        let Some(key) = config_parser::property_key_to_string(prop_key) else {
             return false;
         };
         if DISALLOWED_KEYS.contains(&key.as_str()) {
             return false;
         }
-        if key == "future" && !future_object_proves_no_route_config(&prop.value) {
+        if key == "future" && !prop_value.is_some_and(future_object_proves_no_route_config) {
             return false;
         }
     }
@@ -334,13 +336,13 @@ fn future_object_proves_no_route_config(expr: &Expression<'_>) -> bool {
         return false;
     };
     for prop in &future.properties {
-        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+        let Some(prop_key) = prop.key() else {
             return false;
         };
-        if prop.computed {
+        if prop_key.is_computed() {
             return false;
         }
-        let Some(key) = config_parser::property_key_to_string(&prop.key) else {
+        let Some(key) = config_parser::property_key_to_string(prop_key) else {
             return false;
         };
         if key == "v3_routeConfig" {

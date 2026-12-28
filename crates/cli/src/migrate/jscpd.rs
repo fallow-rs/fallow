@@ -320,7 +320,7 @@ fn insert_jscpd_threshold(
     };
     duplication.insert("threshold".to_string(), threshold.into());
     duplication.insert("tests".to_string(), serde_json::json!({"ignore": false}));
-    let ignored = obj.get("ignore").map(string_or_array).unwrap_or_default();
+    let ignored = obj.get("ignore").map_or_default(string_or_array);
     let missing: Vec<String> = live
         .iter()
         .filter(|pattern| !ignored.iter().any(|known| known == *pattern))

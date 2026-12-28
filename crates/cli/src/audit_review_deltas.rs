@@ -172,8 +172,9 @@ pub(super) fn public_api_consumers_from_check(
         .as_ref()
         .and_then(|sp| sp.analysis_output.as_ref())
         .and_then(|out| out.graph.as_ref())
-        .map(|graph| public_export_consumers_for(graph, &check.config, &check.workspaces, root))
-        .unwrap_or_default()
+        .map_or_default(|graph| {
+            public_export_consumers_for(graph, &check.config, &check.workspaces, root)
+        })
 }
 
 /// Aggregate per-(changed, consumer) coordination gaps into ONE contract anchor

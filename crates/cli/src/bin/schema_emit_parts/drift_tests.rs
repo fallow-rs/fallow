@@ -672,21 +672,19 @@ fn committed_definitions_match_derived_property_keys() {
         let committed_required: rustc_hash::FxHashSet<String> = committed_entry
             .get("required")
             .and_then(Value::as_array)
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|v| v.as_str().map(String::from))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let derived_required: rustc_hash::FxHashSet<String> = derived_entry
             .get("required")
             .and_then(Value::as_array)
-            .map(|arr| {
+            .map_or_default(|arr| {
                 arr.iter()
                     .filter_map(|v| v.as_str().map(String::from))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         for key in &derived_required {
             if !committed_required.contains(key) {
                 failures.push(format!(

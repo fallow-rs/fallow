@@ -412,8 +412,7 @@ fn replace_install_with(
 ) -> Result<(), String> {
     let name = target
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .map_or_default(|name| name.to_string_lossy().into_owned());
     let previous = target.with_file_name(format!("{PREVIOUS_PREFIX}{name}-{}", std::process::id()));
     remove_dir_if_present(&previous)?;
     let moved_aside = match rename(target, &previous) {

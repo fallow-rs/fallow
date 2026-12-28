@@ -4806,12 +4806,11 @@ fn css_list_names(root: &std::path::Path, field: &str, name_key: &str) -> Vec<St
         .get("css_analytics")
         .and_then(|c| c.get(field))
         .and_then(|v| v.as_array())
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|x| x.get(name_key).and_then(|s| s.as_str()).map(str::to_owned))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     names.sort();
     names
 }
@@ -5153,7 +5152,7 @@ fn css_analytics(root: &std::path::Path) -> serde_json::Value {
 fn flagged_theme_tokens(css: &serde_json::Value) -> Vec<String> {
     css.get("unused_theme_tokens")
         .and_then(serde_json::Value::as_array)
-        .map(|a| {
+        .map_or_default(|a| {
             let mut v: Vec<String> = a
                 .iter()
                 .filter_map(|t| t["token"].as_str().map(str::to_owned))
@@ -5161,7 +5160,6 @@ fn flagged_theme_tokens(css: &serde_json::Value) -> Vec<String> {
             v.sort();
             v
         })
-        .unwrap_or_default()
 }
 
 /// A v4 `package.json` declaring the `tailwindcss` dependency (the v4 gate).
@@ -5816,12 +5814,11 @@ fn scss_keyframes_health(scss: &str) -> serde_json::Value {
 fn unreferenced_keyframe_names(css: &serde_json::Value) -> Vec<String> {
     css["unreferenced_keyframes"]
         .as_array()
-        .map(|list| {
+        .map_or_default(|list| {
             list.iter()
                 .map(|kf| kf["name"].as_str().unwrap_or_default().to_owned())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]
@@ -6861,15 +6858,12 @@ fn health_override_outstanding_survives_a_diff_filter() {
     let scoped =
         crate::common::parse_analysis(&run_fallow_in_root("health", dir.path(), &diff_args));
 
-    let scoped_paths: Vec<&str> = scoped["findings"]
-        .as_array()
-        .map(|findings| {
-            findings
-                .iter()
-                .filter_map(|finding| finding["path"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let scoped_paths: Vec<&str> = scoped["findings"].as_array().map_or_default(|findings| {
+        findings
+            .iter()
+            .filter_map(|finding| finding["path"].as_str())
+            .collect()
+    });
     assert_eq!(
         scoped_paths,
         vec!["src/Panel.vue"],
@@ -7406,13 +7400,12 @@ fn health_prop_drilling_respects_source_override_with_base_off() {
     let sources = |report: &serde_json::Value| -> Vec<String> {
         report["prop_drilling_chains"]
             .as_array()
-            .map(|chains| {
+            .map_or_default(|chains| {
                 chains
                     .iter()
                     .map(|chain| chain["hops"][0]["file"].as_str().unwrap().to_owned())
                     .collect()
             })
-            .unwrap_or_default()
     };
 
     let both = run(r#"{"rules":{"prop-drilling":"warn"}}"#);

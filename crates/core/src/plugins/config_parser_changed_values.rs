@@ -895,7 +895,7 @@ fn apply_object_literal_props<'a>(
             strip_complete_list_keys(obj, scope);
             continue;
         };
-        if prop.computed || prop.kind != PropertyKind::Init {
+        if prop.key.is_computed() {
             strip_complete_list_keys(obj, scope);
             continue;
         }
@@ -1056,7 +1056,7 @@ fn find_static_property_mut<'p, 'a>(
         }
         match prop {
             ObjectPropertyKind::ObjectProperty(prop) => Some(&mut **prop),
-            ObjectPropertyKind::SpreadProperty(_) => None,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
         }
     })
 }
@@ -1076,19 +1076,11 @@ fn set_static_property<'a>(
         prop.shorthand = false;
         return;
     }
-    let builder = AstBuilder::new(allocator);
+    let builder = AstBuilder::new_fresh(allocator);
     let span = value.span();
-    let prop_key = PropertyKey::new_string_literal(SPAN, allocator.alloc_str(key), None, &builder);
-    let prop = ObjectPropertyKind::new_object_property(
-        span,
-        PropertyKind::Init,
-        prop_key,
-        value,
-        false,
-        false,
-        false,
-        &builder,
-    );
+    let prop_key =
+        PropertyKey::new_static_string_literal(SPAN, allocator.alloc_str(key), None, &builder);
+    let prop = ObjectPropertyKind::new_object_property(span, prop_key, value, false, &builder);
     obj.properties.push(prop);
 }
 

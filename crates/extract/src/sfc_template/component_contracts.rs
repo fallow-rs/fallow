@@ -243,7 +243,7 @@ fn literal_keys(source: &str) -> Option<Vec<String>> {
 }
 
 fn literal_object_keys(object: &oxc_ast::ast::ObjectExpression<'_>) -> Option<Vec<String>> {
-    use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey, PropertyKind};
+    use oxc_ast::ast::{Expression, ObjectPropertyKind, PropertyKey};
     let mut keys = Vec::new();
     for property in &object.properties {
         match property {
@@ -254,16 +254,12 @@ fn literal_object_keys(object: &oxc_ast::ast::ObjectExpression<'_>) -> Option<Ve
                 };
                 keys.extend(literal_object_keys(object)?);
             }
-            ObjectPropertyKind::ObjectProperty(property) => {
-                if property.computed || property.method || property.kind != PropertyKind::Init {
-                    return None;
-                }
-                match &property.key {
-                    PropertyKey::StaticIdentifier(name) => keys.push(name.name.to_string()),
-                    PropertyKey::StringLiteral(name) => keys.push(name.value.text().into_owned()),
-                    _ => return None,
-                }
-            }
+            ObjectPropertyKind::ObjectProperty(property) => match &property.key {
+                PropertyKey::StaticIdentifier(name) => keys.push(name.name.to_string()),
+                PropertyKey::StaticStringLiteral(name) => keys.push(name.value.text().into_owned()),
+                _ => return None,
+            },
+            ObjectPropertyKind::MethodProperty(_) => return None,
         }
     }
     Some(keys)

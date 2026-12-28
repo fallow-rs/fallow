@@ -431,7 +431,7 @@ impl ContractCollector<'_, '_> {
         if let BindingPattern::ObjectPattern(object) = &decl.id {
             incomplete = object.rest.is_some();
             for property in &object.properties {
-                let Some(name) = static_key(&property.key, property.computed) else {
+                let Some(name) = static_key(&property.key) else {
                     incomplete = true;
                     continue;
                 };
@@ -544,7 +544,7 @@ impl ContractCollector<'_, '_> {
             BindingPattern::ObjectPattern(object) => {
                 incomplete |= object.rest.is_some();
                 for property in &object.properties {
-                    let Some(public) = static_key(&property.key, property.computed) else {
+                    let Some(public) = static_key(&property.key) else {
                         incomplete = true;
                         continue;
                     };
@@ -747,7 +747,7 @@ impl ContractCollector<'_, '_> {
         if let Some(BindingPattern::ObjectPattern(object)) = pattern {
             rest = object.rest.is_some();
             for property in &object.properties {
-                let Some(name) = static_key(&property.key, property.computed) else {
+                let Some(name) = static_key(&property.key) else {
                     unresolved = true;
                     continue;
                 };
@@ -967,13 +967,9 @@ impl ContractCollector<'_, '_> {
                 ObjectPropertyKind::SpreadProperty(spread) => {
                     keys.extend_from_slice(&self.expression_keys(&spread.argument, depth + 1)?);
                 }
+                ObjectPropertyKind::MethodProperty(_) => return Err(KeysUnknown::Opaque),
                 ObjectPropertyKind::ObjectProperty(property) => {
-                    if property.kind != PropertyKind::Init || property.method {
-                        return Err(KeysUnknown::Opaque);
-                    }
-                    keys.push(
-                        static_key(&property.key, property.computed).ok_or(KeysUnknown::Opaque)?,
-                    );
+                    keys.push(static_key(&property.key).ok_or(KeysUnknown::Opaque)?);
                 }
             }
             if keys.len() > MAX_SPREAD_KEYS {
@@ -1168,7 +1164,7 @@ impl ContractCollector<'_, '_> {
 
     fn static_angular_registry(&self, node: oxc_semantic::NodeId) -> bool {
         let ancestors = self.semantic.nodes().ancestor_kinds(node);
-        let imports = ancestors.clone().any(|kind| matches!(kind, AstKind::ObjectProperty(property) if static_key(&property.key, property.computed).as_deref() == Some("imports")));
+        let imports = ancestors.clone().any(|kind| matches!(kind, AstKind::ObjectProperty(property) if static_key(&property.key).as_deref() == Some("imports")));
         imports && ancestors.clone().any(|kind| matches!(kind, AstKind::CallExpression(call) if self.imported_api(&call.callee, "@angular/core", &["Component"])) )
     }
 
@@ -1238,26 +1234,18 @@ fn signature_shapes(signatures: &[TSSignature<'_>]) -> Option<Vec<PropShape>> {
     for signature in signatures {
         // `onClose(): void` declares the same prop as `onClose: () => void`.
         // Call, construct, index, and accessor members keep the contract open.
-        let (key, computed, span_start, optional) = match signature {
-            TSSignature::TSPropertySignature(property) => (
-                &property.key,
-                property.computed,
-                property.span.start,
-                property.optional,
-            ),
+        let (key, span_start, optional) = match signature {
+            TSSignature::TSPropertySignature(property) => {
+                (&property.key, property.span.start, property.optional)
+            }
             TSSignature::TSMethodSignature(method)
                 if method.kind == TSMethodSignatureKind::Method =>
             {
-                (
-                    &method.key,
-                    method.computed,
-                    method.span.start,
-                    method.optional,
-                )
+                (&method.key, method.span.start, method.optional)
             }
             _ => return None,
         };
-        let name = static_key(key, computed)?;
+        let name = static_key(key)?;
         // Overloads repeat one name. The prop is optional only when every
         // overload marks it optional.
         if let Some(shape) = shapes.iter_mut().find(|shape| shape.name == name) {
@@ -1281,13 +1269,10 @@ fn type_literal_shapes(ty: &TSType<'_>) -> Option<Vec<PropShape>> {
     signature_shapes(&literal.members)
 }
 
-fn static_key(key: &PropertyKey<'_>, computed: bool) -> Option<String> {
-    if computed {
-        return None;
-    }
+fn static_key(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(value) => Some(value.value.text().into_owned()),
+        PropertyKey::StaticStringLiteral(value) => Some(value.value.text().into_owned()),
         _ => None,
     }
 }
@@ -1387,29 +1372,14 @@ fn runtime_vue_shapes(object: &ObjectExpression<'_>, unresolved: &mut bool) -> V
             *unresolved = true;
             continue;
         };
-        let Some(name) = static_key(&property.key, property.computed) else {
+        let Some(name) = static_key(&property.key) else {
             *unresolved = true;
             continue;
         };
-        let mut required = false;
-        let mut has_default = false;
-        if let Expression::ObjectExpression(options) = &property.value {
-            for option in &options.properties {
-                let ObjectPropertyKind::ObjectProperty(option) = option else {
-                    *unresolved = true;
-                    continue;
-                };
-                match static_key(&option.key, option.computed).as_deref() {
-                    Some("required") => match &option.value {
-                        Expression::BooleanLiteral(value) => required = value.value,
-                        _ => *unresolved = true,
-                    },
-                    Some("default") => has_default = true,
-                    None => *unresolved = true,
-                    _ => {}
-                }
-            }
-        }
+        let (required, has_default) = match &property.value {
+            Expression::ObjectExpression(options) => runtime_vue_prop_options(options, unresolved),
+            _ => (false, false),
+        };
         shapes.push(PropShape {
             name,
             span_start: property.span.start,
@@ -1418,6 +1388,32 @@ fn runtime_vue_shapes(object: &ObjectExpression<'_>, unresolved: &mut bool) -> V
         });
     }
     shapes
+}
+
+fn runtime_vue_prop_options(options: &ObjectExpression<'_>, unresolved: &mut bool) -> (bool, bool) {
+    let (mut required, mut has_default) = (false, false);
+    for option in &options.properties {
+        let (key, value) = match option {
+            ObjectPropertyKind::ObjectProperty(option) => {
+                (static_key(&option.key), Some(&option.value))
+            }
+            ObjectPropertyKind::MethodProperty(option) => (static_key(&option.key), None),
+            ObjectPropertyKind::SpreadProperty(_) => {
+                *unresolved = true;
+                continue;
+            }
+        };
+        match key.as_deref() {
+            Some("required") => match value {
+                Some(Expression::BooleanLiteral(value)) => required = value.value,
+                _ => *unresolved = true,
+            },
+            Some("default") => has_default = true,
+            None => *unresolved = true,
+            _ => {}
+        }
+    }
+    (required, has_default)
 }
 
 /// Bind a single-file component's implicit default export to its own contract.

@@ -307,8 +307,7 @@ impl Group {
         let normalized = camel_to_snake(field);
         let active_props: Vec<&str> = active_schema["properties"]
             .as_object()
-            .map(|obj| obj.keys().map(String::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|obj| obj.keys().map(String::as_str).collect());
 
         if let Some(exact) = active_props.iter().find(|prop| **prop == normalized) {
             return Some(ParamSuggestion {

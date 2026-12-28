@@ -326,9 +326,7 @@ fn print_evidence_summary(name: &str, section: &InspectEvidenceSection) {
         InspectSectionStatus::Unavailable => "unavailable",
         InspectSectionStatus::Error => "error",
     };
-    let detail = evidence_detail(section)
-        .map(|detail| format!(" ({detail})"))
-        .unwrap_or_default();
+    let detail = evidence_detail(section).map_or_default(|detail| format!(" ({detail})"));
     crate::report::sink::textln!(
         "  {name}: {status} [{}]{detail}",
         evidence_scope_label(section.scope)

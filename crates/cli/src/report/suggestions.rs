@@ -294,15 +294,13 @@ pub fn build_combined_next_steps(
     offer_setup: bool,
     digest: Option<crate::impact::ImpactDigest>,
 ) -> Vec<NextStep> {
-    let clone_fingerprints = duplication
-        .map(|payload| {
-            payload
-                .clone_groups
-                .iter()
-                .map(|group| group.fingerprint.as_str())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let clone_fingerprints = duplication.map_or_default(|payload| {
+        payload
+            .clone_groups
+            .iter()
+            .map(|group| group.fingerprint.as_str())
+            .collect::<Vec<_>>()
+    });
     build_combined_next_steps_with_fingerprints(
         results,
         &clone_fingerprints,

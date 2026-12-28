@@ -337,7 +337,7 @@ fn named_star_refs_for_barrel<'a>(
 ) -> Vec<(&'a str, RoutedReference)> {
     edges_by_target
         .get(&barrel_file_id)
-        .map(|indices| {
+        .map_or_default(|indices| {
             indices
                 .iter()
                 .flat_map(|&idx| {
@@ -350,7 +350,6 @@ fn named_star_refs_for_barrel<'a>(
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn named_refs_for_edge<'a>(

@@ -184,7 +184,6 @@ fn property_observations(
         if key.as_js_str().is_empty()
             || key.as_js_str().contains('.')
             || !keys.insert(key.text().into_owned())
-            || property.method
             || out.len() >= MAX_PROJECTION_VALUES
         {
             return None;
@@ -269,8 +268,7 @@ impl ModuleInfoExtractor {
         self.record_binding_declaration(binding.name.as_str(), binding.span);
         let mut value = self
             .direct_binding_value(binding.name.as_str())
-            .map(|(id, _)| self.projection_value_view(id).clone())
-            .unwrap_or_default();
+            .map_or_default(|(id, _)| self.projection_value_view(id).clone());
         value.factory_callee = Some((binding.name.to_string(), binding.span));
         if let Some(id) = self.allocate_projection_value(value) {
             self.attach_direct_binding_value(binding.name.as_str(), id);
@@ -1078,13 +1076,19 @@ mod tests {
 
     fn chain_receiver_path(links: usize) -> Option<(String, Span)> {
         let allocator = oxc_allocator::Allocator::default();
-        let source = format!("(a{});", ".b".repeat(links));
-        let parsed =
-            oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::ts()).parse();
-        let Some(Statement::ExpressionStatement(statement)) = parsed.program.body.first() else {
-            panic!("expected an expression statement");
-        };
-        receiver_path(&statement.expression)
+        let builder = oxc_ast::builder::AstBuilder::new_fresh(&allocator);
+        let mut expr = Expression::new_identifier(Span::new(1, 2), "a", &builder);
+        for _ in 0..links {
+            expr = Expression::new_static_member_expression(
+                Span::default(),
+                expr,
+                IdentifierName::new(Span::default(), "b", &builder),
+                false,
+                &builder,
+            );
+        }
+        let expr = Expression::new_parenthesized_expression(Span::default(), expr, &builder);
+        receiver_path(&expr)
     }
 
     #[test]

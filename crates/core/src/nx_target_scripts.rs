@@ -101,8 +101,7 @@ impl TargetReader<'_> {
             return;
         };
         let replaced = read_project_file(root, &dir.join("project.json"))
-            .map(|source| defined_targets(&source))
-            .unwrap_or_default();
+            .map_or_default(|source| defined_targets(&source));
         let keep = |name: &str| !replaced.contains(name);
         let targets = &["nx", "targets"];
         self.add_commands(

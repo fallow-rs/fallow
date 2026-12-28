@@ -190,8 +190,7 @@ fn caught_tag_anchor_points_at_the_tag_text() {
 fn schema_exports(source: &str) -> Vec<String> {
     super::parse_ts(source)
         .effect_facts
-        .map(|facts| facts.schema_exports)
-        .unwrap_or_default()
+        .map_or_default(|facts| facts.schema_exports)
 }
 
 #[test]

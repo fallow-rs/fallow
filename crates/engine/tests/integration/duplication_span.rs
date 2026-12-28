@@ -153,8 +153,7 @@ fn clone_starting_on_a_closing_brace_does_not_cover_the_object_literal() {
             let name = instance
                 .file
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             (name, instance.start_line)
         })
         .collect();

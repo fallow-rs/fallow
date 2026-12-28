@@ -80,19 +80,17 @@ fn extract_toml_config(source: &str) -> ReleaseItConfig {
     let plugins = root
         .get("plugins")
         .and_then(toml::Value::as_table)
-        .map(|table| table.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|table| table.keys().cloned().collect());
     let extends = toml_string_or_array(root.get("extends"));
     let hooks = root
         .get("hooks")
         .and_then(toml::Value::as_table)
-        .map(|table| {
+        .map_or_default(|table| {
             table
                 .values()
                 .flat_map(|value| toml_string_or_array(Some(value)))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     ReleaseItConfig {
         plugins,
         extends,

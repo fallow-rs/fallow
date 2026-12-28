@@ -13,15 +13,12 @@ fn unused_files(fixture: &str) -> Vec<String> {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     let json = crate::common::parse_analysis(&output);
-    json["unused_files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|file| file["path"].as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    json["unused_files"].as_array().map_or_default(|files| {
+        files
+            .iter()
+            .filter_map(|file| file["path"].as_str().map(str::to_string))
+            .collect()
+    })
 }
 
 #[test]
@@ -94,15 +91,12 @@ fn run_commands_directory_argument_is_not_an_index_entry() {
         &["--format", "json", "--quiet", "--no-cache"],
     );
     let json = crate::common::parse_analysis(&output);
-    let unused_exports: Vec<&str> = json["unused_exports"]
-        .as_array()
-        .map(|exports| {
-            exports
-                .iter()
-                .filter_map(|export| export["export_name"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let unused_exports: Vec<&str> = json["unused_exports"].as_array().map_or_default(|exports| {
+        exports
+            .iter()
+            .filter_map(|export| export["export_name"].as_str())
+            .collect()
+    });
     assert!(
         unused_exports.contains(&"unusedHelper"),
         "src/lib/index.ts stays a plain module, got: {unused_exports:?}"

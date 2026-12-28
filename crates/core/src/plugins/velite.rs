@@ -134,30 +134,28 @@ struct CollectedConfig {
 }
 
 fn collect_config(ast: &config_parser::ParsedConfigAst<'_, '_>) -> CollectedConfig {
-    ast.literal()
-        .map(|program| {
-            let mut collector = ConfigCollector::default();
+    ast.literal().map_or_default(|program| {
+        let mut collector = ConfigCollector::default();
 
-            if let Some(config) = config_parser::find_config_object(program) {
-                collector.root_dir = config_parser::find_property(config, "root")
-                    .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
-                collector.output_data = config_parser::find_property(config, "output")
-                    .and_then(|prop| config_parser::object_expression(&prop.value))
-                    .and_then(|output| config_parser::find_property(output, "data"))
-                    .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
-            }
+        if let Some(config) = config_parser::find_config_object(program) {
+            collector.root_dir = config_parser::find_property(config, "root")
+                .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
+            collector.output_data = config_parser::find_property(config, "output")
+                .and_then(|prop| config_parser::object_expression(&prop.value))
+                .and_then(|output| config_parser::find_property(output, "data"))
+                .and_then(|prop| config_parser::expression_to_path_string(&prop.value));
+        }
 
-            collector.visit_program(program);
-            collector.patterns.sort();
-            collector.patterns.dedup();
+        collector.visit_program(program);
+        collector.patterns.sort();
+        collector.patterns.dedup();
 
-            CollectedConfig {
-                root_dir: collector.root_dir,
-                output_data: collector.output_data,
-                patterns: collector.patterns,
-            }
-        })
-        .unwrap_or_default()
+        CollectedConfig {
+            root_dir: collector.root_dir,
+            output_data: collector.output_data,
+            patterns: collector.patterns,
+        }
+    })
 }
 
 #[derive(Default)]

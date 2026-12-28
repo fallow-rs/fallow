@@ -103,20 +103,17 @@ fn build_suppressed_query_response(
         SemanticQuery::SymbolUse { symbol, .. } => symbol.clone(),
         _ => unreachable!("expected symbol-use query"),
     };
-    let evidence: Vec<serde_json::Value> = reply
-        .evidence_path
-        .map(|p| {
-            vec![serde_json::json!({
-                "path": p,
-                "line": 1,
-                "col": 1,
-                "role": "property-access",
-                "source": "checker",
-                "namespace": "value",
-                "via": []
-            })]
-        })
-        .unwrap_or_default();
+    let evidence: Vec<serde_json::Value> = reply.evidence_path.map_or_default(|p| {
+        vec![serde_json::json!({
+            "path": p,
+            "line": 1,
+            "col": 1,
+            "role": "property-access",
+            "source": "checker",
+            "namespace": "value",
+            "via": []
+        })]
+    });
     let contract_relations = reply.contract.into_iter().collect::<Vec<_>>();
     let data = if reply.status == SemanticCompleteness::Unavailable {
         serde_json::json!({})

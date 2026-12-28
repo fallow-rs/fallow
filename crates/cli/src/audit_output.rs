@@ -1549,8 +1549,7 @@ fn build_audit_sarif_output(result: &AuditResult) -> serde_json::Value {
     let clone_grades = result
         .duplication
         .as_ref()
-        .map(|duplication| audit_clone_sarif_grades(result, duplication))
-        .unwrap_or_default();
+        .map_or_default(|duplication| audit_clone_sarif_grades(result, duplication));
     let selected_runs = if result.shallow_clone_without_base {
         AuditSarifSelectedRuns::default()
     } else {

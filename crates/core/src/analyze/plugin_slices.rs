@@ -5,30 +5,24 @@
 pub fn derive_plugin_string_slices(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> (Vec<&str>, Vec<&str>, Vec<&str>) {
-    let virtual_prefixes = plugin_result
-        .map(|pr| {
-            pr.virtual_module_prefixes
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
-    let generated_patterns = plugin_result
-        .map(|pr| {
-            pr.generated_import_patterns
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
-    let generated_type_prefixes = plugin_result
-        .map(|pr| {
-            pr.generated_type_import_prefixes
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
+    let virtual_prefixes = plugin_result.map_or_default(|pr| {
+        pr.virtual_module_prefixes
+            .iter()
+            .map(String::as_str)
+            .collect()
+    });
+    let generated_patterns = plugin_result.map_or_default(|pr| {
+        pr.generated_import_patterns
+            .iter()
+            .map(String::as_str)
+            .collect()
+    });
+    let generated_type_prefixes = plugin_result.map_or_default(|pr| {
+        pr.generated_type_import_prefixes
+            .iter()
+            .map(String::as_str)
+            .collect()
+    });
     (
         virtual_prefixes,
         generated_patterns,

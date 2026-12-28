@@ -6,9 +6,7 @@ use fallow_types::output_dead_code::description_carries_caveat;
 
 #[must_use]
 pub fn suggestion_block(provider: Provider, finding: &CiFinding) -> Option<String> {
-    let mut block = fix_intent(finding)
-        .map(fix_intent_block)
-        .unwrap_or_default();
+    let mut block = fix_intent(finding).map_or_default(fix_intent_block);
     if finding.rule_id.contains("unused-file") {
         block.push_str(&unused_file_hint());
         return Some(block);

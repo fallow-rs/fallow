@@ -182,10 +182,20 @@ fn option_store_state_read_through_this(args: &[Argument<'_>]) -> Vec<String> {
 fn option_store_state_keys(options: &ObjectExpression<'_>) -> Vec<String> {
     let mut keys = Vec::new();
     for prop in &options.properties {
-        if let ObjectPropertyKind::ObjectProperty(prop) = prop
-            && prop.key.static_name().is_some_and(|name| name == "state")
-            && let Some(state_obj) = state_returned_object(&prop.value)
-        {
+        let state_obj = match prop {
+            ObjectPropertyKind::ObjectProperty(prop)
+                if prop.key.static_name().is_some_and(|name| name == "state") =>
+            {
+                state_returned_object(&prop.value)
+            }
+            ObjectPropertyKind::MethodProperty(method)
+                if method.key.static_name().is_some_and(|name| name == "state") =>
+            {
+                state_function_returned_object(&method.value)
+            }
+            _ => None,
+        };
+        if let Some(state_obj) = state_obj {
             let mut members = Vec::new();
             collect_store_member_keys(state_obj, &mut members);
             keys.extend(members.into_iter().map(|member| member.name));
@@ -273,24 +283,35 @@ impl<'a> Visit<'a> for ThisStateReadCollector {
 fn harvest_option_store(obj: &ObjectExpression<'_>) -> Vec<MemberInfo> {
     let mut members = Vec::new();
     for prop in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
-            continue;
-        };
-        let Some(section) = prop.key.static_name() else {
-            continue;
-        };
-        match &*section.text() {
-            "state" => {
-                if let Some(state_obj) = state_returned_object(&prop.value) {
+        match prop {
+            ObjectPropertyKind::ObjectProperty(prop) => {
+                let Some(section) = prop.key.static_name() else {
+                    continue;
+                };
+                match &*section.text() {
+                    "state" => {
+                        if let Some(state_obj) = state_returned_object(&prop.value) {
+                            collect_store_member_keys(state_obj, &mut members);
+                        }
+                    }
+                    "getters" | "actions" => {
+                        if let Expression::ObjectExpression(section_obj) =
+                            unwrap_paren_expr(&prop.value)
+                        {
+                            collect_store_member_keys(section_obj, &mut members);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            ObjectPropertyKind::MethodProperty(method) => {
+                if method.key.static_name().is_some_and(|name| name == "state")
+                    && let Some(state_obj) = state_function_returned_object(&method.value)
+                {
                     collect_store_member_keys(state_obj, &mut members);
                 }
             }
-            "getters" | "actions" => {
-                if let Expression::ObjectExpression(section_obj) = unwrap_paren_expr(&prop.value) {
-                    collect_store_member_keys(section_obj, &mut members);
-                }
-            }
-            _ => {}
+            ObjectPropertyKind::SpreadProperty(_) => {}
         }
     }
     members
@@ -306,6 +327,17 @@ fn state_returned_object<'a, 'b>(value: &'b Expression<'a>) -> Option<&'b Object
         }
         _ => return None,
     };
+    match unwrap_paren_expr(returned) {
+        Expression::ObjectExpression(obj) => Some(obj),
+        _ => None,
+    }
+}
+
+/// The object returned by a Pinia option-store `state() { return { ... } }` method.
+fn state_function_returned_object<'a, 'b>(
+    func: &'b Function<'a>,
+) -> Option<&'b ObjectExpression<'a>> {
+    let returned = extract_function_body_final_return_expr(func.body.as_ref()?)?;
     match unwrap_paren_expr(returned) {
         Expression::ObjectExpression(obj) => Some(obj),
         _ => None,
@@ -332,10 +364,10 @@ fn harvest_setup_return(returned: &Expression<'_>) -> Option<Vec<MemberInfo>> {
 
 fn collect_store_member_keys(obj: &ObjectExpression<'_>, members: &mut Vec<MemberInfo>) {
     for prop in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(prop) = prop else {
+        let Some(key) = prop.key() else {
             continue;
         };
-        let Some(name) = prop.key.static_name() else {
+        let Some(name) = key.static_name() else {
             continue;
         };
         if name.as_js_str().starts_with('$') {
@@ -344,7 +376,7 @@ fn collect_store_member_keys(obj: &ObjectExpression<'_>, members: &mut Vec<Membe
         members.push(MemberInfo {
             name: name.text().into_owned(),
             kind: MemberKind::StoreMember,
-            span: prop.key.span(),
+            span: key.span(),
             has_decorator: false,
             decorator_names: Vec::new(),
             is_instance_returning_static: false,

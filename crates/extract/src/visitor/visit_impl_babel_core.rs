@@ -92,7 +92,11 @@ pub(super) fn collect_assignment_target_names<'a>(
             names.push(ident.name.as_str());
         }
         AssignmentTarget::ArrayAssignmentTarget(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr
+                .elements
+                .iter()
+                .filter_map(ArrayAssignmentTargetElement::as_assignment_target_maybe_default)
+            {
                 collect_maybe_default_target_names(elem, names);
             }
             if let Some(rest) = &arr.rest {

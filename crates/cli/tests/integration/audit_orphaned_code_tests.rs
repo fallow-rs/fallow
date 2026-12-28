@@ -93,15 +93,13 @@ fn audit_with_root(dir: &Path, root: &str, extra: &[&str]) -> Audit {
     );
     let json = parse_analysis(&output);
     let collect = |key: &str, label: &dyn Fn(&serde_json::Value) -> String| {
-        let mut items: Vec<(String, bool)> = json["dead_code"][key]
-            .as_array()
-            .map(|items| {
+        let mut items: Vec<(String, bool)> =
+            json["dead_code"][key].as_array().map_or_default(|items| {
                 items
                     .iter()
                     .map(|item| (label(item), item["introduced"].as_bool().unwrap_or(false)))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         items.sort();
         items
     };

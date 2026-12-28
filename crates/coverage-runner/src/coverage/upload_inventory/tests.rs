@@ -1060,8 +1060,7 @@ fn scoped_upload(root: &Path, include: &[&str], exclude: &[&str]) -> ScopedUploa
     let caller_files = caller_edges
         .by_callee
         .get(&classify.identity.stable_id)
-        .map(|sites| sites.iter().map(|s| s.file.clone()).collect())
-        .unwrap_or_default();
+        .map_or_default(|sites| sites.iter().map(|s| s.file.clone()).collect());
     let route_ids: BTreeSet<&str> = routes.routes.iter().map(|r| r.id.as_str()).collect();
     ScopedUpload {
         function_files: functions.iter().map(|f| f.identity.file.clone()).collect(),
