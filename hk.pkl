@@ -9,9 +9,12 @@ local rustInputs = List(
   "**/*.rs",
   "**/Cargo.toml",
   "Cargo.lock",
-  "rust-toolchain.toml",
-  ".rustfmt.toml",
+  "**/rust-toolchain",
+  "**/rust-toolchain.toml",
+  "**/rustfmt.toml",
+  "**/.rustfmt.toml",
   ".clippy.toml",
+  ".cargo/config",
   ".cargo/config.toml"
 )
 

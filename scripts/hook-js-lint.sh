@@ -14,7 +14,9 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$1" != "--all" ]; then
-  changed=$(git diff --cached --name-only --diff-filter=ACMR | node scripts/js-lint-scopes.mjs --filter-staged)
+  # A pipe hides an error of its first command, so git runs alone.
+  staged=$(git diff --cached --name-only --diff-filter=ACMR)
+  changed=$(printf '%s\n' "$staged" | node scripts/js-lint-scopes.mjs --filter-staged)
   if [ -z "$changed" ]; then
     sh "${0%/*}/hook-not-run.sh" || :
     exit 0
@@ -30,7 +32,8 @@ fi
 # The two checks are independent, so they run at the same time. The format
 # result goes to a file, because lines of both checks can mix on one stream.
 report=$(mktemp "${TMPDIR:-/tmp}/fallow-js-fmt-XXXXXX")
-trap 'rm -f "$report"' EXIT
+format=
+trap '[ -z "$format" ] || kill "$format" 2>/dev/null || :; rm -f "$report"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -39,5 +42,6 @@ format=$!
 status=0
 npm run --silent lint:js || status=$?
 wait "$format" || status=$?
+format=
 cat "$report"
 exit "$status"

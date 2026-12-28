@@ -7,12 +7,18 @@
 // hk.pkl calls this script. See docs/development/quality-gates.md#rust-files.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runCliMain } from "./cli-main.mjs";
-import { countLines, gitReader, readObjects, stagedPaths } from "./lib/staged.mjs";
+import {
+  countLines,
+  gitReader,
+  isRegularFile,
+  readBlobs,
+  readObjects,
+  stagedChanges,
+} from "./lib/staged.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SIZE_CHECK = ["fallow", "size", "--staged", "--fail-on-growth", "--quiet"];
@@ -20,36 +26,45 @@ const LIMIT = /^\[workspace\.metadata\.fallow\.size\]$[^[]*?^max-file-lines = (\
 // The test files that cargo-fallow does not check.
 const TEST_FILE = /(?:^|\/)(?:tests?|snapshots|__snapshots__)\/|(?:^|\/)tests\.rs$|_tests?\.rs$/u;
 
-/** The staged Rust files that are over the limit and longer than in HEAD. */
-const grownFiles = (git, limit) => {
-  const files = stagedPaths(git, ["--diff-filter=d"]).filter(
-    (file) => /\.rs$/iu.test(file) && !TEST_FILE.test(file),
+const lineCounts = (git, blobs) => readObjects(git, blobs).map(countLines);
+
+/** True when a staged Rust file is over the limit and longer than in HEAD. */
+const hasGrownFile = (git, limit) => {
+  const files = stagedChanges(git).filter(
+    (change) =>
+      isRegularFile(change) && /\.rs$/iu.test(change.path) && !TEST_FILE.test(change.path),
   );
-  const linesAt = (ref, paths) =>
-    readObjects(
-      git,
-      paths.map((file) => `${ref}:${file}`),
-    ).map((bytes) => (bytes === null ? 0 : countLines(bytes)));
-  const staged = linesAt("", files);
+  const lines = lineCounts(
+    git,
+    files.map(({ blob }) => blob),
+  );
   const long = files
-    .map((file, index) => ({ file, lines: staged[index] }))
-    .filter(({ lines }) => lines > limit);
-  const before = linesAt(
-    "HEAD",
-    long.map(({ file }) => file),
+    .map(({ oldBlob }, index) => ({ oldBlob, lines: lines[index] }))
+    .filter((file) => file.lines > limit);
+  const known = long.filter(({ oldBlob }) => oldBlob !== null);
+  const before = lineCounts(
+    git,
+    known.map(({ oldBlob }) => oldBlob),
   );
-  return long.filter(({ lines }, index) => lines > before[index]);
+  return known.length < long.length || known.some((file, index) => file.lines > before[index]);
+};
+
+const run = (command, args) => {
+  const result = spawnSync(command, args, { cwd: ROOT, stdio: "inherit" });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
 };
 
 const main = () => {
-  const limit = LIMIT.exec(readFileSync(path.join(ROOT, "Cargo.toml"), "utf8"))?.[1];
+  const git = gitReader(ROOT);
+  const limit = LIMIT.exec(readBlobs(git, [":Cargo.toml"])[0])?.[1];
   // Without a known limit, only cargo-fallow can tell which file is too long.
-  if (limit !== undefined && grownFiles(gitReader(ROOT), Number(limit)).length === 0) return 0;
-  const options = { cwd: ROOT, stdio: "inherit" };
-  const version = spawnSync("cargo", ["fallow", "--version"], { cwd: ROOT, stdio: "ignore" });
-  if (version.status !== 0)
-    return spawnSync("sh", ["scripts/hook-tool-hint.sh", "cargo-fallow"], options).status ?? 1;
-  return spawnSync("cargo", SIZE_CHECK, options).status ?? 1;
+  if (limit !== undefined && !hasGrownFile(git, Number(limit))) return 0;
+  const lookup = spawnSync("sh", ["-c", "command -v cargo-fallow"], { cwd: ROOT, stdio: "ignore" });
+  if (lookup.error) throw lookup.error;
+  return lookup.status === 0
+    ? run("cargo", SIZE_CHECK)
+    : run("sh", ["scripts/hook-tool-hint.sh", "cargo-fallow"]);
 };
 
 runCliMain(main);

@@ -2,28 +2,37 @@
 // Checks the format of the staged Rust files. `cargo fmt --all` formats every
 // file of the workspace, which takes about 10 seconds. This script gives only
 // the staged files to rustfmt, and it reads the staged content. When a file
-// that sets the format or the crates is staged, it runs `cargo fmt --all`.
+// that sets the format or the crates is staged, it also runs `cargo fmt --all`.
 // The pre-push hook and CI always check the workspace.
 // hk.pkl calls this script. See docs/development/quality-gates.md#staged-content.
 
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { gitReader, readBlobs, readObjects, stagedPaths } from "./lib/staged.mjs";
+import { gitReader, isRegularFile, readBlobs, readObjects, stagedChanges } from "./lib/staged.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FULL_CHECK = ["fmt", "--all", "--", "--check"];
 const FORMAT_CONFIG =
-  /(?:^|\/)(?:Cargo\.toml|rust-toolchain(?:\.toml)?|\.?rustfmt\.toml)$|^\.cargo\//u;
-const EDITION = /^\[workspace\.package\]$[^[]*?^edition = "(\d{4})"$/mu;
+  /(?:^|\/)(?:Cargo\.toml|rust-toolchain(?:\.toml)?|\.?rustfmt\.toml)$|^\.cargo\/config(?:\.toml)?$/u;
+const EDITION = /^\[workspace\.package\]$[^[]*?^edition\s*=\s*["'](\d{4})["']/mu;
 const MAX_PROCESSES = 8;
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** The nearest folder of `file` that exists. rustfmt looks for its config there. */
+const configFolder = (file) => {
+  let folder = path.dirname(path.join(ROOT, file));
+  while (!existsSync(folder)) folder = path.dirname(folder);
+  return folder;
+};
 
 /** Runs rustfmt with `source` on stdin. Rejects when rustfmt cannot start. */
-const rustfmt = (args, source) =>
+const rustfmt = (args, source, cwd) =>
   new Promise((resolve, reject) => {
-    const child = spawn("rustfmt", args, { cwd: ROOT });
+    const child = spawn("rustfmt", args, { cwd });
     const stdout = [];
     const stderr = [];
     child.stdout.on("data", (chunk) => stdout.push(chunk));
@@ -39,15 +48,18 @@ const rustfmt = (args, source) =>
 
 /**
  * Returns the problem of one file as text, or null. `rustfmt --check` exits
- * with 0 for a bad format on stdin, so the script compares the output.
+ * with 0 for a bad format on stdin, so the script compares the output. rustfmt
+ * keeps a byte order mark in a file, but not on stdin.
  */
-const formatProblem = async (file, source, edition) => {
+const formatProblem = async (file, blob, edition) => {
+  const source = blob.subarray(0, BOM.length).equals(BOM) ? blob.subarray(BOM.length) : blob;
   const args = ["--edition", edition];
+  const folder = configFolder(file);
   const label = (text) => text.toString("utf8").replaceAll("<stdin>", file);
-  const { status, stdout, stderr } = await rustfmt(args, source);
+  const { status, stdout, stderr } = await rustfmt(args, source, folder);
   if (status !== 0) return `${file}: rustfmt failed\n${label(stderr)}`;
   if (stdout.equals(source)) return null;
-  const diff = await rustfmt([...args, "--check"], source);
+  const diff = await rustfmt([...args, "--check"], source, folder);
   return `${file}: the format is not correct\n${label(diff.stdout)}`;
 };
 
@@ -66,23 +78,30 @@ const checkFiles = async (files, sources, edition) => {
   return problems.filter((problem) => problem !== null);
 };
 
+const checkWorkspace = () => {
+  const result = spawnSync("cargo", FULL_CHECK, { cwd: ROOT, stdio: "inherit" });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
+};
+
 const main = async () => {
   const git = gitReader(ROOT);
-  if (stagedPaths(git).some((file) => FORMAT_CONFIG.test(file))) {
-    const result = spawnSync("cargo", FULL_CHECK, { cwd: ROOT, stdio: "inherit" });
-    if (result.error) throw result.error;
-    return result.status ?? 1;
+  const changes = stagedChanges(git);
+  const files = changes.filter((change) => isRegularFile(change) && change.path.endsWith(".rs"));
+  const edition = EDITION.exec(readBlobs(git, [":Cargo.toml"])[0])?.[1];
+  if (edition === undefined || changes.some((change) => FORMAT_CONFIG.test(change.path))) {
+    const status = checkWorkspace();
+    if (status !== 0 || edition === undefined) return status;
   }
-  const files = stagedPaths(git, ["--diff-filter=ACM"]).filter((file) => file.endsWith(".rs"));
-  if (files.length === 0) return 0;
-  const [manifest] = readBlobs(git, [":Cargo.toml"]);
-  const edition = EDITION.exec(manifest)?.[1];
-  if (edition === undefined) throw new Error("Cargo.toml has no edition in [workspace.package]");
   const sources = readObjects(
     git,
-    files.map((file) => `:${file}`),
+    files.map(({ blob }) => blob),
   );
-  const problems = await checkFiles(files, sources, edition);
+  const problems = await checkFiles(
+    files.map((change) => change.path),
+    sources,
+    edition,
+  );
   if (problems.length === 0) return 0;
   for (const problem of problems) console.error(problem);
   console.error("Run `cargo fmt --all`, and stage the result.");

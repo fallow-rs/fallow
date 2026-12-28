@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runCliMain } from "./cli-main.mjs";
-import { gitReader, pathList, readBlobs, stagedPaths } from "./lib/staged.mjs";
+import { gitReader, pathList, readBlobs, stagedChanges } from "./lib/staged.mjs";
 import {
   hasWindowsSpecificCode,
   manifestOf,
@@ -28,7 +28,9 @@ export const findFilterGaps = (root) => {
   const git = gitReader(root);
   const [workflow] = readBlobs(git, [`:${CI_WORKFLOW}`]);
   const filterPaths = windowsFilterPaths(workflow);
-  const staged = stagedPaths(git, ["--diff-filter=d"]);
+  const staged = stagedChanges(git)
+    .filter(({ mode }) => mode !== null)
+    .map((change) => change.path);
   // A staged workflow can remove a filter entry or a linted crate, which
   // affects files that the commit does not change.
   const candidates = staged.includes(CI_WORKFLOW)

@@ -513,14 +513,23 @@ the whole repository takes seconds:
 | `typos` | `typos` on the staged files | the required `Typos` CI job |
 | `file-size` | `cargo fallow size`, only for a long file that grew | `cargo fallow check --base` in the pre-push hook and in the required `Rust Structure` CI job |
 
-The steps read the index, so an edit that is not staged does not change the
-result. Each step checks the whole repository when a staged file can change the
-result of a file that is not staged:
+The steps read the index, so an edit that is not staged does not hide a problem
+in the staged content. When a staged file can change the result of other files,
+the step also checks the whole working tree:
 
-- `scripts/hook-cargo-fmt.mjs` runs `cargo fmt --all -- --check` when a
-  `Cargo.toml`, rustfmt config, toolchain file or a file in `.cargo/` is staged.
-- `scripts/hook-typos.sh` runs `typos` on every file when `_typos.toml`,
-  `.gitignore` or `mise.toml` is staged.
+- `scripts/hook-cargo-fmt.mjs` also runs `cargo fmt --all -- --check` when a
+  `Cargo.toml`, rustfmt config, toolchain file or Cargo config file is staged.
+- `scripts/hook-typos.sh` also runs `typos` on every file when the typos config,
+  a `.gitignore` or `mise.toml` is staged.
+
+The tools read their other settings from the working tree: `rustfmt` its config,
+and `cargo fallow size` the line limit.
+
+`git commit -a` and `git commit <path>` give the hook a temporary index.
+cargo-fallow does not read that index
+([cargo-fallow#412](https://github.com/fallow-rs/cargo-fallow/issues/412)), so
+the `file-size` step does not find growth in such a commit. The pre-push hook
+and CI find it.
 
 `rustfmt` checks each staged `.rs` file, also a file that no crate includes as
 a module. `cargo fmt --all` does not read such a file.
@@ -1003,7 +1012,9 @@ Each gate fails the run:
   limit of 20. With `cyclomatic-policy = "flat-match"`, a `match` with no
   guard and no decision in an arm counts as one decision.
   `cargo-fallow-baseline.json` holds the functions that were over
-  a limit when the gate started. A new function over a limit fails. When you
+  a limit when the gate started. It can hold only complexity findings, and
+  `scripts/repository-policy.test.mjs` fails on another check. A new function
+  over a limit fails. When you
   simplify a function in the baseline, save the baseline again with
   `cargo fallow check --only complexity --save-baseline cargo-fallow-baseline.json`.
 - `dupes`: the duplication percentage of production code over `threshold`
@@ -1054,9 +1065,9 @@ line count as lines.
 the `fallow` on the `PATH` only when its major version is the major version in
 `Cargo.toml`. When it finds no usable binary or no base ref, it prints a note
 and passes, because CI still runs the check. The script starts the audit only
-when a changed `.mjs` or `.ts` file is near or over the limit and has more
-lines than at the base, or when a gate config file changed. No other change can
-fail the audit. `scripts/changed-long-files.mjs` finds these files:
+when a changed `.mjs` or `.ts` file is near or over the limit, or when a gate
+config file changed. No other change can fail the audit.
+`scripts/changed-long-files.mjs` finds these files:
 
 ```bash
 fallow audit --config scripts/fallow-file-length.json --base <merge-base> --no-css --quiet

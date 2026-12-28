@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // Prints each .mjs and .ts file that can fail the file-length gate: a changed
-// file near or over the limit that has more lines than at the base commit. The
-// gate config is also in the list when it changed. scripts/hook-file-length.sh
-// skips `fallow audit` when the list is empty, because the audit then has no
-// file to report. The limit is in scripts/fallow-file-length.json.
+// file near or over the limit. The gate config is also in the list when it
+// changed. A file that shrinks counts too, because the change can remove its
+// suppression comment. scripts/hook-file-length.sh skips `fallow audit` when
+// the list is empty, because the audit then has no file to report. The limit is
+// in scripts/fallow-file-length.json.
 // See docs/development/quality-gates.md#javascript-and-typescript-files.
 //
 // Usage: node scripts/changed-long-files.mjs <base commit>
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 import { runCliMain } from "./cli-main.mjs";
-import { countLines, gitReader, pathList, readObjects } from "./lib/staged.mjs";
+import { countLines, gitReader, pathList } from "./lib/staged.mjs";
 
 const GATE_CONFIG = "scripts/fallow-file-length.json";
 const CONFIGS = [".fallowrc.json", GATE_CONFIG];
@@ -30,26 +31,15 @@ const main = () => {
   const limit = lineLimit();
   // The audit reads the working tree, and untracked files count.
   const paths = ["--", "*.mjs", "*.ts", ...CONFIGS];
-  const changed = [
-    ...pathList(
-      git(["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, ...paths]),
-    ),
-    ...pathList(git(["ls-files", "--others", "--exclude-standard", "-z", ...paths])),
-  ];
-  const configs = changed.filter((file) => CONFIGS.includes(file));
-  // One line of margin covers another count of the last line.
-  const long = changed
-    .filter((file) => !CONFIGS.includes(file) && existsSync(file))
-    .map((file) => ({ file, lines: countLines(readFileSync(file)) }))
-    .filter(({ lines }) => lines >= limit);
-  const before = readObjects(
-    git,
-    long.map(({ file }) => `${base}:${file}`),
-  );
-  const grown = long.filter(
-    ({ lines }, index) => before[index] === null || lines > countLines(before[index]),
-  );
-  for (const file of [...configs, ...grown.map((entry) => entry.file)]) console.log(file);
+  const diff = ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", base, ...paths];
+  const untracked = ["ls-files", "--others", "--exclude-standard", "-z", ...paths];
+  const candidates = [...pathList(git(diff)), ...pathList(git(untracked))].filter((file) => {
+    if (CONFIGS.includes(file)) return true;
+    // One line of margin covers another count of the last line.
+    const isFile = statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+    return isFile && countLines(readFileSync(file)) >= limit;
+  });
+  for (const file of candidates) console.log(file);
   return 0;
 };
 

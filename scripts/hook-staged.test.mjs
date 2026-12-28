@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
@@ -20,6 +21,7 @@ const CARGO_FMT = fileURLToPath(new URL("./hook-cargo-fmt.mjs", import.meta.url)
 const FILE_SIZE = fileURLToPath(new URL("./hook-file-size.mjs", import.meta.url));
 const LONG_FILES = fileURLToPath(new URL("./changed-long-files.mjs", import.meta.url));
 const REPO = resolve(dirname(CARGO_FMT), "..");
+const HK_PKL = readFileSync(join(REPO, "hk.pkl"), "utf8");
 const COPIED = [
   "_typos.toml",
   ".gitignore",
@@ -27,6 +29,8 @@ const COPIED = [
   "scripts/cli-main.mjs",
   "scripts/fallow-file-length.json",
   "scripts/hook-file-length.sh",
+  "scripts/hook-js-lint.sh",
+  "scripts/js-lint-scopes.mjs",
   "scripts/hook-not-run.sh",
   "scripts/hook-tool-hint.sh",
   "scripts/hook-typos.sh",
@@ -45,19 +49,21 @@ const LOG = 'printf "%s\\n" "${0##*/} $*" >>"$STUB_LOG"\n';
 // with 0 for a bad format on stdin. A bad format is two spaces in a row. The
 // typos stub reports each file with the word MISSPELLED.
 const STUBS = {
-  cargo: `${LOG}[ "$2" = --version ] && exit "\${NO_TOOL:-0}"
-exit "\${CARGO_STATUS:-0}"
+  cargo: `${LOG}exit "\${CARGO_STATUS:-0}"
 `,
-  rustfmt: `${LOG}case "$*" in *--check*) echo "Diff in <stdin>:1:"; exit 0 ;; esac
+  "cargo-fallow": "exit 0\n",
+  rustfmt: `${LOG}[ -f rustfmt.toml ] && exec cat
+case "$*" in *--check*) echo "Diff in <stdin>:1:"; exit 0 ;; esac
 input=$(cat; printf x)
 case $input in *PARSE_ERROR*) echo "error in <stdin>" >&2; exit 1 ;; esac
 printf %s "\${input%x}" | sed 's/  / /g'
 `,
   typos: `${LOG}[ -f _typos.toml ] || exit 3
+[ -d .git ] || [ -f .git ] || exit 4
 if grep -rn --include='*.md' MISSPELLED .; then exit 2; fi
 `,
   fallow: `${LOG}[ "$1" = --version ] && echo "fallow 7.0.0" && exit 0
-exit 1
+exit "\${AUDIT_STATUS:-0}"
 `,
 };
 const lines = (count) => "x\n".repeat(count);
@@ -183,21 +189,65 @@ test("cargo-fmt follows a rename and skips a deleted file", () => {
 });
 
 test("cargo-fmt checks the workspace when a config file is staged or deleted", () => {
-  for (const path of [
-    ".rustfmt.toml",
-    "Cargo.toml",
-    "crates/a/Cargo.toml",
-    "crates/a/rustfmt.toml",
-    "rust-toolchain.toml",
+  const rustInputs = /^local rustInputs = List\(\n(.*?)^\)$/msu.exec(HK_PKL)[1];
+  for (const [path, pattern] of [
+    [".cargo/config.toml", ".cargo/config.toml"],
+    [".rustfmt.toml", "**/.rustfmt.toml"],
+    ["Cargo.toml", "**/Cargo.toml"],
+    ["crates/a/Cargo.toml", "**/Cargo.toml"],
+    ["crates/a/rustfmt.toml", "**/rustfmt.toml"],
+    ["rust-toolchain.toml", "**/rust-toolchain.toml"],
   ]) {
+    assert.ok(rustInputs.includes(`"${pattern}"`), `hk starts the step for ${path}`);
     const repo = createRepo(path === "Cargo.toml" ? {} : { [path]: "a = 1\n" });
     repo.stage(path, `${MANIFEST}# more\n`);
     const staged = repo.run("hook-cargo-fmt.mjs", { CARGO_STATUS: "1" });
     assert.equal(staged.status, 1, path);
     assert.deepEqual(staged.calls, [FULL_FMT], path);
     repo.git("rm", "--quiet", "-f", path);
+    if (path === "Cargo.toml") continue;
     assert.deepEqual(repo.run("hook-cargo-fmt.mjs").calls, [FULL_FMT], path);
   }
+});
+
+test("cargo-fmt keeps the staged verdict when a config file is also staged", () => {
+  const repo = createRepo();
+  repo.stage("Cargo.toml", `${MANIFEST}# more\n`);
+  repo.stage("crates/a.rs", "fn  a() {}\n");
+  repo.write("crates/a.rs", "fn a() {}\n");
+  assert.equal(repo.run("hook-cargo-fmt.mjs").status, 1);
+});
+
+test("cargo-fmt checks the workspace when it cannot read the edition", () => {
+  const repo = createRepo();
+  repo.stage("Cargo.toml", "[workspace]\n");
+  repo.git("commit", "--quiet", "-m", "no edition");
+  repo.stage("crates/a.rs", "fn b() {}\n");
+  assert.deepEqual(repo.run("hook-cargo-fmt.mjs").calls, [FULL_FMT]);
+});
+
+test("cargo-fmt accepts a symlink, a byte order mark and a newline in a path", () => {
+  const repo = createRepo();
+  repo.stage("crates/bom.rs", "\uFEFFfn b() {}\n");
+  repo.stage("crates/a\nb.rs", "fn c() {}\n");
+  symlinkSync("PARSE_ERROR  x", join(repo.root, "crates/link.rs"));
+  repo.git("add", "--all");
+  const result = repo.run("hook-cargo-fmt.mjs");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.calls.length, 2);
+  repo.stage("crates/bom.rs", "\uFEFFfn  b() {}\n");
+  assert.equal(repo.run("hook-cargo-fmt.mjs").status, 1);
+});
+
+test("cargo-fmt uses the rustfmt config of the folder of the file", () => {
+  const repo = createRepo({ "crates/b/rustfmt.toml": "hard_tabs = true\n" });
+  repo.stage("crates/b/lib.rs", "fn  b() {}\n");
+  const result = repo.run("hook-cargo-fmt.mjs");
+  assert.equal(result.status, 0, result.stderr);
+  // The folder of a staged file can be missing in the working tree.
+  repo.stage("crates/c/lib.rs", "fn c() {}\n");
+  rmSync(join(repo.root, "crates/c"), { recursive: true });
+  assert.equal(repo.run("hook-cargo-fmt.mjs").status, 0);
 });
 
 test("cargo-fmt fails when rustfmt is missing", () => {
@@ -210,8 +260,13 @@ test("cargo-fmt fails when rustfmt is missing", () => {
 });
 
 const SIZE = "cargo fallow size --staged --fail-on-growth --quiet";
-const sizeRuns = (repo) =>
-  repo.run("hook-file-size.mjs").calls.filter((call) => call === SIZE).length;
+/** The number of starts of cargo-fallow. The script must give its exit status. */
+const sizeRuns = (repo) => {
+  const { calls, status, stderr } = repo.run("hook-file-size.mjs", { CARGO_STATUS: "7" });
+  const count = calls.filter((call) => call === SIZE).length;
+  assert.equal(status, count === 0 ? 0 : 7, stderr);
+  return count;
+};
 
 test("file-size starts cargo-fallow only for a long file that grew", () => {
   const repo = createRepo({ "crates/long.rs": lines(5), "crates/short.rs": lines(2) });
@@ -223,6 +278,7 @@ test("file-size starts cargo-fallow only for a long file that grew", () => {
     ["crates/long.rs", lines(4), 0],
     ["crates/long.rs", lines(6), 1],
     ["crates/a new.rs", lines(4), 1],
+    ["crates/short.rs\nname.rs", lines(4), 1],
     ["crates/a_tests.rs", lines(4), 0],
     ["crates/tests/a.rs", lines(4), 0],
     ["crates/latest/a.rs", lines(4), 1],
@@ -256,12 +312,13 @@ test("file-size sends a renamed long file to cargo-fallow, and not a deleted one
 test("file-size runs cargo-fallow without a known limit, and gives a hint without the tool", () => {
   const repo = createRepo();
   repo.stage("crates/a.rs", lines(4));
-  const missing = repo.run("hook-file-size.mjs", { NO_TOOL: "1" });
+  const bin = onlyTools(join(repo.work, "no-tool"), ["git", "head", "mkdir", "sed", "sh"]);
+  const missing = repo.run("hook-file-size.mjs", { PATH: bin });
   assert.equal(missing.status, 0);
   assert.ok(missing.notRun);
   assert.match(missing.stderr, /cargo-fallow not found/u);
   repo.stage("crates/a.rs", lines(1));
-  repo.write("Cargo.toml", "[workspace]\n");
+  repo.stage("Cargo.toml", "[workspace]\n");
   assert.equal(sizeRuns(repo), 1);
 });
 
@@ -293,6 +350,75 @@ test("typos checks every file when a file that sets its rules is staged", () => 
     repo.stage(path, `${readFileSync(join(repo.root, path), "utf8")}\n`);
     assert.equal(repo.run("hook-typos.sh").status, 2, path);
   }
+  const repo = createRepo();
+  repo.stage("mise.toml", "[tools]\n");
+  repo.stage("docs/a.md", "MISSPELLED\n");
+  repo.write("docs/a.md", "fine\n");
+  assert.equal(repo.run("hook-typos.sh").status, 2, "the staged content also counts");
+});
+
+test("typos leaves no folder with a relative TMPDIR", () => {
+  const repo = createRepo({ "tmp/keep": "" });
+  const result = repo.run("hook-typos.sh", { TMPDIR: "tmp" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(join(repo.root, "tmp")), ["keep"]);
+});
+
+test("each script fails when git cannot read the index", () => {
+  const repo = createRepo();
+  repo.write("bad-index", "BAD");
+  const GIT_INDEX_FILE = join(repo.root, "bad-index");
+  for (const script of [
+    "hook-cargo-fmt.mjs",
+    "hook-file-size.mjs",
+    "hook-js-lint.sh",
+    "hook-typos.sh",
+  ]) {
+    assert.notEqual(repo.run(script, { GIT_INDEX_FILE }).status, 0, script);
+  }
+});
+
+test("js-lint stops the format check when a signal stops the script", async () => {
+  const repo = createRepo();
+  mkdirSync(join(repo.root, "node_modules"));
+  const bin = join(repo.work, "npm-bin");
+  const file = (name) => join(repo.work, name);
+  mkdirSync(bin);
+  executable(
+    join(bin, "npm"),
+    `#!/bin/sh
+[ "$3" = lint:js ] && exit 0
+echo $$ > "${file("pid")}.tmp"; mv "${file("pid")}.tmp" "${file("pid")}"
+exec sleep 60
+`,
+  );
+  const child = spawn("sh", ["scripts/hook-js-lint.sh", "--all"], {
+    cwd: repo.root,
+    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TMPDIR: repo.temp },
+    stdio: "ignore",
+  });
+  const until = async (done) => {
+    const end = Date.now() + 20_000;
+    while (!done()) {
+      assert.ok(Date.now() < end, "the wait took too long");
+      await new Promise((next) => setTimeout(next, 20));
+    }
+  };
+  await until(() => existsSync(file("pid")));
+  const exited = new Promise((next) => child.on("exit", next));
+  // The shell can be in the lint check, before it waits for the format check.
+  child.kill("SIGTERM");
+  assert.equal(await exited, 143);
+  const pid = Number(readFileSync(file("pid"), "utf8"));
+  await until(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  });
+  assert.deepEqual(readdirSync(repo.temp), []);
 });
 
 test("typos gives a hint when the tool is missing", () => {
@@ -305,12 +431,16 @@ test("typos gives a hint when the tool is missing", () => {
   assert.match(result.stderr, /typos not found/u);
 });
 
-const audits = (repo, base = "HEAD") =>
-  repo
-    .run("hook-file-length.sh", { args: [base] })
-    .calls.filter((call) => call.startsWith("fallow audit")).length;
+/** The number of audits. The script must give the exit status of the audit. */
+const audits = (repo, base = "HEAD") => {
+  const options = { args: [base], AUDIT_STATUS: "7" };
+  const { calls, status, stderr } = repo.run("hook-file-length.sh", options);
+  const count = calls.filter((call) => call.startsWith("fallow audit")).length;
+  assert.equal(status, count === 0 ? 0 : 7, stderr);
+  return count;
+};
 
-test("file-length starts the audit only for a long file that grew", () => {
+test("file-length starts the audit only for a changed long file", () => {
   const repo = createRepo({
     ".fallowrc.json": "{}\n",
     "a/long.mjs": lines(2100),
@@ -319,7 +449,9 @@ test("file-length starts the audit only for a long file that grew", () => {
   for (const [path, text, expected] of [
     ["a/short.ts", lines(1990), 0],
     ["a/short.ts", lines(2001), 1],
-    ["a/long.mjs", lines(2100).replace("x", "y"), 0],
+    // A shorter file can lose its suppression comment.
+    ["a/long.mjs", lines(2099), 1],
+    ["a/long.mjs", lines(1990), 0],
     ["a/long.mjs", lines(2105), 1],
     ["a/a new.mjs", lines(2001), 1],
     ["docs/a.md", lines(2001), 0],

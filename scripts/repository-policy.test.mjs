@@ -817,7 +817,11 @@ test("Miri cfg guard runs for pushes and on every pull request", () => {
   }
   // Without a `command` input, the action runs `cargo fallow check`.
   assert.match(job, /uses: fallow-rs\/cargo-fallow@/u);
-  assert.doesNotMatch(job, /^\s+(?:command|args):/mu);
+  assert.doesNotMatch(job, /^\s+(?:command|args|fail-on-issues):/mu);
+  // A finding in the baseline does not fail the check. Only the complexity
+  // check can have accepted findings, so no boundary violation can hide.
+  const baseline = readJson("cargo-fallow-baseline.json");
+  assert.deepEqual([...new Set(baseline.findings.map(({ check }) => check))], ["complexity"]);
   assert.match(
     manifest,
     /rule = "miri-build-compiles"\nbuilds = \[\["test"\], \["test", "miri"\]\]/u,
