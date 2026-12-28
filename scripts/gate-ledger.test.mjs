@@ -22,10 +22,10 @@ import {
   failedGates,
   gateName,
   parseArguments,
-  parseLog,
   summarizeCi,
   summarizeLocal,
 } from "./gate-ledger.mjs";
+import { parseLog } from "./lib/gate-log.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GUARD = join(repoRoot, ".claude/hooks/pre-bash-guard.py");

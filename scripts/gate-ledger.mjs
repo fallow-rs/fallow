@@ -7,12 +7,13 @@
 // hooks and the Claude guards write through scripts/gate-log.sh.
 // See docs/development/quality-gates.md#gate-ledger.
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
+import { ledgerFolder, readLog } from "./lib/gate-log.mjs";
 import { parseNonNegativeInt, parsePositiveInt } from "./lib/options.mjs";
 
 const USAGE = `Usage: node scripts/gate-ledger.mjs [--days 30 | --since YYYY-MM-DD [--until YYYY-MM-DD]]
@@ -150,21 +151,6 @@ export const summarizeCi = (runs) => {
   }
   return { runs: runs.length, red, gates: ranked(rows) };
 };
-
-/** Parses the lines of the local log. A line that is cut or edited is left out. */
-export const parseLog = (text) =>
-  text
-    .split("\n")
-    .map((line) => line.split("\t"))
-    .filter((fields) => fields.length === 6 && !Number.isNaN(Date.parse(fields[0])))
-    .map(([time, gate, commit, result, worktree, reason]) => ({
-      time,
-      gate,
-      commit,
-      result,
-      worktree,
-      reason,
-    }));
 
 const localOutcome = (lines, index) => {
   const next = lines.slice(index + 1).find(({ result }) => ["pass", "fail"].includes(result));
@@ -362,14 +348,8 @@ const readCi = async (options, ledgerDir) => {
 };
 
 const readLocal = ({ since, until }, ledgerDir) => {
-  let text = "";
-  try {
-    text = readFileSync(join(ledgerDir, "log.tsv"), "utf8");
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
   const inWindow = ({ time }) => Date.parse(time) >= since && Date.parse(time) < until;
-  return summarizeLocal(parseLog(text).filter(inWindow));
+  return summarizeLocal(readLog(ledgerDir).filter(inWindow));
 };
 
 const COUNTS = ["fired", "fixed", "flaky", "again", "open"];
@@ -408,10 +388,7 @@ const printText = ({ window, ci, local }, { min }) => {
 };
 
 const main = async (options) => {
-  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    encoding: "utf8",
-  }).trim();
-  const ledgerDir = join(common, "gate-ledger");
+  const ledgerDir = ledgerFolder();
   const window = { since: day(options.since), until: day(options.until - 1) };
   const report = { window };
   if (options.only !== "local") report.ci = await readCi(options, ledgerDir);
