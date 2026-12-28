@@ -1452,28 +1452,33 @@ test("--follow-main waits for a newer commit after a cancel and passes", async (
   assert.deepEqual(lines, ["Commit bbbbbbbbbbbb: all checks passed (pass=1 skipping=1)."]);
 });
 
-test("Dependabot update runs do not count and stay visible", async () => {
-  const run = (workflowName, event, conclusion, displayTitle = workflowName) => ({
-    workflowName,
-    displayTitle,
-    event,
-    status: conclusion === "" ? "in_progress" : "completed",
-    conclusion,
-    url: `https://example.invalid/${encodeURIComponent(displayTitle)}`,
+// One entry of `gh run list --json`. An empty conclusion is a run in progress.
+const listedRun = (workflowName, event, conclusion, displayTitle = workflowName) => ({
+  workflowName,
+  displayTitle,
+  event,
+  headBranch: "main",
+  status: conclusion === "" ? "in_progress" : "completed",
+  conclusion,
+  url: `https://example.invalid/${encodeURIComponent(displayTitle)}`,
+});
+
+const waitForRuns = (runs) =>
+  waitForCommitRuns({
+    ...scripted([parseGhRuns({ status: 0, stdout: JSON.stringify(runs), stderr: "" })]),
+    intervalMs: INTERVAL_MS,
+    timeoutMs: 2 * COMMIT_SETTLE_MS,
+    warn: () => {},
   });
-  const update = (title, conclusion) => run("Dependabot Updates", "dynamic", conclusion, title);
-  const waitFor = (runs) =>
-    waitForCommitRuns({
-      ...scripted([parseGhRuns({ status: 0, stdout: JSON.stringify(runs), stderr: "" })]),
-      intervalMs: INTERVAL_MS,
-      timeoutMs: 2 * COMMIT_SETTLE_MS,
-      warn: () => {},
-    });
+
+test("Dependabot update runs do not count and stay visible", async () => {
+  const update = (title, conclusion) =>
+    listedRun("Dependabot Updates", "dynamic", conclusion, title);
   const updates = [update("npm in /editors", "failure"), update("npm in /tools", "")];
 
-  const stopped = await waitFor([
-    run("CI", "push", "success"),
-    run("Coverage", "push", "cancelled"),
+  const stopped = await waitForRuns([
+    listedRun("CI", "push", "success"),
+    listedRun("Coverage", "push", "cancelled"),
     ...updates,
   ]);
   const script = following({
@@ -1495,15 +1500,110 @@ test("Dependabot update runs do not count and stay visible", async () => {
     "  UPDATE PENDING: npm in /tools https://example.invalid/npm%20in%20%2Ftools",
   ]);
 
-  const failed = await waitFor([run("CI", "push", "failure"), ...updates]);
+  const failed = await waitForRuns([listedRun("CI", "push", "failure"), ...updates]);
   assert.equal(failed.status, "fail");
-  const codeql = await waitFor([
-    run("CI", "push", "success"),
-    run("CodeQL", "dynamic", "failure"),
+  const codeql = await waitForRuns([
+    listedRun("CI", "push", "success"),
+    listedRun("CodeQL", "dynamic", "failure"),
     ...updates,
   ]);
   assert.equal(codeql.status, "fail");
-  assert.equal((await waitFor(updates)).status, "timeout");
+  assert.equal((await waitForRuns(updates)).status, "timeout");
+});
+
+const ON_MAIN = [listedRun("CI", "push", "success"), listedRun("Coverage", "push", "success")];
+const codeql = (conclusion, event = "push") => listedRun("CodeQL", event, conclusion);
+
+test("a commit wait ends while CodeQL runs or moved to a newer commit, and names its state", async () => {
+  for (const [conclusion, state] of [
+    ["", "pending"],
+    ["cancelled", "cancel"],
+  ]) {
+    const result = await waitForRuns([...ON_MAIN, codeql(conclusion)]);
+    const { code, lines } = report(result, "Commit aaaaaaaaaaaa");
+    assert.equal(result.status, "settled", state);
+    assert.equal(code, 0);
+    assert.deepEqual(lines.slice(1), [
+      `CodeQL runs without a result (${state}=1). They are not required checks, so the wait does not include them:`,
+      `  ANALYSIS ${state.toUpperCase()}: CodeQL https://example.invalid/CodeQL`,
+    ]);
+  }
+});
+
+test("a commit wait counts a completed CodeQL run and every other workflow", async () => {
+  for (const conclusion of ["failure", "timed_out", "startup_failure"]) {
+    const failed = await waitForRuns([...ON_MAIN, codeql(conclusion)]);
+    assert.equal(report(failed, "Commit aaaaaaaaaaaa").code, 1, conclusion);
+  }
+  const passedRun = await waitForRuns([...ON_MAIN, codeql("success")]);
+  assert.equal(passedRun.checks.length, 3);
+  assert.deepEqual(passedRun.uncounted, []);
+  for (const name of [
+    "CI",
+    "Coverage",
+    "Ecosystem CI",
+    "Cross-Architecture",
+    "Commitlint",
+    "Scorecard",
+    "osv-scanner ignores",
+    "Skills companion sync",
+  ]) {
+    const pending = await waitForRuns([...ON_MAIN, listedRun(name, "push", ""), codeql("")]);
+    assert.equal(pending.status, "timeout", name);
+  }
+  // The exception is only for the analysis of main.
+  for (const other of [{ ...codeql(""), headBranch: "feat/x" }, codeql("", "pull_request")])
+    assert.equal((await waitForRuns([...ON_MAIN, other])).status, "timeout");
+  // Without another run, the read can be too early, so the wait does not pass.
+  assert.equal((await waitForRuns([codeql("")])).status, "timeout");
+});
+
+test("a CodeQL run that fails during a commit wait fails the wait", async () => {
+  const read = (runs) => parseGhRuns({ status: 0, stdout: JSON.stringify(runs), stderr: "" });
+  const running = [listedRun("CI", "push", ""), codeql("")];
+  const result = await waitForCommitRuns({
+    ...scripted([
+      read(running),
+      read([listedRun("CI", "push", ""), codeql("failure")]),
+      read([...ON_MAIN, codeql("failure")]),
+    ]),
+    intervalMs: INTERVAL_MS,
+    timeoutMs: 2 * COMMIT_SETTLE_MS,
+    warn: () => {},
+  });
+  assert.equal(result.status, "fail");
+});
+
+test(
+  "the CLI ends a commit wait while CodeQL runs, and fails on a failed CodeQL run",
+  fakeGhOptions,
+  () => {
+    const waitOn = (conclusion) =>
+      runWithFakeGh({
+        prRuns: [[...ON_MAIN, codeql(conclusion)]],
+        target: ["--commit", ORIGIN],
+      });
+    const running = waitOn("");
+    assert.equal(running.status, 0, running.stdout + running.stderr);
+    assert.match(running.stdout, /^ {2}ANALYSIS PENDING: CodeQL /mu);
+    const failed = waitOn("failure");
+    assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+    assert.match(failed.stdout, /^ {2}FAIL: CodeQL /mu);
+  },
+);
+
+test("a pull request wait includes a CodeQL check in every state", async () => {
+  const waitOn = (bucket) =>
+    waitForPullRequestChecks({
+      ...scripted([{ ok: true, checks: [check("CI", "pass"), check("CodeQL", bucket)] }]),
+      intervalMs: INTERVAL_MS,
+      timeoutMs: 2 * COMMIT_SETTLE_MS,
+      warn: () => {},
+    });
+  assert.equal((await waitOn("pending")).status, "timeout");
+  assert.equal((await waitOn("cancel")).status, "fail");
+  assert.equal((await waitOn("fail")).status, "fail");
+  assert.equal((await waitOn("pass")).status, "pass");
 });
 
 test("--follow-main stops on a real failure, also next to a cancel", async () => {

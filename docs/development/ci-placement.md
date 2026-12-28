@@ -63,8 +63,10 @@ On push to `main` only (each one also has `workflow_dispatch`):
   pull requests.
 - `Fuzz Smoke`, which also runs every week.
 - `Scorecard`.
-- The Rust leg of `CodeQL`. Its analysis takes about 20 minutes, longer than
-  `CI` on most pull requests. A pull request analyzes Rust only when it
+- The Rust leg of `CodeQL`. Its analysis takes 45 to 75 minutes, longer than
+  `CI` on most pull requests. It is not a required check, so
+  `ship-wait-checks.mjs --commit` does not wait for a `CodeQL` run. It lists an
+  unfinished run and fails on a failed one. A pull request analyzes Rust only when it
   changes `.github/codeql/**` or `codeql.yml`. The JavaScript and TypeScript
   leg and the Actions leg still run on each pull request. On `main`, a newer
   push replaces a queued analysis but never cancels a started one, because a

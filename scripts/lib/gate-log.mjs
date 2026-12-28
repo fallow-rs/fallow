@@ -84,11 +84,15 @@ const verdictOf = (gate, lines) => {
   const run = own.findLast(isReceipt);
   if (run) {
     const verdict = RUN_VERDICTS[run.result];
-    const reason = verdict === "not run" ? notRunReason(run) : "";
+    const reason = verdict === "not run" ? notRunReason(run) : run.reason;
     return { gate, verdict, exit: run.exit, time: run.time, reason };
   }
   const skip = own.findLast(({ result }) => result === "skip");
   const last = skip ?? own.at(-1);
+  // scripts/hook-rust-push.mjs gives a reason only when the pushed commit has
+  // nothing that the gate checks.
+  if (last?.result === "not-run" && last.reason !== "" && last.tree === "clean")
+    return { gate, verdict: "not needed", exit: last.exit, time: last.time, reason: last.reason };
   return {
     gate,
     verdict: skip ? "skipped" : "not run",
@@ -99,8 +103,8 @@ const verdictOf = (gate, lines) => {
 };
 
 /**
- * The verdict of each gate for `commit`: `passed`, `failed`, `skipped` or
- * `not run`. The last run on the clean commit decides. A skip or a run on
+ * The verdict of each gate for `commit`: `passed`, `failed`, `skipped`,
+ * `not needed` or `not run`. The last run on the clean commit decides. A skip or a run on
  * another tree cannot cancel it. The result holds each gate of `required`, and
  * each command that scripts/gate-run.sh ran for the commit.
  */
@@ -113,9 +117,11 @@ export const receiptsOf = (lines, commit, required) => {
   }));
 };
 
-/** The counts of the gates that need a receipt. */
+/** The counts of the gates that need a receipt for this commit. */
 export const summaryOf = (receipts) => {
-  const required = receipts.filter((receipt) => receipt.required);
+  const required = receipts.filter(
+    (receipt) => receipt.required && receipt.verdict !== "not needed",
+  );
   const passed = required.filter(({ verdict }) => verdict === "passed");
   return { required: required.length, passed: passed.length };
 };

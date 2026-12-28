@@ -24,6 +24,9 @@
 // GitHub attaches the Dependabot update runs to the newest commit of the
 // default branch. They test a dependency update and not the commit, so with
 // --commit the wait reports them separately and does not wait for them.
+// The CodeQL analysis of main takes an hour or more and is not a required
+// check. With --commit, the wait reports an unfinished analysis separately too,
+// but a failed analysis still fails the wait. With --pr, CodeQL has no exception.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -61,6 +64,10 @@ const RUN_LIST_LIMIT = 1000;
 // of CodeQL. Those runs test the commit, so the event alone is not sufficient.
 const UPDATE_RUN_EVENT = "dynamic";
 const UPDATE_RUN_WORKFLOW = "Dependabot Updates";
+// The CodeQL concurrency group of main lets a newer push replace a queued run,
+// so a cancelled run is an analysis that moved to a newer commit.
+const ANALYSIS_WORKFLOW = "CodeQL";
+const UNFINISHED_BUCKETS = new Set(["pending", "cancel"]);
 // gh pr view reports UNKNOWN until GitHub has computed the state, so only
 // CONFLICTING stops the wait.
 const CONFLICTING = "CONFLICTING";
@@ -144,6 +151,12 @@ GitHub attaches Dependabot update runs to the newest commit of the default
 branch. With --commit, these runs do not count: the wait does not include
 them, and they do not change the exit code. The script lists each update run
 that has no pass, also a run that is still pending at the last read.
+
+With --commit, a ${ANALYSIS_WORKFLOW} run that is pending or cancelled does not count
+either, because its analysis takes an hour or more and is not a required
+check. The script lists the run with its state. A completed ${ANALYSIS_WORKFLOW} run
+counts, so a failed analysis still gives a failure. With --pr, the wait
+includes each ${ANALYSIS_WORKFLOW} check.
 
 When the change touches ${RELEASED_SKILLS_ROOT.join("/")}/, the script prints the companion
 sync step: after a pass with --pr, and on any result with --commit. With
@@ -332,8 +345,8 @@ const failedRead = (
  * Read the checks until at least `minChecks` exist and none is pending.
  *
  * `readChecks()` returns `{ ok: true, checks }` or `{ ok: false, error }`. It
- * can also return `updates`, the runs that do not count. The result has the
- * `updates` of the last read.
+ * can also return `uncounted`, the runs that do not count. The result has the
+ * `uncounted` runs of the last read.
  * `readMergeable()`, when given, returns `{ ok: true, mergeable }` or
  * `{ ok: false, error }`. It runs only while the checks are incomplete.
  * With `settleMs`, checks that stay complete and unchanged for that time end
@@ -346,7 +359,7 @@ const failedRead = (
  * A check in the `approval` bucket ends the wait at once with the status
  * `approval`, because only a maintainer can start that run. A failed check
  * still wins.
- * Returns `{ status, checks, updates }` where `status` is `pass`, `settled`, `fail`,
+ * Returns `{ status, checks, uncounted }` where `status` is `pass`, `settled`, `fail`,
  * `approval`, `conflict`, `timeout` or `error`. After a failed read of the checks, the
  * delay to the next read doubles from `intervalMs` up to `READ_RETRY_MAX_MS`.
  * The status is `error` (with `readErrors` and `errorMs`) when the planned
@@ -369,7 +382,7 @@ export const waitForChecks = async ({
 }) => {
   const deadline = now() + timeoutMs;
   let checks = [];
-  let updates = [];
+  let uncounted = [];
   let readErrors = 0;
   // The sum of the planned delays since the first failed read. A wall-clock
   // difference would count the time of a machine in sleep mode as failed reads.
@@ -385,7 +398,7 @@ export const waitForChecks = async ({
       readErrors = 0;
       errorMs = 0;
       checks = read.checks;
-      updates = read.updates ?? [];
+      uncounted = read.uncounted ?? [];
       const nextSignature = checkSignature(checks);
       if (nextSignature !== signature) {
         signature = nextSignature;
@@ -398,7 +411,7 @@ export const waitForChecks = async ({
         settleMs,
       });
       if (status !== null) {
-        return { status, checks, updates };
+        return { status, checks, uncounted };
       }
     } else {
       const failed = failedRead(read, {
@@ -411,7 +424,7 @@ export const waitForChecks = async ({
         warn,
       });
       if (failed.stop) {
-        return { status: "error", checks, updates, readErrors: failed.readErrors, errorMs };
+        return { status: "error", checks, uncounted, readErrors: failed.readErrors, errorMs };
       }
       readErrors = failed.readErrors;
       delayMs = failed.delayMs;
@@ -422,11 +435,11 @@ export const waitForChecks = async ({
       if (!state.ok) {
         warn(`Read of the mergeable state failed: ${state.error}`);
       } else if (state.mergeable === CONFLICTING) {
-        return { status: "conflict", checks, updates };
+        return { status: "conflict", checks, uncounted };
       }
     }
     if (now() + delayMs > deadline) {
-      return { status: "timeout", checks, updates };
+      return { status: "timeout", checks, uncounted };
     }
     await sleep(delayMs);
     errorMs += errorDelayMs;
@@ -480,8 +493,8 @@ const onlyCancelled = (checks) =>
  * `isAncestor(ancestor, descendant)` returns `{ ok: true, contains }` or
  * `{ ok: false, error }`. The timeout is one budget for all commits.
  * Returns the result of the last wait with the fields `commit` (the commit
- * of that wait), `origin` (the given commit) and `updates` (the update runs of
- * all commits). The `status` can also be
+ * of that wait), `origin` (the given commit) and `uncounted` (the runs of all
+ * commits that do not count). The `status` can also be
  * `hops`, `diverged` (with `head`) or `head-error` (with `error`).
  */
 export const followMain = async ({
@@ -497,11 +510,11 @@ export const followMain = async ({
 }) => {
   const deadline = now() + timeoutMs;
   let current = commit;
-  const updates = [];
+  const uncounted = [];
   for (let hops = 0; ; hops += 1) {
     const result = await waitCommit(current, Math.max(deadline - now(), 0));
-    updates.push(...(result.updates ?? []));
-    const done = { ...result, updates, commit: current, origin: commit };
+    uncounted.push(...(result.uncounted ?? []));
+    const done = { ...result, uncounted, commit: current, origin: commit };
     if (result.status !== "fail" || !onlyCancelled(result.checks)) {
       return done;
     }
@@ -916,10 +929,21 @@ const parseGhApi = ({ error, status, stdout, stderr }) => {
 const isUpdateRun = ({ event, workflowName }) =>
   event === UPDATE_RUN_EVENT && workflowName === UPDATE_RUN_WORKFLOW;
 
+/** True for an analysis of main. The analysis of another branch or a pull request counts. */
+const isMainAnalysis = ({ event, headBranch, workflowName }) =>
+  workflowName === ANALYSIS_WORKFLOW && headBranch === "main" && event !== "pull_request";
+
+/** The kind of a run that does not count for a commit, or null for a check. */
+const uncountedKind = (run, bucket) => {
+  if (isUpdateRun(run)) return "update";
+  return isMainAnalysis(run) && UNFINISHED_BUCKETS.has(bucket) ? "analysis" : null;
+};
+
 /**
- * Turn the result of a `gh run list` run into `{ ok: true, checks, updates }`
- * or `{ ok: false, error }`. Each Dependabot update run becomes one entry of
- * `updates`, and each other workflow run becomes one check.
+ * Turn the result of a `gh run list` run into `{ ok: true, checks, uncounted }`
+ * or `{ ok: false, error }`. Each Dependabot update run and each unfinished
+ * CodeQL run of main becomes one entry of `uncounted`, with its `kind`. Each other
+ * workflow run becomes one check.
  */
 export const parseGhRuns = (result) => {
   const read = parseGhApi(result);
@@ -927,16 +951,16 @@ export const parseGhRuns = (result) => {
     return read;
   }
   const checks = [];
-  const updates = [];
+  const uncounted = [];
   for (const run of read.data) {
-    const update = isUpdateRun(run);
-    (update ? updates : checks).push({
-      name: update ? run.displayTitle : run.workflowName,
-      bucket: run.status === "completed" ? (RUN_BUCKETS.get(run.conclusion) ?? "fail") : "pending",
-      link: run.url,
-    });
+    const bucket =
+      run.status === "completed" ? (RUN_BUCKETS.get(run.conclusion) ?? "fail") : "pending";
+    const kind = uncountedKind(run, bucket);
+    const name = kind === "update" ? run.displayTitle : run.workflowName;
+    if (kind === null) checks.push({ name, bucket, link: run.url });
+    else uncounted.push({ kind, name, bucket, link: run.url });
   }
-  return { ok: true, checks, updates };
+  return { ok: true, checks, uncounted };
 };
 
 /**
@@ -971,7 +995,7 @@ const ghRunsReader =
       "--limit",
       String(RUN_LIST_LIMIT),
       "--json",
-      "workflowName,displayTitle,event,status,conclusion,url",
+      "workflowName,displayTitle,event,headBranch,status,conclusion,url",
     ];
     if (repo !== null) {
       args.push("--repo", repo);
@@ -1551,20 +1575,35 @@ const EXIT_CODES = {
   approval: 5,
 };
 
+const UNCOUNTED_GROUPS = [
+  {
+    kind: "update",
+    label: "UPDATE",
+    title: (summary) =>
+      `Dependabot update runs without a pass (${summary}). They do not test the commit, so they do not change the result:`,
+  },
+  {
+    kind: "analysis",
+    label: "ANALYSIS",
+    title: (summary) =>
+      `${ANALYSIS_WORKFLOW} runs without a result (${summary}). They are not required checks, so the wait does not include them:`,
+  },
+];
+
 /**
- * Print the Dependabot update runs without a pass. A pending run is in the
+ * Print the runs that do not count and have no pass. A pending run is in the
  * list too, because the wait can end before that run fails.
  */
-const reportUpdates = (updates, log) => {
-  const open = updates.filter(({ bucket }) => bucket !== PASS_BUCKET && bucket !== "skipping");
-  if (open.length === 0) {
-    return;
-  }
-  log(
-    `Dependabot update runs without a pass (${bucketSummary(open)}). They do not test the commit, so they do not change the result:`,
-  );
-  for (const { bucket, name, link } of open) {
-    log(`  UPDATE ${bucket.toUpperCase()}: ${name} ${link ?? ""}`.trimEnd());
+const reportUncounted = (uncounted, log) => {
+  const open = uncounted.filter(({ bucket }) => bucket !== PASS_BUCKET && bucket !== "skipping");
+  for (const { kind, label, title } of UNCOUNTED_GROUPS) {
+    const runs = open.filter((run) => run.kind === kind);
+    if (runs.length > 0) {
+      log(title(bucketSummary(runs)));
+    }
+    for (const { bucket, name, link } of runs) {
+      log(`  ${label} ${bucket.toUpperCase()}: ${name} ${link ?? ""}`.trimEnd());
+    }
   }
 };
 
@@ -1576,7 +1615,7 @@ export const reportChecks = (
   {
     status,
     checks,
-    updates = [],
+    uncounted = [],
     origin = "",
     head = "",
     error = "",
@@ -1625,7 +1664,7 @@ export const reportChecks = (
     const also = check.main === undefined ? "" : ` (also on ${base} ${shortSha(check.main)})`;
     log(`  ${check.bucket.toUpperCase()}${also}: ${check.name} ${check.link ?? ""}`.trimEnd());
   }
-  reportUpdates(updates, log);
+  reportUncounted(uncounted, log);
   if (mainError !== null) {
     warn(baseReadWarning({ base, baseKnown }, mainError));
   }

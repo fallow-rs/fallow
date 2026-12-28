@@ -349,7 +349,7 @@ npm run generate:contracts:check
 - **Commit linting**: `npm run commitlint -- --last --verbose` uses the same rule set as CI
 - **Signed commits**: `git commit -S` (or `git commit -S -s` to add the sign-off too)
 - **Sign-off**: `git commit -s` (see [Developer Certificate of Origin](#developer-certificate-of-origin))
-- Pre-commit hooks run `cargo fmt` and `cargo clippy` automatically
+- The pre-commit hook checks `cargo fmt`, and the pre-push hook runs `cargo clippy`
 
 ## Developer Certificate of Origin
 

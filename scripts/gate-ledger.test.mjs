@@ -324,6 +324,27 @@ test("a skipped hook or step shows as skipped, and does not cancel a receipt", a
   assert.deepEqual(repo.verdictOf("pre-push/js-lint"), ["skipped", null, "HK_SKIP_STEPS"]);
 });
 
+test("a note of a step goes in its line, and a gate with nothing to check is not required", async (t) => {
+  const repo = createCleanRepo(t);
+  const required = requiredGates(HK_PKL).length;
+  const note = (text) => `echo '${text}' >"$GATE_NOT_RUN.note"`;
+  await repo.push(note("reused the pass of tree 123"), [FMT]);
+  assert.deepEqual(repo.verdictOf(FMT), ["passed", 0, "reused the pass of tree 123"]);
+  assert.deepEqual(repo.receipts().summary, { required, passed: 1 });
+  const clippy = "pre-push/cargo-clippy";
+  await repo.push(`${note("no Rust input changed")}; sh scripts/hook-not-run.sh`, [clippy]);
+  assert.deepEqual(repo.verdictOf(clippy), ["not needed", 0, "no Rust input changed"]);
+  assert.deepEqual(repo.receipts().summary, { required: required - 1, passed: 1 });
+  await repo.push("exit 1", [clippy]);
+  assert.deepEqual(repo.verdictOf(clippy), ["failed", 1, ""]);
+  assert.deepEqual(repo.receipts().summary, { required, passed: 1 });
+  // A reason from a tree with other changes does not prove it for the commit.
+  const structure = "pre-push/cargo-fallow";
+  writeFileSync(join(repo.root, "untracked.txt"), "");
+  await repo.push(`${note("no Rust input changed")}; sh scripts/hook-not-run.sh`, [structure]);
+  assert.equal(repo.verdictOf(structure)[0], "not run");
+});
+
 test("a line without a tree state stays readable and is not a receipt", (t) => {
   const repo = createCleanRepo(t);
   const line = ["2026-12-28T03:00:00Z", FMT, repo.git("rev-parse", "HEAD"), "pass", "tree", ""];

@@ -3,7 +3,8 @@
 // agents and contributors whose hooks did not run.
 amends "package://github.com/jdx/hk/releases/download/v2.4.0/hk@2.4.0#/Config.pkl"
 
-// Files that can change the result of rustfmt, Clippy or the Miri cfg check.
+// Files that can change the result of rustfmt or Clippy. The pre-push hook also
+// reads this list, through scripts/lib/rust-inputs.mjs.
 local rustInputs = List(
   "**/*.rs",
   "**/Cargo.toml",
@@ -19,15 +20,14 @@ local cargoFmt = new Step {
   fix = "cargo fmt --all"
 }
 
-local clippyCommand = "cargo clippy --workspace --all-targets -- -D warnings"
-
-local cargoClippy = new Step {
-  check = clippyCommand
+// A Rust step of the pre-push hook. The script skips the command when no pushed
+// commit changes a Rust input against main, for example for a release tag, and
+// when the same command passed before with the same inputs. Without Node.js, the
+// command always runs. See docs/development/quality-gates.md#hook-parity.
+local function rustPush(command: String) = new Step {
+  check = "if command -v node >/dev/null 2>&1; then node scripts/hook-rust-push.mjs \(command); else \(command); fi"
+  stdin = "{{hook_stdin}}"
 }
-
-// A release pushes a tag on a commit of main, which CI already checked. The
-// script skips the slow Rust builds for such a push.
-local unlessTagPush = "sh scripts/hook-unless-tag-push.sh origin/main upstream/main --"
 
 // Append the result of a step to the local gate ledger. The trap keeps the
 // exit status of the check, also when the log write fails. The write runs in
@@ -54,7 +54,6 @@ local checks: Mapping<String, Hook> = new {
     stash = "none"
     steps {
       ["cargo-fmt"] = (cargoFmt) { glob = rustInputs }
-      ["cargo-clippy"] = (cargoClippy) { glob = rustInputs }
       ["typos"] {
         check = "if command -v typos >/dev/null 2>&1; then typos; else sh scripts/hook-tool-hint.sh typos; fi"
       }
@@ -152,25 +151,16 @@ local checks: Mapping<String, Hook> = new {
   // script does.
   ["pre-push"] {
     steps {
-      ["cargo-fmt"] = cargoFmt
-      ["cargo-clippy"] {
-        check = "\(unlessTagPush) \(clippyCommand)"
-        stdin = "{{hook_stdin}}"
-      }
-      // Same command as the required "Documentation" CI job. A broken
-      // intra-doc link passes fmt and Clippy.
-      ["cargo-doc"] {
-        check = "\(unlessTagPush) cargo doc --workspace --no-deps --document-private-items"
-        stdin = "{{hook_stdin}}"
-        env { ["RUSTDOCFLAGS"] = "-D warnings" }
-      }
+      ["cargo-fmt"] = rustPush("cargo fmt --all -- --check")
+      // Clippy runs here and in CI, not in the pre-commit hook, because it can
+      // take minutes. `cargo doc` runs in `verify:full` and in the required
+      // "Documentation" CI job.
+      ["cargo-clippy"] = rustPush("cargo clippy --workspace --all-targets -- -D warnings")
       // Same command as the required "Rust Structure" CI job: unused
       // dependencies and files, visibility, crate boundaries, complexity and
       // duplication, and the file-growth gate against the base branch. See
       // docs/development/quality-gates.md#rust-structure.
-      ["cargo-fallow"] {
-        check = "sh scripts/hook-cargo-fallow.sh origin/main upstream/main"
-      }
+      ["cargo-fallow"] = rustPush("sh scripts/hook-cargo-fallow.sh origin/main upstream/main")
       // Same rule as the "File length" step of the CI "Fallow Self Analysis"
       // job: a .mjs or .ts file over 2000 lines must not grow on the branch.
       ["file-length"] {

@@ -35,10 +35,11 @@ records the result of each step and each skip.
 
 hk runs the steps of a hook in parallel. A pre-commit step with a `glob` runs
 only when a staged file matches it, so a commit without Rust inputs skips
-`cargo fmt`, Clippy, the Miri cfg check and the Miri file system test check.
+`cargo fmt`, the Miri cfg check and the Miri file system test check.
 hk does not match deleted files, so a commit that only deletes a Rust file
-also skips them. The pre-push hook runs
-`cargo fmt` and Clippy with no glob and catches that case. A rebase applies
+also skips them. The pre-push hook reads the deleted files too and catches that
+case. Clippy can take minutes, so it runs in the pre-push hook and in CI, and
+not in the pre-commit hook. A rebase applies
 resolved conflicts without the pre-commit hook, so the pre-push hook also runs
 `npm run lint:js` and `npm run fmt:js:check` on every file in the JavaScript
 scopes. Like `cargo fmt`, this step checks the working tree, not only the
@@ -471,7 +472,6 @@ Pre-commit parity:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
 typos
 python3 scripts/scan-hidden-unicode.py --mode committed --staged
 sh scripts/check-conflict-markers.sh --staged
@@ -495,7 +495,7 @@ tool is installed, exactly as in the `hk.pkl` pre-commit hook. When `typos` or N
 is missing, the hook prints a hint with the version in `mise.toml`. The Miri cfg check
 runs only when staged files include a Rust file. The conflict-marker check fails
 when a staged line starts with `<<<<<<<`, `|||||||` or `>>>>>>>`; build such
-lines at runtime in tests. `cargo fmt` and Clippy run
+lines at runtime in tests. `cargo fmt` runs
 only when staged files include a Rust file or a Cargo, toolchain, rustfmt or
 Clippy config file. The file-size check runs only when staged files include a
 `.rs` file. The file-length check runs only when staged files include a `.mjs`
@@ -568,20 +568,63 @@ Pre-push parity:
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 sh scripts/hook-cargo-fallow.sh origin/main upstream/main
 sh scripts/hook-file-length.sh origin/main upstream/main
+npm run lint:js
+npm run fmt:js:check
 ```
 
-The `cargo doc` step is the same command as the required `Documentation` CI
-job. A broken intra-doc link passes fmt and clippy, so the hook catches it
-before the push. With no change the step takes under 1 s.
+The hook does not run `cargo doc`. The required `Documentation` CI job and
+`npm run verify:full` run it. A broken intra-doc link passes `cargo fmt` and
+Clippy, so run `cargo doc` by hand after a change of a doc comment.
 
-The hook skips Clippy and `cargo doc` when a push holds only tags, and each tag
-is on a commit that `origin/main` or `upstream/main` already has. CI checked
-those commits on their pull request. During a release, the GitHub Release must
-follow the tag without a long local build. Every other push runs both steps.
-`scripts/hook-unless-tag-push.sh` makes this decision.
+`scripts/hook-rust-push.mjs` runs the three Rust steps: `cargo-fmt`,
+`cargo-clippy` and `cargo-fallow`. It skips a step in two cases, and prints one
+line with the reason:
+
+- No pushed commit changes a Rust input against its merge base with the first
+  of `origin/main` and `upstream/main` that exists. The Rust inputs are the
+  `rust` path filter of `ci.yml`, the `rustInputs` list of `hk.pkl`, and the
+  extra list in `scripts/lib/rust-inputs.mjs`. The pushed commit gives the
+  first two lists. A release tag on a commit of `main` is one example, and a push
+  that only deletes a branch is another. During a release, the GitHub Release
+  must follow the tag without a long local build.
+- The same command passed before with the same inputs. See
+  [Reused passes](#reused-passes).
+
+The script runs the step when it cannot prove one of these cases, for example
+when no base ref exists. `hk run pre-push` gives no pushed commit, so it runs
+each step. A push with another commit than `HEAD` reuses no pass, because the
+steps check the tree of `HEAD`.
+
+### Reused passes
+
+`npm run verify:fast` and each push record a pass of `cargo-fmt`,
+`cargo-clippy` and `cargo-fallow`. The next push reuses it only when all of
+these inputs are the same:
+
+- the tree of `HEAD`, with no uncommitted and no untracked file;
+- the command and the merge base with the first of `origin/main` and
+  `upstream/main` that exists;
+- the versions of `rustc`, `cargo`, rustfmt, Clippy and `cargo-fallow`;
+- the Cargo config files of the repository, its parent folders and the Cargo
+  home folder;
+- the environment variables of Cargo, rustc, the C compiler and fallow, for
+  example `RUSTFLAGS`.
+
+A new commit message keeps the tree, so the push after an amended message
+reuses the pass. Run `verify:fast` after the commit: a run with uncommitted
+changes records no pass. `verify:fast` itself always runs its gates.
+
+The script records no pass when a tracked file changed during the run, also
+when somebody reverted that change. It reuses no pass when a file has the
+`assume-unchanged` or `skip-worktree` flag, when git ignores a tool config or a
+file in `crates/` that a gate can read, when no base ref exists, when `CLIPPY_CONF_DIR` is set, when a
+tool of the list is missing, or when a Cargo config file names other files with
+`include`, `paths` or `patch`.
+
+The passes are in the `gate-passes` folder of the git folder of the worktree.
+Delete that folder to run every step again.
 
 The `cargo-fallow` step runs the command of the required `Rust Structure` CI
 job. See [Rust structure](#rust-structure). Like the CI job, it passes
@@ -646,7 +689,7 @@ after the reset: it continues with the days that are not in the cache. Use
 Each step in `hk.pkl` and each guard of this repository adds one line to
 `gate-ledger/log.tsv` in the git common directory. git does not track the
 file, and it stays on the machine. You can delete it at any time. The fields
-have tabs between them: time, gate, commit, result, worktree folder, skip
+have tabs between them: time, gate, commit, result, worktree folder,
 reason, tree state and exit status. A line from an older checkout has no tree
 state and no exit status. The log reads no file. It holds a command only when
 `scripts/gate-run.sh` started that command, and then with all its arguments.
@@ -704,9 +747,10 @@ The script prints each `pre-push` step in the `hk.pkl` of the commit, and each
 
 | Result | Meaning |
 | --- | --- |
-| `passed` | The last run on this commit ended with exit status 0. |
+| `passed` | The last run on this commit ended with exit status 0. The detail names the tree when the push [reused a pass](#reused-passes). |
 | `failed` | The last run on this commit ended with another exit status. |
 | `skipped` | No run on this commit counts, and a skip flag skipped the gate. The detail shows the flag and the note. |
+| `not needed` | The commit changes no input of the gate, so the push skipped it. The detail shows the base branch. The gate then does not count as required. |
 | `not run` | No run on this commit counts, or the last one ended with the status of a signal. The detail shows the reason. |
 
 These rules apply:
@@ -714,8 +758,10 @@ These rules apply:
 - A run counts only when the tree was clean, also of untracked files, when the
   gate started and when it ended. The commit must be the same at both times.
 - A run on another commit does not count, also when both commits have the same
-  tree. The `cargo-fallow` and `file-length` steps compare the commit with the
-  base branch, so a rebase can change their result.
+  tree. A push of the new commit then [reuses the pass](#reused-passes) of a
+  Rust step, and adds a line for the new commit. The `cargo-fallow` and
+  `file-length` steps compare the commit with the base branch, so a rebase can
+  change their result.
 - Only the `pre-push` steps need a receipt. They run on a commit that exists,
   and a CI job repeats each of them. A `pre-commit` or `commit-msg` step runs
   before the commit exists, so it cannot give a receipt.
@@ -759,7 +805,7 @@ branches do this, and few others.
 
 | Group | Pull requests |
 | --- | --- |
-| `complete` | Each required gate has a `passed` receipt for the commit. |
+| `complete` | Each required gate has a `passed` receipt for the commit. A `not needed` gate is not required. |
 | `incomplete` | The log has a `pre-push` line for the commit, but the set is not complete. |
 | `none` | The log has no `pre-push` line for the commit. Dependabot and contributors are in this group. |
 | `others` | The sum of `incomplete` and `none`. |
@@ -865,9 +911,9 @@ pre-push step and `npm run verify:fast` run the same command:
 cargo fallow check --baseline cargo-fallow-baseline.json --fail-on-issues
 ```
 
-The CI job and the pre-push step also pass `--base` with the base branch, so
-they enforce the file-growth gate. `npm run verify:fast` checks file growth
-in its separate `Large file growth` step.
+All three also pass `--base` with the base branch, so they enforce the
+file-growth gate. The pre-push step and `npm run verify:fast` do this through
+`scripts/hook-cargo-fallow.sh`.
 
 The required CI job stays present on every pull request. Its
 `scripts/rust-structure-inputs.mjs` detector reads the complete merge-base
@@ -881,8 +927,9 @@ All other paths run analysis, including Rust source anywhere, crate and fuzz
 workspaces, manifests and locks, Cargo configuration, the baseline, toolchain,
 workflow and detector changes. Empty diffs, missing commits, mismatched
 checkouts, unknown change statuses and failed detection also run analysis.
-Every push to `main`, including release commits, runs analysis. Local gates
-always run the full command. CI requests JSON output to avoid the action's
+Every push to `main`, including release commits, runs analysis. `verify:fast`
+always runs the full command. The pre-push step uses the rules of
+[Hook parity](#hook-parity). CI requests JSON output to avoid the action's
 additional human-output analysis pass. With `sarif-output: when-needed`,
 a clean check also skips unused SARIF generation. Findings, warnings and
 failures retain SARIF diagnostics.
