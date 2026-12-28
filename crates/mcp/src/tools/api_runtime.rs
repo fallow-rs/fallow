@@ -716,6 +716,10 @@ mod tests {
         while abandoned.saturated() && tokio::time::Instant::now() < give_up_at {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        assert!(
+            !abandoned.saturated(),
+            "the stopped worker releases its slot"
+        );
     }
 
     /// Run `call` with a worker that waits for its own token and reports
@@ -757,10 +761,6 @@ mod tests {
         assert_eq!(err.context.as_deref(), Some("analyze"));
         assert!(seen, "the deadline must set the call's cancellation token");
         wait_until_drained(&ABANDONED).await;
-        assert!(
-            !ABANDONED.saturated(),
-            "the stopped worker releases its slot"
-        );
     }
 
     #[tokio::test]
@@ -789,6 +789,8 @@ mod tests {
             let err = result.expect_err("timeout should be structured error");
             assert!(err.message.contains(expected), "{}", err.message);
             assert!(!gate.begin_writes(), "no write starts after the answer");
+            // The worker can report the stop before it drops `ApiCallCompletion`.
+            wait_until_drained(&ABANDONED).await;
         }
     }
 
@@ -851,7 +853,6 @@ mod tests {
             "the request cancellation must reach the analysis token"
         );
         wait_until_drained(&ABANDONED).await;
-        assert!(!ABANDONED.saturated());
     }
 
     #[tokio::test]

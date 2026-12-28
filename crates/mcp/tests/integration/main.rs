@@ -65,3 +65,34 @@ fn fallow_binary() -> PathBuf {
     );
     path
 }
+
+fn install_stub_gh(bin_dir: &Path) -> PathBuf {
+    #[cfg(unix)]
+    fallow_engine::stub_executable::write_stub_executable(
+        &bin_dir.join("gh"),
+        r#"#!/bin/sh
+set -e
+cd "${0%/*}"
+printf '%s\n' "$*" >> gh-invocations.log
+/bin/cat > gh-body.md
+echo 'https://github.com/fallow-rs/fallow/issues/4242'
+"#,
+    );
+    // Rust resolves `Command::new("gh")` to `gh.exe` on Windows.
+    #[cfg(windows)]
+    {
+        let Some(manifest_dir) = std::env::var_os("CARGO_MANIFEST_DIR") else {
+            panic!("Cargo must set CARGO_MANIFEST_DIR");
+        };
+        let result = std::process::Command::new("rustc")
+            .arg(Path::new(&manifest_dir).join("tests/fixtures/gh.rs"))
+            .arg("-o")
+            .arg(bin_dir.join("gh.exe"))
+            .status();
+        assert!(
+            matches!(result, Ok(status) if status.success()),
+            "cannot compile gh.exe: {result:?}"
+        );
+    }
+    bin_dir.join("gh-invocations.log")
+}

@@ -13,23 +13,17 @@
 //! - a client without form elicitation starts zero `gh` processes and receives
 //!   the prefilled `new_issue_url`.
 
-#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
-#[cfg(unix)]
-use std::path::{Path, PathBuf};
-#[cfg(unix)]
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
-#[cfg(unix)]
 use std::sync::mpsc::{self, Receiver};
-#[cfg(unix)]
 use std::thread;
-#[cfg(unix)]
 use std::time::Duration;
 
-#[cfg(unix)]
+use super::install_stub_gh;
+
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[cfg(unix)]
 struct McpClient {
     child: Child,
     stdin: ChildStdin,
@@ -37,22 +31,11 @@ struct McpClient {
     next_id: u64,
 }
 
-#[cfg(unix)]
 impl McpClient {
     fn start(bin_dir: &Path, home: &Path) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fallow-mcp"));
-        // Put the stub `gh` first on PATH while keeping standard tools for `/bin/sh`.
-        let path_env = match std::env::var_os("PATH") {
-            Some(existing) => {
-                let mut joined = std::ffi::OsString::from(bin_dir.as_os_str());
-                joined.push(":");
-                joined.push(existing);
-                joined
-            }
-            None => std::ffi::OsString::from(bin_dir.as_os_str()),
-        };
         command
-            .env("PATH", path_env)
+            .env("PATH", bin_dir)
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("FALLOW_TELEMETRY_DISABLED", "1")
@@ -151,7 +134,6 @@ impl McpClient {
     }
 }
 
-#[cfg(unix)]
 impl Drop for McpClient {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -159,19 +141,13 @@ impl Drop for McpClient {
     }
 }
 
-#[cfg(unix)]
-fn install_stub_gh(bin_dir: &Path) -> PathBuf {
-    let log_path = bin_dir.join("gh-invocations.log");
-    let gh_path = bin_dir.join("gh");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho 'https://github.com/fallow-rs/fallow/issues/4242'\n",
-        log_path.display()
-    );
-    fallow_engine::stub_executable::write_stub_executable(&gh_path, &script);
-    log_path
+fn assert_gh_body(bin: &Path, expected: &str) {
+    let path = bin.join("gh-body.md");
+    let sent = std::fs::read_to_string(&path).expect("the stub recorded the issue body");
+    assert_eq!(sent, expected);
+    std::fs::remove_file(path).expect("each submission must supply its own body");
 }
 
-#[cfg(unix)]
 fn gh_invocations(log_path: &Path) -> Vec<String> {
     match std::fs::read_to_string(log_path) {
         Ok(content) => content
@@ -183,7 +159,6 @@ fn gh_invocations(log_path: &Path) -> Vec<String> {
     }
 }
 
-#[cfg(unix)]
 fn body(response: &serde_json::Value) -> serde_json::Value {
     let text = response["result"]["content"][0]["text"]
         .as_str()
@@ -191,7 +166,6 @@ fn body(response: &serde_json::Value) -> serde_json::Value {
     serde_json::from_str(text).unwrap_or_else(|err| panic!("invalid JSON body: {err}\n{text}"))
 }
 
-#[cfg(unix)]
 fn assert_inline_feedback_confirmation(
     bin: &Path,
     home: &Path,
@@ -295,7 +269,6 @@ fn assert_inline_feedback_confirmation(
     assert_eq!(gh_invocations(log_path).len(), 2);
 }
 
-#[cfg(unix)]
 fn submit_feedback_args(digest: &str) -> serde_json::Value {
     serde_json::json!({
         "message": "Export check flagged a used helper",
@@ -305,7 +278,6 @@ fn submit_feedback_args(digest: &str) -> serde_json::Value {
     })
 }
 
-#[cfg(unix)]
 #[test]
 fn feedback_submit_asks_the_person() {
     let bin = tempfile::tempdir().expect("bin dir");
@@ -385,6 +357,11 @@ fn feedback_submit_asks_the_person() {
     let invocations = gh_invocations(&log_path);
     assert_eq!(invocations.len(), 1, "expected 1 gh start: {invocations:?}");
     assert!(invocations[0].contains("issue create"), "{invocations:?}");
+    assert!(invocations[0].ends_with("--body-file -"), "{invocations:?}");
+    let expected_body = preview_body["feedback"]["body"]
+        .as_str()
+        .expect("preview body");
+    assert_gh_body(bin.path(), expected_body);
     drop(client);
 
     // 2. Protocol 2026-07-28 (`input_required` route).
@@ -395,9 +372,9 @@ fn feedback_submit_asks_the_person() {
         &digest,
         &expected_title,
     );
+    assert_gh_body(bin.path(), expected_body);
 }
 
-#[cfg(unix)]
 #[test]
 fn feedback_submit_without_elicitation_starts_no_process() {
     let bin = tempfile::tempdir().expect("bin dir");
