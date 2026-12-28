@@ -66,7 +66,7 @@ where
         abandoned: &ABANDONED_API_CALLS,
         concurrency: call_concurrency(),
     };
-    run_api_call(call, task).await
+    Box::pin(run_api_call(call, task)).await
 }
 
 /// A fresh cancellation token for one typed call.

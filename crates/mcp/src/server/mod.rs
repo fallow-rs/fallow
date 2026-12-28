@@ -285,54 +285,57 @@ impl FallowMcp {
             args.remove("summary");
         }
         crate::tools::PRESENTATION
-            .scope(presentation, async move {
-                match (name, kind) {
-                    ("analyze", "combined") => with_mixed_root_warning(
-                        root.as_deref(),
-                        crate::tools::run_combined_tool(args).await,
-                    ),
-                    ("analyze", "dead-code") => invoke!(run_analyze),
-                    ("analyze", "architecture") => invoke!(check_architecture),
-                    ("analyze", "duplication") => invoke!(find_duplication),
-                    ("analyze", "health") => invoke!(check_health),
-                    ("analyze", "flags") => invoke!(feature_flags),
-                    ("audit", "report") => invoke!(run_audit),
-                    ("audit", "brief") => invoke!(audit_brief),
-                    ("audit", "decision-surface") => invoke!(decision_surface),
-                    ("inspect", "target") => invoke!(inspect_target),
-                    ("inspect", "file") => invoke!(trace_file),
-                    ("inspect", "export") => invoke!(trace_export),
-                    ("inspect", "impact-closure") => invoke!(impact_closure),
-                    ("inspect", "query") => invoke!(graph_query),
-                    ("trace", "symbol") => invoke!(trace_symbol),
-                    ("trace", "import-path") => invoke!(trace_import_path),
-                    ("trace", "dependency") => invoke!(trace_dependency),
-                    ("trace", "clone") => invoke!(trace_clone),
-                    ("trace", "error") => invoke!(trace_error),
-                    ("trace", "symbol-impact") => invoke!(symbol_impact),
-                    ("explain", "") => invoke!(fallow_explain),
-                    ("security", "") => invoke!(security_candidates),
-                    ("mutation", "plan") => invoke!(mutation_plan),
-                    ("mutation", "inspect") => invoke!(mutation_inspect),
-                    ("mutation", "tasks") => invoke!(mutation_tasks),
-                    ("similar_code", "find") => invoke!(find_similar_code),
-                    ("similar_code", "inspect") => invoke!(inspect_similar_code),
-                    ("coverage", "summary") => invoke!(check_runtime_coverage),
-                    ("coverage", "hot-paths") => invoke!(get_hot_paths),
-                    ("coverage", "blast-radius") => invoke!(get_blast_radius),
-                    ("coverage", "importance") => invoke!(get_importance),
-                    ("coverage", "cleanup-candidates") => invoke!(get_cleanup_candidates),
-                    ("coverage", "cloud-context") => invoke!(get_cloud_runtime_context),
-                    ("coverage", "cloud-review-packet") => invoke!(get_cloud_review_packet),
-                    ("coverage", "cloud-deployment-changes") => {
-                        invoke!(get_cloud_deployment_changes)
+            .scope(
+                presentation,
+                Box::pin(async move {
+                    match (name, kind) {
+                        ("analyze", "combined") => with_mixed_root_warning(
+                            root.as_deref(),
+                            crate::tools::run_combined_tool(args).await,
+                        ),
+                        ("analyze", "dead-code") => invoke!(run_analyze),
+                        ("analyze", "architecture") => invoke!(check_architecture),
+                        ("analyze", "duplication") => invoke!(find_duplication),
+                        ("analyze", "health") => invoke!(check_health),
+                        ("analyze", "flags") => invoke!(feature_flags),
+                        ("audit", "report") => invoke!(run_audit),
+                        ("audit", "brief") => invoke!(audit_brief),
+                        ("audit", "decision-surface") => invoke!(decision_surface),
+                        ("inspect", "target") => invoke!(inspect_target),
+                        ("inspect", "file") => invoke!(trace_file),
+                        ("inspect", "export") => invoke!(trace_export),
+                        ("inspect", "impact-closure") => invoke!(impact_closure),
+                        ("inspect", "query") => invoke!(graph_query),
+                        ("trace", "symbol") => invoke!(trace_symbol),
+                        ("trace", "import-path") => invoke!(trace_import_path),
+                        ("trace", "dependency") => invoke!(trace_dependency),
+                        ("trace", "clone") => invoke!(trace_clone),
+                        ("trace", "error") => invoke!(trace_error),
+                        ("trace", "symbol-impact") => invoke!(symbol_impact),
+                        ("explain", "") => invoke!(fallow_explain),
+                        ("security", "") => invoke!(security_candidates),
+                        ("mutation", "plan") => invoke!(mutation_plan),
+                        ("mutation", "inspect") => invoke!(mutation_inspect),
+                        ("mutation", "tasks") => invoke!(mutation_tasks),
+                        ("similar_code", "find") => invoke!(find_similar_code),
+                        ("similar_code", "inspect") => invoke!(inspect_similar_code),
+                        ("coverage", "summary") => invoke!(check_runtime_coverage),
+                        ("coverage", "hot-paths") => invoke!(get_hot_paths),
+                        ("coverage", "blast-radius") => invoke!(get_blast_radius),
+                        ("coverage", "importance") => invoke!(get_importance),
+                        ("coverage", "cleanup-candidates") => invoke!(get_cleanup_candidates),
+                        ("coverage", "cloud-context") => invoke!(get_cloud_runtime_context),
+                        ("coverage", "cloud-review-packet") => invoke!(get_cloud_review_packet),
+                        ("coverage", "cloud-deployment-changes") => {
+                            invoke!(get_cloud_deployment_changes)
+                        }
+                        ("project", "info") => invoke!(project_info),
+                        ("project", "boundaries") => invoke!(list_boundaries),
+                        ("project", "suppressions") => invoke!(list_suppressions),
+                        _ => Ok(invalid("Unknown operation.")),
                     }
-                    ("project", "info") => invoke!(project_info),
-                    ("project", "boundaries") => invoke!(list_boundaries),
-                    ("project", "suppressions") => invoke!(list_suppressions),
-                    _ => Ok(invalid("Unknown operation.")),
-                }
-            })
+                }),
+            )
             .await
     }
     async fn audit_brief(
