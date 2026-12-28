@@ -14,8 +14,8 @@ use rustc_hash::FxHashMap;
 use super::bin_scripts::BinScripts;
 use super::hidden_dir_scope::HiddenDirScope;
 use super::source_partition::{
-    ProductionExcludeProbe, SizedFile, is_declaration_file, partition_by_size,
-    partition_minified_generated_js, report_skipped_large_files,
+    ExcludedWalkLocal, ExcludedWalkShared, ProductionExcludeProbe, ProductionExcludedSources,
+    SizedFile, partition_by_size, partition_minified_generated_js, report_skipped_large_files,
 };
 use super::walk_types::{walk_file_types, walk_skips_file};
 use super::{ALLOWED_HIDDEN_DIRS, SCRIPT_SCOPE_DENYLIST, should_emit_note_once};
@@ -200,61 +200,6 @@ const LARGE_FILE_NOTE_BYTES: u64 = 4 * 1024 * 1024;
 /// `0.0 MB` entries that would otherwise pad the list once it fires, keeping the
 /// named files to plausible memory contributors.
 const NOTE_FILE_FLOOR_BYTES: u64 = 256 * 1024;
-
-/// Minimum size for content-shape based minified-bundle skipping. Smaller
-/// one-line files can be hand-written utilities, while multi-MB one-line JS is
-/// generated output in practice.
-const MINIFIED_FILE_SKIP_BYTES: u64 = 1024 * 1024;
-
-/// Number of bytes inspected when deciding whether a large JS file is minified.
-const MINIFIED_SAMPLE_BYTES: usize = 256 * 1024;
-
-/// A single line this long in a multi-MB JS file is treated as generated
-/// minified output. This avoids parsing assets that can expand to huge ASTs.
-const MINIFIED_LONG_LINE_BYTES: usize = 128 * 1024;
-
-fn is_plain_js_file(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|ext| ext.to_str()),
-        Some("js" | "mjs" | "cjs")
-    )
-}
-
-fn has_minified_line_shape(path: &Path) -> bool {
-    use std::io::Read;
-
-    let Ok((mut file, _)) = fallow_io::read_guard::open_regular_file(path) else {
-        return false;
-    };
-    let mut sample = vec![0; MINIFIED_SAMPLE_BYTES];
-    let Ok(len) = file.read(&mut sample) else {
-        return false;
-    };
-    sample.truncate(len);
-    if sample.is_empty() {
-        return false;
-    }
-
-    let mut current_line = 0usize;
-    for byte in sample {
-        if byte == b'\n' || byte == b'\r' {
-            current_line = 0;
-            continue;
-        }
-        current_line += 1;
-        if current_line >= MINIFIED_LONG_LINE_BYTES {
-            return true;
-        }
-    }
-    false
-}
-
-pub(super) fn is_probably_minified_generated_js(path: &Path, size_bytes: u64) -> bool {
-    size_bytes >= MINIFIED_FILE_SKIP_BYTES
-        && is_plain_js_file(path)
-        && !is_declaration_file(path)
-        && has_minified_line_shape(path)
-}
 
 /// Render a byte count as a megabyte figure with one decimal place.
 fn format_size_mb(bytes: u64) -> String {
@@ -730,6 +675,8 @@ struct FileVisitor<'a> {
     prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
     prod_shared: &'a Mutex<Vec<SizedFile>>,
     prod_local: Vec<SizedFile>,
+    excluded_walk_shared: &'a ExcludedWalkShared,
+    excluded_walk_local: ExcludedWalkLocal,
 }
 
 impl FileVisitor<'_> {
@@ -797,9 +744,6 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
             .production_excludes
             .as_ref()
             .is_some_and(|excludes| excludes.is_match(relative));
-        if production_excluded && self.prod_probe.is_none() {
-            return ignore::WalkState::Continue;
-        }
         if self.ignore_patterns.has_exceptions()
             && is_under_exception_only_hidden_dir(self.root, entry.path(), self.hidden_dir_scopes)
             && !self.ignore_patterns.is_lifted(relative)
@@ -826,19 +770,21 @@ impl ignore::ParallelVisitor for FileVisitor<'_> {
         } else {
             None
         };
+        let is_source = !ignored
+            && (has_source_extension(entry.path())
+                || self.bin_scripts.admits(relative)
+                || self.markdown.rule(entry.path()).is_some());
         if production_excluded {
             if let Some(probe) = self.prod_probe {
-                let size = symlink_info.map(|(_, size)| size);
+                let size = symlink_info.as_ref().map(|(_, size)| *size);
                 self.prod_local
                     .extend(probe.collect(&entry, relative, self.bin_scripts, size));
             }
+            self.excluded_walk_local
+                .record_entry(&entry, is_source, symlink_info);
             return ignore::WalkState::Continue;
         }
-        if !ignored
-            && (has_source_extension(entry.path())
-                || self.bin_scripts.admits(relative)
-                || self.markdown.rule(entry.path()).is_some())
-        {
+        if is_source {
             let size_bytes = super::walk_types::record_source_entry_size(
                 &entry,
                 symlink_info,
@@ -874,6 +820,8 @@ impl Drop for FileVisitor<'_> {
             let mut shared = self.prod_shared.lock().expect("prod lock");
             shared.append(&mut self.prod_local);
         }
+        self.excluded_walk_local
+            .flush_into(self.excluded_walk_shared);
         if !self.excluded_local.is_empty() {
             let mut shared = self.excluded_shared.lock().expect("exclusion lock");
             for (index, tally) in std::mem::take(&mut self.excluded_local) {
@@ -899,6 +847,7 @@ struct FileVisitorBuilder<'a> {
     excluded_shared: &'a Mutex<ExclusionTally>,
     prod_probe: Option<&'a ProductionExcludeProbe<'a>>,
     prod_shared: &'a Mutex<Vec<SizedFile>>,
+    excluded_walk_shared: &'a ExcludedWalkShared,
 }
 
 impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
@@ -924,6 +873,8 @@ impl<'s> ignore::ParallelVisitorBuilder<'s> for FileVisitorBuilder<'s> {
             prod_probe: self.prod_probe,
             prod_shared: self.prod_shared,
             prod_local: Vec::new(),
+            excluded_walk_shared: self.excluded_walk_shared,
+            excluded_walk_local: ExcludedWalkLocal::new(),
         })
     }
 }
@@ -1133,6 +1084,9 @@ pub struct DiscoveredSources {
     pub diagnostics: Vec<WorkspaceDiagnostic>,
     /// Symlink canonicalization state recorded during source discovery.
     pub symlinks: DiscoveredSymlinks,
+    /// Files skipped only because production mode was active, when production
+    /// mode ran.
+    pub production_excluded: Option<ProductionExcludedSources>,
 }
 
 /// [`discover_files_and_config_candidates`] plus the source-discovery
@@ -1145,10 +1099,6 @@ pub struct DiscoveredSources {
 /// # Panics
 ///
 /// Panics if the file type glob or progress template is invalid (compile-time constants).
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "file count is bounded by project size, well under u32::MAX"
-)]
 #[expect(clippy::expect_used, reason = "the collector lock must remain usable")]
 pub fn discover_files_config_candidates_and_diagnostics(
     config: &ResolvedConfig,
@@ -1173,6 +1123,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
     let config_collected: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
     let excluded_collected: Mutex<ExclusionTally> = Mutex::new(ExclusionTally::default());
     let prod_collected: Mutex<Vec<SizedFile>> = Mutex::new(Vec::new());
+    let excluded_walk_shared = ExcludedWalkShared::new();
     let prod_probe = ProductionExcludeProbe::new(config);
     let mut visitor_builder = FileVisitorBuilder {
         root: &config.root,
@@ -1189,6 +1140,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
         excluded_shared: &excluded_collected,
         prod_probe: prod_probe.as_ref(),
         prod_shared: &prod_collected,
+        excluded_walk_shared: &excluded_walk_shared,
     };
     walk_builder.build_parallel().visit(&mut visitor_builder);
     config.ignore_patterns.mark_walked();
@@ -1260,16 +1212,7 @@ pub fn discover_files_config_candidates_and_diagnostics(
             .collect(),
     );
 
-    let files: Vec<DiscoveredFile> = kept
-        .into_iter()
-        .enumerate()
-        .map(|(idx, (path, size_bytes))| DiscoveredFile {
-            id: FileId(idx as u32),
-            path,
-            size_bytes,
-        })
-        .collect();
-
+    let files = assign_file_ids(kept);
     note_largest_files(config, &files);
 
     DiscoveredSources {
@@ -1277,7 +1220,21 @@ pub fn discover_files_config_candidates_and_diagnostics(
         config_candidates,
         diagnostics,
         symlinks,
+        production_excluded: production_excludes
+            .is_some()
+            .then(|| excluded_walk_shared.into_sources()),
     }
+}
+
+fn assign_file_ids(kept: Vec<SizedFile>) -> Vec<DiscoveredFile> {
+    kept.into_iter()
+        .enumerate()
+        .map(|(idx, (path, size_bytes))| DiscoveredFile {
+            id: FileId(idx as u32),
+            path,
+            size_bytes,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1285,6 +1242,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::MAIN_SEPARATOR;
 
+    use super::super::source_partition::{MINIFIED_FILE_SKIP_BYTES, is_declaration_file};
     use super::*;
 
     /// Issue #2638: the anchor a directory-shaped built-in reports is the

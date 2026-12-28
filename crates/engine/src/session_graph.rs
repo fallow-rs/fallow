@@ -404,6 +404,57 @@ pub fn collect_file_hashes(
         .collect()
 }
 
+pub fn finalize_pipeline_results(
+    config: &ResolvedConfig,
+    discovery: &crate::discover::AnalysisDiscovery,
+    modules: &[ModuleInfo],
+    resolved: &[fallow_graph::resolve::ResolvedModule],
+    graph: &RetainedModuleGraph,
+    results: &mut fallow_types::results::AnalysisResults,
+) {
+    results.shared_state =
+        crate::shared_state::inventory(config, modules, resolved, graph.as_graph());
+    if let Some(inventory) = &mut results.shared_state {
+        inventory.complete &= modules.len() == discovery.files().len()
+            && crate::shared_state::sources_complete(config, discovery);
+    }
+    // Stamp ids on the full set, before any filter removes a finding.
+    crate::dead_code::stamp_finding_ids(results, &config.root);
+    // Security ids too, so every surface reads the id this pipeline set.
+    crate::security::stamp_security_finding_ids(results, &config.root);
+    crate::dead_code::filter_configured_ignored_findings(results, config);
+}
+
+pub fn analyze_dead_code_with_parse_result_from_config(
+    config: &ResolvedConfig,
+    modules: &[ModuleInfo],
+) -> EngineResult<DeadCodeAnalysisArtifacts> {
+    let (workspaces, _diagnostics, workspaces_ms) =
+        crate::project_config::collect_workspace_metadata(config)?;
+    let discovery = crate::discover::prepare_analysis_discovery_with_workspaces(
+        config,
+        &workspaces,
+        workspaces_ms,
+    );
+    let read_scopes = core_backend::begin_analysis_read_scopes();
+    crate::session::run_engine_owned_dead_code_pipeline(
+        crate::session::EngineDeadCodePipelineInput {
+            read_scopes: &read_scopes,
+            config,
+            discovery: &discovery,
+            prelude: None,
+            modules: std::sync::Arc::from(modules),
+            metrics: crate::session::reused_parse_metrics(),
+            collect_usages: true,
+            graph: GraphChoice::WithTrace,
+            retain_modules: false,
+            retain_files: false,
+            cancellation: None,
+        },
+    )
+    .map(SharedDeadCodeAnalysisArtifacts::into_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use fallow_config::ResolvedConfigFlags;

@@ -131,6 +131,9 @@ pub fn pipeline_span_tree(input: SpanTreeInput<'_>) -> Vec<PipelineSpan> {
     tree.push("resolve_imports", Some("pipeline"), t.resolve_imports_ms);
     tree.push("build_graph", Some("pipeline"), t.build_graph_ms);
     tree.push("analyze", Some("pipeline"), t.analyze_ms);
+    if let Some(test_side_scan_ms) = t.test_side_scan_ms {
+        tree.push("test_side_scan", Some("pipeline"), test_side_scan_ms);
+    }
 
     if let Some(duplication_ms) = t.duplication_ms {
         let parent = input.process.map(|_| "process");
@@ -219,6 +222,7 @@ mod tests {
             resolve_imports_ms: 8.0,
             build_graph_ms: 2.0,
             analyze_ms: 10.0,
+            test_side_scan_ms: None,
             duplication_ms,
             total_ms: 35.0,
             counters: PipelineCounters::default(),
@@ -357,5 +361,24 @@ mod tests {
             .map(|span| span.name)
             .collect();
         assert_eq!(concurrent, ["parse_extract", "entry_points"]);
+    }
+
+    #[test]
+    fn test_side_scan_sits_under_pipeline_when_present() {
+        let mut t = timings(None);
+        t.test_side_scan_ms = Some(14.5);
+        let tree = pipeline_span_tree(SpanTreeInput {
+            timings: &t,
+            process: None,
+            duplication_concurrent: false,
+        });
+        assert_well_formed(&tree);
+        let scan = tree
+            .iter()
+            .find(|span| span.name == "test_side_scan")
+            .expect("test_side_scan span");
+        assert_eq!(scan.parent, Some("pipeline"));
+        assert!(!scan.concurrent);
+        assert!((scan.ms - 14.5).abs() < f64::EPSILON);
     }
 }

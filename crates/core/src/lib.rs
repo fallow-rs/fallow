@@ -65,8 +65,9 @@ mod test_config;
 pub mod test_side;
 pub mod trace_context;
 pub use delta_resolve::{
-    OwnedDeadCodePreludeParts, resolve_dead_code_delta_imports,
-    resolve_dead_code_imports_capturing_delta,
+    OwnedDeadCodePreludeParts, build_dead_code_graph_without_cache,
+    can_reuse_production_resolutions, resolve_dead_code_delta_imports,
+    resolve_dead_code_imports_capturing_delta, resolve_dead_code_subset_imports,
 };
 pub use fallow_graph::cache as graph_cache;
 pub use fallow_graph::graph;
@@ -281,6 +282,12 @@ impl DeadCodeEntryPoints {
     pub fn all(&self) -> &[discover::EntryPoint] {
         &self.inner.entry_points.all
     }
+
+    /// Files excluded by production-mode support-only rules.
+    #[must_use]
+    pub fn production_excluded(&self) -> &[std::path::PathBuf] {
+        self.inner.entry_points.production_excluded()
+    }
 }
 
 /// Import-resolution result for an engine-owned dead-code pipeline.
@@ -376,7 +383,7 @@ pub fn build_dead_code_graph(
     modules: &[extract::ModuleInfo],
 ) -> DeadCodeGraphRun {
     let shared = prelude.shared_input();
-    let graph = build_analysis_graph_timed(&shared, project, &entry_points.inner, modules);
+    let graph = build_analysis_graph_timed(&shared, project, &entry_points.inner, modules, true);
     DeadCodeGraphRun {
         graph: graph.graph,
         elapsed_ms: graph.elapsed_ms,
@@ -537,6 +544,7 @@ fn build_analysis_graph_timed(
     project: &mut resolve::ResolvedProject,
     entry_points: &TimedEntryPoints,
     modules: &[extract::ModuleInfo],
+    store_cache: bool,
 ) -> TimedGraph {
     let t = Instant::now();
     input.progress.set_stage("building module graph...");
@@ -558,6 +566,7 @@ fn build_analysis_graph_timed(
         declaration_seeding: &declaration_seeding,
         extra_consumer_checked: &entry_points.contract_consumer_only_files,
         excluded: &excluded,
+        store_cache,
     });
     let bins = &input.plugin_result.dependency_binaries;
     credit_tool_packages(&mut graph, modules, bins, input.workspaces, &excluded);
@@ -675,6 +684,8 @@ struct BuildAnalysisGraphInput<'a> {
     /// See [`production_scope`]. The cached resolver payload keeps these
     /// modules intact; the graph and the detectors see them inert.
     excluded: &'a FxHashSet<discover::FileId>,
+    /// False disables persisting the graph cache even when caching is enabled.
+    store_cache: bool,
 }
 
 /// Build the analysis graph and persist it for the next identical run.
@@ -689,7 +700,7 @@ struct BuildAnalysisGraphInput<'a> {
 fn build_analysis_graph(
     input: &mut BuildAnalysisGraphInput<'_>,
 ) -> (graph::ModuleGraph, Option<GraphCacheSkip>) {
-    let caching_enabled = !input.config.no_cache();
+    let caching_enabled = input.store_cache && !input.config.no_cache();
     let current_manifest = caching_enabled.then(|| {
         build_graph_cache_manifest(&GraphCacheManifestInput {
             config: input.config,
