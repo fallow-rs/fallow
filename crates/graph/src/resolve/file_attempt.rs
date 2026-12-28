@@ -74,7 +74,8 @@ pub(super) fn resolve_file_with_tsconfig_fallback(
     if lookup != StyleLookup::Script {
         return match resolve_file_with_resolver_and_tsconfig_fallback(
             ctx,
-            ctx.resolver,
+            ctx.style_resolvers
+                .fallback(ctx.resolver, lookup, specifier),
             from_file,
             specifier,
         ) {

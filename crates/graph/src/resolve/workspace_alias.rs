@@ -407,6 +407,7 @@ mod tests {
             "development".to_string(),
             "import".to_string(),
             "default".to_string(),
+            "types".to_string(),
         ];
         let resolver = crate::read_trace::Resolver::new(oxc_resolver::ResolveOptions::default());
         let script_resolver = crate::resolve::specifier::create_script_resolver(&resolver);
@@ -449,11 +450,17 @@ mod tests {
         const SASS: Option<FileId> = Some(FileId(2));
         const CSS: Option<FileId> = Some(FileId(3));
         const PARTIAL: Option<FileId> = Some(FileId(4));
-        let files: Vec<(PathBuf, FileId)> = ["index.js", "theme.scss", "theme.css", "_grid.scss"]
-            .iter()
-            .zip(1..)
-            .map(|(file, id)| (Path::new("/repo/packages/styles").join(file), FileId(id)))
-            .collect();
+        let files: Vec<(PathBuf, FileId)> = [
+            "index.js",
+            "theme.scss",
+            "theme.css",
+            "_grid.scss",
+            "reset.d.ts",
+        ]
+        .iter()
+        .zip(1..)
+        .map(|(file, id)| (Path::new("/repo/packages/styles").join(file), FileId(id)))
+        .collect();
         let manifests = || {
             vec![
                 make_manifest(
@@ -464,6 +471,9 @@ mod tests {
                     "/repo/packages/styles",
                     r#"{"name":"@acme/styles","exports":{
                         ".":{"svelte":"./index.js","sass":"./theme.scss","style":"./theme.css","default":"./index.js"},
+                        "./reset.css":{"types":"./reset.d.ts","default":"./theme.scss","style":"./theme.css"},
+                        "./types-first.css":{"types":"./reset.d.ts","default":"./theme.css"},
+                        "./types-only.css":{"types":"./theme.css"},
                         "./grid":"./index.js",
                         "./theme.css":null
                     }}"#,
@@ -471,6 +481,18 @@ mod tests {
             ]
         };
         with_ctx(manifests(), &files, |ctx| {
+            for (specifier, expected) in [
+                ("@acme/styles/types-first.css", CSS),
+                ("@acme/styles/types-only.css", None),
+            ] {
+                let target = crate::resolve::style_context::resolve_specifier(
+                    ctx,
+                    Path::new("/repo/src/main.scss"),
+                    specifier,
+                    StyleImport::CssFromSass,
+                );
+                assert_eq!(target.internal_file_id(), expected, "{specifier}");
+            }
             for (importer, style, root, grid, private) in [
                 ("main.ts", StyleImport::None, SCRIPT, SCRIPT, None),
                 ("main.scss", StyleImport::Plugin, SCRIPT, SCRIPT, None),
@@ -481,6 +503,15 @@ mod tests {
                 ("App.vue", StyleImport::Css, CSS, None, None),
             ] {
                 let importer = Path::new("/repo/src").join(importer);
+                if style_lookup(style, &importer) == StyleLookup::Css {
+                    let target = try_aliased_workspace_package_fallback(
+                        ctx,
+                        &importer,
+                        "@acme/styles/reset.css",
+                        style,
+                    );
+                    assert_eq!(target.and_then(|result| result.internal_file_id()), CSS);
+                }
                 for (specifier, expected) in [
                     ("@acme/styles", root),
                     ("@acme/styles/grid", grid),

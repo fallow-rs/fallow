@@ -173,9 +173,8 @@ pub struct ResolverSession {
     resolver: crate::read_trace::Resolver,
     script_resolver: crate::read_trace::Resolver,
     style_resolvers: style_context::StyleResolvers,
-    /// The tsconfig files that the three resolvers read, and the paths that
-    /// `missing_tsconfigs` adds. The resolvers share one cache, so each file
-    /// is read one time for the session.
+    /// The tsconfig files that all resolvers read and the paths that
+    /// `missing_tsconfigs` adds.
     tsconfig_reads: crate::read_trace::TsconfigReadLog,
     extensions: Vec<String>,
     condition_names: Vec<String>,
@@ -217,8 +216,12 @@ impl ResolverSession {
             tsconfig_reads.clone(),
         );
         let script_resolver = specifier::create_script_resolver(&resolver);
-        let style_resolvers =
-            style_context::StyleResolvers::new(input.active_plugins, input.extra_conditions);
+        let style_resolvers = style_context::StyleResolvers::for_root(
+            input.root,
+            input.active_plugins,
+            input.extra_conditions,
+            tsconfig_reads.clone(),
+        );
 
         Self {
             resolver,
