@@ -10,6 +10,8 @@
 
 use std::cell::Cell;
 
+use fallow_io::installed_reads::PoolId;
+
 /// Stack bytes reserved per source byte.
 ///
 /// A shape without brackets uses at most about 570 bytes per source byte in
@@ -88,11 +90,14 @@ pub fn run_with_stack<R: Send>(need: usize, run: impl FnOnce() -> R + Send) -> R
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     };
+    // A config parser can read installed presets on the sized thread.
+    let pool = PoolId::current();
     let spawned = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(need)
             .spawn_scoped(scope, || {
                 register_thread_stack(need);
+                PoolId::enter(pool);
                 take().map(|run| run())
             })
             .map(|handle| {

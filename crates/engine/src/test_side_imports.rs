@@ -117,29 +117,35 @@ fn scan_with_context(
     if targets.is_empty() {
         return Ok(TestSideImports::default());
     }
-    // The scan is a second analysis of the same root. Its diagnostics, and
-    // its warnings on stderr, are about the non-production view, so they must
-    // not reach the report of the production run. Both guards are per thread,
-    // and a scoped thread runs no other work. A worker of the thread pool
-    // could pick up a task of a parallel analysis, such as the duplication
-    // pass of a combined run, while it waits. The thread gets the stack size
-    // of a pool worker, because the analysis recurses on deep inputs.
-    std::thread::scope(|scope| {
-        let helper = spawn_helper(scope, "fallow-test-side-scan", || {
-            fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
-                tracing::subscriber::with_default(
-                    tracing::subscriber::NoSubscriber::default(),
-                    || scan_on_this_thread(config, targets, ctx),
-                )
+    // The thread that suppresses diagnostics must run only this scan.
+    // A worker of the caller's pool can also take work from a parallel pass.
+    let scan = || {
+        fallow_types::diagnostic_scope::with_scratch_diagnostics(|| {
+            tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+                scan_on_this_thread(config, targets, ctx)
             })
         })
-        .map_err(|error| {
-            crate::EngineError::new(format!(
-                "failed to start the test-side import scan: {error}"
-            ))
-        })?;
-        helper.join()
+    };
+    // A plain helper sends parallel config reads to the global Rayon pool.
+    // A child pool keeps those reads with the run that started the scan.
+    if fallow_io::installed_reads::PoolId::current().is_some() {
+        let threads = crate::thread_pool::resolve_worker_threads(Some(config.threads));
+        let pool = crate::thread_pool::worker_pool_builder(threads)
+            .build()
+            .map_err(scan_start_error)?;
+        return pool.install(scan);
+    }
+    std::thread::scope(|scope| {
+        spawn_helper(scope, "fallow-test-side-scan", scan)
+            .map_err(scan_start_error)?
+            .join()
     })
+}
+
+fn scan_start_error(error: impl std::fmt::Display) -> crate::EngineError {
+    crate::EngineError::new(format!(
+        "failed to start the test-side import scan: {error}"
+    ))
 }
 
 fn scan_on_this_thread(
@@ -1584,10 +1590,30 @@ mod tests {
 
     #[test]
     fn partial_scan_after_graph_cache_skip_does_not_persist_incomplete_graph_cache() {
+        use crate::installed_reads::InstalledReadRecording;
+        use crate::thread_pool::in_audit_pool;
+
+        // Keep a sibling recording open across both scans and the preset edit.
+        let other = in_audit_pool(InstalledReadRecording::start);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(dir.path()).expect("canonical tempdir");
+        let own = in_audit_pool(|| {
+            let recording = InstalledReadRecording::start();
+            scan_after_skip(&root);
+            recording.reads()
+        });
+        for (reads, expected) in [(own, true), (other.reads(), false)] {
+            assert_eq!(
+                reads.files.keys().any(|path| path.starts_with(&root)),
+                expected
+            );
+            assert_eq!(reads.lookups.keys().any(|(dir, _)| dir == &root), expected);
+        }
+    }
+
+    fn scan_after_skip(root: &Path) {
         use fallow_config::ResolvedConfigFlags;
 
-        let dir = tempfile::tempdir().expect("tempdir");
-        let root = dir.path();
         write_file(
             root,
             "package.json",

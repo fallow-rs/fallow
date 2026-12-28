@@ -9,11 +9,8 @@ use crate::{
     load_workspace_packages, new_analysis_progress, plugins, run_plugins, run_plugins_and_scripts,
 };
 
-/// Runs the first job on a helper thread while the calling thread runs the
-/// second job. When the helper thread does not start, the first job does not
-/// run, and the caller runs it.
-///
-/// The engine owns the helper threads, so it gives them to the prelude.
+/// The engine schedules the first job and runs the second on the caller's
+/// thread. If the engine cannot start a helper, the caller runs the first job.
 pub type RunBeside<'r> =
     dyn for<'job> Fn(Box<dyn FnOnce() + Send + 'job>, Box<dyn FnOnce() + 'job>) + 'r;
 

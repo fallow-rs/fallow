@@ -400,7 +400,7 @@ pub fn prepare_dead_code_backend_prelude<'a>(
 }
 
 /// Prepare the same prelude as [`prepare_dead_code_backend_prelude`], with
-/// the script stage on a helper thread beside plugin detection.
+/// the script stage beside plugin detection.
 pub fn prepare_dead_code_backend_prelude_beside<'a>(
     _scopes: &AnalysisReadScopes,
     config: &'a ResolvedConfig,
