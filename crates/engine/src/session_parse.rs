@@ -234,10 +234,9 @@ impl AnalysisSession {
     /// Run the dead-code analysis, and give the tokens of the duplication
     /// analysis to `tokens` from the same parse.
     ///
-    /// `after_parse` runs once after the parse, on a helper thread beside the
-    /// module graph and the detectors. The duplication analysis runs there,
-    /// so its serial steps do not add to the wall time. Its tokens are then
-    /// in memory during the graph build. When the helper thread cannot start,
+    /// `after_parse` runs the duplication analysis once after the parse.
+    /// It can overlap the graph build and the detectors. Its tokens stay
+    /// in memory during the graph build. When a helper thread cannot start,
     /// `after_parse` runs after the dead-code pipeline. A session that has a
     /// kept or a warm parse uses that parse and gives no tokens, and the
     /// duplication analysis then tokenizes the files itself. The session does

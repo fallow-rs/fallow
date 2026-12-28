@@ -128,9 +128,18 @@ fn project(reachable_in_base: bool) -> tempfile::TempDir {
     write(
         root,
         "package.json",
-        r#"{"name":"app","private":true,"main":"src/index.ts","dependencies":{"react":"19.0.0"}}"#,
+        r#"{
+            "name": "app", "private": true, "main": "src/index.ts",
+            "dependencies": {"react": "19.0.0"},
+            "scripts": {"build": "tsc -p tsconfig.build.json", "types": "tsc -p tsconfig.types.json"}
+        }"#,
     );
-    write(root, "tsconfig.json", r#"{"extends":"preset/base.json"}"#);
+    // A large config moves the preset lookup to a separate parser thread.
+    let config = r#"{"extends":"preset/base.json"}"#;
+    write(root, "tsconfig.json", &format!("{config:<16384}"));
+    // The script stage resolves the two smaller configs in parallel.
+    write(root, "tsconfig.build.json", config);
+    write(root, "tsconfig.types.json", config);
     write(root, PRESET, r#"{"compilerOptions":{"jsx":"react-jsx"}}"#);
     write(
         root,

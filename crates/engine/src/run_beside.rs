@@ -1,5 +1,6 @@
 //! Two pieces of work at once, with the first one on the calling thread.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{Scope, ScopedJoinHandle, Thread};
@@ -9,40 +10,50 @@ use fallow_io::installed_reads::PoolId;
 
 use crate::thread_pool::{WORKER_STACK_SIZE, register_thread_stack};
 
-/// Run `side` on a scoped thread while this thread runs `main`, and return
-/// both results. The side result is `None` when the thread does not start;
-/// the caller then runs that work itself.
+/// Run `side` beside `main` and return both results. If a helper thread
+/// cannot start, the caller gets `None` and runs the side work itself.
 ///
 /// `main` stays on the calling thread, because a diagnostics recorder must run
 /// there (see [`fallow_types::diagnostic_scope::with_scratch_diagnostics`]).
-/// The scoped thread gets the scratch flag, the tracing context and the stack
-/// size of a pool worker.
+/// The side work gets the scratch flag and the tracing context of the caller.
 pub fn run_beside<S: Send, M>(
     side: impl FnOnce() -> S + Send,
     main: impl FnOnce() -> M,
 ) -> (Option<S>, M) {
     let scratch = fallow_types::diagnostic_scope::is_scratch_run();
     let trace = TraceContext::current();
-    std::thread::scope(|scope| {
-        let spawned = spawn_helper(scope, "fallow-beside", move || {
-            trace.run(|| {
-                if scratch {
-                    fallow_types::diagnostic_scope::with_scratch_diagnostics(side)
-                } else {
-                    side()
-                }
+    let side = move || {
+        trace.run(|| {
+            if scratch {
+                fallow_types::diagnostic_scope::with_scratch_diagnostics(side)
+            } else {
+                side()
+            }
+        })
+    };
+    // A plain helper sends nested parallel work to the global pool. Keep
+    // script config reads on workers that belong to this run (issue #7869).
+    let main = || catch_unwind(AssertUnwindSafe(main));
+    let (side_result, main_result) =
+        if PoolId::current().is_some() && rayon::current_thread_index().is_some() {
+            let mut result = None;
+            let main_result = rayon::in_place_scope(|scope| {
+                scope.spawn(|_| result = Some(catch_unwind(AssertUnwindSafe(side))));
+                main()
+            });
+            (result, main_result)
+        } else {
+            std::thread::scope(|scope| {
+                let spawned = spawn_helper(scope, "fallow-beside", side);
+                let main_result = main();
+                // The caller must service pool jobs even if main panics (issue #5668).
+                (spawned.ok().map(Helper::wait), main_result)
             })
-        });
-        // A panic of `main` waits for the helper here, not in the plain join
-        // of the scope, which can starve the pool (issue #5668). The panic of
-        // `main` wins over a panic of the helper.
-        let main_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(main));
-        let side_result = spawned.ok().map(Helper::wait);
-        let main_result = main_result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        let side_result = side_result
-            .map(|result| result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
-        (side_result, main_result)
-    })
+        };
+    // A panic of the main job takes precedence over a panic of the side job.
+    let main_result = main_result.unwrap_or_else(|panic| resume_unwind(panic));
+    let side_result = side_result.map(|result| result.unwrap_or_else(|panic| resume_unwind(panic)));
+    (side_result, main_result)
 }
 
 /// How long a waiting pool worker parks when its pool has no pending job.
