@@ -98,6 +98,7 @@ pub mod tailwind;
 pub(crate) mod template_complexity;
 mod template_expression_scan;
 mod template_usage;
+mod test_signals;
 /// Visitor utilities for AST extraction.
 pub mod visitor;
 
@@ -189,7 +190,9 @@ fn static_regex(pattern: &str) -> regex::Regex {
 
 #[cfg(test)]
 use module_parse::parse_source_to_module_with_mode;
-pub use module_parse::{parse_source_to_module, parse_source_to_module_with_flags};
+pub use module_parse::{
+    parse_source_to_module, parse_source_to_module_with_flags, parse_source_without_optional_facts,
+};
 
 /// Leading UTF-8 byte order mark codepoint.
 ///
@@ -242,6 +245,9 @@ fallow_types::flag_set! {
         /// The component contract facts (`ModuleInfo::component_contracts`), for
         /// the `absent-component-prop` rule.
         COMPONENT_CONTRACTS,
+        /// The low-signal test facts (`ModuleInfo::test_signals`), for the
+        /// `low-signal-test` rule.
+        TEST_SIGNALS,
         /// The security facts (`ModuleInfo::security_sinks` and the related
         /// fields), for the security rules.
         SECURITY,
@@ -256,6 +262,7 @@ impl ParseNeeds {
         CALL_FACTS: true,
         FLAGS: true,
         COMPONENT_CONTRACTS: true,
+        TEST_SIGNALS: true,
         SECURITY: true,
     });
 

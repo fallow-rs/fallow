@@ -23,9 +23,7 @@ impl ExtractionOptions<'_> {
     pub const fn gates(&self) -> ExtractionGates {
         ExtractionGates {
             mode: self.mode,
-            call_facts: self.needs.contains(crate::ParseNeeds::CALL_FACTS),
-            component_contracts: self.needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),
-            security: self.needs.contains(crate::ParseNeeds::SECURITY),
+            needs: self.needs,
         }
     }
 }
@@ -35,9 +33,19 @@ impl ExtractionOptions<'_> {
 #[derive(Clone, Copy)]
 pub struct ExtractionGates {
     pub mode: fallow_types::shared_state::ExtractionMode,
-    pub call_facts: bool,
-    pub component_contracts: bool,
-    pub security: bool,
+    pub needs: crate::ParseNeeds,
+}
+
+impl ExtractionGates {
+    /// Whether the parse collects `fact`.
+    pub const fn collects(self, fact: crate::ParseNeeds) -> bool {
+        self.needs.contains(fact)
+    }
+
+    /// Whether the visitor leaves out the security facts.
+    pub const fn skips_security(self) -> bool {
+        !self.collects(crate::ParseNeeds::SECURITY)
+    }
 }
 
 #[cfg(test)]
@@ -45,9 +53,7 @@ impl ExtractionGates {
     /// Every fact in the standard mode, for tests that expect a full module.
     pub const STANDARD: Self = Self {
         mode: fallow_types::shared_state::ExtractionMode::Standard,
-        call_facts: true,
-        component_contracts: true,
-        security: true,
+        needs: crate::ParseNeeds::ALL,
     };
 }
 
@@ -74,6 +80,28 @@ pub fn parse_source_to_module(
         content_hash,
         need_complexity,
         &FlagPatterns::default(),
+    )
+}
+
+/// Parse source text into a [`ModuleInfo`] without any optional fact, for a
+/// caller that reads only the exports, the imports or the parse errors.
+pub fn parse_source_without_optional_facts(
+    file_id: FileId,
+    path: &Path,
+    source: &str,
+) -> ModuleInfo {
+    parse_source_without_bom(
+        file_id,
+        path,
+        crate::strip_bom(source),
+        0,
+        false,
+        &ExtractionOptions {
+            flag_patterns: &FlagPatterns::default(),
+            mode: fallow_types::shared_state::ExtractionMode::Standard,
+            needs: crate::ParseNeeds::empty(),
+            observer: None,
+        },
     )
 }
 

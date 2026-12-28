@@ -1,6 +1,6 @@
 //! Testing Library throwing query detection for `low-signal-test` (issue #6396).
 
-use fallow_extract::JsText;
+use crate::JsText;
 use oxc_ast::ast::{
     AssignmentExpression, AssignmentTarget, BindingPattern, CallExpression, Expression,
     FormalParameters, ImportDeclarationSpecifier, Program, Statement, VariableDeclarator,

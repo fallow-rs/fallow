@@ -314,8 +314,11 @@ fn read_base_content(
 ) -> Option<String> {
     let reader = ensure_base_reader(reader_slot, ctx.root)?;
     match reader.read(ctx.base_ref, relative) {
-        BaseRead::Content(base) => Some(base),
-        BaseRead::Missing | BaseRead::Error => None,
+        // A base file that is not UTF-8 has replacement characters here. A
+        // run in the base worktree does not parse such a file, so its text
+        // must not serve the in-memory base run.
+        BaseRead::Content(base) if !base.contains(char::REPLACEMENT_CHARACTER) => Some(base),
+        BaseRead::Content(_) | BaseRead::Missing | BaseRead::Error => None,
     }
 }
 
@@ -610,8 +613,9 @@ pub(super) fn is_non_behavioral_doc(path: &Path) -> bool {
 /// Text that fallow reads outside the token stream. The token comparison
 /// skips comments, so a change to a suppression or threshold override
 /// comment, a JSDoc visibility or `@deprecated` tag, a JSX runtime pragma, a
-/// JSDoc `@import` tag or `import()` type, or a triple-slash reference can
-/// change the findings with no token change. Keep `import(` for
+/// JSDoc `@import` tag or `import()` type, a triple-slash reference, or a
+/// `@ts-expect-error` that asserts a type in a test can change the findings
+/// with no token change. Keep `import(` for
 /// imports in comments even though executable template literals are compared
 /// by their source spans.
 const REUSE_BLOCKING_MARKERS: &[&str] = &[
@@ -628,6 +632,7 @@ const REUSE_BLOCKING_MARKERS: &[&str] = &[
     "@import",
     "<reference",
     "fallow-override-threshold",
+    "@ts-expect-error",
     "import(",
 ];
 
@@ -731,6 +736,20 @@ mod tests {
         assert!(matches!(
             inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false),
             InMemoryBaseFiles::ReuseHead
+        ));
+
+        // A base text that is not UTF-8 -> Ineligible.
+        let latin1 = root.join("src/latin1.ts");
+        std::fs::write(&latin1, b"// caf\xe9\nexport const l = 1;\n")
+            .expect("src/latin1.ts should write");
+        git(&["add", "src/latin1.ts"]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", "latin1"]);
+        std::fs::write(&latin1, "// caf\u{e9}\nexport const l = 2;\n")
+            .expect("src/latin1.ts edit should write");
+        let changed: FxHashSet<PathBuf> = std::iter::once(latin1).collect();
+        assert!(matches!(
+            inspect_base_files_for_in_memory(&root, None, "HEAD", &changed, false),
+            InMemoryBaseFiles::Ineligible
         ));
 
         // Behavioral edit + modified README.md + newly added notes.md -> Eligible

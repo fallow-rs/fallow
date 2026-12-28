@@ -20,7 +20,8 @@ use crate::MemberKind;
 /// 4067: ignore `<script>` and `<style>` openings inside Svelte `{@html ...}` expressions.
 /// 4068: record whether the header of a file marks it as generated code.
 /// 4069: retain the class of each guarded or local member read.
-pub const CACHE_VERSION: u32 = 4069;
+/// 4070: store the low-signal test facts of a file.
+pub const CACHE_VERSION: u32 = 4070;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -66,7 +67,7 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 280);
+assert_cached_type_size!(CachedModule, 296);
 // A pointer or byte block hides the layout of its contents.
 assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
@@ -96,6 +97,8 @@ assert_cached_type_size!(fallow_types::extract::KeyArg, 48);
 assert_cached_type_size!(fallow_types::extract::KeyValue, 32);
 assert_cached_type_size!(fallow_types::extract::LiteralValue, 24);
 assert_cached_type_size!(fallow_types::extract::LocalFunctionEscape, 8);
+assert_cached_type_size!(fallow_types::extract::TestSignalFacts, 40);
+assert_cached_type_size!(fallow_types::extract::TestSignal, 104);
 assert_cached_type_size!(CachedLocalTypeDeclaration, 32);
 assert_cached_type_size!(CachedPublicSignatureTypeReference, 64);
 assert_cached_type_size!(CachedSuppression, 88);
@@ -181,6 +184,8 @@ pub struct CachedModule {
     pub(super) flags: Option<Box<[u8]>>,
     /// Component contracts.
     pub(super) component_contracts: Option<Box<[u8]>>,
+    /// Low-signal test facts.
+    pub(super) test_signals: Option<Box<[u8]>>,
     /// Security sinks and related facts.
     pub(super) security: Option<Box<[u8]>>,
     /// Function contracts and calls.
@@ -194,6 +199,7 @@ impl CachedModule {
             CALL_FACTS: self.call_facts.is_some(),
             FLAGS: self.flags.is_some(),
             COMPONENT_CONTRACTS: self.component_contracts.is_some(),
+            TEST_SIGNALS: self.test_signals.is_some(),
             SECURITY: self.security.is_some(),
         })
     }

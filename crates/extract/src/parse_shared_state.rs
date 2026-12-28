@@ -45,8 +45,9 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
         SemanticReferenceCandidates {
             mode: gates.mode,
             flags: fallow_types::flag_set!(CandidateFlags {
-                CALL_FACTS: gates.call_facts,
-                COMPONENT_CONTRACTS: gates.component_contracts,
+                CALL_FACTS: gates.collects(crate::ParseNeeds::CALL_FACTS),
+                COMPONENT_CONTRACTS: gates.collects(crate::ParseNeeds::COMPONENT_CONTRACTS),
+                TEST_SIGNALS: gates.collects(crate::ParseNeeds::TEST_SIGNALS),
                 TEMPLATE_READS_ROOT: extractor.template_reads_root(),
                 PROOF_ROOTS: !extractor.proof_root_candidates().is_empty(),
                 BLOCK_WRAPPERS: extractor.flags.contains(VisitorFlags::SFC_SCRIPT),

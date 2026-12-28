@@ -138,9 +138,7 @@ impl AuditDeadCodeDeltaState {
         // scoped HEAD collections are empty. Restore `rules` immediately after
         // detection.
         let saved_rules = base_config.rules.clone();
-        if !configure_base_delta_rules(&mut base_config, head_results) {
-            return None;
-        }
+        configure_base_delta_rules(&mut base_config, head_results);
         let read_scopes = core_backend::begin_analysis_read_scopes();
         let prelude =
             core_backend::prelude_from_owned_parts(&read_scopes, &base_config, self.prelude_parts);
@@ -223,14 +221,11 @@ impl AuditDeadCodeDeltaState {
     }
 }
 
-/// Narrow the rules of the in-memory base run, and return `false` when that
-/// run cannot serve the delta. The `low-signal-test` detector reads each test
-/// file from disk, so in memory it would see the HEAD text in place of the
-/// base text. The caller then uses the base worktree.
+/// Narrow the rules of the in-memory base run.
 fn configure_base_delta_rules(
     base_config: &mut ResolvedConfig,
     head_results: Option<&AnalysisResults>,
-) -> bool {
+) {
     disable_manifest_anchored_rules(&mut base_config.rules);
     if let Some(head) = head_results
         && base_config.overrides.is_empty()
@@ -238,16 +233,6 @@ fn configure_base_delta_rules(
     {
         prune_base_rules_for_head(&mut base_config.rules, head);
     }
-    !low_signal_tests_active(base_config)
-}
-
-fn low_signal_tests_active(config: &ResolvedConfig) -> bool {
-    config.rules.low_signal_tests != fallow_config::Severity::Off
-        || config.overrides.iter().any(|ov| {
-            ov.rules
-                .low_signal_tests
-                .is_some_and(|s| s != fallow_config::Severity::Off)
-        })
 }
 
 fn disable_manifest_anchored_rules(rules: &mut fallow_config::RulesConfig) {
@@ -640,6 +625,7 @@ fn parse_modified_base_modules(
             CALL_FACTS: config.reads_call_facts(),
             FLAGS: config.reads_feature_flags(),
             COMPONENT_CONTRACTS: config.reads_component_contracts(),
+            TEST_SIGNALS: config.reads_test_signals(),
             SECURITY: config.reads_security_facts(),
         }),
         cancellation: None,

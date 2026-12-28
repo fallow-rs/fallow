@@ -1586,18 +1586,26 @@ impl ResolvedConfig {
             })
     }
 
+    /// Whether the run reads the low-signal test facts of the modules: the
+    /// `low-signal-test` rule is on, globally or in an override, and the run
+    /// analyzes test files.
+    ///
+    /// A run for which this is `false` does not collect the facts. The parse
+    /// cache records which entries hold them.
+    #[must_use]
+    pub fn reads_test_signals(&self) -> bool {
+        !self.production()
+            && (self.rules.low_signal_tests != Severity::Off
+                || self.overrides.iter().any(|override_config| {
+                    override_config
+                        .rules
+                        .low_signal_tests
+                        .is_some_and(|severity| severity != Severity::Off)
+                }))
+    }
+
     fn low_signal_no_production_reach_enabled(&self) -> bool {
-        if self.production() {
-            return false;
-        }
-        let rule_enabled = self.rules.low_signal_tests != Severity::Off
-            || self.overrides.iter().any(|override_config| {
-                override_config
-                    .rules
-                    .low_signal_tests
-                    .is_some_and(|severity| severity != Severity::Off)
-            });
-        if !rule_enabled {
+        if !self.reads_test_signals() {
             return false;
         }
         self.low_signal_tests

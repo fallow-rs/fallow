@@ -24,7 +24,7 @@ pub(super) fn build_primary_extractor(
             .with_value(VisitorFlags::JSX_CAPABLE, source_type.is_jsx());
         extractor.flags = extractor
             .flags
-            .with_value(VisitorFlags::SKIP_SECURITY, !gates.security);
+            .with_value(VisitorFlags::SKIP_SECURITY, gates.skips_security());
         extractor.cjs_shadowed_root_spans = std::mem::take(&mut cjs_shadowed_root_spans);
         extractor.visit_program(program);
         extractor.resolve_pending_local_export_specifiers();

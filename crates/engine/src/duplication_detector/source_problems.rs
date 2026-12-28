@@ -41,8 +41,9 @@ impl ParseProblem {
                     .starts_with('\u{feff}')
                     .then(|| format!("\u{feff}{source}"));
                 let source = marked.as_deref().unwrap_or(source);
-                let module =
-                    fallow_extract::parse_source_to_module(file.id, &file.path, source, 0, false);
+                let module = fallow_extract::parse_source_without_optional_facts(
+                    file.id, &file.path, source,
+                );
                 (module.parse_error_count > 0).then(|| Self {
                     error_count: module.parse_error_count,
                     panicked: module.parse_panicked(),

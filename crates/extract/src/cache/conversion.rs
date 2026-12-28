@@ -245,6 +245,10 @@ fn restore(
         cached.component_contracts.as_deref(),
         needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),
     )?;
+    let test_signals = decode_optional(
+        cached.test_signals.as_deref(),
+        needs.contains(crate::ParseNeeds::TEST_SIGNALS),
+    )?;
     let complexity = decode_optional(
         cached.complexity.as_deref(),
         needs.contains(crate::ParseNeeds::COMPLEXITY),
@@ -282,6 +286,7 @@ fn restore(
         complexity,
         security_facts,
         component_contracts,
+        test_signals,
         function_contracts,
         module_flags: ModuleFlags::from_script(payload.jsx_runtime_from_config)
             .with_value(ModuleFlags::HAS_CJS_EXPORTS, payload.has_cjs_exports)
@@ -376,6 +381,9 @@ pub fn module_to_cached(
         component_contracts: extracted
             .contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
             .then(|| encode_scan(module.component_contracts.as_deref())),
+        test_signals: extracted
+            .contains(crate::ParseNeeds::TEST_SIGNALS)
+            .then(|| encode_block(module.test_signals.as_deref())),
         line_offsets: Arc::clone(&module.line_offsets),
         member_accesses: Arc::clone(&module.member_accesses),
         semantic_facts: share_nonempty(&module.semantic_facts),

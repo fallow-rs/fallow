@@ -529,7 +529,7 @@ pub(crate) fn parse_sfc_to_module_with_mode(
 
     append_template_asset_imports(source, &html_template_assets, &mut combined);
     dedup_import_binding_lists(&mut combined);
-    if gates.component_contracts {
+    if gates.collects(crate::ParseNeeds::COMPONENT_CONTRACTS) {
         apply_component_contracts(kind, source, &mut combined);
     }
 

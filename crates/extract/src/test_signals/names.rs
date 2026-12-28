@@ -10,6 +10,7 @@
 //! `tools/mutation-runner/test/fixtures/vitest-basic/names/low-signal-ids.json`
 //! holds the IDs of a real Vitest run, and both test suites check against it.
 
+use fallow_types::extract::TestSignalName;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The separator between the suite and test titles of a full name.
@@ -121,27 +122,17 @@ impl NameTree {
     }
 }
 
-/// The name of one test, without the file part.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestName {
-    /// The full name with its ` (n)` suffix.
-    pub name: String,
-    /// `false` when the runner name can differ, or when the finding covers
-    /// more than one test.
-    pub exact: bool,
-}
-
 /// The test names of one file, by call and row.
 #[derive(Debug, Default)]
 pub struct TestNames {
-    by_call: FxHashMap<(u32, Option<u32>), TestName>,
+    by_call: FxHashMap<(u32, Option<u32>), TestSignalName>,
 }
 
 impl TestNames {
     /// The name for a finding on the whole test call at `start`. For a
     /// `.each` test it is the name of the first row, and not exact.
     #[must_use]
-    pub fn whole_test(&self, start: u32) -> Option<TestName> {
+    pub fn whole_test(&self, start: u32) -> Option<TestSignalName> {
         self.by_call
             .get(&(start, None))
             .or_else(|| self.by_call.get(&(start, Some(1))))
@@ -150,7 +141,7 @@ impl TestNames {
 
     /// The name of the row `row` (1-based) of the `.each` test at `start`.
     #[must_use]
-    pub fn row(&self, start: u32, row: u32) -> Option<TestName> {
+    pub fn row(&self, start: u32, row: u32) -> Option<TestSignalName> {
         self.by_call.get(&(start, Some(row))).cloned()
     }
 }
@@ -354,7 +345,7 @@ fn number(slots: &[Slot]) -> TestNames {
             names
                 .by_call
                 .entry((slot.start, None))
-                .or_insert_with(|| TestName {
+                .or_insert_with(|| TestSignalName {
                     name: full.clone(),
                     exact: exact && !slot.flags.contains(SlotFlags::MANY),
                 });
@@ -362,7 +353,7 @@ fn number(slots: &[Slot]) -> TestNames {
         names
             .by_call
             .entry(key)
-            .or_insert_with(|| TestName { name: full, exact });
+            .or_insert_with(|| TestSignalName { name: full, exact });
     }
     names
 }

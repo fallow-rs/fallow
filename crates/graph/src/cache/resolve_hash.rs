@@ -345,6 +345,7 @@ mod tests {
             triple_slash_reference_paths: _,
             referenced_import_bindings: _,
             component_contracts: _,
+            test_signals: _,
             effect_facts: _,
             function_contracts: _,
         } = module();

@@ -529,6 +529,7 @@ fn tokens_equivalent_comment_markers_force_false() {
         "/** @import { Foo } from './types' */",
         "/// <reference types=\"node\" />",
         "// fallow-override-threshold-next-line cyclomatic 30",
+        "// @ts-expect-error",
     ] {
         let tagged = format!("{comment}\nexport const x = 1;\n");
         let plain = "/** */\nexport const x = 1;\n";

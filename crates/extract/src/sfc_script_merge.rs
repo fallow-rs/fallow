@@ -62,7 +62,7 @@ pub(super) fn merge_script_into_module(input: &mut SfcScriptMergeInput<'_>) {
         .flags
         .with(VisitorFlags::SFC_SCRIPT)
         .with_value(VisitorFlags::SFC_SHARES_IMPORTS, input.shares_imports)
-        .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
+        .with_value(VisitorFlags::SKIP_SECURITY, input.gates.skips_security());
     extractor.set_top_level_is_component_body(is_template_visible_script(input.kind, input.script));
     extractor.set_template_reads_root(
         input.kind == SfcKind::Svelte || is_template_visible_script(input.kind, input.script),

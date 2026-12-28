@@ -694,7 +694,7 @@ pub(crate) fn parse_astro_to_module_with_mode(
     info.declaration_scope = fallow_types::extract::DeclarationScope::Module;
     degradation.apply_to(&mut info);
     crate::visitor::mark_template_callers(&mut info);
-    if gates.component_contracts {
+    if gates.collects(crate::ParseNeeds::COMPONENT_CONTRACTS) {
         apply_component_contracts(
             &mut info,
             std::mem::take(&mut semantic_usage.component_contracts),
@@ -783,9 +783,10 @@ fn analyze_astro_frontmatter(
         .with_options(crate::parse_options::astro_frontmatter_parse_options())
         .parse();
     let mut extractor = ModuleInfoExtractor::new();
-    extractor.flags = extractor
-        .flags
-        .with_value(crate::visitor::VisitorFlags::SKIP_SECURITY, !gates.security);
+    extractor.flags = extractor.flags.with_value(
+        crate::visitor::VisitorFlags::SKIP_SECURITY,
+        gates.skips_security(),
+    );
     extractor.set_top_level_is_component_body(true);
     extractor.set_template_reads_root(true);
     extractor.visit_program(&parser_return.program);

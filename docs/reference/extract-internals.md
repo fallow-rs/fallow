@@ -619,17 +619,18 @@ the first other component of the group in source order. Each record also lists
 all components of the group, because one entry-exposed component makes the
 analyzer skip the record.
 
-### Optional scans: feature flags, component contracts and security facts
+### Optional scans: feature flags, component contracts, test signals and security facts
 
-Three more scans run only for a reader. `ParseNeeds` names each optional fact
-(complexity, call facts, feature flags, component contracts, security facts),
-and the engine
+Four more scans run only for a reader. `ParseNeeds` names each optional fact
+(complexity, call facts, feature flags, component contracts, test signals,
+security facts), and the engine
 builds it from the config in `session_parse::parse_needs`:
 
 | Fact | Module fields | Reader | Config predicate |
 |---|---|---|---|
 | Feature flags | `flag_uses`, `flag_registry_facts` | `fallow flags`, the flags API and MCP tool, `viz --format html` | `reads_feature_flags`, set by `feature_flags_requested` |
 | Component contracts | `component_contracts` | `absent-component-prop` (off by default) | `reads_component_contracts`, the rule globally or in an override |
+| Test signals | `test_signals` | `low-signal-test` (off by default) | `reads_test_signals`, the rule globally or in an override, outside production mode |
 | Security facts | `security_sinks`, `security_sinks_skipped`, `security_unresolved_callee_sites`, `inert_function_exports`, `tainted_bindings`, `sanitized_sink_args`, `security_control_sites` | `fallow security`, `viz --format html`, the side-effect check of `fallow mutation` | `reads_security_facts`, a security rule globally or in an override, or `security_facts_requested` |
 
 A surface that reports feature flags sets `feature_flags_requested` before
@@ -639,6 +640,13 @@ program and of the JSX retry, the semantic contract collection of each
 script host, and the template contract scans of Vue, Svelte and Glimmer.
 `parse_source_without_bom` clears `component_contracts`, because the HTML
 host collects its template contracts outside the gate.
+
+The test signal scan (`test_signals/`) classifies each test of the primary
+program. It runs only when the semantic scoping has an unresolved reference or
+a symbol with a test root name, such as `it` or `describe`. It stores every
+category, because the analyzer applies the category options of the rule. A
+`smoke` signal names the category that covers it in `covered_by`, and the
+analyzer hides the signal when that category is on.
 
 When the security facts are off, the primary walk, the JSX retry, the Vue and
 Svelte script blocks, the Astro frontmatter and MDX set

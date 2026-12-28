@@ -1,9 +1,13 @@
 use std::path::Path;
 
-use super::{CategorySet, LowSignalTestCategory, RawLowSignalTest, classify};
+use super::{LowSignalTestCategory, TestSignal, classify};
 
-fn run(source: &str) -> Vec<RawLowSignalTest> {
-    classify(source, Path::new("src/example.test.ts"), CategorySet::all())
+fn run(source: &str) -> Vec<TestSignal> {
+    classify(
+        source,
+        Path::new("src/example.test.ts"),
+        LowSignalTestCategory::ALL,
+    )
 }
 
 #[test]
@@ -232,9 +236,11 @@ test('poll', () => {
             .iter()
             .all(|finding| finding.category == LowSignalTestCategory::DiscardedTestResult)
     );
-    let mut only_smoke = CategorySet::empty();
-    only_smoke.insert(LowSignalTestCategory::Smoke);
-    let smoke_only = classify(src, Path::new("src/example.test.ts"), only_smoke);
+    let smoke_only = classify(
+        src,
+        Path::new("src/example.test.ts"),
+        &[LowSignalTestCategory::Smoke],
+    );
     assert_eq!(smoke_only.len(), 2);
     assert!(
         smoke_only
@@ -461,7 +467,7 @@ test('calls the settled callback', () => {
 }
 
 /// The titles of the `mock-call-mirror` findings, in source order.
-fn mirror_titles(findings: &[RawLowSignalTest]) -> Vec<String> {
+fn mirror_titles(findings: &[TestSignal]) -> Vec<String> {
     findings
         .iter()
         .filter(|finding| finding.category == LowSignalTestCategory::MockCallMirror)
@@ -723,7 +729,11 @@ test('calls onSave', () => {
   expect(onSave).toHaveBeenCalled();
 });
 ";
-    let findings = classify(src, Path::new("src/form.test.tsx"), CategorySet::all());
+    let findings = classify(
+        src,
+        Path::new("src/form.test.tsx"),
+        LowSignalTestCategory::ALL,
+    );
     assert!(mirror_titles(&findings).is_empty(), "{findings:?}");
 }
 
@@ -958,16 +968,18 @@ it('smoke and timer', async () => {
   await sleep(10);
 });
 ";
-    let mut only_timer = CategorySet::empty();
-    only_timer.insert(LowSignalTestCategory::RealTimerWait);
-    let findings = classify(src, Path::new("a.test.ts"), only_timer);
+    let findings = classify(
+        src,
+        Path::new("a.test.ts"),
+        &[LowSignalTestCategory::RealTimerWait],
+    );
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].category, LowSignalTestCategory::RealTimerWait);
 }
 
 /// The low-signal findings of a fixture that the mutation runner tests share,
 /// and the runner test IDs of its tests that ran, from a real Vitest run.
-fn shared_fixture(name: &str) -> (Vec<RawLowSignalTest>, Vec<String>) {
+fn shared_fixture(name: &str) -> (Vec<TestSignal>, Vec<String>) {
     let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir");
     let fixture = Path::new(&manifest_dir)
         .join("../../tools/mutation-runner/test/fixtures/vitest-basic/names");
@@ -980,7 +992,7 @@ fn shared_fixture(name: &str) -> (Vec<RawLowSignalTest>, Vec<String>) {
     let findings = classify(
         &source,
         Path::new(&format!("{name}.test.ts")),
-        CategorySet::all(),
+        LowSignalTestCategory::ALL,
     );
     (findings, expected)
 }
@@ -1179,7 +1191,11 @@ it('wraps throwing query in weak expect', () => {
   expect(screen.getByText('Hello')).toBeDefined();
 });
 ";
-    let findings = classify(src, Path::new("src/example.test.tsx"), CategorySet::all());
+    let findings = classify(
+        src,
+        Path::new("src/example.test.tsx"),
+        LowSignalTestCategory::ALL,
+    );
     assert!(findings.is_empty(), "{findings:?}");
 }
 
@@ -1233,7 +1249,11 @@ it('flags fixture parameter with same name as another test render variable', ({ 
   fixtureView.getByRole('button');
 });
 ";
-    let findings = classify(src, Path::new("src/example.test.tsx"), CategorySet::all());
+    let findings = classify(
+        src,
+        Path::new("src/example.test.tsx"),
+        LowSignalTestCategory::ALL,
+    );
     assert_eq!(findings.len(), 8, "{findings:?}");
     for finding in &findings {
         assert_eq!(finding.category, LowSignalTestCategory::Smoke);

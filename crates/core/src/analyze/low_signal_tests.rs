@@ -4,46 +4,89 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use fallow_config::{ResolvedConfig, Severity};
-use fallow_types::extract::ModuleInfo;
+use fallow_types::extract::{ModuleInfo, TestSignalFacts};
 use fallow_types::output_dead_code::LowSignalTestFinding;
 use fallow_types::results::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 use globset::{GlobSet, GlobSetBuilder};
-use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::discover::FileId;
-use crate::graph::ModuleGraph;
+use crate::graph::{ModuleGraph, ModuleNode};
 use crate::resolve::{ResolveResult, ResolvedModule};
 use crate::suppress::Rule;
 use crate::test_side::TestSideMatcher;
 
 use super::DeadCodeDetectorInput;
-use super::low_signal_test_classifier::{CategorySet, ClassifiedTestFile, classify_file};
+
+/// The enabled categories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CategorySet(u16);
+
+impl CategorySet {
+    /// Enable all default categories (every category except opt-in
+    /// `unguarded-assertion-loop`).
+    #[must_use]
+    const fn default_enabled() -> Self {
+        Self(0b0000_0000_1111_1111)
+    }
+
+    /// Empty category set.
+    #[must_use]
+    const fn empty() -> Self {
+        Self(0)
+    }
+
+    /// Add a category to the set.
+    fn insert(&mut self, category: LowSignalTestCategory) {
+        self.0 |= Self::bit(category);
+    }
+
+    /// Return true when `category` is enabled.
+    #[must_use]
+    const fn contains(self, category: LowSignalTestCategory) -> bool {
+        (self.0 & Self::bit(category)) != 0
+    }
+
+    /// Return true when no category is enabled.
+    #[must_use]
+    const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    const fn bit(category: LowSignalTestCategory) -> u16 {
+        match category {
+            LowSignalTestCategory::Smoke => 1 << 0,
+            LowSignalTestCategory::MockCallMirror => 1 << 1,
+            LowSignalTestCategory::RealTimerWait => 1 << 2,
+            LowSignalTestCategory::WallClockPerf => 1 << 3,
+            LowSignalTestCategory::DuplicateTableCase => 1 << 4,
+            LowSignalTestCategory::EmptyTestBody => 1 << 5,
+            LowSignalTestCategory::DiscardedTestResult => 1 << 6,
+            LowSignalTestCategory::NoProductionReach => 1 << 7,
+            LowSignalTestCategory::UnguardedAssertionLoop => 1 << 8,
+        }
+    }
+}
 
 /// Run the `low-signal-test` detector across test files.
 ///
-/// Does no file reads or parsing when the rule is `off` for every path or when
-/// running in production mode.
+/// The parse collects the per-test facts, and only for a run whose config
+/// reads them. So the detector reads no file.
 pub(super) fn run_low_signal_test_detector(
     input: DeadCodeDetectorInput<'_>,
 ) -> Vec<LowSignalTestFinding> {
     let config = input.config;
-    if config.production() {
-        return Vec::new();
-    }
-    if config.rules.low_signal_tests == Severity::Off
-        && !config.overrides.iter().any(|override_config| {
-            override_config
-                .rules
-                .low_signal_tests
-                .is_some_and(|severity| severity != Severity::Off)
-        })
-    {
+    if !config.reads_test_signals() {
         return Vec::new();
     }
 
     let categories = resolve_categories(config);
-    if categories.is_empty() {
+    let facts_by_file: FxHashMap<FileId, &TestSignalFacts> = input
+        .modules
+        .iter()
+        .filter_map(|module| Some((module.file_id, module.test_signals.as_deref()?)))
+        .collect();
+    if categories.is_empty() || facts_by_file.is_empty() {
         return Vec::new();
     }
 
@@ -60,48 +103,30 @@ pub(super) fn run_low_signal_test_detector(
         FxHashSet::default()
     };
 
-    let candidate_files: Vec<(FileId, &Path)> = input
-        .graph
-        .modules()
-        .iter()
-        .filter(|module| {
-            test_matcher.is_test_side(module)
-                && is_js_or_ts_file(&module.path)
-                && !kept_files.contains(&module.file_id)
-                && is_enabled_for_path(config, &module.path)
-        })
-        .map(|module| (module.file_id, module.path.as_path()))
-        .collect();
-
-    let per_file: Vec<(FileId, &Path, ClassifiedTestFile)> = candidate_files
-        .into_par_iter()
-        .filter_map(|(file_id, path)| {
-            let source = std::fs::read_to_string(path).ok()?;
-            let classified = classify_file(&source, path, categories);
-            let needs_reach_check =
-                reaches_production.is_some() && classified.first_active_test.is_some();
-            if classified.findings.is_empty() && !needs_reach_check {
-                None
-            } else {
-                Some((file_id, path, classified))
-            }
-        })
-        .collect();
-
     let mut findings = Vec::new();
-    for (file_id, path, classified) in per_file {
-        let missing_production_reach = !classified.has_opaque_load
-            && !classified.has_type_assertions
+    for module in input.graph.modules() {
+        let Some(&facts) = facts_by_file.get(&module.file_id) else {
+            continue;
+        };
+        if !test_matcher.is_test_side(module)
+            || !is_js_or_ts_file(&module.path)
+            || kept_files.contains(&module.file_id)
+            || !is_enabled_for_path(config, &module.path)
+        {
+            continue;
+        }
+        let missing_production_reach = !facts.has_opaque_load
+            && !facts.has_type_assertions
             && reaches_production.as_ref().is_some_and(|reaches| {
-                !reaches.contains(&file_id)
-                    && !exempt_reach_files.contains(&file_id)
-                    && !is_excluded_from_production_reach_check(&config.root, path)
+                !reaches.contains(&module.file_id)
+                    && !exempt_reach_files.contains(&module.file_id)
+                    && !is_excluded_from_production_reach_check(&config.root, &module.path)
             });
         collect_file_findings(
             &input,
-            file_id,
-            path,
-            classified,
+            module,
+            facts,
+            categories,
             missing_production_reach,
             &mut findings,
         );
@@ -128,22 +153,25 @@ pub(super) fn run_low_signal_test_detector(
 
 fn collect_file_findings(
     input: &DeadCodeDetectorInput<'_>,
-    file_id: FileId,
-    path: &Path,
-    classified: ClassifiedTestFile,
+    module: &ModuleNode,
+    facts: &TestSignalFacts,
+    categories: CategorySet,
     missing_production_reach: bool,
     findings: &mut Vec<LowSignalTestFinding>,
 ) {
     let config = input.config;
-    for raw in classified.findings {
-        if input
-            .suppressions
-            .is_suppressed(file_id, raw.line, Rule::LowSignalTest)
+    let (file_id, path) = (module.file_id, module.path.as_path());
+    for signal in &facts.signals {
+        if !signal.is_reported(|category| categories.contains(category))
+            || input
+                .suppressions
+                .is_suppressed(file_id, signal.line, Rule::LowSignalTest)
         {
             continue;
         }
-        let test_id = raw
+        let test_id = signal
             .test_name
+            .as_ref()
             .zip(test_id_file(&config.root, path))
             .map(|(name, file)| LowSignalTestId {
                 id: format!("{file}::{}", name.name),
@@ -151,18 +179,18 @@ fn collect_file_findings(
             });
         findings.push(LowSignalTestFinding::with_actions(LowSignalTest {
             path: path.to_path_buf(),
-            line: raw.line,
-            col: raw.col,
-            category: raw.category,
-            evidence: raw.evidence,
-            title_path: raw.title_path,
+            line: signal.line,
+            col: signal.col,
+            category: signal.category,
+            evidence: signal.evidence.clone(),
+            title_path: signal.title_path.clone(),
             test_id,
-            table_row: raw.table_row,
+            table_row: signal.table_row,
         }));
     }
 
     if missing_production_reach
-        && let Some((line, col)) = classified.first_active_test
+        && let Some((line, col)) = facts.first_active_test
         && !input
             .suppressions
             .is_suppressed(file_id, line, Rule::LowSignalTest)
@@ -315,8 +343,9 @@ fn is_test_support_file_name(path: &Path) -> bool {
 /// `function_contracts.opaque_loads` records loads whose value is used
 /// (including transitively through helpers). Discarded bare `import(expr)` or
 /// `require(expr)` calls in the test file itself are caught via
-/// `ClassifiedTestFile::has_opaque_load`; a discarded bare opaque load inside a
-/// separate helper file is not tracked without extending the parse cache.
+/// `TestSignalFacts::has_opaque_load`; a discarded bare opaque load inside a
+/// separate helper file is not tracked, because `function_contracts` has no
+/// entry for it.
 fn compute_production_reach_exempt_files(
     resolved_modules: &[ResolvedModule],
     modules: &[ModuleInfo],

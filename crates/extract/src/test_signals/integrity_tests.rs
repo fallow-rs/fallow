@@ -2,18 +2,23 @@ use std::path::Path;
 
 use fallow_types::results::LowSignalTestCategory;
 
-use super::{CategorySet, RawLowSignalTest, classify};
+use super::{TestSignal, classify};
 
-fn run_default(source: &str) -> Vec<RawLowSignalTest> {
+fn run_default(source: &str) -> Vec<TestSignal> {
+    let default: Vec<_> = LowSignalTestCategory::ALL
+        .iter()
+        .copied()
+        .filter(|category| *category != LowSignalTestCategory::UnguardedAssertionLoop)
+        .collect();
+    classify(source, Path::new("src/example.test.ts"), &default)
+}
+
+fn run_all(source: &str) -> Vec<TestSignal> {
     classify(
         source,
         Path::new("src/example.test.ts"),
-        CategorySet::default_enabled(),
+        LowSignalTestCategory::ALL,
     )
-}
-
-fn run_all(source: &str) -> Vec<RawLowSignalTest> {
-    classify(source, Path::new("src/example.test.ts"), CategorySet::all())
 }
 
 #[test]
@@ -54,12 +59,10 @@ describe.skip('skipped suite', () => {
 
 #[test]
 fn empty_test_body_falls_back_to_smoke_when_only_smoke_enabled() {
-    let mut only_smoke = CategorySet::empty();
-    only_smoke.insert(LowSignalTestCategory::Smoke);
     let findings = classify(
         "it('empty', () => {});\n",
         Path::new("a.test.ts"),
-        only_smoke,
+        &[LowSignalTestCategory::Smoke],
     );
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0].category, LowSignalTestCategory::Smoke);
