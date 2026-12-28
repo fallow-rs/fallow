@@ -46,7 +46,11 @@ test("pack writes the release version into each of the nine packages", () => {
     root.optionalDependencies,
     Object.fromEntries(PLATFORM_PACKAGES.map((name) => [name, VERSION])),
   );
-  assert.doesNotMatch(packedFile(tarballs.at(-1).file, "index.js"), /0\.1\.0(?!-rc\.3)/u);
+  const trackedVersion = readJson(join(PACKAGE_ROOT, "package.json")).version;
+  assert.doesNotMatch(
+    packedFile(tarballs.at(-1).file, "index.js"),
+    new RegExp(`${trackedVersion.replaceAll(".", "\\.")}(?!-rc\\.3)`, "u"),
+  );
 });
 
 test("each platform tarball holds the addon of its own platform", () => {

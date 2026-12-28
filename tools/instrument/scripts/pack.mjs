@@ -70,7 +70,10 @@ const packDirectory = (dir, out, expectedFiles) => {
     ["pack", "--json", "--ignore-scripts", "--pack-destination", out],
     { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   );
-  const [{ name, version, filename, integrity, files }] = JSON.parse(output);
+  const parsed = JSON.parse(output);
+  const [{ name, version, filename, integrity, files }] = Array.isArray(parsed)
+    ? parsed
+    : Object.values(parsed);
   assertSameList(
     files.map(({ path }) => path),
     expectedFiles,
