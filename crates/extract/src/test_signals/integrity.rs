@@ -9,7 +9,7 @@ use oxc_ast::ast::{
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{CallbackBody, collect_member_chain, last_callee_name};
+use super::{CallbackBody, collect_member_chain, last_callee_name, member_chain_root};
 
 /// Modules whose imported bindings assert when the test calls them.
 const ASSERTION_MODULES: &[&str] = &[
@@ -105,10 +105,18 @@ pub(super) fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
 /// A call through an `assert` object: `assert(x)`, `assert.equal(..)`,
 /// `chai.assert.equal(..)` or `t.assert.ok(..)`.
 pub(super) fn is_assert_call(call: &CallExpression<'_>) -> bool {
-    let Some(chain) = collect_member_chain(&call.callee) else {
-        return false;
-    };
-    chain.contains(&"assert")
+    let mut current = call.callee.without_parentheses();
+    let mut has_assert = false;
+    loop {
+        match current {
+            Expression::Identifier(id) => return has_assert || id.name == "assert",
+            Expression::StaticMemberExpression(member) => {
+                has_assert |= member.property.name == "assert";
+                current = member.object.without_parentheses();
+            }
+            _ => return false,
+        }
+    }
 }
 
 /// A method call on the test context parameter, such as `t.is(a, b)` or
@@ -152,9 +160,8 @@ pub(super) fn is_imported_assertion_call(
     call: &CallExpression<'_>,
     assert_imports: &FxHashSet<String>,
 ) -> bool {
-    collect_member_chain(&call.callee)
-        .and_then(|chain| chain.first().copied())
-        .is_some_and(|root| assert_imports.contains(root))
+    !assert_imports.is_empty()
+        && member_chain_root(&call.callee).is_some_and(|root| assert_imports.contains(root))
 }
 
 /// A property chain on an `expect(..)` call that asserts when it is read, as
@@ -506,6 +513,10 @@ pub(super) fn is_assertion_count_guard(
     call: &CallExpression<'_>,
     context_param: Option<&str>,
 ) -> bool {
+    let root = member_chain_root(&call.callee);
+    if root.is_none() || (root != Some("expect") && root != context_param) {
+        return false;
+    }
     let Some(chain) = collect_member_chain(&call.callee) else {
         return false;
     };

@@ -1,5 +1,7 @@
 //! Pure syntactic classifier for the `low-signal-test` rule (issue #6089).
 
+use std::cell::OnceCell;
+
 use crate::JsText;
 use fallow_types::extract::{TestSignal, TestSignalFacts, byte_offset_to_line_col};
 use fallow_types::results::LowSignalTestCategory;
@@ -12,6 +14,9 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use callee::{
+    collect_member_chain, is_hook_name, is_test_or_suite_name, member_chain_root, registration_root,
+};
 use doubles::{double_factory_names, is_function_double, received_in_body, received_in_program};
 use integrity::{
     AssertionKind, LoopAssertionTracker, assertion_import_names, body_shadows_expect,
@@ -31,6 +36,7 @@ use queries::{
 
 use inactive::{branch_placeholder, declared_test_functions, skips_its_tests, uses_other_runner};
 use names::{NameTree, Rows, TitleText};
+pub use registration::registers_tests;
 
 /// One match, before the names of all tests in the file are known.
 struct PendingSignal {
@@ -46,22 +52,6 @@ struct CategoryMatch {
     category: LowSignalTestCategory,
     covered_by: Option<LowSignalTestCategory>,
     evidence: String,
-}
-
-/// The functions that declare a test or a suite. Every match comes from a
-/// call that starts with one of these names.
-const TEST_ROOTS: [&str; 6] = ["it", "test", "specify", "describe", "context", "suite"];
-
-/// Whether a file declares or references one of the [`TEST_ROOTS`]. For
-/// other files [`collect`] gives `None`, so they need no walk.
-pub fn uses_test_roots(scoping: &oxc_semantic::Scoping) -> bool {
-    scoping
-        .root_unresolved_references()
-        .keys()
-        .any(|name| TEST_ROOTS.contains(&name.as_str()))
-        || scoping
-            .symbol_names()
-            .any(|name| TEST_ROOTS.contains(&name))
 }
 
 /// Collect the low-signal test cases of `program` for every category.
@@ -173,7 +163,8 @@ struct FileFacts {
     /// [`double_factory_names`].
     double_factories: FxHashSet<String>,
     /// Names that some code in the file receives outside the tests, see
-    /// [`received_in_program`].
+    /// [`received_in_program`]. Empty when the file has no
+    /// `callback_doubles`, because only they need these names.
     received: FxHashSet<String>,
     /// Local names that the file imports from an assertion module, see
     /// [`assertion_import_names`].
@@ -215,7 +206,11 @@ fn collect_file_facts(program: &Program<'_>) -> FileFacts {
         double_factories: &double_factories,
     };
     scanner.visit_program(program);
-    let received = received_in_program(program);
+    let received = if scanner.callback_doubles.is_empty() {
+        FxHashSet::default()
+    } else {
+        received_in_program(program)
+    };
     let mut flags = FileFactFlags::default();
     if scanner.uses_fake_timers {
         flags.insert(FileFactFlags::USES_FAKE_TIMERS);
@@ -586,10 +581,13 @@ fn has_skip_option(call: &CallExpression<'_>) -> bool {
 fn classify_call_kind_by_callee<'b, 'a>(
     call: &'b CallExpression<'a>,
 ) -> Option<TestOrSuiteKind<'b, 'a>> {
+    let root = registration_root(call)?;
+    if !is_test_or_suite_name(root) && !is_hook_name(root) {
+        return None;
+    }
     let (chain, each) = extract_callee_chain_and_each(call)?;
-    let root = *chain.first()?;
 
-    if matches!(root, "beforeEach" | "afterEach" | "beforeAll" | "afterAll") && chain.len() == 1 {
+    if is_hook_name(root) && chain.len() == 1 {
         return Some(TestOrSuiteKind::Hook);
     }
 
@@ -676,25 +674,6 @@ fn extract_callee_chain_and_each<'b, 'a>(
     }
     let chain = collect_member_chain(&call.callee)?;
     Some((chain, Each::No))
-}
-
-fn collect_member_chain<'b>(expr: &'b Expression<'_>) -> Option<Vec<&'b str>> {
-    let mut parts = Vec::new();
-    let mut current = expr.without_parentheses();
-    loop {
-        match current {
-            Expression::Identifier(id) => {
-                parts.push(id.name.as_str());
-                parts.reverse();
-                return Some(parts);
-            }
-            Expression::StaticMemberExpression(member) => {
-                parts.push(member.property.name.as_str());
-                current = member.object.without_parentheses();
-            }
-            _ => return None,
-        }
-    }
 }
 
 fn extract_title(call: &CallExpression<'_>) -> Option<String> {
@@ -963,10 +942,10 @@ impl<'a> FileCollector<'a> {
 
     fn build_body_analyzer<'s>(
         &'s self,
-        body: CallbackBody<'_, '_>,
+        body: CallbackBody<'s, 'a>,
         params: &oxc_ast::ast::FormalParameters<'_>,
         context_param: Option<&str>,
-    ) -> TestBodyAnalyzer<'s> {
+    ) -> TestBodyAnalyzer<'s, 'a> {
         let mut local_query_bindings = QueryBindings::default();
         local_query_bindings.record_params(params);
         let mut body_flags = BodyFlags::default();
@@ -997,7 +976,8 @@ impl<'a> FileCollector<'a> {
             callback_doubles: &self.file_facts.callback_doubles,
             double_factories: &self.file_facts.double_factories,
             file_received: &self.file_facts.received,
-            body_received: received_in_body(body),
+            body,
+            body_received: OnceCell::new(),
             context_param: context_param.map(str::to_string),
             assertions: Vec::new(),
             local_doubles: FxHashSet::default(),
@@ -1017,7 +997,7 @@ impl<'a> FileCollector<'a> {
     /// The categories that one analyzed test matches, with their evidence.
     fn category_matches(
         &self,
-        analyzer: TestBodyAnalyzer<'_>,
+        analyzer: TestBodyAnalyzer<'_, '_>,
         is_empty_body: bool,
     ) -> Vec<CategoryMatch> {
         let mut matches = Vec::new();
@@ -1153,20 +1133,7 @@ fn is_unread_test_registration(call: &CallExpression<'_>) -> bool {
     loop {
         match current {
             Expression::Identifier(id) => {
-                return matches!(
-                    id.name.as_str(),
-                    "it" | "test"
-                        | "specify"
-                        | "describe"
-                        | "context"
-                        | "suite"
-                        | "xit"
-                        | "xtest"
-                        | "xspecify"
-                        | "xdescribe"
-                        | "xcontext"
-                        | "xsuite"
-                );
+                return is_test_or_suite_name(&id.name);
             }
             Expression::StaticMemberExpression(member) => {
                 current = member.object.without_parentheses();
@@ -1291,22 +1258,24 @@ impl<'a> Visit<'a> for FileCollector<'a> {
     }
 }
 
-struct TestBodyAnalyzer<'a> {
-    source: &'a str,
-    assertion_helpers: &'a FxHashSet<String>,
-    assert_imports: &'a FxHashSet<String>,
-    async_assert_imports: &'a FxHashMap<String, String>,
+struct TestBodyAnalyzer<'s, 'a> {
+    source: &'s str,
+    assertion_helpers: &'s FxHashSet<String>,
+    assert_imports: &'s FxHashSet<String>,
+    async_assert_imports: &'s FxHashMap<String, String>,
     non_empty_array_vars: FxHashSet<String>,
     flags: BodyFlags,
-    tl_imports: &'a TestingLibraryImports,
-    file_query_bindings: &'a QueryBindings,
+    tl_imports: &'s TestingLibraryImports,
+    file_query_bindings: &'s QueryBindings,
     /// File-wide names bound to a function double, see [`is_function_double`].
-    callback_doubles: &'a FxHashSet<String>,
-    double_factories: &'a FxHashSet<String>,
+    callback_doubles: &'s FxHashSet<String>,
+    double_factories: &'s FxHashSet<String>,
     /// Names that some code in the file receives outside the tests.
-    file_received: &'a FxHashSet<String>,
-    /// Names that some code in the test receives.
-    body_received: FxHashSet<String>,
+    file_received: &'s FxHashSet<String>,
+    body: CallbackBody<'s, 'a>,
+    /// Names that some code in the test receives. The first assertion on a
+    /// function double collects them.
+    body_received: OnceCell<FxHashSet<String>>,
     /// The first parameter of the test callback, see
     /// [`extract_callback_with_context`].
     context_param: Option<String>,
@@ -1328,7 +1297,7 @@ struct TestBodyAnalyzer<'a> {
     conditional_depth: u32,
 }
 
-impl TestBodyAnalyzer<'_> {
+impl TestBodyAnalyzer<'_, '_> {
     fn push_assertion(&mut self, kind: AssertionKind) {
         self.assertions.push(kind);
         self.loop_tracker.record_assertion();
@@ -1373,11 +1342,17 @@ impl TestBodyAnalyzer<'_> {
     /// first, then the file-wide bindings.
     fn is_callback_double_name(&self, name: &str) -> bool {
         if self.local_doubles.contains(name) {
-            return self.body_received.contains(name);
+            return self.body_receives(name);
         }
         !self.local_values.contains(name)
             && self.callback_doubles.contains(name)
-            && (self.file_received.contains(name) || self.body_received.contains(name))
+            && (self.file_received.contains(name) || self.body_receives(name))
+    }
+
+    fn body_receives(&self, name: &str) -> bool {
+        self.body_received
+            .get_or_init(|| received_in_body(self.body))
+            .contains(name)
     }
 
     fn is_other_assertion_call(&self, call: &CallExpression<'_>) -> bool {
@@ -1395,7 +1370,7 @@ impl TestBodyAnalyzer<'_> {
     }
 }
 
-impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
+impl<'a> Visit<'a> for TestBodyAnalyzer<'_, 'a> {
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
         for declarator in &decl.declarations {
             self.local_query_bindings.record_declarator(
@@ -1864,6 +1839,9 @@ fn detect_assert_wall_clock(
     clock_vars: &FxHashSet<String>,
     elapsed_vars: &FxHashSet<String>,
 ) -> Option<String> {
+    if member_chain_root(&call.callee) != Some("assert") {
+        return None;
+    }
     let chain = collect_member_chain(&call.callee)?;
     let label = match chain.as_slice() {
         ["assert"] => "assert",
@@ -1966,11 +1944,13 @@ impl<'a> Visit<'a> for LiteralSpans {
     }
 }
 
+mod callee;
 mod doubles;
 mod inactive;
 mod integrity;
 mod names;
 mod queries;
+mod registration;
 
 /// The matches in `source` that a run with the `enabled` categories reports.
 #[cfg(test)]
