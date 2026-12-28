@@ -32,7 +32,7 @@ pub const CACHE_VERSION: u32 = 4075;
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4016;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4017;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
