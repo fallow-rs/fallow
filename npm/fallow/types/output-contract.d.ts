@@ -4146,6 +4146,14 @@ export type MutationRecheckOutcome = ("killed" | "survived" | "no_coverage" | "t
  */
 export type MutationCompareChange = ("regressed" | "inconclusive" | "added" | "removed")
 /**
+ * Whether this run still detects the mutants that the saved report detects.
+ */
+export type MutationCompareVerdict = ("pass" | "fail" | "incomplete")
+/**
+ * Why a compare gives no verdict.
+ */
+export type MutationCompareGateReason = ("no-detected-mutant" | "production-changed" | "file-not-in-run" | "no-digest" | "mutant-not-in-run" | "no-test-result" | "flaky" | "clock-timeout")
+/**
  * What a record pass keeps of the arguments.
  */
 export type MutationRecordMode = ("shapes" | "values")
@@ -5119,7 +5127,7 @@ diff_risk_introduced: number
  * The key set is open. A name that a consumer does not recognize means "some
  * gate", not an error.
  *
- * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `type-aware-unresolved-types`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
+ * The names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `type-aware-unresolved-types`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `mutation-regression`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command.
  */
 export interface GateOutcomes {
 [k: string]: GateOutcome
@@ -27684,8 +27692,9 @@ recheck?: (MutationRecheck | null)
  */
 compare?: (MutationCompare | null)
 /**
- * The verdicts of the configured mutation gates (`mutation-min-score` and
- * `mutation-min-coverage`). Present only when a minimum applies: from
+ * The verdicts of the configured mutation gates (`mutation-min-score`,
+ * `mutation-min-coverage` and `mutation-regression`). `mutation-regression`
+ * needs `--compare` with `--fail-on-regression`. A minimum applies from
  * `--min-score` / `mutation.minScore` or `--min-coverage` /
  * `mutation.minCoverage` when the run is not a recheck. The exit code of
  * the run reads these entries.
@@ -29132,6 +29141,10 @@ removed: number
  * mutant in both runs without a change is not in the list.
  */
 mutants: MutationCompareMutant[]
+/**
+ * The verdict of `--fail-on-regression`. Absent without that option.
+ */
+gate?: (MutationCompareGate | null)
 }
 /**
  * One mutant of a compare.
@@ -29164,6 +29177,36 @@ status?: (MutantStatus | null)
  * names no killing test.
  */
 previous_killing_tests: string[]
+}
+/**
+ * The verdict of `--fail-on-regression`.
+ */
+export interface MutationCompareGate {
+verdict: MutationCompareVerdict
+/**
+ * The number of mutants that the saved report detects.
+ */
+previously_detected: number
+/**
+ * Why the verdict is `incomplete`. Empty for each other verdict.
+ */
+reasons: MutationCompareGateBlocker[]
+}
+/**
+ * One reason with the files or the mutants that it applies to.
+ */
+export interface MutationCompareGateBlocker {
+reason: MutationCompareGateReason
+/**
+ * The project-root-relative paths of the files, sorted. Absent when the
+ * reason applies to mutants.
+ */
+files?: string[]
+/**
+ * The ids of the mutants, sorted. Absent when the reason applies to
+ * files.
+ */
+mutants?: string[]
 }
 /**
  * The argument recording of a run.

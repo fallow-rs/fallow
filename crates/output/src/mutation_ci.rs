@@ -133,6 +133,9 @@ pub struct MutationCiView {
     /// The `mutation-min-coverage` gate entry of the report, when a minimum
     /// applies.
     pub min_coverage_gate: Option<GateOutcome>,
+    /// The `mutation-regression` gate entry of the report, when
+    /// `--fail-on-regression` applies.
+    pub regression_gate: Option<GateOutcome>,
     /// The lines that no test reaches, one item for each line. The renderer
     /// sorts the list and removes duplicates.
     pub no_coverage: Vec<MutationCiLocation>,
@@ -170,6 +173,7 @@ impl MutationCiView {
             completion: None,
             min_score_gate: None,
             min_coverage_gate: None,
+            regression_gate: None,
             no_coverage: Vec::new(),
             stale_hidden: 0,
             off_diff_hidden: 0,
@@ -204,6 +208,7 @@ pub fn mutation_scope_was_empty(view: &MutationCiView) -> bool {
         && !is_partial(view)
         && view.min_score_gate.is_none()
         && view.min_coverage_gate.is_none()
+        && view.regression_gate.is_none()
 }
 
 /// Render the mutation section for `heading`.
@@ -676,6 +681,22 @@ fn failed_gate_headline(view: &MutationCiView) -> Option<String> {
     }
 }
 
+/// The headline of a failed `mutation-regression` gate.
+fn regression_headline(view: &MutationCiView) -> Option<String> {
+    let gate = view
+        .regression_gate
+        .as_ref()
+        .filter(|gate| gate.status == GateStatus::Fail)?;
+    let lost = match gate.observed {
+        Some(1.0) => "1 mutant".to_owned(),
+        Some(observed) => format!("{observed} mutants"),
+        None => "a mutant".to_owned(),
+    };
+    Some(format!(
+        "**Lost mutant detection.** This run no longer detects {lost} of the compared report."
+    ))
+}
+
 /// The headline, and the reason why the score gate compared another score than
 /// the table shows.
 fn headline(view: &MutationCiView) -> String {
@@ -694,8 +715,10 @@ fn headline(view: &MutationCiView) -> String {
 }
 
 fn result_headline(view: &MutationCiView) -> String {
-    if let Some(failed) = failed_gate_headline(view) {
-        return failed;
+    match (failed_gate_headline(view), regression_headline(view)) {
+        (Some(minimums), Some(regression)) => return format!("{minimums} {regression}"),
+        (Some(failed), None) | (None, Some(failed)) => return failed,
+        (None, None) => {}
     }
     if view.counts.total == 0 {
         return "The scope has no mutant.".to_owned();

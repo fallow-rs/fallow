@@ -105,6 +105,10 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationCompare",
     "MutationCompareMutant",
     "MutationCompareChange",
+    "MutationCompareGate",
+    "MutationCompareGateBlocker",
+    "MutationCompareGateReason",
+    "MutationCompareVerdict",
 ];
 
 /// Register the independent mutation report, plan, inspect, verdict, claim and law contracts.

@@ -233,6 +233,17 @@ pub fn mutation_gate_outcomes(
         .and_then(finish)
 }
 
+/// Add the `mutation-regression` gate to the gates of a mutation run.
+#[cfg(any(feature = "mutation", test))]
+pub fn with_mutation_regression(
+    gates: Option<GateOutcomes>,
+    regression: fallow_output::GateOutcome,
+) -> Option<GateOutcomes> {
+    let mut gates = gates.unwrap_or_default();
+    gates.insert(fallow_output::GateName::MutationRegression, regression);
+    finish(gates)
+}
+
 /// The audit verdict, for the envelope's `gate_outcomes`.
 ///
 /// The only three-valued gate: the warn tier reports `warn` and does not

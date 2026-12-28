@@ -3310,7 +3310,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline",
-      "long_description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline.\n\nWith `project info --entry-weight`, fails if any entry point's eager source bytes grow beyond the tolerance instead of only reporting the change.",
+      "long_description": "Exit with code 1 if finding counts increase beyond `--tolerance` compared to a regression baseline.\n\nWith `project info --entry-weight`, fails if any entry point's eager source bytes grow beyond the tolerance instead of only reporting the change.\n\nWith `mutation --compare`, fails if this run no longer detects a mutant that the saved report detects. Exits with code 2 if the two runs do not support a verdict.",
       "possible_values": [
         "true",
         "false"
@@ -3318,7 +3318,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`."
         },
         "commands": [
           {
@@ -3343,18 +3343,57 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "mutation"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation inspect"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation tasks"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation claims"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation laws"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation export"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation verify-tests"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` does not read `<option>`, so the option has no effect.",
+            "command": "mutation test-run"
           },
           {
             "status": "rejected",
@@ -3381,6 +3420,11 @@
           "dead-code": {
             "conflicts_with": [
               "--impact-closure"
+            ]
+          },
+          "mutation": {
+            "requires_any": [
+              "--compare"
             ]
           }
         }
@@ -3692,7 +3736,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`."
         },
         "commands": [
           {
@@ -3717,18 +3761,23 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` compares with a saved mutation report, so `<option>` has no effect. Use `fallow mutation --compare <file> --fail-on-regression`. This gate allows no lost mutant.",
+            "command": "mutation"
           },
           {
             "status": "rejected",
@@ -3768,7 +3817,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`."
         },
         "commands": [
           {
@@ -3793,18 +3842,23 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` compares with a saved mutation report, so `<option>` has no effect. Use `fallow mutation --compare <file> --fail-on-regression`. This gate allows no lost mutant.",
+            "command": "mutation"
           },
           {
             "status": "rejected",
@@ -3848,7 +3902,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`."
+          "message": "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`."
         },
         "commands": [
           {
@@ -3873,18 +3927,23 @@
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "duplication"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "health"
           },
           {
             "status": "rejected",
-            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.",
+            "message": "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.",
             "command": "audit"
+          },
+          {
+            "status": "rejected",
+            "message": "`fallow <command>` compares with a saved mutation report, so `<option>` has no effect. Use `fallow mutation --compare <file> --fail-on-regression`. This gate allows no lost mutant.",
+            "command": "mutation"
           },
           {
             "status": "rejected",
@@ -5206,7 +5265,7 @@
           "name": "--compare",
           "type": "string",
           "required": false,
-          "description": "Compare this run with a saved complete report: list each mutant that the report detects (`killed` or `timeout`) and this run does not (`survived` or `no_coverage`), with its earlier killing tests. A report or a run that is not complete exits 2"
+          "description": "Compare this run with a saved complete report: list each mutant that the report detects (`killed` or `timeout`) and this run does not (`survived` or `no_coverage`), with its earlier killing tests. A report or a run that is not complete exits 2. Add `--fail-on-regression` to exit 1 when the list has such a mutant"
         },
         {
           "name": "paths",

@@ -14,8 +14,10 @@ use fallow_output::{
     MutationCompletionStatus, MutationReport,
 };
 
+use super::CompareMode;
 use crate::mutation_inspect::{
-    SavedMutant, SavedReport, parse_saved_report, read_report_bytes, report_input_error, sha256_hex,
+    SavedFile, SavedMutant, SavedReport, parse_saved_report, read_report_bytes, report_input_error,
+    sha256_hex,
 };
 
 /// The exit code of invalid input.
@@ -29,6 +31,7 @@ const INCOMPLETE_CODE: &str = "FALLOW_MUTATION_COMPARE_INCOMPLETE";
 pub struct Baseline {
     report_sha256: String,
     mutants: Vec<SavedMutant>,
+    files: Vec<SavedFile>,
     /// True when the saved run confirmed its survivors with the narrow retry.
     narrow: bool,
 }
@@ -64,6 +67,7 @@ pub fn load(path: &Path) -> Result<Baseline, ProgrammaticError> {
         report_sha256: sha256_hex(&bytes),
         narrow: report.retry_scope.is_some(),
         mutants: report.mutants,
+        files: report.files,
     })
 }
 
@@ -82,10 +86,12 @@ fn guard_complete(report: &SavedReport) -> Result<(), ProgrammaticError> {
 }
 
 /// Attach the comparison to a complete run. An incomplete run keeps
-/// its report and a separate error. An invalid join stops the command.
+/// its report and a separate error, and so does a regression gate without a
+/// verdict. An invalid join stops the command.
 pub(super) fn apply(
     baseline: Option<&Baseline>,
     report: &mut MutationReport,
+    mode: CompareMode,
 ) -> Result<Option<ProgrammaticError>, ProgrammaticError> {
     let Some(baseline) = baseline else {
         return Ok(None);
@@ -93,8 +99,13 @@ pub(super) fn apply(
     if let Some(error) = guard_run_complete(report) {
         return Ok(Some(error));
     }
-    report.compare = Some(baseline.compare(&report.mutants)?);
-    Ok(None)
+    let mut compare = baseline.compare(&report.mutants)?;
+    if mode == CompareMode::Gate {
+        compare.gate = Some(baseline.gate(&report.mutants, &report.files, compare.regressed));
+    }
+    let blocked = gate::incomplete_error(&compare);
+    report.compare = Some(compare);
+    Ok(blocked)
 }
 
 /// Refuses a run that is not complete. The report of the run is still
@@ -252,6 +263,7 @@ impl Baseline {
             added: count(MutationCompareChange::Added),
             removed: count(MutationCompareChange::Removed),
             mutants,
+            gate: None,
         })
     }
 }
@@ -318,11 +330,18 @@ pub fn render(compare: &MutationCompare) -> String {
     }
     if compare.compared == 0 {
         text.push_str("No mutant id is in both runs. Compare a run of the same files.\n");
-    } else if compare.regressed == 0 {
+    } else if compare.regressed == 0 && !gate::is_incomplete(compare) {
         text.push_str("No mutant lost its detection.\n");
+    }
+    if let Some(gate) = &compare.gate {
+        text.push_str(&gate::render(gate, compare.regressed));
     }
     text
 }
+
+#[path = "mutation_compare_gate.rs"]
+mod gate;
+pub(super) use gate::outcome as regression_outcome;
 
 #[cfg(test)]
 #[path = "mutation_compare_tests.rs"]

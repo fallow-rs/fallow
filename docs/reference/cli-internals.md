@@ -1290,7 +1290,8 @@ that root, not the absolute path of the runner. The order is:
 4. `join_mutation_evidence`: `MutationEvidence::load` or
    `MutationEvidence::not_run`, then `with_root_flag`, then
    `merge_gate_outcomes`. The merge adds only
-   `gate_outcomes["mutation-min-score"]` to the envelope, so the status note,
+   the `mutation-min-score`, `mutation-min-coverage` and `mutation-regression`
+   entries of `gate_outcomes` to the envelope, so the status note,
    the summary and annotation gate lines and the decision gate rows read it.
    An input error exits 2 with `FALLOW_MUTATION_REPORT_INVALID: <message>`.
 5. `MutationEvidence::codeclimate_findings`, called once. It builds the

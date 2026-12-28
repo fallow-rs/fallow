@@ -124,12 +124,20 @@ fn rule(command: &str, option: &str) -> Option<Rule> {
             | "--show-cascade"
             | "--type-aware-project",
         ) => Some(Excludes(&[CLOSURE])),
+        ("mutation", "--fail-on-regression") => Some(Requires(&["--compare"])),
         _ => None,
     }
 }
 
 pub(super) fn describe(option: &str, support: &mut Value) {
-    for command in [PROJECT, "dead-code", "duplication", "audit", "config show"] {
+    for command in [
+        PROJECT,
+        "dead-code",
+        "duplication",
+        "audit",
+        "config show",
+        "mutation",
+    ] {
         let Some(rule) = rule(command, option) else {
             continue;
         };

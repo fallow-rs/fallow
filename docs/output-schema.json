@@ -33008,6 +33008,11 @@
         },
         {
           "type": "string",
+          "const": "mutation-regression",
+          "description": "`fallow mutation --compare <report> --fail-on-regression`: this run no\nlonger detects a mutant that the saved report detects. `observed` is\nthe number of these mutants, and `threshold` is zero. `skipped` when\nthe two runs do not support a verdict; the run then exits 2, and\n`compare.gate.reasons` says why."
+        },
+        {
+          "type": "string",
           "const": "guardrail-weakening",
           "description": "`fallow audit --fail-on-weakening` or `audit.failOnWeakening`: the\nchange weakened a guardrail of an armed kind (a test, a threshold, a\nsuppression or a CI security check). `observed` is the number of\nweakening signals of the armed kinds, `threshold` is zero, and\n`threshold_label` is `all` or the armed kinds, comma-separated.\nAbsent unless the flag or the config key armed it, and absent on the\nreview brief, which never fails a run. `skipped` in a shallow clone\nwhose auto-detected base is HEAD."
         },
@@ -33024,7 +33029,7 @@
       "additionalProperties": {
         "$ref": "#/definitions/GateOutcome"
       },
-      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `type-aware-unresolved-types`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
+      "description": "The verdict of every gate that a run evaluated, keyed by gate name.\n\nEach tool defines its own gate names. The name of a gate is the JSON member\nname, and the members are in the order of the names. A tool never writes an\nempty object. When no gate ran, the member is absent.\n\nThe key set is open. A name that a consumer does not recognize means \"some\ngate\", not an error.\n\nThe names that this build can emit are `error-severity-findings`, `regression`, `stale-baseline`, `baseline-growth`, `duplication-threshold`, `duplication-findings`, `health-min-score`, `health-min-severity`, `health-findings`, `health-coverage-gaps`, `health-runtime-coverage`, `health-unmatched-coverage`, `security`, `security-advisory`, `audit-verdict`, `type-aware-require`, `type-aware-fallback`, `type-aware-unresolved-types`, `parse-error`, `empty-analysis`, `mutation-min-score`, `mutation-min-coverage`, `mutation-regression`, `guardrail-weakening` and `stale-threshold-override`. `GateName` describes each name and the default entries of each command."
     },
     "RequestOutcomes": {
       "type": "object",
@@ -36978,7 +36983,7 @@
               "type": "null"
             }
           ],
-          "description": "The verdicts of the configured mutation gates (`mutation-min-score` and\n`mutation-min-coverage`). Present only when a minimum applies: from\n`--min-score` / `mutation.minScore` or `--min-coverage` /\n`mutation.minCoverage` when the run is not a recheck. The exit code of\nthe run reads these entries."
+          "description": "The verdicts of the configured mutation gates (`mutation-min-score`,\n`mutation-min-coverage` and `mutation-regression`). `mutation-regression`\nneeds `--compare` with `--fail-on-regression`. A minimum applies from\n`--min-score` / `mutation.minScore` or `--min-coverage` /\n`mutation.minCoverage` when the run is not a recheck. The exit code of\nthe run reads these entries."
         },
         "recording": {
           "anyOf": [
@@ -41264,6 +41269,17 @@
             "$ref": "#/definitions/MutationCompareMutant"
           },
           "description": "Each mutant with a change, sorted by file, line and mutant id. A\nmutant in both runs without a change is not in the list."
+        },
+        "gate": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MutationCompareGate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The verdict of `--fail-on-regression`. Absent without that option."
         }
       },
       "required": [
@@ -55980,6 +55996,124 @@
         }
       ],
       "description": "Why a finding has low confidence.\n\nThe set is open. A newer version can write a reason that this version does\nnot know. Treat such a value as one more reason, not as an error."
+    },
+    "MutationCompareGate": {
+      "type": "object",
+      "properties": {
+        "verdict": {
+          "description": "The verdict.",
+          "$ref": "#/definitions/MutationCompareVerdict"
+        },
+        "previously_detected": {
+          "type": "integer",
+          "description": "The number of mutants that the saved report detects."
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MutationCompareGateBlocker"
+          },
+          "description": "Why the verdict is `incomplete`. Empty for each other verdict."
+        }
+      },
+      "required": [
+        "verdict",
+        "previously_detected",
+        "reasons"
+      ],
+      "description": "The verdict of `--fail-on-regression`."
+    },
+    "MutationCompareGateBlocker": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "description": "Why the compare gives no verdict.",
+          "$ref": "#/definitions/MutationCompareGateReason"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The project-root-relative paths of the files, sorted. Absent when the\nreason applies to mutants."
+        },
+        "mutants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The ids of the mutants, sorted. Absent when the reason applies to\nfiles."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "description": "One reason with the files or the mutants that it applies to."
+    },
+    "MutationCompareGateReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "no-detected-mutant",
+          "description": "The saved report detects no mutant, so there is no protection to\ncompare."
+        },
+        {
+          "type": "string",
+          "const": "production-changed",
+          "description": "The content of a mutated file differs from the saved report."
+        },
+        {
+          "type": "string",
+          "const": "file-not-in-run",
+          "description": "This run did not mutate a file of the saved report."
+        },
+        {
+          "type": "string",
+          "const": "no-digest",
+          "description": "One of the two reports has no digest for a mutated file, so the\ncompare cannot see if the file changed."
+        },
+        {
+          "type": "string",
+          "const": "mutant-not-in-run",
+          "description": "The saved report detects a mutant that this run does not have."
+        },
+        {
+          "type": "string",
+          "const": "no-test-result",
+          "description": "A mutant that the saved report detects has no test result in this run,\nfor example `compile_error`, `equivalent` or `pruned`. A mutant without\na test result in the saved report, for example `pending` or\n`not_killed_by_target`, has this reason when it is now undetected."
+        },
+        {
+          "type": "string",
+          "const": "flaky",
+          "description": "A mutant that the saved report detects is now `flaky`, a `flaky` mutant\nis now undetected, or each named killing test of a mutant is flaky: its\nkill of a retried mutant did not repeat. The named tests are those of\nthis run, or those of the saved report for a lost mutant."
+        },
+        {
+          "type": "string",
+          "const": "clock-timeout",
+          "description": "The saved report detects a lost mutant only by a wall clock timeout.\nHost load can cause such a timeout."
+        }
+      ],
+      "description": "Why a compare gives no verdict."
+    },
+    "MutationCompareVerdict": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "pass",
+          "description": "This run detects each mutant that the saved report detects."
+        },
+        {
+          "type": "string",
+          "const": "fail",
+          "description": "This run no longer detects at least one of these mutants. `regressed`\nof the compare is their number."
+        },
+        {
+          "type": "string",
+          "const": "incomplete",
+          "description": "The two runs do not support a verdict. `reasons` says why."
+        }
+      ],
+      "description": "Whether this run still detects the mutants that the saved report detects."
     },
     "FindingLocation": {
       "type": "object",

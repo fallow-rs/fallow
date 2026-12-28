@@ -2767,6 +2767,79 @@ mod compare {
         let conflict = mutation(root, &["--plan", "--compare", saved_arg]);
         assert_eq!(conflict.code, 2, "{}", conflict.stderr);
     }
+
+    /// Two tests kill the mutants of `inc`, and one test kills the mutants of
+    /// `dec`.
+    const REDUNDANT: &str = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { inc, dec } from \"../src/math.js\";\ntest(\"inc\", () => { assert.equal(inc(1), 2); });\ntest(\"inc again\", () => { assert.equal(inc(4), 5); });\ntest(\"dec\", () => { assert.equal(dec(1), 0); });\n";
+    const NO_DEC: &str = "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { inc } from \"../src/math.js\";\ntest(\"inc\", () => { assert.equal(inc(1), 2); });\ntest(\"inc again\", () => { assert.equal(inc(4), 5); });\n";
+
+    /// Issue #7818: `--fail-on-regression` fails a run without the only
+    /// killing test, passes a run without a redundant test, and gives no
+    /// verdict when the production code changed.
+    #[test]
+    fn the_regression_gate_judges_a_test_removal() {
+        if !has_node() {
+            return;
+        }
+        let project = project();
+        let root = project.path();
+        fs::write(root.join("test/math.test.js"), REDUNDANT).expect("tests");
+        commit_all(root, "two inc tests");
+        let saved_dir = tempfile::tempdir().expect("saved dir");
+        let saved = saved_dir.path().join("before.json");
+        let (output, _) = json_mutation(root, &["--all", "--no-cache"]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        fs::write(&saved, &output.stdout).expect("save");
+        let saved_arg = saved.to_str().expect("utf-8 path");
+        let gate = &[
+            "--all",
+            "--no-cache",
+            "--compare",
+            saved_arg,
+            "--fail-on-regression",
+        ];
+
+        fs::write(root.join("test/math.test.js"), STRONG).expect("remove a redundant test");
+        commit_all(root, "remove a redundant test");
+        let (output, report) = json_mutation(root, gate);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert_eq!(report["compare"]["gate"]["verdict"], "pass", "{report}");
+        let entry = &report["gate_outcomes"]["mutation-regression"];
+        assert_eq!(entry["status"], "pass", "{report}");
+
+        fs::write(root.join("test/math.test.js"), NO_DEC).expect("remove the dec test");
+        commit_all(root, "remove the only dec test");
+        let (output, report) = json_mutation(root, gate);
+        assert_eq!(output.code, 1, "{}", output.stderr);
+        assert_eq!(report["exit_code"], 1, "{report}");
+        assert_eq!(report["compare"]["gate"]["verdict"], "fail", "{report}");
+        let entry = &report["gate_outcomes"]["mutation-regression"];
+        assert_eq!(entry["status"], "fail", "{report}");
+        assert_eq!(
+            entry["observed"].as_f64(),
+            report["compare"]["regressed"].as_f64()
+        );
+        let (output, report) = json_mutation(root, &[gate.as_slice(), &["--report-only"]].concat());
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let entry = &report["gate_outcomes"]["mutation-regression"];
+        assert_eq!(entry["status"], "fail", "{report}");
+        assert_eq!(entry["enforced"], false, "{report}");
+
+        fs::write(root.join("src/math.js"), SOURCE.replace("x + 1", "1 + x")).expect("math.js");
+        commit_all(root, "change production code");
+        let (output, error) = json_mutation(root, gate);
+        assert_eq!(output.code, 2, "{}", output.stderr);
+        assert_eq!(
+            error["code"], "FALLOW_MUTATION_COMPARE_INCOMPLETE",
+            "{error}"
+        );
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("src/math.js")),
+            "{error}"
+        );
+    }
 }
 
 #[path = "mutation_copy_scope_tests.rs"]

@@ -113,6 +113,12 @@ fn mutation_input<'a>(
         output_file: cli.output_file.as_deref(),
         allow_remote_extends: cli.allow_remote_extends,
         no_cache: cli.no_cache,
+        #[cfg(feature = "mutation")]
+        compare_mode: if cli.fail_on_regression {
+            mutation_cli::CompareMode::Gate
+        } else {
+            mutation_cli::CompareMode::List
+        },
         production,
         threads: dispatch.threads,
         changed_since: cli.changed_since.as_deref(),

@@ -501,6 +501,10 @@ pub struct GlobalArgs {
     ///
     /// With `project info --entry-weight`, fails if any entry point's eager source
     /// bytes grow beyond the tolerance instead of only reporting the change.
+    ///
+    /// With `mutation --compare`, fails if this run no longer detects a mutant
+    /// that the saved report detects. Exits with code 2 if the two runs do not
+    /// support a verdict.
     #[arg(hide_short_help = true, long, global = true, help_heading = "Gates")]
     pub fail_on_regression: bool,
 

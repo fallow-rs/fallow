@@ -12,6 +12,7 @@ Incomplete evidence also produces no candidates.
 Individual subsumers cover a candidate's full kill set. Other tests can also cover that set collectively.
 Review each candidate separately, including equal kill sets. Removing equal candidates together can remove their shared protection.
 A candidate does not prove safe removal. Baseline-failing tests cannot become candidates or subsumers.
+After you remove a test, check the result with `--compare` and `--fail-on-regression` (see the regression gate).
 
 Tests with runtime coverage and no observed kills appear separately. Zero kills do not prove that a test has no assertions.
 Sole-file notes use observed instrumented-file coverage. Public-export notes use static test-file reach, without per-test export coverage claims.
@@ -221,6 +222,21 @@ fallow mutation --min-score 80 --min-coverage 80 --format json --quiet
 - `--min-score <0-100>` (or `mutation.minScore`) compares `summary.score * 100` against the minimum and emits `gate_outcomes["mutation-min-score"]`. `no_coverage` mutants stay out of `summary.score`.
 - `--min-coverage <0-100>` (or `mutation.minCoverage`) compares `summary.coverage * 100` against the minimum and emits `gate_outcomes["mutation-min-coverage"]`. Because `summary.coverage` measures the full plan, this gate works on both capped (`--max-mutants`) and uncapped runs.
 - Each CLI flag overrides its config key. Either failing gate exits with code `1`. When the measured value is `null`, that gate reports `status: "skipped"` and exits `0`. `--recheck` conflicts with both flags and ignores both config keys.
+
+## Gate: `--compare` with `--fail-on-regression`
+
+```bash
+fallow mutation src --format json --quiet -o .fallow/before.json   # old tests
+fallow mutation src --compare .fallow/before.json --fail-on-regression --format json --quiet
+```
+
+Use this gate after you remove or change tests over unchanged production code. Use the same paths and options for both runs, and leave out `--kill-matrix`, because it makes more mutants `flaky`. Without `--fail-on-regression`, `--compare` lists the changes and exits `0`.
+
+- Exit `0`, `compare.gate.verdict: "pass"`: this run detects each mutant that the saved report detects.
+- Exit `1`, verdict `fail`: `compare.regressed` mutants are now `survived` or `no_coverage`. Read `compare.mutants[]` with `change: "regressed"`. `previous_killing_tests` names the tests that detected each one. Restore such a test, or add an assertion that detects the mutant.
+- Exit `2`, code `FALLOW_MUTATION_COMPARE_INCOMPLETE`: no verdict. The `message` has the causes and `help` has the repair. Do not read this as a pass or as a loss. `compare.gate.reasons[]` in the report file has `reason` (`no-detected-mutant`, `production-changed`, `file-not-in-run`, `no-digest`, `mutant-not-in-run`, `no-test-result`, `flaky` or `clock-timeout`) with `files` or `mutants`. A partial run has no `compare` object.
+- `gate_outcomes["mutation-regression"]` has the same verdict, with `status: "skipped"` when there is none.
+- A pass does not prove that a removed test is safe to delete. A test can protect a contract that no mutant changes. Never delete a test only because this gate passes.
 
 ## Setup timeout
 

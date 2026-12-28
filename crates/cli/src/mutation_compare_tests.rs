@@ -27,7 +27,7 @@ fn write_report(
     (dir, path)
 }
 
-fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
+pub fn current(id: &str, line: u32, status: MutantStatus) -> MutantResult {
     MutantResult {
         location: MutantLocation {
             mutant_id: id.to_owned(),
