@@ -175,7 +175,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # A cold build with two compile jobs takes longer than one with four.
+    # Allow time for a cold build with one compiler job.
     timeout-minutes: 45
     env:
       # One rayon thread keeps simulated instruction counts stable: adaptive
@@ -213,9 +213,9 @@ jobs:
         # Keep PR feedback focused on deterministic API/session/cache paths.
         # The resource log shows the cause when the runner stops mid-build.
         env:
-          # Limit peak memory on cold cache and LSP builds. Each compiler
-          # emits full debug information for CodSpeed.
-          CARGO_BUILD_JOBS: ${{ (matrix.bench == 'component_cache' || matrix.bench == 'lsp_save_publish') && '1' || '2' }}
+          # CodSpeed needs full debug information. Two concurrent compilers
+          # can exhaust the memory of the runner and force it to use swap.
+          CARGO_BUILD_JOBS: "1"
         run: bash scripts/ci-with-resource-log.sh cargo codspeed build -p ${{ matrix.package }} --bench ${{ matrix.bench }} --features codspeed
 
       - name: Run benchmark shard

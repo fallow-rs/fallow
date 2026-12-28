@@ -180,13 +180,12 @@ from before that change with a run after it.
 compare instruction counts across a change to this profile: the codegen
 changes, so CodSpeed records a one-time baseline shift.
 
-A cold build of a shard compiles several large crates at once, and
-cargo-codspeed always adds full debug info (`-Cdebuginfo=2`). With four
-parallel compile jobs, the large fallow crates (core, engine, cli, lsp) used
-more than the 16 GB of the runner. The `component_cache` and `lsp_save_publish`
-jobs use `CARGO_BUILD_JOBS=1` to limit peak memory. The other Rust simulation
-shards use `CARGO_BUILD_JOBS=2`. Each shard adds 8 GiB of swap on the temporary
-disk (`scripts/ci-add-swap.sh`) before the build.
+The `cargo-codspeed` tool adds full debug information (`-Cdebuginfo=2`).
+Two concurrent compilers can use more than the 16 GB of memory on the runner.
+Each fast simulation shard uses `CARGO_BUILD_JOBS=1` to limit peak memory.
+The shards still run in parallel. The full simulation uses `CARGO_BUILD_JOBS=2`.
+Each shard adds 8 GiB of swap on the temporary disk (`scripts/ci-add-swap.sh`)
+before the build.
 The job count does not change the instruction counts, because each
 crate compiles to the same code. The build runs through
 `scripts/ci-with-resource-log.sh`, which prints the available memory, the used
