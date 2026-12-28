@@ -121,7 +121,7 @@ const MOCK_DEFAULTS: &str =
     "ready: undefined, enabled: undefined, strict: undefined, extra: undefined, ";
 
 /// The names of the parameter of a mock factory.
-pub const MOCK_PARAMS: [&str; 3] = ["importOriginal", "load", "original"];
+const MOCK_PARAMS: [&str; 3] = ["importOriginal", "load", "original"];
 
 /// The module that a test file imports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -664,7 +664,7 @@ fn mock_value(kind: Kind) -> String {
     }
 }
 
-pub const fn shape_slug(shape: Shape) -> &'static str {
+const fn shape_slug(shape: Shape) -> &'static str {
     match shape {
         Shape::Named => "named",
         Shape::Namespace => "namespace",
@@ -693,7 +693,7 @@ pub const fn shape_slug(shape: Shape) -> &'static str {
 
 /// The change of one project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Change {
+enum Change {
     /// A new body of a function with the same value.
     Body,
     NewExport,
@@ -716,7 +716,7 @@ pub enum Change {
 /// The changes, each change of a binding twice as often as a change of
 /// module code or of an import. Such a change keeps each test file that
 /// loads `core.ts`, so it cannot show a wrong drop.
-pub const CHANGES: [Change; 17] = [
+const CHANGES: [Change; 17] = [
     Change::Body,
     Change::Body,
     Change::NewExport,
