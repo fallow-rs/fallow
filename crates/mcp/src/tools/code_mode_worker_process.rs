@@ -174,6 +174,8 @@ impl CodeModeWorker {
         // stdout. Its stderr would reach the MCP client log, so it is closed.
         command
             .args(&self.pool.args)
+            .env_clear()
+            .envs(super::worker_env())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());

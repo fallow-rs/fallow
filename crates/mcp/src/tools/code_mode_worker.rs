@@ -99,6 +99,36 @@ const WORKER_TIMED_OUT_EXIT: i32 = 124;
 #[cfg(unix)]
 const WORKER_ORPHANED_EXIT: i32 = 125;
 
+/// Environment variables forwarded to the Code Mode snippet process.
+///
+/// No JS binding reads the environment, and host calls run in the server
+/// process. Clearing the environment keeps parent credentials out of the
+/// worker while preserving OS essentials on Windows and coverage output
+/// routing in instrumented builds.
+const WORKER_ENV: &[&str] = &[
+    #[cfg(windows)]
+    "SYSTEMROOT",
+    #[cfg(windows)]
+    "WINDIR",
+    #[cfg(coverage)]
+    "LLVM_PROFILE_FILE",
+];
+
+/// Return the allowlisted environment variables currently present in the
+/// server process for spawning a snippet worker.
+fn worker_env() -> Vec<(&'static str, std::ffi::OsString)> {
+    worker_env_from(|name| std::env::var_os(name))
+}
+
+fn worker_env_from(
+    lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, std::ffi::OsString)> {
+    WORKER_ENV
+        .iter()
+        .filter_map(|&name| lookup(name).map(|value| (name, value)))
+        .collect()
+}
+
 /// The start of one snippet: the protocol and build of the server, the server
 /// folder, and the snippet with its limits.
 #[derive(Serialize, Deserialize)]
@@ -120,7 +150,7 @@ struct WorkerStart {
 enum WorkerMessage {
     /// The first message of a snippet process: its protocol and build.
     Ready { protocol: u32, version: String },
-    /// Run one host call. The reply is a `Result<String, String>`.
+    /// Run one host call. The reply is a [`WireCallReply`].
     Call {
         tool: String,
         params: serde_json::Value,
@@ -130,7 +160,7 @@ enum WorkerMessage {
     /// [`WireOutcome`] for each call, in the same order.
     Batch {
         calls: Vec<WireCall>,
-        element_output_bytes: usize,
+        remaining_output_bytes: usize,
     },
     /// The snippet ended. `output` is the response text. `replace` asks the
     /// server for a new snippet process, because this one holds too much
@@ -176,6 +206,13 @@ struct WireCall {
 }
 
 #[derive(Serialize, Deserialize)]
+struct WireCallReply {
+    result: Result<String, String>,
+    #[serde(default)]
+    refused: bool,
+}
+
+#[derive(Serialize, Deserialize)]
 struct WireOutcome {
     duration_ms: u64,
     result: Result<String, String>,
@@ -188,6 +225,14 @@ impl WireOutcome {
             duration_ms: 0,
             result: Err(error),
             refused: false,
+        }
+    }
+
+    fn refused(error: String) -> Self {
+        Self {
+            duration_ms: 0,
+            result: Err(error),
+            refused: true,
         }
     }
 }
@@ -251,6 +296,13 @@ fn execute_isolated_in(
 ) -> Result<String, String> {
     let started = Instant::now();
     let limits = SnippetLimits::new(&params);
+    if matches!(access.roots, RootScope::Within(_))
+        && let Err(refusal) = access
+            .roots
+            .check_root(params.root.as_deref().unwrap_or("."), cwd)
+    {
+        return Err(limits.error(&refusal.host_call_error()));
+    }
     refuse_before_run(&params, &limits, cwd)?;
     let Some(worker) = worker else {
         return Err(limits.error(&format!(
@@ -392,14 +444,14 @@ fn run_snippet(
                 params,
                 max_output_bytes,
             } => {
-                let reply = host.call(&tool, params, max_output_bytes);
+                let reply = host.handle_call(&tool, params, max_output_bytes);
                 process.send(&reply)?;
             }
             WorkerMessage::Batch {
                 calls,
-                element_output_bytes,
+                remaining_output_bytes,
             } => {
-                let reply = host.batch(calls, element_output_bytes);
+                let reply = host.batch(calls, remaining_output_bytes);
                 process.send(&reply)?;
             }
         }
@@ -434,16 +486,39 @@ struct ServerHost<'a> {
 }
 
 impl ServerHost<'_> {
+    #[cfg(test)]
     fn call(
+        &mut self,
+        tool: &str,
+        params: serde_json::Value,
+        max_output_bytes: usize,
+    ) -> Result<String, String> {
+        self.handle_call(tool, params, max_output_bytes).result
+    }
+
+    fn handle_call(
         &mut self,
         tool: &str,
         mut params: serde_json::Value,
         max_output_bytes: usize,
-    ) -> Result<String, String> {
-        let tool = self.admit(tool, &mut params)?;
-        self.spend(1)?;
+    ) -> WireCallReply {
+        let tool = match self.admit(tool, &mut params) {
+            Ok(tool) => tool,
+            Err(error) => {
+                return WireCallReply {
+                    result: Err(error),
+                    refused: true,
+                };
+            }
+        };
+        if let Err(error) = self.spend(1) {
+            return WireCallReply {
+                result: Err(error),
+                refused: false,
+            };
+        }
         let config = params.as_object().and_then(ConfigArgument::of);
-        dispatch_host_call(
+        let result = dispatch_host_call(
             &self.binary,
             tool,
             params,
@@ -451,7 +526,11 @@ impl ServerHost<'_> {
             self.request,
             max_output_bytes.min(self.max_output_bytes),
         )
-        .map_err(|error| self.redact(config.as_ref(), error))
+        .map_err(|error| self.redact(config.as_ref(), error));
+        WireCallReply {
+            result,
+            refused: false,
+        }
     }
 
     /// `error` without the text of a config file outside the project.
@@ -462,7 +541,7 @@ impl ServerHost<'_> {
         }
     }
 
-    fn batch(&mut self, calls: Vec<WireCall>, element_output_bytes: usize) -> Vec<WireOutcome> {
+    fn batch(&mut self, calls: Vec<WireCall>, remaining_output_bytes: usize) -> Vec<WireOutcome> {
         let mut outcomes: Vec<Option<WireOutcome>> = Vec::with_capacity(calls.len());
         let mut pending = Vec::with_capacity(calls.len());
         let mut configs = Vec::with_capacity(calls.len());
@@ -479,25 +558,39 @@ impl ServerHost<'_> {
                 }
                 Err(error) => {
                     configs.push(None);
-                    outcomes.push(Some(WireOutcome::failed(error)));
+                    outcomes.push(Some(WireOutcome::refused(error)));
                 }
             }
         }
-        if !pending.is_empty()
-            && let Err(error) = self.spend(pending.len())
-        {
+        if pending.is_empty() {
+            return outcomes
+                .into_iter()
+                .map(|outcome| {
+                    outcome.unwrap_or_else(|| {
+                        WireOutcome::failed("code mode batch host call did not complete".into())
+                    })
+                })
+                .collect();
+        }
+        let share = remaining_output_bytes.min(self.max_output_bytes) / pending.len();
+        if share == 0 {
+            let error = format!(
+                "code mode host output exceeded {} bytes",
+                self.max_output_bytes
+            );
+            return outcomes
+                .into_iter()
+                .map(|outcome| outcome.unwrap_or_else(|| WireOutcome::refused(error.clone())))
+                .collect();
+        }
+        if let Err(error) = self.spend(pending.len()) {
             return outcomes
                 .into_iter()
                 .map(|outcome| outcome.unwrap_or_else(|| WireOutcome::failed(error.clone())))
                 .collect();
         }
-        let mut finished = run_batch_dispatches(
-            &self.binary,
-            self.deadline,
-            self.request,
-            element_output_bytes.min(self.max_output_bytes),
-            pending,
-        );
+        let mut finished =
+            run_batch_dispatches(&self.binary, self.deadline, self.request, share, pending);
         outcomes
             .into_iter()
             .enumerate()
@@ -522,6 +615,9 @@ impl ServerHost<'_> {
             return Err(crate::scope::disabled_message(tool.name()));
         }
         self.check_root(tool, params)?;
+        if !matches!(tool, CodeModeTool::FallowExplain) {
+            super::reject_rust_root(params, self.cwd)?;
+        }
         Ok(tool)
     }
 
@@ -574,18 +670,23 @@ impl ServerLink {
         tool: CodeModeTool,
         params: serde_json::Value,
         max_output_bytes: usize,
-    ) -> Result<String, String> {
-        send_to_server(&WorkerMessage::Call {
+    ) -> (Result<String, String>, bool) {
+        if let Err(error) = send_to_server(&WorkerMessage::Call {
             tool: tool.name().to_string(),
             params,
             max_output_bytes,
-        })?;
-        self.receive::<Result<String, String>>()?
+        }) {
+            return (Err(error), false);
+        }
+        match self.receive::<WireCallReply>() {
+            Ok(reply) => (reply.result, reply.refused),
+            Err(error) => (Err(error), false),
+        }
     }
 
     pub(super) fn batch(
         &self,
-        element_output_bytes: usize,
+        remaining_output_bytes: usize,
         pending: Vec<PendingHostCall>,
     ) -> FxHashMap<String, BatchOutcome> {
         let mut keys = Vec::with_capacity(pending.len());
@@ -599,7 +700,7 @@ impl ServerLink {
         }
         let reply = send_to_server(&WorkerMessage::Batch {
             calls,
-            element_output_bytes,
+            remaining_output_bytes,
         })
         .and_then(|()| self.receive::<Vec<WireOutcome>>());
         let error = match reply {
@@ -848,7 +949,7 @@ mod tests {
         envelope["error"].as_str().expect("error text").to_string()
     }
 
-    fn run(
+    pub(super) fn run(
         worker: &CodeModeWorker,
         code: &str,
         timeout_ms: u64,
@@ -866,7 +967,7 @@ mod tests {
 
     /// The built `fallow-mcp` binary. `cargo test -p fallow-mcp` builds it for
     /// the integration tests.
-    fn server_binary() -> PathBuf {
+    pub(super) fn server_binary() -> PathBuf {
         let exe = std::env::current_exe().expect("test binary path");
         let dir = exe.parent().expect("test binary directory");
         let mut path = dir
@@ -893,7 +994,7 @@ mod tests {
         }
     }
 
-    fn host_with_spent_budget() -> ServerHost<'static> {
+    pub(super) fn host_with_spent_budget() -> ServerHost<'static> {
         ServerHost {
             binary: "/definitely/not/fallow".to_string(),
             deadline: Instant::now() + Duration::from_secs(30),
@@ -947,7 +1048,9 @@ mod tests {
 
     #[test]
     fn the_server_keeps_its_own_host_call_budget() {
+        let cwd = tempfile::tempdir().expect("tempdir");
         let mut host = host_with_spent_budget();
+        host.cwd = cwd.path();
         assert_eq!(
             host.call("project", serde_json::json!({}), 1_000),
             Err(format!(
@@ -1633,4 +1736,41 @@ mod tests {
             format!("code mode snippet process ended before it was ready; {RESTART_HINT}")
         );
     }
+
+    #[test]
+    fn worker_env_allowlist_drops_secrets_and_keeps_platform_vars() {
+        let fake_env = [
+            ("FALLOW_API_KEY", "secret-api-key"),
+            ("GITHUB_TOKEN", "ghp_secret"),
+            ("FALLOW_SENTINEL_SECRET", "sentinel-value"),
+            ("HOME", "/tmp/home"),
+            ("SYSTEMROOT", r"C:\Windows"),
+            ("WINDIR", r"C:\Windows"),
+            ("LLVM_PROFILE_FILE", "/tmp/fallow-%p.profraw"),
+        ];
+        let forwarded = worker_env_from(|key| {
+            fake_env
+                .iter()
+                .find_map(|(name, value)| (*name == key).then(|| std::ffi::OsString::from(value)))
+        });
+        let names: Vec<&str> = forwarded.iter().map(|(name, _)| *name).collect();
+        for forbidden in [
+            "FALLOW_API_KEY",
+            "GITHUB_TOKEN",
+            "FALLOW_SENTINEL_SECRET",
+            "HOME",
+        ] {
+            assert!(
+                !names.contains(&forbidden),
+                "worker_env must not forward `{forbidden}`: {names:?}"
+            );
+        }
+        assert_eq!(names.contains(&"SYSTEMROOT"), cfg!(windows));
+        assert_eq!(names.contains(&"WINDIR"), cfg!(windows));
+        assert_eq!(names.contains(&"LLVM_PROFILE_FILE"), cfg!(coverage));
+    }
 }
+
+#[cfg(test)]
+#[path = "code_mode_worker_tests.rs"]
+mod hardening_tests;
