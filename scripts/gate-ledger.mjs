@@ -13,10 +13,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-import { parsePositiveInt } from "./lib/options.mjs";
+import { parseNonNegativeInt, parsePositiveInt } from "./lib/options.mjs";
 
 const USAGE = `Usage: node scripts/gate-ledger.mjs [--days 30 | --since YYYY-MM-DD [--until YYYY-MM-DD]]
-       [--only ci|local] [--min 1] [--repo owner/name] [--refresh] [--json]
+       [--only ci|local] [--min 0] [--repo owner/name] [--refresh] [--json]
 
 --since and --until are UTC days, and both are part of the window.
 --min hides the gates that fired and were skipped less often in total.
@@ -60,7 +60,7 @@ export const parseArguments = (argv, now = Date.now()) => {
       since: { type: "string" },
       until: { type: "string" },
       only: { type: "string" },
-      min: { type: "string", default: "1" },
+      min: { type: "string", default: "0" },
       repo: { type: "string" },
       refresh: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -78,7 +78,7 @@ export const parseArguments = (argv, now = Date.now()) => {
       ? parseDay("--until", day(until - 1)) - (days - 1) * DAY_MS
       : parseDay("--since", values.since);
   if (since >= until) throw new Error("--since must not be after --until");
-  return { ...values, min: parsePositiveInt("--min", values.min), since, until };
+  return { ...values, min: parseNonNegativeInt("--min", values.min), since, until };
 };
 
 /** The UTC days of a window, as `YYYY-MM-DD`. */
