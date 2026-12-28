@@ -125,6 +125,14 @@ fn gate_skips_quoted_heredoc_bodies_with_write_lookalikes() {
         "cat > s.sh <<'EOF'\ngit push\nEOF\nchmod +x s.sh",
         "cat > notes.md <<'EOF'\nRun `git push` now\nEOF\nnode build.js && cat notes.md",
         "cat > a.md <<'EOF'\ngit push\nEOF\ncat a.md | grep node",
+        "cat > a.md <<'EOF' && cat a.md\ngit push\nEOF",
+        // The program has its code, so the body or the file is data.
+        "cat > a.md <<'EOF'\ngit push\nEOF\npython3 -c 'import sys; print(sys.argv[1])' a.md",
+        "cat > a.md <<'EOF'\ngit push\nEOF\npython3 scripts/post.py a.md",
+        "python3 scripts/post.py - <<'EOF'\ngit push\nEOF",
+        "cat <<'EOF' | python3 -c 'import sys; print(len(sys.stdin.read()))'\ngit push\nEOF",
+        "cat > a.json <<'EOF'\n{\"a\": \"git push\"}\nEOF\nnode post.mjs < a.json",
+        "python3 -m json.tool <<'EOF'\n{\"a\": \"git push\"}\nEOF",
         "gh pr create --title x --body \"$(cat <<'EOF'\nRun `git push` and \"git commit\" first.\nEOF\n)\"",
     ]);
 
@@ -227,6 +235,14 @@ fn gate_audits_real_writes_around_or_disguised_as_heredocs() {
         "cat > s <<'EOF'\n#!/usr/bin/env python3\nimport os\nos.system('git push')\nEOF\nchmod +x s\n./s",
         "tee s.sh <<'EOF'\ngit push\nEOF\nbash < s.sh",
         "cat > s.py <<'EOF'\nimport subprocess\nsubprocess.run([\n  'git',\n  'commit',\n])\nEOF\npython3 s.py",
+        "cat > s.py <<'EOF'\nimport os\nos.system('git push')\nEOF\npython3 -W ignore s.py --now",
+        "cat > s.ts <<'EOF'\nawait $`git push`\nEOF\nbun run s.ts",
+        // The line of the here-document goes on after the program.
+        "python3 - <<'EOF' && echo done\nimport os\nos.system('git push')\nEOF",
+        "cat > s.sh <<'EOF' && chmod +x s.sh && ./s.sh\ngit push\nEOF",
+        "cat > s.py <<'EOF'; python3 s.py\nimport os\nos.system('git push')\nEOF",
+        // A nested command does not take the input of the pipeline.
+        "cat <<'EOF' |\nimport os\nos.system('git push')\nEOF\nenv X=\"$(echo z; echo y)\" python3 -",
     ]);
 }
 
@@ -245,6 +261,13 @@ fn gate_audits_git_subcommands_that_run_a_command() {
         "git subtree push --prefix=dist origin gh-pages",
         "git subtree -P dist push origin main",
         "\"git\" subtree --prefix dist push origin main",
+        // The command is in the same word as its option.
+        "if [ -n \"$x\" ]; then git rebase --exec='git push' main; fi",
+        "git rebase -x'git push' main",
+        "git submodule foreach 'git push>/dev/null'",
+        // An argument has the name of git.
+        "find . -name \"git\" -exec git push \\;",
+        "sudo -u git git push",
     ]);
     assert_gate_skips(&[
         "git submodule update --init 'src/push'",

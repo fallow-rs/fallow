@@ -155,6 +155,37 @@ fn gate_audits_the_tree_that_a_quoted_or_wrapped_write_names() {
             vec![a, c],
         ),
         (
+            "sudo -u with a user that has the name git",
+            "sudo -u \"git\" git -C ../../wt-c commit".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "quoted separator in a -c value and a # in the message",
+            "git -C ../../wt-c -c user.name='R&D' commit -m 'fix #12'".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a command that git runs in the other tree",
+            "git -C ../../wt-c rebase --exec 'git commit --amend' main".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a second write in a nested command",
+            "git commit -m x && bash -c 'git -C ../../wt-c push'".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "a here-document of Python with a path with a space",
+            "python3 - <<'EOF'\nimport subprocess\nsubprocess.run([\"git\", \"-C\", \"../../wt b\", \"push\"])\nEOF"
+                .to_owned(),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "a rebase in another tree before a commit",
+            "git -C ../../wt-c rebase main && git commit -m x".to_owned(),
+            vec![a],
+        ),
+        (
             "subtree push in another tree",
             "git -C ../../wt-c subtree push --prefix=x origin main".to_owned(),
             vec![a, c],
