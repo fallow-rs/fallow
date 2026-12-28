@@ -437,28 +437,33 @@ test("public skill drift only warns in CI, and a check that cannot run fails", (
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
-  for (const step of workflowSteps(job)) {
-    assert.doesNotMatch(step, /^ +if:/mu, "each step runs on pull requests and on pushes");
-  }
+  assert.deepEqual(
+    job.match(/^ +if: .*$/gmu),
+    [
+      "    if: needs.changes.outputs.skills == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false')",
+    ],
+    "the job and each step run on pull requests and on pushes",
+  );
+  assert.equal(job.match(/^ +(?:- )?run:/gmu).length, 1, "no other step can fail the job on drift");
   assert.doesNotMatch(job, /working-directory:/u, "the check reads the checked-out commit");
   const script = stepScript(job, "Check public skill matches the Fallow source contract");
   const dir = mkdtempSync(join(tmpdir(), "skills-contract-"));
   try {
     for (const [output, checkStatus, jobStatus, annotations, summary] of [
-      ["matches the Fallow source contract", 0, 0, [], /^$/u],
+      ["matches", 0, 0, [], /^$/u],
       [
-        "public skill contract drift",
+        "result: drift",
         1,
         0,
         ["warning"],
         /: drift\n[\s\S]*Release Validation fails[\s\S]*sync-skills-companion/u,
       ],
       ["SKILL.md source is missing YAML frontmatter", 2, 2, ["error"], /: failed\n[\s\S]*exit 2/u],
-      ["SyntaxError", 1, 1, ["error"], /: failed\n[\s\S]*exit 1/u],
+      ["public skill contract drift\nFATAL", 1, 1, ["error"], /: failed\n[\s\S]*exit 1/u],
     ]) {
       const summaryFile = join(dir, "summary");
       writeFileSync(summaryFile, "");
-      const node = `node() { echo "node $*"; echo "vendor-skills: ${output}" >&2; return ${checkStatus}; }`;
+      const node = `node() { echo "node $*"; echo 'vendor-skills: ${output}' >&2; return ${checkStatus}; }`;
       const run = runProcess("bash", ["-e", "-c", `${node}\n${script}`], {
         encoding: "utf8",
         env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile, RUNNER_TEMP: dir },

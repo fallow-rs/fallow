@@ -411,9 +411,9 @@ jobs:
               - '**/*.ts'
               - '.fallowrc.json'
               - 'scripts/fallow-file-length.json'
-            # `skills` gates the public skill contract: the public plugin must
-            # match the source under npm/fallow/skills after its one declared
-            # frontmatter transform.
+            # `skills` selects the public skill contract check. It compares the
+            # public plugin with the source under npm/fallow/skills after its
+            # declared transforms, and warns about drift.
             skills:
               - 'npm/fallow/skills/**'
               - 'scripts/vendor-skills.mjs'
@@ -1202,14 +1202,14 @@ jobs:
           node scripts/vendor-skills.mjs --check > "$log" 2>&1 || status=$?
           cat "$log"
           if [ "$status" -eq 0 ]; then exit 0; fi
-          # A crash of the script also exits 1, so drift needs its own line.
-          if [ "$status" -ne 1 ] || ! grep -q '^vendor-skills: public skill contract drift' "$log"; then
+          # A crash of the script also exits 1, so drift needs its own last line.
+          if [ "$status" -ne 1 ] || [ "$(tail -n 1 "$log")" != "vendor-skills: result: drift" ]; then
             message="The check could not run (exit $status). Read the error in the log of this step, then correct the skill source or the check."
             echo "::error title=Public skills contract::$message"
             printf '### Public skills contract: failed\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
           fi
-          message="The skill in this commit differs from the public companion in fallow-skills. The cause is a skill change in this commit, or a change on main that waits for its sync. CI passes, but Release Validation fails until the companion matches. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin with the merge commit, and publish its commit with the commands that it prints."
+          message="The skill in this commit differs from the public companion in fallow-skills. The cause is a skill change in this commit, a change on main that waits for its sync, or a branch behind main. CI passes, but Release Validation fails until the companion matches. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin with the merge commit, and publish its commit with the commands that it prints."
           echo "::warning title=Public skills contract::$message"
           printf '### Public skills contract: drift\n\n%s\n\nThe log of this step lists the files.\n' "$message" >> "$GITHUB_STEP_SUMMARY"
 

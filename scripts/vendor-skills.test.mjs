@@ -314,7 +314,7 @@ test("a released skill without a published tree is drift", () => {
   assert.equal(runCheck(canonical, missing, { renderDiffs: false }), 1);
 });
 
-test("base parity permits candidate changes but rejects published drift and strict current drift", () => {
+test("the check exits 1 for drift and 2 for a source that it cannot publish", () => {
   const sourceSkill = "---\nname: fallow\nmetadata:\n  version: 1.0.0\n---\n# Fallow\n";
   const publishedSkill = stripUnsupportedMetadata(sourceSkill);
   const baseReference = "The released command contract.\n";
@@ -353,6 +353,7 @@ test("base parity permits candidate changes but rejects published drift and stri
     const current = check("candidate");
     assert.equal(current.status, 1, current.stderr);
     assert.match(current.stderr, /differs: references\/cli\.md/u);
+    assert.match(current.stderr, /^vendor-skills: result: drift\n$/mu);
     assert.equal(
       readFileSync(join(fixture, "companion/fallow/skills/fallow/references/cli.md"), "utf8"),
       baseReference,
@@ -371,6 +372,12 @@ test("base parity permits candidate changes but rejects published drift and stri
     assert.equal(synchronized.status, 0, synchronized.stderr);
     const currentAfterSync = check("candidate");
     assert.equal(currentAfterSync.status, 0, currentAfterSync.stderr);
+
+    mkdirSync(join(fixture, "candidate/npm/fallow/skills/new-skill"));
+    writeFileSync(join(fixture, "candidate/npm/fallow/skills/new-skill/SKILL.md"), "# New\n");
+    const invalidNewSkill = check("candidate");
+    assert.equal(invalidNewSkill.status, 2, invalidNewSkill.stderr);
+    assert.match(invalidNewSkill.stderr, /missing YAML frontmatter/u);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
