@@ -67,13 +67,26 @@ pub fn discover_workspaces_with_config(
     // the start of the canonical directories.
     let _canonical_dirs = crate::manifest_pass::begin_analysis_canonical_dirs();
     crate::clear_project_scope_bases();
-    let (workspaces, diagnostics) = collect_workspaces_and_diagnostics(
+    let (workspaces, mut diagnostics) = collect_workspaces_and_diagnostics(
         root,
         ignore_patterns,
         extra_patterns,
         ignore_workspaces,
         super::WorkspaceIo::Parallel,
     )?;
+    // A Git checkout can also contain independent projects.
+    let base = crate::project_scope_base(root);
+    if base != root
+        && let Ok(member) = dunce::canonicalize(root)
+        && member != base
+        && crate::ManifestPatternMatcher::load(&base).declares(&base, &member)
+    {
+        diagnostics.push(WorkspaceDiagnostic::new(
+            root,
+            root.join("package.json"),
+            WorkspaceDiagnosticKind::RootInsideWorkspace,
+        ));
+    }
     emit_diagnostics(root, &diagnostics);
 
     Ok((workspaces, diagnostics))

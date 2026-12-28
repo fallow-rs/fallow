@@ -172,3 +172,31 @@ fn type_aware_fix_removes_members_before_a_member_that_could_join_the_line_above
         FIXED
     );
 }
+
+#[test]
+fn fix_keeps_the_methods_of_a_class_that_an_excluded_file_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_project(root);
+    std::fs::create_dir(root.join("dist")).unwrap();
+    std::fs::write(
+        root.join("dist/client.js"),
+        "import { Field } from '../src/c.js'; new Field().rmA();\n",
+    )
+    .unwrap();
+    let output =
+        crate::common::apply_fix_plan(root, &["--type-aware", "--format", "json", "--quiet"]);
+    assert_eq!(output.code, 0, "{} {}", output.stdout, output.stderr);
+    let doc = parse_json(&output);
+    let entry = doc["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["name"] == "rmA")
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(entry["skip_reason"], "excluded_importer", "{doc}");
+    assert_eq!(entry["parent"], "Field");
+    let source = std::fs::read_to_string(root.join("src/c.ts")).unwrap();
+    assert!(source.contains("rmA()"));
+    assert!(!source.contains("rmB()"));
+}

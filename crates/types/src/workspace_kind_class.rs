@@ -14,6 +14,7 @@ impl WorkspaceDiagnosticKind {
             Self::WorkspaceGlobOutsideRoot { .. } => "workspace-glob-outside-root",
             Self::WorkspacePatternDirMissing { .. } => "workspace-pattern-dir-missing",
             Self::NestedProjectRoot => "nested-project-root",
+            Self::RootInsideWorkspace => "root-inside-workspace",
             Self::MalformedTsconfig { .. } => "malformed-tsconfig",
             Self::TsconfigReferenceDirMissing => "tsconfig-reference-dir-missing",
             Self::MalformedPnpmWorkspaceYaml { .. } => "malformed-pnpm-workspace-yaml",
@@ -138,6 +139,7 @@ impl WorkspaceDiagnosticKind {
             | Self::RequestedRuleOff { .. }
             | Self::InertFlag { .. }
             | Self::UnknownSecurityCategory { .. }
+            | Self::RootInsideWorkspace
             | Self::NestedProjectRoot => false,
             Self::UndeclaredWorkspace
             | Self::MalformedPackageJson { .. }
@@ -283,6 +285,7 @@ impl WorkspaceDiagnosticKind {
             | Self::GlobMatchedNoPackageJson { .. }
             | Self::WorkspaceGlobOutsideRoot { .. }
             | Self::WorkspacePatternDirMissing { .. }
+            | Self::RootInsideWorkspace
             | Self::NestedProjectRoot
             | Self::MalformedTsconfig { .. }
             | Self::TsconfigReferenceDirMissing
@@ -378,6 +381,7 @@ impl WorkspaceDiagnosticKind {
             | Self::GlobMatchedNoPackageJson { .. }
             | Self::WorkspaceGlobOutsideRoot { .. }
             | Self::WorkspacePatternDirMissing { .. }
+            | Self::RootInsideWorkspace
             | Self::NestedProjectRoot
             | Self::MalformedTsconfig { .. }
             | Self::TsconfigReferenceDirMissing
@@ -462,6 +466,7 @@ impl WorkspaceDiagnosticKind {
             | Self::GlobMatchedNoPackageJson { .. }
             | Self::WorkspaceGlobOutsideRoot { .. }
             | Self::WorkspacePatternDirMissing { .. }
+            | Self::RootInsideWorkspace
             | Self::NestedProjectRoot
             | Self::MalformedTsconfig { .. }
             | Self::TsconfigReferenceDirMissing
@@ -544,6 +549,7 @@ impl WorkspaceDiagnosticKind {
             | Self::GlobMatchedNoPackageJson { .. }
             | Self::WorkspaceGlobOutsideRoot { .. }
             | Self::WorkspacePatternDirMissing { .. }
+            | Self::RootInsideWorkspace
             | Self::NestedProjectRoot
             | Self::MalformedTsconfig { .. }
             | Self::TsconfigReferenceDirMissing

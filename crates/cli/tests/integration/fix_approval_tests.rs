@@ -428,3 +428,376 @@ fn a_plan_on_standard_input_has_the_same_drift_checks_as_a_file() {
     assert_eq!(report["recheck"]["absent"], doc["plan"]["finding_ids"]);
     assert_eq!(report["total_fixed"], 2);
 }
+
+fn assert_excluded(doc: &Value, name: &str, importer: &str) {
+    let entry = doc["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["name"] == name)
+        .unwrap_or_else(|| panic!("{doc}"));
+    assert_eq!(entry["skip_reason"], "excluded_importer", "{doc}");
+    assert_eq!(entry["skipped"], true);
+    assert!(entry.get("applied").is_none());
+    assert!(
+        entry["help"].as_str().unwrap().contains(importer),
+        "{entry}"
+    );
+}
+
+#[test]
+fn fix_withholds_export_imported_by_gitignored_file() {
+    for rule in [
+        ".gitignore",
+        ".ignore",
+        ".git/info/exclude",
+        "ignorePatterns",
+        "dist",
+    ] {
+        let dir = project();
+        let root = dir.path();
+        crate::common::git(root, &["init", "-q"]);
+        let folder = if rule == "dist" { "dist" } else { "generated" };
+        match rule {
+            "dist" => {}
+            "ignorePatterns" => fs::write(
+                root.join(".fallowrc.json"),
+                r#"{"ignorePatterns":["generated/**"]}"#,
+            )
+            .unwrap(),
+            _ => fs::write(root.join(rule), "generated/\n").unwrap(),
+        }
+        let importer = format!("{folder}/client.js");
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(
+            root.join(&importer),
+            "import { spare as value } from '../lib.js'; console.log(value);\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("index.js"),
+            format!("{ENTRY}import './{importer}';\n"),
+        )
+        .unwrap();
+        let doc = preview(root);
+        assert_excluded(&doc, "spare", &importer);
+        assert_eq!(doc["skipped_excluded_importers"], 1, "{rule}: {doc}");
+        assert_eq!(doc["skipped"], 0);
+        let result = apply(root, &[]);
+        assert_eq!(result.code, 0, "{rule}: {}", result.stdout);
+        assert_eq!(
+            fs::read_to_string(root.join("lib.js")).unwrap(),
+            LIB,
+            "{rule}"
+        );
+    }
+}
+
+#[test]
+fn fix_removes_export_when_excluded_file_imports_another_module() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("dist/lib.js"), "export const spare = 2;\n").unwrap();
+    fs::write(
+        root.join("dist/app.js"),
+        "import { spare } from './lib.js'; console.log(spare);\n",
+    )
+    .unwrap();
+    let doc = preview(root);
+    assert!(
+        doc["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|fix| { fix["name"] == "spare" && fix.get("skipped").is_none() }),
+        "{doc}"
+    );
+    let result = apply(root, &[]);
+    assert_eq!(result.code, 0, "{}", result.stdout);
+    assert!(
+        !fs::read_to_string(root.join("lib.js"))
+            .unwrap()
+            .contains("export const spare")
+    );
+}
+
+#[test]
+fn fix_rechecks_excluded_importers_before_apply() {
+    let dir = project();
+    let root = dir.path();
+    let doc = preview(root);
+    assert_eq!(doc["plan"]["files"][0]["path"], "lib.js");
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(
+        root.join("dist/client.js"),
+        "export { spare } from '../lib.js';\n",
+    )
+    .unwrap();
+    reject(root, &[]);
+    assert_excluded(&preview(root), "spare", "dist/client.js");
+}
+
+#[test]
+fn fix_withholds_export_imported_by_sibling_package() {
+    for specifier in ["../../a/src/internal.js", "@m/a/src/internal.js"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let member = root.join("packages/a");
+        fs::create_dir_all(member.join("src")).unwrap();
+        fs::create_dir_all(root.join("packages/b/src")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"private":true,"workspaces":["packages/*"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            member.join("package.json"),
+            r#"{"name":"@m/a","type":"module","main":"src/index.js"}"#,
+        )
+        .unwrap();
+        fs::write(
+            member.join("src/index.js"),
+            "import './internal.js'; export const api = 1;\n",
+        )
+        .unwrap();
+        let source = "export const helper = 2;\nconsole.log(1);\n";
+        fs::write(member.join("src/internal.js"), source).unwrap();
+        fs::write(
+            root.join("packages/b/src/index.js"),
+            format!("import {{ helper }} from '{specifier}'; console.log(helper);\n"),
+        )
+        .unwrap();
+
+        let doc = preview(&member);
+        assert_excluded(&doc, "helper", "packages/b/src/index.js");
+        assert_eq!(doc["plan"]["files"], json!([]), "{doc}");
+        assert_eq!(apply(&member, &[]).code, 0);
+        assert_eq!(
+            fs::read_to_string(member.join("src/internal.js")).unwrap(),
+            source
+        );
+        let report = parse_json(&run_fallow_in_root(
+            "dead-code",
+            &member,
+            &["--format", "json", "--quiet"],
+        ));
+        assert!(
+            report["workspace_diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["kind"] == "root-inside-workspace"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn fix_withholds_all_exports_above_the_scan_limit() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("dist")).unwrap();
+    for file in ["a.js", "b.js"] {
+        fs::write(root.join("dist").join(file), "console.log(1);\n").unwrap();
+    }
+    fs::write(root.join("colors.ts"), "export enum Color { Red, Blue }\n").unwrap();
+    fs::write(
+        root.join("index.js"),
+        format!("{ENTRY}import {{ Color }} from './colors'; console.log(Color.Red);\n"),
+    )
+    .unwrap();
+    let output = crate::common::run_fallow_raw_in_dir_with_env(
+        root,
+        &["fix", "--dry-run", "--format", "json", "--quiet"],
+        &[("FALLOW_TEST_EXCLUDED_IMPORTER_LIMIT", "1")],
+    );
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let doc = parse_json(&output);
+    assert!(
+        doc["fixes"].as_array().unwrap().iter().any(|fix| {
+            fix["path"] == "lib.js" && fix["skip_reason"] == "low_confidence_incomplete_analysis"
+        }),
+        "{doc}"
+    );
+    assert_eq!(doc["skipped_low_confidence_exports"], 1);
+    assert_eq!(doc["skipped_low_confidence_members"], 1);
+    assert!(
+        doc["fixes"].as_array().unwrap().iter().any(|fix| {
+            fix["name"] == "Blue"
+                && fix["skip_reason"] == "low_confidence_incomplete_analysis"
+                && fix["help"].as_str().unwrap().contains("dist/b.js")
+        }),
+        "{doc}"
+    );
+    assert_eq!(doc["plan"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["plan"]["files"][0]["path"], "package.json");
+}
+
+#[test]
+fn fix_distinguishes_named_and_whole_module_imports() {
+    for (statement, whole) in [
+        ("import { spare } from '../lib';", false),
+        ("import * as lib from '../lib.js';", true),
+        ("const { spare } = await import('../lib.js');", true),
+        ("const { spare } = require('../lib.js');", true),
+        ("const files = import.meta.glob('../lib.*');", true),
+    ] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(
+            root.join("lib.js"),
+            format!("{LIB}export const other = 3;\n"),
+        )
+        .unwrap();
+        fs::create_dir(root.join("dist")).unwrap();
+        fs::write(root.join("dist/client.js"), statement).unwrap();
+        let doc = preview(root);
+        assert_excluded(&doc, "spare", "dist/client.js");
+        if whole {
+            assert_excluded(&doc, "other", "dist/client.js");
+        } else {
+            assert!(
+                doc["fixes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|fix| { fix["name"] == "other" && fix.get("skipped").is_none() }),
+                "{doc}"
+            );
+        }
+        let result = apply(root, &[]);
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        let source = fs::read_to_string(root.join("lib.js")).unwrap();
+        assert!(
+            source.contains("export const spare"),
+            "{statement}: {source}"
+        );
+        assert_eq!(
+            source.contains("export const other"),
+            whole,
+            "{statement}: {source}"
+        );
+    }
+}
+
+#[test]
+fn fix_withholds_enum_members_when_only_an_excluded_file_reads_them() {
+    for (entry, forwards) in [
+        ("colors", ""),
+        ("barrel", "export { Color } from './colors';\n"),
+        ("barrel", "export * from './colors';\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dist")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"colors","main":"index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("index.ts"),
+            format!("import {{ Color }} from './{entry}'; console.log(Color.Red);\n"),
+        )
+        .unwrap();
+        if entry == "barrel" {
+            fs::write(root.join("barrel.ts"), forwards).unwrap();
+        }
+        let source = "export enum Color { Red, Blue }\n";
+        fs::write(root.join("colors.ts"), source).unwrap();
+        fs::write(
+            root.join("dist/client.js"),
+            format!("import {{ Color }} from '../{entry}.js'; console.log(Color.Blue);\n"),
+        )
+        .unwrap();
+        let doc = preview(root);
+        assert_excluded(&doc, "Blue", "dist/client.js");
+        assert_eq!(doc["plan"]["files"], json!([]));
+        assert_eq!(apply(root, &[]).code, 0);
+        assert_eq!(fs::read_to_string(root.join("colors.ts")).unwrap(), source);
+    }
+}
+
+#[test]
+fn fix_withholds_imports_through_package_and_typescript_aliases() {
+    for specifier in ["#util", "@utils"] {
+        let dir = project();
+        let root = dir.path();
+        fs::write(
+            root.join("package.json"),
+            r##"{"name":"app","main":"index.js","imports":{"#util":"./lib.js"}}"##,
+        )
+        .unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"paths":{"@utils":["./lib.js"]}}}"#,
+        )
+        .unwrap();
+        fs::create_dir(root.join("dist")).unwrap();
+        fs::write(
+            root.join("dist/client.js"),
+            format!("import {{ spare }} from '{specifier}'; console.log(spare);\n"),
+        )
+        .unwrap();
+        assert_excluded(&preview(root), "spare", "dist/client.js");
+    }
+}
+
+#[test]
+fn fix_checks_the_bytes_before_it_requires_utf8() {
+    let dir = project();
+    let root = dir.path();
+    fs::create_dir(root.join("dist")).unwrap();
+    let path = root.join("dist/legacy.js");
+    fs::write(&path, b"// caf\xe9\n").unwrap();
+    let doc = preview(root);
+    assert_eq!(doc["plan"]["files"][0]["path"], "lib.js", "{doc}");
+    fs::write(path, b"// caf\xe9\nimport {spare} from '../lib.js';").unwrap();
+    let doc = preview(root);
+    let entry = doc["fixes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fix| fix["name"] == "spare")
+        .unwrap();
+    assert_eq!(entry["skip_reason"], "low_confidence_incomplete_analysis");
+    assert!(entry["help"].as_str().unwrap().contains("dist/legacy.js"));
+}
+
+#[test]
+fn fix_withholds_member_access_through_an_alias_or_a_production_test() {
+    for (client, flags) in [
+        ("dist/client.js", &[][..]),
+        ("colors.test.ts", &["--production"][..]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("dist")).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"colors","main":"index.ts"}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("index.ts"),
+            "import { Color } from './colors'; console.log(Color.Red);\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("colors.ts"),
+            "export enum Color { Red, Blue }\nexport {Color as Palette};\n",
+        )
+        .unwrap();
+        let source = if flags.is_empty() {
+            "import { Palette } from '../colors.js'; console.log(Palette.Blue);\n"
+        } else {
+            "import { Color } from './colors.js'; console.log(Color.Blue);\n"
+        };
+        fs::write(root.join(client), source).unwrap();
+        let mut args = vec!["--dry-run", "--format", "json", "--quiet"];
+        args.extend_from_slice(flags);
+        let doc = parse_json(&run_fallow_in_root("fix", root, &args));
+        assert_excluded(&doc, "Blue", client);
+    }
+}

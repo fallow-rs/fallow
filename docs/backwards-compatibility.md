@@ -426,6 +426,19 @@ window without commits is a normal run.
 
 ## Fix previews in v4 (2026-12-16)
 
+`fallow fix` and `fix_preview` keep an export or member when a file outside
+the graph imports the export or the owner of the member.
+The entry has `skip_reason: "excluded_importer"`. Its `help` names the importer
+relative to the project or workspace root. The optional
+`skipped_excluded_importers` count includes these entries. The `skipped` total
+excludes them. An incomplete scan prevents export and member removals with
+`low_confidence_incomplete_analysis`. The scan checks up to 20,000 files
+and 256 MiB of source text.
+
+The `root-inside-workspace` diagnostic tells you when the analysis root is
+a workspace member. Run Fallow from the workspace root to include sibling
+packages in the analysis. This advisory diagnostic does not change the exit code.
+
 A removal that needs a trailing `export {};` carries `adds_module_marker: true`.
 The plan includes the insertion. Unused type exports can now have an edit.
 Read `skipped` before counting edits in `fixes`. The reasons `no_safe_edit`

@@ -1,4 +1,4 @@
-//! Plan and validate source edits without file access or protocol output.
+//! Check source edits and their consumers before a write.
 
 use fallow_config::OutputFormat;
 use fallow_types::output_dead_code::{MutationEvidence, ReachabilityCaveat};
@@ -16,6 +16,7 @@ mod directives;
 mod document;
 mod enum_members;
 mod erased_imports;
+mod excluded_importers;
 mod export_list;
 mod patches;
 mod plan;
@@ -127,10 +128,9 @@ pub struct ConfigHost {
 #[derive(Debug, Default)]
 /// The module graph facts that the export fixer reads.
 pub struct GraphFacts {
-    /// Named re-exports, so the export fixer never removes an export that a
-    /// kept re-export still names.
+    /// Re-exports that connect a consumer to the original declaration.
     pub re_exports: Vec<crate::module_graph::NamedReExport>,
-    /// The named and default imports of the files with unused exports, so
+    /// The named and default imports of files with unused exports or methods, so
     /// the export fixer also removes each import binding that the file
     /// never reads (issue #5822).
     pub imports: Vec<crate::module_graph::NamedImport>,
@@ -150,7 +150,8 @@ impl GraphFacts {
         graph: &crate::module_graph::RetainedModuleGraph,
         results: &AnalysisResults,
     ) -> Self {
-        let re_exports = crate::module_graph::named_re_exports(graph);
+        let mut re_exports = crate::module_graph::named_re_exports(graph);
+        excluded_importers::include_star_exports(graph, &mut re_exports);
         let export_paths: FxHashSet<&Path> = results
             .unused_exports
             .iter()
@@ -162,9 +163,16 @@ impl GraphFacts {
                     .map(|finding| finding.export.path.as_path()),
             )
             .collect();
-        let imports = crate::module_graph::named_imports_of(graph, &export_paths);
         let package_imports = crate::module_graph::package_imports_of(graph, &export_paths);
         let project_locals = crate::module_graph::project_locals_of(graph, &export_paths);
+        let mut import_targets = export_paths;
+        import_targets.extend(
+            results
+                .unused_class_members
+                .iter()
+                .map(|finding| finding.member.path.as_path()),
+        );
+        let imports = crate::module_graph::named_imports_of(graph, &import_targets);
         Self {
             re_exports,
             imports,
@@ -366,6 +374,8 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
     };
     let scoped = opts.scoped_results();
     let results = scoped.as_ref();
+    let candidates = ExportCandidates::collect(results);
+    let excluded = excluded_importers::Scan::run(opts, results, &candidates);
     let file_hashes = opts.captured_hashes;
     let graph_facts = opts.graph;
     let mut builder = FixPlan::new(opts.reader, host);
@@ -375,6 +385,7 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
     class_members::apply_class_member_fixes(class_members::ClassMemberFixInput {
         root: opts.root,
         findings: &results.unused_class_members,
+        excluded: &excluded,
         hashes: file_hashes,
         plan: &mut *plan,
         output: opts.output,
@@ -386,6 +397,7 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
         &mut FixApplicationInput {
             root: opts.root,
             results,
+            excluded: &excluded,
             file_hashes,
             plan: &mut *plan,
             output: opts.output,
@@ -393,6 +405,7 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
             fixes: &mut *fixes,
         },
         graph_facts,
+        candidates,
     );
 
     deps::apply_dependency_fixes(&mut deps::DependencyFixInput {
@@ -408,6 +421,7 @@ pub fn plan(opts: &PlanRequest<'_>) -> EditPlan {
     let config_position = fixes.len();
 
     apply_unused_enum_member_fixes(&mut FixApplicationInput {
+        excluded: &excluded,
         root: opts.root,
         results,
         file_hashes,
@@ -524,6 +538,7 @@ fn in_path_order<K: Ord, V>(grouping: impl IntoIterator<Item = (K, V)>) -> Vec<(
     entries
 }
 struct FixApplicationInput<'a, 'reader> {
+    excluded: &'a excluded_importers::Scan,
     root: &'a Path,
     results: &'a fallow_types::results::AnalysisResults,
     file_hashes: &'a CapturedHashes,
@@ -533,8 +548,14 @@ struct FixApplicationInput<'a, 'reader> {
     fixes: &'a mut Vec<serde_json::Value>,
 }
 
-fn apply_unused_export_fixes(input: &mut FixApplicationInput<'_, '_>, graph_facts: &GraphFacts) {
-    let candidates = ExportCandidates::collect(input.results);
+fn apply_unused_export_fixes(
+    input: &mut FixApplicationInput<'_, '_>,
+    graph_facts: &GraphFacts,
+    mut candidates: ExportCandidates<'_>,
+) {
+    input
+        .excluded
+        .protect_exports(input.root, &mut candidates, input.fixes);
     exports::withhold_test_imported_exports(
         &mut exports::WithheldEntrySink {
             root: input.root,
@@ -585,6 +606,14 @@ fn apply_unused_enum_member_fixes(input: &mut FixApplicationInput<'_, '_>) {
     for finding in &input.results.unused_enum_members {
         if !finding.may_auto_apply_mutation() {
             push_withheld_enum_member_entry(input, finding);
+            continue;
+        }
+        if input.excluded.withhold_member(
+            input.root,
+            "remove_enum_member",
+            &finding.member,
+            input.fixes,
+        ) {
             continue;
         }
         enum_members_by_file
@@ -709,18 +738,15 @@ mod tests {
                 &mut FixApplicationInput {
                     root: dir.path(),
                     results: &results,
+                    excluded: &excluded_importers::Scan::default(),
                     file_hashes: &CapturedHashes::default(),
                     plan: &mut plan,
                     output: OutputFormat::Json,
                     dry_run: true,
                     fixes: &mut fixes,
                 },
-                &GraphFacts {
-                    imports: vec![],
-                    re_exports: vec![],
-                    package_imports: vec![],
-                    project_locals: vec![],
-                },
+                &GraphFacts::default(),
+                ExportCandidates::collect(&results),
             );
             let mut batch = std::mem::take(plan.sources_mut());
             assert!(
