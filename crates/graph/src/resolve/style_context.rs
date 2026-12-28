@@ -8,18 +8,20 @@ use fallow_types::discover::FileId;
 use fallow_types::extract::StyleImport;
 use oxc_resolver::ResolveOptions;
 use rustc_hash::FxHashSet;
+use serde_json::Value;
 
 use super::fallbacks::{
     try_css_extension_fallback, try_scss_include_path_fallback, try_scss_node_modules_fallback,
     try_scss_partial_fallback,
 };
 use super::literal_question_mark::{is_script_extension, with_appended_extension};
+use super::path_info::is_bare_specifier;
 use super::react_native::build_condition_names;
 use super::specifier::resolve_request;
 use super::style_load_paths::try_config_load_paths;
 use super::types::{ResolveContext, ResolveResult};
 use super::workspace_alias::try_unscoped_sass_workspace_fallback;
-use crate::read_trace::Resolver;
+use crate::read_trace::{Resolver, TsconfigReadLog, resolver_with_manifest};
 
 /// The file names that an import without an extension can select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,21 +88,77 @@ impl StyleLookup {
     }
 }
 
-/// The resolvers of stylesheet imports. They add only stylesheet extensions, so
-/// a script with the same name does not hide a stylesheet. They share the
-/// filesystem and PnP caches of the main resolver. The first import that needs
-/// a resolver builds it, because many projects have no such import.
+/// Oxc checks active conditions in manifest order. Give CSS its own order
+/// at each level, including the conditions inside a fallback array.
+pub(super) fn stylesheet_exports(exports: &mut Value, preferred: Option<&str>) {
+    match exports {
+        Value::Object(map) => {
+            // A tsconfig can also enable `types` through `customConditions`.
+            map.shift_remove("types");
+            if let Some((key, style)) = preferred.and_then(|name| map.shift_remove_entry(name)) {
+                map.shift_insert(0, key, style);
+            }
+            map.values_mut()
+                .for_each(|entry| stylesheet_exports(entry, preferred));
+        }
+        Value::Array(values) => values
+            .iter_mut()
+            .for_each(|entry| stylesheet_exports(entry, preferred)),
+        _ => {}
+    }
+}
+
+fn stylesheet_manifest(bytes: Vec<u8>, preferred: Option<&str>) -> Vec<u8> {
+    let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    let Ok(mut manifest) = serde_json::from_slice::<Value>(json) else {
+        return bytes;
+    };
+    let Some(exports) = manifest.get_mut("exports") else {
+        return bytes;
+    };
+    stylesheet_exports(exports, preferred);
+    serde_json::to_vec(&manifest).unwrap_or(bytes)
+}
+
+/// The two resolvers share one view of package manifests. The fallback
+/// accepts other assets that an alias can reference.
+struct StyleResolver {
+    stylesheet: Resolver,
+    fallback: Resolver,
+}
+
+/// Each syntax gets a separate cache on first use. The script resolver
+/// must see the original conditions and export order.
 pub(super) struct StyleResolvers {
+    root: PathBuf,
+    tsconfig_reads: TsconfigReadLog,
     active_plugins: Vec<String>,
     extra_conditions: Vec<String>,
-    css: OnceLock<Resolver>,
-    sass: OnceLock<Resolver>,
-    less: OnceLock<Resolver>,
+    css: OnceLock<StyleResolver>,
+    sass: OnceLock<StyleResolver>,
+    less: OnceLock<StyleResolver>,
 }
 
 impl StyleResolvers {
+    #[cfg(test)]
     pub(super) fn new(active_plugins: &[String], extra_conditions: &[String]) -> Self {
+        Self::for_root(
+            Path::new(""),
+            active_plugins,
+            extra_conditions,
+            TsconfigReadLog::default(),
+        )
+    }
+
+    pub(super) fn for_root(
+        root: &Path,
+        active_plugins: &[String],
+        extra_conditions: &[String],
+        tsconfig_reads: TsconfigReadLog,
+    ) -> Self {
         Self {
+            root: root.to_path_buf(),
+            tsconfig_reads,
             active_plugins: active_plugins.to_vec(),
             extra_conditions: extra_conditions.to_vec(),
             css: OnceLock::new(),
@@ -109,13 +167,14 @@ impl StyleResolvers {
         }
     }
 
-    fn create(&self, resolver: &Resolver, lookup: StyleLookup) -> Resolver {
+    fn create(&self, resolver: &Resolver, lookup: StyleLookup) -> StyleResolver {
         let names = || lookup.export_conditions().iter().map(ToString::to_string);
         let mut conditions = self.extra_conditions.clone();
         conditions.extend(names());
-        let options = resolver.options().clone();
-        resolver.clone_with_options(ResolveOptions {
-            condition_names: build_condition_names(&self.active_plugins, &conditions),
+        let mut options = resolver.options().clone();
+        options.condition_names = build_condition_names(&self.active_plugins, &conditions);
+        options.condition_names.retain(|name| name != "types");
+        let style_options = ResolveOptions {
             // A bundler reads the fields with the names of the conditions.
             main_fields: names().chain(options.main_fields.clone()).collect(),
             extensions: lookup
@@ -123,14 +182,27 @@ impl StyleResolvers {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            ..options
-        })
+            ..options.clone()
+        };
+        let manifest: fn(Vec<u8>) -> Vec<u8> = if lookup == StyleLookup::Css {
+            |bytes| stylesheet_manifest(bytes, Some("style"))
+        } else {
+            |bytes| stylesheet_manifest(bytes, None)
+        };
+        let stylesheet = resolver_with_manifest(
+            &self.root,
+            style_options,
+            self.tsconfig_reads.clone(),
+            Some(manifest),
+        );
+        let fallback = stylesheet.clone_with_options(options);
+        StyleResolver {
+            stylesheet,
+            fallback,
+        }
     }
 
-    /// The resolver of a stylesheet import, or `None` for a script import. A
-    /// result that is not a stylesheet does not count. `resolver` is the main
-    /// resolver of the session.
-    pub(super) fn get(&self, resolver: &Resolver, lookup: StyleLookup) -> Option<&Resolver> {
+    fn for_lookup(&self, resolver: &Resolver, lookup: StyleLookup) -> Option<&StyleResolver> {
         let cell = match lookup {
             StyleLookup::Script => return None,
             StyleLookup::Css => &self.css,
@@ -138,6 +210,27 @@ impl StyleResolvers {
             StyleLookup::Less => &self.less,
         };
         Some(cell.get_or_init(|| self.create(resolver, lookup)))
+    }
+
+    /// Keep the broad extension list for assets. A package import must
+    /// still ignore `types`, even when that condition names a CSS file.
+    pub(super) fn fallback<'a>(
+        &'a self,
+        resolver: &'a Resolver,
+        lookup: StyleLookup,
+        specifier: &str,
+    ) -> &'a Resolver {
+        if !is_bare_specifier(specifier) {
+            return resolver;
+        }
+        self.for_lookup(resolver, lookup)
+            .map_or(resolver, |pair| &pair.fallback)
+    }
+
+    /// The resolver of a stylesheet import, or `None` for a script import.
+    pub(super) fn get(&self, resolver: &Resolver, lookup: StyleLookup) -> Option<&Resolver> {
+        self.for_lookup(resolver, lookup)
+            .map(|pair| &pair.stylesheet)
     }
 
     /// [`Self::get`] for a specifier that leaves out the stylesheet extension.
@@ -324,5 +417,76 @@ mod tests {
         assert!(!StyleLookup::Sass.accepts(Path::new("tokens.json")));
         assert!(!StyleLookup::Sass.accepts_for_specifier(Path::new("theme.ts"), "./theme.ts"));
         assert!(!StyleLookup::Css.accepts(Path::new("App.vue")));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri blocks file system access")]
+    fn css_package_exports_select_stylesheets_and_keep_script_conditions() {
+        use crate::resolve::specifier::{create_resolver, create_script_resolver};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let package = root.join("node_modules/@fixture/core");
+        std::fs::create_dir_all(package.join("dist")).unwrap();
+        for file in ["reset.d.ts", "reset.css", "other.css"] {
+            std::fs::write(package.join("dist").join(file), "").unwrap();
+        }
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@fixture/core","exports":{
+                ".":{"types":"./dist/reset.d.ts","default":"./dist/other.css","style":"./dist/reset.css"},
+                "./types-first.css":{"types":"./dist/reset.d.ts","default":"./dist/reset.css"},
+                "./default-first.css":{"default":"./dist/reset.css","types":"./dist/reset.d.ts"},
+                "./default-only.css":{"default":"./dist/reset.css"},
+                "./style-first.css":{"types":"./dist/reset.d.ts","style":"./dist/reset.css","default":"./dist/reset.css"},
+                "./string.css":"./dist/reset.css",
+                "./nested.css":{"import":[{"types":"./dist/reset.d.ts","default":"./dist/other.css","style":"./dist/reset.css"}]},
+                "./types-only.css":{"types":"./dist/reset.d.ts"},
+                "./types-asset.css":{"types":"./dist/other.css"}
+            }}"#,
+        )
+        .unwrap();
+
+        let resolver = create_resolver(root, &[], &[]);
+        let styles = super::StyleResolvers::new(&[], &[]);
+        let css = styles.get(&resolver, StyleLookup::Css).unwrap();
+        for specifier in [
+            "@fixture/core/types-first.css",
+            "@fixture/core/default-first.css",
+            "@fixture/core/default-only.css",
+            "@fixture/core/style-first.css",
+            "@fixture/core/string.css",
+            "@fixture/core",
+            "@fixture/core/nested.css",
+        ] {
+            let path = css.resolve(root, specifier).unwrap().into_path_buf();
+            assert!(path.ends_with("dist/reset.css"), "{specifier}: {path:?}");
+        }
+        for specifier in [
+            "@fixture/core/types-only.css",
+            "@fixture/core/types-asset.css",
+        ] {
+            assert!(css.resolve(root, specifier).is_err());
+            let fallback = styles.fallback(&resolver, StyleLookup::Css, specifier);
+            assert!(fallback.resolve(root, specifier).is_err());
+        }
+        for lookup in [StyleLookup::Sass, StyleLookup::Less] {
+            let style = styles.get(&resolver, lookup).unwrap();
+            let target = style
+                .resolve(root, "@fixture/core/types-first.css")
+                .unwrap();
+            assert!(target.path().ends_with("dist/reset.css"));
+            let fallback = styles.fallback(&resolver, lookup, "@fixture/core/types-asset.css");
+            assert!(
+                fallback
+                    .resolve(root, "@fixture/core/types-asset.css")
+                    .is_err()
+            );
+        }
+        let script = create_script_resolver(&resolver);
+        let target = script
+            .resolve(root, "@fixture/core/types-first.css")
+            .unwrap();
+        assert!(target.path().ends_with("dist/reset.d.ts"));
     }
 }

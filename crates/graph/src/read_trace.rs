@@ -205,11 +205,23 @@ pub(crate) fn resolver_for_root(
     options: oxc_resolver::ResolveOptions,
     tsconfig_reads: TsconfigReadLog,
 ) -> Resolver {
+    resolver_with_manifest(root, options, tsconfig_reads, None)
+}
+
+/// Give a resolver its own view of package manifests. Record each read of
+/// the original file before the resolver receives its copy.
+pub(crate) fn resolver_with_manifest(
+    root: &Path,
+    options: oxc_resolver::ResolveOptions,
+    tsconfig_reads: TsconfigReadLog,
+    manifest: Option<fn(Vec<u8>) -> Vec<u8>>,
+) -> Resolver {
     let fs = ProbeFs {
         os: FileSystemOs::new(options.yarn_pnp),
         yarn_pnp: options.yarn_pnp,
         ceiling: fallow_io::audit_snapshot::snapshot_root(root).map(Path::to_path_buf),
         tsconfig_reads,
+        manifest,
     };
     Resolver::new_with_file_system(fs, options)
 }
@@ -223,6 +235,7 @@ pub(crate) struct ProbeFs {
     /// The snapshot root.
     ceiling: Option<PathBuf>,
     tsconfig_reads: TsconfigReadLog,
+    manifest: Option<fn(Vec<u8>) -> Vec<u8>>,
 }
 
 /// The paths of the tsconfig files that a resolver read, and each `extends`
@@ -292,6 +305,7 @@ impl FileSystem for ProbeFs {
             yarn_pnp,
             ceiling: None,
             tsconfig_reads: TsconfigReadLog::default(),
+            manifest: None,
         }
     }
 
@@ -300,6 +314,11 @@ impl FileSystem for ProbeFs {
         let result = self.read_bytes(path);
         missed_probes::note_read(path, &result);
         note(path, content_kind(result.is_ok()));
+        if let Some(manifest) = self.manifest
+            && path.file_name().is_some_and(|name| name == "package.json")
+        {
+            return result.map(manifest);
+        }
         result
     }
 

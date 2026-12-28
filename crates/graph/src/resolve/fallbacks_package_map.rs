@@ -13,7 +13,7 @@ use super::{
     resolve_package_map_targets,
 };
 use crate::read_trace::TracedPath;
-use crate::resolve::style_context::StyleLookup;
+use crate::resolve::style_context::{StyleLookup, stylesheet_exports};
 
 /// Outcome of attempting workspace resolution through a matching package
 /// manifest's `exports` map or source layout.
@@ -33,24 +33,32 @@ pub(in crate::resolve) enum PackageMapTarget {
     Targets(Vec<String>),
 }
 
-fn package_map_match_value(
-    value: &Value,
-    condition_names: &[String],
-    capture: Option<&str>,
-) -> PackageMapTarget {
-    resolve_package_map_value(value, condition_names, capture)
-        .filter(|targets| !targets.is_empty())
-        .map_or(PackageMapTarget::Blocked, PackageMapTarget::Targets)
-}
-
 pub(in crate::resolve) fn package_map_target(
     map: &Value,
     specifier_key: &str,
     condition_names: &[String],
 ) -> PackageMapTarget {
+    package_map_target_for_lookup(map, specifier_key, condition_names, StyleLookup::Script)
+}
+
+fn package_map_target_for_lookup(
+    map: &Value,
+    specifier_key: &str,
+    condition_names: &[String],
+    lookup: StyleLookup,
+) -> PackageMapTarget {
+    let targets = |value: &Value, capture: Option<&str>| {
+        let mut entry = Cow::Borrowed(value);
+        if lookup == StyleLookup::Css && (value.is_object() || value.is_array()) {
+            stylesheet_exports(entry.to_mut(), Some("style"));
+        }
+        resolve_package_map_value(&entry, condition_names, capture)
+            .filter(|targets| !targets.is_empty())
+            .map_or(PackageMapTarget::Blocked, PackageMapTarget::Targets)
+    };
     let Some(obj) = map.as_object() else {
         if specifier_key == "." {
-            return package_map_match_value(map, condition_names, None);
+            return targets(map, None);
         }
         return PackageMapTarget::NoMatch;
     };
@@ -60,13 +68,13 @@ pub(in crate::resolve) fn package_map_target(
         .any(|key| key == "." || key.starts_with("./") || key.starts_with('#'));
     if !has_subpath_keys {
         if specifier_key == "." {
-            return package_map_match_value(map, condition_names, None);
+            return targets(map, None);
         }
         return PackageMapTarget::NoMatch;
     }
 
     if let Some(value) = obj.get(specifier_key) {
-        return package_map_match_value(value, condition_names, None);
+        return targets(value, None);
     }
 
     let mut patterns: Vec<(&str, &Value, String)> = obj
@@ -83,7 +91,7 @@ pub(in crate::resolve) fn package_map_target(
     patterns
         .first()
         .map_or(PackageMapTarget::NoMatch, |(_, value, capture)| {
-            package_map_match_value(value, condition_names, Some(capture))
+            targets(value, Some(capture))
         })
 }
 
@@ -154,7 +162,12 @@ fn workspace_export_conditions(
             .export_conditions()
             .iter()
             .map(ToString::to_string)
-            .chain(condition_names.iter().cloned())
+            .chain(
+                condition_names
+                    .iter()
+                    .filter(|name| *name != "types")
+                    .cloned(),
+            )
             .collect(),
     )
 }
@@ -212,7 +225,7 @@ pub(in crate::resolve) fn missing_package_export_paths(
     let targets = if let Some(exports) = manifest.package_json.exports.as_ref() {
         let conditions = workspace_export_conditions(ctx.condition_names, lookup);
         let PackageMapTarget::Targets(targets) =
-            package_map_target(exports, &export_key(subpath), &conditions)
+            package_map_target_for_lookup(exports, &export_key(subpath), &conditions, lookup)
         else {
             return None;
         };
@@ -252,7 +265,7 @@ pub(super) fn try_manifest_exports_resolution(
     {
         conditions.to_mut().push("svelte".to_string());
     }
-    match package_map_target(exports, &export_key(subpath), &conditions) {
+    match package_map_target_for_lookup(exports, &export_key(subpath), &conditions, lookup) {
         PackageMapTarget::Targets(targets) => {
             if let Some(file_id) =
                 resolve_package_map_targets(ctx, manifest, &targets, Some(source_subpath))
