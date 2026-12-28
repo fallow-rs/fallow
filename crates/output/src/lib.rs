@@ -717,6 +717,12 @@ pub use walkthrough_render::{
     decisions_outside_units, visible_stage_units,
 };
 
+mod workflow_paths;
+pub use workflow_paths::{
+    MissedWorkflowFileOutput, SkippedWorkflowFilterOutput, WorkflowFilterSkipReason,
+    WorkflowPathGapOutput, WorkflowPathsListing,
+};
+
 /// Shared-state inventory rendering and saved contract validation.
 pub mod shared_state;
 

@@ -47,6 +47,7 @@ oxc_coverage_v8 = { workspace = true, optional = true }
 oxc_coverage_instrument = { workspace = true, optional = true, features = ["ast-api"] }
 percent-encoding = "2"
 rayon = { workspace = true }
+regex = { workspace = true }
 rustc-hash = { workspace = true }
 rustls = { workspace = true, optional = true }
 sha2 = { workspace = true }

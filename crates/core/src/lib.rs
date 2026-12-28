@@ -64,6 +64,7 @@ pub mod suppress;
 mod test_config;
 pub mod test_side;
 pub mod trace_context;
+pub mod workflow_paths;
 pub use delta_resolve::{
     OwnedDeadCodePreludeParts, build_dead_code_graph_without_cache,
     can_reuse_production_resolutions, resolve_dead_code_delta_imports,

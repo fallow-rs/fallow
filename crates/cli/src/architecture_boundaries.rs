@@ -271,6 +271,11 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         // Dependency traces and migration use the same data as the checks.
         "fallow_core::analyze::peer_dependency_hosts",
         "fallow_core::analyze::pnpm_catalog_files",
+        // The workflow path check reads the workflow files as the CI script
+        // scan does, and removes imports by the compiler options that cycle
+        // detection reads.
+        "fallow_core::workflow_paths::read_workflow_files",
+        "fallow_core::workflow_paths::runtime_imports",
     ];
 
     for line in core_backend.lines() {

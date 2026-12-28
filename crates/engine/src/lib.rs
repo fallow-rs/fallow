@@ -84,6 +84,9 @@ pub mod codeowners;
 mod core_backend;
 #[cfg(feature = "analysis")]
 pub mod diff_risk;
+/// The files that a workflow path filter misses (`fallow project info --workflow-paths`).
+#[cfg(feature = "analysis")]
+pub mod workflow_paths;
 #[doc(hidden)]
 #[cfg(feature = "analysis")]
 pub use core_backend::{ListingScope, ProgressReporter, open_listing_scope, set_progress_factory};

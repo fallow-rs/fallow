@@ -3572,6 +3572,10 @@ export type FullRunReason = ("lockfile" | "package-manifest" | "runner-config" |
  */
 export type UntestedChangeReason = ("no-test-reaches" | "not-in-graph")
 /**
+ * Why [`WorkflowPathsListing::skipped`] has a filter.
+ */
+export type WorkflowFilterSkipReason = ("suppressed" | "narrow" | "excluded-by-pattern" | "unsupported-pattern" | "invalid-filter" | "tags-only" | "invalid-yaml")
+/**
  * Discovery outcome for a [`LogicalGroup`].
  */
 export type LogicalGroupStatus = ("ok" | "empty" | "invalid_path")
@@ -19180,6 +19184,7 @@ entry_point_count?: number
 entry_points?: ListEntryPointOutput[]
 entry_weight?: EntryWeightListing
 affected_tests?: AffectedTestsListing
+workflow_paths?: WorkflowPathsListing
 /**
  * Number of workspace packages in the default report.
  */
@@ -19678,6 +19683,110 @@ path: string
 reason: UntestedChangeReason
 }
 /**
+ * `workflow_paths` block of `fallow project info --workflow-paths --format json`.
+ */
+export interface WorkflowPathsListing {
+/**
+ * Number of path filters in the workflow files. Events of one workflow
+ * with equal patterns count as one filter. A file that is not valid YAML
+ * adds a row to `skipped`, but no filter to this count.
+ */
+filter_count: number
+/**
+ * The filters that select most of the dependencies of their code and
+ * miss some, sorted by workflow and line.
+ */
+gaps: WorkflowPathGapOutput[]
+/**
+ * The filters without a verdict, and the reason, sorted by workflow and
+ * line. A filter that misses no import is in neither list.
+ */
+skipped: SkippedWorkflowFilterOutput[]
+}
+/**
+ * One filter of [`WorkflowPathsListing::gaps`].
+ */
+export interface WorkflowPathGapOutput {
+/**
+ * Root-relative path of the workflow file.
+ */
+workflow: string
+/**
+ * The events that use this filter: `push`, `pull_request` or
+ * `pull_request_target`.
+ */
+events: string[]
+/**
+ * 1-based line of the `paths` key of the first event.
+ */
+line: number
+/**
+ * Number of dependencies that the filter selects: files that selected
+ * code imports directly and that another pattern of the filter selects.
+ */
+covered_count: number
+/**
+ * Number of rows in `missed_files`.
+ */
+missed_count: number
+/**
+ * The files that selected code imports directly at runtime and that the
+ * filter does not select, sorted by path. For `events`, a change of only
+ * these files starts no run.
+ */
+missed_files: MissedWorkflowFileOutput[]
+/**
+ * Number of files that the filter does not select and that load only
+ * through `missed_files`.
+ */
+transitive_missed_count: number
+}
+/**
+ * One row of [`WorkflowPathGapOutput::missed_files`].
+ */
+export interface MissedWorkflowFileOutput {
+/**
+ * Root-relative path of the file that the filter does not select.
+ */
+path: string
+/**
+ * Root-relative path of the first file, by path, that the filter
+ * selects and that imports `path`.
+ */
+imported_by: string
+}
+/**
+ * One row of [`WorkflowPathsListing::skipped`].
+ */
+export interface SkippedWorkflowFilterOutput {
+/**
+ * Root-relative path of the workflow file.
+ */
+workflow: string
+/**
+ * The events that use this filter. Empty for `invalid-yaml`.
+ */
+events: string[]
+/**
+ * 1-based line of the filter key of the first event. `null` for
+ * `invalid-yaml`.
+ */
+line?: (number | null)
+reason: WorkflowFilterSkipReason
+/**
+ * Number of dependencies that the filter selects, as in
+ * [`WorkflowPathGapOutput::covered_count`]. `null` when `missed_count`
+ * is `null`.
+ */
+covered_count?: (number | null)
+/**
+ * Number of files that selected code imports directly at runtime and
+ * that the filter does not select. `null` when fallow did not compare
+ * the filter with the imports.
+ */
+missed_count?: (number | null)
+}
+/**
  * One workspace package emitted by `fallow project workspaces --format json`.
  */
 export interface WorkspaceInfo {
@@ -19731,6 +19840,7 @@ entry_point_count?: number
 entry_points?: ListEntryPointOutput[]
 entry_weight?: EntryWeightListing
 affected_tests?: AffectedTestsListing
+workflow_paths?: WorkflowPathsListing
 /**
  * Number of workspace packages in the default report.
  */

@@ -303,7 +303,8 @@ pub enum Command {
 #[derive(Subcommand)]
 pub enum ProjectCli {
     /// List discovered entry points, files, plugins,
-    /// startup import weight, and the tests that a diff affects.
+    /// startup import weight, the tests that a diff affects, and gaps in
+    /// workflow path filters.
     Info(Box<ListArgs>),
 
     /// List monorepo workspaces and discovery diagnostics.

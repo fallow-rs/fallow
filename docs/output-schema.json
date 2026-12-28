@@ -10557,6 +10557,10 @@
           "description": "Advisory test selection for a diff; present for `--affected-tests`.",
           "$ref": "#/definitions/AffectedTestsListing"
         },
+        "workflow_paths": {
+          "description": "The runtime imports that a GitHub Actions path filter misses; present\nfor `--workflow-paths`.",
+          "$ref": "#/definitions/WorkflowPathsListing"
+        },
         "workspace_count": {
           "type": "integer",
           "description": "Number of workspace packages in the default report."
@@ -50285,6 +50289,10 @@
           "description": "Advisory test selection for a diff; present for `--affected-tests`.",
           "$ref": "#/definitions/AffectedTestsListing"
         },
+        "workflow_paths": {
+          "description": "The runtime imports that a GitHub Actions path filter misses; present\nfor `--workflow-paths`.",
+          "$ref": "#/definitions/WorkflowPathsListing"
+        },
         "workspace_count": {
           "type": "integer",
           "description": "Number of workspace packages in the default report."
@@ -56369,6 +56377,189 @@
         "actions"
       ],
       "description": "Wire-shape envelope for a [`MissingUniqueConstraint`] finding under the\n`missing_unique_constraints` key."
+    },
+    "WorkflowPathsListing": {
+      "type": "object",
+      "properties": {
+        "filter_count": {
+          "type": "integer",
+          "description": "Number of path filters in the workflow files. Events of one workflow\nwith equal patterns count as one filter. A file that is not valid YAML\nadds a row to `skipped`, but no filter to this count."
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WorkflowPathGapOutput"
+          },
+          "description": "The filters that select most of the dependencies of their code and\nmiss some, sorted by workflow and line."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkippedWorkflowFilterOutput"
+          },
+          "description": "The filters without a verdict, and the reason, sorted by workflow and\nline. A filter that misses no import is in neither list."
+        }
+      },
+      "required": [
+        "filter_count",
+        "gaps",
+        "skipped"
+      ],
+      "description": "`workflow_paths` block of `fallow project info --workflow-paths --format json`."
+    },
+    "WorkflowPathGapOutput": {
+      "type": "object",
+      "properties": {
+        "workflow": {
+          "type": "string",
+          "description": "Root-relative path of the workflow file."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The events that use this filter: `push`, `pull_request` or\n`pull_request_target`."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the `paths` key of the first event."
+        },
+        "covered_count": {
+          "type": "integer",
+          "description": "Number of dependencies that the filter selects: files that selected\ncode imports directly and that another pattern of the filter selects."
+        },
+        "missed_count": {
+          "type": "integer",
+          "description": "Number of rows in `missed_files`."
+        },
+        "missed_files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MissedWorkflowFileOutput"
+          },
+          "description": "The files that selected code imports directly at runtime and that the\nfilter does not select, sorted by path. For `events`, a change of only\nthese files starts no run."
+        },
+        "transitive_missed_count": {
+          "type": "integer",
+          "description": "Number of files that the filter does not select and that load only\nthrough `missed_files`."
+        }
+      },
+      "required": [
+        "workflow",
+        "events",
+        "line",
+        "covered_count",
+        "missed_count",
+        "missed_files",
+        "transitive_missed_count"
+      ],
+      "description": "One filter of [`WorkflowPathsListing::gaps`]."
+    },
+    "MissedWorkflowFileOutput": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Root-relative path of the file that the filter does not select."
+        },
+        "imported_by": {
+          "type": "string",
+          "description": "Root-relative path of the first file, by path, that the filter\nselects and that imports `path`."
+        }
+      },
+      "required": [
+        "path",
+        "imported_by"
+      ],
+      "description": "One row of [`WorkflowPathGapOutput::missed_files`]."
+    },
+    "SkippedWorkflowFilterOutput": {
+      "type": "object",
+      "properties": {
+        "workflow": {
+          "type": "string",
+          "description": "Root-relative path of the workflow file."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The events that use this filter. Empty for `invalid-yaml`."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based line of the filter key of the first event. `null` for\n`invalid-yaml`."
+        },
+        "reason": {
+          "description": "Why the filter has no verdict.",
+          "$ref": "#/definitions/WorkflowFilterSkipReason"
+        },
+        "covered_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of dependencies that the filter selects, as in\n[`WorkflowPathGapOutput::covered_count`]. `null` when `missed_count`\nis `null`."
+        },
+        "missed_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of files that selected code imports directly at runtime and\nthat the filter does not select. `null` when fallow did not compare\nthe filter with the imports."
+        }
+      },
+      "required": [
+        "workflow",
+        "events",
+        "reason"
+      ],
+      "description": "One row of [`WorkflowPathsListing::skipped`]."
+    },
+    "WorkflowFilterSkipReason": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "suppressed",
+          "description": "A `# fallow-ignore-next-line workflow-path-gap` comment is on the line\nbefore the filter of one of its events."
+        },
+        {
+          "type": "string",
+          "const": "narrow",
+          "description": "The filter misses at least as many dependencies as it selects, so it\nis narrow on purpose. A filter that selects only the folder of a\npackage is the usual case."
+        },
+        {
+          "type": "string",
+          "const": "excluded-by-pattern",
+          "description": "Each missed import matches a `paths-ignore` pattern or a `!` pattern,\nso the workflow excludes it on purpose."
+        },
+        {
+          "type": "string",
+          "const": "unsupported-pattern",
+          "description": "A pattern has a form that the GitHub documentation does not define,\nfor example `!` in `paths-ignore`."
+        },
+        {
+          "type": "string",
+          "const": "invalid-filter",
+          "description": "GitHub does not accept the filter: `paths` and `paths-ignore` for one\nevent, a list with only `!` patterns, or a value that is not a list of\nstrings."
+        },
+        {
+          "type": "string",
+          "const": "tags-only",
+          "description": "The `push` event has a tag filter and no branch filter. GitHub does\nnot read path filters for a push of a tag, so the filter has no effect."
+        },
+        {
+          "type": "string",
+          "const": "invalid-yaml",
+          "description": "The workflow file is not valid YAML in UTF-8."
+        }
+      ],
+      "description": "Why [`WorkflowPathsListing::skipped`] has a filter."
     },
     "FindingLocation": {
       "type": "object",

@@ -29,6 +29,8 @@ pub struct ListJsonOutputInput<Boundaries, Diagnostic> {
     pub entry_weight: Option<crate::EntryWeightListing>,
     /// Advisory test selection for a diff; `None` omits the section.
     pub affected_tests: Option<crate::AffectedTestsListing>,
+    /// The workflow path filter check; `None` omits the section.
+    pub workflow_paths: Option<crate::WorkflowPathsListing>,
     /// Workspace listing whose count, members, and diagnostics are flattened
     /// into the output body; `None` omits all three fields.
     pub workspaces: Option<WorkspacesOutput<Diagnostic>>,
@@ -76,6 +78,7 @@ pub fn build_list_json_output<Boundaries, Diagnostic>(
         boundaries: input.boundaries,
         entry_weight: input.entry_weight,
         affected_tests: input.affected_tests,
+        workflow_paths: input.workflow_paths,
         workspace_count,
         workspaces,
         workspace_diagnostics,
@@ -125,6 +128,7 @@ mod tests {
                 boundaries: None,
                 entry_weight: None,
                 affected_tests: None,
+                workflow_paths: None,
                 workspaces: None,
                 plugin_diagnostics: Vec::new(),
             },
@@ -149,6 +153,7 @@ mod tests {
                 boundaries: Some(json!({"configured": false})),
                 entry_weight: None,
                 affected_tests: None,
+                workflow_paths: None,
                 workspaces: None,
                 plugin_diagnostics: Vec::new(),
             },
