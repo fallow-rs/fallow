@@ -6,13 +6,12 @@ use fallow_engine::programmatic::{FixApproval, WriteGate};
 use crate::params::FixParams;
 
 use rmcp::ErrorData as McpError;
-use rmcp::model::{
-    CallToolResponse, CallToolResult, CancelledNotificationParam, ClientResult, ElicitRequest,
-    InputResponses, ServerRequest,
-};
-use rmcp::service::{PeerRequestOptions, RequestContext, RoleServer, ServiceError};
+use rmcp::model::{CallToolResponse, CallToolResult, InputResponses};
+use rmcp::service::{RequestContext, RoleServer};
 
-use super::fix_confirm::{self, Answer, ConfirmRoute, FixPlan, NotApplied, confirm_route};
+use super::fix_confirm::{
+    self, Answer, ConfirmRoute, ElicitFailure, FixPlan, NotApplied, confirm_route,
+};
 
 pub async fn run_fix_preview(params: FixParams) -> Result<CallToolResult, McpError> {
     let limit = params.max_output_bytes;
@@ -261,42 +260,20 @@ async fn request_answer(
     plan: &FixPlan,
     timeout: Duration,
 ) -> Result<Answer, NotApplied> {
-    let request =
-        ServerRequest::ElicitRequest(ElicitRequest::new(fix_confirm::elicit_params(plan)));
-    let mut options = PeerRequestOptions::no_options();
-    options.timeout = Some(timeout);
-    let handle = context
-        .peer
-        .send_request_with_option(request, options)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, "fix_apply confirmation request failed");
-            NotApplied::Failed
-        })?;
-    let id = handle.id.clone();
-    let result = tokio::select! {
-        result = handle.await_response() => result,
-        () = context.ct.cancelled() => {
-            // rmcp cancels its own request only on a timeout. Without this
-            // notification the client keeps the form open after the call ends.
-            let cancel = CancelledNotificationParam::new(
-                Some(id),
-                Some("the fix_apply call was cancelled".to_string()),
-            );
-            let _ = context.peer.notify_cancelled(cancel).await;
-            return Err(NotApplied::Cancelled);
-        }
-    };
-    match result {
-        Ok(ClientResult::ElicitResult(result)) => Ok(fix_confirm::answer_from_result(&result)),
-        Err(ServiceError::Timeout { .. }) => Err(NotApplied::TimedOut),
-        Err(ServiceError::Cancelled { .. }) => Err(NotApplied::Cancelled),
-        Ok(_) => Err(NotApplied::Failed),
-        Err(error) => {
-            tracing::warn!(%error, "fix_apply confirmation request failed");
-            Err(NotApplied::Failed)
-        }
-    }
+    fix_confirm::request_elicitation(
+        context,
+        fix_confirm::elicit_params(plan),
+        "apply",
+        timeout,
+        "the fix_apply call was cancelled",
+        "fix_apply",
+    )
+    .await
+    .map_err(|failure| match failure {
+        ElicitFailure::TimedOut => NotApplied::TimedOut,
+        ElicitFailure::Cancelled => NotApplied::Cancelled,
+        ElicitFailure::Failed => NotApplied::Failed,
+    })
 }
 
 /// The concatenated text blocks of a tool result.

@@ -405,6 +405,12 @@ pub(super) const ENVIRONMENT_VARIABLES: &[EnvironmentVariable] = &[
         "MCP server: set to 1 or true to accept a tool-call root outside the roots that the MCP client declares (or outside the server working directory when the client declares no roots). Use it only to analyze a sibling directory on purpose.",
     ),
     var(
+        "FALLOW_MCP_ALLOW_REMOTE_EXTENDS",
+        MCP,
+        None,
+        "MCP server: set to 1 or true to permit tool calls and Code Mode host calls that pass allow_remote_extends: true. Without it, the server refuses allow_remote_extends: true with FALLOW_MCP_REMOTE_EXTENDS_DISABLED before any network request.",
+    ),
+    var(
         "FALLOW_DIFF_FILE",
         MCP,
         None,

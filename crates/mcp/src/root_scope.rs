@@ -35,6 +35,9 @@ use tokio::sync::Mutex;
 
 /// The environment variable that turns the root check off.
 pub const ALLOW_ANY_ROOT_ENV: &str = "FALLOW_MCP_ALLOW_ANY_ROOT";
+/// The environment variable that permits MCP tool calls to enable
+/// `allow_remote_extends`.
+pub const ALLOW_REMOTE_EXTENDS_ENV: &str = "FALLOW_MCP_ALLOW_REMOTE_EXTENDS";
 
 /// The `code` of a refused `root`.
 pub const ROOT_OUTSIDE_SCOPE_CODE: &str = "FALLOW_MCP_ROOT_OUTSIDE_SCOPE";
@@ -42,6 +45,9 @@ pub const ROOT_OUTSIDE_SCOPE_CODE: &str = "FALLOW_MCP_ROOT_OUTSIDE_SCOPE";
 pub const ROOTS_UNAVAILABLE_CODE: &str = "FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE";
 /// The `code` for an input that does not resolve to a regular file.
 pub const INPUT_NOT_A_FILE_CODE: &str = "FALLOW_MCP_INPUT_NOT_A_FILE";
+/// The `code` of a call refused because `allow_remote_extends` is disabled by
+/// the server environment.
+pub const REMOTE_EXTENDS_DISABLED_CODE: &str = "FALLOW_MCP_REMOTE_EXTENDS_DISABLED";
 
 /// The key of the roots request in `inputRequests` and `inputResponses`.
 pub const ROOTS_INPUT_KEY: &str = "fallow_client_roots";
@@ -171,6 +177,29 @@ pub enum RootScope {
 /// Whether the value of [`ALLOW_ANY_ROOT_ENV`] turns the check off.
 pub fn allows_any_root(value: Option<&str>) -> bool {
     value.is_some_and(|value| matches!(value.trim(), "1" | "true"))
+}
+
+/// Whether the value of [`ALLOW_REMOTE_EXTENDS_ENV`] permits MCP tool calls to
+/// enable `allow_remote_extends`.
+pub fn allows_remote_extends(value: Option<&str>) -> bool {
+    value.is_some_and(|value| matches!(value.trim(), "1" | "true"))
+}
+
+/// Refuse `allow_remote_extends: true` unless the MCP server environment opted
+/// in with [`ALLOW_REMOTE_EXTENDS_ENV`].
+pub fn check_remote_extends(
+    arguments: &Map<String, Value>,
+    allow_remote_extends: bool,
+) -> Result<(), Refusal> {
+    if arguments.get("allow_remote_extends") == Some(&Value::Bool(true)) && !allow_remote_extends {
+        return Err(Refusal {
+            code: REMOTE_EXTENDS_DISABLED_CODE,
+            message: "allow_remote_extends is disabled on this MCP server.".to_string(),
+            help: "Start the MCP server with FALLOW_MCP_ALLOW_REMOTE_EXTENDS=1 to permit HTTPS \
+                   config extends, or omit allow_remote_extends.",
+        });
+    }
+    Ok(())
 }
 
 /// The path of a `file://` root of the client. Other schemes give `None`.
@@ -863,5 +892,29 @@ mod tests {
             std::os::unix::fs::symlink(&pkg, &link).unwrap();
             check(&link);
         }
+    }
+
+    #[test]
+    fn remote_extends_requires_server_env_opt_in() {
+        assert!(allows_remote_extends(Some("1")));
+        assert!(allows_remote_extends(Some(" 1 ")));
+        assert!(allows_remote_extends(Some("true")));
+        assert!(!allows_remote_extends(None));
+        assert!(!allows_remote_extends(Some("")));
+        assert!(!allows_remote_extends(Some("0")));
+        assert!(!allows_remote_extends(Some("false")));
+        assert!(!allows_remote_extends(Some("yes")));
+
+        let enabled = args(json!({ "allow_remote_extends": true }));
+        let disabled = args(json!({ "allow_remote_extends": false }));
+        let omitted = args(json!({}));
+
+        let refusal = check_remote_extends(&enabled, false).unwrap_err();
+        assert_eq!(refusal.code, REMOTE_EXTENDS_DISABLED_CODE);
+        assert!(refusal.help.contains(ALLOW_REMOTE_EXTENDS_ENV));
+
+        assert!(check_remote_extends(&enabled, true).is_ok());
+        assert!(check_remote_extends(&disabled, false).is_ok());
+        assert!(check_remote_extends(&omitted, false).is_ok());
     }
 }

@@ -186,9 +186,7 @@ async fn serve_stdio(scope: scope::ServerScope) -> Result<(), Box<dyn std::error
     let server = server::FallowMcp::with_scope(scope);
     let tasks = server.task_store();
     let (stdin, stdout) = rmcp::transport::stdio();
-    let service = server
-        .serve(stdio::StdioTransport::new(stdin, stdout))
-        .await?;
+    let service = Box::pin(server.serve(stdio::StdioTransport::new(stdin, stdout))).await?;
     let waited = service.waiting().await;
     tasks.shutdown().await;
     drop(warm_sessions);

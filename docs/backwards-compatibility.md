@@ -2,6 +2,17 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
+## MCP feedback confirmation, concurrency limits, and remote extends opt-in (2026-12-28)
+
+- **`feedback` submission asks for form confirmation**: on MCP clients that declare form elicitation, `feedback` with `submit: true` displays the repository, issue title, and full body in a confirmation form before running `gh issue create`. On clients without form elicitation, the server no longer starts `gh`; it returns `submitted: false`, `confirmation: "unsupported"`, and the prefilled `new_issue_url` for the user to open manually.
+- **`allow_remote_extends` on MCP requires server opt-in**: direct calls that
+  pass `allow_remote_extends: true` fail with
+  `code: FALLOW_MCP_REMOTE_EXTENDS_DISABLED` and `exit_code: 2` before any
+  network request unless the server sets `FALLOW_MCP_ALLOW_REMOTE_EXTENDS=1`
+  (or `true`). Code Mode host calls fail with an error carrying
+  `FALLOW_MCP_REMOTE_EXTENDS_DISABLED`.
+- **Shared concurrency limits on direct tools and `code_execute`**: direct typed calls now check the abandoned-call queue limit (`code: FALLOW_MCP_QUEUE_FULL`, message `The analysis queue is full. Retry this call.`), and direct typed calls and `code_execute` share an active concurrency semaphore of 4 slots.
+
 ## Missing unique constraints in v4.2 (2026-12-28)
 
 The new rule `missing-unique-constraint` reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields.

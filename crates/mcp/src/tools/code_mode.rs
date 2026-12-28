@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::params::CodeExecuteParams;
 
-use super::cancellation::{ABANDONED_API_CALLS, AbandonedApiCalls};
+use super::cancellation::{ABANDONED_API_CALLS, AbandonedApiCalls, QUEUE_FULL_MESSAGE};
 
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 const MAX_TIMEOUT_MS: u64 = 30_000;
@@ -107,7 +107,7 @@ use code_mode_tools::{
     CODE_MODE_ALIASES, CodeModeBacking, CodeModeTool, cloud_args, merge_default_root, run_api_tool,
 };
 pub use code_mode_worker::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    CODE_MODE_WORKER_FLAG, CodeModeRun, CodeModeWorker, run_code_mode_isolated_limited,
     run_code_mode_worker,
 };
 
@@ -130,7 +130,7 @@ pub fn execute_code_mode(
 /// cancellation flag of a running in-process host call. The interrupt check
 /// does not run inside a native builtin of the engine, so this run can pass
 /// its deadline. The server runs each snippet with
-/// [`execute_code_mode_isolated`], which can always stop it.
+/// [`run_code_mode_isolated_limited`], which can always stop it.
 #[cfg(test)]
 fn execute_code_mode_in(
     binary: String,
@@ -1224,7 +1224,7 @@ where
         return Err("code mode execution timed out".to_string());
     }
     if abandoned.saturated() {
-        return Err("The analysis queue is full. Retry this call.".into());
+        return Err(QUEUE_FULL_MESSAGE.into());
     }
     let (state, completion) = abandoned.start();
     let cancellation = Arc::new(AtomicBool::new(false));

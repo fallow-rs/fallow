@@ -51,6 +51,9 @@ impl Client {
             code_mode_worker: None,
             roots: crate::root_scope::RootGuard::with_allow_any(allow_any_root),
             scope: crate::scope::ServerScope::all(),
+            concurrency: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+            feedback_confirmations: crate::tools::PendingFeedbackConfirmations::new(),
+            allow_remote_extends: false,
         };
         let (client, server_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);

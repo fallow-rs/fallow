@@ -50,6 +50,11 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
   still checks input files and code configs. An explicit or discovered code
   config must stay inside the client roots, or inside the project scope
   when the server accepts any root.
+- `allow_remote_extends: true` requires `FALLOW_MCP_ALLOW_REMOTE_EXTENDS=1` (or
+  `true`) in the server environment. Without it, direct tool calls and Code Mode
+  host calls that set `allow_remote_extends: true` fail with
+  `FALLOW_MCP_REMOTE_EXTENDS_DISABLED` before any config load or network
+  request.
 - The fix runner checks write access to each file in an approved fix plan.
   Use the CLI to save a baseline or snapshot.
 
@@ -333,8 +338,12 @@ gets the skill of the same version as the tools, with no separate install.
   hold no check once entered and are each seconds of work on a large
   repository. The host can stop a subprocess at its deadline.
   The server counts work that continues past a deadline or cancellation
-  until that work stops. When the count reaches its limit, new analysis
-  calls get a retry error. Direct tools and Code Mode share this limit.
+  until that work stops. When the count reaches its limit, direct typed calls
+  (`FALLOW_MCP_QUEUE_FULL`) and Code Mode in-process host calls both get a
+  retry error (`The analysis queue is full. Retry this call.`). Direct typed
+  calls and `code_execute` also share one active concurrency semaphore
+  (`MAX_CONCURRENT_ANALYSES = 4`), so concurrent calls wait up to their
+  deadline or cancellation instead of stacking unbounded blocking workers.
 - `BOUNDARY_JS` in `code_mode_json.rs` turns the params of a host call into
   JSON text in one pass. It takes its intrinsics before the snippet runs. The
   check and the text come from the same read, so a getter cannot
@@ -503,6 +512,30 @@ The runner checks it against the current files before it writes. See `crates/mcp
 - Code Mode refuses `fix_apply`, so no route writes without the form.
 - A confirmation as the `input_required` state of a task is not in this
   version.
+
+## Feedback confirmation
+
+`feedback` previews by default and never runs `gh`. A call with `submit: true`
+requires `confirm` (the preview's `feedback.digest`) and human confirmation
+before `fallow feedback --yes` invokes `gh issue create`:
+
+- The server first runs `fallow feedback` without `--yes` to validate the
+  fields and obtain the exact `title`, `body`, `digest`, and `new_issue_url`,
+  then checks `confirm` against that `digest`. A validation or digest error
+  returns at once without prompting or starting `gh`.
+- When the client declares form elicitation, the server sends a confirmation
+  form showing the repository, `title`, and full `body` with one boolean field
+  `submit` (default `true`): `elicitation/create` before protocol `2026-07-28`,
+  or `InputRequiredResult` under `confirm_feedback_submit` with a single-use
+  `requestState` (`feedback-v1:<nonce>:<digest>`) from `2026-07-28`.
+- Only an accept runs `fallow feedback --yes --confirm=<digest>`. A decline,
+  cancel, timeout, or client error returns `submitted: false` and starts no
+  `gh` process. Replaying a consumed `requestState` prompts again instead of
+  creating a duplicate issue.
+- When the client does not declare form elicitation, the server never starts
+  `gh`. It returns `submitted: false`, `confirmation: "unsupported"`, and the
+  prefilled `new_issue_url` for the user to open in a browser.
+- Code Mode does not expose `feedback`.
 
 ## Dependency usage parameters
 
@@ -684,7 +717,8 @@ a parameter, so a new tool gets the same behavior without a signature change.
   and output cap for the snippet process.
 - The server waits for the snippet process on a blocking thread, outside the
   task-local scope. `code_execute` therefore reads the request token before
-  `spawn_blocking` and passes it to `execute_code_mode_isolated`. A cancel
+  acquiring the shared concurrency permit and passes it to
+  `run_code_mode_isolated_limited`. A cancel
   then acts at each place where the deadline acts. The server kills the
   snippet process. A subprocess host call kills its process tree in the
   `run_fallow_sync` poll loop. An in-process host call sets its cancellation

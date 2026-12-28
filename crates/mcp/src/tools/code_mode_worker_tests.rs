@@ -54,6 +54,7 @@ fn host_call_to_outside_cargo_root_returns_scope_refusal() {
     let access = HostAccess {
         roots: &scope,
         tools: &tools,
+        allow_remote_extends: false,
     };
     let worker = CodeModeWorker::server_binary(server_binary());
 
@@ -179,6 +180,7 @@ fn refused_single_host_calls_do_not_consume_dispatch_budget() {
     let access = HostAccess {
         roots: &scope,
         tools: &tools,
+        allow_remote_extends: false,
     };
     let worker = CodeModeWorker::server_binary(server_binary());
 
@@ -235,6 +237,7 @@ fn refused_batch_neighbor_does_not_shrink_admitted_output_budget() {
     let access = HostAccess {
         roots: &scope,
         tools: &tools,
+        allow_remote_extends: false,
     };
     let worker = CodeModeWorker::server_binary(server_binary());
 
@@ -287,5 +290,198 @@ fn refused_batch_neighbor_does_not_shrink_admitted_output_budget() {
     assert_eq!(
         batch_json["result"]["id"], "fallow/unused-export",
         "{batch_json}"
+    );
+}
+
+#[test]
+fn code_mode_refuses_allow_remote_extends_without_server_opt_in() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"remote-gate"}"#).expect("pkg");
+    let scope = RootScope::for_listed(Some(&[dir.path().to_path_buf()]), dir.path());
+    let tools = ServerScope::all();
+    let access = HostAccess {
+        roots: &scope,
+        tools: &tools,
+        allow_remote_extends: false,
+    };
+    let worker = CodeModeWorker::server_binary(server_binary());
+
+    let single_err = execute_isolated_in(
+        Some(&worker),
+        "fallow".to_string(),
+        CodeExecuteParams {
+            code: "return fallow.analyze({ kind: 'dead-code', allow_remote_extends: true });"
+                .to_string(),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            timeout_ms: Some(5_000),
+            max_output_bytes: Some(100_000),
+        },
+        None,
+        dir.path(),
+        access,
+    )
+    .expect_err("allow_remote_extends must be refused when server opt-in is off");
+    assert!(
+        single_err.contains(crate::root_scope::REMOTE_EXTENDS_DISABLED_CODE),
+        "{single_err}"
+    );
+
+    let batch_out = execute_isolated_in(
+        Some(&worker),
+        "fallow".to_string(),
+        CodeExecuteParams {
+            code: "return fallow.all([{ tool: 'analyze', params: { kind: 'dead-code', allow_remote_extends: true } }]);"
+                .to_string(),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            timeout_ms: Some(5_000),
+            max_output_bytes: Some(100_000),
+        },
+        None,
+        dir.path(),
+        access,
+    )
+    .expect("fallow.all returns per-element errors");
+    assert!(
+        batch_out.contains(crate::root_scope::REMOTE_EXTENDS_DISABLED_CODE),
+        "{batch_out}"
+    );
+}
+
+#[tokio::test]
+async fn code_mode_concurrency_cap_bounds_parallel_calls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"cm-cap"}"#).expect("pkg");
+    let root = Some(dir.path().to_string_lossy().into_owned());
+    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let worker = CodeModeWorker::server_binary(server_binary());
+
+    // Hold the sole shared permit (as a direct analysis call or another
+    // code_execute call would) and verify a waiting code_execute respects its
+    // timeout without starting a snippet.
+    let held_permit = std::sync::Arc::clone(&concurrency)
+        .acquire_owned()
+        .await
+        .expect("acquire permit");
+    let timed_out = run_code_mode_isolated_limited(CodeModeRun {
+        concurrency: std::sync::Arc::clone(&concurrency),
+        worker: Some(worker.clone()),
+        binary: "fallow".to_string(),
+        params: CodeExecuteParams {
+            code: "return 42;".to_string(),
+            root: root.clone(),
+            timeout_ms: Some(80),
+            max_output_bytes: Some(100_000),
+        },
+        request: None,
+        roots: RootScope::Any,
+        tools: ServerScope::all(),
+        allow_remote_extends: false,
+    })
+    .await
+    .expect("structured timeout result")
+    .expect_err("must time out while shared semaphore is saturated");
+    assert!(timed_out.contains("timed out"), "{timed_out}");
+
+    // Also verify cancellation while waiting on the shared permit stops at once.
+    let token = CancellationToken::new();
+    let cancel_token = token.clone();
+    let canceller = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        cancel_token.cancel();
+    });
+    let cancelled = run_code_mode_isolated_limited(CodeModeRun {
+        concurrency: std::sync::Arc::clone(&concurrency),
+        worker: Some(worker.clone()),
+        binary: "fallow".to_string(),
+        params: CodeExecuteParams {
+            code: "return 42;".to_string(),
+            root: root.clone(),
+            timeout_ms: Some(5_000),
+            max_output_bytes: Some(100_000),
+        },
+        request: Some(token),
+        roots: RootScope::Any,
+        tools: ServerScope::all(),
+        allow_remote_extends: false,
+    })
+    .await
+    .expect("structured cancel result")
+    .expect_err("must cancel while waiting for shared permit");
+    canceller.await.expect("canceller");
+    assert!(cancelled.contains("cancelled"), "{cancelled}");
+
+    // Release the permit and run two concurrent code_execute calls through the
+    // 1-permit limiter: both must complete cleanly in turn.
+    drop(held_permit);
+    let make_call = |value: u32| {
+        run_code_mode_isolated_limited(CodeModeRun {
+            concurrency: std::sync::Arc::clone(&concurrency),
+            worker: Some(worker.clone()),
+            binary: "fallow".to_string(),
+            params: CodeExecuteParams {
+                code: format!("return {value};"),
+                root: root.clone(),
+                timeout_ms: Some(5_000),
+                max_output_bytes: Some(100_000),
+            },
+            request: None,
+            roots: RootScope::Any,
+            tools: ServerScope::all(),
+            allow_remote_extends: false,
+        })
+    };
+    let (first, second) = tokio::join!(make_call(1), make_call(2));
+    let first: serde_json::Value =
+        serde_json::from_str(&first.expect("first ok").expect("first snippet ok")).unwrap();
+    let second: serde_json::Value =
+        serde_json::from_str(&second.expect("second ok").expect("second snippet ok")).unwrap();
+    assert_eq!(first["result"], 1);
+    assert_eq!(second["result"], 2);
+}
+
+#[tokio::test]
+async fn code_mode_wait_and_execution_share_one_deadline() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"cm-deadline"}"#).expect("pkg");
+    let root = Some(dir.path().to_string_lossy().into_owned());
+    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let worker = CodeModeWorker::server_binary(server_binary());
+
+    // One shared wall-clock deadline covers both semaphore wait and execution:
+    // hold the permit for 250ms, then run an infinite loop with timeout_ms=400.
+    // The snippet must time out within its single budget rather than getting a
+    // fresh 400ms after waiting.
+    let permit = std::sync::Arc::clone(&concurrency)
+        .acquire_owned()
+        .await
+        .expect("acquire permit");
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        drop(permit);
+    });
+    let started = Instant::now();
+    let queued_timeout = run_code_mode_isolated_limited(CodeModeRun {
+        concurrency: std::sync::Arc::clone(&concurrency),
+        worker: Some(worker),
+        binary: "fallow".to_string(),
+        params: CodeExecuteParams {
+            code: "while (true) {}".to_string(),
+            root,
+            timeout_ms: Some(400),
+            max_output_bytes: Some(100_000),
+        },
+        request: None,
+        roots: RootScope::Any,
+        tools: ServerScope::all(),
+        allow_remote_extends: false,
+    })
+    .await
+    .expect("structured timeout result")
+    .expect_err("infinite loop must time out");
+    assert!(queued_timeout.contains("timed out"), "{queued_timeout}");
+    assert!(
+        started.elapsed() < Duration::from_millis(620),
+        "wait + execution must share one deadline, elapsed {:?}",
+        started.elapsed()
     );
 }

@@ -16,11 +16,12 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use rmcp::model::{
-    BooleanSchema, CallToolResponse, CallToolResult, ClientCapabilities, ContentBlock,
-    ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema,
-    InputRequest, InputRequests, InputRequiredResult, InputResponses, PrimitiveSchemaDefinition,
-    ProtocolVersion,
+    BooleanSchema, CallToolResponse, CallToolResult, CancelledNotificationParam,
+    ClientCapabilities, ClientResult, ContentBlock, ElicitRequest, ElicitRequestParams,
+    ElicitResult, ElicitationAction, ElicitationSchema, InputRequest, InputRequests,
+    InputRequiredResult, InputResponses, PrimitiveSchemaDefinition, ProtocolVersion, ServerRequest,
 };
+use rmcp::service::{PeerRequestOptions, RequestContext, RoleServer, ServiceError};
 use serde_json::{Value, json};
 
 /// The key of the confirmation form in `inputRequests` and `inputResponses`.
@@ -266,29 +267,35 @@ pub enum Answer {
     Cancelled,
 }
 
-/// Read the answer from an elicitation result.
+/// Read the answer from an elicitation result for the boolean `field`.
 ///
-/// An accept is a yes only when `apply` is absent (the schema default is
-/// `true`) or `true`. Any other `apply` value is a decline, so a client that
-/// sends a malformed answer writes nothing.
+/// An accept is a yes only when `content` is omitted or is a JSON object where
+/// `field` is absent (the schema default is `true`) or `true`. Any non-object
+/// content or non-true `field` value is a decline, so malformed client content
+/// triggers no action.
 #[must_use]
-pub fn answer_from_result(result: &ElicitResult) -> Answer {
+pub fn answer_from_result_field(result: &ElicitResult, field: &str) -> Answer {
     match result.action {
-        ElicitationAction::Accept => {
-            let apply = result
-                .content
-                .as_ref()
-                .and_then(|content| content.get(CONFIRM_FIELD));
-            match apply {
+        ElicitationAction::Accept => match result.content.as_ref() {
+            None => Answer::Accepted,
+            Some(Value::Object(map)) => match map.get(field) {
                 None | Some(Value::Bool(true)) => Answer::Accepted,
                 Some(_) => Answer::Declined,
-            }
-        }
+            },
+            Some(_) => Answer::Declined,
+        },
         ElicitationAction::Decline => Answer::Declined,
         // A cancel, and any action that a later protocol revision adds,
-        // writes nothing.
+        // triggers no action.
         _ => Answer::Cancelled,
     }
+}
+
+/// Read the answer from an elicitation result for `fix_apply`.
+#[cfg(test)]
+#[must_use]
+fn answer_from_result(result: &ElicitResult) -> Answer {
+    answer_from_result_field(result, CONFIRM_FIELD)
 }
 
 /// Read the answer of a retry on the `InputRequired` route. `None` means
@@ -311,7 +318,65 @@ pub fn read_retry(
         return None;
     }
     let result = serde_json::from_value::<ElicitResult>(response.clone()).ok()?;
-    Some(answer_from_result(&result))
+    Some(answer_from_result_field(&result, CONFIRM_FIELD))
+}
+
+/// Why an `elicitation/create` round trip produced no user answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElicitFailure {
+    /// No answer came in time.
+    TimedOut,
+    /// The client cancelled the tool call or the form.
+    Cancelled,
+    /// The elicitation request failed in the client or the transport.
+    Failed,
+}
+
+/// Send `elicitation/create` and wait for the answer, the timeout, or the
+/// cancellation of the tool call, whichever comes first.
+pub async fn request_elicitation(
+    context: &RequestContext<RoleServer>,
+    params: ElicitRequestParams,
+    field: &str,
+    timeout: Duration,
+    cancel_reason: &str,
+    tool: &str,
+) -> Result<Answer, ElicitFailure> {
+    let request = ServerRequest::ElicitRequest(ElicitRequest::new(params));
+    let mut options = PeerRequestOptions::no_options();
+    options.timeout = Some(timeout);
+    let handle = context
+        .peer
+        .send_request_with_option(request, options)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "{tool} confirmation request failed");
+            ElicitFailure::Failed
+        })?;
+    let id = handle.id.clone();
+    let result = tokio::select! {
+        result = handle.await_response() => result,
+        () = context.ct.cancelled() => {
+            // rmcp cancels its own request only on a timeout. Without this
+            // notification the client keeps the form open after the call ends.
+            let cancel = CancelledNotificationParam::new(
+                Some(id),
+                Some(cancel_reason.to_owned()),
+            );
+            let _ = context.peer.notify_cancelled(cancel).await;
+            return Err(ElicitFailure::Cancelled);
+        }
+    };
+    match result {
+        Ok(ClientResult::ElicitResult(result)) => Ok(answer_from_result_field(&result, field)),
+        Err(ServiceError::Timeout { .. }) => Err(ElicitFailure::TimedOut),
+        Err(ServiceError::Cancelled { .. }) => Err(ElicitFailure::Cancelled),
+        Ok(_) => Err(ElicitFailure::Failed),
+        Err(error) => {
+            tracing::warn!(%error, "{tool} confirmation request failed");
+            Err(ElicitFailure::Failed)
+        }
+    }
 }
 
 /// Why `fix_apply` wrote no file after a confirmation attempt.
@@ -599,6 +664,10 @@ mod tests {
             json!({"apply": "false"}),
             json!({"apply": 1}),
             json!({"apply": null}),
+            json!("true"),
+            json!([true]),
+            json!(1),
+            json!(null),
         ] {
             let result = ElicitResult::new(ElicitationAction::Accept).with_content(content.clone());
             assert_eq!(answer_from_result(&result), Answer::Declined, "{content}");

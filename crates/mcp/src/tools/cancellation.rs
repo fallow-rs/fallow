@@ -17,13 +17,15 @@
 //! the token first and passes it to the snippet run as an argument.
 
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 tokio::task_local! {
     static REQUEST_CANCELLATION: CancellationToken;
+    static CALL_CONCURRENCY: Arc<Semaphore>;
 }
 
 /// Run `work` with `token` as the cancellation of the current request.
@@ -39,11 +41,41 @@ pub fn request_cancellation() -> Option<CancellationToken> {
 
 /// Resolve when the client cancels the request. Without a request token the
 /// future never resolves, so a `select!` arm on it never fires.
-pub(super) async fn request_cancelled(token: Option<&CancellationToken>) {
+pub async fn request_cancelled(token: Option<&CancellationToken>) {
     match token {
         Some(token) => token.cancelled().await,
         None => std::future::pending().await,
     }
+}
+
+/// Maximum number of concurrent in-process analyses and Code Mode snippet
+/// runs across direct tools and `code_execute`.
+pub const MAX_CONCURRENT_ANALYSES: usize = 4;
+
+/// Structured error code returned when a direct call is refused because an
+/// abandoned in-process analysis already fills the queue.
+pub const QUEUE_FULL_CODE: &str = "FALLOW_MCP_QUEUE_FULL";
+
+/// Retry message shared by direct tools and Code Mode when the queue is full.
+pub const QUEUE_FULL_MESSAGE: &str = "The analysis queue is full. Retry this call.";
+
+/// Process-wide concurrency limiter shared by direct typed calls
+/// (`run_api_call`) and isolated Code Mode runs (`code_execute`).
+pub static ANALYSIS_CONCURRENCY: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_ANALYSES)));
+
+/// Run `work` with `semaphore` as the shared concurrency limiter of the
+/// current request.
+pub async fn with_call_concurrency<F: Future>(semaphore: Arc<Semaphore>, work: F) -> F::Output {
+    CALL_CONCURRENCY.scope(semaphore, work).await
+}
+
+/// The shared concurrency semaphore for the current call, falling back to
+/// [`ANALYSIS_CONCURRENCY`] outside a server call scope.
+pub fn call_concurrency() -> Arc<Semaphore> {
+    CALL_CONCURRENCY
+        .try_with(Arc::clone)
+        .unwrap_or_else(|_| Arc::clone(&ANALYSIS_CONCURRENCY))
 }
 
 /// In-process calls that outlived their deadline or their request and are

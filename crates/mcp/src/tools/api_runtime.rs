@@ -11,10 +11,12 @@ use fallow_engine::programmatic::{CoverageInputs, load_health_config, resolve_co
 use fallow_output::ProgrammaticError;
 use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use super::cancellation::{
-    ABANDONED_API_CALLS, AbandonedApiCalls, ApiCallState, request_cancellation, request_cancelled,
+    ABANDONED_API_CALLS, AbandonedApiCalls, ApiCallState, QUEUE_FULL_CODE, QUEUE_FULL_MESSAGE,
+    call_concurrency, request_cancellation, request_cancelled,
 };
 
 /// Run one typed call on the blocking pool under the response deadline and the
@@ -62,8 +64,9 @@ where
         cancellation,
         write_gate,
         abandoned: &ABANDONED_API_CALLS,
+        concurrency: call_concurrency(),
     };
-    run_api_call(call, task).await
+    Box::pin(run_api_call(call, task)).await
 }
 
 /// A fresh cancellation token for one typed call.
@@ -79,6 +82,7 @@ struct ApiCall {
     cancellation: Arc<AtomicBool>,
     write_gate: Option<Arc<WriteGate>>,
     abandoned: &'static AbandonedApiCalls,
+    concurrency: Arc<Semaphore>,
 }
 
 /// The stop side of a running call. A drop before [`Self::finish`] stops the
@@ -114,10 +118,64 @@ impl Drop for RunningCall {
     }
 }
 
+fn queue_full_error(tool: &'static str) -> ProgrammaticError {
+    ProgrammaticError::new(QUEUE_FULL_MESSAGE, 2)
+        .with_code(QUEUE_FULL_CODE)
+        .with_help(
+            "An earlier timed-out or cancelled analysis is still winding down. Wait a moment and \
+             retry this call.",
+        )
+        .with_context(tool)
+}
+
+fn stop_error(
+    tool: &'static str,
+    timeout: Duration,
+    timed_out: bool,
+    before_writes: Option<bool>,
+) -> ProgrammaticError {
+    let message = |stop: String| match before_writes {
+        Some(true) => format!("{stop}. No file was changed."),
+        Some(false) => format!(
+            "{stop}. The file writes started before the stop, and the stop does not interrupt them. Read the files before you call the tool again."
+        ),
+        None => stop,
+    };
+    let effect = if before_writes == Some(false) {
+        "The server finishes the file writes and skips the check of the findings after them."
+    } else {
+        "The server told the in-process analysis to stop; it stops at its next stage boundary."
+    };
+    let error = if timed_out {
+        ProgrammaticError::new(
+            message(format!(
+                "{tool} task timed out after {}s",
+                timeout.as_secs()
+            )),
+            2,
+        )
+        .with_code("FALLOW_MCP_API_TIMEOUT")
+        .with_help(format!(
+            "Set FALLOW_TIMEOUT_SECS to increase the response deadline. {effect}"
+        ))
+    } else {
+        ProgrammaticError::new(
+            message(format!("{tool} task was cancelled by the client")),
+            2,
+        )
+        .with_code("FALLOW_MCP_CANCELLED")
+        .with_help(effect)
+    };
+    error.with_context(tool)
+}
+
 /// Run `task` on a blocking thread until it ends, the deadline passes, or the
-/// client cancels the request. A timeout returns `FALLOW_MCP_API_TIMEOUT` to
-/// the client. A cancel returns `FALLOW_MCP_CANCELLED`, but rmcp drops the
-/// response of a cancelled request, so no client receives that code.
+/// client cancels the request. Refuses immediately with `FALLOW_MCP_QUEUE_FULL`
+/// when an abandoned analysis already fills the queue, and bounds active runs
+/// through `call.concurrency` (shared with `code_execute`). A timeout returns
+/// `FALLOW_MCP_API_TIMEOUT` to the client. A cancel returns
+/// `FALLOW_MCP_CANCELLED`, but rmcp drops the response of a cancelled request,
+/// so no client receives that code.
 async fn run_api_call<T, F>(
     call: ApiCall,
     task: F,
@@ -126,8 +184,50 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, ProgrammaticError> + Send + 'static,
 {
+    if call.abandoned.saturated() {
+        return Ok(Err(queue_full_error(call.tool)));
+    }
+    if call
+        .request
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        let before_writes = call.write_gate.as_deref().map(WriteGate::stop);
+        return Ok(Err(stop_error(
+            call.tool,
+            call.timeout,
+            false,
+            before_writes,
+        )));
+    }
+    let deadline = tokio::time::Instant::now() + call.timeout;
+    let permit = tokio::select! {
+        biased;
+        permit = Arc::clone(&call.concurrency).acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => {
+                return Err(McpError::internal_error(
+                    format!("{} concurrency limiter closed", call.tool),
+                    None,
+                ));
+            }
+        },
+        () = tokio::time::sleep_until(deadline) => {
+            let before_writes = call.write_gate.as_deref().map(WriteGate::stop);
+            return Ok(Err(stop_error(call.tool, call.timeout, true, before_writes)));
+        }
+        () = request_cancelled(call.request.as_ref()) => {
+            let before_writes = call.write_gate.as_deref().map(WriteGate::stop);
+            return Ok(Err(stop_error(call.tool, call.timeout, false, before_writes)));
+        }
+    };
+    if call.abandoned.saturated() {
+        drop(permit);
+        return Ok(Err(queue_full_error(call.tool)));
+    }
     let (state, completion) = call.abandoned.start();
     let mut task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let _completion = completion;
         task()
     });
@@ -145,44 +245,16 @@ where
                 McpError::internal_error(format!("{} task failed: {err}", call.tool), None)
             });
         }
-        () = tokio::time::sleep(call.timeout) => true,
+        () = tokio::time::sleep_until(deadline) => true,
         () = request_cancelled(call.request.as_ref()) => false,
     };
     let before_writes = running.stop();
-    let message = |stop: String| match before_writes {
-        Some(true) => format!("{stop}. No file was changed."),
-        Some(false) => format!(
-            "{stop}. The file writes started before the stop, and the stop does not interrupt them. Read the files before you call the tool again."
-        ),
-        None => stop,
-    };
-    let effect = if before_writes == Some(false) {
-        "The server finishes the file writes and skips the check of the findings after them."
-    } else {
-        "The server told the in-process analysis to stop; it stops at its next stage boundary."
-    };
-    let error = if timed_out {
-        ProgrammaticError::new(
-            message(format!(
-                "{} task timed out after {}s",
-                call.tool,
-                call.timeout.as_secs()
-            )),
-            2,
-        )
-        .with_code("FALLOW_MCP_API_TIMEOUT")
-        .with_help(format!(
-            "Set FALLOW_TIMEOUT_SECS to increase the response deadline. {effect}"
-        ))
-    } else {
-        ProgrammaticError::new(
-            message(format!("{} task was cancelled by the client", call.tool)),
-            2,
-        )
-        .with_code("FALLOW_MCP_CANCELLED")
-        .with_help(effect)
-    };
-    Ok(Err(error.with_context(call.tool)))
+    Ok(Err(stop_error(
+        call.tool,
+        call.timeout,
+        timed_out,
+        before_writes,
+    )))
 }
 
 /// `FALLOW_DIFF_FILE` for the typed route. It goes into
@@ -674,6 +746,7 @@ mod tests {
             cancellation: call_cancellation(),
             write_gate: None,
             abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
         };
 
         let (result, seen) = run_observed_call(call).await;
@@ -708,6 +781,7 @@ mod tests {
                 cancellation: call_cancellation(),
                 write_gate: Some(Arc::clone(&gate)),
                 abandoned: &ABANDONED,
+                concurrency: Arc::new(Semaphore::new(4)),
             };
 
             let (result, _) = run_observed_call(call).await;
@@ -731,6 +805,7 @@ mod tests {
             cancellation: Arc::clone(&cancellation),
             write_gate: Some(Arc::clone(&gate)),
             abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
         };
         let running = run_api_call(call, move || Ok(observe_flag(&worker_flag)));
 
@@ -757,6 +832,7 @@ mod tests {
             cancellation: call_cancellation(),
             write_gate: None,
             abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
         };
         let canceller = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -789,6 +865,7 @@ mod tests {
             cancellation: Arc::clone(&cancellation),
             write_gate: None,
             abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
         };
 
         let result = run_api_call(call, || Ok::<_, ProgrammaticError>(7))
@@ -798,6 +875,150 @@ mod tests {
         assert_eq!(result.expect("the call succeeds"), 7);
         assert!(!cancellation.load(Ordering::SeqCst));
         assert!(!ABANDONED.saturated());
+    }
+
+    #[tokio::test]
+    async fn a_direct_call_is_refused_when_the_queue_is_full() {
+        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
+        let (state, completion) = ABANDONED.start();
+        state.abandon();
+        assert!(ABANDONED.saturated());
+
+        let ran = Arc::new(AtomicBool::new(false));
+        let worker_ran = Arc::clone(&ran);
+        let call = ApiCall {
+            tool: "analyze",
+            timeout: Duration::from_secs(60),
+            request: None,
+            cancellation: call_cancellation(),
+            write_gate: None,
+            abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
+        };
+
+        let result = run_api_call(call, move || {
+            worker_ran.store(true, Ordering::SeqCst);
+            Ok::<_, ProgrammaticError>(1)
+        })
+        .await
+        .expect("queue saturation returns a structured tool error");
+
+        let err = result.expect_err("saturated queue must refuse the direct call");
+        assert_eq!(err.exit_code, 2);
+        assert_eq!(err.code.as_deref(), Some(QUEUE_FULL_CODE));
+        assert_eq!(err.message, QUEUE_FULL_MESSAGE);
+        assert_eq!(err.context.as_deref(), Some("analyze"));
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "a refused direct call must not start its worker"
+        );
+
+        drop(completion);
+        assert!(!ABANDONED.saturated());
+
+        let retry_call = ApiCall {
+            tool: "analyze",
+            timeout: Duration::from_secs(60),
+            request: None,
+            cancellation: call_cancellation(),
+            write_gate: None,
+            abandoned: &ABANDONED,
+            concurrency: Arc::new(Semaphore::new(4)),
+        };
+        let retry = run_api_call(retry_call, || Ok::<_, ProgrammaticError>(42))
+            .await
+            .expect("retry completes");
+        assert_eq!(retry.expect("retry succeeds once drained"), 42);
+    }
+
+    #[tokio::test]
+    async fn direct_calls_respect_the_shared_concurrency_limit() {
+        static ABANDONED: AbandonedApiCalls = AbandonedApiCalls::new();
+        let concurrency = Arc::new(Semaphore::new(1));
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let active_first = Arc::clone(&active);
+        let peak_first = Arc::clone(&peak);
+        let first_call = ApiCall {
+            tool: "analyze",
+            timeout: Duration::from_secs(60),
+            request: None,
+            cancellation: call_cancellation(),
+            write_gate: None,
+            abandoned: &ABANDONED,
+            concurrency: Arc::clone(&concurrency),
+        };
+        let first = tokio::spawn(async move {
+            run_api_call(first_call, move || {
+                let current = active_first.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_first.fetch_max(current, Ordering::SeqCst);
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                active_first.fetch_sub(1, Ordering::SeqCst);
+                Ok::<_, ProgrammaticError>(1)
+            })
+            .await
+        });
+
+        tokio::task::spawn_blocking(move || entered_rx.recv().expect("first worker entered"))
+            .await
+            .expect("join entered");
+
+        // While the sole permit is held, a call with a short timeout fails
+        // before spawning its worker.
+        let timed_out_ran = Arc::new(AtomicBool::new(false));
+        let timed_out_flag = Arc::clone(&timed_out_ran);
+        let impatient = ApiCall {
+            tool: "health",
+            timeout: Duration::from_millis(50),
+            request: None,
+            cancellation: call_cancellation(),
+            write_gate: None,
+            abandoned: &ABANDONED,
+            concurrency: Arc::clone(&concurrency),
+        };
+        let err = run_api_call(impatient, move || {
+            timed_out_flag.store(true, Ordering::SeqCst);
+            Ok::<_, ProgrammaticError>(0)
+        })
+        .await
+        .expect("timeout returns structured error")
+        .expect_err("must time out while permit is held");
+        assert_eq!(err.code.as_deref(), Some("FALLOW_MCP_API_TIMEOUT"));
+        assert!(!timed_out_ran.load(Ordering::SeqCst));
+
+        // A patient second call waits for the permit and runs after the first finishes.
+        let active_second = Arc::clone(&active);
+        let peak_second = Arc::clone(&peak);
+        let second_call = ApiCall {
+            tool: "analyze",
+            timeout: Duration::from_secs(60),
+            request: None,
+            cancellation: call_cancellation(),
+            write_gate: None,
+            abandoned: &ABANDONED,
+            concurrency: Arc::clone(&concurrency),
+        };
+        let second = tokio::spawn(async move {
+            run_api_call(second_call, move || {
+                let current = active_second.fetch_add(1, Ordering::SeqCst) + 1;
+                peak_second.fetch_max(current, Ordering::SeqCst);
+                active_second.fetch_sub(1, Ordering::SeqCst);
+                Ok::<_, ProgrammaticError>(2)
+            })
+            .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+        let _ = release_tx.send(());
+
+        assert_eq!(first.await.unwrap().unwrap().unwrap(), 1);
+        assert_eq!(second.await.unwrap().unwrap().unwrap(), 2);
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
     }
 
     #[test]

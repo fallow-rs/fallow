@@ -50,7 +50,9 @@ pub use architecture::run_architecture;
 pub use audit::run_audit;
 pub use audit::run_brief;
 pub use call_telemetry::track_call;
+pub use cancellation::ANALYSIS_CONCURRENCY;
 pub use cancellation::request_cancellation;
+pub use cancellation::with_call_concurrency;
 pub use cancellation::with_request_cancellation;
 pub use check_runtime_coverage::run_check_runtime_coverage;
 #[cfg(test)]
@@ -67,14 +69,16 @@ pub use code_mode::code_mode_subprocess_aliases;
 pub use code_mode::execute_code_mode;
 pub use code_mode::run_combined_tool;
 pub use code_mode::{
-    CODE_MODE_WORKER_FLAG, CodeModeWorker, HostAccess, execute_code_mode_isolated,
+    CODE_MODE_WORKER_FLAG, CodeModeRun, CodeModeWorker, run_code_mode_isolated_limited,
     run_code_mode_worker,
 };
 pub use decision_surface::run_decision_surface;
 pub use duplication::run_find_duplication;
 pub use explain::run_explain;
 pub use fallback_policy::{bundled_provider_invocation, run_bundled_provider};
-pub use feedback::run_submit_feedback;
+pub use feedback::{
+    FeedbackConfirmContext, PendingFeedbackConfirmations, run_submit_feedback_confirmed,
+};
 #[cfg(test)]
 pub use fix::run_fix_apply;
 
