@@ -5,6 +5,8 @@
 // <git common dir>/gate-ledger, so a second run makes few requests.
 // The local half reads <git common dir>/gate-ledger/log.tsv, which the git
 // hooks and the Claude guards write through scripts/gate-log.sh.
+// With both halves, the script also compares the CI result of pull requests
+// that had a complete set of receipts with the result of the others.
 // See docs/development/quality-gates.md#gate-ledger.
 
 import { execFile, execFileSync } from "node:child_process";
@@ -13,7 +15,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
+import { ledgerFolder, readLog, requiredGates } from "./lib/gate-log.mjs";
 import { parseNonNegativeInt, parsePositiveInt } from "./lib/options.mjs";
+import { compareReceipts, formatComparison } from "./lib/receipt-comparison.mjs";
 
 const USAGE = `Usage: node scripts/gate-ledger.mjs [--days 30 | --since YYYY-MM-DD [--until YYYY-MM-DD]]
        [--only ci|local] [--min 0] [--repo owner/name] [--refresh] [--json]
@@ -150,21 +154,6 @@ export const summarizeCi = (runs) => {
   }
   return { runs: runs.length, red, gates: ranked(rows) };
 };
-
-/** Parses the lines of the local log. A line that is cut or edited is left out. */
-export const parseLog = (text) =>
-  text
-    .split("\n")
-    .map((line) => line.split("\t"))
-    .filter((fields) => fields.length === 6 && !Number.isNaN(Date.parse(fields[0])))
-    .map(([time, gate, commit, result, worktree, reason]) => ({
-      time,
-      gate,
-      commit,
-      result,
-      worktree,
-      reason,
-    }));
 
 const localOutcome = (lines, index) => {
   const next = lines.slice(index + 1).find(({ result }) => ["pass", "fail"].includes(result));
@@ -354,22 +343,34 @@ const readCi = async (options, ledgerDir) => {
     return runs;
   });
   const runs = days.flat().filter(({ created }) => Date.parse(created) < options.until);
-  return {
+  const pullRequestRuns = runs.filter(({ event }) => event === "pull_request");
+  const report = {
     repo,
-    pullRequests: summarizeCi(runs.filter(({ event }) => event === "pull_request")),
+    pullRequests: summarizeCi(pullRequestRuns),
     main: summarizeCi(runs.filter(({ event }) => event === "push")),
   };
+  return { report, pullRequestRuns };
 };
 
-const readLocal = ({ since, until }, ledgerDir) => {
-  let text = "";
-  try {
-    text = readFileSync(join(ledgerDir, "log.tsv"), "utf8");
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+const summarizeWindow = ({ since, until }, lines) => {
   const inWindow = ({ time }) => Date.parse(time) >= since && Date.parse(time) < until;
-  return summarizeLocal(parseLog(text).filter(inWindow));
+  return summarizeLocal(lines.filter(inWindow));
+};
+
+/**
+ * The required gates of the commit of a CI run. Git removes the commits of a
+ * merged branch after some time. The gates then come from the last commit
+ * before the CI run in the history of HEAD, so a later change of hk.pkl does
+ * not change the result of an old run.
+ */
+const gatesOfRun = ({ sha, created }) => {
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" });
+  try {
+    return requiredGates(git("show", `${sha}:hk.pkl`));
+  } catch {
+    const before = git("rev-list", "--max-count=1", `--before=${created}`, "HEAD").trim();
+    return requiredGates(git("show", `${before}:hk.pkl`));
+  }
 };
 
 const COUNTS = ["fired", "fixed", "flaky", "again", "open"];
@@ -391,7 +392,7 @@ const ciLines = (title, half, min) => [
   "",
 ];
 
-const printText = ({ window, ci, local }, { min }) => {
+const printText = ({ window, ci, local, receipts }, { min }) => {
   const lines = [`Gate ledger, ${window.since} to ${window.until} (UTC, both days included)`, ""];
   if (ci) {
     lines.push(...ciLines(`CI on pull requests of ${ci.repo}`, ci.pullRequests, min));
@@ -404,18 +405,19 @@ const printText = ({ window, ci, local }, { min }) => {
     for (const { gate, reason, count } of local.skips)
       lines.push(`  ${String(count).padStart(4)}  ${gate}  ${reason}`);
   }
+  if (receipts) lines.push("", ...formatComparison(receipts));
   console.log(lines.join("\n").trimEnd());
 };
 
 const main = async (options) => {
-  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    encoding: "utf8",
-  }).trim();
-  const ledgerDir = join(common, "gate-ledger");
+  const ledgerDir = ledgerFolder();
   const window = { since: day(options.since), until: day(options.until - 1) };
   const report = { window };
-  if (options.only !== "local") report.ci = await readCi(options, ledgerDir);
-  if (options.only !== "ci") report.local = readLocal(options, ledgerDir);
+  const ci = options.only === "local" ? null : await readCi(options, ledgerDir);
+  const lines = options.only === "ci" ? null : readLog(ledgerDir);
+  if (ci) report.ci = ci.report;
+  if (lines) report.local = summarizeWindow(options, lines);
+  if (ci && lines) report.receipts = compareReceipts(ci.pullRequestRuns, lines, gatesOfRun);
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else printText(report, options);
 };

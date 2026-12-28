@@ -44,6 +44,18 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    after the gate run of `review`, run the gates that the new commits
    touch. When the hooks did not run, mirror the `hk.pkl` checks (see
    "Git" in `AGENTS.md`).
+   After the last push, run
+   `node scripts/gate-receipts.mjs <pushed sha> --markdown` and put its
+   output in the pull request text. Replace the output of an older commit.
+   Name a local gate as passed only when this output shows `passed`. Write
+   each other gate with the result and the reason that the output shows, for
+   example "not run". Do not name a gate from memory. A missing receipt does
+   not block the merge. To get one, run the gate on the clean commit with
+   `hk run pre-push --step <step>`, or run another command with
+   `sh scripts/gate-run.sh <command>`. Add `--commands` to show the
+   receipts of these commands. Then read each command first, because the pull
+   request is public: publish no secret and no private path. See "Gate
+   receipts" in `docs/development/quality-gates.md`.
 6. Verify that public contracts and generated files are pushed. Merge each
    companion change into the default branch of its repository (for example
    fallow-docs `main`). A pushed feature branch is not enough: the release
@@ -121,6 +133,11 @@ request, also follow [the serial merge reference](references/serial-merge.md).
       external system.
     - `RUNNING: <what>, expected <time>`: the work continues without the
       maintainer.
+
+    Name a local gate as passed in the report only from the output of
+    `node scripts/gate-receipts.mjs <last pushed sha>`. Report each gate
+    without a passed receipt as the output shows it. Name a CI result only
+    from the output of step 9.
 
     After the report, mark the thread with `t3_thread_organize` when the
     tool is available: settle a `DONE` thread, snooze a `RUNNING` thread
