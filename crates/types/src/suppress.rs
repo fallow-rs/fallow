@@ -188,6 +188,7 @@ pub const NON_CORE_KINDS: &[Rule] = &[
     Rule::TestOnlyBranch,
     Rule::DivergedCloneSibling,
     Rule::AddedDependency,
+    Rule::DroppedMappedColumn,
 ];
 
 /// Convert a [`Rule`] to its canonical suppression token.
@@ -800,6 +801,7 @@ mod tests {
             ("test-only-branch", Rule::TestOnlyBranch),
             ("diverged-clone-sibling", Rule::DivergedCloneSibling),
             ("added-dependency", Rule::AddedDependency),
+            ("dropped-mapped-column", Rule::DroppedMappedColumn),
         ];
         for (token, kind) in cases {
             assert_eq!(Rule::parse(token), Some(kind), "{token}");

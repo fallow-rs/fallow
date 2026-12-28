@@ -125,6 +125,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::CodeDuplication,
             Rule::ConstantParameter,
             Rule::DivergedCloneSibling,
+            Rule::DroppedMappedColumn,
             Rule::DuplicatePropShape,
             Rule::HighCognitiveComplexity,
             Rule::HighCrapScore,

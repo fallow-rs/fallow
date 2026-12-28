@@ -356,6 +356,7 @@ fn audit_guide_serves_the_prose_kept_out_of_tools_list() {
         "test-only-branch",
         "diverged-clone-sibling",
         "added-dependency",
+        "dropped-mapped-column",
     ] {
         assert!(
             diff_risk.contains(&format!("`{rule}`")),

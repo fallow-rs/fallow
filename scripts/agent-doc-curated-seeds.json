@@ -1018,6 +1018,12 @@
     },
     {
       "section": "rules",
+      "row": "dropped-mapped-column",
+      "column": "Description",
+      "seed": "The change drops or renames a column or a table that the base schema still maps"
+    },
+    {
+      "section": "rules",
       "row": "duplicate-export",
       "column": "Description",
       "seed": "Export name appears in multiple modules; fallow fix can add an ignoreExports rule to the fallow config instead of editing source"

@@ -9015,7 +9015,7 @@
       "category": "Health",
       "description": "Invalid inline health threshold override",
       "label": "Invalid Threshold Override",
-      "registry_index": 133,
+      "registry_index": 134,
       "lsp": false,
       "only_rules": "invalid-threshold-override",
       "summary_label": null,
@@ -9759,7 +9759,7 @@
       "category": "Duplication",
       "description": "Invalid range marker for code duplication",
       "label": "Invalid Suppression Marker",
-      "registry_index": 132,
+      "registry_index": 133,
       "lsp": false,
       "only_rules": "invalid-suppression-marker",
       "summary_label": null,
@@ -11576,6 +11576,37 @@
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/added-dependency/"
+    },
+    {
+      "id": "dropped-mapped-column",
+      "rule_id": "fallow/dropped-mapped-column",
+      "command": "audit",
+      "category": "Audit",
+      "description": "The change drops or renames a column or a table that the base schema still maps",
+      "label": "Dropped Mapped Columns",
+      "registry_index": 132,
+      "lsp": false,
+      "only_rules": null,
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/dropped-mapped-column"
+      ],
+      "codeclimate_check_names": [
+        "fallow/dropped-mapped-column"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": true,
+      "suppress_comment": "-- fallow-ignore-next-line dropped-mapped-column",
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/dropped-mapped-column/"
     },
     {
       "id": "mutation-survived",

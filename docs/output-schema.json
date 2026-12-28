@@ -36444,6 +36444,11 @@
           "type": "string",
           "const": "added-dependency",
           "description": "The diff added a dependency to a `package.json`."
+        },
+        {
+          "type": "string",
+          "const": "dropped-mapped-column",
+          "description": "The diff added a SQL migration that drops or renames a column or a\ntable that the ORM schema of the merge base maps."
         }
       ],
       "description": "The rule that owns a diff-risk finding."
@@ -36526,7 +36531,7 @@
         {
           "type": "string",
           "const": "suppress-in-config",
-          "description": "The file cannot hold a comment. For `added-dependency`, approve the\npackage in `audit.approvedDependencies`; for other rules, set the rule\nto `off` for this path in an `overrides` entry of the Fallow config."
+          "description": "The file cannot hold a comment, or a comment has a side effect. For `added-dependency`, approve the\npackage in `audit.approvedDependencies`; for other rules, set the rule\nto `off` for this path in an `overrides` entry of the Fallow config."
         }
       ],
       "description": "The type of a diff-risk action. Every type is a suppression."

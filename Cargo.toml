@@ -482,6 +482,7 @@ allow = [
     { path = "crates/extract/src/inventory.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/mdx.rs", max = 1 },
     { path = "crates/extract/src/nesting.rs", max = 1, require = ["parse_bounded("] },
+    { path = "crates/extract/src/orm_schema/drizzle.rs", max = 1, require = ["parse_bounded("] },
     { path = "crates/extract/src/parse.rs", max = 2 },
     { path = "crates/extract/src/sfc.rs", max = 1 },
     { path = "crates/extract/src/sfc_script_merge.rs", max = 1 },

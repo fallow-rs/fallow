@@ -31,6 +31,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "dev-dependency-in-production",
     "diverged-clone-sibling",
     "dom-document-write",
+    "dropped-mapped-column",
     "duplicate-export",
     "duplicate-export-alias",
     "duplicate-prop-shape",

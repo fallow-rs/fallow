@@ -168,6 +168,7 @@ rules.deprecated-export-in-use
 rules.dev-dependency-in-production
 rules.diverged-clone-sibling
 rules.dom-document-write
+rules.dropped-mapped-column
 rules.duplicate-export
 rules.duplicate-export-alias
 rules.duplicate-prop-shape

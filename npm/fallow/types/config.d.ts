@@ -603,7 +603,7 @@ export interface FallowConfig {
   /**
    * Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
    *
-   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
    */
   overrides?: readonly ConfigOverride[];
   /**
@@ -2638,6 +2638,15 @@ export interface RulesConfig {
    * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
    * The GitHub Action passes this flag when you set `fail-on-findings: true`.
    */
+  "dropped-mapped-column"?: "error" | "warn" | "off";
+  /**
+   * Severity level for a rule.
+   *
+   * Controls whether findings of a rule fail the run with a non-zero
+   * exit code (`error`), are reported without failing the run (`warn`), or are
+   * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
+   * The GitHub Action passes this flag when you set `fail-on-findings: true`.
+   */
   "introduced-clone-group"?: "error" | "warn" | "off";
   /**
    * Group of high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file. Individual codes in the same object take precedence. A group never enables an opt-in security rule.
@@ -3447,7 +3456,8 @@ export interface ConfigOverride {
  * When a rule is `off` at the top level, an override can turn it on only if
  * it is a security rule or one of `absent-component-prop`,
  * `added-dependency`, `added-suppression`, `code-duplication`,
- * `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`,
+ * `constant-parameter`, `diverged-clone-sibling`,
+ * `dropped-mapped-column`, `duplicate-prop-shape`,
  * `high-cognitive-complexity`, `high-crap-score`,
  * `high-cyclomatic-complexity`, `introduced-clone-group`,
  * `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
@@ -3994,6 +4004,10 @@ export interface PartialRulesConfig {
    * Override severity for `added-dependency` on matching files. Omit to inherit from top-level `rules`.
    */
   "added-dependency"?: Severity | null;
+  /**
+   * Override severity for `dropped-mapped-column` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "dropped-mapped-column"?: Severity | null;
   /**
    * Override severity for `introduced-clone-group` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5850,6 +5864,15 @@ export interface RulesConfig1 {
    * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
    * The GitHub Action passes this flag when you set `fail-on-findings: true`.
    */
+  "dropped-mapped-column"?: "error" | "warn" | "off";
+  /**
+   * Severity level for a rule.
+   *
+   * Controls whether findings of a rule fail the run with a non-zero
+   * exit code (`error`), are reported without failing the run (`warn`), or are
+   * disabled (`off`). Passing `--fail-on-findings` promotes `warn` to `error`.
+   * The GitHub Action passes this flag when you set `fail-on-findings: true`.
+   */
   "introduced-clone-group"?: "error" | "warn" | "off";
   /**
    * Group of high-cyclomatic-complexity, high-cognitive-complexity, high-crap-score, long-file. Individual codes in the same object take precedence. A group never enables an opt-in security rule.
@@ -6816,6 +6839,10 @@ export interface PartialRulesConfig1 {
    * Override severity for `added-dependency` on matching files. Omit to inherit from top-level `rules`.
    */
   "added-dependency"?: Severity | null;
+  /**
+   * Override severity for `dropped-mapped-column` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "dropped-mapped-column"?: Severity | null;
   /**
    * Override severity for `introduced-clone-group` on matching files. Omit to inherit from top-level `rules`.
    */

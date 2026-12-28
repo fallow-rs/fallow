@@ -317,6 +317,22 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "dropped-mapped-column",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[
+            file!("dropped-mapped-column", "base", "package.json", true),
+            file!("dropped-mapped-column", "base", "prisma/schema.prisma", false),
+            file!("dropped-mapped-column", "base", "src/users.ts", true),
+        ],
+        files: &[
+            file!("dropped-mapped-column", "files", "package.json", true),
+            file!("dropped-mapped-column", "files", "prisma/migrations/20260102000000_drop_legacy_name/migration.sql", false),
+            file!("dropped-mapped-column", "files", "prisma/schema.prisma", false),
+            file!("dropped-mapped-column", "files", "src/users.ts", true),
+        ],
+    },
+    RuleExample {
         rule: "duplicate-export",
         args: &[],
         anchor: ExampleAnchor::Line,

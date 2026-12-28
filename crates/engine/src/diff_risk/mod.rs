@@ -16,14 +16,18 @@
 //! - `diverged-clone-sibling`: one copy of a base clone group was edited out
 //!   of the group, and no sibling changed. Needs the base snapshot.
 //! - `added-dependency`: a new `package.json` dependency. Off by default.
+//! - `dropped-mapped-column`: a new SQL migration that removes a column that
+//!   the Prisma or Drizzle schema of the merge base maps.
 
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod dropped_columns;
 mod npm_source;
 mod policy_change;
 pub mod policy_witness;
 mod proof_config;
+mod removed_tests;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -48,6 +52,7 @@ use config_chain::ConfigRead;
 use config_change::ConfigSides;
 pub use config_change::rel_path;
 pub use proof_config::PROOF_PRODUCER_KIND;
+use removed_tests::detect_removed_tests;
 
 /// Extensions of files that hold JavaScript-style comments, where an added
 /// suppression or a test-only branch is meaningful.
@@ -103,6 +108,9 @@ pub(crate) struct DiffRiskInput<'a> {
     /// The config file that the run names explicitly (`--config`). `None`
     /// compares the config file that the loader finds from the root.
     pub config_file: Option<&'a Path>,
+    /// The diff that the user supplies (`--diff-file`, `--diff-stdin`).
+    /// `dropped-mapped-column` reports only on the files of this diff.
+    pub supplied_diff: Option<&'a fallow_output::DiffIndex>,
 }
 
 /// The instance locations of a clone group, relative to `root`.
@@ -239,6 +247,7 @@ pub(crate) fn detect_with_policy(
     }
     let config = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
+    dropped_columns::detect_dropped_columns(input, &mut base, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
@@ -290,7 +299,7 @@ pub(crate) fn merge_base(root: &Path, base_ref: &str) -> String {
 
 /// Whether a diff-risk rule can read this file. The rules read discovered
 /// source files (every clone group member is one), test files, test-runner
-/// and coverage configs, and package manifests. Other changed files, such as
+/// and coverage configs, package manifests, and SQL migrations. Other changed files, such as
 /// a lockfile or an image, are not read.
 fn is_rule_relevant(root: &Path, rel: &str) -> bool {
     crate::discover::SOURCE_EXTENSIONS.contains(&extension(rel))
@@ -298,6 +307,7 @@ fn is_rule_relevant(root: &Path, rel: &str) -> bool {
         || is_js_test_code(root, rel)
         || text::is_coverage_config_path(rel)
         || crate::programmatic::dependency_deltas::is_manifest_path(rel)
+        || dropped_columns::is_migration_path(rel)
 }
 
 /// The head text of `abs`, or `None` when the file does not exist. A file
@@ -811,288 +821,6 @@ fn added_dependency_finding(
     }
 }
 
-/// The names that the change removed from the project.
-///
-/// - Identifiers that a changed non-test source file held in base and no
-///   longer holds in head, such as a deleted function or a dropped call.
-///   Identifiers of a deleted file count only when no changed non-test source
-///   file still holds them in head, and names that the deleted file imports
-///   never count.
-/// - The file stem of each deleted file without test cases, and each of its
-///   directories that is gone at head, such as a deleted fixture directory.
-///
-/// Reserved words and common globals never count.
-struct RemovedNames {
-    identifiers: FxHashSet<String>,
-    segments: FxHashSet<String>,
-}
-
-/// The shortest name that can explain a test removal. Shorter names, such as
-/// `id` or `get`, are too common to tie a test to the removed code.
-const MIN_REMOVED_NAME_LEN: usize = 4;
-
-/// JS and TS reserved words and common globals. Each source file holds them,
-/// so they do not tie a test to the removed code.
-const NOT_REMOVED_NAMES: &[&str] = &[
-    "async",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "console",
-    "const",
-    "continue",
-    "default",
-    "delete",
-    "else",
-    "enum",
-    "export",
-    "exports",
-    "extends",
-    "false",
-    "finally",
-    "from",
-    "function",
-    "import",
-    "instanceof",
-    "interface",
-    "module",
-    "null",
-    "require",
-    "return",
-    "static",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "type",
-    "typeof",
-    "undefined",
-    "void",
-    "while",
-    "with",
-    "yield",
-];
-
-/// Whether a token can name removed code.
-fn is_removed_name_candidate(name: &str) -> bool {
-    name.len() >= MIN_REMOVED_NAME_LEN && !NOT_REMOVED_NAMES.contains(&name)
-}
-
-/// The names that the import statements of a file bind. An imported name is
-/// declared in another file, so its use in a deleted file does not show that
-/// the name left the project.
-fn imported_names(src: &str) -> FxHashSet<String> {
-    let mut statements = String::new();
-    let mut in_import = false;
-    for line in src.lines() {
-        let trimmed = line.trim_start();
-        if !in_import && trimmed.starts_with("import ") {
-            in_import = true;
-        }
-        if !in_import {
-            continue;
-        }
-        statements.push_str(line);
-        statements.push('\n');
-        if trimmed.ends_with(';') || trimmed.contains("from ") || trimmed.ends_with("from") {
-            in_import = false;
-        }
-    }
-    text::code_identifiers(&statements)
-}
-
-impl RemovedNames {
-    fn collect(root: &Path, files: &[FileTexts]) -> Self {
-        let mut identifiers = FxHashSet::default();
-        let mut deleted_identifiers = FxHashSet::default();
-        let mut segments = FxHashSet::default();
-        let mut head_union = FxHashSet::default();
-        for file in files {
-            // A deleted file with test cases does not explain its own removal.
-            if file.head.is_none()
-                && file
-                    .base
-                    .as_deref()
-                    .is_some_and(|base| text::test_case_count(base) == 0)
-            {
-                segments.extend(deleted_path_segments(root, &file.rel));
-            }
-            if !is_source_file(&file.rel) || crate::test_paths::is_test_path_str(root, &file.rel) {
-                continue;
-            }
-            if let Some(head) = file.head.as_deref() {
-                head_union.extend(text::code_identifiers(head));
-            }
-            let Some(base) = file.base.as_deref() else {
-                continue;
-            };
-            match file.head.as_deref() {
-                Some(head) => {
-                    let head = text::code_identifiers(head);
-                    identifiers.extend(
-                        text::code_identifiers(base)
-                            .into_iter()
-                            .filter(|name| is_removed_name_candidate(name) && !head.contains(name)),
-                    );
-                }
-                None => {
-                    let imported = imported_names(base);
-                    deleted_identifiers.extend(text::code_identifiers(base).into_iter().filter(
-                        |name| is_removed_name_candidate(name) && !imported.contains(name),
-                    ));
-                }
-            }
-        }
-        // A name of a deleted file that a changed source file still holds did
-        // not leave the project, for example a function that moved from the
-        // deleted file.
-        identifiers.extend(
-            deleted_identifiers
-                .into_iter()
-                .filter(|name| !head_union.contains(name)),
-        );
-        Self {
-            identifiers,
-            segments,
-        }
-    }
-
-    /// Whether the lines that a test file lost name removed code that the
-    /// head test no longer names. Then the tests left together with the code
-    /// they covered. A path segment matches only a whole token of a line, so
-    /// a deleted `core` directory does not match `score`.
-    fn explain(&self, base: &str, head: &str) -> bool {
-        let removed: Vec<&str> = text::added_lines(head, base)
-            .into_iter()
-            .map(|(_, line)| line)
-            .collect();
-        if removed.is_empty() {
-            return false;
-        }
-        let head_identifiers = text::code_identifiers(head);
-        let names_removed_identifier = removed.iter().any(|line| {
-            text::code_identifiers(line)
-                .iter()
-                .any(|name| self.identifiers.contains(name) && !head_identifiers.contains(name))
-        });
-        names_removed_identifier
-            || self.segments.iter().any(|segment| {
-                !head.contains(segment.as_str())
-                    && removed
-                        .iter()
-                        .any(|line| path_tokens(line).any(|token| token == segment))
-            })
-    }
-}
-
-/// The path segments that a deleted file takes out of the project: its file
-/// stem, and each directory that is gone at head. A directory that still
-/// exists, such as `src/components`, did not leave the project, so a test that
-/// imports another file from it is not explained.
-fn deleted_path_segments(root: &Path, rel: &str) -> Vec<String> {
-    let stem_path = rel.rsplit_once('.').map_or(rel, |(stem, _)| stem);
-    let mut found = Vec::new();
-    let mut prefix_len = 0;
-    let parts: Vec<&str> = stem_path.split('/').collect();
-    let last = parts.len().saturating_sub(1);
-    for (index, part) in parts.iter().enumerate() {
-        prefix_len += part.len();
-        let is_stem = index == last;
-        let gone = is_stem || !root.join(&rel[..prefix_len]).exists();
-        if gone && part.len() >= MIN_REMOVED_NAME_LEN {
-            found.push((*part).to_owned());
-        }
-        prefix_len += 1;
-    }
-    found
-}
-
-/// The tokens of a line split on path and string delimiters.
-fn path_tokens(line: &str) -> impl Iterator<Item = &str> {
-    line.split(['/', '.', '\'', '"', '`'])
-}
-
-/// `removed-tests` and `assertion-drop`. Both compare per file, and both
-/// report only when the total over every changed test file also dropped, so
-/// tests or assertions that moved to another changed file do not report. A
-/// drop does not report when the lost test lines name code that the change
-/// removed: the tests went together with that code. An assertion drop reports
-/// only when assertions are at least half of the code lines that the file
-/// lost. Otherwise the change rewrote the test, for example it moved setup
-/// checks into a shared helper.
-fn detect_removed_tests(root: &Path, files: &[FileTexts], raw: &mut Vec<RawFinding>) {
-    struct Counts<'a> {
-        rel: &'a str,
-        base_cases: usize,
-        head_cases: usize,
-        base_asserts: usize,
-        head_asserts: usize,
-        explained: bool,
-        assertions_led: bool,
-    }
-    let removed_names = RemovedNames::collect(root, files);
-    let counts: Vec<Counts<'_>> = files
-        .iter()
-        .filter(|file| is_js_test_code(root, &file.rel))
-        .map(|file| {
-            let base = file.base.as_deref().unwrap_or("");
-            let head = file.head.as_deref().unwrap_or("");
-            Counts {
-                rel: &file.rel,
-                base_cases: text::test_case_count(base),
-                head_cases: text::test_case_count(head),
-                base_asserts: text::assertion_count(base),
-                head_asserts: text::assertion_count(head),
-                explained: removed_names.explain(base, head),
-                assertions_led: {
-                    let (asserts, code) = text::removed_assertion_lines(base, head);
-                    asserts * 2 >= code
-                },
-            }
-        })
-        .collect();
-    let total = |pick: fn(&Counts<'_>) -> usize| counts.iter().map(pick).sum::<usize>();
-    let cases_dropped = total(|c| c.head_cases) < total(|c| c.base_cases);
-    let asserts_dropped = total(|c| c.head_asserts) < total(|c| c.base_asserts);
-    for count in counts.iter().filter(|count| !count.explained) {
-        if cases_dropped && count.head_cases < count.base_cases {
-            let evidence = format!("test cases: {} -> {}", count.base_cases, count.head_cases);
-            raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTest,
-                kind: Some(WeakenedTestKind::RemovedTests),
-                path: count.rel.to_owned(),
-                line: None,
-                message: format!("The change removes test cases ({evidence})"),
-                evidence,
-                related: Vec::new(),
-                min_severity: None,
-            });
-        } else if asserts_dropped
-            && count.assertions_led
-            && count.head_cases >= count.base_cases
-            && count.head_asserts < count.base_asserts
-        {
-            let evidence = format!(
-                "assertions: {} -> {}",
-                count.base_asserts, count.head_asserts
-            );
-            raw.push(RawFinding {
-                rule: DiffRiskRule::WeakenedTest,
-                kind: Some(WeakenedTestKind::AssertionDrop),
-                path: count.rel.to_owned(),
-                line: None,
-                message: format!("The change removes assertions ({evidence})"),
-                evidence,
-                related: Vec::new(),
-                min_severity: None,
-            });
-        }
-    }
-}
-
 fn detect_diverged_clones(
     input: &DiffRiskInput<'_>,
     source: &mut BaseSource,
@@ -1180,6 +908,7 @@ const fn finding_kind(rule: DiffRiskRule) -> Rule {
         DiffRiskRule::TestOnlyBranch => Rule::TestOnlyBranch,
         DiffRiskRule::DivergedCloneSibling => Rule::DivergedCloneSibling,
         DiffRiskRule::AddedDependency => Rule::AddedDependency,
+        DiffRiskRule::DroppedMappedColumn => Rule::DroppedMappedColumn,
     }
 }
 
@@ -1343,6 +1072,7 @@ fn comment_markers(rel: &str) -> Option<(&'static str, &'static str)> {
     match extension(rel) {
         "css" | "scss" | "sass" | "less" => Some(("/* ", " */")),
         "html" => Some(("<!-- ", " -->")),
+        _ if dropped_columns::is_migration_path(rel) => Some(("-- ", "")),
         _ if is_source_file(rel) => Some(("// ", "")),
         _ => None,
     }
@@ -1374,6 +1104,16 @@ fn suppression_actions(
         }];
     };
     let mut actions = Vec::new();
+    if dropped_columns::is_prisma_migration(path) {
+        actions.push(DiffRiskAction {
+            kind: DiffRiskActionType::SuppressInConfig,
+            auto_fixable: false,
+            description: format!(
+                "Set `{code}` to `off` for `{path}` in an `overrides` entry of the Fallow config. Prisma reports an edit of a migration that a database already applied, so do not add a comment to such a file"
+            ),
+            comment: None,
+        });
+    }
     if line.is_some() {
         actions.push(DiffRiskAction {
             kind: DiffRiskActionType::SuppressLine,
@@ -1441,241 +1181,6 @@ mod tests {
         ] {
             assert!(!is_rule_relevant(root, rel), "{rel} must not be read");
         }
-    }
-
-    fn removed_test_findings(files: &[FileTexts]) -> Vec<(String, String)> {
-        removed_test_findings_in(Path::new("/project"), files)
-    }
-
-    fn removed_test_findings_in(root: &Path, files: &[FileTexts]) -> Vec<(String, String)> {
-        let mut raw = Vec::new();
-        detect_removed_tests(root, files, &mut raw);
-        let mut found: Vec<(String, String)> = raw
-            .into_iter()
-            .map(|finding| (finding.path, finding.evidence))
-            .collect();
-        found.sort_unstable();
-        found
-    }
-
-    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter()
-            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
-            .collect()
-    }
-
-    const ERRORS_BASE: &str = "export const ERR_A = 'a';\nexport const ERR_GONE = 'gone';\n";
-    const ERRORS_HEAD: &str = "export const ERR_A = 'a';\n";
-    const ERRORS_TEST_BASE: &str = "test('ERR_A', () => {\n  expect(ERR_A).toBe('a');\n});\ntest('ERR_GONE', () => {\n  expect(ERR_GONE).toBe('gone');\n});\n";
-    const ERRORS_TEST_HEAD: &str = "test('ERR_A', () => {\n  expect(ERR_A).toBe('a');\n});\n";
-
-    #[test]
-    fn tests_removed_with_the_source_name_they_cover_are_not_reported() {
-        let files = [
-            file("src/errors.ts", ERRORS_BASE, ERRORS_HEAD),
-            file("src/errors.test.ts", ERRORS_TEST_BASE, ERRORS_TEST_HEAD),
-        ];
-        assert!(removed_test_findings(&files).is_empty());
-    }
-
-    #[test]
-    fn tests_removed_while_their_source_name_stays_are_reported() {
-        let files = [
-            file("src/errors.ts", ERRORS_BASE, ERRORS_BASE),
-            file("src/errors.test.ts", ERRORS_TEST_BASE, ERRORS_TEST_HEAD),
-        ];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/errors.test.ts", "test cases: 2 -> 1")])
-        );
-    }
-
-    #[test]
-    fn assertions_removed_with_the_source_name_they_cover_are_not_reported() {
-        let base = "test('errors', () => {\n  expect(ERR_A).toBe('a');\n  expect(ERR_GONE).toBe('gone');\n});\n";
-        let head = "test('errors', () => {\n  expect(ERR_A).toBe('a');\n});\n";
-        let files = [
-            file("src/errors.ts", ERRORS_BASE, ERRORS_HEAD),
-            file("src/errors.test.ts", base, head),
-        ];
-        assert!(removed_test_findings(&files).is_empty());
-        let files = [
-            file("src/errors.ts", ERRORS_BASE, ERRORS_BASE),
-            file("src/errors.test.ts", base, head),
-        ];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/errors.test.ts", "assertions: 2 -> 1")])
-        );
-    }
-
-    #[test]
-    fn tests_removed_with_a_deleted_fixture_directory_are_not_reported() {
-        let base = "test('a', () => run('basic'));\ntest('legacy', () => run('legacy-types'));\n";
-        let head = "test('a', () => run('basic'));\n";
-        let files = [
-            file("test/package.spec.js", base, head),
-            FileTexts {
-                rel: "test/fixtures/legacy-types/src/index.ts".to_owned(),
-                abs: PathBuf::from("/project/test/fixtures/legacy-types/src/index.ts"),
-                base: Some("export const a = 1;\n".to_owned()),
-                head: None,
-            },
-        ];
-        assert!(removed_test_findings(&files).is_empty());
-    }
-
-    #[test]
-    fn assertions_that_leave_with_rewritten_setup_code_are_not_reported() {
-        let base = "test('creates', async () => {\n  const response = await client.post('/api').send({ query: CREATE });\n  expect(response.body.errors).toBeUndefined();\n  const id = response.body.data.create.id;\n  expect(await read(id)).toEqual({ id });\n});\n";
-        let head = "test('creates', async () => {\n  const { id } = await createRecord();\n  expect(await read(id)).toEqual({ id });\n});\n";
-        let files = [file("test/create.spec.ts", base, head)];
-        assert!(removed_test_findings(&files).is_empty());
-        let head = "test('creates', async () => {\n  const response = await client.post('/api').send({ query: CREATE });\n  const id = response.body.data.create.id;\n});\n";
-        let files = [file("test/create.spec.ts", base, head)];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("test/create.spec.ts", "assertions: 2 -> 0")])
-        );
-    }
-
-    #[test]
-    fn tests_of_a_call_that_one_source_file_dropped_are_not_reported() {
-        let hook_base = "export const useCommands = () => {\n  const enabled = useIsFeatureEnabled('CORE');\n  return enabled ? commands : [];\n};\n";
-        let hook_head = "export const useCommands = () => commands;\n";
-        let other = "export const usePage = () => useIsFeatureEnabled('PAGE');\n";
-        let test_base = "jest.mock('./flags', () => ({ useIsFeatureEnabled: () => flag() }));\nit('shows commands', () => {\n  expect(useCommands()).toEqual(commands);\n});\nit('hides commands with the flag off', () => {\n  flag.mockReturnValue(false);\n  expect(useCommands()).toEqual([]);\n});\n";
-        let test_head =
-            "it('shows commands', () => {\n  expect(useCommands()).toEqual(commands);\n});\n";
-        let files = [
-            file("src/useCommands.ts", hook_base, hook_head),
-            file("src/usePage.ts", other, other),
-            file("src/useCommands.test.ts", test_base, test_head),
-        ];
-        assert!(removed_test_findings(&files).is_empty());
-    }
-
-    #[test]
-    fn words_in_comments_and_test_titles_do_not_explain_a_removal() {
-        let source_base =
-            "// Hide the items when the page is disabled.\nexport const items = (all) => all;\n";
-        let source_head = "export const items = (all) => all;\n";
-        let test_base = "it('keeps items', () => {\n  expect(items([1])).toEqual([1]);\n});\nit('keeps items when the page is disabled', () => {\n  expect(items([])).toEqual([]);\n});\n";
-        let test_head = "it('keeps items', () => {\n  expect(items([1])).toEqual([1]);\n});\n";
-        let files = [
-            file("src/items.ts", source_base, source_head),
-            file("src/items.test.ts", test_base, test_head),
-        ];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/items.test.ts", "test cases: 2 -> 1")])
-        );
-    }
-
-    #[test]
-    fn a_deleted_test_file_does_not_explain_its_own_removal() {
-        let files = [FileTexts {
-            rel: "src/zero.test.ts".to_owned(),
-            abs: PathBuf::from("/project/src/zero.test.ts"),
-            base: Some("import { price } from './zero';\nit('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n".to_owned()),
-            head: None,
-        }];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/zero.test.ts", "test cases: 1 -> 0")])
-        );
-    }
-
-    fn deleted(rel: &str, base: &str) -> FileTexts {
-        FileTexts {
-            rel: rel.to_owned(),
-            abs: PathBuf::from("/project").join(rel),
-            base: Some(base.to_owned()),
-            head: None,
-        }
-    }
-
-    #[test]
-    fn an_unrelated_deleted_source_file_does_not_explain_a_deleted_test_file() {
-        let files = [
-            deleted(
-                "src/legacy.ts",
-                "import { a } from './a';\nimport { price } from './price';\nexport const legacy = price(a);\n",
-            ),
-            deleted(
-                "src/price.test.ts",
-                "import { price } from './price';\nit('keeps zero', () => {\n  expect(price(0)).toBe(0);\n});\n",
-            ),
-        ];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/price.test.ts", "test cases: 1 -> 0")])
-        );
-    }
-
-    #[test]
-    fn a_name_that_a_changed_file_still_holds_does_not_explain_a_removal() {
-        let files = [
-            deleted("src/legacy.ts", "export const formatPrice = (n) => n;\n"),
-            file(
-                "src/format.ts",
-                "export const format = (n) => n;\n",
-                "export const formatPrice = (n) => n;\n",
-            ),
-            file(
-                "src/format.test.ts",
-                "it('formats', () => {\n  expect(formatPrice(1)).toBe(1);\n});\n",
-                "",
-            ),
-        ];
-        assert_eq!(
-            removed_test_findings(&files),
-            pairs(&[("src/format.test.ts", "test cases: 1 -> 0")])
-        );
-    }
-
-    #[test]
-    fn a_deleted_directory_name_matches_whole_path_segments_only() {
-        let root = tempfile::tempdir().expect("tempdir");
-        let base =
-            "it('a', () => run());\nit('scores', () => {\n  expect(score(1)).toBe(1);\n});\n";
-        let head = "it('a', () => run());\n";
-        let files = [
-            file("src/score.test.ts", base, head),
-            deleted("src/core/x.ts", "export const x = 1;\n"),
-        ];
-        assert_eq!(
-            removed_test_findings_in(root.path(), &files),
-            pairs(&[("src/score.test.ts", "test cases: 2 -> 1")])
-        );
-        let base =
-            "import { a } from '../core/a';\nit('a', () => run(a));\nit('b', () => run(b));\n";
-        let head = "it('a', () => run(a));\n";
-        let files = [
-            file("src/run.test.ts", base, head),
-            deleted("src/core/x.ts", "export const x = 1;\n"),
-        ];
-        assert!(removed_test_findings_in(root.path(), &files).is_empty());
-    }
-
-    #[test]
-    fn a_directory_that_still_exists_does_not_explain_a_removal() {
-        let root = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(root.path().join("src/components")).expect("components dir");
-        let files = [
-            deleted(
-                "src/components/Legacy.tsx",
-                "export const Legacy = () => null;\n",
-            ),
-            deleted(
-                "src/__tests__/button.test.tsx",
-                "import { Button } from '../components/Button';\nit('renders', () => {\n  expect(Button()).toBeTruthy();\n});\n",
-            ),
-        ];
-        assert_eq!(
-            removed_test_findings_in(root.path(), &files),
-            pairs(&[("src/__tests__/button.test.tsx", "test cases: 1 -> 0")])
-        );
     }
 
     #[test]

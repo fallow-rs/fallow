@@ -872,9 +872,9 @@ incomparable scopes. A valid empty diff passes.
   `off`. The rule adds no suppression token; `code-duplication` suppresses a
   clone instance before attribution.
 - Audit diff-risk rules: `crates/engine/src/diff_risk/` computes `weakened-test`,
-  `added-suppression`, `test-only-branch`, `diverged-clone-sibling` and
-  `added-dependency` inside `audit_run::run`, so the CLI, the MCP `audit` tool
-  and `run_audit` share one result. The pass reads base text at the merge
+  `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
+  `added-dependency` and `dropped-mapped-column` inside `audit_run::run`, so the
+  CLI, the MCP `audit` tool and `run_audit` share one result. The pass reads base text at the merge
   base through one `git cat-file --batch` process. It does not use the base
   snapshot, except `diverged-clone-sibling`, which reads the clone-group
   instance locations of the snapshot (`dupe_groups`, base paths, not
@@ -885,6 +885,16 @@ incomparable scopes. A valid empty diff passes.
   honors only a suppression that names its rule, so a new blanket
   `fallow-ignore` comment cannot hide itself. The rule tokens are in
   `NON_CORE_KINDS`, so the dead-code stale-suppression pass ignores them.
+  `dropped-mapped-column` applies the added SQL migrations to the Prisma or
+  Drizzle schema of the merge base and reports what the end state lacks. The
+  schema model is `crates/extract/src/orm_schema/`. The rule starts its
+  `git grep` only when an added migration drops or renames something.
+  It looks for a table from the migration folder up to the repository root,
+  and stops at the first package that declares a table. PostgreSQL names keep
+  the case of a quoted name; other names compare without case. A migration
+  that has severity `off`, or that a supplied diff does not have, still
+  changes the end state, but gives no finding. A supplied diff
+  (`--diff-file`, `--diff-stdin`) scopes only this diff-risk rule.
   The brief `weakening[]` signals for tests, thresholds and suppressions are
   a projection of these findings (`crates/cli/src/audit_weakening.rs`). Do not
   add a second detector there. The trusted-file scan in the same file gives one

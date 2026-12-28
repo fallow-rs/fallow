@@ -1,6 +1,6 @@
 //! End-to-end tests of the diff-risk rules of `fallow audit`: weakened tests,
-//! added suppressions, test-only branches, diverged clone siblings and added
-//! dependencies.
+//! added suppressions, test-only branches, diverged clone siblings, added
+//! dependencies and dropped mapped columns.
 
 use std::fs;
 use std::path::Path;
@@ -784,6 +784,256 @@ fn a_changed_link_out_of_the_root_is_not_read() {
         !lines
             .iter()
             .any(|(rule, _, path, _)| rule == "added-suppression" && path == "src/index.ts"),
+        "{json}"
+    );
+}
+
+const PRISMA_SCHEMA: &str = "model User {\n  id Int @id\n  legacyName String @map(\"legacy_name\")\n  @@map(\"users\")\n}\n\nmodel AuditLog {\n  id Int @id\n}\n";
+
+/// A project with a Prisma schema at the base, and the text of one migration
+/// that the change adds.
+fn prisma_change(config: Option<&str>, migration: &str) -> TempDir {
+    let tmp = fixture(config);
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("prisma/migrations/2_drop")).unwrap();
+    fs::write(dir.join("prisma/schema.prisma"), PRISMA_SCHEMA).unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "export const users = (db: any) => db.user.findMany();\nexport type AuditLog = { id: number };\n",
+    )
+    .unwrap();
+    commit_all(dir, "schema");
+    fs::write(
+        dir.join("prisma/migrations/2_drop/migration.sql"),
+        migration,
+    )
+    .unwrap();
+    tmp
+}
+
+const DROP_COLUMN: &str = "-- AlterTable\nALTER TABLE \"users\" DROP COLUMN \"legacy_name\";\n";
+const MIGRATION: &str = "prisma/migrations/2_drop/migration.sql";
+
+#[test]
+fn a_migration_that_drops_a_mapped_column_reports_until_the_rule_is_off() {
+    let tmp = prisma_change(None, DROP_COLUMN);
+    let (code, json) = audit_json(tmp.path(), &[]);
+    assert_eq!(code, 0, "warn findings keep exit 0: {json}");
+    assert_eq!(
+        rule_lines(&json),
+        vec![rule("dropped-mapped-column", None, MIGRATION, Some(2))]
+    );
+    let finding = &findings(&json)[0];
+    assert_eq!(
+        finding["evidence"],
+        "DROP COLUMN users.legacy_name (mapped in prisma/schema.prisma)"
+    );
+    let actions: Vec<&str> = finding["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actions,
+        ["suppress-in-config", "suppress-line", "suppress-file"]
+    );
+    assert!(
+        finding["actions"][1]["comment"]
+            .as_str()
+            .unwrap()
+            .starts_with("-- fallow-ignore-next-line dropped-mapped-column"),
+        "{json}"
+    );
+
+    let tmp = prisma_change(
+        Some(r#"{"rules": {"dropped-mapped-column": "off"}}"#),
+        DROP_COLUMN,
+    );
+    let (_, json) = audit_json(tmp.path(), &[]);
+    assert!(findings(&json).is_empty(), "{json}");
+}
+
+#[test]
+fn a_sql_comment_suppresses_a_dropped_mapped_column() {
+    let tmp = prisma_change(
+        None,
+        "-- fallow-ignore-next-line dropped-mapped-column -- the app stops first\nALTER TABLE \"users\" DROP COLUMN \"legacy_name\";\n",
+    );
+    let (_, json) = audit_json(tmp.path(), &[]);
+    assert!(findings(&json).is_empty(), "{json}");
+}
+
+#[test]
+fn a_dropped_table_reports_only_when_base_code_queries_it() {
+    let tmp = prisma_change(None, "DROP TABLE \"AuditLog\";\n");
+    let (_, json) = audit_json(tmp.path(), &[]);
+    assert!(findings(&json).is_empty(), "no code queries it: {json}");
+
+    fs::write(tmp.path().join(MIGRATION), "DROP TABLE \"users\";\n").unwrap();
+    let (_, json) = audit_json(tmp.path(), &[]);
+    assert_eq!(
+        rule_lines(&json),
+        vec![rule("dropped-mapped-column", None, MIGRATION, Some(1))]
+    );
+}
+
+/// Commit `base` over the fixture, then write `change`, and return the audit
+/// lines of the result.
+fn migration_lines(
+    config: Option<&str>,
+    base: &[(&str, &str)],
+    change: &[(&str, &str)],
+) -> Vec<(String, Option<String>, String, Option<u64>)> {
+    let tmp = fixture(config);
+    write_files(tmp.path(), base);
+    commit_all(tmp.path(), "schema");
+    write_files(tmp.path(), change);
+    let (_, json) = audit_json(tmp.path(), &[]);
+    rule_lines(&json)
+}
+
+fn write_files(dir: &Path, files: &[(&str, &str)]) {
+    for (rel, text) in files {
+        let path = dir.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+#[test]
+fn a_migration_reports_only_the_schema_of_its_own_package() {
+    let base = [
+        ("packages/a/package.json", "{\"name\": \"a\"}\n"),
+        ("packages/a/prisma/schema.prisma", PRISMA_SCHEMA),
+        ("packages/b/package.json", "{\"name\": \"b\"}\n"),
+        (
+            "packages/b/prisma/schema.prisma",
+            "model Account {\n  id Int @id\n}\n",
+        ),
+    ];
+    let own = "packages/a/prisma/migrations/2_drop/migration.sql";
+    assert_eq!(
+        migration_lines(None, &base, &[(own, DROP_COLUMN)]),
+        [rule("dropped-mapped-column", None, own, Some(2))]
+    );
+    let other = "packages/b/prisma/migrations/2_drop/migration.sql";
+    assert_eq!(migration_lines(None, &base, &[(other, DROP_COLUMN)]), []);
+}
+
+#[test]
+fn a_drizzle_table_of_a_project_function_reports() {
+    let base = [
+        (
+            "src/db/table.ts",
+            "import { pgTableCreator } from 'drizzle-orm/pg-core';\nexport const createTable = pgTableCreator((name) => `app_${name}`);\n",
+        ),
+        (
+            "src/db/schema.ts",
+            "import { createTable } from './table';\nexport const users = createTable('users', (t) => ({ legacyName: t.text('legacy_name') }));\n",
+        ),
+    ];
+    let migration = "drizzle/0002_drop.sql";
+    assert_eq!(
+        migration_lines(
+            None,
+            &base,
+            &[(
+                migration,
+                "ALTER TABLE \"app_users\" DROP COLUMN \"legacy_name\";\n"
+            )]
+        ),
+        [rule("dropped-mapped-column", None, migration, Some(1))]
+    );
+}
+
+#[test]
+fn a_migration_without_a_report_still_changes_the_end_state() {
+    let config = r#"{"overrides": [{"files": ["prisma/migrations/3_add/**"], "rules": {"dropped-mapped-column": "off"}}]}"#;
+    let added = "ALTER TABLE \"users\" ADD COLUMN \"legacy_name\" TEXT;\n";
+    let base = [("prisma/schema.prisma", PRISMA_SCHEMA)];
+    assert_eq!(
+        migration_lines(
+            Some(config),
+            &base,
+            &[
+                (MIGRATION, DROP_COLUMN),
+                ("prisma/migrations/3_add/migration.sql", added),
+            ]
+        ),
+        []
+    );
+}
+
+#[test]
+fn a_script_that_moves_into_the_migrations_reports() {
+    let tmp = fixture(None);
+    let dir = tmp.path();
+    write_files(
+        dir,
+        &[
+            ("prisma/schema.prisma", PRISMA_SCHEMA),
+            ("scripts/manual.sql", DROP_COLUMN),
+        ],
+    );
+    commit_all(dir, "schema");
+    git(dir, &["checkout", "-b", "feature"]);
+    fs::remove_file(dir.join("scripts/manual.sql")).unwrap();
+    write_files(dir, &[(MIGRATION, DROP_COLUMN)]);
+    commit_all(dir, "promote");
+    let (_, json) = audit_json(dir, &[]);
+    assert_eq!(
+        rule_lines(&json),
+        [rule("dropped-mapped-column", None, MIGRATION, Some(2))]
+    );
+}
+
+#[test]
+fn a_supplied_diff_scopes_a_dropped_mapped_column() {
+    let tmp = prisma_change(None, DROP_COLUMN);
+    let dir = tmp.path();
+    let patch = |path: &str| {
+        format!(
+            "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,2 @@\n+-- AlterTable\n+ALTER TABLE \"users\" DROP COLUMN \"legacy_name\";\n"
+        )
+    };
+    for (path, expected) in [(MIGRATION, 1), ("src/index.ts", 0)] {
+        let file = dir.join("change.patch");
+        fs::write(&file, patch(path)).unwrap();
+        let (_, json) = audit_json(dir, &["--diff-file", file.to_str().unwrap()]);
+        assert_eq!(findings(&json).len(), expected, "{path}: {json}");
+    }
+}
+
+#[test]
+fn a_deleted_migration_does_not_explain_a_removed_test() {
+    let tmp = fixture(None);
+    let dir = tmp.path();
+    let test =
+        "import { it, expect } from 'vitest';\nit('profile', () => { expect(1).toBe(1); });\n";
+    let removed = "it('migration', () => { expect(2).toBe(2); });\n";
+    let old = "prisma/migrations/1_status/migration.sql";
+    write_files(
+        dir,
+        &[
+            ("src/upgrade.test.ts", &format!("{test}{removed}")),
+            (
+                old,
+                "ALTER TABLE \"accounts\" ADD COLUMN \"status\" TEXT;\n",
+            ),
+        ],
+    );
+    commit_all(dir, "tests");
+    write_files(dir, &[("src/upgrade.test.ts", test)]);
+    fs::remove_file(dir.join(old)).unwrap();
+    let (_, json) = audit_json(dir, &[]);
+    assert!(
+        rule_lines(&json).contains(&rule(
+            "weakened-test",
+            Some("removed-tests"),
+            "src/upgrade.test.ts",
+            None
+        )),
         "{json}"
     );
 }

@@ -93,6 +93,7 @@ pub(super) fn all_warning_rules() -> RulesConfig {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        dropped_mapped_column: Severity::Warn,
     }
 }
 
@@ -214,6 +215,7 @@ fn promote_warns_to_errors_preserves_off() {
         diverged_clone_sibling: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
+        dropped_mapped_column: Severity::Warn,
     };
     promote_warns_to_errors(&mut rules);
 

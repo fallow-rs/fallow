@@ -15,7 +15,7 @@ use oxc_parser::Parser;
 use oxc_span::{SourceType, Span};
 
 use crate::source_map::{ExtractionResult, ScriptSection, embedded_script_sections};
-use crate::suppress::{ParsedSuppressions, scan_suppressions_from_source};
+use crate::suppress::{ParsedSuppressions, parse_sql_suppressions, scan_suppressions_from_source};
 
 /// The inline scripts of a file, by file type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +34,16 @@ pub enum ScriptHost {
 /// template literal of the file's scripts has no effect.
 ///
 /// A JavaScript or TypeScript file is one script. A file type without
-/// scripts, such as CSS, keeps every marker of the scan.
+/// scripts, such as CSS, keeps every marker of the scan. A SQL file has `--`
+/// comments.
 #[must_use]
 pub fn parse_suppressions_for_file(path: &Path, source: &str) -> ParsedSuppressions {
+    if path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("sql"))
+    {
+        return parse_sql_suppressions(source);
+    }
     parse_suppressions_outside_literals(source, || script_sections_for_path(path, source))
 }
 
