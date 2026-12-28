@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -339,9 +340,11 @@ test("a push step keeps its input, output and exit status", async (t) => {
   const check = 'read -r line; echo "got $line"; echo problem >&2; exit 4';
   const [{ status, stdout, stderr }] = await repo.push(check, [FMT], "refs/heads/x\n");
   assert.deepEqual([status, stdout, stderr], [4, "got refs/heads/x\n", "problem\n"]);
+  // Without the log script, nothing removes the start file of the step.
   rmSync(join(repo.root, "scripts/gate-log.sh"));
-  assert.equal(runStep(repo, "true", FMT).status, 0);
-  assert.equal(runStep(repo, "exit 3", FMT).status, 3);
+  const env = { ...repo.env, TMPDIR: repo.root };
+  assert.equal(runStep({ ...repo, env }, "true", FMT).status, 0);
+  assert.equal(runStep({ ...repo, env }, "exit 3", FMT).status, 3);
 });
 
 test("gate-run.sh records a command under its own text and keeps its exit status", (t) => {
@@ -447,6 +450,18 @@ test("the comparison gives an answer only with enough pull requests in both grou
   // The published example of Newcombe (1998), method 10: 56/70 against 48/80.
   const { low, high } = differenceOf({ failed: 56, total: 70 }, { failed: 48, total: 80 });
   assert.deepEqual([low.toFixed(4), high.toFixed(4)], ["0.0524", "0.3339"]);
+});
+
+test("a step outside a repository removes its start file", async (t) => {
+  const repo = createCleanRepo(t);
+  const folder = join(repo.root, "tmp");
+  mkdirSync(folder);
+  rmSync(join(repo.root, ".git"), { recursive: true });
+  const env = { ...repo.env, TMPDIR: folder, GIT_CEILING_DIRECTORIES: dirname(repo.root) };
+  const seen = 'test -f "$GATE_NOT_RUN.start"';
+  assert.equal(runStep({ ...repo, env }, seen, FMT).status, 0);
+  for (let tries = 0; readdirSync(folder).length > 0 && tries < 500; tries += 1) await sleep(20);
+  assert.deepEqual(readdirSync(folder), []);
 });
 
 test("a log that cannot be written changes no result and prints nothing", (t) => {

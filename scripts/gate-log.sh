@@ -36,6 +36,11 @@
 # cannot be written must not change the result of a gate.
 exec 2>/dev/null
 
+if [ "${4:-}" = "--state-on-stdin" ]; then
+  start_file=$3.start
+  trap 'rm -f "$start_file"' EXIT
+fi
+
 tree=
 status=
 append() {
@@ -117,13 +122,12 @@ esac
 if [ "${4:-}" = "--state-on-stdin" ]; then
   read -r before_commit before_tree
   head_log=$(git rev-parse --path-format=absolute --git-path logs/HEAD)
-  if [ -n "$before_tree" ] && [ -f "$3.start" ] && [ -f "$head_log" ]; then
+  if [ -n "$before_tree" ] && [ -f "$start_file" ] && [ -f "$head_log" ]; then
     commit=$before_commit
     tree=$before_tree
     [ "$(print_state)" = "$before_commit $before_tree" ] || tree=changed
-    [ -z "$(find "$head_log" -newer "$3.start")" ] || tree=changed
+    [ -z "$(find "$head_log" -newer "$start_file")" ] || tree=changed
   fi
-  rm -f "$3.start"
 fi
 
 case $2 in
