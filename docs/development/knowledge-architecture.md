@@ -90,13 +90,9 @@ the commit lands through a fallow-skills pull request. The
 [Skills companion sync](#skills-companion-sync)). Without its credential, the
 maintainer runs the script by hand. The script then signs the commit and prints
 the publish commands.
-Pull requests to `main` compare the published companion with the exact base
-commit. Pushes to `main` compare it with the pushed commit and only warn about
-drift. For pull requests and pushes to `v4`, CI compares the companion with `main` because only `main`
-publishes the skill. For `v4`, CI also checks the public telemetry and audit
-docs against the contracts on `main`. The pull request that merges `v4` into
-`main` does the same, because the docs for `v4` land after that merge. The generation checks validate the proposed
-contracts and adapters on both branches.
+CI compares the published companion with the checked-out commit, on pull
+requests and on pushes, and only warns about drift. The generation checks
+validate the proposed contracts and adapters.
 Protocol consumers pin the public crate in their lockfile and verify published
 sidecar parity.
 
@@ -135,8 +131,9 @@ because the next run replaces the branch.
 
 The workflow is not a gate. The `Public skills contract` job of
 `release-validation.yml` is the gate and fails closed. The job with the same
-name in `ci.yml` only warns about drift on a push to `main`. On a pull request,
-it fails when the base commit differs from the companion.
+name in `ci.yml` only warns about drift, on pull requests and on pushes. The
+warning shows as an annotation and in the job summary. That job fails only when
+the check cannot run, for example when a `SKILL.md` has no frontmatter.
 
 The sync workflow passes with a notice when no credential is set, so a missing
 secret does not turn `main` red.

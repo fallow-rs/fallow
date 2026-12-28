@@ -108,6 +108,8 @@ const LAUNCHER = /\b(npx(?: --yes| -y)?|pnpm dlx|bunx|yarn dlx) fallow(?![@\w./-
 /** The same form with an exact version, as the published copy writes it. */
 const PINNED_LAUNCHER =
   /\b(npx(?: --yes| -y)?|pnpm dlx|bunx|yarn dlx) fallow@\d+\.\d+\.\d+(?![\w.-])/gu;
+/** Ends a check that found drift. CI reads it, because a crash of Node.js also exits 1. */
+const DRIFT_RESULT = "vendor-skills: result: drift";
 const EXACT_VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
 
 /**
@@ -334,11 +336,17 @@ export const main = (argv = process.argv.slice(2)) => {
   // Run every skill, so one call reports all drift instead of the first one.
   const codes = releasedSkillPairs(REPO_ROOT, root).map(({ name, canonical, published }) => {
     console.log(`vendor-skills: ${name}`);
+    // A new skill has no published copy to compare, so its source needs its own check.
+    stripUnsupportedMetadata(readFileSync(join(canonical, "SKILL.md"), "utf8"));
     return action === "check"
       ? runCheck(canonical, published)
       : runVendor(canonical, published, { fallowVersion: fallowVersion ?? undefined });
   });
-  return Math.max(0, ...codes);
+  const code = Math.max(0, ...codes);
+  if (check && code === 1) {
+    console.error(DRIFT_RESULT);
+  }
+  return code;
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

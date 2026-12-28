@@ -429,7 +429,7 @@ test("the oracle seeds workflow runs the platform oracle seeds outside pull requ
   );
 });
 
-test("public skill parity gates the pull request base and only warns for the checked-out commit", () => {
+test("public skill drift only warns in CI, and a check that cannot run fails", () => {
   const workflow = readWorkflow(".github/workflows/ci.yml");
   const job = indentedBlock(workflow, "skills-vendor", 2);
   const lintJob = indentedBlock(workflow, "check-lint", 2);
@@ -437,47 +437,50 @@ test("public skill parity gates the pull request base and only warns for the che
   const aggregate = indentedBlock(workflow, "ci-ok", 2);
   const rustPaths = listedPaths(indentedBlock(workflow, "rust", 12));
 
-  assert.match(job, /^ +SKILLS_BASE: \$\{\{ github\.event\.pull_request\.base\.sha \}\}$/mu);
-  assert.match(
-    job,
-    /name: Check out public base skill contract\n\s+if: env\.SKILLS_BASE != ''\n\s+uses: actions\/checkout@[^\n]+\n\s+with:\n\s+repository: \$\{\{ github\.repository \}\}\n\s+ref: \$\{\{ env\.SKILLS_BASE \}\}\n\s+path: \.fallow-skills-base\n\s+persist-credentials: false/u,
+  assert.deepEqual(
+    job.match(/^ +if: .*$/gmu),
+    [
+      "    if: needs.changes.outputs.skills == 'true' || (github.event_name == 'push' && needs.changes.outputs.main-full != 'false')",
+    ],
+    "the job and each step run on pull requests and on pushes",
   );
-  assert.match(
-    job,
-    /- name: Check public skill matches the Fallow source contract\n\s+if: env\.SKILLS_BASE != ''\n\s+working-directory: \.fallow-skills-base\n[\s\S]*run: node scripts\/vendor-skills\.mjs --check/u,
-    "only the pull request base check fails the job on drift",
-  );
-  const headWarning = job.match(
-    /- name: Warn when the checked-out skill needs the companion sync\n[\s\S]*?(?=\n\s+- name: )/u,
-  );
-  assert.ok(headWarning, "CI warns about drift in the checked-out commit");
-  assert.doesNotMatch(headWarning[0], /^\s+if: /mu, "the warning runs on pull requests and pushes");
-  assert.doesNotMatch(headWarning[0], /working-directory:/u, "the warning checks the head tree");
-  assert.match(
-    headWarning[0],
-    /node scripts\/vendor-skills\.mjs --check \|\| status=\$\?\n\s+if \[ "\$status" -eq 1 \]; then\n\s+echo "::warning [^\n]*companion sync[^\n]*sync-skills-companion\.mjs --pin <merge commit>/u,
-    "head drift emits a warning with the sync command and does not fail the job",
-  );
-  assert.match(
-    headWarning[0],
-    /elif \[ "\$status" -ne 0 \]; then\n\s+echo "::warning [^\n]*could not run/u,
-    "a check error is not reported as drift",
-  );
-  assert.match(
-    headWarning[0],
-    /could not run[^\n]*\n\s+if \[ -z "\$SKILLS_BASE" \]; then exit "\$status"; fi\n/u,
-    "a check that cannot run fails a push, because no later step checks the skill",
-  );
-  assert.equal(
-    headWarning[0].match(/exit "\$status"/gu).length,
-    1,
-    "drift never fails the warning step",
-  );
-  assert.ok(
-    job.indexOf("Warn when the checked-out skill") <
-      job.indexOf("Check public skill matches the Fallow source contract"),
-    "the warning runs before the deciding base check",
-  );
+  assert.equal(job.match(/^ +(?:- )?run:/gmu).length, 1, "no other step can fail the job on drift");
+  assert.doesNotMatch(job, /working-directory:/u, "the check reads the checked-out commit");
+  const script = stepScript(job, "Check public skill matches the Fallow source contract");
+  const dir = mkdtempSync(join(tmpdir(), "skills-contract-"));
+  try {
+    for (const [output, checkStatus, jobStatus, annotations, summary] of [
+      ["matches", 0, 0, [], /^$/u],
+      [
+        "result: drift",
+        1,
+        0,
+        ["warning"],
+        /: drift\n[\s\S]*Release Validation fails[\s\S]*sync-skills-companion/u,
+      ],
+      ["SKILL.md source is missing YAML frontmatter", 2, 2, ["error"], /: failed\n[\s\S]*exit 2/u],
+      ["public skill contract drift\nFATAL", 1, 1, ["error"], /: failed\n[\s\S]*exit 1/u],
+    ]) {
+      const summaryFile = join(dir, "summary");
+      writeFileSync(summaryFile, "");
+      const node = `node() { echo "node $*"; echo 'vendor-skills: ${output}' >&2; return ${checkStatus}; }`;
+      const run = runProcess("bash", ["-e", "-c", `${node}\n${script}`], {
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_STEP_SUMMARY: summaryFile, RUNNER_TEMP: dir },
+      });
+      assert.equal(run.status, jobStatus, `${output}: ${run.stderr}`);
+      assert.match(run.stdout, /^node scripts\/vendor-skills\.mjs --check$/mu, output);
+      const shown = [...run.stdout.matchAll(/^::(\w+) title=Public skills contract::/gmu)];
+      assert.deepEqual(
+        shown.map(([, kind]) => kind),
+        annotations,
+        output,
+      );
+      assert.match(readFileSync(summaryFile, "utf8"), summary, output);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   assert.match(job, /FALLOW_SKILLS_DIR: \$\{\{ github\.workspace \}\}\/\.fallow-skills-src/u);
   assert.doesNotMatch(job, /continue-on-error: true|contents: write|id-token: write/u);
   assert.match(aggregate, /needs: \[[^\n]*skills-vendor/u);
@@ -5129,10 +5132,9 @@ const workflowRunScripts = () => {
     commandSteps(doc).flatMap((step) => commandScripts(step.lines, step.dir, state)),
   );
   // CI runs the runner selectors from a checkout of main in `.ci-selectors`,
-  // and the skill parity check from the pull request base in
-  // `.fallow-skills-base`. Both hold the same tracked scripts.
+  // which holds the same tracked scripts.
   for (const [index, script] of scripts.entries()) {
-    scripts[index] = script.replace(/^\.(?:ci-selectors|fallow-skills-base)\//u, "");
+    scripts[index] = script.replace(/^\.ci-selectors\//u, "");
   }
   return {
     scripts: [...new Set(scripts)]

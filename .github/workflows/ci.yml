@@ -411,9 +411,9 @@ jobs:
               - '**/*.ts'
               - '.fallowrc.json'
               - 'scripts/fallow-file-length.json'
-            # `skills` gates the public skill contract: the public plugin must
-            # match the source under npm/fallow/skills after its one declared
-            # frontmatter transform.
+            # `skills` selects the public skill contract check. It compares the
+            # public plugin with the source under npm/fallow/skills after its
+            # declared transforms, and warns about drift.
             skills:
               - 'npm/fallow/skills/**'
               - 'scripts/vendor-skills.mjs'
@@ -1173,20 +1173,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-    # Empty on a push, so the base check then does not run.
-    env:
-      SKILLS_BASE: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - name: Check out public base skill contract
-        if: env.SKILLS_BASE != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ env.SKILLS_BASE }}
-          path: .fallow-skills-base
           persist-credentials: false
       # The released product contract lives in this repository. The companion
       # skills repo packages it for agent hosts and may add host interface
@@ -1199,28 +1188,30 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      # Drift in the checked-out commit gives a warning only: the companion sync
-      # merges some minutes after a skill change lands on main. Release
-      # Validation runs the same check and fails on drift. On a push, a check
-      # that cannot run fails the job, because no later step checks the skill.
-      - name: Warn when the checked-out skill needs the companion sync
+      # Drift gives a warning only: the companion sync merges some minutes after
+      # a skill change lands on main, so a pull request cannot remove the drift.
+      # Release Validation runs the same check and fails on drift. A skill
+      # source that the check cannot read fails here, because the author of the
+      # change can correct it.
+      - name: Check public skill matches the Fallow source contract
         env:
           FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
         run: |
+          log="$RUNNER_TEMP/skills-contract.log"
           status=0
-          node scripts/vendor-skills.mjs --check || status=$?
-          if [ "$status" -eq 1 ]; then
-            echo "::warning title=Public skills contract::The skill in this commit differs from the public companion. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin <merge commit> and publish its commit with the commands that it prints."
-          elif [ "$status" -ne 0 ]; then
-            echo "::warning title=Public skills contract::The drift check of the checked-out commit could not run (exit $status)."
-            if [ -z "$SKILLS_BASE" ]; then exit "$status"; fi
+          node scripts/vendor-skills.mjs --check > "$log" 2>&1 || status=$?
+          cat "$log"
+          if [ "$status" -eq 0 ]; then exit 0; fi
+          # A crash of the script also exits 1, so drift needs its own last line.
+          if [ "$status" -ne 1 ] || [ "$(tail -n 1 "$log")" != "vendor-skills: result: drift" ]; then
+            message="The check could not run (exit $status). Read the error in the log of this step, then correct the skill source or the check."
+            echo "::error title=Public skills contract::$message"
+            printf '### Public skills contract: failed\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
           fi
-      - name: Check public skill matches the Fallow source contract
-        if: env.SKILLS_BASE != ''
-        working-directory: .fallow-skills-base
-        env:
-          FALLOW_SKILLS_DIR: ${{ github.workspace }}/.fallow-skills-src
-        run: node scripts/vendor-skills.mjs --check
+          message="The skill in this commit differs from the public companion in fallow-skills. The cause is a skill change in this commit, a change on main that waits for its sync, or a branch behind main. CI passes, but Release Validation fails until the companion matches. After a skill change merges into main, the Skills companion sync workflow opens the fallow-skills pull request. Without its credential, run node scripts/sync-skills-companion.mjs --pin with the merge commit, and publish its commit with the commands that it prints."
+          echo "::warning title=Public skills contract::$message"
+          printf '### Public skills contract: drift\n\n%s\n\nThe log of this step lists the files.\n' "$message" >> "$GITHUB_STEP_SUMMARY"
 
   doc:
     name: Documentation

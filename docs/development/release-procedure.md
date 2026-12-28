@@ -241,17 +241,13 @@ The steps below publish a stable release. A release candidate
    `fallow-skills` synchronization to step 10: its source pin must already be
    on `origin/main`, so it cannot pin the unmerged release branch.
 
-   The pull request's `Public skills contract` job compares the published
-   companion with the pull request base, not the candidate release tree.
-   Keep that base contract synchronized before opening the release pull
-   request. Review and validate the candidate generated contract locally;
-   synchronize its merged content after the protected merge. On `main`, the
-   job only warns about drift. The `Public skills contract` job of release
-   validation fails on drift, in the pre-flight and in `release.yml`. Do not
-   bypass either check. The pull request job also compares
-   the pull request head with the companion. Drift there gives a
-   warning, not a failure: the merge needs the companion sync, which the
-   `skills-companion-sync.yml` workflow opens when its credential is set.
+   Review and validate the candidate generated contract locally. Synchronize
+   its merged content after the protected merge. The `Public skills contract`
+   job of CI only warns about drift, on the pull request and on `main`. The
+   job with the same name in release validation fails on drift, in the
+   pre-flight and in `release.yml`. Do not bypass that check. The
+   `skills-companion-sync.yml` workflow opens the companion pull request
+   when its credential is set.
 
    Three version-bearing manifests sit outside the workspace bump.
    `scripts/sync-npm-versions.sh` rewrites each of them and is wired to no
@@ -367,7 +363,7 @@ The steps below publish a stable release. A release candidate
     merged SHA, and its source-contract validator checks that exact checkout
     as well as content. The `Public skills contract` job of release validation
     compares content, so merge the companion update before you dispatch the
-    release workflow. On `main`, the same check gives only a warning, so a
+    release workflow. In CI, the same check gives only a warning, so a
     green CI run does not prove the synchronization. Before the dispatch, run
     `node scripts/vendor-skills.mjs --check` on the release commit against an
     updated `fallow-skills` checkout, and require exit code 0. Require all
