@@ -151,6 +151,19 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Writes outside a transaction",
+            key: "writes_outside_transaction",
+            header: "Database writes in a transaction callback that use the outer client. A rollback does not undo them.\n\n| File | Write | Transaction line |\n|------|-------|-----------------:|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} |",
+                    path_line_cell(it),
+                    code_cell(it, "callee"),
+                    num(it, "transaction_line"),
+                )
+            },
+        },
+        SectionSpec {
             name: "Unused load data keys",
             key: "unused_load_data_keys",
             header: "SvelteKit `load()` and React Router / Remix `loader` return-object keys read by no consumer (no read in the route component, `page.data` or `useLoaderData()`). The key runs a real server fetch / DB cost per request for data nothing renders.\n\n| File | Route | Key |\n|------|-------|-----|\n",

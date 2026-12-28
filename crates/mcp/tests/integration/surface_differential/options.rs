@@ -48,6 +48,7 @@ const CASES: &[Case] = &[
     ("rules.unused-package-import", r#""warn""#, "dead-code"),
     ("rules.missing-package-target", r#""warn""#, "dead-code"),
     ("rules.unused-export", r#""off""#, "dead-code"),
+    ("rules.write-outside-transaction", r#""off""#, "dead-code"),
 ];
 
 const COMMANDS: [&str; 3] = ["dead-code", "duplication", "health"];
@@ -230,7 +231,8 @@ fn project() -> Project {
          import { closeA } from './near/a';\n\
          import { closeB } from './far/b';\n\
          import { branchy } from './branchy';\n\
-         export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy];\n",
+         import { pay } from './pay';\n\
+         export const run = () => [used, greet, copyA, copyB, closeA, closeB, branchy, pay];\n",
     );
     project.file(
         "src/greet.ts",
@@ -273,6 +275,14 @@ fn project() -> Project {
         "export const legacy = 1;\n",
     );
     project.file("src/orphan.ts", "export const orphan = true;\n");
+    project.file(
+        "src/pay.ts",
+        "export const pay = (prisma: any) =>\n\
+         \x20 prisma.$transaction(async (tx: any) => {\n\
+         \x20   await tx.order.create({ data: {} });\n\
+         \x20   await prisma.payment.create({ data: {} });\n\
+         \x20 });\n",
+    );
     project.file(
         "openapi.json",
         r#"{"openapi":"3.0.3","paths":{"/users/{id}":{"get":{"operationId":"getUserProfile"}}}}"#,

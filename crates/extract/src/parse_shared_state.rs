@@ -51,6 +51,9 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
                 TEMPLATE_READS_ROOT: extractor.template_reads_root(),
                 PROOF_ROOTS: !extractor.proof_root_candidates().is_empty(),
                 BLOCK_WRAPPERS: extractor.flags.contains(VisitorFlags::SFC_SCRIPT),
+                TRANSACTION_CALLBACK: extractor
+                    .flags
+                    .contains(VisitorFlags::HAS_TRANSACTION_CALLBACK),
                 CJS_ROOTS: extractor.has_cjs_facts()
                     && extractor.cjs_shadowed_root_spans.is_empty(),
             }),
@@ -94,6 +97,7 @@ pub fn compute_semantic_usage_for_extractor_with_mode(
         &mut semantic_usage.import_binding_references,
     ));
     extractor.push_shared_state(std::mem::take(&mut semantic_usage.shared_state));
+    extractor.push_outer_client_writes(std::mem::take(&mut semantic_usage.outer_client_writes));
     extractor.set_function_contracts(std::mem::take(&mut semantic_usage.function_contracts));
     extractor.push_namespace_member_uses(std::mem::take(&mut semantic_usage.namespace_member_uses));
     report_unreferenced_import_equals_bindings(

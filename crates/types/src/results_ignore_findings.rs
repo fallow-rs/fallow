@@ -36,6 +36,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         re_export_cycles: _re_export_cycles,
         package_cycles: _package_cycles,
         unprovided_injects: _unprovided_injects,
+        writes_outside_transaction: _writes_outside_transaction,
         unrendered_components: _unrendered_components,
         unused_component_props: _unused_component_props,
         absent_component_props: _absent_component_props,

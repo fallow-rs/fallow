@@ -49,6 +49,7 @@ use fallow_types::output_dead_code::{
     UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
     UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
     UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    WriteOutsideTransactionFinding,
 };
 use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -277,6 +278,7 @@ file_scoped! {
     TestOnlyFileFinding => file.path, test_only_files;
     LowSignalTestFinding => test.path, low_signal_tests;
     UnprovidedInjectFinding => inject.path, unprovided_injects;
+    WriteOutsideTransactionFinding => write.path, writes_outside_transaction;
     UnresolvedImportFinding => import.path, unresolved_imports;
     UnrenderedComponentFinding => component.path, unrendered_components;
     UnusedComponentPropFinding => prop.path, unused_component_props;
@@ -754,6 +756,7 @@ fn for_each_gated_finding(
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         route_collisions,
         dynamic_segment_name_conflicts,
@@ -847,6 +850,7 @@ fn for_each_gated_finding(
     visit(mixed_client_server_barrels, f);
     visit(misplaced_directives, f);
     visit(unprovided_injects, f);
+    visit(writes_outside_transaction, f);
     visit(unrendered_components, f);
     visit(route_collisions, f);
     visit(dynamic_segment_name_conflicts, f);
@@ -920,6 +924,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         route_collisions,
         dynamic_segment_name_conflicts,
@@ -1009,6 +1014,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(mixed_client_server_barrels)
         || tally.add(misplaced_directives)
         || tally.add(unprovided_injects)
+        || tally.add(writes_outside_transaction)
         || tally.add(unrendered_components)
         || tally.add(route_collisions)
         || tally.add(dynamic_segment_name_conflicts)

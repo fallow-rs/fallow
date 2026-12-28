@@ -29,6 +29,8 @@ mod low_signal_test;
 mod namespace_escape;
 #[path = "dead_code_codeclimate_test_only_export.rs"]
 mod test_only_export;
+#[path = "dead_code_codeclimate_write_outside_transaction.rs"]
+mod write_outside_transaction;
 use caller_review::{push_absent_component_prop_findings, push_constant_parameter_findings};
 use catalog_findings::{
     push_empty_catalog_group_findings, push_misconfigured_dependency_override_findings,

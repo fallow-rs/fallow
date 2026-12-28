@@ -32,6 +32,7 @@ use crate::output_dead_code::{
     UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
     UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
     UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    WriteOutsideTransactionFinding,
 };
 pub use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -65,6 +66,9 @@ pub use package_imports::{MissingPackageTarget, UnusedPackageImport};
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
 pub use low_signal_test::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
+#[path = "results_write_outside_transaction.rs"]
+mod write_outside_transaction;
+pub use write_outside_transaction::WriteOutsideTransaction;
 #[path = "results_trace_hop.rs"]
 mod trace_hop;
 pub use trace_hop::{TraceHop, TraceHopRole, TraceSecretRead};
@@ -380,6 +384,10 @@ pub struct AnalysisResults {
     /// `actions` array natively. Default severity is `warn`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unprovided_injects: Vec<UnprovidedInjectFinding>,
+    /// Prisma or Drizzle writes in a transaction callback that use the client
+    /// which opened the transaction, so they run outside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writes_outside_transaction: Vec<WriteOutsideTransactionFinding>,
     /// Vue/Svelte single-file components that are reachable but rendered nowhere
     /// (the imported-but-never-rendered dead-half). Wrapped in
     /// [`UnrenderedComponentFinding`] so each entry carries a typed `actions`
@@ -766,6 +774,7 @@ struct AnalysisResultsFrameworkMergeParts {
     mixed_client_server_barrels: Vec<MixedClientServerBarrelFinding>,
     misplaced_directives: Vec<MisplacedDirectiveFinding>,
     unprovided_injects: Vec<UnprovidedInjectFinding>,
+    writes_outside_transaction: Vec<WriteOutsideTransactionFinding>,
     unrendered_components: Vec<UnrenderedComponentFinding>,
     route_collisions: Vec<RouteCollisionFinding>,
     dynamic_segment_name_conflicts: Vec<DynamicSegmentNameConflictFinding>,
@@ -864,6 +873,7 @@ macro_rules! counted_analysis_result_fields {
             mixed_client_server_barrels => "mixed_client_server_barrels",
             misplaced_directives => "misplaced_directives",
             unprovided_injects => "unprovided_injects",
+            writes_outside_transaction => "writes_outside_transaction",
             unrendered_components => "unrendered_components",
             route_collisions => "route_collisions",
             dynamic_segment_name_conflicts => "dynamic_segment_name_conflicts",
@@ -919,6 +929,7 @@ impl_single_source_dead_code! {
     UnusedStoreMemberFinding => member.path,
     UnresolvedImportFinding => import.path,
     UnprovidedInjectFinding => inject.path,
+    WriteOutsideTransactionFinding => write.path,
     UnrenderedComponentFinding => component.path,
     UnusedComponentPropFinding => prop.path,
     AbsentComponentPropFinding => prop.path,
@@ -1305,6 +1316,8 @@ impl AnalysisResults {
             .extend(parts.mixed_client_server_barrels);
         self.misplaced_directives.extend(parts.misplaced_directives);
         self.unprovided_injects.extend(parts.unprovided_injects);
+        self.writes_outside_transaction
+            .extend(parts.writes_outside_transaction);
         self.unrendered_components
             .extend(parts.unrendered_components);
         self.route_collisions.extend(parts.route_collisions);

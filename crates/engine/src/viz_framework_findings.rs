@@ -36,6 +36,11 @@ pub(super) fn build_framework_findings(
         "Injected value is never provided"
     );
     add!(
+        writes_outside_transaction,
+        "write-outside-transaction",
+        "Write runs outside its transaction"
+    );
+    add!(
         unrendered_components,
         "unrendered-component",
         "Component is never rendered"
@@ -92,13 +97,7 @@ pub(super) fn build_framework_findings(
         "unused-load-data-key",
         "Unused load-data key"
     );
-    add!(prop_drilling_chains, "prop-drilling", "Prop-drilling chain");
-    add!(thin_wrappers, "thin-wrapper", "Thin component wrapper");
-    add!(
-        duplicate_prop_shapes,
-        "duplicate-prop-shape",
-        "Duplicate prop shape"
-    );
+    count += push_component_structure_findings(&mut findings, results, index, root);
     let mut analysis = analysis_from_records(findings, count, count, "findings");
     if results.unused_load_data_keys_global_abstain {
         analysis.availability.reason = Some(
@@ -107,4 +106,28 @@ pub(super) fn build_framework_findings(
         );
     }
     analysis
+}
+
+/// Appends the component structure findings and returns their count.
+fn push_component_structure_findings(
+    findings: &mut Vec<VizFinding>,
+    results: &AnalysisResults,
+    index: &FileIndex<'_>,
+    root: &Path,
+) -> usize {
+    macro_rules! add {
+        ($field:ident, $kind:literal, $title:literal) => {
+            push_findings(findings, $kind, $title, &results.$field, root, index);
+        };
+    }
+    add!(prop_drilling_chains, "prop-drilling", "Prop-drilling chain");
+    add!(thin_wrappers, "thin-wrapper", "Thin component wrapper");
+    add!(
+        duplicate_prop_shapes,
+        "duplicate-prop-shape",
+        "Duplicate prop shape"
+    );
+    results.prop_drilling_chains.len()
+        + results.thin_wrappers.len()
+        + results.duplicate_prop_shapes.len()
 }

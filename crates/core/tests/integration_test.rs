@@ -1114,5 +1114,7 @@ mod workspace_app_without_private;
 mod workspace_name_registry_shadowing;
 #[path = "integration_test/workspace_resolution_without_install.rs"]
 mod workspace_resolution_without_install;
+#[path = "integration_test/write_outside_transaction.rs"]
+mod write_outside_transaction;
 #[path = "integration_test/yarn_run_top_level_jest.rs"]
 mod yarn_run_top_level_jest;

@@ -582,11 +582,13 @@ struct DependencyFindingSlices<'a> {
         &'a [fallow_types::output_dead_code::DevDependencyInProductionFinding],
 }
 
-/// The six framework-specific finding slices, bundled so the framework
-/// dispatcher takes one parameter instead of six.
+/// The framework-specific finding slices, bundled so the framework
+/// dispatcher takes one parameter.
 #[derive(Clone, Copy)]
 struct FrameworkFindingSlices<'a> {
     unprovided_injects: &'a [fallow_types::output_dead_code::UnprovidedInjectFinding],
+    writes_outside_transaction:
+        &'a [fallow_types::output_dead_code::WriteOutsideTransactionFinding],
     unrendered_components: &'a [fallow_types::output_dead_code::UnrenderedComponentFinding],
     unused_server_actions: &'a [fallow_types::output_dead_code::UnusedServerActionFinding],
     unused_load_data_keys: &'a [fallow_types::output_dead_code::UnusedLoadDataKeyFinding],
@@ -712,6 +714,7 @@ impl DeadCodeKeyCollector<'_> {
             mixed_client_server_barrels,
             misplaced_directives,
             unprovided_injects,
+            writes_outside_transaction,
             unrendered_components,
             unused_component_props,
             absent_component_props,
@@ -855,6 +858,7 @@ impl DeadCodeKeyCollector<'_> {
         );
         self.add_framework_findings(&FrameworkFindingSlices {
             unprovided_injects,
+            writes_outside_transaction,
             unrendered_components,
             unused_server_actions,
             unused_load_data_keys,
@@ -1125,6 +1129,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
     fn add_framework_findings(&mut self, framework: &FrameworkFindingSlices<'_>) {
         let FrameworkFindingSlices {
             unprovided_injects,
+            writes_outside_transaction,
             unrendered_components,
             unused_server_actions,
             unused_load_data_keys,
@@ -1132,6 +1137,7 @@ impl<'a> DeadCodeKeyCollector<'a> {
             dynamic_segment_name_conflicts,
         } = *framework;
         self.add_unprovided_injects(unprovided_injects);
+        self.add_writes_outside_transaction(writes_outside_transaction);
         self.add_unrendered_components(unrendered_components);
         self.add_unused_server_actions(unused_server_actions);
         self.add_unused_load_data_keys(unused_load_data_keys);
@@ -1194,6 +1200,13 @@ impl<'a> DeadCodeKeyCollector<'a> {
         items: &[fallow_types::output_dead_code::UnprovidedInjectFinding],
     ) {
         self.add_items(AuditCollection::UnprovidedInjects, items);
+    }
+
+    fn add_writes_outside_transaction(
+        &mut self,
+        items: &[fallow_types::output_dead_code::WriteOutsideTransactionFinding],
+    ) {
+        self.add_items(AuditCollection::WritesOutsideTransaction, items);
     }
 
     fn add_unrendered_components(
@@ -1573,6 +1586,7 @@ pub fn retain_introduced_dead_code(
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         unused_component_props,
         absent_component_props,
@@ -1702,6 +1716,7 @@ pub fn annotate_dead_code_json(
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         unused_component_props,
         absent_component_props,

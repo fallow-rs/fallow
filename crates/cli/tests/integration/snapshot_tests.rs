@@ -619,6 +619,7 @@ fn mixed_severity_rules() -> RulesConfig {
         unused_namespace_members: fallow_config::Severity::Warn,
         unused_store_members: fallow_config::Severity::Warn,
         unprovided_injects: fallow_config::Severity::Warn,
+        writes_outside_transaction: fallow_config::Severity::Off,
         unrendered_components: fallow_config::Severity::Warn,
         unused_component_props: fallow_config::Severity::Warn,
         absent_component_props: fallow_config::Severity::Off,

@@ -107,6 +107,7 @@ pub(super) fn push_member_sarif_results(
     });
     push_test_only_export_sarif_results(sarif_results, ctx, snippets);
     push_low_signal_test_sarif_results(sarif_results, ctx, snippets);
+    push_write_outside_transaction_sarif_results(sarif_results, ctx, snippets);
 }
 
 fn push_test_only_export_sarif_results(
@@ -218,4 +219,33 @@ fn push_low_signal_test_sarif_results(
             properties: None,
         }
     });
+}
+
+fn push_write_outside_transaction_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+    push_sarif_results(
+        sarif_results,
+        &results.writes_outside_transaction,
+        snippets,
+        |f| {
+            let write = &f.write;
+            SarifFields {
+                rule_id: "fallow/write-outside-transaction",
+                level: finding_level(f, rules.writes_outside_transaction),
+                message: write.message(),
+                uri: relative_uri(&write.path, root),
+                region: Some((write.line, write.col + 1)),
+                source_path: Some(write.path.clone()),
+                properties: None,
+            }
+        },
+    );
 }

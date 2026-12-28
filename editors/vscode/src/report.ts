@@ -47,6 +47,7 @@ export const LEGACY_COLLECTIONS = {
   "mixed-client-server-barrel": "mixed_client_server_barrels",
   "misplaced-directive": "misplaced_directives",
   "unprovided-inject": "unprovided_injects",
+  "write-outside-transaction": "writes_outside_transaction",
   "unrendered-component": "unrendered_components",
   "absent-component-prop": "absent_component_props",
   "constant-parameter": "constant_parameters",

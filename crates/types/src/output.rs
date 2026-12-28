@@ -253,6 +253,9 @@ pub enum FixActionType {
     /// Add a provider for an injected key or remove the dead inject call
     /// (manual; used by unprovided-inject findings).
     ProvideInject,
+    /// Call the write on the transaction client, not on the outer client
+    /// (manual; used by write-outside-transaction findings).
+    UseTransactionClient,
     /// Use a route load-data key from the route UI or remove the unused
     /// returned key (manual; used by unused-load-data-key findings).
     UseLoadData,

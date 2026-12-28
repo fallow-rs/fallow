@@ -231,6 +231,9 @@ macro_rules! for_each_check_family_key {
             }
             "unused_store_members" => $on_slice!(meta, &$results.unused_store_members),
             "unprovided_injects" => $on_slice!(meta, &$results.unprovided_injects),
+            "writes_outside_transaction" => {
+                $on_slice!(meta, &$results.writes_outside_transaction)
+            }
             "unrendered_components" => $on_slice!(meta, &$results.unrendered_components),
             "unused_component_props" => $on_slice!(meta, &$results.unused_component_props),
             "absent_component_props" => $on_slice!(meta, &$results.absent_component_props),

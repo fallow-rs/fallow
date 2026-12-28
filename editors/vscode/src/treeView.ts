@@ -54,6 +54,7 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "unproduced-catch-tag": "debug-disconnect",
   "unrendered-component": "symbol-misc",
   "unprovided-inject": "plug",
+  "write-outside-transaction": "database",
   "invalid-client-export": "error",
   "mixed-client-server-barrel": "files",
   "misplaced-directive": "warning",
@@ -656,6 +657,15 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
         "unprovided-inject",
         this.result.unprovided_injects.map(
           (i) => new FindingItem(i.key_name, i.path, i.line, i.col, "unprovided-inject"),
+        ),
+      );
+    }
+
+    if (this.result.writes_outside_transaction) {
+      addCategory(
+        "write-outside-transaction",
+        this.result.writes_outside_transaction.map(
+          (w) => new FindingItem(w.callee, w.path, w.line, w.col, "write-outside-transaction"),
         ),
       );
     }

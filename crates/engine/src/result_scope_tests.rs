@@ -141,6 +141,19 @@ fn push_component_contract_findings(results: &mut AnalysisResults, path: &Path) 
             col: 0,
         }));
     results
+        .writes_outside_transaction
+        .push(WriteOutsideTransactionFinding::with_actions(
+            WriteOutsideTransaction {
+                path: path.clone(),
+                callee: "prisma.payment.create".to_owned(),
+                outer_client: "prisma".to_owned(),
+                transaction_client: Some("tx".to_owned()),
+                transaction_line: 1,
+                line: REAL_LINE,
+                col: 0,
+            },
+        ));
+    results
         .unrendered_components
         .push(UnrenderedComponentFinding::with_actions(
             UnrenderedComponent {
@@ -839,6 +852,7 @@ fn changed_file_scope_keeps_the_expected_arrays() {
             ("unused_svelte_events", 1),
             ("unused_tagged_errors", 1),
             ("unused_types", 1),
+            ("writes_outside_transaction", 1),
         ])
     );
 }
@@ -919,6 +933,7 @@ fn diff_scope_keeps_the_expected_arrays() {
             ("unused_svelte_events", 1),
             ("unused_tagged_errors", 1),
             ("unused_types", 1),
+            ("writes_outside_transaction", 1),
         ])
     );
 }
@@ -990,6 +1005,7 @@ fn workspace_scope_keeps_the_expected_arrays() {
             ("unused_svelte_events", 1),
             ("unused_tagged_errors", 1),
             ("unused_types", 1),
+            ("writes_outside_transaction", 1),
         ])
     );
 }

@@ -592,6 +592,11 @@ fn apply_architecture_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
                 "Requires the project to declare a React Server Components bundler, such as next, waku or @vitejs/plugin-rsc",
             );
         }
+        "write-outside-transaction" => {
+            m.note = Some(
+                "Checks Prisma and Drizzle transaction callbacks. Test files are skipped. Set the rule to off when the project carries the transaction through AsyncLocalStorage.",
+            );
+        }
         _ => return false,
     }
     true

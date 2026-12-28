@@ -43,6 +43,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "mixed-client-server-barrel" => rules.mixed_client_server_barrel,
         "misplaced-directive" => rules.misplaced_directive,
         "unprovided-inject" => rules.unprovided_injects,
+        "write-outside-transaction" => rules.writes_outside_transaction,
         "unrendered-component" => rules.unrendered_components,
         "unused-component-prop" => rules.unused_component_props,
         "absent-component-prop" => rules.absent_component_props,

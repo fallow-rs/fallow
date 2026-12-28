@@ -44,6 +44,12 @@ pub(super) fn push_test_and_workspace_findings(
         root,
         rules.low_signal_tests,
     );
+    write_outside_transaction::push_write_outside_transaction_findings(
+        cc_rows,
+        &results.writes_outside_transaction,
+        root,
+        rules.writes_outside_transaction,
+    );
 }
 
 fn push_test_only_export_findings(

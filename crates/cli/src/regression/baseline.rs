@@ -621,6 +621,7 @@ mod tests {
             low_signal_tests: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
+            writes_outside_transaction: 0,
             unrendered_components: 0,
             unused_component_props: 0,
             absent_component_props: 0,

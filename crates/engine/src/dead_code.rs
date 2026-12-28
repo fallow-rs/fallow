@@ -1045,6 +1045,12 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
             .unprovided_injects
             != Severity::Off
     });
+    results.writes_outside_transaction.retain(|f| {
+        config
+            .resolve_rules_for_path(&f.write.path)
+            .writes_outside_transaction
+            != Severity::Off
+    });
     results.unresolved_imports.retain(|i| {
         config
             .resolve_rules_for_path(&i.import.path)
@@ -1340,6 +1346,9 @@ fn clear_base_component_dead_code(results: &mut AnalysisResults, rules: &RulesCo
 /// Apply base stale-suppression retention and clear framework findings whose
 /// base rule is Off.
 fn clear_base_suppression_and_framework(results: &mut AnalysisResults, rules: &RulesConfig) {
+    if rules.writes_outside_transaction == Severity::Off {
+        results.writes_outside_transaction.clear();
+    }
     results.stale_suppressions.retain(|s| {
         if s.missing_reason {
             rules.require_suppression_reason != Severity::Off

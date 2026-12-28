@@ -48,6 +48,7 @@ pub(super) enum AuditCollection {
     MixedClientServerBarrels,
     MisplacedDirectives,
     UnprovidedInjects,
+    WritesOutsideTransaction,
     UnrenderedComponents,
     RouteCollisions,
     DynamicSegmentNameConflicts,
@@ -67,7 +68,7 @@ pub(super) enum AuditCollection {
 
 impl AuditCollection {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 63] = [
+    pub(super) const ALL: [Self; 64] = [
         Self::PropDrillingChains,
         Self::ThinWrappers,
         Self::DuplicatePropShapes,
@@ -116,6 +117,7 @@ impl AuditCollection {
         Self::MixedClientServerBarrels,
         Self::MisplacedDirectives,
         Self::UnprovidedInjects,
+        Self::WritesOutsideTransaction,
         Self::UnrenderedComponents,
         Self::RouteCollisions,
         Self::DynamicSegmentNameConflicts,
@@ -183,6 +185,7 @@ impl AuditCollection {
             Self::MixedClientServerBarrels => "mixed_client_server_barrels",
             Self::MisplacedDirectives => "misplaced_directives",
             Self::UnprovidedInjects => "unprovided_injects",
+            Self::WritesOutsideTransaction => "writes_outside_transaction",
             Self::UnrenderedComponents => "unrendered_components",
             Self::RouteCollisions => "route_collisions",
             Self::DynamicSegmentNameConflicts => "dynamic_segment_name_conflicts",

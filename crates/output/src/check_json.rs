@@ -233,6 +233,7 @@ macro_rules! check_arrays {
         $visit!(mixed_client_server_barrels);
         $visit!(misplaced_directives);
         $visit!(unprovided_injects, optional);
+        $visit!(writes_outside_transaction, optional);
         $visit!(unrendered_components, optional);
         $visit!(route_collisions);
         $visit!(dynamic_segment_name_conflicts);

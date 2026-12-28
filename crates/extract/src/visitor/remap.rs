@@ -87,6 +87,10 @@ impl ModuleInfoExtractor {
             {
                 *span_start = remap_start(*span_start);
             }
+            if let fallow_types::extract::SemanticFact::OuterClientWrite(write) = fact {
+                write.span_start = remap_start(write.span_start);
+                write.transaction_start = remap_start(write.transaction_start);
+            }
         }
     }
 

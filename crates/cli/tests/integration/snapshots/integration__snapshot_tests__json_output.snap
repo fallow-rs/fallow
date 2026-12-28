@@ -8,9 +8,9 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
   "schema_version": 1,
   "version": "[VERSION]",
   "elapsed_ms": 42,
-  "total_findings": 28,
+  "total_findings": 29,
   "summary": {
-    "total_findings": 28,
+    "total_findings": 29,
     "unused_files": 1,
     "unused_exports": 1,
     "unused_types": 1,
@@ -22,6 +22,7 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
     "unused_namespace_members": 0,
     "unused_store_members": 1,
     "unprovided_injects": 1,
+    "writes_outside_transaction": 1,
     "unrendered_components": 0,
     "unused_component_props": 0,
     "absent_component_props": 0,
@@ -80,7 +81,8 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
       "unused-optional-dependency": 1,
       "unused-store-member": 1,
       "unused-svelte-event": 1,
-      "unused-type": 1
+      "unused-type": 1,
+      "write-outside-transaction": 1
     }
   },
   "analysis_coverage": {
@@ -718,6 +720,39 @@ expression: "json_str.replace(&format!(\"\\\"version\\\": \\\"{}\\\"\", env!(\"C
         "framework": "vue",
         "line": 5,
         "col": 2
+      }
+    },
+    {
+      "rule": "write-outside-transaction",
+      "finding_id": "f1:write-outside-transaction:f9b7ca7f60245409",
+      "severity": "warn",
+      "location": {
+        "path": "src/orders.ts",
+        "line": 12,
+        "col": 10
+      },
+      "actions": [
+        {
+          "type": "use-transaction-client",
+          "auto_fixable": false,
+          "description": "Call `tx.payment.create` instead of `prisma.payment.create`.",
+          "note": "Keep the outer client if this write must persist after a rollback, or if the project carries the transaction through AsyncLocalStorage. Then suppress the line."
+        },
+        {
+          "type": "suppress-line",
+          "auto_fixable": false,
+          "description": "Suppress with an inline comment above the line",
+          "comment": "// fallow-ignore-next-line write-outside-transaction"
+        }
+      ],
+      "details": {
+        "path": "src/orders.ts",
+        "callee": "prisma.payment.create",
+        "outer_client": "prisma",
+        "transaction_client": "tx",
+        "transaction_line": 10,
+        "line": 12,
+        "col": 10
       }
     },
     {

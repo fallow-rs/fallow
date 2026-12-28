@@ -18,6 +18,7 @@ fn codeclimate_check_name_literals() -> BTreeSet<String> {
         include_str!("dead_code_codeclimate_namespace_escape.rs"),
         include_str!("dead_code_codeclimate_test_only_export.rs"),
         include_str!("dead_code_codeclimate_low_signal_test.rs"),
+        include_str!("dead_code_codeclimate_write_outside_transaction.rs"),
     ]
     .concat();
     let mut literals = BTreeSet::new();

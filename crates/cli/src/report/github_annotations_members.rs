@@ -98,6 +98,7 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     collect_unused_package_imports(env, out);
     collect_missing_package_targets(env, out);
     collect_low_signal_tests(env, out);
+    collect_writes_outside_transaction(env, out);
 }
 
 pub(super) fn collect_prop_drilling(env: &Value, out: &mut Vec<Annotation>) {
@@ -275,6 +276,23 @@ fn collect_low_signal_tests(env: &Value, out: &mut Vec<Annotation>) {
                 "low-signal test ({}): {}.\n\nStrengthen the test assertion or timing, or suppress the line with // fallow-ignore-next-line low-signal-test.",
                 s(it, "category"),
                 s(it, "evidence")
+            )
+        },
+    );
+}
+
+fn collect_writes_outside_transaction(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "writes_outside_transaction",
+        "Write outside a transaction",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "`{}` uses the client that opened the transaction on line {}, so a rollback does not undo it.\n\nCall the write on the transaction client. If the write must persist after a rollback, suppress the line with // fallow-ignore-next-line write-outside-transaction.",
+                s(it, "callee"),
+                num(it, "transaction_line"),
             )
         },
     );

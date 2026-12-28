@@ -263,6 +263,18 @@ pub(super) fn sample_results(root: &Path) -> AnalysisResults {
             line: 5,
             col: 2,
         }));
+    r.writes_outside_transaction
+        .push(WriteOutsideTransactionFinding::with_actions(
+            WriteOutsideTransaction {
+                path: root.join("src/orders.ts"),
+                callee: "prisma.payment.create".to_string(),
+                outer_client: "prisma".to_string(),
+                transaction_client: Some("tx".to_string()),
+                transaction_line: 10,
+                line: 12,
+                col: 10,
+            },
+        ));
     r.unused_component_inputs
         .push(UnusedComponentInputFinding::with_actions(
             UnusedComponentInput {

@@ -52,7 +52,7 @@ use crate::output_dead_code::{
     UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
     UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
     UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
-    UnusedTypeFinding,
+    UnusedTypeFinding, WriteOutsideTransactionFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -493,6 +493,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         route_collisions,
         dynamic_segment_name_conflicts,
@@ -587,6 +588,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(mixed_client_server_barrels);
     visitor.visit(misplaced_directives);
     visitor.visit(unprovided_injects);
+    visitor.visit(writes_outside_transaction);
     visitor.visit(unrendered_components);
     visitor.visit(route_collisions);
     visitor.visit(dynamic_segment_name_conflicts);
@@ -1154,6 +1156,13 @@ identified!(
     token: |_t| "unprovided-inject",
     parts: |f, p| vec![p.key(&f.inject.path), f.inject.key_name.clone()],
     position: |g| (g.inject.line, g.inject.col, 0),
+);
+
+identified!(
+    WriteOutsideTransactionFinding,
+    token: |_t| "write-outside-transaction",
+    parts: |f, p| vec![p.key(&f.write.path), f.write.callee.clone()],
+    position: |g| (g.write.line, g.write.col, 0),
 );
 
 identified!(

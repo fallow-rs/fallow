@@ -398,6 +398,10 @@ fn prune_base_framework_rules_for_head(
         head.unprovided_injects.is_empty(),
     );
     off_if_empty(
+        &mut rules.writes_outside_transaction,
+        head.writes_outside_transaction.is_empty(),
+    );
+    off_if_empty(
         &mut rules.unrendered_components,
         head.unrendered_components.is_empty(),
     );

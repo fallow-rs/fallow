@@ -455,6 +455,12 @@ fn push_markdown_framework_sections(
         "Unprovided injects",
         |i| format_markdown_unprovided_inject(i, rel),
     );
+    markdown_section(
+        out,
+        &results.writes_outside_transaction,
+        "Writes outside a transaction",
+        |w| format_markdown_write_outside_transaction(w, rel),
+    );
 }
 
 /// Push the Effect sections: unused layers, unused tagged errors and
@@ -752,6 +758,24 @@ fn format_markdown_unprovided_inject(
         i.inject.line,
         markdown_code_span(&i.inject.key_name),
         markdown_code_span(&i.inject.key_name),
+    )]
+}
+
+fn format_markdown_write_outside_transaction(
+    w: &fallow_types::output_dead_code::WriteOutsideTransactionFinding,
+    rel: &dyn Fn(&Path) -> String,
+) -> Vec<String> {
+    let write = &w.write;
+    let fix = write
+        .replacement()
+        .map(|replacement| format!(" (use {})", markdown_code_span(&replacement)))
+        .unwrap_or_default();
+    vec![format!(
+        "- {}:{} {} runs outside the transaction from line {}{fix}",
+        markdown_code_span(&rel(&write.path)),
+        write.line,
+        markdown_code_span(&write.callee),
+        write.transaction_line,
     )]
 }
 

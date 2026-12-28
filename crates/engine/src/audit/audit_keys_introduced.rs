@@ -50,6 +50,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         mixed_client_server_barrels: _mixed_client_server_barrels,
         misplaced_directives: _misplaced_directives,
         unprovided_injects: _unprovided_injects,
+        writes_outside_transaction: _writes_outside_transaction,
         unrendered_components: _unrendered_components,
         unused_component_props: _unused_component_props,
         absent_component_props: _absent_component_props,

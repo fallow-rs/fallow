@@ -16,6 +16,7 @@ pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> b
         || !results.unused_package_imports.is_empty()
         || !results.missing_package_targets.is_empty()
         || !results.low_signal_tests.is_empty()
+        || !results.writes_outside_transaction.is_empty()
 }
 
 fn class_member_level(results: &AnalysisResults, rules: &RulesConfig) -> Level {
@@ -116,6 +117,23 @@ pub(super) fn build_unused_member_sections(
             format_unused_member(&m.member, &m.reachability_caveats)
         },
     });
+    build_namespace_escape_section(lines, results, root, rules, max_grouped_files);
+    build_test_only_export_section(lines, results, root, rules, max_grouped_files);
+    build_test_only_file_section(lines, results, root, rules, max_grouped_files);
+    build_unconsumed_workspace_export_section(lines, results, root, rules, max_grouped_files);
+    build_unused_package_import_section(lines, results, root, rules, max_grouped_files);
+    build_missing_package_target_section(lines, results, root, rules, max_grouped_files);
+    build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
+    build_write_outside_transaction_section(lines, results, root, rules, max_grouped_files);
+}
+
+fn build_namespace_escape_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
     build_human_grouped_section(GroupedSectionInput {
         lines,
         items: &results.namespace_escapes,
@@ -134,12 +152,6 @@ pub(super) fn build_unused_member_sections(
             )
         },
     });
-    build_test_only_export_section(lines, results, root, rules, max_grouped_files);
-    build_test_only_file_section(lines, results, root, rules, max_grouped_files);
-    build_unconsumed_workspace_export_section(lines, results, root, rules, max_grouped_files);
-    build_unused_package_import_section(lines, results, root, rules, max_grouped_files);
-    build_missing_package_target_section(lines, results, root, rules, max_grouped_files);
-    build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
 }
 
 fn build_test_only_export_section(
@@ -307,6 +319,41 @@ fn build_low_signal_test_section(
     });
 }
 
+fn build_write_outside_transaction_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.writes_outside_transaction,
+        title: "Writes outside a transaction",
+        level: severity_to_level(rules.writes_outside_transaction),
+        root,
+        max_files: max_grouped_files,
+        get_path: |w| w.write.path.as_path(),
+        format_detail: &|w: &WriteOutsideTransactionFinding| {
+            let write = &w.write;
+            let fix = write
+                .replacement()
+                .map(|replacement| format!(" (use {replacement})"))
+                .unwrap_or_default();
+            format!(
+                "{} {} {}",
+                format!(":{}", write.line).dimmed(),
+                write.callee.bold(),
+                format!(
+                    "runs outside the transaction from line {}{fix}",
+                    write.transaction_line
+                )
+                .dimmed(),
+            )
+        },
+    });
+}
+
 pub(super) fn check_summary_member_categories(
     results: &AnalysisResults,
     rules: &RulesConfig,
@@ -371,6 +418,11 @@ pub(super) fn check_summary_member_categories(
             "Low-signal tests",
             results.low_signal_tests.len(),
             severity_to_level(rules.low_signal_tests),
+        ),
+        (
+            "Writes outside a transaction",
+            results.writes_outside_transaction.len(),
+            severity_to_level(rules.writes_outside_transaction),
         ),
         (
             "Unresolved imports",

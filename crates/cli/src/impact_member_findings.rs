@@ -11,50 +11,35 @@ pub(super) fn collect_member_findings(
         push(
             &f.member.path,
             "unused-enum-member",
-            Some(format!(
-                "{}{ID_SEP}{}",
-                f.member.parent_name, f.member.member_name
-            )),
+            Some(member_id(&f.member)),
         );
     }
     for f in &results.unused_class_members {
         push(
             &f.member.path,
             "unused-class-member",
-            Some(format!(
-                "{}{ID_SEP}{}",
-                f.member.parent_name, f.member.member_name
-            )),
+            Some(member_id(&f.member)),
         );
     }
     for f in &results.unused_store_members {
         push(
             &f.member.path,
             "unused-store-member",
-            Some(format!(
-                "{}{ID_SEP}{}",
-                f.member.parent_name, f.member.member_name
-            )),
+            Some(member_id(&f.member)),
         );
     }
     for f in &results.unused_namespace_members {
         push(
             &f.member.path,
             "unused-namespace-member",
-            Some(format!(
-                "{}{ID_SEP}{}",
-                f.member.parent_name, f.member.member_name
-            )),
+            Some(member_id(&f.member)),
         );
     }
     for f in &results.unused_protected_class_members {
         push(
             &f.member.path,
             "unused-protected-class-member",
-            Some(format!(
-                "{}{ID_SEP}{}",
-                f.member.parent_name, f.member.member_name
-            )),
+            Some(member_id(&f.member)),
         );
     }
     for f in &results.unprovided_injects {
@@ -62,6 +47,13 @@ pub(super) fn collect_member_findings(
             &f.inject.path,
             "unprovided-inject",
             Some(f.inject.key_name.clone()),
+        );
+    }
+    for f in &results.writes_outside_transaction {
+        push(
+            &f.write.path,
+            "write-outside-transaction",
+            Some(f.write.callee.clone()),
         );
     }
     for f in &results.namespace_escapes {
@@ -105,4 +97,8 @@ pub(super) fn collect_member_findings(
     for f in &results.low_signal_tests {
         push(&f.test.path, "low-signal-test", Some(f.test.message()));
     }
+}
+
+fn member_id(member: &fallow_types::results::UnusedMember) -> String {
+    format!("{}{ID_SEP}{}", member.parent_name, member.member_name)
 }

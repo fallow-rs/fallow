@@ -80,6 +80,7 @@ export interface AnalysisCompleteParams {
   unproducedCatchTags?: number;
   unrenderedComponents?: number;
   unprovidedInjects?: number;
+  writesOutsideTransaction?: number;
   invalidClientExports?: number;
   mixedClientServerBarrels?: number;
   misplacedDirectives?: number;
@@ -366,6 +367,11 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
   { count: "unproducedCatchTags", icon: "$(info)", label: "unproduced catch tags" },
   { count: "unrenderedComponents", icon: "$(warning)", label: "unrendered components" },
   { count: "unprovidedInjects", icon: "$(warning)", label: "unprovided injects" },
+  {
+    count: "writesOutsideTransaction",
+    icon: "$(warning)",
+    label: "writes outside a transaction",
+  },
   { count: "invalidClientExports", icon: "$(warning)", label: "invalid client exports" },
   { count: "mixedClientServerBarrels", icon: "$(warning)", label: "mixed client/server barrels" },
   { count: "misplacedDirectives", icon: "$(warning)", label: "misplaced directives" },

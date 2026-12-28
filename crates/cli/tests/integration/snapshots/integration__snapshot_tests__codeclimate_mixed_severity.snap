@@ -1,6 +1,5 @@
 ---
 source: crates/cli/tests/integration/snapshot_tests.rs
-assertion_line: 1932
 expression: json_str
 ---
 [
@@ -177,6 +176,22 @@ expression: json_str
       "path": "src/stores/counter.ts",
       "lines": {
         "begin": 24
+      }
+    }
+  },
+  {
+    "type": "issue",
+    "check_name": "fallow/write-outside-transaction",
+    "description": "`prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create`",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "99e894a469e2bad3",
+    "location": {
+      "path": "src/orders.ts",
+      "lines": {
+        "begin": 12
       }
     }
   },

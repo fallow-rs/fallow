@@ -116,6 +116,7 @@ fn empty_rules_object_preserves_non_error_defaults() {
     assert_eq!(rules.test_only_exports, Severity::Off);
     assert_eq!(rules.unused_store_members, Severity::Warn);
     assert_eq!(rules.unprovided_injects, Severity::Warn);
+    assert_eq!(rules.writes_outside_transaction, Severity::Warn);
     assert_eq!(rules.unrendered_components, Severity::Warn);
     assert_eq!(rules.unused_component_props, Severity::Warn);
     assert_eq!(rules.unused_component_emits, Severity::Warn);
@@ -365,6 +366,7 @@ fn apply_partial_all_fields_set() {
         low_signal_tests: Some(Severity::Off),
         unused_store_members: Some(Severity::Off),
         unprovided_injects: Some(Severity::Off),
+        writes_outside_transaction: Some(Severity::Off),
         unrendered_components: Some(Severity::Off),
         unused_component_props: Some(Severity::Off),
         absent_component_props: Some(Severity::Off),

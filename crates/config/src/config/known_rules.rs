@@ -144,6 +144,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "weakened-test",
     "webview-injection",
     "world-writable-permission",
+    "write-outside-transaction",
     "xpath-injection",
     "xxe",
     "zip-slip",

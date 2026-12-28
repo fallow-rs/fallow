@@ -282,6 +282,7 @@
         "low-signal-test": "off",
         "unused-store-member": "warn",
         "unprovided-inject": "warn",
+        "write-outside-transaction": "warn",
         "unrendered-component": "warn",
         "unused-component-prop": "warn",
         "absent-component-prop": "off",
@@ -466,7 +467,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -2279,6 +2280,11 @@
         },
         "unprovided-inject": {
           "description": "Vue `inject(KEY)` or Svelte `getContext(KEY)` calls whose key has no\nmatching `provide` or `setContext` call anywhere in the project.\n\nDefaults to `warn` because plugins or app-level setup can provide keys\noutside component trees.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
+        },
+        "write-outside-transaction": {
+          "description": "Prisma or Drizzle writes in a transaction callback that use the client\nwhich opened the transaction, not the transaction client. Such a write\nnormally runs on another connection, so a rollback does not undo it.\n\nDefaults to `warn` because a write can use the outer client on purpose,\nfor example a record that must stay after a rollback. Set it to `off`\nwhen the project carries the transaction through `AsyncLocalStorage`,\nbecause the outer client is then in the transaction.",
           "$ref": "#/$defs/Severity",
           "default": "warn"
         },
@@ -4301,7 +4307,7 @@
           }
         },
         "rules": {
-          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`thin-wrapper` and `weakened-test`. The detector of each other rule does\nnot run, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
+          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`test-only-file`, `thin-wrapper`, `weakened-test` and\n`write-outside-transaction`. The detector of each other rule does not\nrun, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
           "$ref": "#/$defs/PartialRulesConfig",
           "default": {}
         }
@@ -4537,6 +4543,17 @@
         },
         "unprovided-inject": {
           "description": "Override severity for `unprovided-inject` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "write-outside-transaction": {
+          "description": "Override severity for `write-outside-transaction` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"

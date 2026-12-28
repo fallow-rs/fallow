@@ -26,6 +26,7 @@ mod migration_folders;
 mod module_augmentation;
 mod module_dir_path_references;
 mod new_url_node_modules;
+mod outer_client_writes;
 mod postcss_mixins;
 mod react_declared_props;
 mod react_structural;

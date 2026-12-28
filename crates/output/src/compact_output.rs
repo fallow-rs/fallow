@@ -601,6 +601,15 @@ impl<'a> CompactLineBuilder<'a> {
                 finding.inject.key_name,
             ));
         }
+        for finding in &self.results.writes_outside_transaction {
+            let write = &finding.write;
+            self.lines.push(format!(
+                "write-outside-transaction:{}:{}:{}",
+                self.rel(&write.path),
+                write.line,
+                write.callee,
+            ));
+        }
     }
 
     fn push_component_lines(&mut self) {

@@ -55,6 +55,7 @@ macro_rules! for_each_ledger_collection {
                 mixed_client_server_barrels,
                 misplaced_directives,
                 unprovided_injects,
+                writes_outside_transaction,
                 unrendered_components,
                 unused_component_props,
                 absent_component_props,
@@ -149,6 +150,7 @@ macro_rules! for_each_ledger_collection {
             $apply!(mixed_client_server_barrels, "mixed_client_server_barrels");
             $apply!(misplaced_directives, "misplaced_directives");
             $apply!(unprovided_injects, "unprovided_injects");
+            $apply!(writes_outside_transaction, "writes_outside_transaction");
             $apply!(unrendered_components, "unrendered_components");
             $apply!(route_collisions, "route_collisions");
             $apply!(dynamic_segment_name_conflicts, "dynamic_segment_name_conflicts");

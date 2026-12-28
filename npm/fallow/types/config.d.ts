@@ -603,7 +603,7 @@ export interface FallowConfig {
   /**
    * Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
    *
-   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `thin-wrapper` and `weakened-test`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
    */
   overrides?: readonly ConfigOverride[];
   /**
@@ -1987,6 +1987,17 @@ export interface RulesConfig {
    * outside component trees.
    */
   "unprovided-inject"?: "error" | "warn" | "off";
+  /**
+   * Prisma or Drizzle writes in a transaction callback that use the client
+   * which opened the transaction, not the transaction client. Such a write
+   * normally runs on another connection, so a rollback does not undo it.
+   *
+   * Defaults to `warn` because a write can use the outer client on purpose,
+   * for example a record that must stay after a rollback. Set it to `off`
+   * when the project carries the transaction through `AsyncLocalStorage`,
+   * because the outer client is then in the transaction.
+   */
+  "write-outside-transaction"?: "error" | "warn" | "off";
   /**
    * Reachable Vue, Svelte, or Astro single-file components, Angular
    * components, or Lit elements that are never rendered anywhere in the
@@ -3463,8 +3474,9 @@ export interface ConfigOverride {
  * `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
  * `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
  * `code-duplication` markers), `test-only-branch`, `test-only-export`,
- * `thin-wrapper` and `weakened-test`. The detector of each other rule does
- * not run, and fallow reports the entry as an `override-rule-ineffective`
+ * `test-only-file`, `thin-wrapper`, `weakened-test` and
+ * `write-outside-transaction`. The detector of each other rule does not
+ * run, and fallow reports the entry as an `override-rule-ineffective`
  * diagnostic.
  */
 export interface PartialRulesConfig {
@@ -3552,6 +3564,10 @@ export interface PartialRulesConfig {
    * Override severity for `unprovided-inject` on matching files. Omit to inherit from top-level `rules`.
    */
   "unprovided-inject"?: Severity | null;
+  /**
+   * Override severity for `write-outside-transaction` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "write-outside-transaction"?: Severity | null;
   /**
    * Override severity for `unrendered-component` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -5214,6 +5230,17 @@ export interface RulesConfig1 {
    */
   "unprovided-inject"?: "error" | "warn" | "off";
   /**
+   * Prisma or Drizzle writes in a transaction callback that use the client
+   * which opened the transaction, not the transaction client. Such a write
+   * normally runs on another connection, so a rollback does not undo it.
+   *
+   * Defaults to `warn` because a write can use the outer client on purpose,
+   * for example a record that must stay after a rollback. Set it to `off`
+   * when the project carries the transaction through `AsyncLocalStorage`,
+   * because the outer client is then in the transaction.
+   */
+  "write-outside-transaction"?: "error" | "warn" | "off";
+  /**
    * Reachable Vue, Svelte, or Astro single-file components, Angular
    * components, or Lit elements that are never rendered anywhere in the
    * project.
@@ -6387,6 +6414,10 @@ export interface PartialRulesConfig1 {
    * Override severity for `unprovided-inject` on matching files. Omit to inherit from top-level `rules`.
    */
   "unprovided-inject"?: Severity | null;
+  /**
+   * Override severity for `write-outside-transaction` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "write-outside-transaction"?: Severity | null;
   /**
    * Override severity for `unrendered-component` on matching files. Omit to inherit from top-level `rules`.
    */

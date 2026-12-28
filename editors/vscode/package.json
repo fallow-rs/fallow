@@ -367,6 +367,7 @@
             "mixed-client-server-barrel": true,
             "misplaced-directive": true,
             "unprovided-inject": true,
+            "write-outside-transaction": true,
             "unrendered-component": true,
             "unused-component-prop": true,
             "absent-component-prop": true,
@@ -559,6 +560,9 @@
               "type": "boolean"
             },
             "unprovided-inject": {
+              "type": "boolean"
+            },
+            "write-outside-transaction": {
               "type": "boolean"
             },
             "unrendered-component": {

@@ -2023,6 +2023,20 @@ attribution?: {
 }
 details: UnprovidedInjectFindingDetails
 } | {
+rule: "write-outside-transaction"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: WriteOutsideTransactionFindingDetails
+} | {
 rule: "unrendered-component"
 finding_id: string
 location: FindingLocation
@@ -2443,7 +2457,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -6656,6 +6670,11 @@ unused_store_members?: number
  */
 unprovided_injects?: number
 /**
+ * Database writes in a transaction callback that use the outer client.
+ * Omitted when zero.
+ */
+writes_outside_transaction?: number
+/**
  * Vue/Svelte components reachable but rendered nowhere in the project.
  */
 unrendered_components?: number
@@ -9450,6 +9469,55 @@ framework: string
 line: number
 /**
  * 0-based byte column offset of the inject / getContext call.
+ */
+col: number
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is
+ * no safe auto-fix: a write that must survive a rollback uses the outer
+ * client on purpose. The actions are a manual fix and a line suppression.
+ */
+export interface WriteOutsideTransactionFindingDetails {
+/**
+ * The file that contains the write.
+ */
+path: string
+/**
+ * The write as the code names it, such as `prisma.payment.create`.
+ */
+callee: string
+/**
+ * The client that opened the transaction, such as `prisma`.
+ */
+outer_client: string
+/**
+ * The callback parameter that holds the transaction client, such as `tx`.
+ * Absent when the parameter is a destructuring pattern, or when another
+ * binding hides its name at the write.
+ */
+transaction_client?: (string | null)
+/**
+ * 1-based line number of the call that opens the transaction.
+ */
+transaction_line: number
+/**
+ * 1-based line number of the write.
+ */
+line: number
+/**
+ * 0-based byte column offset of the write.
  */
 col: number
 /**
@@ -36920,6 +36988,68 @@ introduced?: (AuditIntroduced | null)
 /**
  * Gate severity of this finding after `rules` and `overrides[].rules`
  * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is
+ * no safe auto-fix: a write that must survive a rollback uses the outer
+ * client on purpose. The actions are a manual fix and a line suppression.
+ */
+export interface WriteOutsideTransactionFinding {
+/**
+ * The file that contains the write.
+ */
+path: string
+/**
+ * The write as the code names it, such as `prisma.payment.create`.
+ */
+callee: string
+/**
+ * The client that opened the transaction, such as `prisma`.
+ */
+outer_client: string
+/**
+ * The callback parameter that holds the transaction client, such as `tx`.
+ * Absent when the parameter is a destructuring pattern, or when another
+ * binding hides its name at the write.
+ */
+transaction_client?: (string | null)
+/**
+ * 1-based line number of the call that opens the transaction.
+ */
+transaction_line: number
+/**
+ * 1-based line number of the write.
+ */
+line: number
+/**
+ * 0-based byte column offset of the write.
+ */
+col: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ * Line and column are not inputs, so the id survives line shifts,
+ * reformats and reorders. A rename of the file or the symbol gives a
+ * new id. Absent in output from older versions.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path. CI formats read it for the annotation, SARIF
+ * and CodeClimate level. Absent in output from older versions. Not
+ * part of the finding identity, baseline keys or fingerprints.
  */
 effective_severity?: (EffectiveSeverity | null)
 }
