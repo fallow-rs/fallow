@@ -35,11 +35,12 @@ records the result of each step and each skip.
 
 hk runs the steps of a hook in parallel. A pre-commit step with a `glob` runs
 only when a staged file matches it, so a commit without Rust inputs skips
-`cargo fmt`, the Miri cfg check and the Miri file system test check.
+the Rust format check and the Miri file system test check.
 hk does not match deleted files, so a commit that only deletes a Rust file
 also skips them. The pre-push hook reads the deleted files too and catches that
-case. Clippy can take minutes, so it runs in the pre-push hook and in CI, and
-not in the pre-commit hook. A rebase applies
+case. Clippy can take minutes, and the `cargo fallow` boundary rules read the
+whole workspace. So both run in the pre-push hook and in CI, and not in the
+pre-commit hook. A rebase applies
 resolved conflicts without the pre-commit hook, so the pre-push hook also runs
 `npm run lint:js` and `npm run fmt:js:check` on every file in the JavaScript
 scopes. Like `cargo fmt`, this step checks the working tree, not only the
@@ -471,16 +472,16 @@ before you commit.
 Pre-commit parity:
 
 ```bash
-cargo fmt --all -- --check
-typos
+node scripts/hook-cargo-fmt.mjs
+sh scripts/hook-typos.sh
 python3 scripts/scan-hidden-unicode.py --mode committed --staged
 sh scripts/check-conflict-markers.sh --staged
 node scripts/check-comment-quality.mjs --staged
-cargo fallow boundaries --fail-on-issues --quiet
 node scripts/check-miri-fs-tests.mjs
 node scripts/check-windows-path-filter.mjs
 node scripts/check-host-reads.mjs
-cargo fallow size --staged --fail-on-growth --quiet
+node scripts/check-tsconfig-reads.mjs
+node scripts/hook-file-size.mjs
 sh scripts/hook-file-length.sh HEAD
 sh scripts/hook-changelog-fragments.sh
 npm run lint:js
@@ -492,22 +493,46 @@ Write changelog entries to `changelog.d/<branch>.md`, never to `CHANGELOG.md`.
 The JavaScript checks run only when staged files touch a lintable JavaScript or
 TypeScript scope. `typos`, Python, and Node checks run only when the matching
 tool is installed, exactly as in the `hk.pkl` pre-commit hook. When `typos` or Node
-is missing, the hook prints a hint with the version in `mise.toml`. The Miri cfg check
-runs only when staged files include a Rust file. The conflict-marker check fails
-when a staged line starts with `<<<<<<<`, `|||||||` or `>>>>>>>`; build such
-lines at runtime in tests. `cargo fmt` runs
+is missing, the hook prints a hint with the version in `mise.toml`. The
+conflict-marker check fails when a staged line starts with `<<<<<<<`, `|||||||`
+or `>>>>>>>`; build such lines at runtime in tests. The Rust format check runs
 only when staged files include a Rust file or a Cargo, toolchain, rustfmt or
 Clippy config file. The file-size check runs only when staged files include a
 `.rs` file. The file-length check runs only when staged files include a `.mjs`
 or `.ts` file, `.fallowrc.json` or `scripts/fallow-file-length.json`. See
 [File size](#file-size).
 
-The Miri cfg check reads the crates that the CI `miri` job tests. It fails when
-code that Miri compiles names a module declared under `not(miri)`, for example
+### Staged content
+
+Three pre-commit steps read only the staged files, because the same check of
+the whole repository takes seconds:
+
+| Step | Pre-commit hook | Whole repository |
+| --- | --- | --- |
+| `cargo-fmt` | `rustfmt` on each staged `.rs` file | `cargo fmt --all -- --check` in the pre-push hook and in the required `Lint and contracts` CI job |
+| `typos` | `typos` on the staged files | the required `Typos` CI job |
+| `file-size` | `cargo fallow size`, only for a long file that grew | `cargo fallow check --base` in the pre-push hook and in the required `Rust Structure` CI job |
+
+The steps read the index, so an edit that is not staged does not change the
+result. Each step checks the whole repository when a staged file can change the
+result of a file that is not staged:
+
+- `scripts/hook-cargo-fmt.mjs` runs `cargo fmt --all -- --check` when a
+  `Cargo.toml`, rustfmt config, toolchain file or a file in `.cargo/` is staged.
+- `scripts/hook-typos.sh` runs `typos` on every file when `_typos.toml`,
+  `.gitignore` or `mise.toml` is staged.
+
+`rustfmt` checks each staged `.rs` file, also a file that no crate includes as
+a module. `cargo fmt --all` does not read such a file.
+
+### Source checks
+
+The Miri cfg rule `miri-build-compiles` reads the crates that the CI `miri` job
+tests. It fails when code that Miri compiles names a module declared under `not(miri)`, for example
 a `#[cfg(test)]` module that calls `crate::tests::parse_ts` while `mod tests`
 is `#[cfg(all(test, not(miri)))]`. The Miri job is path-filtered and slow, so
-this check runs in `verify:fast`, in the pre-commit hook, and in the CI script
-tests on every pull request. Fix a failure with `#[cfg(all(test, not(miri)))]`
+the rule is part of `cargo fallow check`. That command runs in `verify:fast`,
+in the pre-push hook, and in the required `Rust Structure` CI job. Fix a failure with `#[cfg(all(test, not(miri)))]`
 on the calling module.
 
 The Miri file system test check (`npm run check:miri-fs-tests`) reads the
@@ -856,7 +881,9 @@ A source file over 2000 lines must not grow. Two checks hold this limit:
 ### Rust files
 
 The `file-size` pre-commit step runs `cargo fallow size --staged
---fail-on-growth` on each staged `.rs` file. The limit is 2000 lines
+--fail-on-growth` when a staged `.rs` file is over the limit and has more lines
+than its `HEAD` version. No other file can fail the command, so
+`scripts/hook-file-size.mjs` does not start it for them. The limit is 2000 lines
 (`max-file-lines` in `[workspace.metadata.fallow.size]` of the root
 `Cargo.toml`). The step fails in
 these cases:
@@ -1026,7 +1053,10 @@ line count as lines.
 `target/debug/fallow` when it exists, else a `fallow` on the `PATH`. It uses
 the `fallow` on the `PATH` only when its major version is the major version in
 `Cargo.toml`. When it finds no usable binary or no base ref, it prints a note
-and passes, because CI still runs the check:
+and passes, because CI still runs the check. The script starts the audit only
+when a changed `.mjs` or `.ts` file is near or over the limit and has more
+lines than at the base, or when a gate config file changed. No other change can
+fail the audit. `scripts/changed-long-files.mjs` finds these files:
 
 ```bash
 fallow audit --config scripts/fallow-file-length.json --base <merge-base> --no-css --quiet
