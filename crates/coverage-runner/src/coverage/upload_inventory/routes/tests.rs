@@ -439,6 +439,7 @@ fn next_fixture_round_trips_routes_through_the_blob() {
         git_sha: "deadbeef",
         functions: &functions,
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges: BTreeMap::new(),
         caller_edge_limits: None,
         routes: &routes.routes,

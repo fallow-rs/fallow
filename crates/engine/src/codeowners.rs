@@ -72,9 +72,11 @@ const MAX_MATCHER_COST: usize = 8 * 1024 * 1024;
 struct Rule {
     /// Pattern text from the file. An exclusion keeps its `!` prefix.
     pattern: String,
-    /// Primary owner. `None` for a GitLab exclusion (`!path`).
+    /// Primary owner. `None` for a GitLab exclusion (`!path`) or an ownerless
+    /// rule.
     owner: Option<String>,
-    /// Number of owners on the rule. Zero for an exclusion.
+    /// Number of distinct owners on the rule. Zero for an exclusion or an
+    /// ownerless rule.
     owner_count: u32,
     /// Index into `CodeOwners::sections`. `None` before the first header.
     section: Option<usize>,
@@ -90,9 +92,11 @@ struct Section {
 /// The last CODEOWNERS rule that matches a path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RuleMatch<'a> {
-    /// Primary owner. `None` when the rule is a GitLab exclusion (`!path`).
+    /// Primary owner. `None` when the rule is a GitLab exclusion (`!path`) or
+    /// an ownerless rule.
     pub owner: Option<&'a str>,
-    /// Number of owners on the rule. Zero for an exclusion.
+    /// Number of distinct owners on the rule. Zero for an exclusion or an
+    /// ownerless rule.
     pub owner_count: u32,
     /// Pattern text from the file. An exclusion keeps its `!` prefix.
     pub pattern: &'a str,
@@ -188,11 +192,12 @@ impl CodeOwners {
     /// Auto-probe standard CODEOWNERS locations relative to the project root.
     ///
     /// Tries `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS`, `docs/CODEOWNERS`.
-    /// A probe that is a link must resolve to a file inside `root`. A probe
-    /// link that does not resolve there gets a warning, and the search goes
-    /// on with the next location. A dangling link and a link to a file
-    /// outside `root` get the same warning.
-    pub fn discover(root: &Path) -> Result<Self, String> {
+    /// Returns `Ok(None)` when no standard file exists. Returns `Err` when an
+    /// existing file cannot be read or parsed. A probe that is a link must
+    /// resolve to a file inside `root`. A probe link that does not resolve
+    /// there gets a warning, and the search goes on with the next location. A
+    /// dangling link and a link to a file outside `root` get the same warning.
+    pub fn discover_optional(root: &Path) -> Result<Option<Self>, String> {
         for probe in PROBE_PATHS {
             let present = root
                 .join(probe)
@@ -209,7 +214,7 @@ impl CodeOwners {
                 continue;
             }
             match read_project_file(root, Path::new(probe)) {
-                Ok(content) => return Self::parse(&content),
+                Ok(content) => return Self::parse(&content).map(Some),
                 Err(fallow_io::read_guard::ReadRefusal::OutsideRoot { .. }) => {
                     tracing::warn!(
                         "skipping {probe}: it is a link that does not resolve to a file inside the project root"
@@ -219,11 +224,42 @@ impl CodeOwners {
                 Err(refusal) => return Err(refusal.to_string()),
             }
         }
-        Err(format!(
-            "no CODEOWNERS file found (looked for: {}). \
-             Create one of these files or use --group-by directory instead",
-            PROBE_PATHS.join(", ")
-        ))
+        Ok(None)
+    }
+
+    /// Auto-probe standard CODEOWNERS locations relative to the project root.
+    ///
+    /// Tries `CODEOWNERS`, `.github/CODEOWNERS`, `.gitlab/CODEOWNERS`, `docs/CODEOWNERS`.
+    /// Returns an error when no standard CODEOWNERS file exists or when an
+    /// existing file cannot be read or parsed.
+    pub fn discover(root: &Path) -> Result<Self, String> {
+        Self::discover_optional(root)?.ok_or_else(|| {
+            format!(
+                "no CODEOWNERS file found (looked for: {}). \
+                 Create one of these files or use --group-by directory instead",
+                PROBE_PATHS.join(", ")
+            )
+        })
+    }
+
+    /// Load a configured CODEOWNERS file, or auto-discover one when none is
+    /// configured.
+    ///
+    /// Returns `Ok(None)` when no `codeowners` path is configured and no
+    /// standard location inside `root` holds a CODEOWNERS file (a probe link
+    /// that resolves outside `root` logs a warning and is skipped). Returns
+    /// `Err` when a configured path is missing, unreadable, outside the
+    /// project scope, or invalid, or when an auto-discovered file cannot be
+    /// read or parsed.
+    pub fn load_optional(
+        root: &Path,
+        configured: Option<CodeOwnersPath<'_>>,
+    ) -> Result<Option<Self>, String> {
+        if configured.is_some() {
+            Self::load(root, configured).map(Some)
+        } else {
+            Self::discover_optional(root)
+        }
     }
 
     /// Load from a config-specified path, or auto-discover. A discovered
@@ -413,7 +449,7 @@ impl CodeOwnersParser {
     fn add_rule(
         &mut self,
         pattern: String,
-        owner: String,
+        owner: Option<String>,
         owner_count: u32,
         negate: bool,
     ) -> Result<(), String> {
@@ -458,7 +494,7 @@ impl CodeOwnersParser {
             } else {
                 pattern
             },
-            owner: (!negate).then_some(owner),
+            owner,
             owner_count,
             section: self.current_section,
         });
@@ -511,7 +547,7 @@ enum ParsedCodeOwnersLine {
     },
     Rule {
         pattern: String,
-        owner: String,
+        owner: Option<String>,
         owner_count: u32,
         negate: bool,
     },
@@ -537,22 +573,24 @@ fn parse_codeowners_line(line: &str, current_section_owners: &[String]) -> Parse
     if pattern.is_empty() {
         return ParsedCodeOwnersLine::Skip;
     }
-    let inline_owners = owners_text.split_whitespace().collect::<Vec<_>>();
+    let inline_owners = parse_owners(owners_text);
 
     let (owner, owner_count) = if negate {
-        (String::new(), 0)
+        (None, 0)
     } else if let Some(owner) = inline_owners.first() {
         (
-            (*owner).to_string(),
+            Some((*owner).to_string()),
             u32::try_from(inline_owners.len()).unwrap_or(u32::MAX),
         )
     } else if let Some(owner) = current_section_owners.first() {
         (
-            owner.clone(),
+            Some(owner.clone()),
             u32::try_from(current_section_owners.len()).unwrap_or(u32::MAX),
         )
     } else {
-        return ParsedCodeOwnersLine::Skip;
+        // GitHub CODEOWNERS allows an ownerless pattern (such as `/apps/github`)
+        // to clear ownership inherited from earlier broader rules.
+        (None, 0)
     };
 
     ParsedCodeOwnersLine::Rule {
@@ -561,6 +599,23 @@ fn parse_codeowners_line(line: &str, current_section_owners: &[String]) -> Parse
         owner_count,
         negate,
     }
+}
+
+/// Extract distinct owner tokens from the trailing part of a rule or section
+/// header. Stops at the first `#` token (inline comment) and keeps each owner
+/// once in file order, comparing case-insensitively on ASCII.
+fn parse_owners(text: &str) -> Vec<&str> {
+    let mut seen = FxHashSet::default();
+    let mut owners = Vec::new();
+    for token in text.split_whitespace() {
+        if token.starts_with('#') {
+            break;
+        }
+        if seen.insert(token.to_ascii_lowercase()) {
+            owners.push(token);
+        }
+    }
+    owners
 }
 
 /// Split a rule line at the first whitespace that a backslash does not escape.
@@ -621,7 +676,7 @@ fn parse_section_header(line: &str) -> Option<(String, Vec<String>)> {
 
     Some((
         name.to_string(),
-        after.split_whitespace().map(String::from).collect(),
+        parse_owners(after).into_iter().map(String::from).collect(),
     ))
 }
 
@@ -746,11 +801,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_skips_pattern_without_owner() {
-        let content = "*.ts\n*.js @owner\n";
+    fn parse_ownerless_pattern_clears_earlier_owner() {
+        let content = "\
+            /apps/ @octocat\n\
+            /apps/github\n\
+            /apps/commented # intentionally unowned\n\
+            *.js @owner\n\
+        ";
         let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 1);
-        assert_eq!(co.rules[0].owner.as_deref(), Some("@owner"));
+        assert_eq!(co.owner_of(Path::new("apps/other/a.ts")), Some("@octocat"));
+        assert_eq!(co.owner_of(Path::new("apps/github/b.ts")), None);
+        assert_eq!(co.owner_count_of(Path::new("apps/github/b.ts")), Some(0));
+        assert_eq!(co.owner_of(Path::new("apps/commented/c.ts")), None);
+        assert_eq!(co.owner_count_of(Path::new("apps/commented/c.ts")), Some(0));
+        assert_eq!(co.owner_of(Path::new("apps/github/d.js")), Some("@owner"));
     }
 
     #[test]
@@ -1152,9 +1216,10 @@ mod tests {
             bar/\n\
         ";
         let co = CodeOwners::parse(content).unwrap();
-        assert_eq!(co.rules.len(), 1);
+        assert_eq!(co.rules.len(), 2);
         assert_eq!(co.owner_of(Path::new("foo/x.ts")), Some("@team-a"));
         assert_eq!(co.owner_of(Path::new("bar/x.ts")), None);
+        assert_eq!(co.owner_count_of(Path::new("bar/x.ts")), Some(0));
     }
 
     #[test]
@@ -1684,6 +1749,54 @@ src/components/
             section_and_owners(&co, "src/x.ts"),
             (Some("Team"), owner_list(&["@a", "@b"]))
         );
-        assert_eq!(co.owner_count_of(Path::new("src/x.ts")), Some(3));
+        assert_eq!(co.owner_count_of(Path::new("src/x.ts")), Some(2));
+    }
+
+    #[test]
+    fn parse_strips_inline_comments_and_dedups_owners() {
+        let content = "\
+            * @default\n\
+            *.ts @Alice @bob @alice # frontend team\n\
+            *.js @carol #backend\n\
+            *.css # comment only, no owner\n\
+            [Docs] @docs-a @Docs-B @docs-a # docs section\n\
+            docs/ # inherits section defaults\n\
+        ";
+        let co = CodeOwners::parse(content).unwrap();
+        assert_eq!(co.owner_of(Path::new("src/a.ts")), Some("@Alice"));
+        assert_eq!(co.owner_count_of(Path::new("src/a.ts")), Some(2));
+        assert_eq!(co.owner_of(Path::new("src/a.js")), Some("@carol"));
+        assert_eq!(co.owner_count_of(Path::new("src/a.js")), Some(1));
+        assert_eq!(co.owner_of(Path::new("src/a.css")), None);
+        assert_eq!(co.owner_count_of(Path::new("src/a.css")), Some(0));
+        assert_eq!(co.owner_of(Path::new("docs/guide.md")), Some("@docs-a"));
+        assert_eq!(co.owner_count_of(Path::new("docs/guide.md")), Some(2));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tempdir is blocked by Miri isolation")]
+    fn load_optional_distinguishes_absent_from_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        assert!(CodeOwners::load_optional(root, None).unwrap().is_none());
+
+        let missing_cfg = CodeOwners::load_optional(
+            root,
+            Some(CodeOwnersPath {
+                path: "missing/CODEOWNERS",
+                base: root,
+            }),
+        );
+        assert!(missing_cfg.is_err());
+
+        std::fs::create_dir(root.join(".github")).unwrap();
+        std::fs::write(root.join(".github/CODEOWNERS"), "* @team\n").unwrap();
+        let discovered = CodeOwners::load_optional(root, None).unwrap().unwrap();
+        assert_eq!(discovered.owner_count_of(Path::new("src/a.ts")), Some(1));
+
+        let invalid = format!("{} @team\n", "*a".repeat(33));
+        std::fs::write(root.join(".github/CODEOWNERS"), invalid).unwrap();
+        assert!(CodeOwners::load_optional(root, None).is_err());
     }
 }

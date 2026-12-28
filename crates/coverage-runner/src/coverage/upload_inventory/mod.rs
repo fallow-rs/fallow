@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use fallow_config::ResolvedConfig;
 use fallow_cov_protocol::{FunctionIdentity, IdentityResolution, function_identity_id};
 use fallow_engine::churn::{ChurnResult, ChurnTrend, FileChurn, analyze_churn_cached, parse_since};
+use fallow_engine::codeowners::{CodeOwners, CodeOwnersPath};
 use fallow_engine::instrumented_inventory::walk_instrumented_source;
 use fallow_engine::programmatic::AnalysisSession;
 use fallow_engine::source::inventory::{InventoryComplexity, InventoryEntry};
@@ -78,6 +79,10 @@ const INVENTORY_BLOB_VERSION_WITH_ROUTES: u8 = 4;
 /// per-site bound. The attribution records exactly one symbol per site today
 /// (the callee's own name), so this only guards against a future change.
 const MAX_SYMBOLS_PER_CALLER_SITE: usize = 64;
+
+/// Cap on distinct CODEOWNERS owners reported per file in `ownershipByPath`.
+/// Mirrors the server validation bound (`1..=10_000`).
+const MAX_OWNERS_PER_FILE: u32 = 10_000;
 
 /// Git-history window used to compute the per-file churn shipped alongside the
 /// inventory. Matches the default window the local hotspot analysis uses, so
@@ -203,6 +208,7 @@ fn run_inner(
         git_sha: &prepared.git_sha,
         functions: &prepared.functions,
         churn_by_path: prepared.churn_by_path,
+        ownership_by_path: prepared.ownership_by_path,
         caller_edges: prepared.caller_edges.by_callee,
         caller_edge_limits,
         routes: &prepared.routes.routes,
@@ -215,6 +221,7 @@ fn run_inner(
             &prepared.git_sha,
             prepared.path_prefix.as_deref(),
             &prepared.functions,
+            payload.ownership_by_path.len(),
             args.api_endpoint.as_deref(),
         );
         if args.flags.contains(UploadInventoryArgsFlags::WITH_CALLERS) {
@@ -249,6 +256,7 @@ struct PreparedInventory {
     path_prefix: Option<String>,
     functions: Vec<InventoryFunction>,
     churn_by_path: BTreeMap<String, FileChurnPayload>,
+    ownership_by_path: BTreeMap<String, FileOwnershipPayload>,
     caller_edges: CallerEdges,
     routes: InventoryRoutes,
     version: u8,
@@ -305,6 +313,8 @@ fn prepare_inventory_upload(
         )));
     }
 
+    let ownership_by_path = collect_ownership(&config, &functions);
+
     // Importer edges and entry routes are opt-in: building them runs the full
     // static analysis to get the import graph, while the default upload is a
     // fast per-file walk. Best-effort, so a graph-build failure still ships the
@@ -330,6 +340,7 @@ fn prepare_inventory_upload(
         path_prefix,
         functions,
         churn_by_path,
+        ownership_by_path,
         caller_edges,
         routes,
         version,
@@ -530,6 +541,60 @@ fn churn_to_payload(
     out
 }
 
+/// Compute per-file CODEOWNERS owner counts for the emitted inventory files.
+///
+/// Uses the same `filePath` key shape as `functions` and `churnByPath`
+/// (repo-relative POSIX path with `--path-prefix` applied) while matching
+/// CODEOWNERS rules against `identity.file` (repo-relative to `config.root`).
+/// Only owned files (`owner_count >= 1`) appear in the map; unmatched files
+/// and GitLab `!` negated files are omitted so unowned files stay `null` on
+/// the server. Never fails the upload: a missing auto-discovered CODEOWNERS
+/// file is silently omitted, while a missing configured path or a read/parse
+/// error prints a warning to stderr and omits `ownershipByPath`.
+fn collect_ownership(
+    config: &ResolvedConfig,
+    functions: &[InventoryFunction],
+) -> BTreeMap<String, FileOwnershipPayload> {
+    let codeowners = match CodeOwners::load_optional(&config.root, CodeOwnersPath::of(config)) {
+        Ok(Some(codeowners)) => codeowners,
+        Ok(None) => return BTreeMap::new(),
+        Err(err) => {
+            errln!(
+                "{LOG_PREFIX}: {}: skipping CODEOWNERS ownership ({err})",
+                "warning".yellow().bold(),
+            );
+            return BTreeMap::new();
+        }
+    };
+    ownership_to_payload(&codeowners, functions)
+}
+
+fn ownership_to_payload(
+    codeowners: &CodeOwners,
+    functions: &[InventoryFunction],
+) -> BTreeMap<String, FileOwnershipPayload> {
+    let mut out = BTreeMap::new();
+    let mut seen_files = FxHashSet::default();
+    for func in functions {
+        if !seen_files.insert(func.identity.file.as_str()) {
+            continue;
+        }
+        let Some(count) = codeowners.owner_count_of(Path::new(&func.identity.file)) else {
+            continue;
+        };
+        if count == 0 {
+            continue;
+        }
+        out.insert(
+            func.file_path.clone(),
+            FileOwnershipPayload {
+                owner_count: count.min(MAX_OWNERS_PER_FILE),
+            },
+        );
+    }
+    out
+}
+
 /// Validate and normalize the user-supplied `--path-prefix` value.
 ///
 /// Accepts only POSIX-style absolute or rooted prefixes (`/app`,
@@ -658,6 +723,14 @@ struct InventoryRequest<'a> {
     /// non-git uploads keep the exact pre-enrichment wire shape.
     #[serde(rename = "churnByPath", skip_serializing_if = "BTreeMap::is_empty")]
     churn_by_path: BTreeMap<String, FileChurnPayload>,
+    /// Per-file CODEOWNERS owner count keyed by the same `filePath` shape
+    /// `functions` use (repo-relative posix, `--path-prefix` applied). Every
+    /// key is the `filePath` of at least one entry in `functions`. Unmatched
+    /// files and GitLab negation matches (`ownerCount == 0`) are omitted.
+    /// Carries only the count, never usernames or email addresses. Skipped
+    /// entirely when empty.
+    #[serde(rename = "ownershipByPath", skip_serializing_if = "BTreeMap::is_empty")]
+    ownership_by_path: BTreeMap<String, FileOwnershipPayload>,
     /// Importer edges keyed by the callee export's `stable_id` (the SAME value
     /// `functions[].identity.stable_id` carries, so the server joins
     /// stable_id == stable_id). Each entry lists the files that import the
@@ -988,6 +1061,14 @@ impl FileChurnPayload {
     }
 }
 
+/// Wire form of a single file's CODEOWNERS ownership count. Carries only the
+/// distinct owner count (`1..=10_000`), never usernames or email addresses.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+struct FileOwnershipPayload {
+    #[serde(rename = "ownerCount")]
+    owner_count: u32,
+}
+
 #[derive(Debug, Deserialize)]
 struct InventoryResponseData {
     id: String,
@@ -1118,6 +1199,7 @@ fn print_dry_run_summary(
     git_sha: &str,
     path_prefix: Option<&str>,
     functions: &[InventoryFunction],
+    ownership_count: usize,
     endpoint_override: Option<&str>,
 ) {
     let decoded_url = display_endpoint_url(endpoint_override, project_id, "inventory");
@@ -1125,6 +1207,17 @@ fn print_dry_run_summary(
     fallow_output::stdoutln!("  project-id:    {project_id}");
     fallow_output::stdoutln!("  git-sha:       {git_sha}");
     fallow_output::stdoutln!("  functions:     {}", format_count(functions.len()));
+    if ownership_count > 0 {
+        let noun = if ownership_count == 1 {
+            "file"
+        } else {
+            "files"
+        };
+        fallow_output::stdoutln!(
+            "  ownership:     {} {noun} (CODEOWNERS)",
+            format_count(ownership_count),
+        );
+    }
     if let Some(prefix) = path_prefix {
         fallow_output::stdoutln!("  path-prefix:   {prefix}");
     }
