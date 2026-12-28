@@ -19,6 +19,12 @@ verdict, the summary shows `n/a` and names the project. A high precision means t
 without a second look. The ledger does not measure recall. If a rule reports
 no findings, its precision is unknown.
 
+Precision is not outcome value. A rule can report only real findings and still
+not change agent solve rates or engineering outcomes. The separate outcome
+ledger in [`fallow-rs/evals`](https://github.com/fallow-rs/evals) measures
+outcome effects with pre-registered studies and governs defaults in agent
+surfaces.
+
 ## Default security categories
 
 To report a category by default without source evidence, `fallow security`
