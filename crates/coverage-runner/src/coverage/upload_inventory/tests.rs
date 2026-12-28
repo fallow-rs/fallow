@@ -521,6 +521,7 @@ fn request_serializes_v2_version_and_churn_when_present() {
         git_sha: "deadbeef",
         functions: &functions,
         churn_by_path,
+        ownership_by_path: BTreeMap::new(),
         caller_edges: BTreeMap::new(),
         caller_edge_limits: None,
         routes: &[],
@@ -557,6 +558,7 @@ fn request_omits_churn_when_empty() {
         git_sha: "deadbeef",
         functions: &functions,
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges: BTreeMap::new(),
         caller_edge_limits: None,
         routes: &[],
@@ -803,6 +805,7 @@ fn fixture_call_graph_round_trips_through_the_blob() {
         git_sha: "deadbeef",
         functions: &functions,
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges: caller_edges.by_callee,
         caller_edge_limits,
         routes: &[],
@@ -939,6 +942,7 @@ fn caller_edge_limits_are_absent_without_caller_edges() {
         git_sha: "abc",
         functions: &[],
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges: BTreeMap::new(),
         caller_edge_limits: CallerEdges::default().limits(),
         routes: &[],
@@ -956,6 +960,7 @@ fn caller_edges_serialize_as_camel_case_and_skip_when_empty() {
         git_sha: "abc",
         functions: &[],
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges: BTreeMap::new(),
         caller_edge_limits: None,
         routes: &[],
@@ -980,6 +985,7 @@ fn caller_edges_serialize_as_camel_case_and_skip_when_empty() {
         git_sha: "abc",
         functions: &[],
         churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
         caller_edges,
         caller_edge_limits: None,
         routes: &[],
@@ -1202,4 +1208,204 @@ fn include_paths_follow_the_config_glob_rules() {
     // Excludes keep the older rule, where `*` also crosses folders.
     let exclude = PathScope::compile(&[], &["src/*.ts".to_owned()]).expect("scope");
     assert!(!exclude.contains("src/private/a.ts"));
+}
+
+fn project_with_codeowners(codeowners_rel: &str, codeowners_body: &str) -> TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let files = [
+        ("package.json", r#"{"name":"inv"}"#),
+        (
+            "src/owned.ts",
+            "export function ownedOne() { return 1; }\nexport function ownedTwo() { return 2; }\n",
+        ),
+        ("src/multi.ts", "export function multi() { return 3; }\n"),
+        (
+            "src/generated/auto.ts",
+            "export function generated() { return 4; }\n",
+        ),
+        (
+            "other/unowned.ts",
+            "export function unowned() { return 5; }\n",
+        ),
+        (codeowners_rel, codeowners_body),
+    ];
+    for (rel, content) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("create dir");
+        std::fs::write(path, content).expect("write fixture file");
+    }
+    dir
+}
+
+#[test]
+fn ownership_by_path_auto_discovers_and_omits_unowned_or_negated_files() {
+    let project = project_with_codeowners(
+        ".github/CODEOWNERS",
+        "\
+/src/ @team-core # primary team
+/src/multi.ts @Alice @bob @alice # case-insensitive dedup
+!/src/generated/
+/other/unowned.ts
+",
+    );
+    let config = upload_common::load_resolved_config(project.path()).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let scope = PathScope::compile(&[], &[]).expect("scope");
+    let functions = collect_inventory(&session, &scope, None);
+
+    let ownership = collect_ownership(&config, &functions);
+
+    assert_eq!(
+        ownership.get("src/owned.ts"),
+        Some(&FileOwnershipPayload { owner_count: 1 })
+    );
+    assert_eq!(
+        ownership.get("src/multi.ts"),
+        Some(&FileOwnershipPayload { owner_count: 2 })
+    );
+    assert!(
+        !ownership.contains_key("src/generated/auto.ts"),
+        "GitLab negation must omit the file instead of emitting 0"
+    );
+    assert!(
+        !ownership.contains_key("other/unowned.ts"),
+        "ownerless rule must omit the file instead of emitting 0"
+    );
+
+    let request = InventoryRequest {
+        version: INVENTORY_BLOB_VERSION,
+        git_sha: "deadbeef",
+        functions: &functions,
+        churn_by_path: BTreeMap::new(),
+        ownership_by_path: ownership,
+        caller_edges: BTreeMap::new(),
+        caller_edge_limits: None,
+        routes: &[],
+        route_limits: None,
+    };
+    let json = serde_json::to_value(&request).expect("serialize request");
+    assert_eq!(
+        json["ownershipByPath"],
+        serde_json::json!({
+            "src/multi.ts": { "ownerCount": 2 },
+            "src/owned.ts": { "ownerCount": 1 },
+        })
+    );
+}
+
+#[test]
+fn ownership_by_path_uses_path_prefix_and_respects_scope() {
+    let project = project_with_codeowners(
+        ".github/CODEOWNERS",
+        "/src/ @team-a @team-b\n/other/ @team-c\n",
+    );
+    let config = upload_common::load_resolved_config(project.path()).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let scope =
+        PathScope::compile(&["src/**".to_owned()], &["src/multi.ts".to_owned()]).expect("scope");
+    let functions = collect_inventory(&session, &scope, Some("/app"));
+
+    let ownership = collect_ownership(&config, &functions);
+
+    let keys: Vec<&str> = ownership.keys().map(String::as_str).collect();
+    assert_eq!(keys, ["/app/src/generated/auto.ts", "/app/src/owned.ts"]);
+    assert_eq!(
+        ownership.get("/app/src/owned.ts"),
+        Some(&FileOwnershipPayload { owner_count: 2 })
+    );
+}
+
+#[test]
+fn ownership_by_path_uses_configured_codeowners_path() {
+    let project = project_with_codeowners("custom/OWNERS", "* @owner-a @owner-b\n");
+    std::fs::write(
+        project.path().join(".fallowrc.json"),
+        r#"{"codeowners": "custom/OWNERS"}"#,
+    )
+    .expect("write config");
+    let config = upload_common::load_resolved_config(project.path()).expect("config loads");
+    let session = AnalysisSession::from_resolved_config(config.clone()).expect("session");
+    let scope = PathScope::compile(&[], &[]).expect("scope");
+    let functions = collect_inventory(&session, &scope, None);
+
+    let ownership = collect_ownership(&config, &functions);
+    assert_eq!(
+        ownership.get("src/owned.ts"),
+        Some(&FileOwnershipPayload { owner_count: 2 })
+    );
+}
+
+#[test]
+fn ownership_by_path_degrades_gracefully_when_missing_or_malformed() {
+    let scope = PathScope::compile(&[], &[]).expect("scope");
+
+    // Absent auto-discovered CODEOWNERS omits `ownershipByPath`.
+    let no_owners = project_with_one_function();
+    let no_owners_cfg = upload_common::load_resolved_config(no_owners.path()).expect("config");
+    let no_owners_session =
+        AnalysisSession::from_resolved_config(no_owners_cfg.clone()).expect("session");
+    let no_owners_fns = collect_inventory(&no_owners_session, &scope, None);
+    assert!(collect_ownership(&no_owners_cfg, &no_owners_fns).is_empty());
+
+    // Missing configured `codeowners` path warns and still prepares the upload.
+    let missing_cfg = project_with_one_function();
+    std::fs::write(
+        missing_cfg.path().join(".fallowrc.json"),
+        r#"{"codeowners": "does-not-exist/CODEOWNERS"}"#,
+    )
+    .expect("write config");
+    let prepared_missing = prepare_inventory_upload(&dry_run_args(), missing_cfg.path(), &|| {
+        crate::coverage::upload_common::test_run(missing_cfg.path())
+    })
+    .expect("missing configured CODEOWNERS must not fail upload");
+    assert!(prepared_missing.ownership_by_path.is_empty());
+
+    // Malformed CODEOWNERS warns and still prepares the upload.
+    let malformed = project_with_codeowners(
+        ".github/CODEOWNERS",
+        &format!("{} @owner\n", "*a".repeat(33)),
+    );
+    let prepared_malformed = prepare_inventory_upload(&dry_run_args(), malformed.path(), &|| {
+        crate::coverage::upload_common::test_run(malformed.path())
+    })
+    .expect("malformed CODEOWNERS must not fail upload");
+    assert!(prepared_malformed.ownership_by_path.is_empty());
+}
+
+#[test]
+fn ownership_by_path_clamps_owner_count_to_server_bound() {
+    let owners = (0..=MAX_OWNERS_PER_FILE)
+        .map(|i| format!("@owner-{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let codeowners = CodeOwners::parse(&format!("* {owners}\n")).expect("parse");
+    let func = InventoryFunction::from_entry("src/a.ts", "src/a.ts", sample_entry(), None);
+    let ownership = ownership_to_payload(&codeowners, &[func]);
+    assert_eq!(
+        ownership.get("src/a.ts"),
+        Some(&FileOwnershipPayload {
+            owner_count: MAX_OWNERS_PER_FILE,
+        })
+    );
+}
+
+#[test]
+fn request_omits_ownership_by_path_when_empty() {
+    let request = InventoryRequest {
+        version: INVENTORY_BLOB_VERSION,
+        git_sha: "deadbeef",
+        functions: &[],
+        churn_by_path: BTreeMap::new(),
+        ownership_by_path: BTreeMap::new(),
+        caller_edges: BTreeMap::new(),
+        caller_edge_limits: None,
+        routes: &[],
+        route_limits: None,
+    };
+    let json = serde_json::to_value(&request).expect("serialize request");
+    assert!(
+        json.get("ownershipByPath").is_none(),
+        "empty ownershipByPath must be omitted from the wire"
+    );
 }

@@ -2087,6 +2087,13 @@ reader never branches on the version to parse the body.
   keyed by the same `filePath` shape `functions[]` uses. Each key is the
   `filePath` of at least one entry in `functions[]`, so the map never has
   more keys than the inventory has files.
+- **Additive `ownershipByPath`**: optional map keyed by the same `filePath`
+  shape `functions[]` uses. Each entry carries `{ "ownerCount": N }`
+  (`1..=10_000`) from the configured `codeowners` file or auto-discovered from
+  the analysis root, without usernames or email addresses. Unmatched files,
+  ownerless rules, GitLab `!` negated files, and out-of-scope files are
+  omitted. Omitted when no CODEOWNERS file is found, when the file cannot be
+  read or parsed, or when no inventory file has an owner.
 - **Version 3**: adds an optional `callerEdges` map keyed by the callee's
   `identity.stable_id`, each entry listing the importer `file` values and the
   `symbols` they import. Import-edge granularity, not file:line call sites.
