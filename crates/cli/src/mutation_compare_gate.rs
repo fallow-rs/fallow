@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use fallow_output::{
     GateOutcome, GateStatus, MutantResult, MutantStatus, MutantTimeoutCause, MutationCompare,
-    MutationCompareGate, MutationCompareGateIssue, MutationCompareGateReason as Reason,
+    MutationCompareGate, MutationCompareGateBlocker, MutationCompareGateReason as Reason,
     MutationCompareVerdict, MutationPlanFile, ProgrammaticError,
 };
 
@@ -48,7 +48,7 @@ impl<'a> Issues<'a> {
         self.mutants.entry(reason).or_default().insert(id);
     }
 
-    fn into_reasons(self) -> Vec<MutationCompareGateIssue> {
+    fn into_reasons(self) -> Vec<MutationCompareGateBlocker> {
         let owned = |names: BTreeSet<&str>| names.into_iter().map(str::to_owned).collect();
         let files = self
             .files
@@ -58,9 +58,9 @@ impl<'a> Issues<'a> {
             .mutants
             .into_iter()
             .map(|(reason, ids)| (reason, Vec::new(), owned(ids)));
-        let mut reasons: Vec<MutationCompareGateIssue> = files
+        let mut reasons: Vec<MutationCompareGateBlocker> = files
             .chain(mutants)
-            .map(|(reason, files, mutants)| MutationCompareGateIssue {
+            .map(|(reason, files, mutants)| MutationCompareGateBlocker {
                 reason,
                 files,
                 mutants,
@@ -238,7 +238,7 @@ impl Baseline {
 
         let mut reasons = issues.into_reasons();
         if previously_detected == 0 && reasons.is_empty() {
-            reasons.push(MutationCompareGateIssue {
+            reasons.push(MutationCompareGateBlocker {
                 reason: Reason::NoDetectedMutant,
                 files: Vec::new(),
                 mutants: Vec::new(),
@@ -298,7 +298,7 @@ fn named(names: &[String]) -> String {
 }
 
 /// What a reason says about the two runs.
-fn cause(issue: &MutationCompareGateIssue) -> String {
+fn cause(issue: &MutationCompareGateBlocker) -> String {
     let files = || count(issue.files.len(), "file");
     let mutants = || count(issue.mutants.len(), "mutant");
     let (text, names) = match issue.reason {

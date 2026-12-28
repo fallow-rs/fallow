@@ -52,7 +52,7 @@ pub enum MutationCompareGateReason {
 /// One reason with the files or the mutants that it applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct MutationCompareGateIssue {
+pub struct MutationCompareGateBlocker {
     /// Why the compare gives no verdict.
     pub reason: MutationCompareGateReason,
     /// The project-root-relative paths of the files, sorted. Absent when the
@@ -74,5 +74,5 @@ pub struct MutationCompareGate {
     /// The number of mutants that the saved report detects.
     pub previously_detected: usize,
     /// Why the verdict is `incomplete`. Empty for each other verdict.
-    pub reasons: Vec<MutationCompareGateIssue>,
+    pub reasons: Vec<MutationCompareGateBlocker>,
 }

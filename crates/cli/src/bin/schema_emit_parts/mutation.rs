@@ -106,7 +106,7 @@ pub const MUTATION_DEFINITION_NAMES: &[&str] = &[
     "MutationCompareMutant",
     "MutationCompareChange",
     "MutationCompareGate",
-    "MutationCompareGateIssue",
+    "MutationCompareGateBlocker",
     "MutationCompareGateReason",
     "MutationCompareVerdict",
 ];

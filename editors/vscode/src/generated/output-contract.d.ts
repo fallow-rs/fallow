@@ -29190,12 +29190,12 @@ previously_detected: number
 /**
  * Why the verdict is `incomplete`. Empty for each other verdict.
  */
-reasons: MutationCompareGateIssue[]
+reasons: MutationCompareGateBlocker[]
 }
 /**
  * One reason with the files or the mutants that it applies to.
  */
-export interface MutationCompareGateIssue {
+export interface MutationCompareGateBlocker {
 reason: MutationCompareGateReason
 /**
  * The project-root-relative paths of the files, sorted. Absent when the

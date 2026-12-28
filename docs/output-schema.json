@@ -56011,7 +56011,7 @@
         "reasons": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/MutationCompareGateIssue"
+            "$ref": "#/definitions/MutationCompareGateBlocker"
           },
           "description": "Why the verdict is `incomplete`. Empty for each other verdict."
         }
@@ -56023,7 +56023,7 @@
       ],
       "description": "The verdict of `--fail-on-regression`."
     },
-    "MutationCompareGateIssue": {
+    "MutationCompareGateBlocker": {
       "type": "object",
       "properties": {
         "reason": {

@@ -159,7 +159,7 @@ pub use mutation_claims::{
 };
 mod mutation_compare_gate;
 pub use mutation_compare_gate::{
-    MutationCompareGate, MutationCompareGateIssue, MutationCompareGateReason,
+    MutationCompareGate, MutationCompareGateBlocker, MutationCompareGateReason,
     MutationCompareVerdict,
 };
 mod mutation_laws;
