@@ -5,6 +5,7 @@ Thank you to everyone who contributes code, bug reports and ideas.
 This list includes commit contributors and authors of open and closed issues and pull requests. It is updated daily. Bots and deleted accounts are excluded.
 
 - [1abdala](https://github.com/1abdala)
+- [abrahamguo](https://github.com/abrahamguo)
 - [AceCodePt](https://github.com/AceCodePt)
 - [Ados12](https://github.com/Ados12)
 - [adrianschmidt](https://github.com/adrianschmidt)
@@ -219,6 +220,7 @@ This list includes commit contributors and authors of open and closed issues and
 - [SarcevicAntonio](https://github.com/SarcevicAntonio)
 - [sdalonzo](https://github.com/sdalonzo)
 - [selfagency](https://github.com/selfagency)
+- [semih-aydin](https://github.com/semih-aydin)
 - [sgaabdu4](https://github.com/sgaabdu4)
 - [sh4869221b](https://github.com/sh4869221b)
 - [shanepadgett](https://github.com/shanepadgett)
