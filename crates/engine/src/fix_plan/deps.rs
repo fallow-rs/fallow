@@ -149,15 +149,11 @@ fn process_package_dependency_removals(
         }
         let package_name = removal.package_name;
         let location = removal.location;
-        let specifier = parsed
-            .get(location)
-            .and_then(|section| section.get(package_name))
-            .and_then(serde_json::Value::as_str);
         if !properties.is_empty()
             && let Some(kept) = Kept::reason(
                 input.root,
                 &removal.in_package(input.root, pkg_path),
-                specifier,
+                &parsed,
                 patches,
                 &scripts,
             )
@@ -389,10 +385,32 @@ impl Kept {
     fn reason(
         root: &Path,
         removal: &Removal<'_>,
-        specifier: Option<&str>,
+        manifest: &serde_json::Value,
         patches: &Patches,
         scripts: &PackageScripts,
     ) -> Option<Self> {
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            let bundled = match manifest.get(field) {
+                Some(serde_json::Value::Bool(true)) => removal.section == "dependencies",
+                Some(serde_json::Value::Array(names)) => {
+                    names.iter().any(|name| name == removal.name)
+                }
+                Some(serde_json::Value::Object(names)) => names.contains_key(removal.name),
+                _ => false,
+            };
+            if bundled {
+                return Some(Self {
+                    message: format!("`{field}` includes this package in the npm bundle"),
+                    help: format!(
+                        "The `{field}` field includes this package in the npm bundle. Check the bundle before you remove the dependency."
+                    ),
+                });
+            }
+        }
+        let specifier = manifest
+            .get(removal.section)
+            .and_then(|section| section.get(removal.name))
+            .and_then(serde_json::Value::as_str);
         if let Some(patch) = patches.needing(removal, specifier) {
             return Some(Self::for_patch(root, &patch));
         }
@@ -850,6 +868,34 @@ mod tests {
     }
 
     #[test]
+    fn bundled_dependency_is_kept() {
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            for (value, bundled) in [
+                (serde_json::json!(["other", "left-pad"]), true),
+                (serde_json::json!({"left-pad": "1.3.0"}), true),
+                (serde_json::json!(true), true),
+                (serde_json::json!(["other"]), false),
+                (serde_json::json!(false), false),
+            ] {
+                let manifest = serde_json::json!({
+                    "dependencies": {"left-pad": "1.3.0", "other": "1.0.0"},
+                    field: value,
+                })
+                .to_string();
+                let (fix, removed) =
+                    fix_one_dependency("left-pad", &manifest, None, OutputFormat::Json);
+                assert_eq!(removed, !bundled, "{manifest}: {fix}");
+                if bundled {
+                    assert_eq!(fix["skipped"], true);
+                    assert_eq!(fix["applied"], false);
+                    assert_eq!(fix["skip_reason"], "low_confidence_off_graph");
+                    assert!(fix["help"].as_str().unwrap().contains(field));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_dependency_whose_binary_a_script_names_is_withheld() {
         for (package, specifier, script, installed) in [
             (
@@ -1259,7 +1305,7 @@ mod tests {
         let pkg_path = root.join("package.json");
         std::fs::write(
             &pkg_path,
-            r#"{"devDependencies": {"jest": "^29.0.0", "vitest": "^1.0.0"}}"#,
+            r#"{"bundleDependencies": true, "devDependencies": {"jest": "^29.0.0", "vitest": "^1.0.0"}}"#,
         )
         .unwrap();
 
