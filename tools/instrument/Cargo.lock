@@ -155,7 +155,7 @@ checksum = "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e"
 
 [[package]]
 name = "fallow-instrument-node"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fallow_wall_time",
  "napi",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "fallow_wall_time"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -747,9 +747,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_instrument"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecc42a418b29d94d9296b828402c343981f9d31dedba8c40b523403f2381a215"
+checksum = "238a577a69e102ec2cc0eb97ff43fe087dc41aa47b118bdd7bca50fe859e1441"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -764,14 +764,15 @@ dependencies = [
  "oxc_span",
  "oxc_transformer",
  "oxc_traverse",
+ "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "oxc_coverage_source_maps"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "709aa2951abbe1e17983b234fedcbc137f991885793ebd6cefc970f9270f910c"
+checksum = "a5e438571d8a9a05acca4e1bf50e132c234d373b8ec17e3649c4bcc12ab0e935"
 dependencies = [
  "oxc_coverage_types",
  "serde_json",
@@ -781,9 +782,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_transform"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddd86e1893c35bdf952fd10b3300cc35ba8941e497b6235f8a536c3f77bad675"
+checksum = "1183bd2f00771fc9464d5a2283cbdd7d5f56bf1c12591e0d9e4f3cc00e4ff509"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -796,9 +797,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_types"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e67aa3a84c373ac78db35421a3791829cfd711af5e9252660105cc468ee55a37"
+checksum = "7a3fbbb65292d805a1412bac2ea76af38c22ca780ce1dbc0d2b09a9a6111e33d"
 dependencies = [
  "rustc-hash",
  "serde",
@@ -807,9 +808,9 @@ dependencies = [
 
 [[package]]
 name = "oxc_coverage_v8"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f134da19d8f18cf0dea54c7398f90d6656b78af29e56d511fcd8255914805768"
+checksum = "1949e83f8ae6d03f3c0c1a923a4599f0a6c324b3e65341c46e42e4ae35bf8752"
 dependencies = [
  "oxc_coverage_types",
  "rustc-hash",

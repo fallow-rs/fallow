@@ -75,8 +75,8 @@ mod wall_time;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use oxc_coverage_instrument::{
-    InstrumentOptions, InstrumentProgramResult, InstrumentResult, instrument_program_with,
-    instrument_with,
+    CoverageMapStorage, InstrumentOptions, InstrumentProgramResult, InstrumentResult,
+    instrument_program_with, instrument_with,
 };
 use oxc_semantic::Scoping;
 
@@ -94,6 +94,8 @@ pub use crate::wall_time::{WALL_TIME_VARIABLE, WallTimeOptions};
 ///
 /// - [`WallTimeError::InvalidSampleRate`] if `wall_time` has a non-finite rate,
 ///   a rate outside `(0.0, 1.0]`, or a rounded stride larger than `i32::MAX`
+/// - [`WallTimeError::ExternalCoverageMapStorage`] if `wall_time` is set and
+///   `options.coverage_map_storage` is [`CoverageMapStorage::External`]
 /// - [`WallTimeError::Instrument`] for each error of the instrumenter
 pub fn instrument(
     source: &str,
@@ -107,6 +109,9 @@ pub fn instrument(
         )?);
     };
     let pass = WallTimePass::new(wall_time)?;
+    if options.coverage_map_storage == CoverageMapStorage::External {
+        return Err(WallTimeError::ExternalCoverageMapStorage);
+    }
     let allocator = Allocator::default();
     Ok(instrument_with(
         &allocator, source, filename, options, pass,
@@ -136,6 +141,8 @@ pub struct SourceFile<'s> {
 ///
 /// - [`WallTimeError::InvalidSampleRate`] when `wall_time` has an invalid
 ///   sample rate
+/// - [`WallTimeError::ExternalCoverageMapStorage`] when
+///   `options.coverage_map_storage` is [`CoverageMapStorage::External`]
 /// - [`WallTimeError::Instrument`] for each error of the instrumenter
 pub fn instrument_program<'a>(
     allocator: &'a Allocator,
@@ -146,6 +153,9 @@ pub fn instrument_program<'a>(
     wall_time: WallTimeOptions,
 ) -> Result<InstrumentProgramResult, WallTimeError> {
     let pass = WallTimePass::new(wall_time)?;
+    if options.coverage_map_storage == CoverageMapStorage::External {
+        return Err(WallTimeError::ExternalCoverageMapStorage);
+    }
     Ok(instrument_program_with(
         allocator,
         program,
@@ -155,4 +165,89 @@ pub fn instrument_program<'a>(
         options,
         pass,
     )?)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "tests use expect to keep fixture setup concise"
+)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_coverage_instrument::{CounterSet, CoverageMapStorage, InstrumentOptions};
+    use oxc_parser::Parser;
+    use oxc_semantic::SemanticBuilder;
+    use oxc_span::SourceType;
+
+    use super::{SourceFile, WallTimeError, WallTimeOptions, instrument, instrument_program};
+
+    #[test]
+    fn instrument_rejects_wall_time_with_external_storage() {
+        let options =
+            InstrumentOptions::default().with_coverage_map_storage(CoverageMapStorage::External);
+        let err = instrument(
+            "function f() { return 1; }",
+            "a.js",
+            &options,
+            Some(WallTimeOptions::default()),
+        )
+        .expect_err("wallTime requires inline coverageMapStorage");
+        assert!(matches!(err, WallTimeError::ExternalCoverageMapStorage));
+        assert!(err.to_string().contains("coverageMapStorage: 'external'"));
+    }
+
+    #[test]
+    fn instrument_allows_external_storage_without_wall_time() {
+        let options =
+            InstrumentOptions::default().with_coverage_map_storage(CoverageMapStorage::External);
+        let result = instrument("function f() { return 1; }", "a.js", &options, None)
+            .expect("external storage works without wallTime");
+        assert!(!result.coverage_hash.is_empty());
+        assert!(!result.code.contains("__fallow_wall_time__"));
+    }
+
+    #[test]
+    fn instrument_program_rejects_external_storage() {
+        let source = "function f() { return 1; }";
+        let allocator = Allocator::default();
+        let mut parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty());
+        let scoping = SemanticBuilder::new()
+            .build(&parsed.program)
+            .semantic
+            .into_scoping();
+        let options =
+            InstrumentOptions::default().with_coverage_map_storage(CoverageMapStorage::External);
+        let err = instrument_program(
+            &allocator,
+            &mut parsed.program,
+            scoping,
+            SourceFile {
+                text: source,
+                filename: "a.js",
+            },
+            &options,
+            WallTimeOptions::default(),
+        )
+        .expect_err("instrument_program rejects external storage");
+        assert!(matches!(err, WallTimeError::ExternalCoverageMapStorage));
+    }
+
+    #[test]
+    fn instrument_allows_wall_time_with_function_counters_and_inline_storage() {
+        let options = InstrumentOptions::default()
+            .with_counters(CounterSet::Functions)
+            .with_coverage_map_storage(CoverageMapStorage::Inline);
+        let result = instrument(
+            "function f(x) { return x ? 1 : 2; }",
+            "a.js",
+            &options,
+            Some(WallTimeOptions::new(1.0)),
+        )
+        .expect("wallTime works with function counters and inline storage");
+        assert!(result.code.contains("__fallow_wall_time__"));
+        assert!(result.coverage_map.statement_map.is_empty());
+        assert!(result.coverage_map.branch_map.is_empty());
+        assert_eq!(result.coverage_map.fn_map.len(), 1);
+    }
 }

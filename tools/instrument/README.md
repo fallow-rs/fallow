@@ -10,9 +10,9 @@ need coverage without wall-time sampling, or when you need its adapters,
 reports, remap functions, or WebAssembly.
 
 `instrument` accepts each option of `instrument` in `oxc-coverage-instrument`
-0.25.0, plus `wallTime`. Without `wallTime`, the code, the coverage map, and
-the source map are byte-identical to the output of `oxc-coverage-instrument`
-0.25.0.
+0.26.0, plus `wallTime`. Without `wallTime`, the code, the coverage map, the
+coverage hash, and the source map are byte-identical to the output of
+`oxc-coverage-instrument` 0.26.0.
 
 ## Install
 
@@ -32,23 +32,29 @@ There is no WebAssembly build.
 ```js
 import { instrument } from "@fallow-cli/instrument";
 
-const { code, coverageMap, sourceMap } = instrument(source, "/repo/src/cart.ts", {
-  sourceMap: true,
-  stripTypescript: true,
-  wallTime: { sampleRate: 0.01 },
-});
+const { code, coverageMap, coverageHash, sourceMap } = instrument(
+  source,
+  "/repo/src/cart.ts",
+  {
+    sourceMap: true,
+    stripTypescript: true,
+    wallTime: { sampleRate: 0.01 },
+  },
+);
 ```
 
-The package exports the functions `instrument(source, filename, options?)` and
-`coreVersion()`. It also exports the enums `CompatProfile` and
+The package exports the functions `instrument(source, filename, options?)`,
+`applyCounters(coverageMap, coverageHash, counters)`, and `coreVersion()`. It
+also exports the enums `CompatProfile`, `CounterSet`, `CoverageMapStorage`, and
 `InstrumentSourceType`, and the string `__napiBindingTarget`, which the
 generated loader sets. The interfaces in `index.d.ts`, for example
 `InstrumentOptions` and `InstrumentResult`, exist as types only.
 
-`coverageMap` and `sourceMap` are JSON strings. `index.d.ts` describes each
-option. The `wallTime` option accepts `boolean | { sampleRate?: number }`. An
-unknown option is an error. A property with the value `undefined` counts as
-absent.
+`coverageMap` and `sourceMap` are JSON strings. `coverageHash` is the hash that
+the instrumented code stores as `hash` on the runtime coverage object.
+`index.d.ts` describes each option. The `wallTime` option accepts
+`boolean | { sampleRate?: number }`. An unknown option is an error. A property
+with the value `undefined` counts as absent.
 
 At runtime, sampled calls write wall-time totals to
 `globalThis.__fallow_wall_time__`. `@fallow-cli/beacon` reads this data when you
@@ -88,6 +94,45 @@ if (version !== coreVersion()) {
   throw new Error(`oxc-coverage-instrument ${version} does not match ${coreVersion()}`);
 }
 ```
+
+## Compact browser coverage
+
+Two options reduce the size of instrumented browser bundles:
+
+- `counters`: `'all'` (default) adds statement, function, and branch counters.
+  `'functions'` adds function counters only and leaves `statementMap`,
+  `branchMap`, `s`, and `b` empty. Combining `counters: 'functions'` with
+  `reportLogic: true` or `trackOptionalChainBranches: true` is an error.
+- `coverageMapStorage`: `'inline'` (default) embeds the full coverage map in
+  the instrumented code. `'external'` emits only `path`, `hash`, and the
+  counters into `globalThis.__coverage__[path]`. Keep `coverageMap` and
+  `coverageHash` from the `instrument` result.
+
+Use `applyCounters(coverageMap, coverageHash, counters)` to turn a runtime
+external counter object back into an Istanbul `FileCoverage` JSON string:
+
+```js
+import { applyCounters, instrument } from "@fallow-cli/instrument";
+
+const { code, coverageMap, coverageHash } = instrument(source, "/repo/src/cart.ts", {
+  counters: "functions",
+  coverageMapStorage: "external",
+  stripTypescript: true,
+});
+
+// After running `code`, serialize `globalThis.__coverage__["/repo/src/cart.ts"]`.
+const fileCoverageJson = applyCounters(coverageMap, coverageHash, countersJson);
+```
+
+`applyCounters` rejects a mismatched `hash`, a mismatched `path`, a missing `f`
+array, or a counter count that does not match `coverageMap`. It replaces the
+counts on `coverageMap`. To combine several runtime objects for one file, call
+`applyCounters` once per object and merge the resulting maps (for example with
+`mergeCoverageMaps` from `oxc-coverage-instrument`).
+
+`wallTime` cannot be combined with `coverageMapStorage: 'external'`, because
+wall-time readers need `fnMap` at runtime. `wallTime` works with
+`counters: 'functions'` when `coverageMapStorage` is `'inline'`.
 
 ## Wall-time sampling
 

@@ -86,6 +86,10 @@ test("an invalid call gives the error of oxc-coverage-instrument", () => {
     { emitDecoratorMetadata: true },
     { sourceType: "json" },
     { sourceMap: "yes" },
+    { counters: "statements" },
+    { coverageMapStorage: "memory" },
+    { counters: "functions", trackOptionalChainBranches: true },
+    { counters: "functions", reportLogic: true },
     "options",
     3,
   ].map((options) => [SOURCE, "a.js", options]);
@@ -100,6 +104,23 @@ test("an invalid call gives the error of oxc-coverage-instrument", () => {
       expected,
       label,
     );
+  }
+});
+
+test("wallTime rejects coverageMapStorage: 'external'", () => {
+  for (const wallTime of [true, {}, { sampleRate: 1 }]) {
+    assert.throws(
+      () => instrument(SOURCE, "a.js", { coverageMapStorage: "external", wallTime }),
+      {
+        code: "InvalidArg",
+        message: /wallTime cannot be combined with coverageMapStorage: 'external'/u,
+      },
+      JSON.stringify(wallTime),
+    );
+  }
+  for (const wallTime of [false, null, undefined]) {
+    const result = instrument(SOURCE, "a.js", { coverageMapStorage: "external", wallTime });
+    assert.equal(result.code.includes("__fallow_wall_time__"), false, String(wallTime));
   }
 });
 

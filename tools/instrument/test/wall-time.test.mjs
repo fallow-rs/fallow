@@ -114,13 +114,52 @@ test("each helper has the name of the coverage function and a fixed suffix", () 
 });
 
 test("wallTime preserves the coverage map across all shared sources", () => {
-  for (const source of sources) {
-    const baseOptions = { sourceMap: true, stripTypescript: source.typescript === true };
-    const withoutWallTime = instrument(source.text, source.name, baseOptions);
-    const withWallTime = instrument(source.text, source.name, {
-      ...baseOptions,
-      wallTime: { sampleRate: 0.5 },
-    });
-    assert.equal(withWallTime.coverageMap, withoutWallTime.coverageMap, source.name);
+  for (const counters of ["all", "functions"]) {
+    for (const source of sources) {
+      const baseOptions = {
+        counters,
+        sourceMap: true,
+        stripTypescript: source.typescript === true,
+      };
+      const withoutWallTime = instrument(source.text, source.name, baseOptions);
+      const withWallTime = instrument(source.text, source.name, {
+        ...baseOptions,
+        wallTime: { sampleRate: 0.5 },
+      });
+      assert.equal(withWallTime.coverageMap, withoutWallTime.coverageMap, source.name);
+      assert.equal(withWallTime.coverageHash, withoutWallTime.coverageHash, source.name);
+    }
   }
+});
+
+test("wallTime works with function counters and inline storage", async () => {
+  const filename = "/repo/src/fn-only.js";
+  const { coverage, store } = await run(filename, {
+    counters: "functions",
+    coverageMapStorage: "inline",
+    wallTime: { sampleRate: 1 },
+  });
+
+  const cov = coverage[filename];
+  assert.deepEqual(cov.statementMap, {});
+  assert.deepEqual(cov.branchMap, {});
+  assert.deepEqual(cov.s, {});
+  assert.deepEqual(cov.b, {});
+
+  const entry = store[filename];
+  assert.equal(entry.path, cov.path);
+  assert.equal(entry.hash, cov.hash);
+  const samplesByName = Object.fromEntries(
+    Object.entries(entry.f).map(([id, timing]) => [cov.fnMap[id].name, timing.samples]),
+  );
+  assert.deepEqual(samplesByName, {
+    sync: 6,
+    outer: 1,
+    fail: 1,
+    promised: 1,
+    guarded: 1,
+    awaited: 1,
+    iterated: 1,
+    run: 1,
+  });
 });

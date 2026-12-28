@@ -7,7 +7,8 @@ use fallow_wall_time::WallTimeOptions as CoreWallTimeOptions;
 use napi::bindgen_prelude::Either;
 use napi_derive::napi;
 use oxc_coverage_instrument::{
-    CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, InputSourceMap,
+    CompatProfile as CoreCompatProfile, CounterSet as CoreCounterSet,
+    CoverageMapStorage as CoreCoverageMapStorage, DecoratorMode, InputMapCoverage, InputSourceMap,
     InstrumentSourceType as CoreInstrumentSourceType, RangeEnds, TypeScriptOptions,
 };
 
@@ -60,6 +61,46 @@ impl From<InstrumentSourceType> for CoreInstrumentSourceType {
     }
 }
 
+/// The counters that the instrumenter adds to the code.
+#[napi(string_enum = "lowercase")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CounterSet {
+    /// Statement, function and branch counters.
+    All,
+    /// Function counters only.
+    Functions,
+}
+
+impl From<CounterSet> for CoreCounterSet {
+    fn from(counters: CounterSet) -> Self {
+        match counters {
+            CounterSet::All => Self::All,
+            CounterSet::Functions => Self::Functions,
+        }
+    }
+}
+
+/// Where the instrumented code gets `statementMap`, `fnMap` and `branchMap`.
+#[napi(string_enum = "lowercase")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CoverageMapStorage {
+    /// The code has the full coverage map.
+    Inline,
+    /// The code has the counters only.
+    External,
+}
+
+impl From<CoverageMapStorage> for CoreCoverageMapStorage {
+    fn from(storage: CoverageMapStorage) -> Self {
+        match storage {
+            CoverageMapStorage::Inline => Self::Inline,
+            CoverageMapStorage::External => Self::External,
+        }
+    }
+}
+
 /// Options for the instrument function.
 #[napi(object)]
 #[derive(serde::Deserialize)]
@@ -82,7 +123,9 @@ pub struct InstrumentOptions {
     ///
     /// The returned `coverageMap`, and the `__coverage__` object baked into the
     /// instrumented `code`, carry original-source positions, are keyed by the
-    /// original source path, and embed no `inputSourceMap`.
+    /// original source path, and embed no `inputSourceMap`. With
+    /// `coverageMapStorage: 'external'`, the `__coverage__` object has the
+    /// original path and the counters, and no positions.
     ///
     /// A coverage point whose positions have no mapping in `inputSourceMap` is
     /// not instrumented at all: it gets neither a `statementMap` / `fnMap` /
@@ -190,6 +233,31 @@ pub struct InstrumentOptions {
     ///
     /// Defaults to `false`.
     pub if_consequent_location: Option<bool>,
+    /// The counters to add.
+    ///
+    /// - `'all'`: statement, function and branch counters.
+    /// - `'functions'`: function counters only. `statementMap`, `branchMap`, `s`
+    ///   and `b` of the coverage map are empty. `fnMap` is equal to that of
+    ///   `'all'`, except for some input source maps with several sources that
+    ///   `composeInputSourceMap` composes.
+    ///
+    /// `'functions'` with `reportLogic: true` or
+    /// `trackOptionalChainBranches: true` is an error, because these options
+    /// need branch counters.
+    ///
+    /// Defaults to `'all'`.
+    #[napi(ts_type = "CounterSet | `${CounterSet}`")]
+    pub counters: Option<CounterSet>,
+    /// Where the code gets `statementMap`, `fnMap` and `branchMap`.
+    ///
+    /// - `'inline'`: the code has the full coverage map.
+    /// - `'external'`: the code has the counters only, in arrays whose index is
+    ///   the counter id. Keep `coverageMap` and `coverageHash` of the result. No
+    ///   Istanbul tool can read the runtime object without them.
+    ///
+    /// Defaults to `'inline'`.
+    #[napi(ts_type = "CoverageMapStorage | `${CoverageMapStorage}`")]
+    pub coverage_map_storage: Option<CoverageMapStorage>,
     /// Opt-in per-function wall-time instrumentation.
     ///
     /// Pass `true` to enable with the default sample rate (`0.01`, 1 in 100
@@ -198,6 +266,9 @@ pub struct InstrumentOptions {
     ///
     /// Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
     /// keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
+    ///
+    /// Cannot be combined with `coverageMapStorage: 'external'`, because
+    /// wall-time readers need `fnMap` at runtime.
     ///
     /// A sampled call of a non-async function that returns a plain `Promise`
     /// can return a new promise.
@@ -319,6 +390,26 @@ pub fn core_instrument_options_from(
         metadata,
         options.strict_null_checks.unwrap_or(true),
     )?;
+    let counters = options.counters.map_or_default(CoreCounterSet::from);
+    // The Rust option is `true` by default, so only this layer sees whether the
+    // caller asked for these branches.
+    if counters == CoreCounterSet::Functions && options.track_optional_chain_branches == Some(true)
+    {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            "trackOptionalChainBranches: true needs branch counters, and counters: 'functions' has none",
+        ));
+    }
+    let coverage_map_storage = options
+        .coverage_map_storage
+        .map_or_default(CoreCoverageMapStorage::from);
+    let wall_time = wall_time_options_from(options.wall_time)?;
+    if wall_time.is_some() && coverage_map_storage == CoreCoverageMapStorage::External {
+        return Err(napi::Error::new(
+            napi::Status::InvalidArg,
+            "wallTime cannot be combined with coverageMapStorage: 'external' because wall-time readers need fnMap at runtime",
+        ));
+    }
     let typescript = options
         .strip_typescript
         .unwrap_or(false)
@@ -351,8 +442,10 @@ pub fn core_instrument_options_from(
         .with_ignore_class_methods(options.ignore_class_methods.unwrap_or_default())
         .with_typescript(typescript)
         .with_name_callback_arguments(options.name_callback_arguments.unwrap_or(false))
-        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false));
-    Ok((core, wall_time_options_from(options.wall_time)?))
+        .with_if_consequent_location(options.if_consequent_location.unwrap_or(false))
+        .with_counters(counters)
+        .with_coverage_map_storage(coverage_map_storage);
+    Ok((core, wall_time))
 }
 
 fn wall_time_options_from(
@@ -391,11 +484,13 @@ fn wall_time_options_from(
 #[cfg(test)]
 mod tests {
     use oxc_coverage_instrument::{
-        CompatProfile as CoreCompatProfile, DecoratorMode, InputMapCoverage, RangeEnds,
+        CompatProfile as CoreCompatProfile, CounterSet as CoreCounterSet,
+        CoverageMapStorage as CoreCoverageMapStorage, DecoratorMode, InputMapCoverage, RangeEnds,
     };
 
     use super::{
-        CompatProfile, InstrumentOptions, core_instrument_options_from, decorator_mode_from_flags,
+        CompatProfile, CounterSet, CoverageMapStorage, Either, InstrumentOptions,
+        core_instrument_options_from, decorator_mode_from_flags,
     };
 
     fn empty_options() -> InstrumentOptions {
@@ -416,6 +511,8 @@ mod tests {
             strict_null_checks: None,
             name_callback_arguments: None,
             if_consequent_location: None,
+            counters: None,
+            coverage_map_storage: None,
             wall_time: None,
         }
     }
@@ -452,6 +549,8 @@ mod tests {
         assert!(wall_time.is_none());
         assert!(!opts.name_callback_arguments);
         assert!(!opts.if_consequent_location);
+        assert_eq!(opts.counters, CoreCounterSet::All);
+        assert_eq!(opts.coverage_map_storage, CoreCoverageMapStorage::Inline);
     }
 
     #[test]
@@ -536,5 +635,58 @@ mod tests {
             err.to_string(),
             "InvalidArg, emitDecoratorMetadata: true requires experimentalDecorators: true",
         );
+    }
+
+    #[test]
+    fn core_options_map_compact_coverage_flags() {
+        let mut input = empty_options();
+        input.counters = Some(CounterSet::Functions);
+        input.coverage_map_storage = Some(CoverageMapStorage::External);
+
+        let (opts, wall_time) = core_instrument_options_from(Some(input)).expect("mapped options");
+        assert_eq!(opts.counters, CoreCounterSet::Functions);
+        assert_eq!(opts.coverage_map_storage, CoreCoverageMapStorage::External);
+        assert!(wall_time.is_none());
+    }
+
+    #[test]
+    fn core_options_reject_optional_chain_branches_with_function_counters() {
+        let mut input = empty_options();
+        input.counters = Some(CounterSet::Functions);
+        input.track_optional_chain_branches = Some(true);
+
+        let err = core_instrument_options_from(Some(input))
+            .expect_err("optional-chain branches require branch counters");
+        assert_eq!(
+            err.to_string(),
+            "InvalidArg, trackOptionalChainBranches: true needs branch counters, and counters: 'functions' has none",
+        );
+    }
+
+    #[test]
+    fn core_options_reject_wall_time_with_external_storage() {
+        let mut input = empty_options();
+        input.coverage_map_storage = Some(CoverageMapStorage::External);
+        input.wall_time = Some(Either::A(true));
+
+        let err = core_instrument_options_from(Some(input))
+            .expect_err("wallTime requires inline coverageMapStorage");
+        assert_eq!(
+            err.to_string(),
+            "InvalidArg, wallTime cannot be combined with coverageMapStorage: 'external' because wall-time readers need fnMap at runtime",
+        );
+    }
+
+    #[test]
+    fn core_options_allow_wall_time_with_function_counters_and_inline_storage() {
+        let mut input = empty_options();
+        input.counters = Some(CounterSet::Functions);
+        input.coverage_map_storage = Some(CoverageMapStorage::Inline);
+        input.wall_time = Some(Either::A(true));
+
+        let (opts, wall_time) = core_instrument_options_from(Some(input)).expect("valid options");
+        assert_eq!(opts.counters, CoreCounterSet::Functions);
+        assert_eq!(opts.coverage_map_storage, CoreCoverageMapStorage::Inline);
+        assert!(wall_time.is_some());
     }
 }

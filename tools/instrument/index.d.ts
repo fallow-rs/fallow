@@ -9,6 +9,30 @@
  */
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
+/**
+ * Set the counts of a runtime coverage object on the coverage map of the same
+ * `instrument` call.
+ *
+ * `coverage_map` and `coverage_hash` are `coverageMap` and `coverageHash` of
+ * the result. `counters` is the JSON text of the object that the code of
+ * `coverageMapStorage: 'external'` keeps in `__coverage__[path]`. The return
+ * value is the JSON text of one Istanbul `FileCoverage`.
+ *
+ * The counts replace those of `coverage_map`. For two runtime objects of one
+ * file, call this function for each object, then merge the resulting maps.
+ *
+ * A count above `4294967295` becomes `4294967295`.
+ *
+ * # Errors
+ *
+ * Returns an error if:
+ *   * `coverage_map` is not an Istanbul `FileCoverage`
+ *   * `counters` is not a runtime object of the external mode
+ *   * the `hash` or the `path` of `counters` belongs to another map
+ *   * the number of counters or of branch arms differs from the map
+ */
+export declare function applyCounters(coverageMap: string, coverageHash: string, counters: string): string
+
 /** Compatibility preset for the generated coverage shape. */
 export declare const enum CompatProfile {
   /** Match `istanbul-lib-instrument` wherever the typed model permits it. */
@@ -23,6 +47,22 @@ export declare const enum CompatProfile {
  * the `oxc-coverage-instrument` package when a program uses both.
  */
 export declare function coreVersion(): string
+
+/** The counters that the instrumenter adds to the code. */
+export declare const enum CounterSet {
+  /** Statement, function and branch counters. */
+  All = 'all',
+  /** Function counters only. */
+  Functions = 'functions',
+}
+
+/** Where the instrumented code gets `statementMap`, `fnMap` and `branchMap`. */
+export declare const enum CoverageMapStorage {
+  /** The code has the full coverage map. */
+  Inline = 'inline',
+  /** The code has the counters only. */
+  External = 'external',
+}
 
 /** Per-file wall-time entry stored at `globalThis.__fallow_wall_time__[path]`. */
 export interface FileWallTime {
@@ -75,6 +115,9 @@ export interface FunctionWallTime {
  *   * `options` has an unknown field or a field of a wrong type
  *   * `emitDecoratorMetadata` is `true` while `experimentalDecorators` is not
  *   * `coverageVariable` is not a safe standalone JavaScript identifier
+ *   * `counters` is `'functions'` and `reportLogic` or
+ *     `trackOptionalChainBranches` is `true`
+ *   * `wallTime` is enabled and `coverageMapStorage` is `'external'`
  *   * `wallTime.sampleRate` is not finite, outside `(0, 1]`, or has stride above `2147483647`
  *   * `source` fails to parse
  *   * the TypeScript-strip pass reports a diagnostic
@@ -101,7 +144,9 @@ export interface InstrumentOptions {
    *
    * The returned `coverageMap`, and the `__coverage__` object baked into the
    * instrumented `code`, carry original-source positions, are keyed by the
-   * original source path, and embed no `inputSourceMap`.
+   * original source path, and embed no `inputSourceMap`. With
+   * `coverageMapStorage: 'external'`, the `__coverage__` object has the
+   * original path and the counters, and no positions.
    *
    * A coverage point whose positions have no mapping in `inputSourceMap` is
    * not instrumented at all: it gets neither a `statementMap` / `fnMap` /
@@ -229,6 +274,33 @@ export interface InstrumentOptions {
    */
   ifConsequentLocation?: boolean
   /**
+   * The counters to add.
+   *
+   * - `'all'`: statement, function and branch counters.
+   * - `'functions'`: function counters only. `statementMap`, `branchMap`, `s`
+   *   and `b` of the coverage map are empty. `fnMap` is equal to that of
+   *   `'all'`, except for some input source maps with several sources that
+   *   `composeInputSourceMap` composes.
+   *
+   * `'functions'` with `reportLogic: true` or
+   * `trackOptionalChainBranches: true` is an error, because these options
+   * need branch counters.
+   *
+   * Defaults to `'all'`.
+   */
+  counters?: CounterSet | `${CounterSet}`
+  /**
+   * Where the code gets `statementMap`, `fnMap` and `branchMap`.
+   *
+   * - `'inline'`: the code has the full coverage map.
+   * - `'external'`: the code has the counters only, in arrays whose index is
+   *   the counter id. Keep `coverageMap` and `coverageHash` of the result. No
+   *   Istanbul tool can read the runtime object without them.
+   *
+   * Defaults to `'inline'`.
+   */
+  coverageMapStorage?: CoverageMapStorage | `${CoverageMapStorage}`
+  /**
    * Opt-in per-function wall-time instrumentation.
    *
    * Pass `true` to enable with the default sample rate (`0.01`, 1 in 100
@@ -237,6 +309,9 @@ export interface InstrumentOptions {
    *
    * Sampled timings are recorded on `globalThis.__fallow_wall_time__[path]`
    * keyed by the same file path and `fnMap` ids as `globalThis.__coverage__`.
+   *
+   * Cannot be combined with `coverageMapStorage: 'external'`, because
+   * wall-time readers need `fnMap` at runtime.
    *
    * A sampled call of a non-async function that returns a plain `Promise`
    * can return a new promise.
@@ -255,6 +330,11 @@ export interface InstrumentResult {
    * Parse with `JSON.parse()` to get the coverage object.
    */
   coverageMap: string
+  /**
+   * The hash that the instrumented code stores as `hash` on the runtime
+   * coverage object of the file. Compare the two to find stale counters.
+   */
+  coverageHash: string
   /**
    * Output source map JSON string. Present only when the `sourceMap` option
    * is `true`.
