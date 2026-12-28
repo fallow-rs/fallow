@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 import { assertLocalResolution } from "./assert-local-resolution.mjs";
+import { MAIN_REFS, runGate } from "./lib/gate-pass.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -12,6 +13,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // example a fork clone with another remote name, skips the steps that need it.
 const BASE_REF = "origin/main";
 
+// A gate with `recordsPass` is the same command as a Rust step of the pre-push
+// hook. Its pass on a clean commit lets the next push of that tree skip the step.
 const FAST_COMMANDS = [
   {
     label: "Knowledge architecture",
@@ -49,11 +52,13 @@ const FAST_COMMANDS = [
     label: "Rust formatting",
     command: "cargo",
     args: ["fmt", "--all", "--", "--check"],
+    recordsPass: true,
   },
   {
     label: "Rust linting",
     command: "cargo",
     args: ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+    recordsPass: true,
   },
   {
     // The workspace run leaves out the feature-gated CLI targets, such as
@@ -88,17 +93,12 @@ const FAST_COMMANDS = [
     args: ["run", "generate:contracts:check"],
   },
   {
-    // The same command as the "Rust Structure" CI job.
+    // The same command as the "Rust Structure" CI job. The script passes
+    // without a check when cargo-fallow is missing, and that is a failure here.
     label: "Rust structure",
-    command: "cargo",
-    args: [
-      "fallow",
-      "check",
-      "--baseline",
-      "cargo-fallow-baseline.json",
-      "--fail-on-issues",
-      "--quiet",
-    ],
+    command: "sh",
+    args: ["scripts/hook-cargo-fallow.sh", ...MAIN_REFS],
+    recordsPass: true,
   },
   {
     label: "Emitted version drift",
@@ -370,7 +370,13 @@ CI-only gates not simulated by this local command:
 ${ciOnlyGateList()}
 `;
 
-const defaultRunCommand = ({ command, args, env = {} }) => {
+const defaultRunCommand = ({ command, args, env = {}, recordsPass = false }) => {
+  if (recordsPass) {
+    const context = { root: ROOT, env: process.env };
+    const { status, checked } = runGate([command, ...args], context, { reuse: false });
+    if (status === 0 && !checked) console.error("The command did not run its check.");
+    return checked ? status : status || 1;
+  }
   const result = spawnSync(command, args, {
     cwd: ROOT,
     env: { ...process.env, ...env },

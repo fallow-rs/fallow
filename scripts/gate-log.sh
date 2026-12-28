@@ -32,13 +32,17 @@
 #   staged   the check read the content of a commit that did not exist yet
 #   (empty)  unknown
 #
+# A step can leave one line of text in the file <not-run marker>.note, for
+# example "reused the pass of tree <sha>". The line then goes in the field of the
+# skip reason.
+#
 # The script always exits with 0 and prints nothing, because a ledger that
 # cannot be written must not change the result of a gate.
 exec 2>/dev/null
 
 if [ "${4:-}" = "--state-on-stdin" ]; then
   start_file=$3.start
-  trap 'rm -f "$start_file"' EXIT
+  trap 'rm -f "$start_file" "$3.note"' EXIT
 fi
 
 tree=
@@ -130,13 +134,16 @@ if [ "${4:-}" = "--state-on-stdin" ]; then
   fi
 fi
 
+note=
+[ -z "${3:-}" ] || [ ! -f "$3.note" ] || IFS= read -r note <"$3.note"
+
 case $2 in
   0)
     # scripts/hook-not-run.sh makes this folder when a step cannot run its check.
     if [ -n "${3:-}" ] && rmdir "$3"; then
-      append "$1" not-run ""
+      append "$1" not-run "$note"
     else
-      append "$1" pass ""
+      append "$1" pass "$note"
     fi
     ;;
   pass | fail) append "$1" "$2" "" ;;

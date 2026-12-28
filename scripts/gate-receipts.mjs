@@ -39,7 +39,7 @@ const formatText = ({ commit, receipts, summary }) => {
   const width = Math.max(...receipts.map(({ gate }) => gate.length));
   const rows = receipts.map(
     (receipt) =>
-      `  ${receipt.verdict.padEnd(7)}  ${receipt.gate.padEnd(width)}  ${detailOf(receipt)}`,
+      `  ${receipt.verdict.padEnd(10)}  ${receipt.gate.padEnd(width)}  ${detailOf(receipt)}`,
   );
   return [`Gate receipts for ${commit}`, "", ...rows, "", summaryLine(summary)].join("\n");
 };

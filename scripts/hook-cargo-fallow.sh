@@ -15,7 +15,8 @@ set -e
 # clear them.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
-if ! command -v cargo-fallow >/dev/null 2>&1; then
+# Cargo also finds the tool in its own bin folder, which PATH may not have.
+if ! cargo fallow --version >/dev/null 2>&1; then
   exec sh scripts/hook-tool-hint.sh cargo-fallow
 fi
 

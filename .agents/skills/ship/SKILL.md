@@ -39,7 +39,10 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    retry once with `HK=0 git push`. The hooks already passed for the same
    commits. Then compare `git ls-remote origin <branch>` with the local
    head, because the first push can land in spite of the error.
-5. The pre-push hooks run the gates on each push. When the head changed
+5. The pre-push hooks run the gates on each push. They skip a Rust gate when
+   the push changes no Rust input, or when the gate passed before with the
+   same inputs. They do not run `cargo doc`: run it after a change of a doc
+   comment. When the head changed
    after the gate run of `review`, run the gates that the new commits
    touch. When the hooks did not run, mirror the `hk.pkl` checks (see
    "Git" in `AGENTS.md`).
@@ -94,7 +97,11 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    commit. The script takes the runs that GitHub created for the commit,
    and stops when all of them are complete for a short time. Dependabot
    update runs do not test the commit, so they do not count. The script
-   lists the update runs without a pass. A newer push
+   lists the update runs without a pass. A `CodeQL` run on `main` takes an
+   hour or more and is not a required check. The script does not wait for
+   it, and lists a pending or cancelled `CodeQL` run as `ANALYSIS`. A
+   `CodeQL` run that already failed still counts as a failure. With `--pr`, the
+   script waits for each `CodeQL` check. A newer push
    to the base branch cancels the runs of the merged commit. With
    `--follow`, the script then waits for the newest commit of
    `origin/<base branch>` that contains the merged commit, and prints one

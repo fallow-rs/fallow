@@ -42,10 +42,7 @@ const FAST_COMMANDS = [
   ["npm", ["run", "lint:js"]],
   ["npm", ["run", "fmt:js:check"]],
   ["npm", ["run", "generate:contracts:check"]],
-  [
-    "cargo",
-    ["fallow", "check", "--baseline", "cargo-fallow-baseline.json", "--fail-on-issues", "--quiet"],
-  ],
+  ["sh", ["scripts/hook-cargo-fallow.sh", "origin/main", "upstream/main"]],
   ["npm", ["run", "check:emitted-versions"]],
   ["npm", ["run", "check:conformance-fixtures"]],
   ["sh", ["scripts/hook-file-length.sh", "origin/main"]],
