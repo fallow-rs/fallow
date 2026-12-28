@@ -478,7 +478,31 @@ mod tests {
     #[test]
     fn static_member_object_name_refuses_a_long_chain() {
         // A recursive walk overflows a test thread stack on a chain this long.
-        let links = ".b".repeat(300_000);
-        assert_eq!(method_statement_name(&format!("this.#a{links}.c;")), None);
+        let allocator = oxc_allocator::Allocator::default();
+        let builder = oxc_ast::builder::AstBuilder::new_fresh(&allocator);
+        let mut expr = Expression::new_private_field_expression(
+            oxc_span::Span::default(),
+            Expression::new_this_expression(oxc_span::Span::default(), &builder),
+            PrivateIdentifier::new(oxc_span::Span::default(), "a", &builder),
+            false,
+            &builder,
+        );
+        for _ in 0..300_000 {
+            expr = Expression::new_static_member_expression(
+                oxc_span::Span::default(),
+                expr,
+                IdentifierName::new(oxc_span::Span::default(), "b", &builder),
+                false,
+                &builder,
+            );
+        }
+        expr = Expression::new_static_member_expression(
+            oxc_span::Span::default(),
+            expr,
+            IdentifierName::new(oxc_span::Span::default(), "c", &builder),
+            false,
+            &builder,
+        );
+        assert_eq!(static_member_object_name(&expr), None);
     }
 }

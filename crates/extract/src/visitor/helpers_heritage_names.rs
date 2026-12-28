@@ -93,24 +93,33 @@ mod tests {
     #[test]
     fn heritage_names_of_a_long_chain_build_without_recursion() {
         // A recursive build overflows a test thread stack on a chain this long.
-        let links = ".b".repeat(300_000);
-        let source = format!("class C extends a{links} implements T{links} {{}}");
+        const LINKS: usize = 300_000;
+        let links = ".b".repeat(LINKS);
         let allocator = oxc_allocator::Allocator::default();
-        let parsed =
-            oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::ts()).parse();
-        let Some(Statement::ClassDeclaration(class)) = parsed.program.body.first() else {
-            panic!("expected a class declaration");
-        };
-        let heritage = class.heritage.as_ref().expect("a heritage clause");
+        let builder = oxc_ast::builder::AstBuilder::new_fresh(&allocator);
+        let mut expr = Expression::new_identifier(oxc_span::Span::default(), "a", &builder);
+        let mut type_name =
+            TSTypeName::new_identifier_reference(oxc_span::Span::default(), "T", &builder);
+        for _ in 0..LINKS {
+            expr = Expression::new_static_member_expression(
+                oxc_span::Span::default(),
+                expr,
+                IdentifierName::new(oxc_span::Span::default(), "b", &builder),
+                false,
+                &builder,
+            );
+            type_name = TSTypeName::new_qualified_name(
+                oxc_span::Span::default(),
+                type_name,
+                IdentifierName::new(oxc_span::Span::default(), "b", &builder),
+                &builder,
+            );
+        }
         assert_eq!(
-            extract_static_expression_name(&heritage.expression),
+            extract_static_expression_name(&expr),
             Some(format!("a{links}"))
         );
-        let implemented = class.implements.first().expect("an implements clause");
-        assert_eq!(
-            extract_type_name(&implemented.expression),
-            Some(format!("T{links}"))
-        );
+        assert_eq!(extract_type_name(&type_name), Some(format!("T{links}")));
     }
 
     fn alias_type_reference_name(alias_type: &str) -> Option<String> {
