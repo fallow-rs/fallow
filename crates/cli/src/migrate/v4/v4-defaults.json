@@ -24,6 +24,7 @@
   "dev-dependency-in-production": "warn",
   "diverged-clone-sibling": "off",
   "dom-document-write": "warn",
+  "dropped-mapped-column": "warn",
   "duplicate-export": "warn",
   "duplicate-export-alias": "warn",
   "duplicate-prop-shape": "off",

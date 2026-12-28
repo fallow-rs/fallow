@@ -667,6 +667,7 @@ fn early_diff_risk<B: AuditBackend>(
             base_clone_groups: None,
             head_clone_groups: Vec::new(),
             config_file: backend.explicit_config_file(),
+            supplied_diff: backend.shared_diff().map(|diff| diff.index),
         },
     ))
 }
@@ -973,6 +974,7 @@ pub fn run<B: AuditBackend>(
                         changed_files: &changed_files,
                         renames: &renames,
                         config_file: backend.explicit_config_file(),
+                        supplied_diff: backend.shared_diff().map(|diff| diff.index),
                     },
                 )
             });
@@ -1234,6 +1236,7 @@ fn diff_risk_of<A: AuditAnalyses>(
         changed_files,
         renames,
         config_file,
+        supplied_diff,
     } = scope;
     let view = analyses.view();
     let default_rules = RulesConfig::default();
@@ -1275,6 +1278,7 @@ fn diff_risk_of<A: AuditAnalyses>(
         base_clone_groups,
         head_clone_groups,
         config_file,
+        supplied_diff,
     })
 }
 
@@ -1286,6 +1290,7 @@ struct DiffRiskScope<'a> {
     changed_files: &'a FxHashSet<PathBuf>,
     renames: &'a [RenamedFile],
     config_file: Option<&'a Path>,
+    supplied_diff: Option<&'a fallow_output::DiffIndex>,
 }
 
 /// Take the snapshot of each inherited base, with its keys on head paths.

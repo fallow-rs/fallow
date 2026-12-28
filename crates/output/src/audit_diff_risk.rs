@@ -2,7 +2,8 @@
 //!
 //! A diff-risk finding is a fact about the change itself: the diff weakened a
 //! test, added a suppression, added a test-only branch, edited one copy of a
-//! clone group, or added a dependency. `fallow audit` computes these from the
+//! clone group, added a dependency, or added a migration that drops a mapped
+//! column. `fallow audit` computes these from the
 //! base and head text of the changed files, so every finding is introduced by
 //! the change. The actions offer only suppression, never a fix.
 
@@ -23,16 +24,20 @@ pub enum DiffRiskRule {
     DivergedCloneSibling,
     /// The diff added a dependency to a `package.json`.
     AddedDependency,
+    /// The diff added a SQL migration that drops or renames a column or a
+    /// table that the ORM schema of the merge base maps.
+    DroppedMappedColumn,
 }
 
 impl DiffRiskRule {
     /// Every rule, in output order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::WeakenedTest,
         Self::AddedSuppression,
         Self::TestOnlyBranch,
         Self::DivergedCloneSibling,
         Self::AddedDependency,
+        Self::DroppedMappedColumn,
     ];
 
     /// The stable rule code. It is also the `rules` config key and the
@@ -45,6 +50,7 @@ impl DiffRiskRule {
             Self::TestOnlyBranch => "test-only-branch",
             Self::DivergedCloneSibling => "diverged-clone-sibling",
             Self::AddedDependency => "added-dependency",
+            Self::DroppedMappedColumn => "dropped-mapped-column",
         }
     }
 
@@ -65,6 +71,9 @@ impl DiffRiskRule {
                 "The change edits one copy of duplicated code but not its siblings"
             }
             Self::AddedDependency => "The change adds a dependency",
+            Self::DroppedMappedColumn => {
+                "The change drops or renames a column or a table that the base schema still maps"
+            }
         }
     }
 }
@@ -148,7 +157,7 @@ pub enum DiffRiskActionType {
     SuppressLine,
     /// Put the `comment` at the top of the file.
     SuppressFile,
-    /// The file cannot hold a comment. For `added-dependency`, approve the
+    /// The file cannot hold a comment, or a comment has a side effect. For `added-dependency`, approve the
     /// package in `audit.approvedDependencies`; for other rules, set the rule
     /// to `off` for this path in an `overrides` entry of the Fallow config.
     SuppressInConfig,

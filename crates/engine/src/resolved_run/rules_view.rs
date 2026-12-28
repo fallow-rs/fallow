@@ -11,12 +11,13 @@ use fallow_types::rules::{Rule, RuleSurface};
 
 use super::ResolvedRun;
 
-const AUDIT_ONLY_RULES: [Rule; 5] = [
+const AUDIT_ONLY_RULES: [Rule; 6] = [
     Rule::WeakenedTest,
     Rule::AddedSuppression,
     Rule::TestOnlyBranch,
     Rule::DivergedCloneSibling,
     Rule::AddedDependency,
+    Rule::DroppedMappedColumn,
 ];
 
 const COMPLEXITY_RULES: [Rule; 4] = [

@@ -237,6 +237,50 @@ To repeat it, run `fallow security --candidates --format json --quiet --no-cache
 with the local binary in each pinned checkout and count findings with
 `rule` equal to `server-only-import`.
 
+## Rules that read a change
+
+The diff-risk rules of `fallow audit` report a property of a change, so one
+pinned commit gives no findings. To measure such a rule, replay the history of
+each project:
+
+1. List the first-parent commits that can give a finding, for example the
+   commits that add a `.sql` file with a drop or a rename.
+2. Check out each commit in a separate worktree, and run
+   `fallow audit --base <commit>^1 --gate all --only-analyses architecture`.
+   A sparse checkout with the files that the rule reads gives the same
+   findings in less time.
+3. Take a seeded sample of the findings of each project.
+4. Give the sample to a reviewer who did not write or tune the rule, with the
+   repository, the commit and its parent.
+
+The ledger pins one commit for each project, so it has no row for a replay.
+This section holds the results.
+
+`dropped-mapped-column` was measured on 2026-12-28 with one review. The rule is
+`real` when a server that runs the parent commit can send a query that fails, or
+that loses a column, after the migrations ran.
+
+| Project | Role | Replayed up to | Findings | Sampled | Real | Noise |
+|---|---|---|---|---|---|---|
+| documenso | `held_out` | `1af802789101` | 21 | 15 | 14 | 1 |
+| dokploy | `held_out` | `e4e60cf64ed7` | 40 | 15 | 15 | 0 |
+| formbricks | `held_out` | `2925cf6e69cf` | 80 | 15 | 13 | 2 |
+| ghostfolio | `held_out` | `9da10c53518b` | 11 | 11 | 11 | 0 |
+| openstatus | `held_out` | `27a5846e25a1` | 13 | 13 | 13 | 0 |
+| sim | `held_out` | `d69854a8f450` | 71 | 15 | 13 | 2 |
+| homarr | `tuning` | `f35bc6701aa1` | 33 | 15 | 14 | 1 |
+
+The weighted held-out precision is 91%, so the rule defaults to `warn`. homarr
+moved to `tuning` after the review: its noise finding led to a fix of the
+Drizzle `casing` option. The other tuning projects have no verdicts. A second
+replay with the final rule gave the same findings in the six held-out projects,
+so the verdicts carry over. The noise findings have these causes:
+
+- no code of the parent commit queries the table (3);
+- the migration is not in the Drizzle journal, so Drizzle does not run it (1);
+- each query of the table leaves the column out (1);
+- the column naming of the project was read wrong (1, fixed).
+
 ## Freshness
 
 Each row records the fallow version and the date of its review. A rule change

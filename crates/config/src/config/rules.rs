@@ -625,6 +625,12 @@ pub struct RulesConfig {
     /// `fallow audit` only. Opt-in; defaults to `off`.
     #[serde(default = "Severity::default_off")]
     pub added_dependency: Severity,
+    /// SQL migrations added by the change that drop or rename a column or a
+    /// table that the Prisma or Drizzle schema at the merge base still maps.
+    /// During a rolling deploy, the previous version still selects it.
+    /// Applies to `fallow audit` only. Defaults to `warn`.
+    #[serde(default = "Severity::default_warn")]
+    pub dropped_mapped_column: Severity,
     /// Clone groups attributed to the change by `fallow audit`.
     ///
     /// `error` fails the audit verdict, `warn` produces a `warn` verdict, and
@@ -814,6 +820,7 @@ impl Default for RulesConfig {
             test_only_branch: Severity::Warn,
             diverged_clone_sibling: Severity::Off,
             added_dependency: Severity::Off,
+            dropped_mapped_column: Severity::Warn,
             introduced_clone_group: Severity::Warn,
         }
     }
@@ -952,6 +959,7 @@ rule_severities! {
     Rule::TestOnlyBranch => test_only_branch,
     Rule::DivergedCloneSibling => diverged_clone_sibling,
     Rule::AddedDependency => added_dependency,
+    Rule::DroppedMappedColumn => dropped_mapped_column,
 }
 
 impl RulesConfig {
@@ -1171,6 +1179,7 @@ impl RulesConfig {
                 test_only_branch,
                 diverged_clone_sibling,
                 added_dependency,
+                dropped_mapped_column,
                 introduced_clone_group,
             ]
         );
@@ -1765,6 +1774,9 @@ pub struct PartialRulesConfig {
     /// Override severity for `added-dependency` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added_dependency: Option<Severity>,
+    /// Override severity for `dropped-mapped-column` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_mapped_column: Option<Severity>,
     /// Override severity for `introduced-clone-group` on matching files. Omit to inherit from top-level `rules`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub introduced_clone_group: Option<Severity>,

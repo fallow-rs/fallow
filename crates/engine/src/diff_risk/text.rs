@@ -74,6 +74,7 @@ const DIFF_RISK_TOKENS: &[&str] = &[
     "test-only-branch",
     "diverged-clone-sibling",
     "added-dependency",
+    "dropped-mapped-column",
 ];
 
 /// Threshold keys where a lower value is less strict.

@@ -591,8 +591,18 @@ fn edited_project(root: &Path) {
         "src/index.test.ts",
         "import { price } from './index';\nit('a', () => { expect(price(1)).toBe(2); });\n",
     );
+    write(
+        root,
+        "prisma/schema.prisma",
+        "model User {\n  id Int @id\n  name String\n}\n",
+    );
     git(root, &["init", "-b", "main"]);
     commit_all(root, "base");
+    write(
+        root,
+        "prisma/migrations/1_drop/migration.sql",
+        "ALTER TABLE \"User\" DROP COLUMN \"name\";\n",
+    );
     write(root, "src/a.ts", &steps("alpha", 9));
     write(
         root,
@@ -729,6 +739,7 @@ fn edited_cases(dir: &Path) -> [Case; 4] {
                 "test-only-branch",
                 "added-dependency",
                 "diverged-clone-sibling",
+                "dropped-mapped-column",
             ],
         ),
     ]

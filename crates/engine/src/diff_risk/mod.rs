@@ -16,10 +16,13 @@
 //! - `diverged-clone-sibling`: one copy of a base clone group was edited out
 //!   of the group, and no sibling changed. Needs the base snapshot.
 //! - `added-dependency`: a new `package.json` dependency. Off by default.
+//! - `dropped-mapped-column`: a new SQL migration that removes a column that
+//!   the Prisma or Drizzle schema of the merge base maps.
 
 pub mod clones;
 mod config_chain;
 mod config_change;
+mod dropped_columns;
 mod npm_source;
 mod policy_change;
 pub mod policy_witness;
@@ -105,6 +108,9 @@ pub(crate) struct DiffRiskInput<'a> {
     /// The config file that the run names explicitly (`--config`). `None`
     /// compares the config file that the loader finds from the root.
     pub config_file: Option<&'a Path>,
+    /// The diff that the user supplies (`--diff-file`, `--diff-stdin`).
+    /// `dropped-mapped-column` reports only on the files of this diff.
+    pub supplied_diff: Option<&'a fallow_output::DiffIndex>,
 }
 
 /// The instance locations of a clone group, relative to `root`.
@@ -241,6 +247,7 @@ pub(crate) fn detect_with_policy(
     }
     let config = detect_config_changes(input, &mut base, &mut raw);
     detect_removed_tests(input.root, &files, &mut raw);
+    dropped_columns::detect_dropped_columns(input, &mut base, &files, &mut raw);
     if let Some(base_groups) = input.base_clone_groups {
         detect_diverged_clones(input, &mut base, base_groups, &files, &mut raw);
     }
@@ -292,7 +299,7 @@ pub(crate) fn merge_base(root: &Path, base_ref: &str) -> String {
 
 /// Whether a diff-risk rule can read this file. The rules read discovered
 /// source files (every clone group member is one), test files, test-runner
-/// and coverage configs, and package manifests. Other changed files, such as
+/// and coverage configs, package manifests, and SQL migrations. Other changed files, such as
 /// a lockfile or an image, are not read.
 fn is_rule_relevant(root: &Path, rel: &str) -> bool {
     crate::discover::SOURCE_EXTENSIONS.contains(&extension(rel))
@@ -300,6 +307,7 @@ fn is_rule_relevant(root: &Path, rel: &str) -> bool {
         || is_js_test_code(root, rel)
         || text::is_coverage_config_path(rel)
         || crate::programmatic::dependency_deltas::is_manifest_path(rel)
+        || dropped_columns::is_migration_path(rel)
 }
 
 /// The head text of `abs`, or `None` when the file does not exist. A file
@@ -900,6 +908,7 @@ const fn finding_kind(rule: DiffRiskRule) -> Rule {
         DiffRiskRule::TestOnlyBranch => Rule::TestOnlyBranch,
         DiffRiskRule::DivergedCloneSibling => Rule::DivergedCloneSibling,
         DiffRiskRule::AddedDependency => Rule::AddedDependency,
+        DiffRiskRule::DroppedMappedColumn => Rule::DroppedMappedColumn,
     }
 }
 
@@ -1063,6 +1072,7 @@ fn comment_markers(rel: &str) -> Option<(&'static str, &'static str)> {
     match extension(rel) {
         "css" | "scss" | "sass" | "less" => Some(("/* ", " */")),
         "html" => Some(("<!-- ", " -->")),
+        _ if dropped_columns::is_migration_path(rel) => Some(("-- ", "")),
         _ if is_source_file(rel) => Some(("// ", "")),
         _ => None,
     }
@@ -1094,6 +1104,16 @@ fn suppression_actions(
         }];
     };
     let mut actions = Vec::new();
+    if dropped_columns::is_prisma_migration(path) {
+        actions.push(DiffRiskAction {
+            kind: DiffRiskActionType::SuppressInConfig,
+            auto_fixable: false,
+            description: format!(
+                "Set `{code}` to `off` for `{path}` in an `overrides` entry of the Fallow config. Prisma reports an edit of a migration that a database already applied, so do not add a comment to such a file"
+            ),
+            comment: None,
+        });
+    }
     if line.is_some() {
         actions.push(DiffRiskAction {
             kind: DiffRiskActionType::SuppressLine,

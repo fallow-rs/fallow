@@ -685,6 +685,7 @@ fn mixed_severity_rules() -> RulesConfig {
         diverged_clone_sibling: fallow_config::Severity::Warn,
         introduced_clone_group: fallow_config::Severity::Warn,
         added_dependency: fallow_config::Severity::Warn,
+        dropped_mapped_column: fallow_config::Severity::Warn,
         ..RulesConfig::default()
     }
 }

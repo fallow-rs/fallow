@@ -193,7 +193,8 @@ pub struct ConfigOverride {
     /// When a rule is `off` at the top level, an override can turn it on only if
     /// it is a security rule or one of `absent-component-prop`,
     /// `added-dependency`, `added-suppression`, `code-duplication`,
-    /// `constant-parameter`, `diverged-clone-sibling`, `duplicate-prop-shape`,
+    /// `constant-parameter`, `diverged-clone-sibling`,
+    /// `dropped-mapped-column`, `duplicate-prop-shape`,
     /// `high-cognitive-complexity`, `high-crap-score`,
     /// `high-cyclomatic-complexity`, `introduced-clone-group`,
     /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,

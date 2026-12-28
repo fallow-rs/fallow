@@ -77,7 +77,8 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
                 (
                     DiffRiskRule::TestOnlyBranch
                     | DiffRiskRule::DivergedCloneSibling
-                    | DiffRiskRule::AddedDependency,
+                    | DiffRiskRule::AddedDependency
+                    | DiffRiskRule::DroppedMappedColumn,
                     _,
                 ) => return None,
             };

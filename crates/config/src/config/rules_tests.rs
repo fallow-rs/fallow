@@ -431,6 +431,7 @@ fn apply_partial_all_fields_set() {
         diverged_clone_sibling: Some(Severity::Off),
         introduced_clone_group: Some(Severity::Off),
         added_dependency: Some(Severity::Off),
+        dropped_mapped_column: Some(Severity::Off),
     };
     rules.apply_partial(&partial);
     let not_off = rules_not_at(&rules, "off");

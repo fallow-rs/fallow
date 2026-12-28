@@ -971,6 +971,10 @@ rules! {
         selector: None, shared_mcp: false, lsp: false,
         suppress: None,
     }
+    DroppedMappedColumn = 605, "dropped-mapped-column", "Dropped Mapped Columns", "audit" {
+        selector: None, shared_mcp: false, lsp: false,
+        suppress: Line,
+    }
     InvalidSuppressionMarker = 314, "invalid-suppression-marker", "Invalid Suppression Marker", "duplication" {
         selector: None, shared_mcp: false, lsp: false,
         suppress: None,

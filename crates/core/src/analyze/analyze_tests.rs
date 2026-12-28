@@ -251,6 +251,7 @@ mod orchestration {
         diverged_clone_sibling: Severity::Off,
         introduced_clone_group: Severity::Off,
         added_dependency: Severity::Off,
+        dropped_mapped_column: Severity::Off,
     };
 
     /// Build a two-module graph: an entry `index.ts` and a reachable

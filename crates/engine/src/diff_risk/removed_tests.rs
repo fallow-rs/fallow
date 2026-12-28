@@ -107,6 +107,11 @@ impl RemovedNames {
         let mut segments = FxHashSet::default();
         let mut head_union = FxHashSet::default();
         for file in files {
+            // The path of a SQL migration names a date or a change of the
+            // database, not a unit under test.
+            if super::dropped_columns::is_migration_path(&file.rel) {
+                continue;
+            }
             // A deleted file with test cases does not explain its own removal.
             if file.head.is_none()
                 && file

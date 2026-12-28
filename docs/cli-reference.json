@@ -26394,7 +26394,7 @@
       "category": "Health",
       "description": "Invalid inline health threshold override",
       "label": "Invalid Threshold Override",
-      "registry_index": 133,
+      "registry_index": 134,
       "lsp": false,
       "only_rules": "invalid-threshold-override",
       "summary_label": null,
@@ -27581,7 +27581,7 @@
       "category": "Duplication",
       "description": "Invalid range marker for code duplication",
       "label": "Invalid Suppression Marker",
-      "registry_index": 132,
+      "registry_index": 133,
       "lsp": false,
       "only_rules": "invalid-suppression-marker",
       "summary_label": null,
@@ -30460,6 +30460,63 @@
         "docs": "https://fallow.tools/docs/rules/added-dependency/"
       },
       "display_label": "Added dependencies"
+    },
+    {
+      "id": "dropped-mapped-column",
+      "rule_id": "fallow/dropped-mapped-column",
+      "command": "audit",
+      "category": "Audit",
+      "description": "The change drops or renames a column or a table that the base schema still maps",
+      "label": "Dropped Mapped Columns",
+      "registry_index": 132,
+      "lsp": false,
+      "only_rules": null,
+      "summary_label": null,
+      "summary_docs_anchor": null,
+      "sarif_rule_ids": [
+        "fallow/dropped-mapped-column"
+      ],
+      "codeclimate_check_names": [
+        "fallow/dropped-mapped-column"
+      ],
+      "counts_in_total": false,
+      "fixable": false,
+      "suppressible": true,
+      "suppress_comment": "-- fallow-ignore-next-line dropped-mapped-column",
+      "configurable": true,
+      "default_severity": "warn",
+      "opt_in": false,
+      "frameworks": [],
+      "note": null,
+      "license": "free",
+      "license_note": null,
+      "docs_url": "https://fallow.tools/docs/rules/dropped-mapped-column/",
+      "explanation": {
+        "id": "fallow/dropped-mapped-column",
+        "name": "Dropped Mapped Columns",
+        "summary": "The change drops or renames a column or a table that the base schema still maps",
+        "rationale": "`fallow audit` reads each SQL migration that the change adds and compares it with the Prisma or Drizzle schema at the merge base. It flags a column or a table that the base schema maps and that is gone after the last added migration. During a rolling deploy, the previous version still runs that schema. Prisma and Drizzle select every mapped column by default, so its queries fail, also after a rollback. The TypeScript compiler does not see this, because it checks the new code against the new schema only. There is one finding for each table and migration file. A migration is an `.sql` file in a folder whose name contains `migration` or `drizzle`. A column that the migrations drop and add again, a column that the change itself added, a Prisma field with `@ignore` or a model with `@@ignore` at the merge base, and a dropped table that no code of the merge base queries give no finding. A table that the code reaches only through a relation of another model gives no finding either. The schema comes from the nearest package that declares a table, so a migration of one package does not report a table of another package that has its own schema. A table in another database schema is another table. The merge base stands in for the deployed version, so two merged changes that go out in one release give no finding. `prisma db push` and `drizzle-kit push` write no migration, so the rule does not see them. Without an added migration that drops or renames something, the rule reads no schema. Defaults to `warn`.",
+        "example": "A change removes `legacyName` from the `User` model in `schema.prisma` and adds a migration with `ALTER TABLE \"User\" DROP COLUMN \"legacyName\"`. The version that still runs during the deploy selects `legacyName` in each query of `User`, so those queries fail.",
+        "example_files": [
+          {
+            "path": "prisma/migrations/20260102000000_drop_legacy_name/migration.sql",
+            "code": "-- AlterTable\nALTER TABLE \"User\" DROP COLUMN \"legacyName\";\n"
+          },
+          {
+            "path": "prisma/schema.prisma",
+            "code": "datasource db {\n  provider = \"postgresql\"\n}\n\nmodel User {\n  id    Int    @id\n  email String\n}\n"
+          }
+        ],
+        "example_base_files": [
+          {
+            "path": "prisma/schema.prisma",
+            "code": "datasource db {\n  provider = \"postgresql\"\n}\n\nmodel User {\n  id         Int    @id\n  email      String\n  legacyName String\n}\n"
+          }
+        ],
+        "how_to_fix": "Stop mapping the column in an earlier release, then drop it in a later one. In Prisma, make a required column optional or give it a default, add `@ignore` to the field, and deploy. In Drizzle, make a required column nullable or give it a default, remove it from the table definition, deploy, and hold back the generated drop migration until the next release. To rename only the property in the code, keep the database name with `@map(\"old_name\")` or `text('old_name')`. To rename the column, add the new column, copy the data, switch the code, and drop the old column in a later release. If the project accepts downtime during a deploy, set `rules.dropped-mapped-column` to `off`.",
+        "docs": "https://fallow.tools/docs/rules/dropped-mapped-column/"
+      },
+      "display_label": "Dropped mapped columns"
     },
     {
       "id": "mutation-survived",

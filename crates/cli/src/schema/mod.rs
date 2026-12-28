@@ -397,12 +397,13 @@ fn rule_row(
 }
 
 /// The comment marker of a suppression comment. Unused catalog entries live
-/// in `pnpm-workspace.yaml`, where a comment starts with `#`.
+/// in `pnpm-workspace.yaml`, where a comment starts with `#`, and a dropped
+/// column in a SQL migration.
 fn suppress_comment_marker(bare_id: &str) -> &'static str {
-    if bare_id == "unused-catalog-entry" {
-        "#"
-    } else {
-        "//"
+    match bare_id {
+        "unused-catalog-entry" => "#",
+        "dropped-mapped-column" => "--",
+        _ => "//",
     }
 }
 

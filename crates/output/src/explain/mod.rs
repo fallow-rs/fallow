@@ -720,6 +720,10 @@ fn audit_rule_guide(id: &str) -> Option<RuleGuide> {
             example: "A change adds `\"left-pad\": \"^1.3.0\"` to `dependencies`.",
             how_to_fix: "Verify that the package exists, is actively maintained, and does not duplicate an existing dependency. Approve a reviewed addition in `audit.approvedDependencies` (matching exact `package`, optional `manifest`, and optional `section`, with optional `reason` review metadata) while keeping the rule enabled for other packages.",
         },
+        "fallow/dropped-mapped-column" => RuleGuide {
+            example: "A change removes `legacyName` from the `User` model in `schema.prisma` and adds a migration with `ALTER TABLE \"User\" DROP COLUMN \"legacyName\"`. The version that still runs during the deploy selects `legacyName` in each query of `User`, so those queries fail.",
+            how_to_fix: "Stop mapping the column in an earlier release, then drop it in a later one. In Prisma, make a required column optional or give it a default, add `@ignore` to the field, and deploy. In Drizzle, make a required column nullable or give it a default, remove it from the table definition, deploy, and hold back the generated drop migration until the next release. To rename only the property in the code, keep the database name with `@map(\"old_name\")` or `text('old_name')`. To rename the column, add the new column, copy the data, switch the code, and drop the old column in a later release. If the project accepts downtime during a deploy, set `rules.dropped-mapped-column` to `off`.",
+        },
         _ => return None,
     })
 }
@@ -1530,6 +1534,14 @@ pub const AUDIT_RULES: &[RuleDef] = &[
         short: "The change adds a dependency",
         full: "`fallow audit` flags dependencies added to `package.json` in the change. Defaults to `off` because new dependencies are often intentional; set to `warn` or `error` to review every newly added package. Non-existent package names are already caught as unresolved imports or unlisted dependencies.",
         docs_path: "rules/added-dependency",
+    },
+    RuleDef {
+        id: "fallow/dropped-mapped-column",
+        category: "Audit",
+        name: "Dropped Mapped Columns",
+        short: "The change drops or renames a column or a table that the base schema still maps",
+        full: "`fallow audit` reads each SQL migration that the change adds and compares it with the Prisma or Drizzle schema at the merge base. It flags a column or a table that the base schema maps and that is gone after the last added migration. During a rolling deploy, the previous version still runs that schema. Prisma and Drizzle select every mapped column by default, so its queries fail, also after a rollback. The TypeScript compiler does not see this, because it checks the new code against the new schema only. There is one finding for each table and migration file. A migration is an `.sql` file in a folder whose name contains `migration` or `drizzle`. A column that the migrations drop and add again, a column that the change itself added, a Prisma field with `@ignore` or a model with `@@ignore` at the merge base, and a dropped table that no code of the merge base queries give no finding. A table that the code reaches only through a relation of another model gives no finding either. The schema comes from the nearest package that declares a table, so a migration of one package does not report a table of another package that has its own schema. A table in another database schema is another table. The merge base stands in for the deployed version, so two merged changes that go out in one release give no finding. `prisma db push` and `drizzle-kit push` write no migration, so the rule does not see them. Without an added migration that drops or renames something, the rule reads no schema. Defaults to `warn`.",
+        docs_path: "rules/dropped-mapped-column",
     },
 ];
 

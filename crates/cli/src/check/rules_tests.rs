@@ -300,6 +300,7 @@ fn apply_rules_all_off_clears_everything() {
         added_suppression: Severity::Warn,
         test_only_branch: Severity::Warn,
         diverged_clone_sibling: Severity::Warn,
+        dropped_mapped_column: Severity::Warn,
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
     };

@@ -2741,7 +2741,7 @@ export type RangeMarkerProblemKind = ("unclosed_start" | "unmatched_end" | "nest
 /**
  * The rule that owns a diff-risk finding.
  */
-export type DiffRiskRule = ("weakened-test" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency")
+export type DiffRiskRule = ("weakened-test" | "added-suppression" | "test-only-branch" | "diverged-clone-sibling" | "added-dependency" | "dropped-mapped-column")
 /**
  * How a `weakened-test` finding weakened the tests.
  */

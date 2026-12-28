@@ -73,7 +73,8 @@ pub struct AuditResult {
     pub weakening_signals: Vec<weakening::WeakeningSignal>,
     /// Diff-risk findings of the audit rules (`weakened-test`,
     /// `added-suppression`, `test-only-branch`, `diverged-clone-sibling`,
-    /// `added-dependency`). Computed on every audit, not only the brief path.
+    /// `added-dependency`, `dropped-mapped-column`). Computed on every audit,
+    /// not only the brief path.
     pub diff_risk: fallow_output::DiffRiskReport,
     /// New workspace packages and new internal workspace dependencies of the
     /// change. Advisory, computed on every audit from the changed manifests.

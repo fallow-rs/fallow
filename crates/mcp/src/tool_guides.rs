@@ -317,6 +317,7 @@ const AUDIT_SECTIONS: &[ToolGuideSection] = &[
 - `test-only-branch`: the change adds a test-environment branch, such as a `NODE_ENV` check, to non-test source code.
 - `diverged-clone-sibling`: the change edits one copy of duplicated code, and its unchanged copies no longer match. `related` names the unchanged copies. This rule needs the base pass.
 - `added-dependency`: the change adds a dependency to a `package.json`. This rule is off by default.
+- `dropped-mapped-column`: a SQL migration that the change adds drops or renames a column or a table that the Prisma or Drizzle schema of the merge base still maps. `related` names the later statements of the same migration. Do not suppress it to make the audit pass: split the change into two releases, or ask whether the project accepts downtime.
 
 Each finding carries `rule`, `path`, an optional `line`, `message`, `evidence`, `severity`, and `actions`. An `error` finding fails the verdict, and a `warn` finding turns `pass` into `warn`. `attribution.diff_risk_introduced` counts the findings. The `rules` config sets the severity of each rule, and the rule name is also the suppression token. The actions only suppress (`suppress-line`, `suppress-file`, or `suppress-in-config`); none is auto-fixable. Review the change before you suppress a finding.",
     },

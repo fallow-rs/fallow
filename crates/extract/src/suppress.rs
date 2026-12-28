@@ -715,6 +715,30 @@ pub fn scan_suppressions_from_source(source: &str) -> ParsedSuppressions {
     parsed
 }
 
+/// Parse the `fallow-ignore-file` and `fallow-ignore-next-line` markers of the
+/// `--` comment lines of a SQL file.
+pub(crate) fn parse_sql_suppressions(source: &str) -> ParsedSuppressions {
+    let mut parsed = ParsedSuppressions::default();
+    let site = MarkerSite {
+        source,
+        own_line: true,
+    };
+    if !source.contains(MARKER_PREFIX) {
+        return parsed;
+    }
+    for (comment_line, comment) in crate::orm_schema::sql_comment_lines(source) {
+        if let Some(marker) = comment
+            .trim()
+            .strip_prefix("--")
+            .and_then(match_line_marker)
+        {
+            push_marker(&mut parsed, &site, marker, comment_line, comment_line + 1);
+        }
+    }
+    parsed.pair_ranges();
+    parsed
+}
+
 /// Record a range marker in a comment that shares its line with code, such as
 /// `foo(); // fallow-ignore-start code-duplication`.
 ///
@@ -843,6 +867,41 @@ mod tests {
         assert_eq!(suppressions.len(), 1);
         assert_eq!(suppressions[0].line, 3); // suppresses line 3 (the export)
         assert!(suppressions[0].finding_kind_target().is_none());
+    }
+
+    #[test]
+    fn sql_comments_carry_markers() {
+        let source = "-- fallow-ignore-file added-dependency\n-- AlterTable\n-- fallow-ignore-next-line dropped-mapped-column -- the app stops first\nALTER TABLE a DROP COLUMN b;\n";
+        let found: Vec<_> = parse_sql_suppressions(source)
+            .suppressions
+            .into_iter()
+            .map(|entry| (entry.line, entry.finding_kind_target(), entry.reason))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (0, Some(Rule::AddedDependency), None),
+                (
+                    4,
+                    Some(Rule::DroppedMappedColumn),
+                    Some("the app stops first".to_owned())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn sql_text_that_is_not_a_comment_carries_no_marker() {
+        for source in [
+            "SELECT $doc$\n-- fallow-ignore-file dropped-mapped-column\n$doc$;",
+            "/*\n-- fallow-ignore-file dropped-mapped-column\n*/",
+            "SELECT 1; -- fallow-ignore-file dropped-mapped-column",
+        ] {
+            assert!(
+                parse_sql_suppressions(source).suppressions.is_empty(),
+                "{source}"
+            );
+        }
     }
 
     #[test]

@@ -149,6 +149,7 @@ The `generated:rules` table below is regenerated from `fallow schema` by scripts
 | `introduced-clone-group` | - | - | - | The change introduces a group of duplicated code blocks |
 | `diverged-clone-sibling` | - | - | `// fallow-ignore-next-line diverged-clone-sibling` | The change edits one copy of duplicated code but not its siblings |
 | `added-dependency` | - | - | - | The change adds a dependency. Config suppression only, because `package.json` cannot hold a comment: set `added-dependency` to `off` for the path in an `overrides` entry. |
+| `dropped-mapped-column` | - | - | `-- fallow-ignore-next-line dropped-mapped-column` | The change drops or renames a column or a table that the base schema still maps |
 | `mutation-survived` | - | - | - | A small code change made no test fail |
 
 Runtime-coverage verdicts and the full security sink catalogue are listed by `fallow schema` (`rules`).
