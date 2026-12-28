@@ -11,19 +11,24 @@ export const ledgerFolder = () => {
   return join(execFileSync("git", args, { encoding: "utf8" }).trim(), "gate-ledger");
 };
 
-/** Parses the lines of the local log. A line that is cut or edited is left out. */
+/**
+ * Parses the lines of the local log. A line that is cut or edited is left out.
+ * A line with 6 fields has no tree state and no exit status.
+ */
 export const parseLog = (text) =>
   text
     .split("\n")
     .map((line) => line.split("\t"))
-    .filter((fields) => fields.length === 6 && !Number.isNaN(Date.parse(fields[0])))
-    .map(([time, gate, commit, result, worktree, reason]) => ({
+    .filter((fields) => [6, 8].includes(fields.length) && !Number.isNaN(Date.parse(fields[0])))
+    .map(([time, gate, commit, result, worktree, reason, tree = "", exit = ""]) => ({
       time,
       gate,
       commit,
       result,
       worktree,
       reason,
+      tree,
+      exit: exit === "" ? null : Number(exit),
     }));
 
 /** All lines of the log in `folder`. A log that does not exist has no lines. */
@@ -34,4 +39,76 @@ export const readLog = (folder) => {
     if (error.code !== "ENOENT") throw error;
     return [];
   }
+};
+
+const PRE_PUSH = "pre-push";
+/** A command that scripts/gate-run.sh started. */
+const COMMAND_GATE = /^run\//u;
+
+/**
+ * The gates that need a receipt: the pre-push steps of `hkPkl`, the text of
+ * hk.pkl. Only these steps check a commit that exists, and a CI job repeats
+ * each of them.
+ */
+export const requiredGates = (hkPkl) => {
+  const block = new RegExp(`^ {2}\\["${PRE_PUSH}"\\] \\{$(.*?)^ {2}\\}$`, "msu").exec(hkPkl)?.[1];
+  const steps = [...(block ?? "").matchAll(/^ {6}\["([^"]+)"\]/gmu)].map(([, step]) => step);
+  if (steps.length === 0) throw new Error(`hk.pkl has no ${PRE_PUSH} steps in the known layout`);
+  return steps.map((step) => `${PRE_PUSH}/${step}`);
+};
+
+const isReceipt = ({ tree, result }) => tree === "clean" && ["pass", "fail"].includes(result);
+
+const NOT_RUN_REASONS = {
+  dirty: "the tree had uncommitted or untracked files",
+  changed: "the commit or the tree changed during the run",
+  staged: "the run checked staged content, not a commit",
+};
+
+const notRunReason = (line) => {
+  if (line === undefined) return "no run for this commit";
+  if (line.result === "not-run") return "the gate had no tool or nothing to check";
+  if (line.result === "aborted") return "a signal stopped the run";
+  return NOT_RUN_REASONS[line.tree] ?? "the run has no tree state";
+};
+
+const verdictOf = (gate, lines) => {
+  const wholeHook = gate.replace(/\/.*$/su, "/*");
+  const own = lines.filter((line) => line.gate === gate || line.gate === wholeHook);
+  const run = own.findLast(isReceipt);
+  if (run) {
+    const verdict = run.result === "pass" ? "passed" : "failed";
+    return { gate, verdict, exit: run.exit, time: run.time, reason: "" };
+  }
+  const skip = own.findLast(({ result }) => result === "skip");
+  const last = skip ?? own.at(-1);
+  return {
+    gate,
+    verdict: skip ? "skipped" : "not run",
+    exit: last?.exit ?? null,
+    time: last?.time ?? null,
+    reason: skip ? skip.reason : notRunReason(last),
+  };
+};
+
+/**
+ * The verdict of each gate for `commit`: `passed`, `failed`, `skipped` or
+ * `not run`. The last run on the clean commit decides. A skip or a run on
+ * another tree cannot cancel it. The result holds each gate of `required`, and
+ * each command that scripts/gate-run.sh ran for the commit.
+ */
+export const receiptsOf = (lines, commit, required) => {
+  const own = lines.filter((line) => line.commit === commit);
+  const commands = own.map(({ gate }) => gate).filter((gate) => COMMAND_GATE.test(gate));
+  return [...new Set([...required, ...commands])].map((gate) => ({
+    ...verdictOf(gate, own),
+    required: required.includes(gate),
+  }));
+};
+
+/** The counts of the gates that need a receipt. */
+export const summaryOf = (receipts) => {
+  const required = receipts.filter((receipt) => receipt.required);
+  const passed = required.filter(({ verdict }) => verdict === "passed");
+  return { required: required.length, passed: passed.length };
 };

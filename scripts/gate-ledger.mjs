@@ -5,16 +5,19 @@
 // <git common dir>/gate-ledger, so a second run makes few requests.
 // The local half reads <git common dir>/gate-ledger/log.tsv, which the git
 // hooks and the Claude guards write through scripts/gate-log.sh.
+// With both halves, the script also compares the CI result of pull requests
+// that had a complete set of receipts with the result of the others.
 // See docs/development/quality-gates.md#gate-ledger.
 
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-import { ledgerFolder, readLog } from "./lib/gate-log.mjs";
+import { ledgerFolder, readLog, requiredGates } from "./lib/gate-log.mjs";
 import { parseNonNegativeInt, parsePositiveInt } from "./lib/options.mjs";
+import { compareReceipts, formatComparison } from "./lib/receipt-comparison.mjs";
 
 const USAGE = `Usage: node scripts/gate-ledger.mjs [--days 30 | --since YYYY-MM-DD [--until YYYY-MM-DD]]
        [--only ci|local] [--min 0] [--repo owner/name] [--refresh] [--json]
@@ -340,16 +343,29 @@ const readCi = async (options, ledgerDir) => {
     return runs;
   });
   const runs = days.flat().filter(({ created }) => Date.parse(created) < options.until);
-  return {
+  const pullRequestRuns = runs.filter(({ event }) => event === "pull_request");
+  const report = {
     repo,
-    pullRequests: summarizeCi(runs.filter(({ event }) => event === "pull_request")),
+    pullRequests: summarizeCi(pullRequestRuns),
     main: summarizeCi(runs.filter(({ event }) => event === "push")),
   };
+  return { report, pullRequestRuns };
 };
 
-const readLocal = ({ since, until }, ledgerDir) => {
+const summarizeWindow = ({ since, until }, lines) => {
   const inWindow = ({ time }) => Date.parse(time) >= since && Date.parse(time) < until;
-  return summarizeLocal(readLog(ledgerDir).filter(inWindow));
+  return summarizeLocal(lines.filter(inWindow));
+};
+
+/** The required gates of a commit. A commit that git removed uses those of HEAD. */
+const gatesOfCommit = (commit) => {
+  const read = (name) =>
+    execFileSync("git", ["show", `${name}:hk.pkl`], { encoding: "utf8", stdio: "pipe" });
+  try {
+    return requiredGates(read(commit));
+  } catch {
+    return requiredGates(read("HEAD"));
+  }
 };
 
 const COUNTS = ["fired", "fixed", "flaky", "again", "open"];
@@ -371,7 +387,7 @@ const ciLines = (title, half, min) => [
   "",
 ];
 
-const printText = ({ window, ci, local }, { min }) => {
+const printText = ({ window, ci, local, receipts }, { min }) => {
   const lines = [`Gate ledger, ${window.since} to ${window.until} (UTC, both days included)`, ""];
   if (ci) {
     lines.push(...ciLines(`CI on pull requests of ${ci.repo}`, ci.pullRequests, min));
@@ -384,6 +400,7 @@ const printText = ({ window, ci, local }, { min }) => {
     for (const { gate, reason, count } of local.skips)
       lines.push(`  ${String(count).padStart(4)}  ${gate}  ${reason}`);
   }
+  if (receipts) lines.push("", ...formatComparison(receipts));
   console.log(lines.join("\n").trimEnd());
 };
 
@@ -391,8 +408,11 @@ const main = async (options) => {
   const ledgerDir = ledgerFolder();
   const window = { since: day(options.since), until: day(options.until - 1) };
   const report = { window };
-  if (options.only !== "local") report.ci = await readCi(options, ledgerDir);
-  if (options.only !== "ci") report.local = readLocal(options, ledgerDir);
+  const ci = options.only === "local" ? null : await readCi(options, ledgerDir);
+  const lines = options.only === "ci" ? null : readLog(ledgerDir);
+  if (ci) report.ci = ci.report;
+  if (lines) report.local = summarizeWindow(options, lines);
+  if (ci && lines) report.receipts = compareReceipts(ci.pullRequestRuns, lines, gatesOfCommit);
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else printText(report, options);
 };
