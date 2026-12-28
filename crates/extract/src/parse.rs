@@ -223,6 +223,9 @@ fn parse_source_to_module_inner(
         build_primary_extractor(&parser_return.program, path, source, source_type, gates);
 
     let line_offsets = fallow_types::extract::compute_line_offsets(source);
+    let test_signals = (semantic_usage.has_tests && stripped_glimmer_source.is_none())
+        .then(|| crate::test_signals::collect(&parser_return.program, source, &line_offsets))
+        .flatten();
 
     let (mut complexity, mut flags) = compute_primary_complexity_and_flags(
         &parser_return.program,
@@ -279,6 +282,7 @@ fn parse_source_to_module_inner(
         degradation,
     });
     icon_classes.add_to(&mut module);
+    module.test_signals = test_signals;
     module
 }
 
@@ -565,7 +569,7 @@ fn parse_with_jsx_retry(input: &JsxRetryInput<'_>) -> Option<JsxRetryParse> {
         extractor.flags = extractor.flags.with(VisitorFlags::JSX_CAPABLE);
         extractor.flags = extractor
             .flags
-            .with_value(VisitorFlags::SKIP_SECURITY, !input.gates.security);
+            .with_value(VisitorFlags::SKIP_SECURITY, input.gates.skips_security());
         extractor
             .cjs_shadowed_root_spans
             .clone_from(input.cjs_shadowed_root_spans);
@@ -893,6 +897,8 @@ pub struct SemanticUsage {
     pub(crate) effect_facts: Option<Box<fallow_types::extract::EffectFacts>>,
     shared_state: crate::shared_state::AccessFacts,
     function_contracts: fallow_types::extract::FunctionContractFacts,
+    /// Whether the run reads the test facts and the file uses a test function.
+    has_tests: bool,
     /// The `exports` and `module` references that a local binding shadows.
     pub(crate) cjs_shadowed_root_spans: rustc_hash::FxHashSet<Span>,
 }
@@ -937,6 +943,7 @@ fallow_types::flag_set! {
     pub(crate) struct CandidateFlags {
         CALL_FACTS,
         COMPONENT_CONTRACTS,
+        TEST_SIGNALS,
         TEMPLATE_READS_ROOT,
         /// Whether the extractor recorded a proof type name root, so the pass
         /// must find the roots that no binding declares.
@@ -1189,6 +1196,8 @@ fn compute_semantic_usage_with_candidates(
             &semantic,
             flags.contains(CandidateFlags::CJS_ROOTS),
         ),
+        has_tests: flags.contains(CandidateFlags::TEST_SIGNALS)
+            && crate::test_signals::uses_test_roots(scoping),
         function_contracts: if flags.contains(CandidateFlags::CALL_FACTS) {
             let opaque = crate::function_contracts::OpaqueLoadInput {
                 loads: candidates.opaque_loads,

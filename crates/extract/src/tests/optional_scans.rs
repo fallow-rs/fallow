@@ -1,5 +1,5 @@
-//! The feature flag walk and the component contract scans run only when the
-//! parse needs their facts, and the parse cache serves an entry only to a run
+//! The feature flag walk, the component contract scans and the test signal scan
+//! run only when the parse needs their facts, and the parse cache serves an entry only to a run
 //! whose needs the entry covers.
 use std::path::Path;
 
@@ -12,13 +12,15 @@ use crate::cache::CacheStore;
 use crate::{ParseNeeds, parse_all_files_with_mode};
 
 const TSX: &str = "export function Card({ flag }: { flag?: boolean }) { return <p>{String(flag)}</p>; }\n\
-export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n";
+export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n\
+it(\"renders\", () => {});\n";
 
 const NO_FACTS: ParseNeeds = crate::ParseNeeds::empty();
 
 const SCANS: ParseNeeds = NO_FACTS
     .with(crate::ParseNeeds::FLAGS)
     .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
+    .with(crate::ParseNeeds::TEST_SIGNALS)
     .with(crate::ParseNeeds::SECURITY);
 
 fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) -> ModuleInfo {
@@ -47,6 +49,13 @@ const fn has_flag_facts(module: &ModuleInfo) -> bool {
 
 const fn has_contracts(module: &ModuleInfo) -> bool {
     module.component_contracts.is_some()
+}
+
+fn has_test_signals(module: &ModuleInfo) -> bool {
+    module
+        .test_signals
+        .as_ref()
+        .is_some_and(|facts| !facts.signals.is_empty())
 }
 
 #[test]
@@ -127,7 +136,7 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
 
     let first = parse(&files, &store, NO_FACTS);
     let module = first.modules.first().expect("first parse produces module");
-    assert!(!has_flag_facts(module) && !has_contracts(module));
+    assert!(!has_flag_facts(module) && !has_contracts(module) && !has_test_signals(module));
     record(&mut store, &files[0], module, NO_FACTS);
 
     for needs in [
@@ -135,6 +144,7 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
         NO_FACTS
             .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
             .with(crate::ParseNeeds::SECURITY),
+        NO_FACTS.with(crate::ParseNeeds::TEST_SIGNALS),
     ] {
         let second = parse(&files, &store, needs);
         assert_eq!(second.cache_misses, 1, "{needs:?}");
@@ -149,6 +159,10 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
         assert_eq!(
             has_contracts(module),
             needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS)
+        );
+        assert_eq!(
+            has_test_signals(module),
+            needs.contains(crate::ParseNeeds::TEST_SIGNALS)
         );
     }
 }
@@ -171,7 +185,7 @@ fn a_run_without_the_scans_keeps_the_stored_facts_of_the_entry() {
     let again = parse(&files, &store, SCANS);
     assert_eq!(again.cache_hits, 1);
     let module = again.modules.first().expect("hit produces module");
-    assert!(has_flag_facts(module) && has_contracts(module));
+    assert!(has_flag_facts(module) && has_contracts(module) && has_test_signals(module));
 }
 
 fn parse_with_security(path: &str, source: &str, security: bool) -> ModuleInfo {

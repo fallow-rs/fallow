@@ -633,6 +633,9 @@ impl CacheStore {
         refreshed.component_contracts = refreshed
             .component_contracts
             .or_else(|| cached.component_contracts.take());
+        refreshed.test_signals = refreshed
+            .test_signals
+            .or_else(|| cached.test_signals.take());
         refreshed.security = refreshed.security.or_else(|| cached.security.take());
         *cached = refreshed;
         true

@@ -145,6 +145,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             // import declarations, so the template credit goes through the
             // `unused_import_bindings` list that is compared above.
             component_contracts,
+            test_signals,
             type_referenced_import_bindings,
             value_referenced_import_bindings,
             referenced_import_bindings,

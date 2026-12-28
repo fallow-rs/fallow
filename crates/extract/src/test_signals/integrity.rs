@@ -1,8 +1,7 @@
 //! Test-integrity helpers for `low-signal-test`: empty test bodies,
 //! discarded assertion results, and opt-in unguarded assertion loops.
 
-use fallow_extract::JsText;
-use fallow_types::results::LowSignalTestCategory;
+use crate::JsText;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, BinaryOperator, BindingPattern,
     CallExpression, Expression, ForStatement, ForStatementInit, FormalParameters, IfStatement,
@@ -11,63 +10,6 @@ use oxc_ast::ast::{
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{CallbackBody, collect_member_chain, last_callee_name};
-
-/// Bitset of enabled classifier categories.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::analyze) struct CategorySet(u16);
-
-impl CategorySet {
-    /// Enable all default categories (every category except opt-in
-    /// `unguarded-assertion-loop`).
-    #[must_use]
-    pub(in crate::analyze) const fn default_enabled() -> Self {
-        Self(0b0000_0000_1111_1111)
-    }
-
-    /// Enable all categories, including opt-in `unguarded-assertion-loop`.
-    #[cfg(test)]
-    #[must_use]
-    pub(super) const fn all() -> Self {
-        Self(0b0000_0001_1111_1111)
-    }
-
-    /// Empty category set.
-    #[must_use]
-    pub(in crate::analyze) const fn empty() -> Self {
-        Self(0)
-    }
-
-    /// Add a category to the set.
-    pub(in crate::analyze) fn insert(&mut self, category: LowSignalTestCategory) {
-        self.0 |= Self::bit(category);
-    }
-
-    /// Return true when `category` is enabled.
-    #[must_use]
-    pub(in crate::analyze) const fn contains(self, category: LowSignalTestCategory) -> bool {
-        (self.0 & Self::bit(category)) != 0
-    }
-
-    /// Return true when no category is enabled.
-    #[must_use]
-    pub(in crate::analyze) const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    const fn bit(category: LowSignalTestCategory) -> u16 {
-        match category {
-            LowSignalTestCategory::Smoke => 1 << 0,
-            LowSignalTestCategory::MockCallMirror => 1 << 1,
-            LowSignalTestCategory::RealTimerWait => 1 << 2,
-            LowSignalTestCategory::WallClockPerf => 1 << 3,
-            LowSignalTestCategory::DuplicateTableCase => 1 << 4,
-            LowSignalTestCategory::EmptyTestBody => 1 << 5,
-            LowSignalTestCategory::DiscardedTestResult => 1 << 6,
-            LowSignalTestCategory::NoProductionReach => 1 << 7,
-            LowSignalTestCategory::UnguardedAssertionLoop => 1 << 8,
-        }
-    }
-}
 
 /// Modules whose imported bindings assert when the test calls them.
 const ASSERTION_MODULES: &[&str] = &[
@@ -858,46 +800,13 @@ impl LoopAssertionTracker {
         }
     }
 
-    fn evaluate(&self) -> Option<String> {
+    pub(super) fn evaluate(&self) -> Option<String> {
         if self.inside_loop > 0 && self.outside_loop == 0 && !self.has_count_guard {
             Some("assertions only inside loop without non-empty guard".to_string())
         } else {
             None
         }
     }
-}
-
-/// Evaluate test-integrity categories (`empty-test-body`, `discarded-test-result`,
-/// and opt-in `unguarded-assertion-loop`) and return whether `smoke` should
-/// suppress a redundant `"no assertion"` finding.
-pub(super) fn evaluate_integrity_categories(
-    categories: CategorySet,
-    is_empty_body: bool,
-    discarded_result: Option<String>,
-    loop_tracker: &LoopAssertionTracker,
-    matches: &mut Vec<(LowSignalTestCategory, String)>,
-) -> bool {
-    let reported_empty = is_empty_body && categories.contains(LowSignalTestCategory::EmptyTestBody);
-    if reported_empty {
-        matches.push((
-            LowSignalTestCategory::EmptyTestBody,
-            "empty test body".to_string(),
-        ));
-    }
-    let reported_discarded = if let Some(evidence) = discarded_result
-        && categories.contains(LowSignalTestCategory::DiscardedTestResult)
-    {
-        matches.push((LowSignalTestCategory::DiscardedTestResult, evidence));
-        true
-    } else {
-        false
-    };
-    if categories.contains(LowSignalTestCategory::UnguardedAssertionLoop)
-        && let Some(evidence) = loop_tracker.evaluate()
-    {
-        matches.push((LowSignalTestCategory::UnguardedAssertionLoop, evidence));
-    }
-    reported_empty || reported_discarded
 }
 
 pub(super) enum AssertionKind {

@@ -169,6 +169,9 @@ pub struct ModuleInfo {
     pub referenced_import_bindings: Vec<String>,
     /// Cached framework-neutral component input contracts and inspected callers.
     pub component_contracts: Option<Box<ComponentContractFacts>>,
+    /// Low-signal test cases. `None` when the file declares no test, and when
+    /// the run does not read these facts.
+    pub test_signals: Option<Box<TestSignalFacts>>,
     /// Effect layer, tagged error and `catchTag` facts. Set only for a module
     /// that imports `effect` or an `@effect/*` package.
     pub effect_facts: Option<Box<EffectFacts>>,
@@ -296,6 +299,7 @@ impl ModuleInfo {
             triple_slash_reference_paths: Box::default(),
             referenced_import_bindings: Vec::new(),
             component_contracts: None,
+            test_signals: None,
             effect_facts: None,
             function_contracts: None,
         }
@@ -1115,7 +1119,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 728);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 736);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]
@@ -1239,6 +1243,9 @@ pub use factory::*;
 #[path = "extract_component_contracts.rs"]
 mod component_contracts;
 pub use component_contracts::*;
+#[path = "extract_test_signals.rs"]
+mod test_signals;
+pub use test_signals::*;
 #[path = "extract_type_members.rs"]
 mod type_members;
 pub use type_members::*;
