@@ -222,7 +222,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         "fallow_core::prepare_dead_code_backend_prelude",
         "fallow_core::discover_dead_code_entry_points",
         "fallow_core::try_load_dead_code_graph_cache",
-        "fallow_core::resolve_dead_code_", // `_imports`, `_imports_capturing_delta`, `_delta_imports`
+        "fallow_core::resolve_dead_code_", // `_imports`, `_imports_capturing_delta`, `_delta_imports`, `_subset_imports`
+        "fallow_core::can_reuse_production_resolutions",
         "fallow_core::build_dead_code_graph",
         "fallow_core::run_dead_code_detectors",
         "fallow_core::plugins::AggregatedPluginResult",
@@ -242,6 +243,8 @@ fn core_backend_fallow_core_calls_are_explicitly_allowlisted() {
         // The discovery walk has one implementation, in fallow-core, so its
         // config-candidate basenames stay derived from the plugin registry.
         "fallow_core::discover::DiscoveredSources",
+        "fallow_core::discover::ProductionExcludedSources",
+        "fallow_core::discover::filter_production_excluded_sources",
         "fallow_core::discover::HiddenDirScope",
         // The match mode crosses with the scope: a script scope as `AnyDepth`
         // would restore the match-by-name-anywhere behavior that #461 removed.
