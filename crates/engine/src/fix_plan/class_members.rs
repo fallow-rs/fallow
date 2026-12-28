@@ -11,11 +11,13 @@ use fallow_types::semantic::{
 use rustc_hash::FxHashMap;
 
 use super::content_hash;
+use super::excluded_importers::Scan;
 use super::plan::{CapturedHashes, FixPlan, SkipReason, skip_generated_source};
 use super::{QueueOutcome, SourceEdit, read_source_snapshot};
 
 pub(super) struct ClassMemberFixInput<'a, 'reader> {
     pub(super) root: &'a Path,
+    pub(super) excluded: &'a Scan,
     pub(super) findings: &'a [UnusedClassMemberFinding],
     pub(super) hashes: &'a CapturedHashes,
     pub(super) plan: &'a mut FixPlan<'reader>,
@@ -28,6 +30,13 @@ struct PlannedMember<'a> {
     finding: &'a UnusedClassMemberFinding,
     decision: &'a SemanticCandidateDecision,
     range: Range<usize>,
+}
+
+pub(super) fn candidate(finding: &UnusedClassMemberFinding) -> bool {
+    finding.member.kind == fallow_types::extract::MemberKind::ClassMethod
+        && finding.semantic.as_ref().is_some_and(|decision| {
+            decision.closed_world_eligible && decision.edit_blockers.is_empty()
+        })
 }
 
 /// Apply only API-approved, exact-span class-member fixes.
@@ -44,6 +53,7 @@ struct PlannedMember<'a> {
 /// same finding already said `false`.
 pub(super) fn apply_class_member_fixes(input: ClassMemberFixInput<'_, '_>) {
     let ClassMemberFixInput {
+        excluded,
         root,
         findings,
         hashes,
@@ -54,15 +64,14 @@ pub(super) fn apply_class_member_fixes(input: ClassMemberFixInput<'_, '_>) {
     } = input;
     let mut by_file: FxHashMap<PathBuf, Vec<&UnusedClassMemberFinding>> = FxHashMap::default();
     for finding in findings {
-        if finding.member.kind != fallow_types::extract::MemberKind::ClassMethod
-            || !finding.semantic.as_ref().is_some_and(|decision| {
-                decision.closed_world_eligible && decision.edit_blockers.is_empty()
-            })
-        {
+        if !candidate(finding) {
             continue;
         }
         if !finding.may_auto_apply_mutation() {
             push_withheld_class_member_entry(root, finding, fixes);
+            continue;
+        }
+        if excluded.withhold_member(root, "remove_class_member", &finding.member, fixes) {
             continue;
         }
         by_file
@@ -653,6 +662,7 @@ mod tests {
         let mut fixes = Vec::new();
 
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &[finding],
             hashes: &hashes,
@@ -686,6 +696,7 @@ mod tests {
         let mut plan = FixPlan::for_root(directory.path()).unwrap();
         let mut fixes = Vec::new();
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &[finding],
             hashes: &hashes,
@@ -773,6 +784,7 @@ mod tests {
         let mut fixes = Vec::new();
 
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &findings,
             hashes: &hashes,
@@ -818,6 +830,7 @@ mod tests {
         let mut fixes = Vec::new();
 
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &[finding],
             hashes: &hashes,
@@ -851,6 +864,7 @@ mod tests {
         let mut fixes = Vec::new();
 
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &[finding],
             hashes: &hashes,
@@ -884,6 +898,7 @@ mod tests {
         let mut fixes = Vec::new();
 
         apply_class_member_fixes(ClassMemberFixInput {
+            excluded: &Scan::default(),
             root: directory.path(),
             findings: &[finding],
             hashes: &hashes,

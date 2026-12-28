@@ -606,7 +606,7 @@ impl SkipWarning {
     }
 }
 
-fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> [SkipWarning; 10] {
+fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> [SkipWarning; 11] {
     [
         SkipWarning {
             count: catalog_skipped,
@@ -646,9 +646,9 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
         SkipWarning {
             count: input.skipped_low_confidence_members,
             prefix: "Kept ",
-            singular: "unused enum member",
-            plural: "unused enum members",
-            suffix: " whose only reference may sit in a file this run did not fully analyze. Resolve the paths listed below, then re-run `fallow fix`.",
+            singular: "unused enum or class member",
+            plural: "unused enum or class members",
+            suffix: " because Fallow could not check all consumers. Run with `--format json` for details.",
         },
         SkipWarning {
             count: input.skipped_kept_re_exports,
@@ -672,6 +672,13 @@ fn residual_skip_warnings(input: &FixJsonOutput<'_>, catalog_skipped: usize) -> 
             suffix: " that a test, story, fixture or other file outside the production scope imports. Removing them would break that import. Change or remove the import first (run with --format json for each entry), then re-run `fallow fix --production`.",
         },
         SkipWarning {
+            count: input.skipped_excluded_importers,
+            prefix: "Kept ",
+            singular: "export or member",
+            plural: "exports or members",
+            suffix: " because an excluded file imports the code. Run with `--format json` to see the importer.",
+        },
+        SkipWarning {
             count: input.skipped_kept_imports,
             prefix: "Kept ",
             singular: "unused export",
@@ -691,11 +698,14 @@ fn print_blocking_diagnostics(
     blocking: &[IncompleteAnalysisDiagnostic],
 ) {
     if blocking.is_empty() {
-        if fixes.iter().any(|fix| {
+        if let Some(fix) = fixes.iter().find(|fix| {
             is_incomplete_analysis_skip(fix)
                 && fallow_engine::fix_plan::confidence::fix_has_source_caveat(fix)
         }) {
-            errln!("{}", SkipReason::LowConfidenceIncompleteAnalysis.help());
+            let help = fix["help"]
+                .as_str()
+                .unwrap_or_else(|| SkipReason::LowConfidenceIncompleteAnalysis.help());
+            errln!("{}", fallow_types::display_text::display_text(help));
         } else if let Some(help) = fixes
             .iter()
             .find(|fix| {

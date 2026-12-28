@@ -15151,6 +15151,19 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "root-inside-workspace"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The root is a workspace member. The graph omits its siblings."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "malformed-tsconfig"
             },
             "error": {
@@ -48538,6 +48551,10 @@
           "type": "integer",
           "description": "Export removals withheld because a file imports the export without a\nread of the binding, and the run cannot remove that import binding:\nthe kept import would name a declaration that is no longer exported.\nEach withheld export is a `remove_export` entry with\n`skip_reason: \"kept_import\"`, so this counts exports, not files.\nIntentional and exit-code-neutral."
         },
+        "skipped_excluded_importers": {
+          "type": "integer",
+          "description": "An excluded file imports the export or the owner of the member.\nEach entry with `skip_reason: \"excluded_importer\"` contributes one."
+        },
         "incomplete_analysis_diagnostics": {
           "type": "array",
           "items": {
@@ -48875,6 +48892,19 @@
             "kind"
           ],
           "description": "A directory has its own `package.json` and also a `pnpm-workspace.yaml`\nor a lockfile, and no workspace pattern of the root manifests declares\nit. The package manager installs it as an independent project. Fallow\nanalyzes it as a workspace, so its `package.json` owns its files and\ndependencies, and framework plugins activate from its dependencies.\nThe members that the `packages` list of its `pnpm-workspace.yaml`\ndeclares are workspaces too. The `catalog:` references of the project\nand its members resolve against its own catalog, not against the root\ncatalog.\n\nInformation only: nothing is lost from the analysis, so\n`degrades_analysis` is false."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "root-inside-workspace"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "The root is a workspace member. The graph omits its siblings."
         },
         {
           "type": "object",

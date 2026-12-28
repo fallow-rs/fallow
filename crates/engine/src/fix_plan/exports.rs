@@ -761,9 +761,7 @@ fn settle_kept_exports(
 /// withheld removal keeps more exports, so the loop runs until no removal
 /// changes.
 ///
-/// The check sees only the re-exports in the module graph. A file that
-/// `ignorePatterns` excludes from the analysis is not in the graph, so a
-/// re-export in such a file cannot hold a removal back.
+/// The batch checks imports from excluded files before this step.
 fn withhold_removals_of_kept_exports(
     file_plans: &mut [FileExportPlan<'_>],
     re_exports: &[NamedReExport],

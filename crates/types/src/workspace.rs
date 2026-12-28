@@ -162,6 +162,8 @@ pub enum WorkspaceDiagnosticKind {
     /// Information only: nothing is lost from the analysis, so
     /// `degrades_analysis` is false.
     NestedProjectRoot,
+    /// The root is a workspace member. The graph omits its siblings.
+    RootInsideWorkspace,
     /// The root `tsconfig.json`, or a config in its `extends` chain, exists
     /// but failed to parse. `path` names the file that failed. Fallow ignores
     /// the project references, path aliases and compiler options of that file.
@@ -1294,6 +1296,9 @@ fn render_message(root: &Path, path: &Path, kind: &WorkspaceDiagnosticKind) -> S
                  Create the directory before the run, or remove the pattern."
             )
         }
+        WorkspaceDiagnosticKind::RootInsideWorkspace => format!(
+            "The package at '{display}' belongs to a larger workspace. This analysis excludes sibling packages. Run Fallow from the workspace root to include them."
+        ),
         WorkspaceDiagnosticKind::NestedProjectRoot => format!(
             "Directory '{display}' has its own package.json and pnpm-workspace.yaml or lockfile, \
              so it is an independent project. Fallow analyzes it as a workspace: its package.json \

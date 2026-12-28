@@ -265,6 +265,8 @@ pattern: string
 } | {
 kind: "nested-project-root"
 } | {
+kind: "root-inside-workspace"
+} | {
 kind: "malformed-tsconfig"
 /**
  * JSONC parse error text.
@@ -1012,6 +1014,8 @@ kind: "workspace-pattern-dir-missing"
 pattern: string
 } | {
 kind: "nested-project-root"
+} | {
+kind: "root-inside-workspace"
 } | {
 kind: "malformed-tsconfig"
 /**
@@ -4539,6 +4543,11 @@ skipped_test_importers: number
  * Intentional and exit-code-neutral.
  */
 skipped_kept_imports: number
+/**
+ * An excluded file imports the export or the owner of the member.
+ * Each entry with `skip_reason: "excluded_importer"` contributes one.
+ */
+skipped_excluded_importers?: number
 /**
  * The diagnostics that can withhold the entries of `fixes` with
  * `skip_reason: "low_confidence_incomplete_analysis"`: each source file

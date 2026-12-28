@@ -806,3 +806,47 @@ impl McpServer {
         self.stdin.flush().expect("flush message");
     }
 }
+
+#[test]
+fn mcp_fix_preview_withholds_for_member_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let member = root.join("packages/a");
+    std::fs::create_dir_all(member.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("packages/b/src")).unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"private":true,"workspaces":["packages/*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        member.join("package.json"),
+        r#"{"name":"@m/a","main":"src/index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(member.join("src/index.js"), "import './internal.js';\n").unwrap();
+    let source = "export const helper = 2;\nconsole.log(1);\n";
+    std::fs::write(member.join("src/internal.js"), source).unwrap();
+    std::fs::write(
+        root.join("packages/b/src/index.js"),
+        "import { helper } from '@m/a/src/internal.js'; console.log(helper);\n",
+    )
+    .unwrap();
+
+    let mut server = McpServer::start(root, &[], &[]);
+    let doc = server.tool_json("fix_preview", &json!({"root": member}));
+    assert_eq!(doc["skipped_excluded_importers"], 1, "{doc}");
+    assert_eq!(doc["fixes"][0]["name"], "helper");
+    assert_eq!(doc["fixes"][0]["skip_reason"], "excluded_importer");
+    assert!(
+        doc["fixes"][0]["help"]
+            .as_str()
+            .unwrap()
+            .contains("packages/b/src/index.js")
+    );
+    assert_eq!(doc["plan"]["files"], json!([]));
+    assert_eq!(
+        std::fs::read_to_string(member.join("src/internal.js")).unwrap(),
+        source
+    );
+}

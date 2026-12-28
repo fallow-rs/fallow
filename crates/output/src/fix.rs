@@ -179,6 +179,10 @@ pub struct FixJsonOutput<'a> {
     /// `skip_reason: "kept_import"`, so this counts exports, not files.
     /// Intentional and exit-code-neutral.
     pub skipped_kept_imports: usize,
+    /// An excluded file imports the export or the owner of the member.
+    /// Each entry with `skip_reason: "excluded_importer"` contributes one.
+    #[serde(default, skip_serializing_if = "crate::check::is_zero")]
+    pub skipped_excluded_importers: usize,
     /// The diagnostics that can withhold the entries of `fixes` with
     /// `skip_reason: "low_confidence_incomplete_analysis"`: each source file
     /// or hidden folder that the run did not fully analyze, with the step
@@ -228,6 +232,7 @@ pub fn count_reported_fix_skips(fixes: &[Value]) -> usize {
                         | "generated_source"
                         | "test_importers"
                         | "kept_import"
+                        | FixJsonOutput::EXCLUDED_IMPORTER
                 )
             );
             is_skipped && !is_plan_skip
@@ -247,19 +252,38 @@ pub fn build_fix_json_output(input: FixJsonOutputInput<'_>) -> FixJsonOutput<'_>
         skipped: count_reported_fix_skips(input.fixes),
         skipped_content_changed: input.skipped_content_changed,
         skipped_mixed_line_endings: input.skipped_mixed_line_endings,
-        skipped_low_confidence_exports: input.skipped_low_confidence_exports,
+        // The scan reports a refusal per export. The counter counts files.
+        skipped_low_confidence_exports: input.skipped_low_confidence_exports
+            + input
+                .fixes
+                .iter()
+                .filter(|fix| {
+                    fix["type"] == "remove_export"
+                        && fix["skip_reason"] == "low_confidence_incomplete_analysis"
+                })
+                .filter_map(|fix| fix["path"].as_str())
+                .collect::<rustc_hash::FxHashSet<_>>()
+                .len(),
         skipped_low_confidence_dependencies: input.skipped_low_confidence_dependencies,
         skipped_low_confidence_members: input.skipped_low_confidence_members,
         skipped_kept_re_exports: input.skipped_kept_re_exports,
         skipped_shared_declarations: input.skipped_shared_declarations,
         skipped_test_importers: input.skipped_test_importers,
         skipped_kept_imports: input.skipped_kept_imports,
+        skipped_excluded_importers: input
+            .fixes
+            .iter()
+            .filter(|fix| fix["skip_reason"] == FixJsonOutput::EXCLUDED_IMPORTER)
+            .count(),
         incomplete_analysis_diagnostics: input.incomplete_analysis_diagnostics,
         request_outcomes: None,
     }
 }
 
 impl FixJsonOutput<'_> {
+    /// An import outside the graph prevents a source edit.
+    pub const EXCLUDED_IMPORTER: &'static str = "excluded_importer";
+
     /// Add the report kind to a fix preview or result.
     ///
     /// # Errors
