@@ -394,6 +394,7 @@ struct CheckAnalysisData {
     workspaces: Vec<WorkspaceInfo>,
     workspace_diagnostics: Vec<fallow_config::WorkspaceDiagnostic>,
     discovered_file_count: usize,
+    run_by_overrides: fallow_types::rules::RuleSet,
     script_used_packages: rustc_hash::FxHashSet<String>,
     trace_provenance: fallow_engine::trace::TraceProvenance,
 }
@@ -401,6 +402,7 @@ struct CheckAnalysisData {
 fn check_data_from_shared_artifacts(
     output: fallow_engine::dead_code::SharedDeadCodeAnalysisArtifacts,
     session: &fallow_engine::programmatic::AnalysisSession,
+    requested: fallow_types::rules::RuleSet,
 ) -> CheckAnalysisData {
     CheckAnalysisData {
         results: output.results,
@@ -411,6 +413,12 @@ fn check_data_from_shared_artifacts(
         workspaces: session.workspaces().to_vec(),
         workspace_diagnostics: session.current_workspace_diagnostics(),
         discovered_file_count: session.files().len(),
+        run_by_overrides: fallow_engine::requested_rule_off::requested_rules_run_by_overrides(
+            session.config(),
+            session.files(),
+            requested,
+            fallow_types::rules::RuleSurface::DeadCode,
+        ),
         script_used_packages: output.script_used_packages,
         trace_provenance: output.trace_provenance,
     }
@@ -681,12 +689,13 @@ fn complete_check_execution(input: CheckCompletionInput<'_>) -> CheckResult {
         workspaces,
         workspace_diagnostics,
         discovered_file_count,
+        run_by_overrides,
         script_used_packages,
         trace_provenance,
     } = data;
     let workspace_diagnostics = fallow_types::workspace::merge_workspace_diagnostics(
         workspace_diagnostics,
-        baseline_notes::run_notes(&config, opts, baseline_staleness.as_ref()),
+        baseline_notes::run_notes(&config, opts, run_by_overrides, baseline_staleness.as_ref()),
     );
 
     output::write_requested_sarif_file(
@@ -897,7 +906,11 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         },
         &mut host,
     )?;
-    let mut data = check_data_from_shared_artifacts(artifacts, &session);
+    let mut data = check_data_from_shared_artifacts(
+        artifacts,
+        &session,
+        opts.surface.requested(opts.filters).explicit(),
+    );
     fallow_engine::dead_code::scope_workspace_diagnostics(&mut data.workspace_diagnostics, &scope);
     let host::CheckHost {
         type_aware,
