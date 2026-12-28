@@ -698,6 +698,70 @@ fn a_raised_override_of_a_dead_code_rule_removes_the_note() {
             assert_eq!(typed_entries(root, code), expected, "{code} {files}");
         }
     }
+
+    // Production mode does not start the detector of a test rule.
+    let code = "low-signal-test";
+    set_config(
+        root,
+        &json!({
+            "production": true,
+            "rules": { code: "off" },
+            "overrides": [{ "files": ["src/**"], "rules": { code: "warn" } }],
+        }),
+    );
+    let expected = vec![entry(code, &format!("--only-rules {code}"))];
+    let envelope = json_run(root, &["dead-code", "--only-rules", code]);
+    assert_eq!(entries(&envelope), expected);
+    assert_eq!(typed_entries(root, code), expected);
+}
+
+/// `fallow duplication` checks its own markers for each file, so an override
+/// alone starts `stale-suppression` there.
+#[test]
+fn a_raised_override_of_a_duplication_marker_rule_removes_the_note() {
+    use fallow_engine::programmatic::{AnalysisOptions, DuplicationOptions};
+    let dir = issue_project();
+    let root = dir.path();
+    write(
+        root,
+        "src/index.js",
+        "// fallow-ignore-file code-duplication\nexport const a = 1;\n",
+    );
+    let code = "stale-suppression";
+    let args = ["duplication", "--only-rules", code];
+    for (files, runs) in [("src/**", true), ("none/**", false)] {
+        set_config(
+            root,
+            &json!({
+                "rules": { code: "off" },
+                "overrides": [{ "files": [files], "rules": { code: "warn" } }],
+            }),
+        );
+        let envelope = json_run(root, &args);
+        let expected = if runs {
+            Vec::new()
+        } else {
+            vec![entry(code, &format!("--only-rules {code}"))]
+        };
+        assert_eq!(entries(&envelope), expected, "{files}");
+        let requested = fallow_types::rules::resolve_rule_names(
+            [code],
+            fallow_types::rules::RuleSurface::Duplication,
+        )
+        .expect("rule code");
+        let output = fallow_engine::programmatic::run_duplication(&DuplicationOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                ..AnalysisOptions::default()
+            },
+            selection: fallow_types::finding_filter_set::Selection::Only(requested),
+            ..DuplicationOptions::default()
+        })
+        .expect("typed run");
+        let typed = fallow_engine::programmatic::serialize_duplication_programmatic_json(output)
+            .expect("typed JSON");
+        assert_eq!(entries(&typed), expected, "{files}");
+    }
 }
 
 /// A top-level `off` stops the detector, also when an override raises the rule

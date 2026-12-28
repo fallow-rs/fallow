@@ -413,10 +413,11 @@ fn check_data_from_shared_artifacts(
         workspaces: session.workspaces().to_vec(),
         workspace_diagnostics: session.current_workspace_diagnostics(),
         discovered_file_count: session.files().len(),
-        run_by_overrides: fallow_engine::requested_rule_off::dead_code_rules_run_by_overrides(
+        run_by_overrides: fallow_engine::requested_rule_off::requested_rules_run_by_overrides(
             session.config(),
             session.files(),
             requested,
+            fallow_types::rules::RuleSurface::DeadCode,
         ),
         script_used_packages: output.script_used_packages,
         trace_provenance: output.trace_provenance,

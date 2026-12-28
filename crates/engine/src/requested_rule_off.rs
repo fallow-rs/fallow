@@ -27,21 +27,34 @@ pub fn rules_run_by_overrides(config: &ResolvedConfig, files: &[DiscoveredFile])
 }
 
 /// The rules of `requested` that are off at the top level and that a
-/// dead-code run still checks, because `overrides` turns them on for one or
-/// more of `files`.
+/// dead-code or duplication run still checks, because `overrides` turns them
+/// on for one or more of `files`. `surface` is the command.
 #[must_use]
-pub fn dead_code_rules_run_by_overrides(
+pub fn requested_rules_run_by_overrides(
     config: &ResolvedConfig,
     files: &[DiscoveredFile],
     requested: RuleSet,
+    surface: RuleSurface,
 ) -> RuleSet {
     if requested.is_empty() || config.overrides.is_empty() {
         return RuleSet::empty();
     }
-    // An override starts `stale-suppression` only for the markers that clone
-    // detection checks, so a dead-code run does not check the rule.
+    let mut stopped = RuleSet::empty();
+    if surface == RuleSurface::DeadCode {
+        // An override starts `stale-suppression` only for the markers that
+        // clone detection checks.
+        stopped = stopped.with(Rule::StaleSuppression);
+        // The detectors of these rules do not start in production mode.
+        if config.production() {
+            stopped = stopped
+                .with(Rule::LowSignalTest)
+                .with(Rule::TestOnlyExport)
+                .with(Rule::TestOnlyFile);
+        }
+    }
     let started = fallow_config::rules_that_an_override_starts()
-        .difference(RuleSet::empty().with(Rule::StaleSuppression));
+        .intersection(surface.rules())
+        .difference(stopped);
     raised_by_overrides(config, files, requested.intersection(started))
 }
 
@@ -104,7 +117,7 @@ fn requested_check(requested: RuleSet, rule: Rule) -> bool {
 /// Report each explicit request that config disabled once per rule.
 /// Exclusions and default runs have no explicit requests. `run_by_overrides`
 /// has the result of [`rules_run_by_overrides`] or
-/// [`dead_code_rules_run_by_overrides`] for a request that can name such a
+/// [`requested_rules_run_by_overrides`] for a request that can name such a
 /// rule, else it is empty.
 #[must_use]
 pub fn requested_rule_off_diagnostics(

@@ -416,10 +416,16 @@ fn duplication_diagnostics(
     let mut diagnostics = session.workspace_diagnostics().to_vec();
     let requested = options.selection.explicit();
     if !requested.is_empty() {
+        let surface = fallow_types::rules::RuleSurface::Duplication;
         diagnostics.extend(crate::requested_rule_off::requested_rule_off_diagnostics(
             session.config(),
-            requested.intersection(fallow_types::rules::RuleSurface::Duplication.rules()),
-            fallow_types::rules::RuleSet::empty(),
+            requested.intersection(surface.rules()),
+            crate::requested_rule_off::requested_rules_run_by_overrides(
+                session.config(),
+                session.files(),
+                requested,
+                surface,
+            ),
             false,
         ));
     }

@@ -1211,8 +1211,12 @@ fn dead_code_rule_off_diagnostics(
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     use crate::requested_rule_off as notes;
     let config = session.config();
-    let run_by_overrides =
-        notes::dead_code_rules_run_by_overrides(config, session.files(), requested);
+    let run_by_overrides = notes::requested_rules_run_by_overrides(
+        config,
+        session.files(),
+        requested,
+        fallow_types::rules::RuleSurface::DeadCode,
+    );
     notes::requested_rule_off_diagnostics(config, requested, run_by_overrides, reports_dependencies)
 }
 
