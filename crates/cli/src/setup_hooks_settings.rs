@@ -1,6 +1,11 @@
 //! The fallow handler in the `PreToolUse` groups of a hook configuration.
 
-use super::is_fallow_handler;
+use super::{CODEX_USER_HANDLER_COMMAND, LEGACY_CODEX_USER_HANDLER_COMMAND};
+
+const FALLOW_GATE_POSIX_SUFFIX: &str = "/.claude/hooks/fallow-gate.sh";
+const FALLOW_GATE_WINDOWS_SUFFIX: &str = "\\.claude\\hooks\\fallow-gate.sh";
+const CODEX_GATE_POSIX_SUFFIX: &str = "/.codex/hooks/fallow-gate.sh";
+const CODEX_GATE_WINDOWS_SUFFIX: &str = "\\.codex\\hooks\\fallow-gate.sh";
 
 /// Merge desired hook handlers into an existing settings `serde_json::Value`.
 ///
@@ -215,4 +220,89 @@ pub(super) fn strip_fallow_handlers(
     }
 
     Ok((out, removed, preserved))
+}
+
+/// Handlers the tool owns are identified by a `command` field whose path
+/// ends in `/fallow-gate.sh`. Non-fallow handlers in the same matcher group
+/// are left untouched.
+pub(super) fn is_fallow_handler(handler: &serde_json::Value) -> bool {
+    handler
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|cmd| is_owned_fallow_command(cmd.trim()))
+}
+
+pub(super) fn is_owned_fallow_command(command: &str) -> bool {
+    command == CODEX_USER_HANDLER_COMMAND
+        || command == LEGACY_CODEX_USER_HANDLER_COMMAND
+        || is_walk_up_handler(command)
+        || is_canonical_fallow_command(command)
+        || is_canonical_fallow_command(trim_outer_quotes(command))
+        || is_legacy_fallow_path(trim_outer_quotes(command))
+}
+
+/// A walk-up handler that this or an earlier fallow wrote. The match uses the
+/// shape, not the exact string, so a later change to the handler text replaces
+/// the old handler and does not add a second gate.
+fn is_walk_up_handler(command: &str) -> bool {
+    let walk_up = command.starts_with("d=\"$(pwd)\"; until ")
+        || ((command.starts_with("r=\"$(cd ") || command.starts_with("c=\"$(git "))
+            && command.contains("; until [ \"$d\" = \"$r\" ] || [ -e \"$d/.git\" ]"));
+    walk_up
+        && [
+            "/.claude/hooks/fallow-gate.sh",
+            "/.codex/hooks/fallow-gate.sh",
+        ]
+        .into_iter()
+        .any(|suffix| command.contains(suffix))
+}
+
+fn is_canonical_fallow_command(command: &str) -> bool {
+    [
+        "\"$CLAUDE_PROJECT_DIR\"",
+        "$CLAUDE_PROJECT_DIR",
+        "\"$HOME\"",
+        "$HOME",
+        "\"${HOME}\"",
+        "${HOME}",
+    ]
+    .into_iter()
+    .filter_map(|prefix| command.strip_prefix(prefix))
+    .any(has_fallow_gate_suffix)
+}
+
+fn is_legacy_fallow_path(command: &str) -> bool {
+    has_fallow_gate_suffix(command)
+        && (command.starts_with("~/")
+            || command.starts_with("~\\")
+            || command.starts_with('/')
+            || command.starts_with("\\\\")
+            || command.starts_with('\\')
+            || is_windows_drive_path(command))
+}
+
+fn has_fallow_gate_suffix(command: &str) -> bool {
+    [
+        FALLOW_GATE_POSIX_SUFFIX,
+        FALLOW_GATE_WINDOWS_SUFFIX,
+        CODEX_GATE_POSIX_SUFFIX,
+        CODEX_GATE_WINDOWS_SUFFIX,
+    ]
+    .into_iter()
+    .any(|suffix| command.ends_with(suffix))
+}
+
+fn is_windows_drive_path(command: &str) -> bool {
+    let bytes = command.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+fn trim_outer_quotes(command: &str) -> &str {
+    command
+        .strip_prefix('"')
+        .and_then(|trimmed| trimmed.strip_suffix('"'))
+        .unwrap_or(command)
 }
