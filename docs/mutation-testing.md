@@ -739,8 +739,8 @@ or relational mutant, so it adds little test-strength signal for its run time.
 | Code | Meaning |
 |---|---|
 | `0` | The plan, the run or inspect finished. Survivors do not fail a run. |
-| `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. |
-| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run with a minimum whose tests lost a resource of the host (`FALLOW_MUTATION_UNRELIABLE_BASELINE`, see Baseline failures), a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
+| `1` | `--min-score` / `mutation.minScore` is set and the score is lower, or `--min-coverage` / `mutation.minCoverage` is set and mutant coverage is lower. Also when `--fail-on-regression` is set with `--compare`, and this run no longer detects a mutant that the saved report detects (see Regression gate). |
+| `2` | Invalid input or an execution error: a dirty worktree without `--allow-dirty`, a cache directory that hides project files, a missing runtime or runner, a companion file with a wrong digest, an invalid verdict document, `--typecheck` without a type-aware companion, a run in which baseline failures leave each mutant without a test result, a run with a minimum whose tests lost a resource of the host (`FALLOW_MUTATION_UNRELIABLE_BASELINE`, see Baseline failures), a run path that fails the self-check (see Run-path self-check), a `--resume` journal of other inputs (`FALLOW_MUTATION_RESUME_MISMATCH`), a `--kill-matrix-for` run in which no target selects a test of the dry run (`FALLOW_MUTATION_TARGET_UNMATCHED`), a `--kill-matrix-for` test ID target that names a duplicate test ID (`FALLOW_MUTATION_TARGET_DUPLICATE_TEST_ID`), a `--recheck` with a changed source file, an unknown mutant id or no open task (see Recheck), a `--compare` with a saved report or a run that is not complete, or a regression gate without a verdict (`FALLOW_MUTATION_COMPARE_INCOMPLETE`, see Compare), a replay of a stale mutant, a runner with no replay, or a replay companion that fails (see Replay), `--reach-selection` with `--no-cache`, or a `--reach-selection check` run in which a dropped test file covers a mutant (a defect of the selection, with a `reach-selection-violation` issue, see Reach selection). |
 | `128 + signal` | SIGINT, SIGTERM, SIGHUP or SIGQUIT stopped the run (`130` for SIGINT). A run that a signal stops during the mutant runs prints the report of the finished mutants, with the completion `partial` and the reason `interrupted`. Each mutant whose run did not end before the signal is `pending`, and `--resume` continues the run from its journal. The signal also ends the end-of-run worktree check, so the report also has the reason `worktree-unchecked`. A second signal ends the run at once, without the report. A run with `--compare` is not complete after a signal, so it prints no report. A run that a signal stops earlier prints no report and no error. |
 
 The `exit_code` of the JSON report is the exit code of the process, also when
@@ -5975,7 +5975,7 @@ fallow mutation src/utils.ts --compare .fallow/before.json
   exits with code 2 and the same code, and the report has no `compare`
   object.
 - A regression does not change the exit code. To fail a CI job on a
-  regression, read `compare.regressed` of the JSON output.
+  regression, add `--fail-on-regression` (see Regression gate).
 - `--compare` conflicts with `--plan` and `--recheck`. The other run flags
   apply. A verdict document applies before the compare, so an `equivalent`
   mutant is not a regression.
@@ -5998,7 +5998,79 @@ Each entry has `mutant_id`, `file`, `line`, `change`, `previous_status`
 The human output adds a compare section after the run report. Each
 regressed mutant names the test that killed it in the saved report. When
 no mutant id is in both runs, the section says so, because the compare
-checked no mutant. The exit code stays 0.
+checked no mutant. Without `--fail-on-regression`, the exit code stays 0.
+
+### Regression gate
+
+`--fail-on-regression` with `--compare` fails a run that no longer detects a
+mutant that the saved report detects. Use it for a pull request that removes
+or changes tests over unchanged production code.
+
+```bash
+# On the base commit, with the old tests
+fallow mutation src --format json -o .fallow/before.json
+# On the pull request, with the same paths and options
+fallow mutation src --compare .fallow/before.json --fail-on-regression
+```
+
+| Verdict | Meaning | Exit code | `gate_outcomes["mutation-regression"].status` |
+|---|---|---|---|
+| `pass` | This run detects each mutant that the saved report detects. | `0` | `pass` |
+| `fail` | At least one of these mutants is now `survived` or `no_coverage`. | `1` | `fail` |
+| `incomplete` | The two runs do not support a verdict. | `2`, `FALLOW_MUTATION_COMPARE_INCOMPLETE` | `skipped` |
+
+The gate gives a verdict only when the runs have this overlap:
+
+- Each file of the saved report is in this run with the same SHA-256 digest.
+- Each mutant that the saved report detects has a result in this run:
+  detected, `survived` or `no_coverage`.
+- Each mutant that is `survived` or `no_coverage` in this run has a test
+  result or an `equivalent` verdict in the saved report. The report of a
+  `--recheck` can have `pending` mutants, so save the report of a full run.
+
+This run can have more files and more mutants. The gate does not judge them.
+When the overlap is not complete, `compare.gate.reasons[]` has one entry for
+each reason, with its `files` or its `mutants`:
+
+| `reason` | Meaning | Repair |
+|---|---|---|
+| `no-detected-mutant` | The saved report detects no mutant, so there is no protection to compare. | Save a report of a run in which the tests detect mutants. |
+| `production-changed` | The digest of a file differs. | Save a report of the current production code with the old tests, or pass only the unchanged files to both runs. |
+| `file-not-in-run` | This run did not mutate a file of the saved report. | Run with the files of the saved report. |
+| `no-digest` | One of the reports has no digest for a file. | Save the report again with this version of Fallow. |
+| `mutant-not-in-run` | This run does not have a mutant that the saved report detects. | Use the operators and limits of the saved run. |
+| `no-test-result` | A mutant that the saved report detects is now, for example, `compile_error`, `equivalent` or `pruned`. A mutant without a test result in the saved report, for example `pending` or `not_killed_by_target`, has this reason when it is now undetected. | Use the `--verdicts`, `--typecheck`, `--ignore-static` and `--kill-matrix-for` options of the saved run. Save the report of a full run, not of a `--recheck`. |
+| `flaky` | A detected mutant is now `flaky`, a `flaky` mutant is now undetected, or each named killing test of a mutant is flaky: its kill of a retried mutant did not repeat. The named tests are those of this run, or those of the saved report for a lost mutant. | Fix the flaky test. When the runs use `--kill-matrix`, run both without it: that mode also makes a mutant `flaky` when its set of killing tests changes. |
+| `clock-timeout` | The saved report detects a lost mutant only by a `timeout` with the cause `clock`. Host load can cause such a timeout. | Save the report again with a lower `--concurrency`. |
+
+- A reason has priority over a loss. `compare.regressed` still counts each
+  lost mutant, and the error message gives the number.
+- A partial run and a partial saved report also exit `2` with the same code.
+  A partial run has no `compare` object, and its gate entry is `skipped`.
+- With `--format json` and no `-o` file, stdout has the error envelope on exit
+  code 2. The saved report of the run then has `compare.gate`. The `help` text
+  of the error names its path.
+- `compare.gate.previously_detected` is the number of mutants that the saved
+  report detects. In the gate entry, `observed` is `compare.regressed` and
+  `threshold` is `0`.
+- `--report-only` keeps the verdict, sets `enforced: false` and exits `0` for a
+  `fail`. An incomplete compare still exits `2`.
+- `--fail-on-regression` without `--compare` exits `2`.
+
+What the gate proves:
+
+- `fail`: the saved run detected these mutants, and this run does not. The
+  tests lost protection for this production code.
+- `pass`: each of these mutants is still detected.
+
+What the gate does not prove:
+
+- **A pass does not prove that a removed test is safe to delete.** A test can
+  protect a contract that no mutant changes, or a mutant that the saved run
+  did not have. Kill-matrix candidates have the same limit.
+- The gate checks the digests of the files with mutants. It does not see a
+  change of another file, a dependency, the runner config or the environment.
+  Such a change can also cause a loss.
 
 ## Health join
 
@@ -6657,19 +6729,18 @@ for a partial run.
   `skipped` entry has `observed: null` and keeps the `threshold`.
 - Both entries are `skipped` when the report has an `unreliable-baseline`
   error. The run then exits `2`, so a gate does not pass on such a run.
-- `enforced` is always `true`. The exit code 1 of `fallow mutation` and any
-  `fail` entry are one rule.
+- `enforced` is `true`, and `false` with `--report-only`. An enforced `fail`
+  entry gives the exit code 1 of `fallow mutation`.
 - A `--recheck` run drops both configured minimums, so its report has no entry.
 
-`fallow report --mutation-report` merges `mutation-min-score` and
-`mutation-min-coverage` into the `gate_outcomes` of the analysis envelope. No
-other gate key of the mutation report is merged. The status note, the summary
+`fallow report --mutation-report` merges `mutation-min-score`,
+`mutation-min-coverage` and `mutation-regression` into the `gate_outcomes` of
+the analysis envelope. No other gate key of the mutation report is merged. The status note, the summary
 gate line, and the annotation gate notice then name them, for example
 `mutation-min-score (62.5 against 80)` and
 `mutation-min-coverage (50 against 80)`. The Action outputs `gates-failed`,
 `gates-warned`, `gates-skipped` and `gates-passed`, and the GitLab
-`FALLOW_GATES_*` dotenv lists, name `mutation-min-score` and
-`mutation-min-coverage`.
+`FALLOW_GATES_*` dotenv lists, name these gates.
 
 Any configured gate is enforced in CI. For an advisory run, leave
 `mutation-min-score` (`FALLOW_MUTATION_MIN_SCORE`), `mutation.minScore`, and

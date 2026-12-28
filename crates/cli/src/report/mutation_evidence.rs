@@ -36,6 +36,7 @@ pub const MUTATION_MAX_INLINE: usize = 20;
 /// The gates that a mutation report can add to the analysis results.
 const MIN_SCORE_GATE: &str = "mutation-min-score";
 const MIN_COVERAGE_GATE: &str = "mutation-min-coverage";
+const REGRESSION_GATE: &str = "mutation-regression";
 
 /// The CodeClimate category of a survivor: a code change that no test
 /// detects is a risk of an undetected bug.
@@ -231,6 +232,7 @@ impl MutationEvidence {
             .ok_or_else(|| "the report has no `summary`".to_owned())?;
         let min_score_gate = named_gate(report.gate_outcomes.as_ref(), MIN_SCORE_GATE)?;
         let min_coverage_gate = named_gate(report.gate_outcomes.as_ref(), MIN_COVERAGE_GATE)?;
+        let regression_gate = named_gate(report.gate_outcomes.as_ref(), REGRESSION_GATE)?;
         if let Some(mutant) = report.mutants.iter().find(|row| row.status.is_none()) {
             return Err(format!("the mutant `{}` has no `status`", mutant.mutant_id));
         }
@@ -293,6 +295,7 @@ impl MutationEvidence {
                 }),
                 min_score_gate,
                 min_coverage_gate,
+                regression_gate,
                 no_coverage,
                 stale_hidden,
                 elapsed_ms: report.elapsed_ms,
@@ -426,8 +429,8 @@ impl MutationEvidence {
         findings
     }
 
-    /// Adds the `mutation-min-score` and `mutation-min-coverage` entries of
-    /// the report to the `gate_outcomes` of the analysis envelope, so the
+    /// Adds the `mutation-min-score`, `mutation-min-coverage` and
+    /// `mutation-regression` entries of the report to the `gate_outcomes` of the analysis envelope, so the
     /// status note, the gate rows and the gate lines of each surface name
     /// them. The map is created when it is absent. An entry with the same name
     /// is replaced, with a note on stderr. No other gate of the report reaches
@@ -436,6 +439,7 @@ impl MutationEvidence {
         let entries: Vec<(&str, Value)> = [
             (MIN_SCORE_GATE, self.view.min_score_gate.as_ref()),
             (MIN_COVERAGE_GATE, self.view.min_coverage_gate.as_ref()),
+            (REGRESSION_GATE, self.view.regression_gate.as_ref()),
         ]
         .into_iter()
         .filter_map(|(name, gate)| {
@@ -1198,6 +1202,25 @@ mod tests {
             json!({ "status": "bogus", "enforced": true });
         let evidence = parse(&bad_coverage, dir.path()).unwrap();
         assert!(unreadable_reason(&evidence).contains("mutation-min-coverage"));
+    }
+
+    #[test]
+    fn merge_and_headline_carry_a_failed_regression_gate() {
+        let dir = project();
+        let mut value = report(&[]);
+        let entry =
+            json!({ "status": "fail", "enforced": true, "observed": 2.0, "threshold": 0.0 });
+        value["gate_outcomes"] = json!({ "mutation-regression": entry });
+        let evidence = parse(&value, dir.path()).unwrap();
+
+        let mut envelope = json!({ "kind": "dead-code" });
+        evidence.merge_gate_outcomes(&mut envelope);
+        assert_eq!(envelope["gate_outcomes"]["mutation-regression"], entry);
+        let section = fallow_output::render_mutation_section(
+            &evidence.view,
+            fallow_output::MutationHeading::Summary,
+        );
+        assert!(section.contains("no longer detects 2 mutants"), "{section}");
     }
 
     #[test]

@@ -157,6 +157,11 @@ pub use mutation_claims::{
     MutationClaimsOutput, MutationClaimsSchemaVersion, MutationClaimsSummary,
     serialize_mutation_claims_json_output,
 };
+mod mutation_compare_gate;
+pub use mutation_compare_gate::{
+    MutationCompareGate, MutationCompareGateIssue, MutationCompareGateReason,
+    MutationCompareVerdict,
+};
 mod mutation_laws;
 pub use mutation_laws::{
     MutationLawCalibration, MutationLawCalibrationResult, MutationLawCalibrationStatus,

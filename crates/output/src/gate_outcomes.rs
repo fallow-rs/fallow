@@ -169,6 +169,12 @@ pub enum GateName {
     /// `threshold` is the minimum. `skipped` when no mutant is covered or
     /// unreached. Absent on a recheck.
     MutationMinCoverage,
+    /// `fallow mutation --compare <report> --fail-on-regression`: this run no
+    /// longer detects a mutant that the saved report detects. `observed` is
+    /// the number of these mutants, and `threshold` is zero. `skipped` when
+    /// the two runs do not support a verdict; the run then exits 2, and
+    /// `compare.gate.reasons` says why.
+    MutationRegression,
     /// `fallow audit --fail-on-weakening` or `audit.failOnWeakening`: the
     /// change weakened a guardrail of an armed kind (a test, a threshold, a
     /// suppression or a CI security check). `observed` is the number of
@@ -208,7 +214,7 @@ impl GateName {
     /// the emitter rather than against a hand-kept list. A new variant belongs
     /// here as well as in [`Self::as_str`], whose match will not compile until
     /// it is named.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::ErrorSeverityFindings,
         Self::Regression,
         Self::StaleBaseline,
@@ -231,6 +237,7 @@ impl GateName {
         Self::EmptyAnalysis,
         Self::MutationMinScore,
         Self::MutationMinCoverage,
+        Self::MutationRegression,
         Self::GuardrailWeakening,
         Self::StaleThresholdOverride,
     ];
@@ -262,6 +269,7 @@ impl GateName {
             Self::EmptyAnalysis => "empty-analysis",
             Self::MutationMinScore => "mutation-min-score",
             Self::MutationMinCoverage => "mutation-min-coverage",
+            Self::MutationRegression => "mutation-regression",
             Self::GuardrailWeakening => "guardrail-weakening",
             Self::StaleThresholdOverride => "stale-threshold-override",
         }

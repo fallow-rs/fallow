@@ -342,6 +342,21 @@ fn analysis_commands_without_a_regression_baseline_reject_the_regression_options
         rejection(&["project", "info", "--entry-weight", "--fail-on-regression"]),
         None
     );
+    assert_eq!(
+        rejection(&["mutation", "--compare", "r.json", "--fail-on-regression"]),
+        None
+    );
+    assert_eq!(
+        rejection(&["mutation", "--fail-on-regression"]).as_deref(),
+        Some("`fallow mutation` reads --fail-on-regression only with --compare.")
+    );
+    assert!(rejection(&["mutation", "tasks", "--fail-on-regression"]).is_some());
+    let message = rejection(&["mutation", "--compare", "r.json", "--tolerance", "2"])
+        .expect("mutation rejects it");
+    assert!(
+        message.contains("--compare <file> --fail-on-regression"),
+        "{message}"
+    );
 }
 
 /// The pairs of a file option and a command that ignore the option on

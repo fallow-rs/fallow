@@ -1466,8 +1466,9 @@ pub struct MutationReport {
     /// `--compare`, and absent when this run is not complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compare: Option<MutationCompare>,
-    /// The verdicts of the configured mutation gates (`mutation-min-score` and
-    /// `mutation-min-coverage`). Present only when a minimum applies: from
+    /// The verdicts of the configured mutation gates (`mutation-min-score`,
+    /// `mutation-min-coverage` and `mutation-regression`). `mutation-regression`
+    /// needs `--compare` with `--fail-on-regression`. A minimum applies from
     /// `--min-score` / `mutation.minScore` or `--min-coverage` /
     /// `mutation.minCoverage` when the run is not a recheck. The exit code of
     /// the run reads these entries.
@@ -1558,6 +1559,9 @@ pub struct MutationCompare {
     /// Each mutant with a change, sorted by file, line and mutant id. A
     /// mutant in both runs without a change is not in the list.
     pub mutants: Vec<MutationCompareMutant>,
+    /// The verdict of `--fail-on-regression`. Absent without that option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gate: Option<crate::MutationCompareGate>,
 }
 
 /// What a recheck shows for one mutant of the earlier report.

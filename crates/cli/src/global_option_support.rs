@@ -233,10 +233,11 @@ const fn summary(command: &'static str) -> CommandSupport {
 
 const LEAN_MESSAGE: &str =
     "--lean applies to `fallow dead-code`, `fallow health` and bare `fallow`. Remove --lean.";
-const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
-const DUPLICATION_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
-const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
-const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`.";
+const NO_REGRESSION_MESSAGE: &str = "This command has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.";
+const DUPLICATION_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new clone groups, use `fallow duplication --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.";
+const HEALTH_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. To gate on new health findings, use `fallow health --baseline <file>`. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.";
+const AUDIT_REGRESSION_MESSAGE: &str = "`fallow <command>` has no regression baseline, so `<option>` has no effect. The regression flags work with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow flags --retirement` and `fallow project info --entry-weight`. To gate on lost mutants, use `fallow mutation --compare <file> --fail-on-regression`.";
+const MUTATION_REGRESSION_MESSAGE: &str = "`fallow <command>` compares with a saved mutation report, so `<option>` has no effect. Use `fallow mutation --compare <file> --fail-on-regression`. This gate allows no lost mutant.";
 const GROUP_MESSAGE: &str = "--group is valid with `fallow health --group-by` only.";
 const SARIF_COMMAND_MESSAGE: &str = "`fallow <command>` does not write a SARIF file, so `--sarif-file` has no effect. Use `--format sarif` with `--output-file`, or use `--sarif-file` with bare `fallow`, `fallow dead-code`, `fallow architecture` or `fallow security`.";
 const JSON_FILE_MESSAGE: &str = "`fallow <command>` has no JSON analysis report, so `--json-file` has no effect. Use `--json-file` with bare `fallow`, `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health`, `fallow audit` or `fallow security`.";
@@ -513,6 +514,19 @@ const REGRESSION_COMMANDS: &[CommandSupport] = &[
     rejected("health", HEALTH_REGRESSION_MESSAGE),
     rejected("audit", AUDIT_REGRESSION_MESSAGE),
 ];
+
+const MUTATION_REGRESSION_GATE: &[CommandSupport] = &[
+    supported("mutation"),
+    rejected("mutation inspect", NOT_READ_MESSAGE),
+    rejected("mutation tasks", NOT_READ_MESSAGE),
+    rejected("mutation claims", NOT_READ_MESSAGE),
+    rejected("mutation laws", NOT_READ_MESSAGE),
+    rejected("mutation export", NOT_READ_MESSAGE),
+    rejected("mutation verify-tests", NOT_READ_MESSAGE),
+    rejected("mutation test-run", NOT_READ_MESSAGE),
+];
+const MUTATION_REGRESSION_BASELINE: &[CommandSupport] =
+    &[rejected("mutation", MUTATION_REGRESSION_MESSAGE)];
 
 const PARSE_ERROR_GATE: &[CommandSupport] = &[
     supported(BARE_RUN),
@@ -1000,7 +1014,13 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     regression_row(
         "--fail-on-regression",
-        &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            REGRESSION_COMMANDS,
+            MUTATION_REGRESSION_GATE,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
     ),
     gate_row(
         "--fail-on-stale-baseline",
@@ -1052,6 +1072,7 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
         "--regression-baseline",
         &[
             REGRESSION_COMMANDS,
+            MUTATION_REGRESSION_BASELINE,
             SECURITY,
             DOCTOR,
             SIMILAR_CODE,
@@ -1060,11 +1081,23 @@ pub const GLOBAL_OPTION_SUPPORT: &[GlobalOptionSupport] = &[
     ),
     regression_row(
         "--save-regression-baseline",
-        &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            REGRESSION_COMMANDS,
+            MUTATION_REGRESSION_BASELINE,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
     ),
     regression_row(
         "--tolerance",
-        &[REGRESSION_COMMANDS, SECURITY, DOCTOR, SIMILAR_CODE],
+        &[
+            REGRESSION_COMMANDS,
+            MUTATION_REGRESSION_BASELINE,
+            SECURITY,
+            DOCTOR,
+            SIMILAR_CODE,
+        ],
     ),
     row(
         "--include-entry-exports",

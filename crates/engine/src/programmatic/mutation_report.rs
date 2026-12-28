@@ -173,6 +173,14 @@ pub struct SavedMutant {
     /// Tests that detected the mutant.
     #[serde(default)]
     pub killing_tests: Vec<String>,
+    /// Each run of a retried mutant.
+    #[serde(default)]
+    pub attempts: Vec<SavedAttempt>,
+    /// What stopped the deciding run of a `timeout` mutant. An older report
+    /// has no cause, and a cause that this build does not know reads as
+    /// absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub timeout_cause: Option<fallow_output::MutantTimeoutCause>,
     /// Whether all covering tests ran.
     #[serde(default)]
     pub kill_matrix_complete: bool,
@@ -213,6 +221,17 @@ pub struct SavedMutant {
     /// Whether the type check rejected the mutant before its tests ran.
     #[serde(default)]
     pub rejected_before_tests: bool,
+}
+
+/// One run of a retried mutant in a saved report.
+#[derive(Debug, Deserialize)]
+pub struct SavedAttempt {
+    /// First test that detected the mutant in this run.
+    #[serde(default)]
+    pub killed_by: Option<String>,
+    /// Tests that detected the mutant in this run.
+    #[serde(default)]
+    pub killing_tests: Vec<String>,
 }
 
 fn lenient<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(

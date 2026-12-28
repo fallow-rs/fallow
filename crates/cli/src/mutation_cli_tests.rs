@@ -67,6 +67,7 @@ fn input(root: &Path, args: MutationArgs, config: MutationConfig) -> MutationCli
         output_file: None,
         allow_remote_extends: false,
         no_cache: false,
+        compare_mode: CompareMode::List,
         production: None,
         threads: 1,
         changed_since: None,

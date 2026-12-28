@@ -472,7 +472,8 @@ pub struct MutationArgs {
     /// Compare this run with a saved complete report: list each mutant that
     /// the report detects (`killed` or `timeout`) and this run does not
     /// (`survived` or `no_coverage`), with its earlier killing tests. A
-    /// report or a run that is not complete exits 2.
+    /// report or a run that is not complete exits 2. Add
+    /// `--fail-on-regression` to exit 1 when the list has such a mutant.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["plan", "recheck"], help_heading = "Reruns")]
     pub compare: Option<PathBuf>,
     /// Mutate only these files or directories instead of the changed code.
@@ -480,6 +481,16 @@ pub struct MutationArgs {
     /// still exclude matching files.
     #[arg(value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+}
+
+/// What `--compare` does with a lost mutant.
+#[cfg(feature = "mutation")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareMode {
+    /// The compare lists the mutant.
+    List,
+    /// `--fail-on-regression`: the compare is a gate.
+    Gate,
 }
 
 pub struct MutationCliInput<'a> {
@@ -493,6 +504,8 @@ pub struct MutationCliInput<'a> {
     pub(crate) output_file: Option<&'a Path>,
     pub(crate) allow_remote_extends: bool,
     pub(crate) no_cache: bool,
+    #[cfg(feature = "mutation")]
+    pub(crate) compare_mode: CompareMode,
     pub(crate) production: Option<bool>,
     pub(crate) threads: usize,
     pub(crate) changed_since: Option<&'a str>,

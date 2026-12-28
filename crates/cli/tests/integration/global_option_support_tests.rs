@@ -61,6 +61,10 @@ const NOT_RUNNABLE: &[(&str, &str)] = &[
         "mutation verify-tests",
         "requires a test runner and a changed test",
     ),
+    (
+        "mutation test-run",
+        "gives each argument after `--` to a test command, so the test cannot add an option at the end",
+    ),
     #[cfg(not(feature = "coverage"))]
     ("cloud", "the CLI lacks the `coverage` feature"),
     #[cfg(not(feature = "viz"))]

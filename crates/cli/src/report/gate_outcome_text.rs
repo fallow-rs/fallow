@@ -427,6 +427,7 @@ fn known_gate_label(name: &str) -> Option<&'static str> {
         "empty-analysis" => "No source files",
         "mutation-min-score" => "Mutation score",
         "mutation-min-coverage" => "Mutation coverage",
+        "mutation-regression" => "Mutation regression",
         "guardrail-weakening" => "Guardrail weakening",
         "stale-threshold-override" => "Stale threshold overrides",
         _ => return None,
