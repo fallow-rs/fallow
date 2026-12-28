@@ -1,5 +1,7 @@
 //! Persistent token cache for duplication analysis.
 
+mod span_codec;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,6 +18,7 @@ use rustc_hash::FxHashMap;
 use tempfile::NamedTempFile;
 use xxhash_rust::xxh3::xxh3_64;
 
+use self::span_codec::{pack_spans, packed_span_count, unpack_spans};
 use super::normalize::{HashedToken, NormalizationPlan};
 use super::shared_parse::small_file_outcome;
 use super::source_problems::ParseProblem;
@@ -541,7 +544,6 @@ impl CachedTokenFile {
     ) -> Self {
         let file_tokens = payload.file_tokens;
         let digest = SourceDigest::of(&file_tokens.source);
-        let ExactTokens { spans, kinds } = file_tokens.tokens.to_exact();
         Self {
             mtime_ns: fingerprint.mtime_ns,
             ctime_ns: fingerprint.ctime_ns,
@@ -554,8 +556,8 @@ impl CachedTokenFile {
                 .iter()
                 .map(|token| token.hash)
                 .collect(),
-            token_kinds: kinds,
-            token_spans: pack_spans(&spans),
+            token_kinds: file_tokens.tokens.exact_kinds(),
+            token_spans: pack_spans(file_tokens.tokens.spans()),
             function_spans: cached_spans(&file_tokens.function_spans),
             atomic_invocation_spans: cached_spans(&file_tokens.atomic_invocation_spans),
             literal_argument_spans: cached_spans(&file_tokens.literal_argument_spans),
@@ -718,81 +720,6 @@ fn span_in_source(start: u32, end: u32, source_len: usize) -> Option<Span> {
     (start <= end && end as usize <= source_len).then(|| Span::new(start, end))
 }
 
-/// The spans as pairs of LEB128 numbers: the signed distance of the start from
-/// the start of the previous span, and the length. Most numbers take one byte,
-/// where a span takes eight.
-fn pack_spans(spans: &[Span]) -> Vec<u8> {
-    let mut packed = Vec::with_capacity(spans.len() * 2);
-    let mut previous = 0u32;
-    for span in spans {
-        let distance = span.start.wrapping_sub(previous).cast_signed();
-        push_number(
-            &mut packed,
-            (distance.cast_unsigned() << 1) ^ (distance >> 31).cast_unsigned(),
-        );
-        push_number(&mut packed, span.end.wrapping_sub(span.start));
-        previous = span.start;
-    }
-    packed.shrink_to_fit();
-    packed
-}
-
-fn push_number(packed: &mut Vec<u8>, mut number: u32) {
-    while number >= 0x80 {
-        packed.push(number.to_le_bytes()[0] | 0x80);
-        number >>= 7;
-    }
-    packed.push(number.to_le_bytes()[0]);
-}
-
-/// The number of spans in `packed`, or `None` when the bytes end inside a span.
-fn packed_span_count(packed: &[u8]) -> Option<usize> {
-    let numbers = packed.iter().filter(|&&byte| byte < 0x80).count();
-    (numbers % 2 == 0 && packed.last().is_none_or(|&byte| byte < 0x80)).then_some(numbers / 2)
-}
-
-/// The `count` spans that [`pack_spans`] packed, or `None` when the bytes are
-/// not `count` ranges of a source of `source_len` bytes.
-fn unpack_spans(packed: &[u8], count: usize, source_len: usize) -> Option<Vec<Span>> {
-    // Each span takes two bytes or more, which limits the allocation.
-    if packed.len() / 2 < count {
-        return None;
-    }
-    let mut spans = Vec::with_capacity(count);
-    let mut rest = packed;
-    let mut previous = 0u32;
-    for _ in 0..count {
-        let number = pull_number(&mut rest)?;
-        let distance = (number >> 1).cast_signed() ^ (number & 1).cast_signed().wrapping_neg();
-        // The distance wraps, as in `pack_spans`. The range check below rejects
-        // a start that is not in the source.
-        let start = previous.wrapping_add_signed(distance);
-        let end = start.checked_add(pull_number(&mut rest)?)?;
-        spans.push(span_in_source(start, end, source_len)?);
-        previous = start;
-    }
-    rest.is_empty().then_some(spans)
-}
-
-/// Take one number of [`push_number`] from the front of `packed`. `None` when
-/// the bytes end inside the number or the number has more than 32 bits.
-fn pull_number(packed: &mut &[u8]) -> Option<u32> {
-    let mut number = 0u32;
-    for shift in [0, 7, 14, 21, 28] {
-        let (&byte, rest) = packed.split_first()?;
-        *packed = rest;
-        let bits = u32::from(byte & 0x7f);
-        if shift == 28 && byte > 0x0f {
-            return None;
-        }
-        number |= bits << shift;
-        if byte < 0x80 {
-            return Some(number);
-        }
-    }
-    None
-}
-
 fn cached_spans(spans: &[Span]) -> Vec<CachedSpan> {
     spans
         .iter()
@@ -935,7 +862,7 @@ mod tests {
         let TokenDetail::Exact(tokens) = &hit.detail else {
             panic!("a hit gives exact tokens");
         };
-        assert_eq!(tokens.spans[0], Span::new(0, 5));
+        assert_eq!(tokens.spans.get(0), Some(Span::new(0, 5)));
         assert_eq!(tokens.kinds[0], ExactKind::Other);
         assert_eq!(hit.suppressions.len(), 1);
         assert_eq!(hit.suppressions[0].line, 2);
@@ -1465,7 +1392,10 @@ mod tests {
         assert!(expected.contains("total"), "the copies are clones");
 
         let replace_last_span = |entry: &mut CachedTokenFile, bytes: &[u8]| {
-            let spans = pack_spans(&vec![Span::new(0, 0); entry.token_hashes.len() - 1]);
+            let spans = pack_spans(std::iter::repeat_n(
+                Span::new(0, 0),
+                entry.token_hashes.len() - 1,
+            ));
             entry.token_spans = spans;
             entry.token_spans.extend_from_slice(bytes);
         };
@@ -1593,25 +1523,6 @@ mod tests {
         assert_eq!(hydrated(), 1);
         std::fs::write(&file, "const other = 2;\n").expect("rewrite source");
         assert_eq!(hydrated(), 0);
-    }
-
-    #[test]
-    fn packed_spans_round_trip() {
-        let spans = [
-            Span::new(3, 8),
-            Span::new(3, 3),
-            Span::new(300, 70_000),
-            Span::new(0, 1),
-            Span::new(u32::MAX - 1, u32::MAX),
-            Span::new(1, 2),
-        ];
-        let packed = pack_spans(&spans);
-        assert_eq!(packed_span_count(&packed), Some(spans.len()));
-        assert_eq!(
-            unpack_spans(&packed, spans.len(), u32::MAX as usize).as_deref(),
-            Some(spans.as_slice())
-        );
-        assert_eq!(packed_span_count(&packed[..packed.len() - 1]), None);
     }
 
     #[test]

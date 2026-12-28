@@ -1,5 +1,4 @@
-//! A duplication run without a dead-code analysis names the source files that
-//! it could not read or fully parse.
+//! Duplication reports and source diagnostics with and without cached tokens.
 
 #![allow(
     clippy::expect_used,
@@ -9,7 +8,8 @@
 use std::path::Path;
 
 use crate::common::{
-    commit_all, git, parse_json, run_fallow_raw_in_dir, run_fallow_raw_in_dir_with_env,
+    canonical_report, commit_all, git, parse_json, run_fallow_raw_in_dir,
+    run_fallow_raw_in_dir_with_env,
 };
 
 const FUNCTION: &str = "export function sum(values: number[], scale: number): number {
@@ -39,8 +39,8 @@ fn source_entries(root: &Path, args: &[&str]) -> Vec<(String, String)> {
     entries
 }
 
-/// The content of each token cache shard file one level below `dir`.
-fn cache_files(dir: &Path) -> Vec<Vec<u8>> {
+/// The token cache shards one level below `dir`.
+fn cache_files(dir: &Path) -> Vec<std::path::PathBuf> {
     std::fs::read_dir(dir)
         .expect("the cache folder")
         .flat_map(|entry| {
@@ -48,14 +48,59 @@ fn cache_files(dir: &Path) -> Vec<Vec<u8>> {
             std::fs::read_dir(path)
                 .into_iter()
                 .flatten()
-                .filter_map(|shard| {
-                    let shard_path = shard.ok()?.path();
-                    (shard_path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
-                        .then(|| std::fs::read(shard_path).ok())
-                        .flatten()
-                })
+                .map(|shard| shard.expect("a shard entry").path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "bin"))
         })
         .collect()
+}
+
+#[test]
+fn duplication_reports_match_after_a_source_edit_and_a_truncated_shard() {
+    let project = tempfile::tempdir().expect("temp dir");
+    let root = project.path();
+    std::fs::write(
+        root.join(".fallowrc.json"),
+        r#"{"duplication":{"minTokens":10,"minCorpusSizeForTokenCache":0}}"#,
+    )
+    .expect("config");
+    for name in ["a.ts", "b.ts"] {
+        std::fs::write(root.join(name), FUNCTION).expect("write copy");
+    }
+
+    let reports = |cached: bool| {
+        ["json", "human"].map(|format| {
+            let mut args = vec!["duplication", "--quiet", "--format", format];
+            if !cached {
+                args.push("--no-cache");
+            }
+            let output = run_fallow_raw_in_dir(root, &args);
+            assert!(matches!(output.code, 0 | 1), "{}", output.stderr);
+            if format == "json" {
+                canonical_report(&output)
+            } else {
+                output.stdout
+            }
+        })
+    };
+    let copies = reports(false);
+    assert!(copies[1].contains("b.ts"), "{copies:?}");
+    assert_eq!(reports(true), copies);
+    assert_eq!(reports(true), copies);
+    let shards = cache_files(&root.join(".fallow/cache"));
+    assert!(!shards.is_empty());
+    for shard in shards {
+        std::fs::write(shard, b"partial").expect("truncate shard");
+    }
+    assert_eq!(reports(true), copies);
+    std::fs::write(
+        root.join("b.ts"),
+        "export const sum = (x: number, y: number) => x + y;",
+    )
+    .expect("edit copy");
+    let edited = reports(false);
+    assert_ne!(copies, edited);
+    assert_eq!(reports(true), edited);
+    assert_eq!(reports(true), edited);
 }
 
 #[test]
@@ -120,6 +165,7 @@ fn a_duplication_run_names_the_files_that_it_cannot_read_or_parse() {
     }
     let cached = cache_files(&root.join(".fallow/cache"))
         .iter()
+        .map(|path| std::fs::read(path).expect("read shard"))
         .any(|file| file.windows(10).any(|bytes| bytes == b"partial.ts"));
     assert!(cached, "the last run took partial.ts from the cache");
     let output = run_fallow_raw_in_dir_with_env(root, duplication, &[("RUST_LOG", "warn")]);
