@@ -333,11 +333,9 @@ impl GateTargets {
                 dry_run,
             )?,
             (HookAgentArg::Claude, Mode::Uninstall) => {
-                uninstall_hook_settings(path, CLAUDE_HOOK_MATCHER, false, dry_run)?
+                uninstall_hook_settings(path, false, dry_run)?
             }
-            (HookAgentArg::Codex, Mode::Uninstall) => {
-                uninstall_hook_settings(path, CODEX_HOOK_MATCHER, true, dry_run)?
-            }
+            (HookAgentArg::Codex, Mode::Uninstall) => uninstall_hook_settings(path, true, dry_run)?,
         };
         let script_outcome = match mode {
             Mode::Install => {

@@ -10,14 +10,14 @@ const CODEX_GATE_WINDOWS_SUFFIX: &str = "\\.codex\\hooks\\fallow-gate.sh";
 /// Merge desired hook handlers into an existing settings `serde_json::Value`.
 ///
 /// Ensures `$schema` sits at position 0, `hooks.PreToolUse` exists as an
-/// array, and the `{"matcher": <matcher>}` group is present. Any pre-existing
-/// fallow handlers (identified by command path ending in `/fallow-gate.sh`)
-/// are replaced by the desired handler so upgrades from earlier fallow
-/// versions do not leave stale or duplicate entries.
+/// array, and a group that covers `matcher` holds the desired handler. Any
+/// pre-existing fallow handlers in any group (identified by command path ending
+/// in `/fallow-gate.sh`) are replaced by the desired handler so upgrades from
+/// earlier fallow versions do not leave stale or duplicate entries.
 ///
 /// Returns the merged value and the tuple `(added, removed, preserved)`
-/// where `preserved` counts handlers in the matcher group that are
-/// NOT owned by fallow (the existing typecheck/lint / user's own handlers).
+/// where `preserved` counts the `PreToolUse` handlers that are NOT owned by
+/// fallow (the existing typecheck/lint / user's own handlers).
 pub(super) fn merge_settings_value(
     current: &serde_json::Value,
     desired: &serde_json::Value,
@@ -30,12 +30,15 @@ pub(super) fn merge_settings_value(
     let mut out = rebuild_settings_object(current_obj, desired);
     let pretool_arr = settings_pretool_array(&mut out)?;
     let desired_handlers = desired_pretool_handlers(desired);
-    let (removed_existing, preserved, first_bash_idx) =
-        clean_bash_pretool_groups(pretool_arr, matcher)?;
+    let RemovedHandlers {
+        removed,
+        preserved,
+        groups,
+    } = remove_fallow_handlers(pretool_arr);
     let added_now = desired_handlers.len();
-    merge_desired_bash_handlers(pretool_arr, first_bash_idx, desired_handlers, matcher)?;
+    place_fallow_handlers(pretool_arr, &groups, desired_handlers, matcher)?;
 
-    Ok((out, added_now, removed_existing, preserved))
+    Ok((out, added_now, removed, preserved))
 }
 
 fn rebuild_settings_object(
@@ -95,73 +98,133 @@ fn desired_pretool_handlers(desired: &serde_json::Value) -> Vec<serde_json::Valu
         .unwrap_or_default()
 }
 
-fn clean_bash_pretool_groups(
-    pretool_arr: &mut [serde_json::Value],
-    matcher: &str,
-) -> Result<(usize, usize, Option<usize>), String> {
-    let mut removed_existing = 0usize;
-    let mut preserved = 0usize;
-    let mut first_bash_idx = None;
-
-    for (idx, group) in pretool_arr.iter_mut().enumerate() {
-        let Some(group_obj) = group.as_object_mut() else {
-            continue;
-        };
-        if group_obj.get("matcher").and_then(serde_json::Value::as_str) != Some(matcher) {
-            continue;
-        }
-        if first_bash_idx.is_none() {
-            first_bash_idx = Some(idx);
-        }
-        let group_hooks = group_obj
-            .entry("hooks".to_string())
-            .or_insert_with(|| serde_json::json!([]))
-            .as_array_mut()
-            .ok_or_else(|| "PreToolUse group `hooks` must be an array".to_string())?;
-        let before = group_hooks.len();
-        group_hooks.retain(|handler| !is_fallow_handler(handler));
-        removed_existing += before - group_hooks.len();
-        preserved += group_hooks.len();
-    }
-
-    Ok((removed_existing, preserved, first_bash_idx))
+struct RemovedHandlers {
+    removed: usize,
+    /// The handlers of the user in all groups.
+    preserved: usize,
+    /// The indexes of the groups that held a fallow handler.
+    groups: Vec<usize>,
 }
 
-fn merge_desired_bash_handlers(
-    pretool_arr: &mut Vec<serde_json::Value>,
-    first_bash_idx: Option<usize>,
-    desired_handlers: Vec<serde_json::Value>,
+/// Removes the fallow handlers from all `PreToolUse` groups. A user can change
+/// the matcher of a group, so the matcher does not tell which group is ours.
+fn remove_fallow_handlers(groups: &mut [serde_json::Value]) -> RemovedHandlers {
+    let mut result = RemovedHandlers {
+        removed: 0,
+        preserved: 0,
+        groups: Vec::new(),
+    };
+    for (idx, group) in groups.iter_mut().enumerate() {
+        let Some(handlers) = group
+            .get_mut("hooks")
+            .and_then(serde_json::Value::as_array_mut)
+        else {
+            continue;
+        };
+        let before = handlers.len();
+        handlers.retain(|handler| !is_fallow_handler(handler));
+        if handlers.len() < before {
+            result.groups.push(idx);
+        }
+        result.removed += before - handlers.len();
+        result.preserved += handlers.len();
+    }
+    result
+}
+
+/// Adds the fallow handlers to one group. The first match wins:
+///
+/// 1. A group that held a fallow handler and covers `matcher`.
+/// 2. A group with exactly `matcher`.
+/// 3. A group that held only fallow handlers. It gets `matcher`.
+/// 4. A new group.
+///
+/// A handler of the user keeps the matcher of its group. `owned` holds the
+/// indexes of the groups that held a fallow handler.
+fn place_fallow_handlers(
+    groups: &mut Vec<serde_json::Value>,
+    owned: &[usize],
+    handlers: Vec<serde_json::Value>,
     matcher: &str,
 ) -> Result<(), String> {
-    if let Some(idx) = first_bash_idx {
-        let group = pretool_arr[idx]
+    let target = owned
+        .iter()
+        .copied()
+        .find(|&idx| group_covers_matcher(&groups[idx], matcher))
+        .or_else(|| {
+            groups.iter().position(|group| {
+                group.get("matcher").and_then(serde_json::Value::as_str) == Some(matcher)
+            })
+        })
+        .or_else(|| {
+            owned
+                .iter()
+                .copied()
+                .find(|&idx| group_has_no_handlers(&groups[idx]))
+        });
+    if let Some(idx) = target {
+        let covers = group_covers_matcher(&groups[idx], matcher);
+        let group = groups[idx]
             .as_object_mut()
             .ok_or_else(|| "PreToolUse group must be a JSON object".to_string())?;
-        let group_hooks = group
+        if !covers {
+            group.insert("matcher".to_string(), matcher.into());
+        }
+        group
             .entry("hooks".to_string())
             .or_insert_with(|| serde_json::json!([]))
             .as_array_mut()
-            .ok_or_else(|| "PreToolUse group `hooks` must be an array".to_string())?;
-        group_hooks.extend(desired_handlers);
+            .ok_or_else(|| "PreToolUse group `hooks` must be an array".to_string())?
+            .extend(handlers);
     } else {
-        pretool_arr.push(serde_json::json!({
+        groups.push(serde_json::json!({
             "matcher": matcher,
-            "hooks": desired_handlers,
+            "hooks": handlers,
         }));
     }
 
+    let mut idx = 0;
+    groups.retain(|group| {
+        let emptied = owned.contains(&idx) && group_has_no_handlers(group);
+        idx += 1;
+        !emptied
+    });
     Ok(())
+}
+
+/// Tells if the matcher of `group` names each tool of `matcher`. A group
+/// without a matcher, or with `*`, runs for each tool. A `matcher` that is a
+/// regular expression (Codex) covers only itself, because the gate must not run
+/// for the other tools of a wider expression.
+fn group_covers_matcher(group: &serde_json::Value, matcher: &str) -> bool {
+    if matcher.starts_with('^') {
+        return group.get("matcher").and_then(serde_json::Value::as_str) == Some(matcher);
+    }
+    let Some(value) = group.get("matcher") else {
+        return true;
+    };
+    let Some(current) = value.as_str() else {
+        return false;
+    };
+    let tools: Vec<&str> = current.split(['|', ',']).map(str::trim).collect();
+    matches!(current, "" | "*") || matcher.split('|').all(|tool| tools.contains(&tool))
+}
+
+fn group_has_no_handlers(group: &serde_json::Value) -> bool {
+    group
+        .get("hooks")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(Vec::is_empty)
 }
 
 /// Strip fallow-owned handlers from a settings `serde_json::Value`,
 /// collapsing empty scaffolding as it drops to zero entries.
 ///
 /// Returns the updated value, the number of fallow handlers removed, and
-/// the number of non-fallow handlers preserved in the matcher group
-/// (for reporting).
+/// the number of non-fallow handlers preserved in `PreToolUse` (for
+/// reporting).
 pub(super) fn strip_fallow_handlers(
     current: &serde_json::Value,
-    matcher: &str,
 ) -> Result<(serde_json::Value, usize, usize), String> {
     let mut out = current.clone();
     let Some(out_obj) = out.as_object_mut() else {
@@ -180,37 +243,10 @@ pub(super) fn strip_fallow_handlers(
         return Ok((out, 0, 0));
     };
 
-    let mut removed = 0usize;
-    let mut preserved = 0usize;
-    for group in pretool_arr.iter_mut() {
-        let Some(group_obj) = group.as_object_mut() else {
-            continue;
-        };
-        let is_bash = group_obj.get("matcher").and_then(serde_json::Value::as_str) == Some(matcher);
-        if !is_bash {
-            continue;
-        }
-        let Some(group_hooks) = group_obj
-            .get_mut("hooks")
-            .and_then(serde_json::Value::as_array_mut)
-        else {
-            continue;
-        };
-        let before = group_hooks.len();
-        group_hooks.retain(|handler| !is_fallow_handler(handler));
-        removed += before - group_hooks.len();
-        preserved += group_hooks.len();
-    }
-
-    pretool_arr.retain(|group| {
-        let Some(group_obj) = group.as_object() else {
-            return true;
-        };
-        match group_obj.get("hooks").and_then(serde_json::Value::as_array) {
-            Some(hooks) => !hooks.is_empty(),
-            None => true,
-        }
-    });
+    let RemovedHandlers {
+        removed, preserved, ..
+    } = remove_fallow_handlers(pretool_arr);
+    pretool_arr.retain(|group| !group_has_no_handlers(group));
     let pretool_empty = pretool_arr.is_empty();
     if pretool_empty {
         hooks_obj.remove("PreToolUse");
@@ -233,12 +269,27 @@ pub(super) fn is_fallow_handler(handler: &serde_json::Value) -> bool {
 }
 
 pub(super) fn is_owned_fallow_command(command: &str) -> bool {
+    let path = trim_outer_quotes(command);
     command == CODEX_USER_HANDLER_COMMAND
         || command == LEGACY_CODEX_USER_HANDLER_COMMAND
         || is_walk_up_handler(command)
-        || is_canonical_fallow_command(command)
-        || is_canonical_fallow_command(trim_outer_quotes(command))
-        || is_legacy_fallow_path(trim_outer_quotes(command))
+        || (is_one_path(command)
+            && (is_canonical_fallow_command(path) || is_legacy_fallow_path(path)))
+}
+
+/// Tells if a handler command is one path. A command of the user can end in the
+/// path of the script too: `/usr/bin/wc -l ./.claude/hooks/fallow-gate.sh`.
+fn is_one_path(command: &str) -> bool {
+    let path = trim_outer_quotes(command);
+    if path.len() < command.len() {
+        return !path.contains('"');
+    }
+    let mut escaped = false;
+    path.chars().all(|c| {
+        let ends_word = !escaped && (c.is_whitespace() || ";|&<>()`".contains(c));
+        escaped = c == '\\' && !escaped;
+        !ends_word
+    })
 }
 
 /// A walk-up handler that this or an earlier fallow wrote. The match uses the
@@ -305,4 +356,36 @@ fn trim_outer_quotes(command: &str) -> &str {
         .strip_prefix('"')
         .and_then(|trimmed| trimmed.strip_suffix('"'))
         .unwrap_or(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_fallow_handler;
+
+    #[test]
+    fn is_fallow_handler_matches_canonical_and_legacy_paths() {
+        let unix = serde_json::json!({ "type": "command", "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/fallow-gate.sh" });
+        let windows = serde_json::json!({ "type": "command", "command": "$CLAUDE_PROJECT_DIR\\.claude\\hooks\\fallow-gate.sh" });
+        let quoted = serde_json::json!({ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/fallow-gate.sh" });
+        let user_home = serde_json::json!({ "type": "command", "command": "\"$HOME\"/.claude/hooks/fallow-gate.sh" });
+        let legacy_home =
+            serde_json::json!({ "type": "command", "command": "~/.claude/hooks/fallow-gate.sh" });
+        let legacy_absolute = serde_json::json!({ "type": "command", "command": "\"/Users/bartwaardenburg/project/.claude/hooks/fallow-gate.sh\"" });
+        let legacy_windows_absolute = serde_json::json!({ "type": "command", "command": "\"C:/Users/bart/project/.claude/hooks/fallow-gate.sh\"" });
+        let unrelated = serde_json::json!({ "type": "command", "command": "bun run lint" });
+        let argument = serde_json::json!({ "type": "command", "command": "/usr/bin/wc -l ./.claude/hooks/fallow-gate.sh" });
+        let chained = serde_json::json!({ "type": "command", "command": "\"$HOME\"/bin/lint&&$HOME/.claude/hooks/fallow-gate.sh" });
+        let mentions_path = serde_json::json!({ "type": "command", "command": "bash -lc 'cp /tmp/fallow-gate.sh /tmp/fallow-gate.sh.bak && bun run lint'" });
+        assert!(is_fallow_handler(&unix));
+        assert!(is_fallow_handler(&windows));
+        assert!(is_fallow_handler(&quoted));
+        assert!(is_fallow_handler(&user_home));
+        assert!(is_fallow_handler(&legacy_home));
+        assert!(is_fallow_handler(&legacy_absolute));
+        assert!(is_fallow_handler(&legacy_windows_absolute));
+        assert!(!is_fallow_handler(&unrelated));
+        assert!(!is_fallow_handler(&argument));
+        assert!(!is_fallow_handler(&chained));
+        assert!(!is_fallow_handler(&mentions_path));
+    }
 }
