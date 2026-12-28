@@ -146,6 +146,111 @@ fn unused_tokens_with_config(file: &str, config: &str, at_rule: &str) -> Vec<Str
 }
 
 #[test]
+fn panda_postcss_requires_one_complete_layer_statement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"devDependencies":{"@pandacss/dev":"2.8.0","postcss":"8.5.35"}}"#,
+    )
+    .unwrap();
+    let app = write_file(root, 0, "index.ts", "import './app.css';");
+    let config = write_file(
+        root,
+        1,
+        "panda.config.ts",
+        "export default { preflight: true, include: ['./index.ts'] };",
+    );
+    let postcss = write_file(
+        root,
+        2,
+        "postcss.config.cjs",
+        "module.exports = { plugins: { '@pandacss/dev/postcss': {} } };",
+    );
+    let unused = |css: &str| {
+        let sheet = write_file(root, 3, "app.css", css);
+        let files = [app.clone(), config.clone(), postcss.clone(), sheet.clone()];
+        deep_report(root, &files, &sheet)
+            .unused_at_rules
+            .into_iter()
+            .map(|rule| rule.name)
+            .collect::<Vec<_>>()
+    };
+    let css =
+        "@layer reset, base, tokens, recipes, utilities;\n@layer base { body { margin: 0; } }";
+    assert_eq!(unused(css), Vec::<String>::new());
+    assert_eq!(
+        unused("@layer reset, base, legacy, tokens, recipes.slots, utilities;"),
+        ["legacy"]
+    );
+    assert_eq!(
+        unused(
+            "/* @layer reset, base, tokens, recipes, utilities; */\n\
+                @layer reset, base; @layer tokens, recipes, utilities;"
+        ),
+        ["base", "recipes", "reset", "tokens", "utilities"]
+    );
+    std::fs::write(
+        &config.path,
+        "export default defineConfig({ layers: { utilities: 'atomic' } });",
+    )
+    .unwrap();
+    assert_eq!(
+        unused("@layer reset, base, tokens, recipes, atomic, utilities;"),
+        ["utilities"]
+    );
+    std::fs::write(&postcss.path, "module.exports = { plugins: {} };").unwrap();
+    assert_eq!(
+        unused("@layer reset, base, tokens, recipes, atomic;"),
+        ["atomic", "base", "recipes", "reset", "tokens"]
+    );
+}
+
+#[test]
+fn panda_postcss_uses_the_nearest_plugin_config_across_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sheet = write_file(
+        root,
+        0,
+        "apps/web/src/app.css",
+        "@layer reset, base, tokens, recipes, atomic, utilities;",
+    );
+    write_file(root, 1, "apps/web/package.json", r#"{"name":"web"}"#);
+    write_file(root, 2, "panda.config.ts", "export default {};");
+    write_file(
+        root,
+        3,
+        "shared/panda.config.ts",
+        "export default { layers: { utilities: 'atomic' } };",
+    );
+    write_file(
+        root,
+        4,
+        "postcss.config.mjs",
+        "import panda from '@pandacss/dev/postcss'; export default { plugins: [panda({ configPath: './shared/panda.config.ts' })] };",
+    );
+    let unused = || {
+        deep_report(root, std::slice::from_ref(&sheet), &sheet)
+            .unused_at_rules
+            .into_iter()
+            .map(|rule| rule.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(unused(), ["utilities"]);
+    write_file(
+        root,
+        5,
+        "apps/web/postcss.config.cjs",
+        "module.exports = { plugins: { '@pandacss/dev/postcss': false } };",
+    );
+    assert_eq!(
+        unused(),
+        ["atomic", "base", "recipes", "reset", "tokens", "utilities"]
+    );
+}
+
+#[test]
 fn a_literal_tailwind_config_keeps_the_unused_theme_token() {
     for (file, config) in [
         (

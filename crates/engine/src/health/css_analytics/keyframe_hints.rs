@@ -142,7 +142,7 @@ pub(super) fn blank_comments(source: &str, block: BlockComments) -> String {
 /// Split a comment-free source into statements that end at `;`, `{` or `}`.
 /// A `#{...}` or `@{...}` interpolation, a quoted string and a `;` inside
 /// parentheses (Less mixin arguments) stay inside their statement.
-fn statements(source: &str) -> Vec<(&str, u8)> {
+pub(super) fn statements(source: &str) -> Vec<(&str, u8)> {
     let bytes = source.as_bytes();
     let mut out = Vec::new();
     let mut start = 0;
