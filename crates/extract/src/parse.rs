@@ -227,6 +227,11 @@ fn parse_source_to_module_inner(
         .then(|| crate::test_signals::collect(&parser_return.program, source, &line_offsets))
         .flatten();
 
+    let checked_creates = (gates.collects(crate::ParseNeeds::CHECKED_CREATES)
+        && stripped_glimmer_source.is_none())
+    .then(|| crate::checked_creates::collect(&parser_return.program, source, &line_offsets))
+    .flatten();
+
     let (mut complexity, mut flags) = compute_primary_complexity_and_flags(
         &parser_return.program,
         parser_source,
@@ -283,6 +288,7 @@ fn parse_source_to_module_inner(
     });
     icon_classes.add_to(&mut module);
     module.test_signals = test_signals;
+    module.checked_creates = checked_creates;
     module
 }
 
@@ -898,7 +904,7 @@ pub struct SemanticUsage {
     shared_state: crate::shared_state::AccessFacts,
     outer_client_writes: Vec<fallow_types::extract::OuterClientWriteFact>,
     function_contracts: fallow_types::extract::FunctionContractFacts,
-    /// Whether the run reads the test facts and the file uses a test function.
+    /// Whether the run reads the test facts and the file registers a test.
     has_tests: bool,
     /// The `exports` and `module` references that a local binding shadows.
     pub(crate) cjs_shadowed_root_spans: rustc_hash::FxHashSet<Span>,
@@ -1205,7 +1211,7 @@ fn compute_semantic_usage_with_candidates(
             flags.contains(CandidateFlags::CJS_ROOTS),
         ),
         has_tests: flags.contains(CandidateFlags::TEST_SIGNALS)
-            && crate::test_signals::uses_test_roots(scoping),
+            && crate::test_signals::registers_tests(&semantic),
         function_contracts: if flags.contains(CandidateFlags::CALL_FACTS) {
             let opaque = crate::function_contracts::OpaqueLoadInput {
                 loads: candidates.opaque_loads,

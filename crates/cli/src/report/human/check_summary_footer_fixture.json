@@ -18,6 +18,7 @@
   "unused_package_imports": {"path": "/package.json", "package_name": "app", "specifier": "#legacy", "target": "./src/legacy.ts", "line": 6, "actions": []},
   "missing_package_targets": {"path": "/package.json", "package_name": "app", "field": "exports", "specifier": "./missing", "target": "./src/missing.ts", "line": 10, "actions": []},
   "low_signal_tests": {"path": "/f.test.ts", "line": 4, "col": 2, "category": "smoke", "evidence": "no assertion", "title_path": ["t"], "actions": []},
+  "missing_unique_constraints": {"path": "/f.ts", "line": 4, "col": 2, "check_line": 2, "model": "User", "table": "User", "fields": ["email"], "null_fields": [], "schema_path": "/schema.prisma", "schema_line": 1, "actions": []},
   "unused_store_members": {"path": "/f.ts", "parent_name": "S", "member_name": "a", "kind": "store_member", "line": 7, "col": 0, "actions": []},
   "unresolved_imports": {"path": "/f.ts", "specifier": "./gone", "line": 8, "col": 0, "specifier_col": 10, "actions": []},
   "unlisted_dependencies": {"package_name": "unlisted", "imported_from": [], "actions": []},

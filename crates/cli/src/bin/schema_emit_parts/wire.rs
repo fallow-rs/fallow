@@ -548,7 +548,8 @@ fn headers(defs: &mut Definitions) {
             json!({"type":"integer","minimum":0,"maximum":255}),
         );
         if let Some(key) = version_name {
-            defs.insert(key, version.clone());
+            let declared = defs.get(&key).and_then(|schema| schema["const"].as_u64());
+            defs.insert(key, json!({"type":"integer","const":declared.unwrap_or(1)}));
         }
     }
     if let Some(info) = defs.get_mut("InfoOutput") {

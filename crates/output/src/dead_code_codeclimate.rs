@@ -25,6 +25,8 @@ mod catalog_findings;
 mod component_io;
 #[path = "dead_code_codeclimate_low_signal_test.rs"]
 mod low_signal_test;
+#[path = "dead_code_codeclimate_missing_unique_constraint.rs"]
+mod missing_unique_constraint;
 #[path = "dead_code_codeclimate_namespace_escape.rs"]
 mod namespace_escape;
 #[path = "dead_code_codeclimate_test_only_export.rs"]

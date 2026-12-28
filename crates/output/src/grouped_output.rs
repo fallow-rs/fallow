@@ -219,6 +219,11 @@ where
                 .low_signal_tests
                 .push(item.clone());
         }
+        for item in &results.missing_unique_constraints {
+            self.entry_for_path(&item.create.path)
+                .missing_unique_constraints
+                .push(item.clone());
+        }
         for item in &results.unresolved_imports {
             self.entry_for_path(&item.import.path)
                 .unresolved_imports

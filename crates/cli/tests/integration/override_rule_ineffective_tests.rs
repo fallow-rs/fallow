@@ -647,8 +647,8 @@ fn repository_cases() -> impl Iterator<Item = Case> {
     })
 }
 
-/// Markers, a rule pack and a file length limit.
-fn local_cases(dir: &Path) -> [Case; 4] {
+/// Markers, a rule pack, a file length limit and a Prisma schema.
+fn local_cases(dir: &Path) -> [Case; 5] {
     let local = dir.join("local");
     write(
         &local,
@@ -676,6 +676,22 @@ fn local_cases(dir: &Path) -> [Case; 4] {
         &clone_marker,
         "src/index.js",
         "// fallow-ignore-next-line code-duplication -- kept\nconsole.log(1);\n",
+    );
+    let schema = dir.join("schema");
+    write(
+        &schema,
+        "package.json",
+        r#"{"name":"s","private":true,"main":"src/index.js"}"#,
+    );
+    write(
+        &schema,
+        "prisma/schema.prisma",
+        "model User {\n  id Int @id\n  email String\n}\n",
+    );
+    write(
+        &schema,
+        "src/index.js",
+        "export async function join(prisma, email) {\n  const user = await prisma.user.findFirst({ where: { email } });\n  if (user) return user;\n  return prisma.user.create({ data: { email } });\n}\n",
     );
     [
         Case {
@@ -705,6 +721,13 @@ fn local_cases(dir: &Path) -> [Case; 4] {
             commands: &[BARE],
             raised: Works,
             rules: &["stale-suppression"],
+            extra: json!({}),
+        },
+        Case {
+            root: schema,
+            commands: &[&["dead-code"], BARE],
+            raised: Works,
+            rules: &["missing-unique-constraint"],
             extra: json!({}),
         },
     ]

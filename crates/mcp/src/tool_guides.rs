@@ -203,6 +203,11 @@ const ANALYZE_SECTIONS: &[ToolGuideSection] = &[
         detail: r#"Set only_rules to ["low-signal-test"] to enable this default-off rule. It analyzes test files for eight default categories: empty-test-body, smoke, discarded-test-result, no-production-reach, mock-call-mirror, real-timer-wait, wall-clock-perf, and duplicate-table-case, plus opt-in unguarded-assertion-loop (enabled only when listed in lowSignalTests.categories). Production mode skips test files and reports no findings. Configure lowSignalTests.categories to narrow categories and lowSignalTests.keep to exempt test files reaching matching source globs."#,
     },
     ToolGuideSection {
+        topic: "missing_unique_constraints",
+        summary: "Creates that check for an existing row without a unique constraint.",
+        detail: "Reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields. Two parallel requests can both find no row and both create it. Each finding includes model, table, fields, null_fields (the fields that the read compares with null), check_line and the schema location. Remove duplicate rows, add the constraint to the schema, and handle the conflict in the code. For null_fields, use a partial unique index. Locks, serializable transactions, upserts, seed files and test files give no finding.",
+    },
+    ToolGuideSection {
         topic: "only_rules",
         summary: "How to select rules for architecture and duplication.",
         detail: r#"Set kind to "architecture" and only_rules to ["boundaries"] to check boundary rules. For kind "duplication", use ["code-duplication"] for clones or ["suppressions"] for both marker rules. To select one marker rule, use ["stale-suppression"] or ["invalid-suppression-marker"]. Use skip_rules to exclude rules instead. An empty only_rules list selects no findings. An empty skip_rules list excludes none. If the config sets a requested marker rule to "off", check workspace_diagnostics for "requested-rule-off"."#,

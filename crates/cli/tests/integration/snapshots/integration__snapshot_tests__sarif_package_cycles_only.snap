@@ -248,6 +248,19 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/missing-unique-constraint",
+              "shortDescription": {
+                "text": "Create checks for an existing row, but no unique constraint covers the checked fields"
+              },
+              "fullDescription": {
+                "text": "A Prisma or Drizzle create that runs only when a read of the same table finds no row, while no primary key and no unique constraint covers the compared fields. Two requests at the same time can both find no row, and both create it. The rule reads `.prisma` files, Drizzle tables, and the unique indexes in SQL migrations. A partial unique index covers its columns. A constraint with a field that the read compares with `null` does not cover the check, because a database permits several rows with `NULL`. The rule reports nothing for a function that takes a lock or uses a serializable transaction, for an insert with `onConflict*`, for a create in a loop after a read outside the loop, for a read with `orderBy`, and for test files and seed files. Defaults to `warn`."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/missing-unique-constraint/",
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
               "id": "fallow/unused-namespace-member",
               "shortDescription": {
                 "text": "Namespace member is never referenced"

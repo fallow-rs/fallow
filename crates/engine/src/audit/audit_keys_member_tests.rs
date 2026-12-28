@@ -149,6 +149,27 @@ pub(super) fn low_signal_test_and_transaction_results(root: &Path) -> AnalysisRe
     results
 }
 
+pub(super) fn missing_unique_constraint_results(root: &Path) -> AnalysisResults {
+    let mut results = AnalysisResults::default();
+    results.missing_unique_constraints.push(
+        fallow_types::output_dead_code::MissingUniqueConstraintFinding::with_actions(
+            fallow_types::results::MissingUniqueConstraint {
+                path: root.join("src/subscribe.ts"),
+                line: 8,
+                col: 9,
+                check_line: 4,
+                model: "Subscription".to_string(),
+                table: "subscriptions".to_string(),
+                fields: vec!["userId".to_string(), "planId".to_string()],
+                null_fields: vec![],
+                schema_path: root.join("prisma/schema.prisma"),
+                schema_line: 12,
+            },
+        ),
+    );
+    results
+}
+
 #[test]
 fn dead_code_keys_cover_low_signal_test_and_transaction() {
     let root = root();

@@ -13,7 +13,9 @@ change" in `AGENTS.md`), but it still runs the gates.
 1. Read the plan file when it exists, else the request and the pull request
    list of the session report. Read the complete diff against its intended
    base.
-2. Run the applicable gates in `docs/development/quality-gates.md`.
+2. Run the applicable gates in `docs/development/quality-gates.md`. Commit
+   first, and start each gate with `sh scripts/gate-run.sh <command>`. `ship`
+   names a gate as passed only when it has a receipt for the pushed commit.
 3. Apply the lenses of `docs/development/review-routing.md` yourself. Start a
    separate reviewer only when you built the change in this session and it
    changes a public contract, a security boundary, or analysis results. Give

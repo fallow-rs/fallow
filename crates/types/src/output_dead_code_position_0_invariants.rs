@@ -53,6 +53,7 @@ fn action_type(action: &FindingAction) -> &'static str {
             }
             FixActionType::RemoveExportAndTests => "remove-export-and-tests",
             FixActionType::TestThroughInterface => "test-through-interface",
+            FixActionType::AddUniqueConstraint => "add-unique-constraint",
             FixActionType::AddSuppressionReason => "add-suppression-reason",
             FixActionType::RemoveStaleSuppression => "remove-stale-suppression",
         },

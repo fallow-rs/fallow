@@ -244,7 +244,8 @@ export type WeakeningKind =
   | "suppression-added"
   | "security-check-removed"
   | "trusted-file-edited"
-  | "policy-relaxed";
+  | "policy-relaxed"
+  | "unique-constraint-removed";
 /**
  * How a plugin's discovered entry points contribute to coverage reachability.
  *
@@ -603,7 +604,7 @@ export interface FallowConfig {
   /**
    * Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.
    *
-   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
+   * An override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.
    */
   overrides?: readonly ConfigOverride[];
   /**
@@ -1971,6 +1972,12 @@ export interface RulesConfig {
    * loops. Opt-in; defaults to `off`.
    */
   "low-signal-test"?: "error" | "warn" | "off";
+  /**
+   * Creates that check for an existing row, while no unique constraint of
+   * the Prisma or Drizzle schema covers the checked fields. Two requests at
+   * the same time can both find no row and both create it.
+   */
+  "missing-unique-constraint"?: "error" | "warn" | "off";
   /**
    * Pinia store members (`state`, `getters`, `actions`, or setup-store
    * return keys) declared but never accessed anywhere in the project.
@@ -3472,7 +3479,7 @@ export interface ConfigOverride {
  * `high-cognitive-complexity`, `high-crap-score`,
  * `high-cyclomatic-complexity`, `introduced-clone-group`,
  * `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
- * `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
+ * `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for
  * `code-duplication` markers), `test-only-branch`, `test-only-export`,
  * `test-only-file`, `thin-wrapper`, `weakened-test` and
  * `write-outside-transaction`. The detector of each other rule does not
@@ -3556,6 +3563,10 @@ export interface PartialRulesConfig {
    * Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.
    */
   "low-signal-test"?: Severity | null;
+  /**
+   * Override severity for `missing-unique-constraint` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "missing-unique-constraint"?: Severity | null;
   /**
    * Override severity for `unused-store-member` on matching files. Omit to inherit from top-level `rules`.
    */
@@ -4096,7 +4107,7 @@ export interface AuditConfig {
   /**
    * Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).
    *
-   * `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+   * `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source), and `unique-constraint-removed` (a Prisma or Drizzle model that loses a unique constraint or a primary key and keeps its fields). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. Some kinds come from the `weakened-test` and `added-suppression` rules, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
   failOnWeakening?: FailOnWeakening | null;
   /**
@@ -5213,6 +5224,12 @@ export interface RulesConfig1 {
    * loops. Opt-in; defaults to `off`.
    */
   "low-signal-test"?: "error" | "warn" | "off";
+  /**
+   * Creates that check for an existing row, while no unique constraint of
+   * the Prisma or Drizzle schema covers the checked fields. Two requests at
+   * the same time can both find no row and both create it.
+   */
+  "missing-unique-constraint"?: "error" | "warn" | "off";
   /**
    * Pinia store members (`state`, `getters`, `actions`, or setup-store
    * return keys) declared but never accessed anywhere in the project.
@@ -6407,6 +6424,10 @@ export interface PartialRulesConfig1 {
    */
   "low-signal-test"?: Severity | null;
   /**
+   * Override severity for `missing-unique-constraint` on matching files. Omit to inherit from top-level `rules`.
+   */
+  "missing-unique-constraint"?: Severity | null;
+  /**
    * Override severity for `unused-store-member` on matching files. Omit to inherit from top-level `rules`.
    */
   "unused-store-member"?: Severity | null;
@@ -6949,7 +6970,7 @@ export interface AuditConfig1 {
   /**
    * Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).
    *
-   * `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+   * `true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source), and `unique-constraint-removed` (a Prisma or Drizzle model that loses a unique constraint or a primary key and keeps its fields). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. Some kinds come from the `weakened-test` and `added-suppression` rules, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
   failOnWeakening?: FailOnWeakening | null;
   /**

@@ -1683,6 +1683,7 @@ fn gate_names_an_input_without_a_command() {
         (r#"{"tool_input":{"cmd":"git commit -m x"}}"#, true),
         (r#"{"toolInput":{"command":"git commit -m x"}}"#, true),
         (r#"{"tool_name":"Bash","command":"git push"}"#, true),
+        (r#"{"tool_name":"Monitor","command":"git push"}"#, true),
         (r#"{"tool_input":"git commit -m x"}"#, true),
         (r#"{"tool_input":{"cmd":"ls"}}"#, false),
         (

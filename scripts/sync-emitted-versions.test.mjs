@@ -368,6 +368,11 @@ test("a named format version and third-party objects are outside the schema gate
 });
 
 test("each root kind gets its version from its root branch", () => {
+  const reviewBriefKinds = [
+    "audit-brief",
+    "review-walkthrough-guide",
+    "review-walkthrough-validation",
+  ];
   const kinds = schema.definitions.FallowOutput.oneOf.map(
     (branch) => branch.allOf.find((part) => part.properties?.kind).properties.kind.const,
   );
@@ -380,10 +385,16 @@ test("each root kind gets its version from its root branch", () => {
       // This report has no `schema_version`, so an example must not show one.
       assert.equal(result.ok, false, kind);
     } else {
-      assert.deepEqual(result, { ok: true, raw: "1" }, kind);
+      const raw = reviewBriefKinds.includes(kind) ? "2" : "1";
+      assert.deepEqual(result, { ok: true, raw }, kind);
     }
   }
-  for (const shared of ["hooks-uninstall", "license-deactivate", "telemetry-disable"]) {
+  for (const shared of [
+    ...reviewBriefKinds,
+    "hooks-uninstall",
+    "license-deactivate",
+    "telemetry-disable",
+  ]) {
     assert.ok(kinds.includes(shared), shared);
   }
 });

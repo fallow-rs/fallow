@@ -646,14 +646,17 @@ after the reset: it continues with the days that are not in the cache. Use
 Each step in `hk.pkl` and each guard of this repository adds one line to
 `gate-ledger/log.tsv` in the git common directory. git does not track the
 file, and it stays on the machine. You can delete it at any time. The fields
-have tabs between them: time, gate, commit, result, worktree folder and skip
-reason. The log never holds a command or the content of a file.
+have tabs between them: time, gate, commit, result, worktree folder, skip
+reason, tree state and exit status. A line from an older checkout has no tree
+state and no exit status. The log reads no file. It holds a command only when
+`scripts/gate-run.sh` started that command, and then with all its arguments.
 `scripts/gate-log.sh` writes every line.
 
 | Gate name | Source |
 | --- | --- |
 | `pre-commit/<step>`, `commit-msg/<step>`, `pre-push/<step>` | A step in `hk.pkl`. A new step gets its line with no extra code. |
 | `pre-commit/*`, `pre-push/*` | A command that skips the whole hook. |
+| `run/<command>` | A command that `scripts/gate-run.sh` started. |
 | `command-guard/installed-fallow`, `command-guard/cargo-output` | `.claude/hooks/pre-bash-guard.py`. It adds a `pass` line only for a command that the gate judges. |
 | `edit-guard/comment-quality`, `stop-guard/comment-quality` | `scripts/check-comment-quality.mjs` as a Claude hook. |
 
@@ -684,6 +687,98 @@ person installs outside this repository.
 
 A failed log write never changes the result of a gate. A step writes its line
 in the background and does not wait for it.
+
+### Gate receipts
+
+A receipt is a log line that proves one run of a gate on one commit. Use the
+receipts to say which gates passed. Do not say it from memory.
+
+```bash
+node scripts/gate-receipts.mjs                    # HEAD
+node scripts/gate-receipts.mjs <commit> --markdown # a table for a pull request
+sh scripts/gate-run.sh npm run verify:fast        # run a command, add a receipt
+```
+
+The script prints each `pre-push` step in the `hk.pkl` of the commit, and each
+`run/<command>` for the commit. The last run on the clean commit decides.
+
+| Result | Meaning |
+| --- | --- |
+| `passed` | The last run on this commit ended with exit status 0. |
+| `failed` | The last run on this commit ended with another exit status. |
+| `skipped` | No run on this commit counts, and a skip flag skipped the gate. The detail shows the flag and the note. |
+| `not run` | No run on this commit counts, or the last one ended with the status of a signal. The detail shows the reason. |
+
+These rules apply:
+
+- A run counts only when the tree was clean, also of untracked files, when the
+  gate started and when it ended. The commit must be the same at both times.
+- A run on another commit does not count, also when both commits have the same
+  tree. The `cargo-fallow` and `file-length` steps compare the commit with the
+  base branch, so a rebase can change their result.
+- Only the `pre-push` steps need a receipt. They run on a commit that exists,
+  and a CI job repeats each of them. A `pre-commit` or `commit-msg` step runs
+  before the commit exists, so it cannot give a receipt.
+- To get the receipt of one step, run
+  `hk run pre-push --step <step>` on the clean commit.
+- `--markdown` leaves out the note of a skip and each `run/<command>`, because
+  they are free text and a pull request is public. `--commands` adds the
+  commands. Read them before you publish the table.
+
+The script only reports. It does not block a commit, a push or a merge, and a
+missing receipt does not change its exit status.
+
+Receipts have these limits:
+
+- The log is a text file on your machine. It finds a wrong claim, but it does
+  not stop a person who edits the file.
+- Exit status 0 is the only proof. A command that skips its own work and exits
+  with 0 shows as `passed`, unless it calls `scripts/hook-not-run.sh`.
+- A skip that the ledger cannot see shows as `not run`. The same applies to a
+  step that `hk` stops after another step failed.
+- An edit that somebody reverts before the gate ends stays invisible. The same
+  applies to a file that git ignores, and to a file with the
+  `assume-unchanged` or `skip-worktree` flag.
+- A receipt of `cargo-fallow` or `file-length` is about the base branch at the
+  time of the run. The base branch can move after it.
+- When two runs of one gate end at almost the same time, their lines can be in
+  the wrong order.
+- `scripts/gate-run.sh` writes the command text to the log. Do not put a
+  secret in an argument.
+
+### Receipts and the CI result
+
+With both halves, `scripts/gate-ledger.mjs` compares pull requests with a
+complete set of passed receipts with the other pull requests. It answers one
+question: does a pull request with a complete set fail CI less often?
+
+Each pull request branch counts one time, with its first complete CI run after
+the first receipt in the log. Only receipts from before that run count. Two
+pull requests with one branch name count as one. Release and Dependabot
+branches do this, and few others.
+
+| Group | Pull requests |
+| --- | --- |
+| `complete` | Each required gate has a `passed` receipt for the commit. |
+| `incomplete` | The log has a `pre-push` line for the commit, but the set is not complete. |
+| `none` | The log has no `pre-push` line for the commit. Dependabot and contributors are in this group. |
+| `others` | The sum of `incomplete` and `none`. |
+
+The report leaves out a push from an older checkout that writes no tree state.
+It gives an answer when `complete` and `others` each have 200 pull requests.
+With that number, a drop from 20% to 10% shows in 80% of the cases. The answer
+is a 95% interval of the difference. It shows a relation, not a cause: compare
+`complete` with `incomplete` too, because `none` holds other authors.
+
+The first answer is due on 2027-01-29, after 30 full days of data:
+
+```bash
+node scripts/gate-ledger.mjs --since 2026-12-30 --until 2027-01-28
+```
+
+When a group is still too small on that date, run the command again each month
+with a later `--until`. Do not stop at the first interval that leaves out 0
+by a small margin: each extra look makes a chance result more likely.
 
 ### When to repair or remove a gate
 

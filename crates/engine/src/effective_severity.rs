@@ -36,10 +36,10 @@ use fallow_types::output_dead_code::{
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EffectiveSeverity,
     EmptyCatalogGroupFinding, GatedFinding, InvalidClientExportFinding, LowSignalTestFinding,
     MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding, MissingPackageTargetFinding,
-    MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
-    PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
-    ReachabilityCaveat, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
-    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
+    MissingUniqueConstraintFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
+    PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
+    ReExportCycleFinding, ReachabilityCaveat, RouteCollisionFinding, TestOnlyDependencyFinding,
+    TestOnlyExportFinding, TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
     UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
     UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
     UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
@@ -277,6 +277,7 @@ file_scoped! {
     TestOnlyExportFinding => export.path, test_only_exports;
     TestOnlyFileFinding => file.path, test_only_files;
     LowSignalTestFinding => test.path, low_signal_tests;
+    MissingUniqueConstraintFinding => create.path, missing_unique_constraints;
     UnprovidedInjectFinding => inject.path, unprovided_injects;
     WriteOutsideTransactionFinding => write.path, writes_outside_transaction;
     UnresolvedImportFinding => import.path, unresolved_imports;
@@ -731,6 +732,7 @@ fn for_each_gated_finding(
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -825,6 +827,7 @@ fn for_each_gated_finding(
     visit(unused_package_imports, f);
     visit(missing_package_targets, f);
     visit(low_signal_tests, f);
+    visit(missing_unique_constraints, f);
     visit(unused_store_members, f);
     visit(unresolved_imports, f);
     visit(unlisted_dependencies, f);
@@ -899,6 +902,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -989,6 +993,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_package_imports)
         || tally.add(missing_package_targets)
         || tally.add(low_signal_tests)
+        || tally.add(missing_unique_constraints)
         || tally.add(unused_store_members)
         || tally.add(unresolved_imports)
         || tally.add(unlisted_dependencies)
@@ -1067,6 +1072,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_package_imports,
         &mut rules.missing_package_targets,
         &mut rules.low_signal_tests,
+        &mut rules.missing_unique_constraints,
         &mut rules.unused_store_members,
         &mut rules.unprovided_injects,
         &mut rules.unrendered_components,

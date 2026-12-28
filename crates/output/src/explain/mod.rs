@@ -217,6 +217,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/low-signal-test",
     },
     RuleDef {
+        id: "fallow/missing-unique-constraint",
+        category: "Architecture",
+        name: "Missing Unique Constraints",
+        short: "Create checks for an existing row, but no unique constraint covers the checked fields",
+        full: "A Prisma or Drizzle create that runs only when a read of the same table finds no row, while no primary key and no unique constraint covers the compared fields. Two requests at the same time can both find no row, and both create it. The rule reads `.prisma` files, Drizzle tables, and the unique indexes in SQL migrations. A partial unique index covers its columns. A constraint with a field that the read compares with `null` does not cover the check, because a database permits several rows with `NULL`. The rule reports nothing for a function that takes a lock or uses a serializable transaction, for an insert with `onConflict*`, for a create in a loop after a read outside the loop, for a read with `orderBy`, and for test files and seed files. Defaults to `warn`.",
+        docs_path: "rules/missing-unique-constraint",
+    },
+    RuleDef {
         id: "fallow/unused-namespace-member",
         category: "Dead code",
         name: "Unused Namespace Members",
@@ -805,6 +813,10 @@ fn test_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/low-signal-test" => RuleGuide {
             example: "`src/price.test.ts` defines a test `applies the discount` that calls `applyDiscount(100)` with no assertion.",
             how_to_fix: "Add an assertion on the returned value or observable state, await or return async assertions, import and exercise the production module under test, replace real timer waits with fake timers, or remove duplicate `.each` rows. To keep an intentional test, add `// fallow-ignore-next-line low-signal-test` above the reported line, or add a covered module glob to `lowSignalTests.keep`.",
+        },
+        "fallow/missing-unique-constraint" => RuleGuide {
+            example: "`src/subscribe.ts` calls `prisma.subscription.findFirst({ where: { userId, planId } })` and then `prisma.subscription.create(...)`, but the `Subscription` model has no `@@unique([userId, planId])`.",
+            how_to_fix: "Remove the duplicate rows, then add `@@unique([userId, planId])` to the Prisma model or `unique().on(t.userId, t.planId)` to the Drizzle table. Handle the conflict: catch the Prisma error code `P2002`, or use `onConflictDoNothing()` in Drizzle. When the check compares a field with `null`, use a partial unique index. When another mechanism prevents the duplicate, add `// fallow-ignore-next-line missing-unique-constraint` above the create.",
         },
         _ => return None,
     })

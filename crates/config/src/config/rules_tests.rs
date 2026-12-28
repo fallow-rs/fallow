@@ -47,6 +47,7 @@ fn rules_default_severities() {
     assert_eq!(rules.test_only_exports, Severity::Off);
     assert_eq!(rules.constant_parameters, Severity::Off);
     assert_eq!(rules.low_signal_tests, Severity::Off);
+    assert_eq!(rules.missing_unique_constraints, Severity::Warn);
     assert_eq!(rules.unused_dependencies, Severity::Error);
     assert_eq!(rules.unused_dev_dependencies, Severity::Warn);
     assert_eq!(rules.unused_optional_dependencies, Severity::Warn);
@@ -364,6 +365,7 @@ fn apply_partial_all_fields_set() {
         unused_package_imports: Some(Severity::Off),
         missing_package_targets: Some(Severity::Off),
         low_signal_tests: Some(Severity::Off),
+        missing_unique_constraints: Some(Severity::Off),
         unused_store_members: Some(Severity::Off),
         unprovided_injects: Some(Severity::Off),
         writes_outside_transaction: Some(Severity::Off),

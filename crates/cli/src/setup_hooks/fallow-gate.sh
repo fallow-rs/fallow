@@ -64,6 +64,9 @@ GATE_CD_OVERFLOW=0
 # square of the word length.
 GATE_CD_WORD_LIMIT=1024
 GATE_CD_READ_BUDGET=4096
+# The most words that a quoted path can span. Each word takes one character
+# and one blank or more of GATE_CD_WORD_LIMIT.
+GATE_PATH_SPAN=512
 # The longest command, in characters, that the scan reads a second time with
 # its continued lines joined. The second reading doubles the time of the
 # scan, and a replacement in bash 3.2 takes time that grows with the square
@@ -75,7 +78,18 @@ GATE_CD_PATH_LIMIT=4096
 # The most command-line characters outside here-document bodies that
 # gate_strip_quoted_heredocs scans. A command past this limit stays unstripped.
 GATE_HEREDOC_SCAN_LIMIT=8192
+# The most characters of here-document bodies that gate_quoted_write reads as
+# shell commands. A body can hold more here-documents, so the scan of one
+# command can read the same text many times.
+GATE_BODY_SCAN_BUDGET=16384
+# The longest here-document body, in characters, that the gate reads as the text
+# of another language, for example Python. A longer body counts as a write when
+# it has the words of one.
+GATE_BODY_TEXT_LIMIT=65536
 GATE_NL=$'\n'
+# Starts the line that stands for a removed here-document body.
+GATE_BODY_MARK=$'\003'
+GATE_BODIES=()
 GATE_TMP_FIX="check that TMPDIR names a directory that the gate can write."
 # Becomes 1 when the gate knows that the command is a git commit or push.
 GIT_WRITE=0
@@ -257,13 +271,16 @@ gate_invalid_input() {
   exit 0
 }
 
-# Returns 0 when the hook input names no tool or the `Bash` tool. A hook group
-# that also selects other tools sends inputs that hold no shell command, for
-# example an edit of a file with the text `git push`.
+# Returns 0 when the hook input names no tool, or the `Bash` or `Monitor` tool.
+# A hook group that also selects other tools sends inputs that hold no shell
+# command, for example an edit of a file with the text `git push`.
 GATE_TOOL_RE='[{,][[:space:]]*"tool_name"[[:space:]]*:[[:space:]]*"([^"\\]*)"'
 gate_input_is_shell() {
   [[ "$INPUT" =~ $GATE_TOOL_RE ]] || return 0
-  [ "${BASH_REMATCH[1]}" = Bash ]
+  case "${BASH_REMATCH[1]}" in
+    Bash | Monitor) return 0 ;;
+  esac
+  return 1
 }
 
 gate_skip_not_git_write() {
@@ -1397,17 +1414,50 @@ gate_join() {
   fi
 }
 
+# Returns 0 when the quote at index $2 of the text $1 starts the value of a
+# `git -c` option, for example `-c user.name="A B"` or `-c "user.name=A B"`.
+gate_quotes_config_value() {
+  local from=$(($2 > 128 ? $2 - 128 : 0)) before key
+  before="${1:from:$2-from}"
+  key="${before##*[[:blank:]]}"
+  case "${before%"$key"}" in
+    *[[:blank:]]-c[[:blank:]]) ;;
+    *) return 1 ;;
+  esac
+  if [ -z "$key" ]; then
+    key="${1:$2+1:128}"
+    case "$key" in
+      *=*) key="${key%%=*}=" ;;
+    esac
+  fi
+  case "$key" in
+    *[!A-Za-z0-9.=-]*) return 1 ;;
+    *.*=) return 0 ;;
+  esac
+  return 1
+}
+
 # Sets GATE_OUT to $1 with each `(` and `)` of a subshell or a command substitution on
 # its own line as $2 or $3. A parenthesis inside single or double quotes, or
 # after a backslash, stays text. A `$(` inside double quotes starts a command
-# substitution, and its `)` returns to the double quotes.
+# substitution, and its `)` returns to the double quotes. A control operator in
+# a quoted value of `git -c`, for example `-c user.name="R&D Bot"`, does not end
+# the command, so it becomes `_`. A quote in a comment stays text.
 gate_mark_subshells() {
   local LC_ALL=C
-  local s="$1" open="$2" close="$3" nl=$'\n' quote="" stack="" c
+  local s="$1" open="$2" close="$3" nl=$'\n' quote="" stack="" c config=0
   local i=0 start=0 n=${#1}
   local -a parts=()
   while [ "$i" -lt "$n" ]; do
     c="${s:i:1}"
+    if [ "$config" -eq 1 ] && [ -n "$quote" ]; then
+      case "$c" in
+        ';' | '|' | '&')
+          parts+=("${s:start:i-start}" _)
+          start=$((i + 1))
+          ;;
+      esac
+    fi
     if [ "$quote" = "'" ]; then
       [ "$c" != "'" ] || quote=""
     elif [ "$quote" = '"' ]; then
@@ -1426,8 +1476,22 @@ gate_mark_subshells() {
       esac
     else
       case "$c" in
-        "'" | '"') quote="$c" ;;
+        "'" | '"')
+          quote="$c"
+          config=0
+          ! gate_quotes_config_value "$s" "$i" || config=1
+          ;;
         \\) i=$((i + 1)) ;;
+        '#')
+          # A `#` at the start of a word starts a comment.
+          case "${s:i>0?i-1:0:1}" in
+            '#' | [[:space:]] | ';' | '|' | '&' | '(' | ')')
+              while [ "$i" -lt "$n" ] && [ "${s:i:1}" != "$nl" ]; do
+                i=$((i + 1))
+              done
+              ;;
+          esac
+          ;;
         '(')
           parts+=("${s:start:i-start}" "$nl$open$nl")
           start=$((i + 1))
@@ -1457,18 +1521,48 @@ gate_git_word() {
   return 1
 }
 
+# Sets BARE_WORD to the word $1 without quotes and backslashes. A quote can start
+# in one word and end in a later one, as in `bash -c 'git push'`. A longer word
+# cannot be a git word, a subcommand or an option.
+gate_bare_word() {
+  BARE_WORD="$1"
+  case "$1" in
+    *[\"\'\\]*) ;;
+    *) return 0 ;;
+  esac
+  [ "${#1}" -gt "$GATE_CD_WORD_LIMIT" ] || BARE_WORD="${1//[\"\'\\]/}"
+}
+
+# Same as gate_path_word, for the value $1 of an option in is_git_write_command.
+# The words after the value start at index $2 of `words`.
+gate_path_at() {
+  PATH_WORD="$1"
+  PATH_WORDS=1
+  case "$1" in
+    *[\"\'\\]*) gate_path_word "$1" "${words[@]:$2:GATE_PATH_SPAN}" ;;
+  esac
+}
+
+# Adds the directory of a git command that runs a git write as its argument to
+# the audit candidates of is_git_write_command.
+gate_add_exec_dir() {
+  [ -n "$exec_dir" ] || return 0
+  GIT_WRITE_CANDIDATES+=("$exec_dir")
+  exec_dir=""
+}
+
 is_git_write_command() {
   local cmd="${1//$'\r'/}" segment cd_dir="" dir value found=1 track=1 separators=';|&'
   local open_mark=$'\001(' close_mark=$'\001)' reset_mark=$'\001R' joined=""
-  local cd_steps=0 cd_read=0
-  local -a saved_dirs=() pushed_dirs=()
+  local cd_steps=0 cd_read=0 i count word option quoted subtree wrapper wrapper_dir exec_dir
+  local -a saved_dirs=() pushed_dirs=() words=()
   GIT_WRITE_CANDIDATES=()
   # Each `cd` target is an audit candidate, also a `cd` in a subshell. A `cd`
   # in a subshell does not change the directory of the later commands, so `(`
   # saves the directory and `)` restores it. An unmatched `)` keeps it. A
   # command over GATE_TRACK_LIMIT characters, or one with ANSI-C quotes,
-  # a `#`, a `case` or a here-document, has no quote-aware scan: there each
-  # parenthesis is only a separator, and the directory stays.
+  # a `case` or a here-document, has no quote-aware scan: there each parenthesis
+  # is only a separator, and the directory stays.
   [ "${#cmd}" -le "$GATE_TRACK_LIMIT" ] || track=0
   # A backslash before a new line joins the lines, but not in a comment or
   # in single quotes. The scan reads the command as written and again with
@@ -1484,7 +1578,7 @@ is_git_write_command() {
     esac
   fi
   case "$cmd" in
-    *"\$'"* | *'#'* | *case* | *'<<'*) track=0 ;;
+    *"\$'"* | *case* | *'<<'*) track=0 ;;
   esac
   if [ "$track" -eq 1 ]; then
     gate_mark_subshells "$cmd" "$open_mark" "$close_mark"
@@ -1520,23 +1614,62 @@ is_git_write_command() {
       continue
     fi
     # Intentional word splitting; globbing is disabled below.
-    # shellcheck disable=SC2086
-    set -- $segment
-    case "${1:-}" in
+    # shellcheck disable=SC2206
+    words=($segment)
+    count="${#words[@]}"
+    case "${words[0]:-}" in
       cd | pushd | popd | if | then | elif | else | do | while | until | '{' | '!' | time | builtin | command | [[:alpha:]_]*=*)
-        gate_scan_cd "$@"
+        gate_scan_cd "${words[@]:0:GATE_PATH_SPAN}"
         ;;
     esac
-    while [ "$#" -gt 0 ]; do
-      if ! gate_git_word "$1"; then
+    wrapper=""
+    wrapper_dir=""
+    # The directory of a git command that can run its arguments.
+    exec_dir=""
+    # The loop walks an index. In bash 3.2, a `shift` for each word takes time
+    # that grows with the number of the words that are left.
+    i=0
+    while [ "$i" -lt "$count" ]; do
+      word="${words[i]}"
+      i=$((i + 1))
+      case "$word" in
+        env | */env | sudo | */sudo)
+          wrapper="${word##*/}"
+          continue
+          ;;
+        -C | -D | --chdir | --chdir=*)
+          # `env -C <dir>` and `sudo -D <dir>` change the directory of git.
+          case "$wrapper:$word" in
+            env:-C | sudo:-D | env:--chdir | sudo:--chdir)
+              gate_path_at "${words[i]:-}" "$((i + 1))"
+              i=$((i + PATH_WORDS))
+              ;;
+            env:--chdir=* | sudo:--chdir=*)
+              gate_path_at "${word#*=}" "$i"
+              i=$((i + PATH_WORDS - 1))
+              ;;
+            *) continue ;;
+          esac
+          gate_join "$wrapper_dir" "$PATH_WORD"
+          wrapper_dir="$JOINED"
+          continue
+          ;;
+        *commit* | *push*) gate_add_exec_dir ;;
+      esac
+      case "$word" in
+        *[Gg]*[Ii]*[Tt]*) ;;
+        *) continue ;;
+      esac
+      gate_bare_word "$word"
+      if ! gate_git_word "$BARE_WORD"; then
         # A git location prefix names a candidate too.
-        case "$1" in
+        case "$word" in
           GIT_WORK_TREE=?*)
-            gate_path_word "${1#*=}" "${@:2}"
+            gate_path_at "${word#*=}" "$i"
             GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$PATH_WORD")
             ;;
           GIT_DIR=?*)
-            gate_path_word "${1#*=}" "${@:2}"
+            gate_path_at "${word#*=}" "$i"
             value="${PATH_WORD%/}"
             if [ "$GATE_IS_WINDOWS" -eq 1 ]; then
               value="${value//\\//}"
@@ -1548,16 +1681,35 @@ is_git_write_command() {
             fi
             ;;
         esac
-        shift
         continue
       fi
-      shift
-      dir=""
-      while [ "$#" -gt 0 ]; do
-        value="${2:-}"
-        case "$1" in
+      # This scan does not know if a quoted `"git"` is a command or an
+      # argument. It then adds the candidates, and gate_quoted_write tells if
+      # the command is a write.
+      quoted=0
+      [ "$BARE_WORD" = "$word" ] || quoted=1
+      dir="$wrapper_dir"
+      subtree=0
+      while [ "$i" -lt "$count" ]; do
+        word="${words[i]}"
+        i=$((i + 1))
+        case "$word" in
+          --work-tree=* | --git-dir=*) BARE_WORD="$word" ;;
+          *) gate_bare_word "$word" ;;
+        esac
+        if [ "$subtree" -eq 1 ]; then
+          case "$BARE_WORD" in
+            -P | -m | -b | --prefix | --message | --branch | --onto | --annotate)
+              gate_path_at "${words[i]:-}" "$((i + 1))"
+              i=$((i + PATH_WORDS))
+              continue
+              ;;
+          esac
+        fi
+        case "$BARE_WORD" in
           commit | push)
-            found=0
+            [ "$quoted" -eq 1 ] || [ "$BARE_WORD" != "$word" ] || found=0
+            gate_add_exec_dir
             [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
             break
             ;;
@@ -1565,36 +1717,59 @@ is_git_write_command() {
             # A redirection can follow the subcommand without a blank. This
             # scan ignores quotes, so gate_quoted_write tells a write from an
             # argument such as `--grep="git commit>log"`.
+            gate_add_exec_dir
             [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
             break
             ;;
+          subtree)
+            # `git subtree push` sends commits. Its options can come first.
+            [ "$subtree" -eq 0 ] || break
+            subtree=1
+            continue
+            ;;
           -C | --work-tree | --git-dir)
-            gate_path_word "${@:2}"
+            option="$BARE_WORD"
+            gate_path_at "${words[i]:-}" "$((i + 1))"
             value="$PATH_WORD"
-            [ "$#" -lt 2 ] || set -- "$1" "$value" "${@:PATH_WORDS+2}"
+            i=$((i + PATH_WORDS))
             ;;
           --work-tree=* | --git-dir=*)
-            gate_path_word "${1#*=}" "${@:2}"
+            option="${BARE_WORD%%=*}"
+            gate_path_at "${BARE_WORD#*=}" "$i"
             value="$PATH_WORD"
-            set -- "${1%%=*}" "$value" "${@:PATH_WORDS+1}"
+            i=$((i + PATH_WORDS - 1))
             ;;
           -c | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
-            # Global option whose value arrives as the next word.
-            shift
-            [ "$#" -gt 0 ] && shift
+            # Global option whose value arrives as the next word. A quoted
+            # value with a blank spans more words.
+            gate_path_at "${words[i]:-}" "$((i + 1))"
+            i=$((i + PATH_WORDS))
             continue
             ;;
           -*)
             # Value-less global option (--no-pager) or inline-value form
-            # (-cuser.name=x).
-            shift
+            # (--exec-path="a b").
+            gate_path_at "$word" "$i"
+            i=$((i + PATH_WORDS - 1))
             continue
             ;;
           *[\$\{\`\?\*\[]*)
             # An expansion, a brace or a glob can make the subcommand a
             # write (`git c{o,}mmit`, `git co${x}mit`).
-            found=0
+            [ "$quoted" -eq 1 ] || found=0
             [ -n "$cd_dir$dir" ] && GIT_WRITE_CANDIDATES+=("$cd_dir$GATE_REST_SEP$dir")
+            break
+            ;;
+          submodule | rebase | bisect | filter-branch)
+            # Git can run an argument as a command in the same directory:
+            # `git -C ../b rebase --exec 'git commit --amend'`.
+            [ -z "$cd_dir$dir" ] || exec_dir="$cd_dir$GATE_REST_SEP$dir"
+            break
+            ;;
+          [Gg][Ii][Tt] | */[Gg][Ii][Tt] | *[Gg][Ii][Tt].[Ee][Xx][Ee])
+            # The word before was an argument with the name of git, for example
+            # a user or a file: `sudo -u git git push`.
+            i=$((i - 1))
             break
             ;;
           *)
@@ -1602,7 +1777,7 @@ is_git_write_command() {
             break
             ;;
         esac
-        case "$1" in
+        case "$option" in
           -C)
             gate_join "$dir" "$value"
             dir="$JOINED"
@@ -1624,10 +1799,7 @@ is_git_write_command() {
             fi
             ;;
         esac
-        shift
-        [ "$#" -gt 0 ] && shift
       done
-      [ "$#" -gt 0 ] && shift
     done
   done
   return "$found"
@@ -1636,9 +1808,14 @@ is_git_write_command() {
 # Returns 0 when a single token value contains a `git` word followed later by
 # `commit`, `push`, or a `$` subcommand expansion (for example `ssh host "git
 # push"`, `git -c "alias.x=!git push" x`, `env -vS "git commit -m x"`, or
-# `bash -c "git $x"`).
+# `bash -c "git $x"`). The text can be the value of an option in the same word:
+# `--exec='git push'` or `-x'git push'`.
 gate_token_has_git_write() {
   local text="$1" word seen_git=0 skip_next=0
+  case "$text" in
+    --[a-z]*=*) text="${text#*=}" ;;
+    -[A-Za-z][Gg][Ii][Tt][[:space:]]*) text="${text#-?}" ;;
+  esac
   case "$text" in
     *[[:space:]]* | *';'* | *'|'* | *'&'* | *'('* | *')'* | *'!'* | *'`'*) ;;
     *) return 1 ;;
@@ -1660,13 +1837,13 @@ gate_token_has_git_write() {
       skip_next=0
       continue
     fi
-    if gate_git_word "$word"; then
+    if gate_git_word "${word#\\}"; then
       seen_git=1
       continue
     fi
     if [ "$seen_git" -eq 1 ]; then
       case "$word" in
-        commit | push) return 0 ;;
+        commit | push | commit[\<\>]* | push[\<\>]*) return 0 ;;
         -C | -c | --work-tree | --git-dir | --namespace | --config-env | --super-prefix | --exec-path | --list-cmds | --attr-source)
           skip_next=1
           continue
@@ -1682,6 +1859,427 @@ gate_token_has_git_write() {
     fi
   done
   return 1
+}
+
+# Returns 0 when the program name $1 is a shell. The caller turns on
+# nocasematch.
+gate_shell_name() {
+  case "$1" in
+    sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
+      sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+# Sets RUN_KIND to the way in which the program $1 runs its input or a file:
+# `s` as shell commands, `t` as text of another language, `p` as Python, which
+# has no command in backquotes, empty for none of them. RUN_FAMILY names the
+# group of programs with the same options (see gate_write_note_program).
+gate_run_kind() {
+  RUN_KIND=""
+  RUN_FAMILY=""
+  shopt -s nocasematch
+  if gate_shell_name "$1"; then
+    RUN_KIND=s
+    RUN_FAMILY=shell
+  else
+    case "$1" in
+      ssh | su)
+        RUN_KIND=s
+        RUN_FAMILY=login
+        ;;
+      python | python[0-9]* | pypy | pypy[0-9]*)
+        RUN_KIND=p
+        RUN_FAMILY=python
+        ;;
+      node | nodejs | deno | bun | tsx | zx)
+        RUN_KIND=t
+        RUN_FAMILY=js
+        ;;
+      perl | perl[0-9]* | ruby | ruby[0-9]*)
+        RUN_KIND=t
+        RUN_FAMILY=perl
+        ;;
+      php | php[0-9]*)
+        RUN_KIND=t
+        RUN_FAMILY=php
+        ;;
+      make | gmake)
+        RUN_KIND=t
+        RUN_FAMILY="make"
+        ;;
+      osascript)
+        RUN_KIND=t
+        RUN_FAMILY=osascript
+        ;;
+    esac
+  fi
+  shopt -u nocasematch
+}
+
+# Returns 0 when the text $1 of a program starts git with `commit` or `push`:
+# `run("git push")`, `['git', '-C', path, 'commit']`. The word git must come
+# first in a string, in a list item or on a line, so the string "Run git push"
+# does not count. A subcommand from an expansion counts when the text also has
+# the word `commit` or `push`. $2 is the kind of the program (see
+# gate_run_kind). Each `-C` directory of a write goes to the audit candidates.
+gate_text_has_git_write() {
+  local word first=1 seen=0 skip=0 spare=0 hit=1 dir="" path="" take=""
+  local separators="[][;|&()'\"\\\\!,+@$GATE_NL"
+  [ "$2" = p ] || separators+="\`"
+  shopt -s nocasematch
+  case "$1" in
+    *git*)
+      case "$1" in
+        *commit* | *push*) hit=0 ;;
+      esac
+      ;;
+  esac
+  shopt -u nocasematch
+  [ "$hit" -eq 0 ] || return 1
+  [ "${#1}" -le "$GATE_BODY_TEXT_LIMIT" ] || return 0
+  hit=1
+  gate_replace "$1" "$separators]" " ; "
+  # Intentional word splitting; globbing is disabled by caller.
+  # shellcheck disable=SC2086
+  for word in $GATE_OUT; do
+    if [ "$word" = ";" ]; then
+      first=1
+      # In a list, the directory is an item that can hold blanks.
+      if [ "$take" = word ]; then
+        take=item
+      elif [ -n "$path" ]; then
+        gate_join "$dir" "$path"
+        dir="$JOINED"
+        path=""
+        take=""
+      fi
+      continue
+    elif [ "$take" = item ]; then
+      path+="${path:+ }$word"
+      continue
+    elif [ "$take" = word ]; then
+      gate_join "$dir" "$word"
+      dir="$JOINED"
+      take=""
+    elif [ "$skip" -eq 1 ]; then
+      skip=0
+    elif [ "$first" -eq 1 ] && gate_git_word "$word"; then
+      seen=1
+      spare=0
+      dir=""
+    elif [ "$seen" -eq 1 ]; then
+      case "$word" in
+        commit | push | commit[\<\>]* | push[\<\>]* | '$'* | '{'*)
+          hit=0
+          seen=0
+          [ -z "$dir" ] || GIT_WRITE_CANDIDATES+=("$GATE_REST_SEP$dir")
+          ;;
+        subtree) ;;
+        -c)
+          # The value can hold spaces: `user.name=Release Bot`.
+          skip=1
+          spare=2
+          ;;
+        -C) take=word ;;
+        --work-tree | --git-dir | --namespace | --config-env | --super-prefix | --exec-path | --attr-source | --prefix | -P) skip=1 ;;
+        -*) ;;
+        *) if [ "$spare" -gt 0 ]; then spare=$((spare - 1)); else seen=0; fi ;;
+      esac
+    fi
+    case "$word" in
+      env | sudo | command | exec | nohup | time | *=*) ;;
+      *) first=0 ;;
+    esac
+  done
+  return "$hit"
+}
+
+# Adds the directories that the nested shell commands $1 name to the audit
+# candidates.
+gate_add_candidates() {
+  local -a outer=(${GIT_WRITE_CANDIDATES[@]+"${GIT_WRITE_CANDIDATES[@]}"})
+  is_git_write_command "$1" || true
+  GIT_WRITE_CANDIDATES=(${outer[@]+"${outer[@]}"} ${GIT_WRITE_CANDIDATES[@]+"${GIT_WRITE_CANDIDATES[@]}"})
+}
+
+# Returns 0 when the shell commands $1 hold a git write, or when the budget of
+# the scan is empty.
+gate_script_has_git_write() {
+  local script
+  local -a GATE_BODIES=()
+  [ "${#1}" -le "$GATE_BODY_SCAN_BUDGET" ] || return 0
+  GATE_BODY_SCAN_BUDGET=$((GATE_BODY_SCAN_BUDGET - ${#1}))
+  gate_strip_quoted_heredocs "$1"
+  script="$GATE_OUT"
+  gate_quoted_write "$script" 2 || return 1
+  gate_add_candidates "$script"
+}
+
+# Sets gw_hit=1 when the here-document body with index $1 holds a git write for
+# a program of the kinds $2 (see gate_run_kind). It reads a body only one time
+# for each kind.
+gate_write_run_body() {
+  local kind
+  for kind in s t p; do
+    case "$2" in
+      *"$kind"*) ;;
+      *) continue ;;
+    esac
+    case "${gw_body_ran[$1]}" in
+      *"$kind"*) continue ;;
+    esac
+    gw_body_ran[$1]+="$kind"
+    if [ "$kind" = s ]; then
+      ! gate_script_has_git_write "${gw_bodies[$1]}" || gw_hit=1
+    else
+      ! gate_text_has_git_write "${gw_bodies[$1]}" "$kind" || gw_hit=1
+    fi
+  done
+}
+
+# Handles the end of the here-document body $1 in gate_quoted_write. $2 holds the
+# kinds of the programs that run the body, and $3 the files that hold it. $4 is 1
+# when the pipeline of the here-document goes on after the line. The body stays
+# for the next part of that pipeline, and for a later run of such a file.
+gate_write_end_body() {
+  local body="${1%"$GATE_NL"}" index ran
+  case "$body" in
+    "$GATE_BODY_MARK"[0-9]*)
+      index="${body#"$GATE_BODY_MARK"}"
+      case "$index" in
+        *[!0-9]* | ???????*) ;;
+        *) body="${GATE_BODIES[10#$index]:-}" ;;
+      esac
+      ;;
+  esac
+  [ -n "$body" ] || return 0
+  index="${#gw_bodies[@]}"
+  gw_bodies+=("$body")
+  gw_body_ran+=("")
+  gw_body_files+=("$3")
+  gate_write_run_body "$index" "$2"
+  [ "$4" -eq 0 ] || gw_piped+=" $index"
+  # The line of the here-document can also run the file:
+  # `cat > a.sh <<'EOF' && ./a.sh`.
+  ran="$gw_ran"
+  while [ -n "$ran" ]; do
+    gate_write_run_saved "$index" "${ran%%"$GATE_NL"*}"
+    ran="${ran#*"$GATE_NL"}"
+  done
+}
+
+# Runs the body with index $1 when a file that holds it has the name in $2.
+# $2 is `<kinds>:<name>`. Without kinds, the first line of the file names the
+# program.
+gate_write_run_saved() {
+  local kind="${2%%:*}"
+  case "$GATE_NL${gw_body_files[$1]}" in
+    *"$GATE_NL${2#*:}$GATE_NL"*) ;;
+    *) return 0 ;;
+  esac
+  if [ -z "$kind" ]; then
+    kind="${gw_bodies[$1]%%"$GATE_NL"*}"
+    case "$kind" in
+      '#!'*)
+        kind="${kind##*/}"
+        kind="${kind#env }"
+        gate_run_kind "${kind%%[[:blank:]]*}"
+        kind="${RUN_KIND:-st}"
+        ;;
+      *) kind=s ;;
+    esac
+  fi
+  gate_write_run_body "$1" "$kind"
+}
+
+# Runs the bodies of the file $1 for a program of the kinds $2. The bodies of
+# the here-documents of this line come later, so the run stays in gw_ran.
+gate_write_run_file() {
+  local k
+  for k in ${gw_bodies[@]+"${!gw_bodies[@]}"}; do
+    gate_write_run_saved "$k" "$2:$1"
+  done
+  [ "${#gw_hd_delim[@]}" -eq 0 ] || gw_ran+="$2:$1$GATE_NL"
+}
+
+# Starts the program of the kind RUN_KIND in the open command. gw_prog_state
+# tells what the next word of the program is:
+#   args    an option or the script file
+#   value   the value of an option
+#   code    code (`python3 -c <code>`)
+#   script  the script file (`make -f <file>`)
+#   data    data, because the program has its code
+# gw_prog_in is 1 when the program runs its standard input.
+gate_write_start_program() {
+  gw_prog="$RUN_KIND"
+  gw_prog_family="$RUN_FAMILY"
+  gw_prog_state=args
+  gw_prog_in=1
+  [ "$gw_prog_family" != make ] || gw_prog_in=0
+}
+
+# Follows the word $1 of the open program. $2 is the last part of its path.
+gate_write_note_program() {
+  case "$gw_prog_state" in
+    data) return 0 ;;
+    value)
+      gw_prog_state=args
+      return 0
+      ;;
+    code)
+      gw_prog_state=data
+      return 0
+      ;;
+    script)
+      gw_prog_state=data
+      if [ "$1" = - ]; then
+        gw_prog_in=1
+      else
+        gate_write_run_file "$2" "$gw_prog"
+      fi
+      return 0
+      ;;
+  esac
+  case "$gw_prog_family:$1" in
+    login:*) return 0 ;;
+    *:- | shell:-s | shell:-[!-]*s)
+      gw_prog_state=data
+      return 0
+      ;;
+    python:-[cm] | python:-[!-]*[cm] | shell:-c | shell:-[!-]*c | \
+      js:-e | js:-p | js:-pe | js:--eval | js:--print | js:eval | \
+      perl:-[eE] | perl:-[!-]*[eE] | php:-r | osascript:-e)
+      gw_prog_in=0
+      gw_prog_state=code
+      return 0
+      ;;
+    js:--eval=* | js:--print=*)
+      gw_prog_in=0
+      gw_prog_state=data
+      return 0
+      ;;
+    make:-f | make:--file | make:--makefile)
+      gw_prog_state=script
+      return 0
+      ;;
+    make:-f?* | make:--file=* | make:--makefile=*)
+      gate_write_run_file "${2##*[=]}" "$gw_prog"
+      return 0
+      ;;
+    python:-[WX] | shell:[-+][oO] | shell:-*o | shell:--rcfile | shell:--init-file | \
+      js:-r | js:--require | js:--import | js:--loader | js:--experimental-loader | js:-C | js:--conditions | js:--env-file | \
+      perl:-[IrC] | php:-[dcz] | osascript:-l)
+      gw_prog_state=value
+      return 0
+      ;;
+    make:* | *:-* | *:+* | js:run | js:watch) return 0 ;;
+  esac
+  # A word such as `4096` can be the value of an option that this list does not
+  # have. The script is a word with a dot or a slash, or a file that the command
+  # wrote.
+  case "$1" in
+    *[./]*) ;;
+    *)
+      case "$GATE_NL$gw_files${gw_hd_files[*]-}${gw_body_files[*]-}" in
+        *"$2$GATE_NL"*) ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  gw_prog_in=0
+  gw_prog_state=data
+  gate_write_run_file "$2" "$gw_prog"
+}
+
+# Ends the open command. A program that runs its standard input gets the
+# bodies from the pipe, the files after `<`, and the here-documents of the
+# pipeline.
+gate_write_end_program() {
+  local k
+  if [ -n "$gw_prog" ] && [ "$gw_prog_in" -eq 1 ]; then
+    gw_run+="$gw_prog"
+    # Intentional word splitting; gw_piped holds indexes.
+    for k in $gw_piped; do
+      gate_write_run_body "$k" "$gw_prog"
+    done
+    while [ -n "$gw_in" ]; do
+      gate_write_run_file "${gw_in%%"$GATE_NL"*}" "$gw_prog"
+      gw_in="${gw_in#*"$GATE_NL"}"
+    done
+  fi
+  gw_prog=""
+  gw_prog_family=""
+  gw_prog_state=args
+  gw_prog_in=0
+  gw_in=""
+}
+
+# Gives the programs and the files of the open pipeline to its here-documents.
+# $1 is 1 when the pipeline goes on after the line.
+gate_write_bind_heredocs() {
+  while [ "$gw_hd_bound" -lt "${#gw_hd_delim[@]}" ]; do
+    gw_hd_run[gw_hd_bound]="$gw_run"
+    gw_hd_files[gw_hd_bound]="$gw_files"
+    gw_hd_pipe[gw_hd_bound]="$1"
+    gw_hd_bound=$((gw_hd_bound + 1))
+  done
+}
+
+# Follows the word $1 of a command with a here-document: the programs that can
+# run a body, the files that a pipeline writes, and a later run of such a file.
+# $2 is 1 for an assignment.
+gate_write_note_word() {
+  local name="${1##*/}"
+  case "$1" in
+    "$GATE_BODY_MARK"[0-9]*)
+      gate_write_end_body "$1" "$hd_run" "$hd_files" "$hd_pipe"
+      return 0
+      ;;
+  esac
+  if [ "$seg_after_redir" -eq 1 ]; then
+    case "$1" in
+      "" | /dev/*) ;;
+      *)
+        gw_in+="$name$GATE_NL"
+        gw_files+="$name$GATE_NL"
+        ;;
+    esac
+    return 0
+  fi
+  [ "$2" -eq 0 ] || return 0
+  case "$seg_state" in
+    git_opts | git_read | git_subtree | read_only_args | case_*) return 0 ;;
+  esac
+  if [ "$gw_prog_state" = args ]; then
+    gate_run_kind "$name"
+    case "$seg_state:$1" in
+      cmd:. | cmd:source)
+        RUN_KIND=s
+        gate_write_start_program
+        gw_prog_in=0
+        gw_prog_state=script
+        return 0
+        ;;
+    esac
+    if [ -n "$RUN_KIND" ]; then
+      gate_write_start_program
+      return 0
+    fi
+  fi
+  if [ -n "$gw_prog" ]; then
+    gate_write_note_program "$1" "$name"
+    return 0
+  fi
+  case "$name" in
+    tee | install) gw_tee=1 ;;
+    *) [ "$gw_tee" -eq 0 ] || gw_files+="$name$GATE_NL" ;;
+  esac
+  case "$seg_state" in
+    cmd | wrapper) gate_write_run_file "$name" "" ;;
+  esac
 }
 
 # Classifies one completed token of gate_quoted_write and updates the segment
@@ -1716,11 +2314,17 @@ gate_write_finish_token() {
     return 0
   fi
 
+  if [ "$gw_has_hd" -eq 1 ]; then
+    gate_write_note_word "$val" "$assign"
+    [ "$gw_hit" -eq 0 ] || return 0
+  fi
+
   if gate_token_has_git_write "$val"; then
     if [ "$seg_state" = git_read ] || [ "$seg_state" = read_only_args ]; then
       gw_deferred_write=1
     else
       gw_hit=1
+      gate_add_candidates "$val"
     fi
     return 0
   fi
@@ -1737,13 +2341,18 @@ gate_write_finish_token() {
     return 0
   fi
 
+  # case_pat is the place before a pattern, and case_word is in the pattern.
   if [ "$seg_state" = case_pat ]; then
     if [ "$quoted" -eq 0 ] && [ "$dyn" -eq 0 ] && [ "$val" = "esac" ]; then
       [ "$case_depth" -eq 0 ] || case_depth=$((case_depth - 1))
+      gate_write_close_group
       seg_state=other
+    else
+      seg_state=case_word
     fi
     return 0
   fi
+  [ "$seg_state" != case_word ] || return 0
 
   shopt -s nocasematch
   case "$val" in
@@ -1847,11 +2456,34 @@ gate_write_finish_token() {
         return 0
         ;;
       -*) return 0 ;;
+      subtree)
+        seg_state=git_subtree
+        return 0
+        ;;
+      submodule | rebase | bisect | filter-branch)
+        # An argument can be a command that git runs (`rebase --exec`).
+        seg_state=other
+        return 0
+        ;;
       *)
         seg_state=git_read
         return 0
         ;;
     esac
+  fi
+
+  if [ "$seg_state" = git_subtree ]; then
+    if [ "$seg_skip" -eq 1 ]; then
+      seg_skip=0
+      return 0
+    fi
+    case "$val" in
+      push) gw_hit=1 ;;
+      -P | -m | -b | --prefix | --message | --branch | --onto | --annotate) seg_skip=1 ;;
+      -*) ;;
+      *) if [ "$dyn" -eq 1 ]; then gw_hit=1; else seg_state=git_read; fi ;;
+    esac
+    return 0
   fi
 
   if [ "$seg_state" = wrapper ]; then
@@ -1971,19 +2603,41 @@ gate_write_finish_token() {
   if [ "$assign" -eq 1 ]; then
     return 0
   fi
+  case "$quoted:$val" in
+    '0:[' | '0:[[')
+      # A test, not a program name from a glob. Its words are data.
+      seg_state=read_only_args
+      return 0
+      ;;
+  esac
   if [ "$quoted" -eq 0 ] && [ "$dyn" -eq 0 ]; then
     case "$val" in
       case)
         case_depth=$((case_depth + 1))
+        gate_write_open_group
         seg_state=case_hdr
         return 0
         ;;
       "esac")
         [ "$case_depth" -eq 0 ] || case_depth=$((case_depth - 1))
+        gate_write_close_group
         seg_state=other
         return 0
         ;;
-      if | then | elif | else | do | while | until | '{' | '}' | '!')
+      if | do | '{')
+        gate_write_open_group
+        return 0
+        ;;
+      '}')
+        gate_write_close_group
+        return 0
+        ;;
+      fi | "done")
+        gate_write_close_group
+        seg_state=other
+        return 0
+        ;;
+      then | elif | else | while | until | '!')
         return 0
         ;;
       function | coproc)
@@ -2035,17 +2689,14 @@ gate_write_finish_token() {
       return 0
       ;;
   esac
-  case "$base" in
-    sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
-      sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
-      shopt -u nocasematch
-      if [ "$gw_deferred_write" -eq 1 ]; then
-        gw_hit=1
-      fi
-      seg_state=shell_args
-      return 0
-      ;;
-  esac
+  if gate_shell_name "$base"; then
+    shopt -u nocasematch
+    if [ "$gw_deferred_write" -eq 1 ]; then
+      gw_hit=1
+    fi
+    seg_state=shell_args
+    return 0
+  fi
   shopt -u nocasematch
 
   case "$base" in
@@ -2079,23 +2730,84 @@ gate_write_finish_token() {
   seg_state=other
 }
 
-# Pushes the current lexer state of gate_quoted_write onto the nesting stacks
-# and resets to a fresh inner command segment. $1 is the return quote mode
-# ("" or '"' or 'u' or 'a' or '`' or '"`' or 'H' or 'Hb').
-gate_write_push_nested() {
-  quote_stack+=("$1")
-  param_stack+=("$param_depth")
-  seg_stack+=("$seg_state:$seg_wrapper:$seg_skip:$seg_need_arg:$seg_after_redir:$case_depth:$gw_hd_floor:$hd_idx")
-  tok_val_stack+=("$tok_val")
-  tok_meta_stack+=("$tok_dyn:$tok_assign:$tok_dollar:$tok_seen:$tok_quoted:$tok_split")
-  quote=""
-  param_depth=0
-  gw_hd_floor="${#gw_hd_delim[@]}"
+# A compound command (`{ ...; }`, `if`, `do`, `case`) and a nested command are a
+# group: a pipe after the group reads the output of each command in it.
+# gw_groups holds one digit for each open group: 1 when a finished command of
+# the group wrote the text of a git write, 2 when the group reads such a text
+# from a pipe, else 0. The groups from index gw_group_floor on belong to the
+# open nesting level.
+gate_write_open_group() {
+  if [ "$gw_deferred_write" -eq 0 ]; then
+    gw_groups+="0"
+  elif [ "$seg_state" = cmd ]; then
+    gw_groups+="2"
+  else
+    gw_groups+="1"
+  fi
+}
+
+gate_write_close_group() {
+  [ "${#gw_groups}" -gt "$gw_group_floor" ] || return 0
+  case "$gw_groups" in
+    *[12]) gw_deferred_write=1 ;;
+  esac
+  gw_groups="${gw_groups%?}"
+}
+
+# Ends a pipeline of gate_quoted_write.
+gate_write_end_pipeline() {
+  gate_write_end_program
+  gate_write_bind_heredocs 0
+  gw_pipe_pending=0
+  gw_run="$gw_run_outer"
+  gw_files=""
+  gw_tee=0
+  gw_piped=""
+  case "$gw_deferred_write:$gw_groups" in
+    1:*2) return 0 ;;
+    1:?*) gw_groups="${gw_groups%?}1" ;;
+  esac
+  gw_deferred_write=0
+}
+
+# Starts a new command of gate_quoted_write.
+gate_write_new_command() {
+  gate_write_end_program
   seg_state=cmd
   seg_wrapper=""
   seg_skip=0
   seg_need_arg=0
   seg_after_redir=0
+}
+
+# Pushes the current lexer state of gate_quoted_write onto the nesting stacks
+# and resets to a fresh inner command segment. $1 is the return quote mode
+# ("" or '"' or 'u' or 'a' or '`' or '"`' or 'H' or 'Hb').
+gate_write_push_nested() {
+  gate_write_open_group
+  quote_stack+=("$1")
+  param_stack+=("$param_depth")
+  seg_stack+=("$seg_state:$seg_wrapper:$seg_skip:$seg_need_arg:$seg_after_redir:$case_depth:$gw_hd_floor:$hd_idx:$gw_group_floor")
+  run_stack+=("$gw_run_outer:$gw_run:$gw_tee:$hd_run:$hd_pipe:$gw_hd_bound:$gw_piped:$gw_prog:$gw_prog_family:$gw_prog_state:$gw_prog_in")
+  files_stack+=("$gw_files")
+  in_stack+=("$gw_in")
+  hd_files_stack+=("$hd_files")
+  tok_val_stack+=("$tok_val")
+  tok_meta_stack+=("$tok_dyn:$tok_assign:$tok_dollar:$tok_seen:$tok_quoted:$tok_split")
+  quote=""
+  param_depth=0
+  gw_hd_floor="${#gw_hd_delim[@]}"
+  gw_group_floor="${#gw_groups}"
+  gw_hd_bound="$gw_hd_floor"
+  # A program can run the output of a nested command in its arguments.
+  gw_run_outer="$gw_run"
+  [ "$gw_prog_state" = data ] || gw_run_outer+="$gw_prog"
+  gw_run="$gw_run_outer"
+  gw_prog=""
+  gw_in=""
+  gw_files=""
+  gw_tee=0
+  gate_write_new_command
   case_depth=0
   tok_val=""
   tok_dyn=0
@@ -2110,12 +2822,24 @@ gate_write_push_nested() {
 # saved quote tag.
 gate_write_pop_nested() {
   local top_idx=$((${#quote_stack[@]} - 1))
+  gate_write_end_program
   GW_POPPED="${quote_stack[top_idx]}"
   param_depth="${param_stack[top_idx]}"
-  IFS=: read -r seg_state seg_wrapper seg_skip seg_need_arg seg_after_redir case_depth gw_hd_floor hd_idx <<<"${seg_stack[top_idx]}"
+  while [ "${#gw_groups}" -ge "$gw_group_floor" ] && [ -n "$gw_groups" ]; do
+    case "$gw_groups" in
+      *[12]) gw_deferred_write=1 ;;
+    esac
+    gw_groups="${gw_groups%?}"
+  done
+  IFS=: read -r seg_state seg_wrapper seg_skip seg_need_arg seg_after_redir case_depth gw_hd_floor hd_idx gw_group_floor <<<"${seg_stack[top_idx]}"
+  IFS=: read -r gw_run_outer gw_run gw_tee hd_run hd_pipe gw_hd_bound gw_piped gw_prog gw_prog_family gw_prog_state gw_prog_in <<<"${run_stack[top_idx]}"
+  gw_files="${files_stack[top_idx]}"
+  gw_in="${in_stack[top_idx]}"
+  hd_files="${hd_files_stack[top_idx]}"
   tok_val="${tok_val_stack[top_idx]}"
   IFS=: read -r tok_dyn tok_assign tok_dollar tok_seen tok_quoted tok_split <<<"${tok_meta_stack[top_idx]}"
-  unset 'quote_stack[top_idx]' 'param_stack[top_idx]' 'seg_stack[top_idx]' 'tok_val_stack[top_idx]' 'tok_meta_stack[top_idx]'
+  unset 'quote_stack[top_idx]' 'param_stack[top_idx]' 'seg_stack[top_idx]' 'tok_val_stack[top_idx]' 'tok_meta_stack[top_idx]' \
+    'run_stack[top_idx]' 'files_stack[top_idx]' 'in_stack[top_idx]' 'hd_files_stack[top_idx]'
   case "$GW_POPPED" in
     u | a | '`' | H | Hb) quote="" ;;
     '"`') quote='"' ;;
@@ -2134,6 +2858,7 @@ gate_write_drop_heredocs() {
     last=$((${#gw_hd_delim[@]} - 1))
     unset "gw_hd_delim[$last]" "gw_hd_strip[$last]" "gw_hd_quoted[$last]"
   done
+  gw_hd_bound="$gw_hd_floor"
 }
 
 # Quote-aware check for commands with quotes, escapes, expansions, braces,
@@ -2145,7 +2870,8 @@ gate_write_drop_heredocs() {
 #
 # With 1 as the second argument, the same reader gives each word to
 # gate_view_token for gate_set_commit_view. It then returns 0 only for a
-# command that it cannot read to the end.
+# command that it cannot read to the end. With 2, it also reads a command
+# without such a character, which is_git_write_command did not check.
 gate_quoted_write() {
   local LC_ALL=C
   local cmd="${1//$'\r'/}" n i=0 c next top_tag="" GW_POPPED="" tab=$'\t'
@@ -2158,12 +2884,35 @@ gate_quoted_write() {
   local gw_hd_floor=0 gw_view="${2:-0}"
   local -a quote_stack=() param_stack=() seg_stack=() tok_val_stack=() tok_meta_stack=()
   local -a gw_hd_delim=() gw_hd_strip=() gw_hd_quoted=()
+  local gw_groups="" gw_group_floor=0
+  # The here-document bodies that a program of the command can run, with the
+  # kinds of the programs that ran each body and the files that hold it.
+  local -a gw_bodies=() gw_body_ran=() gw_body_files=()
+  # gw_run holds the kinds of the programs that run the input of the open
+  # pipeline (see gate_run_kind), gw_files the files that it writes, and
+  # gw_piped the indexes of the bodies that it reads. The gw_prog variables
+  # describe the program of the open command (see gate_write_start_program), and
+  # gw_in holds the files that the command reads. gw_ran holds the files that
+  # the line runs before their bodies.
+  local gw_has_hd=0 gw_run="" gw_run_outer="" gw_files="" gw_tee=0 gw_piped="" gw_ran=""
+  local gw_prog="" gw_prog_family="" gw_prog_state=args gw_prog_in=0 gw_in=""
+  # The kinds and the files of each here-document. gw_hd_bound is the index of
+  # the first one that has no values. The hd_ variables hold the values for the
+  # bodies of a nested command.
+  local -a gw_hd_run=() gw_hd_files=() gw_hd_pipe=()
+  local gw_hd_bound=0 hd_run="" hd_files="" hd_pipe=0 hd_start=0
+  local -a run_stack=() files_stack=() in_stack=() hd_files_stack=()
   case "$cmd" in
     *[\'\"\\\$\{\`\?\*\[\<\>]*) ;;
-    *) [ "$gw_view" -eq 1 ] || return 1 ;;
+    *) [ "$gw_view" -ne 0 ] || return 1 ;;
   esac
+  if [ "$gw_view" -ne 1 ]; then
+    case "$cmd" in
+      *'<<'*) gw_has_hd=1 ;;
+    esac
+  fi
 
-  if [ "$gw_view" -eq 0 ]; then
+  if [ "$gw_view" -ne 1 ]; then
     gate_replace "$cmd" "[\\'\"\\\\]" ""
     shopt -s nocasematch
     case "$GATE_OUT" in
@@ -2174,7 +2923,10 @@ gate_quoted_write() {
     esac
     shopt -u nocasematch
     if [ "$cmd_has_write" -eq 0 ] && [ "$cmd_has_git" -eq 0 ]; then
-      return 1
+      case "$cmd" in
+        *"$GATE_BODY_MARK"*) ;;
+        *) return 1 ;;
+      esac
     fi
   fi
 
@@ -2209,10 +2961,15 @@ gate_quoted_write() {
           esac
         fi
         if [ "$hd_matched" -eq 1 ]; then
+          if [ "$gw_view" -ne 1 ]; then
+            gate_write_end_body "${cmd:hd_start:i-hd_start}" "${gw_hd_run[hd_idx]}" "${gw_hd_files[hd_idx]}" "${gw_hd_pipe[hd_idx]}"
+            hd_start=$((hd_line_end + 1))
+          fi
           i=$((hd_line_end + 1))
           hd_idx=$((hd_idx + 1))
           if [ "$hd_idx" -ge "${#gw_hd_delim[@]}" ]; then
             in_hd=0
+            gw_ran=""
             gate_write_drop_heredocs
           fi
           continue
@@ -2380,39 +3137,47 @@ gate_quoted_write() {
         ;;
       $'\n')
         gate_write_finish_token
-        seg_state=cmd
-        seg_wrapper=""
-        seg_skip=0
-        seg_need_arg=0
-        seg_after_redir=0
-        if [ "$gw_pipe_pending" -eq 0 ]; then
-          gw_deferred_write=0
-        fi
+        gate_write_end_program
         if [ "${#gw_hd_delim[@]}" -gt "$gw_hd_floor" ]; then
+          gate_write_bind_heredocs "$gw_pipe_pending"
+          hd_start=$((i + 1))
           if [ "${#quote_stack[@]}" -eq 0 ] || [ "$gw_view" -eq 1 ]; then
             in_hd=1
             hd_idx="$gw_hd_floor"
           else
             # A shell can run the output of a nested command, so the scan
             # reads the body of a nested here-document as commands.
+            hd_run=""
+            hd_files=""
+            hd_pipe="$gw_pipe_pending"
+            for ((hd_idx = gw_hd_floor; hd_idx < ${#gw_hd_delim[@]}; hd_idx++)); do
+              hd_run+="${gw_hd_run[hd_idx]}"
+              hd_files+="${gw_hd_files[hd_idx]}"
+            done
             gate_write_drop_heredocs
           fi
         fi
+        [ "$gw_pipe_pending" -eq 1 ] || gate_write_end_pipeline
+        # A new line can come before a case pattern.
+        [ "$seg_state" = case_pat ] || gate_write_new_command
         ;;
       ';')
         gate_write_finish_token
-        if [ "$case_depth" -gt 0 ] && [ "${cmd:i+1:1}" = ';' ]; then
-          i=$((i + 1))
-          seg_state=case_pat
-        else
-          seg_state=cmd
+        gate_write_new_command
+        if [ "$case_depth" -gt 0 ]; then
+          # `;;`, `;&` and `;;&` end the commands of a case pattern.
+          case "${cmd:i+1:2}" in
+            ';&')
+              i=$((i + 2))
+              seg_state=case_pat
+              ;;
+            ';'* | '&'*)
+              i=$((i + 1))
+              seg_state=case_pat
+              ;;
+          esac
         fi
-        seg_wrapper=""
-        seg_skip=0
-        seg_need_arg=0
-        seg_after_redir=0
-        gw_deferred_write=0
-        gw_pipe_pending=0
+        gate_write_end_pipeline
         ;;
       '&')
         gate_write_finish_token
@@ -2422,31 +3187,22 @@ gate_quoted_write() {
           i=$((i + 1))
           continue
         fi
-        seg_state=cmd
-        seg_wrapper=""
-        seg_skip=0
-        seg_need_arg=0
-        seg_after_redir=0
-        gw_deferred_write=0
-        gw_pipe_pending=0
+        gate_write_new_command
+        gate_write_end_pipeline
         ;;
       '|')
         gate_write_finish_token
-        if [ "${cmd:i+1:1}" = '|' ]; then
-          i=$((i + 1))
-          gw_deferred_write=0
-          gw_pipe_pending=0
-        elif [ "${cmd:i+1:1}" = '&' ]; then
-          i=$((i + 1))
-          gw_pipe_pending=1
-        else
-          gw_pipe_pending=1
+        # In a case pattern, `|` stands between two patterns.
+        if [ "$seg_state" != case_word ]; then
+          if [ "${cmd:i+1:1}" = '|' ]; then
+            i=$((i + 1))
+            gate_write_end_pipeline
+          else
+            [ "${cmd:i+1:1}" != '&' ] || i=$((i + 1))
+            gw_pipe_pending=1
+          fi
+          gate_write_new_command
         fi
-        seg_state=cmd
-        seg_wrapper=""
-        seg_skip=0
-        seg_need_arg=0
-        seg_after_redir=0
         ;;
       '#')
         if [ "$tok_seen" -eq 0 ]; then
@@ -2520,6 +3276,12 @@ gate_quoted_write() {
         tok_val+="$c"
         ;;
       '(')
+        if [ "$seg_state" = case_pat ] && [ "$tok_seen" -eq 0 ]; then
+          # A case pattern can start with `(`.
+          seg_state=case_word
+          i=$((i + 1))
+          continue
+        fi
         gate_write_finish_token
         # `((` opens arithmetic, also after `$`, and a parenthesis inside
         # arithmetic stays arithmetic. There, `<<` is a shift.
@@ -2533,22 +3295,12 @@ gate_quoted_write() {
         ;;
       ')')
         gate_write_finish_token
-        if [ "$seg_state" = case_pat ]; then
-          seg_state=cmd
-          seg_wrapper=""
-          seg_skip=0
-          seg_need_arg=0
-          seg_after_redir=0
-        elif [ "${#quote_stack[@]}" -gt 0 ]; then
+        if [ "$seg_state" != case_word ] && [ "$seg_state" != case_pat ] && [ "${#quote_stack[@]}" -gt 0 ]; then
           gate_write_pop_nested
           [ "$GW_POPPED" != H ] || in_hd=1
         else
-          # Unmatched `)` starts a new command segment.
-          seg_state=cmd
-          seg_wrapper=""
-          seg_skip=0
-          seg_need_arg=0
-          seg_after_redir=0
+          # The end of a case pattern, or a `)` without its `(`.
+          gate_write_new_command
         fi
         ;;
       '<' | '>')
@@ -2642,6 +3394,7 @@ gate_quoted_write() {
 
   if [ "$gw_hit" -eq 0 ]; then
     gate_write_finish_token
+    gate_write_end_program
   fi
   if [ "$gw_hit" -eq 1 ]; then
     return 0
@@ -2869,12 +3622,7 @@ gate_check_heredoc_token() {
       ;;
   esac
   if [ "$failed" -eq 0 ]; then
-    case "$base" in
-      sh | bash | rbash | zsh | dash | ksh | ash | mksh | csh | tcsh | fish | \
-        sh[0-9]* | bash[0-9]* | rbash[0-9]* | zsh[0-9]* | dash[0-9]* | ksh[0-9]* | ash[0-9]* | mksh[0-9]* | csh[0-9]* | tcsh[0-9]* | fish[0-9]*)
-        failed=1
-        ;;
-    esac
+    ! gate_shell_name "$base" || failed=1
   fi
   shopt -u nocasematch
   [ "$failed" -eq 0 ] || return 0
@@ -2902,10 +3650,37 @@ gate_check_heredoc_token() {
   fi
 }
 
+# Same as gate_input_can_write, for a here-document body. The removal of the
+# quotes takes time that grows with the square of the length, and most long
+# bodies are data. A long body can thus hold a write when it has a word of one.
+gate_body_can_write() {
+  local hit=1
+  if [ "${#1}" -le "$GATE_TRACK_LIMIT" ]; then
+    gate_input_can_write "$1"
+    return
+  fi
+  shopt -s nocasematch
+  case "$1" in
+    *git* | *commit* | *push*) hit=0 ;;
+  esac
+  shopt -u nocasematch
+  return "$hit"
+}
+
+# Sets GATE_TEXT to the lines in "$@".
+gate_join_lines() {
+  local IFS="$GATE_NL"
+  GATE_TEXT="$*"
+}
+
 # Sets GATE_OUT to command $1 with quoted here-document bodies removed, so
 # literal data in `<<'EOF'`, `<<"EOF"`, `<<\EOF`, and `<<-'EOF'` does not
-# trigger git-write detection (issue #5755). Unquoted here-documents keep
-# their bodies because the shell expands command substitutions inside them.
+# trigger git-write detection (issue #5755). A body that can hold a git write
+# goes to GATE_BODIES, and a line with GATE_BODY_MARK and its index takes its
+# place. gate_quoted_write reads it when a program of the command can run the
+# body, for example `python3 -` or a later `./script.sh`. Unquoted
+# here-documents keep their bodies because the shell expands command
+# substitutions inside them.
 # Unterminated here-documents, line continuations, nested here-documents
 # inside `$(...)`, complex expansions, `case`, backticks, arithmetic groups,
 # commands past GATE_HEREDOC_SCAN_LIMIT, and commands that can invoke a shell
@@ -2918,7 +3693,8 @@ gate_strip_quoted_heredocs() {
   local in_cmd=1 after_wrapper=0 after_redir=0
   local in_heredoc=0 hd_idx=0 dropped=0 scanned=0 failed=0
   local tok_start strip d_quoted d_word matched saved_state
-  local -a hd_delim=() hd_strip=() hd_drop=() out_lines=() cmd_stack=()
+  local -a hd_delim=() hd_strip=() hd_drop=() out_lines=() cmd_stack=() body_lines=()
+  GATE_BODIES=()
   GATE_OUT="$cmd"
   case "$cmd" in
     *'<<'*) ;;
@@ -2941,6 +3717,14 @@ gate_strip_quoted_heredocs() {
         esac
       fi
       if [ "$matched" -eq 1 ]; then
+        if [ "${#body_lines[@]}" -gt 0 ]; then
+          gate_join_lines "${body_lines[@]}"
+          body_lines=()
+          if gate_body_can_write "$GATE_TEXT"; then
+            out_lines+=("$GATE_BODY_MARK${#GATE_BODIES[@]}")
+            GATE_BODIES+=("$GATE_TEXT")
+          fi
+        fi
         # The end line stays, so the later scan finds the end of the body.
         out_lines+=("$line")
         hd_idx=$((hd_idx + 1))
@@ -2953,6 +3737,8 @@ gate_strip_quoted_heredocs() {
         fi
       elif [ "${hd_drop[hd_idx]}" -eq 0 ]; then
         out_lines+=("$line")
+      else
+        body_lines+=("$line")
       fi
       continue
     fi
@@ -3384,10 +4170,8 @@ gate_strip_quoted_heredocs() {
     GATE_OUT=""
     return 0
   fi
-  local saved_ifs="$IFS"
-  IFS="$GATE_NL"
-  GATE_OUT="${out_lines[*]}"
-  IFS="$saved_ifs"
+  gate_join_lines "${out_lines[@]}"
+  GATE_OUT="$GATE_TEXT"
 }
 
 # The exact check below reads the command before the gate starts any
@@ -3595,9 +4379,9 @@ fi
 # the start directory: the session directory, or for a git write in a strict
 # grammar, the tree that the write targets. From a start directory the audit
 # root is:
-#   1. The nearest directory at or above the start directory that holds this
-#      script at the same relative location (.claude/hooks/fallow-gate.sh or
-#      .codex/hooks/fallow-gate.sh). The walk stops at the first .git entry,
+#   1. The nearest directory at or above the start directory that holds a
+#      generated gate at the same relative location (.claude/hooks/fallow-gate.sh
+#      or .codex/hooks/fallow-gate.sh). The walk stops at the first .git entry,
 #      the same rule as the generated handler. The install root can be below
 #      the git root (`--root packages/app`), so this step comes first. The walk
 #      ignores $HOME, because a script there is the user-scope install.
@@ -3627,12 +4411,25 @@ gate_relative_path() {
   esac
 }
 
+# Returns 0 when the file $1 is a gate script that fallow wrote. An empty or
+# foreign file at the path of the gate does not make its directory an install
+# root.
+gate_is_generated() {
+  local line left=10
+  [ -f "$1" ] || return 1
+  while [ "$left" -gt 0 ] && IFS= read -r line; do
+    [ "$line" != "# Generated by fallow setup-hooks." ] || return 0
+    left=$((left - 1))
+  done 2>/dev/null <"$1"
+  return 1
+}
+
 resolve_audit_root() {
   local session_dir="$1" gate_rel="$2" process_dir="$3" home_dir="$4" dir parent top process_top
   dir="$session_dir"
   if [ -n "$gate_rel" ]; then
     while :; do
-      if [ -f "$dir/$gate_rel" ] && [ "$dir" != "$home_dir" ]; then
+      if [ "$dir" != "$home_dir" ] && gate_is_generated "$dir/$gate_rel"; then
         printf '%s\n' "$dir"
         return 0
       fi

@@ -493,6 +493,11 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
                 "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",
             );
         }
+        "missing-unique-constraint" => {
+            m.note = Some(
+                "Applies to projects with a Prisma schema or Drizzle tables. Skips test files and seed files.",
+            );
+        }
         "unused-export"
         | "unused-enum-member"
         | "unused-file"
@@ -515,6 +520,21 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
         | "unproduced-catch-tag"
         | "unused-server-action"
         | "unused-load-data-key" => {}
+        "duplicate-export" => {
+            m.note = Some(
+                "fallow fix can add an ignoreExports rule to the fallow config instead of editing source",
+            );
+        }
+        "stale-suppression" => {
+            m.note = Some("Fix by removing the stale suppression marker itself");
+        }
+        _ => return apply_component_structure_finding_meta(bare_id, m),
+    }
+    true
+}
+
+fn apply_component_structure_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
+    match bare_id {
         "prop-drilling" => {
             m.note = Some(
                 "Opt-in: error gates CI; warn remains advisory even with --fail-on-findings. Defaults to off. Source-hop overrides decide severity.",
@@ -528,14 +548,6 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
             m.note = Some(
                 "Opt-in: set rules.duplicate-prop-shape to warn or error to enable. Defaults to off.",
             );
-        }
-        "duplicate-export" => {
-            m.note = Some(
-                "fallow fix can add an ignoreExports rule to the fallow config instead of editing source",
-            );
-        }
-        "stale-suppression" => {
-            m.note = Some("Fix by removing the stale suppression marker itself");
         }
         _ => return false,
     }

@@ -35,11 +35,7 @@ pub(super) fn build_framework_findings(
         "unprovided-inject",
         "Injected value is never provided"
     );
-    add!(
-        writes_outside_transaction,
-        "write-outside-transaction",
-        "Write runs outside its transaction"
-    );
+    count += push_database_findings(&mut findings, results, index, root);
     add!(
         unrendered_components,
         "unrendered-component",
@@ -130,4 +126,29 @@ fn push_component_structure_findings(
     results.prop_drilling_chains.len()
         + results.thin_wrappers.len()
         + results.duplicate_prop_shapes.len()
+}
+
+/// Appends the findings about database writes and returns their count.
+fn push_database_findings(
+    findings: &mut Vec<VizFinding>,
+    results: &AnalysisResults,
+    index: &FileIndex<'_>,
+    root: &Path,
+) -> usize {
+    macro_rules! add {
+        ($field:ident, $kind:literal, $title:literal) => {
+            push_findings(findings, $kind, $title, &results.$field, root, index);
+        };
+    }
+    add!(
+        writes_outside_transaction,
+        "write-outside-transaction",
+        "Write runs outside its transaction"
+    );
+    add!(
+        missing_unique_constraints,
+        "missing-unique-constraint",
+        "Missing unique constraint"
+    );
+    results.writes_outside_transaction.len() + results.missing_unique_constraints.len()
 }

@@ -36,6 +36,14 @@ local unlessTagPush = "sh scripts/hook-unless-tag-push.sh origin/main upstream/m
 local function logged(gate: String, check: String): String =
   "export GATE_NOT_RUN=\"${TMPDIR:-/tmp}/fallow-gate-$$\"; trap 'sh scripts/gate-log.sh \(gate) $? \"$GATE_NOT_RUN\" </dev/null >/dev/null 2>&1 &' EXIT\n\(check)"
 
+// The same for a step that checks an existing commit. Its line is a receipt, so
+// it also holds the state of the tree. The first part of the pipe reads that
+// state in the background when the step starts. The `.start` file tells the log
+// script when that was. The step keeps its own stdin.
+// The subshell is necessary: in `{ }`, the sh of macOS does not run the trap.
+local function receipted(gate: String, check: String): String =
+  "export GATE_NOT_RUN=\"${TMPDIR:-/tmp}/fallow-gate-$$\"; set -C; { :; } 2>/dev/null >\"$GATE_NOT_RUN.start\" || :; set +C; exec 4<&0; { sh scripts/gate-log.sh --state </dev/null 2>/dev/null & } | ( exec 3<&0 <&4 4<&-; trap 'sh scripts/gate-log.sh \(gate) $? \"$GATE_NOT_RUN\" --state-on-stdin <&3 >/dev/null 2>&1 &' EXIT\n\(check)\n)"
+
 // The checks of each hook. `hooks` at the end of this file adds the ledger to
 // every step, so a new step needs no ledger code.
 local checks: Mapping<String, Hook> = new {
@@ -186,7 +194,10 @@ hooks {
       steps {
         for (name, step in definition.steps) {
           [name] = (step as Step) {
-            check = logged("\(hook)/\(name)", step.check as String)
+            // Only a push has an existing commit to check.
+            check =
+              if (hook == "pre-push") receipted("\(hook)/\(name)", step.check as String)
+              else logged("\(hook)/\(name)", step.check as String)
           }
         }
       }

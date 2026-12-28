@@ -59,6 +59,7 @@ pub const KNOWN_RULE_NAMES: &[&str] = &[
     "llm-call-injection",
     "long-file",
     "low-signal-test",
+    "missing-unique-constraint",
     "mass-assignment",
     "misconfigured-dependency-override",
     "misplaced-deps",

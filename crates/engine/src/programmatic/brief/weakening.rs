@@ -34,6 +34,7 @@ use crate::diff_risk::{PROOF_PRODUCER_KIND, rel_path};
 ///   maps to `suppression-added`.
 /// - `added-suppression` maps to `suppression-added`.
 /// - A `relaxed` policy change maps to `policy-relaxed`.
+/// - A removed unique constraint is a signal already.
 ///
 /// The other diff-risk rules are not weakening signals.
 #[must_use]
@@ -89,6 +90,7 @@ pub fn signals_from_diff_risk(report: &DiffRiskReport) -> Vec<WeakeningSignal> {
             })
         })
         .chain(policy)
+        .chain(report.removed_uniques.iter().cloned())
         .collect()
 }
 
@@ -470,6 +472,7 @@ pub const fn human_label(kind: WeakeningKind) -> &'static str {
         WeakeningKind::SecurityCheckRemoved => "security check removed",
         WeakeningKind::TrustedFileEdited => "trusted file edited",
         WeakeningKind::PolicyRelaxed => "policy relaxed",
+        WeakeningKind::UniqueConstraintRemoved => "unique constraint removed",
     }
 }
 

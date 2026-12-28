@@ -453,6 +453,7 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.namespace_escapes.len(), 1);
     assert_eq!(target.test_only_exports.len(), 1);
     assert_eq!(target.low_signal_tests.len(), 1);
+    assert_eq!(target.missing_unique_constraints.len(), 1);
     assert_eq!(target.unused_store_members.len(), 1);
     assert_eq!(target.unresolved_imports.len(), 1);
     assert_eq!(target.unlisted_dependencies.len(), 1);
@@ -517,6 +518,10 @@ fn merge_results_covers_all_fields() {
     );
     assert_eq!(candidate.prop.explanation, "Review optional prop contract");
 
+    assert_component_and_semantic_fields(target);
+}
+
+fn assert_component_and_semantic_fields(target: &EditorAnalysisResults) {
     assert_eq!(target.unused_component_emits.len(), 1);
     assert_eq!(target.unused_component_inputs.len(), 1);
     assert_eq!(target.unused_component_outputs.len(), 1);
@@ -770,6 +775,22 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                 table_row: None,
             },
         )],
+        missing_unique_constraints: vec![
+            super::editor_results::MissingUniqueConstraintFinding::with_actions(
+                super::editor_results::MissingUniqueConstraint {
+                    path: "/f.ts".into(),
+                    line: 4,
+                    col: 2,
+                    check_line: 2,
+                    model: "User".to_string(),
+                    table: "User".to_string(),
+                    fields: vec!["email".to_string()],
+                    null_fields: Vec::new(),
+                    schema_path: "/schema.prisma".into(),
+                    schema_line: 1,
+                },
+            ),
+        ],
         unresolved_imports: vec![
             super::editor_results::UnresolvedImportFinding::with_actions(
                 super::editor_results::UnresolvedImport {

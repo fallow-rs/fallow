@@ -79,7 +79,9 @@ impl AuditDeadCodeDeltaState {
     /// size/minification filters, is a symlink (or the project has discovered
     /// symlinks), gains or loses a call that makes it an entry point, or fails
     /// to parse cleanly. Also returns `None` when an added doc may be imported
-    /// by a module, or when production mode is active.
+    /// by a module, or when production mode is active. The
+    /// `missing-unique-constraint` rule reads the Drizzle tables from disk, so
+    /// a change of such a table also returns `None` when that rule has work.
     #[must_use]
     pub fn run_base_delta(
         mut self,
@@ -111,6 +113,9 @@ impl AuditDeadCodeDeltaState {
             &self.workspaces,
             base_sources,
         )?;
+        let changes_tables = modified.iter().any(|&(idx, source)| {
+            source.contains("drizzle-orm") || imports_drizzle(&self.modules[idx])
+        });
         let (base_modules, changed_indices) =
             self.parse_base_modules(&files, &modified, need_complexity)?;
         if !added_docs.is_empty()
@@ -139,6 +144,14 @@ impl AuditDeadCodeDeltaState {
         // detection.
         let saved_rules = base_config.rules.clone();
         configure_base_delta_rules(&mut base_config, head_results);
+        if changes_tables
+            && base_config.reads_checked_creates()
+            && base_modules
+                .iter()
+                .any(|module| module.checked_creates.is_some())
+        {
+            return None;
+        }
         let read_scopes = core_backend::begin_analysis_read_scopes();
         let prelude =
             core_backend::prelude_from_owned_parts(&read_scopes, &base_config, self.prelude_parts);
@@ -219,6 +232,13 @@ impl AuditDeadCodeDeltaState {
         }
         Some((base_modules, changed_indices))
     }
+}
+
+fn imports_drizzle(module: &ModuleInfo) -> bool {
+    module
+        .imports
+        .iter()
+        .any(|import| import.source.starts_with("drizzle-orm"))
 }
 
 /// Narrow the rules of the in-memory base run.
@@ -386,6 +406,10 @@ fn prune_base_test_and_package_rules_for_head(
     off_if_empty(
         &mut rules.low_signal_tests,
         head.low_signal_tests.is_empty(),
+    );
+    off_if_empty(
+        &mut rules.missing_unique_constraints,
+        head.missing_unique_constraints.is_empty(),
     );
 }
 
@@ -630,6 +654,7 @@ fn parse_modified_base_modules(
             FLAGS: config.reads_feature_flags(),
             COMPONENT_CONTRACTS: config.reads_component_contracts(),
             TEST_SIGNALS: config.reads_test_signals(),
+            CHECKED_CREATES: config.reads_checked_creates(),
             SECURITY: config.reads_security_facts(),
         }),
         cancellation: None,

@@ -177,6 +177,8 @@ for_each_count! {
     missing_package_targets,
     #[serde(skip_serializing_if = "is_zero")]
     low_signal_tests,
+    #[serde(skip_serializing_if = "is_zero")]
+    missing_unique_constraints,
     unused_store_members,
     unprovided_injects,
     #[serde(skip_serializing_if = "is_zero")]
@@ -502,6 +504,7 @@ mod tests {
             unused_package_imports: 0,
             missing_package_targets: 0,
             low_signal_tests: 0,
+            missing_unique_constraints: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
             writes_outside_transaction: 0,
@@ -568,6 +571,7 @@ mod tests {
             unused_package_imports: 0,
             missing_package_targets: 0,
             low_signal_tests: 0,
+            missing_unique_constraints: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
             writes_outside_transaction: 0,
@@ -641,6 +645,7 @@ mod tests {
             unused_package_imports: 0,
             missing_package_targets: 0,
             low_signal_tests: 0,
+            missing_unique_constraints: 0,
             unused_store_members: 0,
             unprovided_injects: 0,
             writes_outside_transaction: 0,
@@ -700,6 +705,7 @@ mod tests {
             unused_package_imports: 0,
             missing_package_targets: 0,
             low_signal_tests: 0,
+            missing_unique_constraints: 0,
             unused_store_members: 1,
             unprovided_injects: 1,
             writes_outside_transaction: 0,

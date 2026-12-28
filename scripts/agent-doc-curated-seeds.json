@@ -466,6 +466,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "missing-unique-constraint",
+      "column": "Description",
+      "seed": "Create checks for an existing row, but no unique constraint covers the checked fields"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "mixed-client-server-barrel",
       "column": "Description",
       "seed": "Barrel re-exports both a \"use client\" module and a server-only module"
@@ -1225,6 +1231,12 @@
       "row": "missing-suppression-reason",
       "column": "Description",
       "seed": "Suppression comment omits a required reason"
+    },
+    {
+      "section": "rules",
+      "row": "missing-unique-constraint",
+      "column": "Description",
+      "seed": "Create checks for an existing row, but no unique constraint covers the checked fields; Applies to projects with a Prisma schema or Drizzle tables. Skips test files and seed files."
     },
     {
       "section": "rules",

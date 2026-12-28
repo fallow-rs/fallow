@@ -314,6 +314,7 @@ describe("runAnalysis retry backoff", () => {
       ["namespace-escape", ["namespace_escapes"]],
       ["test-only-export", ["test_only_exports"]],
       ["low-signal-test", ["low_signal_tests"]],
+      ["missing-unique-constraint", ["missing_unique_constraints"]],
       ["unused-store-member", ["unused_store_members"]],
       ["unused-server-action", ["unused_server_actions"]],
       ["unused-load-data-key", ["unused_load_data_keys"]],

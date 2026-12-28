@@ -17,12 +17,15 @@ use std::path::{Path, PathBuf};
 
 use fallow_extract::orm_schema::{
     DrizzleCasing, MigrationOp, MigrationStatement, OrmColumn, OrmTable, SqlName, SqlTable,
-    parse_drizzle_schema, parse_migration_sql, parse_prisma_schema, read_drizzle_casing,
+    is_revert_script, migration_folder, parse_drizzle_schema, parse_migration_sql,
+    parse_prisma_schema, read_drizzle_casing,
 };
 use fallow_output::{DiffRiskLocation, DiffRiskRule};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{BaseRead, BaseSource, DiffRiskInput, FileTexts, RawFinding, Severity, rel_path};
+use super::{
+    BaseRead, BaseSource, DiffRiskInput, FileTexts, RawFinding, Severity, extension, rel_path,
+};
 
 /// Directory name parts of a migration folder: `migrations`, `migration`, and
 /// the default `out` folder of Drizzle.
@@ -37,15 +40,9 @@ pub(super) fn is_migration_path(rel: &str) -> bool {
     let Some((dirs, name)) = rel.rsplit_once('/') else {
         return false;
     };
-    let name = name.to_ascii_lowercase();
-    let Some(stem) = name.strip_suffix(".sql") else {
-        return false;
-    };
-    let is_revert = stem
-        .strip_suffix("down")
-        .is_some_and(|rest| rest.is_empty() || rest.ends_with(['.', '_', '-']));
     let dirs = dirs.to_ascii_lowercase();
-    !is_revert
+    extension(rel).eq_ignore_ascii_case("sql")
+        && !is_revert_script(name)
         && !dirs.split('/').any(|dir| dir.contains("clickhouse"))
         && dirs
             .split('/')
@@ -102,7 +99,8 @@ pub(super) fn detect_dropped_columns(
         return;
     }
     for group in &groups {
-        let tables = schemas.tables_for(source, group);
+        let tables =
+            BaseTables::new(schemas.tables_for(source, &group.dir, group.removed_tables()));
         if !tables.is_empty() {
             report(input.root, source, group, &tables, raw);
         }
@@ -117,7 +115,7 @@ fn added_migrations<'a>(input: &DiffRiskInput<'_>, files: &'a [FileTexts]) -> Ve
         if !is_migration_path(&file.rel) || !is_new_migration(input, file) {
             continue;
         }
-        let (Some(_), Some(dir)) = (&file.head, migration_dir(&file.abs)) else {
+        let (Some(_), Some(dir)) = (&file.head, migration_folder(&file.abs)) else {
             continue;
         };
         let migration = Migration {
@@ -152,7 +150,7 @@ fn added_migrations<'a>(input: &DiffRiskInput<'_>, files: &'a [FileTexts]) -> Ve
 
 /// Whether the change adds the migration. A script that moves into a
 /// migration folder is new there. A migration that moves is not new.
-fn is_new_migration(input: &DiffRiskInput<'_>, file: &FileTexts) -> bool {
+pub(super) fn is_new_migration(input: &DiffRiskInput<'_>, file: &FileTexts) -> bool {
     file.base.is_none()
         || input
             .renames
@@ -169,16 +167,6 @@ fn is_in_supplied_diff(input: &DiffRiskInput<'_>, file: &FileTexts) -> bool {
     })
 }
 
-/// The folder of all migrations: the parent of `0001_name.sql`, and the
-/// grandparent of `20240101_name/migration.sql`.
-fn migration_dir(file: &Path) -> Option<&Path> {
-    let parent = file.parent()?;
-    if file.file_stem()?.eq_ignore_ascii_case("migration") {
-        return parent.parent();
-    }
-    Some(parent)
-}
-
 /// The table that an operation removes, or removes a column from.
 fn removed_table(op: &MigrationOp) -> Option<&SqlTable> {
     match op {
@@ -188,7 +176,10 @@ fn removed_table(op: &MigrationOp) -> Option<&SqlTable> {
         | MigrationOp::RenameTable { from: table, .. } => Some(table),
         MigrationOp::CreateTable { .. }
         | MigrationOp::CreateView { .. }
-        | MigrationOp::AddColumn { .. } => None,
+        | MigrationOp::AddColumn { .. }
+        | MigrationOp::AddUnique { .. }
+        | MigrationOp::DropConstraint { .. }
+        | MigrationOp::RenameConstraint { .. } => None,
     }
 }
 
@@ -251,10 +242,10 @@ fn table_label(table: &OrmTable) -> String {
 }
 
 /// A mapped table of the base schema.
-struct BaseTable {
-    table: OrmTable,
+pub(super) struct BaseTable {
+    pub(super) table: OrmTable,
     /// Absolute path of the schema file.
-    path: PathBuf,
+    pub(super) path: PathBuf,
 }
 
 /// The mapped tables that the migrations can remove.
@@ -286,7 +277,7 @@ impl BaseTables {
 }
 
 /// The Prisma and Drizzle schema files of the merge base.
-struct BaseSchemas {
+pub(super) struct BaseSchemas {
     paths: Vec<PathBuf>,
     texts: FxHashMap<PathBuf, String>,
 }
@@ -309,7 +300,7 @@ const SCHEMA_PATHSPECS: &[&str] = &[
 
 impl BaseSchemas {
     /// Find the schema files with one `git grep` on the base commit.
-    fn list(source: &BaseSource) -> Self {
+    pub(super) fn list(source: &BaseSource) -> Self {
         let paths = base_files_with(source, SCHEMA_PATTERNS, FilesWith::Any, SCHEMA_PATHSPECS);
         Self {
             paths,
@@ -324,14 +315,20 @@ impl BaseSchemas {
     /// that declares a table, so a table of one package is not a table of
     /// another package with its own schema. A Prisma project has one schema,
     /// so only the nearest folder with a Prisma model gives Prisma models.
-    fn tables_for(&mut self, source: &mut BaseSource, group: &Migrations<'_>) -> BaseTables {
-        let mut wanted = group.removed_tables();
+    ///
+    /// `wanted` has the lower-case names of the tables.
+    pub(super) fn tables_for(
+        &mut self,
+        source: &mut BaseSource,
+        dir: &Path,
+        mut wanted: FxHashSet<String>,
+    ) -> Vec<BaseTable> {
         // `drizzle-kit pull` writes a copy of the schema into the migration
         // folder, so another declaration of a table wins from this one.
         let inside: Vec<PathBuf> = self
             .paths
             .iter()
-            .filter(|path| !is_prisma(path) && path.starts_with(&group.dir))
+            .filter(|path| !is_prisma(path) && path.starts_with(dir))
             .cloned()
             .collect();
         let copies = self.parse(source, &inside);
@@ -340,7 +337,7 @@ impl BaseSchemas {
         let mut has_prisma = false;
         let mut found: Vec<BaseTable> = Vec::new();
         let mut read: Vec<PathBuf> = Vec::new();
-        for folder in group.dir.ancestors() {
+        for folder in dir.ancestors() {
             if wanted.is_empty()
                 || !folder.starts_with(&source.git_root)
                 || (has_tables && !in_package)
@@ -364,8 +361,8 @@ impl BaseSchemas {
             in_package &= !folder.join("package.json").is_file();
         }
         take_wanted(&mut wanted, copies, &mut found);
-        keep_dialect(&mut found, &group.dir);
-        BaseTables::new(found)
+        keep_dialect(&mut found, dir);
+        found
     }
 
     fn load(&mut self, source: &mut BaseSource, paths: &[PathBuf]) {
@@ -666,6 +663,9 @@ impl EndState {
                     table.add(names.written(to));
                 }
             }
+            MigrationOp::AddUnique { .. }
+            | MigrationOp::DropConstraint { .. }
+            | MigrationOp::RenameConstraint { .. } => {}
         }
     }
 
@@ -907,7 +907,7 @@ fn column_finding(root: &Path, migration: &FileTexts, columns: &[RemovedColumn<'
     let names: Vec<String> = listed
         .iter()
         .map(|removed| {
-            let OrmColumn { name, field } = removed.column;
+            let OrmColumn { name, field, .. } = removed.column;
             if name == field {
                 format!("`{name}`")
             } else {
@@ -1010,6 +1010,7 @@ mod tests {
                     .map(|name| OrmColumn {
                         name: (*name).to_owned(),
                         field: (*name).to_owned(),
+                        fixed_default: false,
                     })
                     .collect(),
                 uniques: Vec::new(),

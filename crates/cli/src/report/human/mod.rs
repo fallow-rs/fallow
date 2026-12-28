@@ -232,6 +232,10 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
             "A database write in a transaction callback that uses the outer client, so a rollback does not undo it",
             "https://fallow.tools/docs/rules/write-outside-transaction/",
         )),
+        "Missing unique constraints" => Some((
+            "Creates that check for an existing row, while no unique constraint covers the checked fields",
+            "https://fallow.tools/docs/rules/missing-unique-constraint/",
+        )),
         "Unused store members" => Some((
             "Store state or actions never accessed by any consumer",
             "https://fallow.tools/docs/rules/unused-store-member/",
@@ -429,6 +433,7 @@ fn section_finding_kind(title: &str) -> Option<Rule> {
         "Unused package imports" => Rule::UnusedPackageImport,
         "Missing package targets" => Rule::MissingPackageTarget,
         "Low-signal tests" => Rule::LowSignalTest,
+        "Missing unique constraints" => Rule::MissingUniqueConstraint,
         "Unused store members" => Rule::UnusedStoreMember,
         "Unresolved imports" => Rule::UnresolvedImport,
         "Unlisted dependencies" => Rule::UnlistedDependency,

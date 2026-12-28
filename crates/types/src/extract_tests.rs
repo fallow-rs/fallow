@@ -457,6 +457,7 @@ fn release_resolution_payload_drops_copied_vectors_only() {
         referenced_import_bindings: Vec::new(),
         component_contracts: None,
         test_signals: None,
+        checked_creates: None,
         effect_facts: None,
         function_contracts: None,
     };

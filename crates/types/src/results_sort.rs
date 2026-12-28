@@ -84,6 +84,7 @@ impl AnalysisResults {
             &mut self.unused_store_members,
             &mut self.unresolved_imports,
         );
+        push_missing_unique_constraint_task(&mut tasks, &mut self.missing_unique_constraints);
         push_framework_tasks(
             &mut tasks,
             &mut self.invalid_client_exports,
@@ -344,6 +345,26 @@ fn push_member_tasks<'a>(
             .then(a.import.line.cmp(&b.import.line))
             .then(a.import.col.cmp(&b.import.col))
             .then(a.import.specifier.cmp(&b.import.specifier))
+    });
+}
+
+fn push_missing_unique_constraint_task<'a>(
+    tasks: &mut Vec<SortTask<'a>>,
+    missing_unique_constraints: &'a mut [super::MissingUniqueConstraintFinding],
+) {
+    push_sort_if_needed(tasks, missing_unique_constraints, |a, b| {
+        (
+            &a.create.path,
+            a.create.line,
+            a.create.col,
+            &a.create.fields,
+        )
+            .cmp(&(
+                &b.create.path,
+                b.create.line,
+                b.create.col,
+                &b.create.fields,
+            ))
     });
 }
 

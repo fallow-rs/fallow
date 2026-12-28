@@ -281,6 +281,54 @@ so the verdicts carry over. The noise findings have these causes:
 - each query of the table leaves the column out (1);
 - the column naming of the project was read wrong (1, fixed).
 
+## Rules that need an ORM schema
+
+The rule `missing-unique-constraint` reads Prisma and Drizzle schemas. The
+projects of the ledger give few findings for it, so it was measured on a
+separate corpus of public projects. For each project, every finding of
+`fallow dead-code --only-rules missing-unique-constraint` was reviewed, not a
+sample. One reviewer who did not write the rule judged each finding.
+
+The rule is `real` when two runs of the code at the same time can both create
+the row, and a second row with the same fields is not what the code intends. It
+is `noise` when a lock or a constraint prevents the second row, or when the
+project permits several rows with these fields.
+
+It was measured on 2026-12-28.
+
+| Project | Role | Commit | Findings | Real | Noise | Unsure |
+|---|---|---|---|---|---|---|
+| Cap | `held_out` | `0f847592ebdb` | 2 | 1 | 1 | 0 |
+| blinko | `held_out` | `328ab1074eaf` | 12 | 8 | 4 | 0 |
+| documenso | `held_out` | `1af802789101` | 1 | 1 | 0 | 0 |
+| dokploy | `held_out` | `e4e60cf64ed7` | 1 | 1 | 0 | 0 |
+| dub | `held_out` | `583cebf4b435` | 1 | 1 | 0 | 0 |
+| dyad | `held_out` | `f205727bdcb9` | 3 | 2 | 0 | 1 |
+| formbricks | `held_out` | `2925cf6e69cf` | 2 | 2 | 0 | 0 |
+| jitsu | `held_out` | `0748c603362f` | 5 | 5 | 0 | 0 |
+| kaneo | `held_out` | `16b18d3d2c17` | 3 | 2 | 1 | 0 |
+| karakeep | `held_out` | `7fb406c24d0f` | 1 | 1 | 0 | 0 |
+| linkwarden | `held_out` | `3bfe4e55aeac` | 3 | 3 | 0 | 0 |
+| openpanel | `held_out` | `a8ac25a95beb` | 1 | 1 | 0 | 0 |
+| postiz-app | `held_out` | `efac24f2103e` | 1 | 1 | 0 | 0 |
+| sim | `held_out` | `d69854a8f450` | 2 | 2 | 0 | 0 |
+
+The held-out precision is 84% (31 of 37), so the rule defaults to `warn`. It
+stays below `error`, because the estimate depends on few projects: blinko has
+almost a third of the findings and scores 67%. Another 23 held-out projects
+with a Prisma or Drizzle schema gave no findings.
+
+These projects are `tuning`: cal.com, civitai, homarr, langfuse and trigger.dev
+from the start, and midday and openstatus after the first review. That review
+found four noise findings in midday and openstatus. In each of them the read has an `orderBy`, because
+the project permits several rows and the code takes the newest or the oldest.
+The rule now reports nothing for such a read.
+
+The noise findings in the held-out projects have these causes:
+
+- the project permits several rows with these fields (4);
+- each caller of the function takes a lock first (2).
+
 ## Freshness
 
 Each row records the fallow version and the date of its review. A rule change

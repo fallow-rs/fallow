@@ -16,6 +16,7 @@ unconsumed-workspace-export
 unused-package-import
 missing-package-target
 low-signal-test
+missing-unique-constraint
 unused-namespace-member
 unused-store-member
 unresolved-import

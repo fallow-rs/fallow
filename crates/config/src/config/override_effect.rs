@@ -134,6 +134,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::InvalidThresholdOverride,
             Rule::LongFile,
             Rule::LowSignalTest,
+            Rule::MissingUniqueConstraint,
             Rule::PropDrilling,
             // Clone detection checks its own markers for each file. The other
             // markers need the top-level rule.

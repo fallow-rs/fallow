@@ -2,6 +2,7 @@ pub mod absent_props;
 mod component_health;
 pub mod constant_parameters;
 pub mod low_signal_tests;
+pub mod missing_unique_constraints;
 pub mod namespace_escapes;
 mod quality;
 pub mod security;
@@ -137,6 +138,11 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     test_only_exports::push_missing_package_target_diagnostics(&mut map, results, &mut mapper);
     low_signal_tests::push_low_signal_test_diagnostics(&mut map, results, &mut mapper);
     transactions::push_write_outside_transaction_diagnostics(&mut map, results, &mut mapper);
+    missing_unique_constraints::push_missing_unique_constraint_diagnostics(
+        &mut map,
+        results,
+        &mut mapper,
+    );
     absent_props::push_absent_prop_diagnostics(&mut map, results, &mut mapper);
     constant_parameters::push_constant_parameter_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_diagnostics(&mut map, results, &mut mapper);
@@ -552,6 +558,7 @@ mod severity_gate {
             unused_package_imports: _,
             missing_package_targets: _,
             low_signal_tests: _,
+            missing_unique_constraints: _,
             unresolved_imports: _,
             unlisted_dependencies: _,
             unlisted_binaries: _,

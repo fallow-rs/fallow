@@ -754,12 +754,16 @@ pub fn into_report(mut value: Value) -> Value {
         "protocol_version".into(),
         json!(REPORT_PROTOCOL_VERSION),
     );
-    root.shift_insert(offset + 1, "schema_version".into(), json!(1));
     let kind = root
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    root.shift_insert(
+        offset + 1,
+        "schema_version".into(),
+        json!(envelope_version(&kind)),
+    );
     match kind.as_str() {
         "combined" | "audit" | "audit-brief" => project_sections(root),
         "security" if !root.contains_key("security_findings") => {}
@@ -970,6 +974,17 @@ fn retain_diff_risk_count(section: &mut Value) {
     risk.retain(|key, _| key == "total_findings");
 }
 
+/// The current schema version of a report envelope. Version 1 is the first
+/// version of protocol 1.
+fn envelope_version(kind: &str) -> u32 {
+    match kind {
+        "audit-brief" | "review-walkthrough-guide" | "review-walkthrough-validation" => {
+            crate::REVIEW_BRIEF_SCHEMA_VERSION
+        }
+        _ => 1,
+    }
+}
+
 /// The last schema versions that used the render model directly.
 #[must_use]
 pub fn render_version(kind: &str) -> u32 {
@@ -981,7 +996,7 @@ pub fn render_version(kind: &str) -> u32 {
         "combined" => 16,
         "audit" => 15,
         "security" => 8,
-        _ => 1,
+        _ => envelope_version(kind),
     }
 }
 
@@ -1390,14 +1405,18 @@ pub fn read_report(value: &mut Value) -> Result<(), String> {
     if root.contains_key("dupes") || root.get("kind").and_then(Value::as_str) == Some("dupes") {
         return Err("The report uses `dupes`. Use `duplication`.".into());
     }
-    if protocol != REPORT_PROTOCOL_VERSION || root.get("schema_version") != Some(&json!(1)) {
-        return Err("unsupported report protocol or schema version. Use the Fallow version that wrote the report.".into());
-    }
     let kind = root
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
+    let is_known = root
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| (1..=u64::from(envelope_version(&kind))).contains(&version));
+    if protocol != REPORT_PROTOCOL_VERSION || !is_known {
+        return Err("unsupported report protocol or schema version. Use the Fallow version that wrote the report.".into());
+    }
     if !root.contains_key("error") {
         root.remove("exit_code");
     }

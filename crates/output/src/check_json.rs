@@ -207,6 +207,7 @@ macro_rules! check_arrays {
         $visit!(unused_package_imports, optional);
         $visit!(missing_package_targets, optional);
         $visit!(low_signal_tests, optional);
+        $visit!(missing_unique_constraints, optional);
         $visit!(unused_store_members, optional);
         $visit!(unresolved_imports);
         $visit!(unlisted_dependencies);

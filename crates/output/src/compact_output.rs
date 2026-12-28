@@ -420,6 +420,16 @@ impl<'a> CompactLineBuilder<'a> {
                 test.evidence
             ));
         }
+        for finding in &self.results.missing_unique_constraints {
+            let create = &finding.create;
+            self.lines.push(format!(
+                "missing-unique-constraint:{}:{}:{}:{}",
+                self.rel(&create.path),
+                create.line,
+                create.model,
+                create.fields.join(",")
+            ));
+        }
         for import in &self.results.unresolved_imports {
             self.lines.push(format!(
                 "unresolved-import:{}:{}:{}",

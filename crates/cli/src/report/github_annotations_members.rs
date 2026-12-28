@@ -1,7 +1,7 @@
 //! GitHub annotations for unused members and namespace escapes.
 
 use super::*;
-use fallow_types::results::NamespaceEscapeReason;
+use fallow_types::results::{MissingUniqueConstraint, NamespaceEscapeReason};
 
 pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     push_each(
@@ -99,6 +99,7 @@ pub(super) fn collect_check_members(env: &Value, out: &mut Vec<Annotation>) {
     collect_missing_package_targets(env, out);
     collect_low_signal_tests(env, out);
     collect_writes_outside_transaction(env, out);
+    collect_missing_unique_constraints(env, out);
 }
 
 pub(super) fn collect_prop_drilling(env: &Value, out: &mut Vec<Annotation>) {
@@ -298,6 +299,22 @@ fn collect_writes_outside_transaction(env: &Value, out: &mut Vec<Annotation>) {
     );
 }
 
+fn collect_missing_unique_constraints(env: &Value, out: &mut Vec<Annotation>) {
+    push_each(
+        out,
+        env,
+        "missing_unique_constraints",
+        "Missing unique constraint",
+        Anchor::line_col,
+        |it| {
+            format!(
+                "{}.\n\nRemove duplicate rows, add a unique constraint on these fields to the schema, and handle the conflict, or suppress the line with // fallow-ignore-next-line missing-unique-constraint.",
+                missing_unique_constraint_message(it)
+            )
+        },
+    );
+}
+
 /// The text of `TestOnlyExport::message` for a JSON finding.
 fn test_only_export_message(it: &Value) -> String {
     let importers = &it["test_importers"];
@@ -312,6 +329,14 @@ fn test_only_export_message(it: &Value) -> String {
     format!(
         "{kind} {} is used only by {count} test-side {noun}",
         s(it, "export_name")
+    )
+}
+
+/// The text of `MissingUniqueConstraint::message` for a JSON finding.
+fn missing_unique_constraint_message(it: &Value) -> String {
+    serde_json::from_value::<MissingUniqueConstraint>(it.clone()).map_or_else(
+        |_| "Missing unique constraint".to_owned(),
+        |create| create.message(),
     )
 }
 

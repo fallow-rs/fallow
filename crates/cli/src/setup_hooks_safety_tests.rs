@@ -101,6 +101,164 @@ fn settings_merge_force_backs_up_malformed_settings_byte_for_byte() {
     );
 }
 
+/// A handler that stays in the settings after the script is gone reports an
+/// error for each command of the session.
+#[test]
+fn uninstall_keeps_the_script_when_settings_are_invalid() {
+    let tmp = tempdir().unwrap();
+    let mut o = opts(tmp.path());
+    o.agent = Some(HookAgentArg::Claude);
+    assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+    let settings = tmp.path().join(".claude/settings.json");
+    let script = tmp.path().join(".claude/hooks/fallow-gate.sh");
+    let commented = format!("// local\n{}", std::fs::read_to_string(&settings).unwrap());
+    std::fs::write(&settings, &commented).unwrap();
+
+    for flags in [
+        SetupHooksFlags::UNINSTALL,
+        SetupHooksFlags::UNINSTALL.with(SetupHooksFlags::FORCE),
+    ] {
+        o.flags = flags;
+        let err = execute_agent_hooks(&o, Mode::Uninstall).unwrap_err();
+        assert!(err.contains("is not valid JSON"), "{err}");
+        assert!(script.is_file());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), commented);
+    }
+
+    // A JSON escape can hide the name of the script.
+    let escaped = commented.replace("fallow-gate", "fallow\\u002dgate");
+    std::fs::write(&settings, &escaped).unwrap();
+    execute_agent_hooks(&o, Mode::Uninstall).unwrap_err();
+    assert!(script.is_file());
+
+    // Invalid settings without a fallow handler do not keep the script.
+    std::fs::write(&settings, "// local\n{}").unwrap();
+    execute_agent_hooks(&o, Mode::Uninstall).unwrap();
+    assert!(!script.exists());
+}
+
+/// The commands of the `PreToolUse` handlers with the matcher of their group.
+fn pretool_handlers(settings: &serde_json::Value) -> Vec<(Option<&str>, &str)> {
+    settings["hooks"]["PreToolUse"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| {
+            let matcher = group["matcher"].as_str();
+            group["hooks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |handler| (matcher, handler["command"].as_str().unwrap()))
+        })
+        .collect()
+}
+
+/// Codex reads the matcher as a regular expression. The gate must run only for
+/// `Bash`, so a wider group of the user does not get the handler.
+#[test]
+fn codex_handler_stays_under_the_bash_matcher() {
+    const LINT: &str = "bun run lint";
+    let wide = "^Bash$|^apply_patch$";
+    let tmp = tempdir().unwrap();
+    let mut o = opts(tmp.path());
+    o.agent = Some(HookAgentArg::Codex);
+    assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+    let path = tmp.path().join(".codex/hooks.json");
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    };
+    let mut seed = read();
+    let group = &mut seed["hooks"]["PreToolUse"][0];
+    group["matcher"] = wide.into();
+    group["hooks"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "type": "command", "command": LINT }));
+    std::fs::write(&path, seed.to_string()).unwrap();
+
+    assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+    let result = read();
+    let handlers = pretool_handlers(&result);
+    assert_eq!(handlers.len(), 2);
+    assert_eq!(handlers[0], (Some(wide), LINT));
+    assert_eq!(handlers[1].0, Some("^Bash$"));
+}
+
+/// A user can change the matcher of the group with the fallow handler. An
+/// install then leaves one handler that covers `Bash` and `Monitor`, and an
+/// uninstall removes it.
+#[test]
+fn install_and_uninstall_find_the_handler_under_each_matcher() {
+    const LINT: &str = "bun run lint";
+    let old = "$CLAUDE_PROJECT_DIR/.claude/hooks/fallow-gate.sh";
+    let new = super::PROJECT_FALLOW_HANDLER_COMMAND;
+    let both = Some("Bash|Monitor");
+    let group = |matcher: &str, commands: &[&str]| {
+        let hooks: Vec<_> = commands
+            .iter()
+            .map(|command| serde_json::json!({ "type": "command", "command": command }))
+            .collect();
+        serde_json::json!({ "matcher": matcher, "hooks": hooks })
+    };
+    for (groups, installed) in [
+        // The fallow group gets the new matcher.
+        (vec![group("Bash", &[old])], vec![(both, new)]),
+        // The handler of the user keeps its matcher.
+        (
+            vec![group("Bash", &[LINT, old])],
+            vec![(Some("Bash"), LINT), (both, new)],
+        ),
+        // A wider matcher of the user stays.
+        (
+            vec![group("Bash|Monitor|PowerShell", &[old, LINT])],
+            vec![
+                (Some("Bash|Monitor|PowerShell"), LINT),
+                (Some("Bash|Monitor|PowerShell"), new),
+            ],
+        ),
+        (
+            vec![group("*", &[old]), group("Bash", &[old, LINT])],
+            vec![(Some("*"), new), (Some("Bash"), LINT)],
+        ),
+        // A group of another tool does not keep the handler.
+        (
+            vec![group("Edit", &[LINT, old]), group("Bash", &[LINT])],
+            vec![(Some("Edit"), LINT), (Some("Bash"), LINT), (both, new)],
+        ),
+    ] {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join(".claude/settings.json");
+        let mut o = opts(tmp.path());
+        o.agent = Some(HookAgentArg::Claude);
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        let user_handlers: Vec<_> = installed
+            .iter()
+            .copied()
+            .filter(|(_, command)| *command == LINT)
+            .collect();
+        let seed = serde_json::json!({ "hooks": { "PreToolUse": groups } });
+        let read = || -> serde_json::Value {
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+        };
+
+        std::fs::write(&path, seed.to_string()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+            assert_eq!(pretool_handlers(&read()), installed, "install on {seed}");
+        }
+
+        std::fs::write(&path, seed.to_string()).unwrap();
+        o.flags = SetupHooksFlags::UNINSTALL;
+        assert_eq!(run_setup_hooks(&o), ExitCode::SUCCESS);
+        assert_eq!(
+            pretool_handlers(&read()),
+            user_handlers,
+            "uninstall on {seed}"
+        );
+    }
+}
+
 #[test]
 fn hooks_status_reports_user_edited_for_modified_managed_git_and_claude_hooks() {
     let tmp = tempdir().unwrap();
