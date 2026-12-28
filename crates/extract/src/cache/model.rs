@@ -32,7 +32,7 @@ fn step() -> impl Strategy<Value = (Step, ParseNeeds)> {
         #[cfg(unix)]
         Step::Retarget,
     ];
-    let needs = any::<[bool; 6]>().prop_map(|bits| {
+    let needs = any::<[bool; 7]>().prop_map(|bits| {
         fallow_types::flag_set!(ParseNeeds {
             COMPLEXITY: bits[0],
             CALL_FACTS: bits[1],
@@ -40,6 +40,7 @@ fn step() -> impl Strategy<Value = (Step, ParseNeeds)> {
             COMPONENT_CONTRACTS: bits[3],
             SECURITY: bits[4],
             TEST_SIGNALS: bits[5],
+            CHECKED_CREATES: bits[6],
         })
     });
     (prop::sample::select(actions), needs)
@@ -47,7 +48,7 @@ fn step() -> impl Strategy<Value = (Step, ParseNeeds)> {
 
 // The fact types have no PartialEq. Compare their values without going
 // through the cache's conversion or selection of optional blocks.
-fn facts(module: &ModuleInfo) -> [Vec<u8>; 6] {
+fn facts(module: &ModuleInfo) -> [Vec<u8>; 7] {
     [
         bitcode::encode(&module.complexity),
         bitcode::encode(&module.function_contracts),
@@ -55,6 +56,7 @@ fn facts(module: &ModuleInfo) -> [Vec<u8>; 6] {
         bitcode::encode(&module.component_contracts),
         bitcode::encode(&module.security_facts),
         bitcode::encode(&module.test_signals),
+        bitcode::encode(&module.checked_creates),
     ]
 }
 

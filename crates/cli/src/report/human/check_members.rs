@@ -17,6 +17,7 @@ pub(super) fn has_unused_member_or_test_findings(results: &AnalysisResults) -> b
         || !results.missing_package_targets.is_empty()
         || !results.low_signal_tests.is_empty()
         || !results.writes_outside_transaction.is_empty()
+        || !results.missing_unique_constraints.is_empty()
 }
 
 fn class_member_level(results: &AnalysisResults, rules: &RulesConfig) -> Level {
@@ -124,6 +125,7 @@ pub(super) fn build_unused_member_sections(
     build_unused_package_import_section(lines, results, root, rules, max_grouped_files);
     build_missing_package_target_section(lines, results, root, rules, max_grouped_files);
     build_low_signal_test_section(lines, results, root, rules, max_grouped_files);
+    build_missing_unique_constraint_section(lines, results, root, rules, max_grouped_files);
     build_write_outside_transaction_section(lines, results, root, rules, max_grouped_files);
 }
 
@@ -295,6 +297,9 @@ pub(super) fn collect_test_and_package_rules(
     for m in &results.missing_package_targets {
         insert_matching_rule(rules, &m.target.path, root, resolver);
     }
+    for m in &results.missing_unique_constraints {
+        insert_matching_rule(rules, &m.create.path, root, resolver);
+    }
 }
 
 fn build_low_signal_test_section(
@@ -349,6 +354,32 @@ fn build_write_outside_transaction_section(
                     write.transaction_line
                 )
                 .dimmed(),
+            )
+        },
+    });
+}
+
+fn build_missing_unique_constraint_section(
+    lines: &mut Vec<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    rules: &RulesConfig,
+    max_grouped_files: usize,
+) {
+    build_human_grouped_section(GroupedSectionInput {
+        lines,
+        items: &results.missing_unique_constraints,
+        title: "Missing unique constraints",
+        level: severity_to_level(rules.missing_unique_constraints),
+        root,
+        max_files: max_grouped_files,
+        get_path: |t| t.create.path.as_path(),
+        format_detail: &|t: &MissingUniqueConstraintFinding| {
+            let create = &t.create;
+            format!(
+                "{} {}",
+                format!(":{}", create.line).dimmed(),
+                create.message()
             )
         },
     });
@@ -423,6 +454,11 @@ pub(super) fn check_summary_member_categories(
             "Writes outside a transaction",
             results.writes_outside_transaction.len(),
             severity_to_level(rules.writes_outside_transaction),
+        ),
+        (
+            "Missing unique constraints",
+            results.missing_unique_constraints.len(),
+            severity_to_level(rules.missing_unique_constraints),
         ),
         (
             "Unresolved imports",

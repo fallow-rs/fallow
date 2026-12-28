@@ -362,6 +362,7 @@ impl ModuleInfoExtractor {
             referenced_import_bindings: Vec::new(),
             component_contracts: None,
             test_signals: None,
+            checked_creates: None,
             effect_facts: None,
             function_contracts: (!self.function_contracts.is_empty())
                 .then(|| Box::new(self.function_contracts)),

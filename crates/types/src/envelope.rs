@@ -182,6 +182,10 @@ pub struct CheckSummary {
     /// by default.
     #[serde(default, skip_serializing_if = "zero_count")]
     pub low_signal_tests: usize,
+    /// Creates that check for an existing row without a unique constraint.
+    /// Omitted when zero.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub missing_unique_constraints: usize,
     /// Unused store members.
     #[serde(default)]
     pub unused_store_members: usize,

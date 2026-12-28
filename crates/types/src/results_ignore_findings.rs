@@ -26,6 +26,7 @@ pub(super) fn classify_ignore_findings_fields(results: &AnalysisResults) {
         test_only_exports: _test_only_exports,
         test_only_files: _test_only_files,
         low_signal_tests: _low_signal_tests,
+        missing_unique_constraints: _missing_unique_constraints,
         unused_store_members: _unused_store_members,
         unresolved_imports: _unresolved_imports,
         unlisted_dependencies: _unlisted_dependencies,

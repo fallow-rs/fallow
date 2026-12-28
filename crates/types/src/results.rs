@@ -19,20 +19,20 @@ use crate::output_dead_code::{
     DuplicateExportAliasFinding, DuplicateExportFinding, DuplicatePropShapeFinding,
     DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding, InvalidClientExportFinding,
     LowSignalTestFinding, MisconfiguredDependencyOverrideFinding, MisplacedDirectiveFinding,
-    MissingPackageTargetFinding, MixedClientServerBarrelFinding, NamespaceEscapeFinding,
-    PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding,
-    ReExportCycleFinding, RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding,
-    TestOnlyFileFinding, ThinWrapperFinding, TypeOnlyDependencyFinding,
-    UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding, UnlistedDependencyFinding,
-    UnprovidedInjectFinding, UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding,
-    UnresolvedImportFinding, UnusedCatalogEntryFinding, UnusedClassMemberFinding,
-    UnusedComponentEmitFinding, UnusedComponentInputFinding, UnusedComponentOutputFinding,
-    UnusedComponentPropFinding, UnusedDependencyFinding, UnusedDependencyOverrideFinding,
-    UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
-    UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding,
-    UnusedPackageImportFinding, UnusedProtectedClassMemberFinding, UnusedServerActionFinding,
-    UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
-    WriteOutsideTransactionFinding,
+    MissingPackageTargetFinding, MissingUniqueConstraintFinding, MixedClientServerBarrelFinding,
+    NamespaceEscapeFinding, PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding,
+    PropDrillingChainFinding, ReExportCycleFinding, RouteCollisionFinding,
+    TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding, ThinWrapperFinding,
+    TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding,
+    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
+    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
+    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
+    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
+    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
+    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
+    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
+    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
+    UnusedTypeFinding, WriteOutsideTransactionFinding,
 };
 pub use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -65,9 +65,12 @@ mod package_imports;
 pub use package_imports::{MissingPackageTarget, UnusedPackageImport};
 #[path = "results_low_signal_test.rs"]
 mod low_signal_test;
+#[path = "results_missing_unique_constraint.rs"]
+mod missing_unique_constraint;
 pub use low_signal_test::{LowSignalTest, LowSignalTestCategory, LowSignalTestId};
 #[path = "results_write_outside_transaction.rs"]
 mod write_outside_transaction;
+pub use missing_unique_constraint::MissingUniqueConstraint;
 pub use write_outside_transaction::WriteOutsideTransaction;
 #[path = "results_trace_hop.rs"]
 mod trace_hop;
@@ -234,6 +237,11 @@ pub struct AnalysisResults {
     /// is empty unless a config turns it on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub low_signal_tests: Vec<LowSignalTestFinding>,
+    /// Creates that check for an existing row, while no unique constraint of
+    /// the Prisma or Drizzle schema covers the checked fields. Omitted when
+    /// empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_unique_constraints: Vec<MissingUniqueConstraintFinding>,
     /// Store members (Pinia `state` / `getters` / `actions` key, or a
     /// setup-store returned key) declared but never accessed by any consumer
     /// project-wide. Wrapped in [`UnusedStoreMemberFinding`]: same inner
@@ -736,6 +744,7 @@ struct AnalysisResultsCoreMergeParts {
     unused_package_imports: Vec<UnusedPackageImportFinding>,
     missing_package_targets: Vec<MissingPackageTargetFinding>,
     low_signal_tests: Vec<LowSignalTestFinding>,
+    missing_unique_constraints: Vec<MissingUniqueConstraintFinding>,
     unused_store_members: Vec<UnusedStoreMemberFinding>,
     unresolved_imports: Vec<UnresolvedImportFinding>,
     boundary_violations: Vec<BoundaryViolationFinding>,
@@ -847,6 +856,7 @@ macro_rules! counted_analysis_result_fields {
             unused_package_imports => "unused_package_imports",
             missing_package_targets => "missing_package_targets",
             low_signal_tests => "low_signal_tests",
+            missing_unique_constraints => "missing_unique_constraints",
             unused_store_members => "unused_store_members",
             unresolved_imports => "unresolved_imports",
             unlisted_dependencies => "unlisted_dependencies",
@@ -926,6 +936,7 @@ impl_single_source_dead_code! {
     TestOnlyExportFinding => export.path,
     TestOnlyFileFinding => file.path,
     LowSignalTestFinding => test.path,
+    MissingUniqueConstraintFinding => create.path,
     UnusedStoreMemberFinding => member.path,
     UnresolvedImportFinding => import.path,
     UnprovidedInjectFinding => inject.path,
@@ -1262,6 +1273,8 @@ impl AnalysisResults {
         self.missing_package_targets
             .extend(parts.missing_package_targets);
         self.low_signal_tests.extend(parts.low_signal_tests);
+        self.missing_unique_constraints
+            .extend(parts.missing_unique_constraints);
         self.unused_store_members.extend(parts.unused_store_members);
         self.unresolved_imports.extend(parts.unresolved_imports);
         self.boundary_violations.extend(parts.boundary_violations);

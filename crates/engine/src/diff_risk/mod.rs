@@ -18,6 +18,9 @@
 //! - `added-dependency`: a new `package.json` dependency. Off by default.
 //! - `dropped-mapped-column`: a new SQL migration that removes a column that
 //!   the Prisma or Drizzle schema of the merge base maps.
+//!
+//! The pass also finds the unique constraints that the change removes from the
+//! schema (`removed_uniques`). They are weakening signals, not findings.
 
 pub mod clones;
 mod config_chain;
@@ -28,6 +31,7 @@ mod policy_change;
 pub mod policy_witness;
 mod proof_config;
 mod removed_tests;
+mod removed_uniques;
 pub mod rule_severity;
 pub mod text;
 mod thresholds;
@@ -257,6 +261,7 @@ pub(crate) fn detect_with_policy(
         findings,
         policy_changes: config.policy_changes,
         lost_proof_rule: config.lost_proof_rule,
+        removed_uniques: removed_uniques::removed_uniques(input, &mut base, &files),
     };
     (report, config.policy_plan)
 }
@@ -299,8 +304,8 @@ pub(crate) fn merge_base(root: &Path, base_ref: &str) -> String {
 
 /// Whether a diff-risk rule can read this file. The rules read discovered
 /// source files (every clone group member is one), test files, test-runner
-/// and coverage configs, package manifests, and SQL migrations. Other changed files, such as
-/// a lockfile or an image, are not read.
+/// and coverage configs, package manifests, Prisma schemas and SQL migrations.
+/// Other changed files, such as a lockfile or an image, are not read.
 fn is_rule_relevant(root: &Path, rel: &str) -> bool {
     crate::discover::SOURCE_EXTENSIONS.contains(&extension(rel))
         || takes_suppression_comments(rel)
@@ -308,6 +313,7 @@ fn is_rule_relevant(root: &Path, rel: &str) -> bool {
         || text::is_coverage_config_path(rel)
         || crate::programmatic::dependency_deltas::is_manifest_path(rel)
         || dropped_columns::is_migration_path(rel)
+        || removed_uniques::is_prisma_schema(rel)
 }
 
 /// The head text of `abs`, or `None` when the file does not exist. A file

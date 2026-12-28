@@ -94,6 +94,20 @@ pub(super) fn push_markdown_member_sections(
             )
         },
     );
+    markdown_grouped_section(
+        out,
+        &results.missing_unique_constraints,
+        "Missing unique constraints",
+        root,
+        |t| t.create.path.as_path(),
+        |t: &MissingUniqueConstraintFinding| {
+            format!(
+                ":{} {}",
+                t.create.line,
+                escape_markdown_inline(&t.create.message())
+            )
+        },
+    );
 }
 
 fn push_markdown_package_map_sections(out: &mut String, results: &AnalysisResults, root: &Path) {

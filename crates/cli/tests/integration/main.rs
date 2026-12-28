@@ -250,6 +250,7 @@ mod migration_parity_tests;
 
 const EMITS_V4_ENVELOPE: bool = true;
 
+mod missing_unique_constraint_tests;
 mod monorepo_report_paths_tests;
 mod mutation_cause_tests;
 mod mutation_explicit_diff_tests;

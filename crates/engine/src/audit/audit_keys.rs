@@ -688,6 +688,7 @@ impl DeadCodeKeyCollector<'_> {
             unused_package_imports,
             missing_package_targets,
             low_signal_tests,
+            missing_unique_constraints,
             unused_store_members,
             unresolved_imports,
             unlisted_dependencies,
@@ -821,6 +822,10 @@ impl DeadCodeKeyCollector<'_> {
             missing_package_targets,
         );
         self.add_items(AuditCollection::LowSignalTests, low_signal_tests);
+        self.add_items(
+            AuditCollection::MissingUniqueConstraints,
+            missing_unique_constraints,
+        );
         self.add_component_contract_findings(&ComponentContractFindingSlices {
             unused_component_props,
             absent_component_props,
@@ -1558,6 +1563,7 @@ pub fn retain_introduced_dead_code(
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         unused_dependencies,
@@ -1695,6 +1701,7 @@ pub fn annotate_dead_code_json(
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         duplicate_exports,

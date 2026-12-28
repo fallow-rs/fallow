@@ -82,6 +82,7 @@ export const RULE_DEFAULTS = {
   "unused-package-import": true,
   "missing-package-target": true,
   "low-signal-test": true,
+  "missing-unique-constraint": true,
   "unused-namespace-member": true,
   "unused-store-member": true,
   "unresolved-import": true,
@@ -261,6 +262,10 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "low-signal-test",
     "label": "Low-Signal Tests"
+  },
+  {
+    "code": "missing-unique-constraint",
+    "label": "Missing Unique Constraints"
   },
   {
     "code": "unused-namespace-member",

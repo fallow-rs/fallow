@@ -183,6 +183,7 @@ mod orchestration {
         unused_package_imports: Severity::Off,
         missing_package_targets: Severity::Off,
         low_signal_tests: Severity::Off,
+        missing_unique_constraints: Severity::Off,
         unused_store_members: Severity::Off,
         unprovided_injects: Severity::Off,
         writes_outside_transaction: Severity::Off,

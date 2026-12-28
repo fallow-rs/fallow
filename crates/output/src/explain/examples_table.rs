@@ -677,6 +677,17 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "missing-unique-constraint",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("missing-unique-constraint", "files", "package.json", true),
+            file!("missing-unique-constraint", "files", "prisma/schema.prisma", false),
+            file!("missing-unique-constraint", "files", "src/subscribe.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "mixed-client-server-barrel",
         args: &[],
         anchor: ExampleAnchor::Line,

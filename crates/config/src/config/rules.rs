@@ -232,6 +232,14 @@ pub struct RulesConfig {
         rename = "low-signal-test"
     )]
     pub low_signal_tests: Severity,
+    /// Creates that check for an existing row, while no unique constraint of
+    /// the Prisma or Drizzle schema covers the checked fields. Two requests at
+    /// the same time can both find no row and both create it.
+    #[serde(
+        default = "RulesConfig::default_missing_unique_constraints",
+        rename = "missing-unique-constraint"
+    )]
+    pub missing_unique_constraints: Severity,
     /// Pinia store members (`state`, `getters`, `actions`, or setup-store
     /// return keys) declared but never accessed anywhere in the project.
     ///
@@ -766,6 +774,7 @@ impl Default for RulesConfig {
             unused_package_imports: Self::UNUSED_PACKAGE_IMPORTS_DEFAULT,
             missing_package_targets: Self::MISSING_PACKAGE_TARGETS_DEFAULT,
             low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
+            missing_unique_constraints: Self::MISSING_UNIQUE_CONSTRAINTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
             writes_outside_transaction: Severity::Warn,
@@ -909,6 +918,7 @@ rule_severities! {
     Rule::UnusedPackageImport => unused_package_imports,
     Rule::MissingPackageTarget => missing_package_targets,
     Rule::LowSignalTest => low_signal_tests,
+    Rule::MissingUniqueConstraint => missing_unique_constraints,
     Rule::UnusedStoreMember => unused_store_members,
     Rule::UnprovidedInject => unprovided_injects,
     Rule::WriteOutsideTransaction => writes_outside_transaction,
@@ -1022,9 +1032,14 @@ impl RulesConfig {
 
     /// Default severity of the `low-signal-test` rule.
     pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
+    /// Default severity of the `missing-unique-constraint` rule.
+    pub const MISSING_UNIQUE_CONSTRAINTS_DEFAULT: Severity = Severity::Warn;
 
     const fn default_low_signal_tests() -> Severity {
         Self::LOW_SIGNAL_TESTS_DEFAULT
+    }
+    const fn default_missing_unique_constraints() -> Severity {
+        Self::MISSING_UNIQUE_CONSTRAINTS_DEFAULT
     }
 
     /// Raise explicitly requested opt-in rules without lowering configured errors.
@@ -1094,6 +1109,7 @@ impl RulesConfig {
                 unused_package_imports,
                 missing_package_targets,
                 low_signal_tests,
+                missing_unique_constraints,
                 unused_store_members,
                 unprovided_injects,
                 writes_outside_transaction,
@@ -1444,6 +1460,13 @@ pub struct PartialRulesConfig {
         rename = "low-signal-test"
     )]
     pub low_signal_tests: Option<Severity>,
+    /// Override severity for `missing-unique-constraint` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "missing-unique-constraint"
+    )]
+    pub missing_unique_constraints: Option<Severity>,
     /// Override severity for `unused-store-member` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

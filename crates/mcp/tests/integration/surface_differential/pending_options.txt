@@ -201,6 +201,7 @@ rules.misconfigured-dependency-override
 rules.misplaced-deps
 rules.misplaced-directive
 rules.missing-suppression-reason
+rules.missing-unique-constraint
 rules.mixed-client-server-barrel
 rules.mysql-multiple-statements
 rules.namespace-escape

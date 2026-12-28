@@ -93,6 +93,24 @@ pub(super) fn push_member_sarif_results(
             )
         },
     );
+    push_namespace_escape_sarif_results(sarif_results, ctx, snippets);
+    push_test_only_export_sarif_results(sarif_results, ctx, snippets);
+    push_low_signal_test_sarif_results(sarif_results, ctx, snippets);
+    push_write_outside_transaction_sarif_results(sarif_results, ctx, snippets);
+    push_missing_unique_constraint_sarif_results(sarif_results, ctx, snippets);
+}
+
+fn push_namespace_escape_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+
     push_sarif_results(sarif_results, &results.namespace_escapes, snippets, |e| {
         let escape = &e.escape;
         SarifFields {
@@ -105,9 +123,6 @@ pub(super) fn push_member_sarif_results(
             properties: None,
         }
     });
-    push_test_only_export_sarif_results(sarif_results, ctx, snippets);
-    push_low_signal_test_sarif_results(sarif_results, ctx, snippets);
-    push_write_outside_transaction_sarif_results(sarif_results, ctx, snippets);
 }
 
 fn push_test_only_export_sarif_results(
@@ -244,6 +259,35 @@ fn push_write_outside_transaction_sarif_results(
                 uri: relative_uri(&write.path, root),
                 region: Some((write.line, write.col + 1)),
                 source_path: Some(write.path.clone()),
+                properties: None,
+            }
+        },
+    );
+}
+
+fn push_missing_unique_constraint_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    let SarifCtx {
+        results,
+        root,
+        rules,
+    } = *ctx;
+    push_sarif_results(
+        sarif_results,
+        &results.missing_unique_constraints,
+        snippets,
+        |t| {
+            let create = &t.create;
+            SarifFields {
+                rule_id: "fallow/missing-unique-constraint",
+                level: finding_level(t, rules.missing_unique_constraints),
+                message: create.message(),
+                uri: relative_uri(&create.path, root),
+                region: Some((create.line, create.col + 1)),
+                source_path: Some(create.path.clone()),
                 properties: None,
             }
         },

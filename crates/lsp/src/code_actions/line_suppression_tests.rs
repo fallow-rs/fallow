@@ -12,8 +12,10 @@ use crate::editor::editor_results::{
     NamespaceEscapeReason, SecurityCandidate, SecurityFinding, SecurityFindingKind,
     SecuritySeverity, TestOnlyExport, TestOnlyExportFinding,
 };
-use fallow_types::output_dead_code::{AbsentComponentPropFinding, TestImporters};
-use fallow_types::results::AbsentComponentProp;
+use fallow_types::output_dead_code::{
+    AbsentComponentPropFinding, MissingUniqueConstraintFinding, TestImporters,
+};
+use fallow_types::results::{AbsentComponentProp, MissingUniqueConstraint};
 
 /// The one-based line of each finding in the sources of the table.
 const FINDING_LINE: u32 = 2;
@@ -32,7 +34,7 @@ struct Case {
     add: fn(&mut AnalysisResults, PathBuf),
 }
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case {
         token: "absent-component-prop",
         source: "type Props = {\n\thighlight?: boolean\n};\n",
@@ -77,6 +79,15 @@ const CASES: [Case; 6] = [
         title: "Suppress low-signal-test (smoke) on this line",
         reads_saved_file: true,
         add: add_low_signal_test,
+    },
+    Case {
+        token: "missing-unique-constraint",
+        source: "// header\n    await db.user.create({ data: { email } });\n",
+        moved_anchor: None,
+        indent: "    ",
+        title: "Suppress missing-unique-constraint on this line",
+        reads_saved_file: true,
+        add: add_missing_unique_constraint,
     },
     Case {
         token: "dangerous-html",
@@ -173,6 +184,25 @@ fn add_low_signal_test(results: &mut AnalysisResults, path: PathBuf) {
             test_id: None,
             table_row: None,
         }));
+}
+
+fn add_missing_unique_constraint(results: &mut AnalysisResults, path: PathBuf) {
+    results
+        .missing_unique_constraints
+        .push(MissingUniqueConstraintFinding::with_actions(
+            MissingUniqueConstraint {
+                schema_path: path.clone(),
+                path,
+                line: FINDING_LINE,
+                col: 10,
+                check_line: 1,
+                model: "User".to_string(),
+                table: "users".to_string(),
+                fields: vec!["email".to_string()],
+                null_fields: vec![],
+                schema_line: 1,
+            },
+        ));
 }
 
 fn add_security_sink(results: &mut AnalysisResults, path: PathBuf) {

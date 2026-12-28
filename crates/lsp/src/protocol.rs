@@ -71,6 +71,7 @@ pub struct AnalysisCompleteParams {
     #[serde(default)]
     pub missing_package_targets: usize,
     pub low_signal_tests: usize,
+    pub missing_unique_constraints: usize,
     pub unused_store_members: usize,
     pub unprovided_injects: usize,
     #[serde(default)]
@@ -195,6 +196,7 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         unused_package_imports: results.unused_package_imports.len(),
         missing_package_targets: results.missing_package_targets.len(),
         low_signal_tests: results.low_signal_tests.len(),
+        missing_unique_constraints: results.missing_unique_constraints.len(),
         unused_store_members: results.unused_store_members.len(),
         unprovided_injects: results.unprovided_injects.len(),
         writes_outside_transaction: results.writes_outside_transaction.len(),

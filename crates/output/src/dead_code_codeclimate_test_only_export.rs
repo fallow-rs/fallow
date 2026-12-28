@@ -50,6 +50,12 @@ pub(super) fn push_test_and_workspace_findings(
         root,
         rules.writes_outside_transaction,
     );
+    missing_unique_constraint::push_missing_unique_constraint_findings(
+        cc_rows,
+        &results.missing_unique_constraints,
+        root,
+        rules.missing_unique_constraints,
+    );
 }
 
 fn push_test_only_export_findings(

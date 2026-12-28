@@ -7042,6 +7042,10 @@
           "type": "integer",
           "description": "Low-signal test findings. Omitted when zero, because the rule is `off`\nby default."
         },
+        "missing_unique_constraints": {
+          "type": "integer",
+          "description": "Creates that check for an existing row without a unique constraint.\nOmitted when zero."
+        },
         "unused_store_members": {
           "type": "integer",
           "description": "Unused store members."
@@ -7998,6 +8002,13 @@
           },
           "description": "Low-signal test findings. The rule is `off` by default, so this array\nis empty unless a config turns it on."
         },
+        "missing_unique_constraints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/MissingUniqueConstraintFinding"
+          },
+          "description": "Creates that check for an existing row, while no unique constraint of\nthe Prisma or Drizzle schema covers the checked fields. Omitted when\nempty."
+        },
         "unused_store_members": {
           "type": "array",
           "items": {
@@ -8920,6 +8931,11 @@
           "type": "string",
           "const": "test-through-interface",
           "description": "Test the behavior through the public interface of the module instead\nof through the export, then make the export internal (manual; used by\ntest-only-export findings)."
+        },
+        {
+          "type": "string",
+          "const": "add-unique-constraint",
+          "description": "Add a unique constraint to the database schema and handle the conflict\nin the code (manual; used by missing-unique-constraint findings)."
         },
         {
           "type": "string",
@@ -23362,7 +23378,7 @@
     },
     "ReviewBriefSchemaVersion": {
       "type": "integer",
-      "const": 1
+      "const": 2
     },
     "RiskClass": {
       "oneOf": [
@@ -23718,6 +23734,11 @@
           "type": "string",
           "const": "policy-relaxed",
           "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings`, or removed the `sealed` flag of a\nconfig source."
+        },
+        {
+          "type": "string",
+          "const": "unique-constraint-removed",
+          "description": "A Prisma or Drizzle model lost a unique constraint, while the model\nstill has the fields of that constraint."
         }
       ],
       "description": "The kind of guardrail that a change weakened."
@@ -56248,6 +56269,107 @@
       ],
       "description": "Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is\nno safe auto-fix: a write that must survive a rollback uses the outer\nclient on purpose. The actions are a manual fix and a line suppression."
     },
+    "MissingUniqueConstraintFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File with the create call."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the create call."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the create call."
+        },
+        "check_line": {
+          "type": "integer",
+          "description": "1-based line of the read that looks for the row."
+        },
+        "model": {
+          "type": "string",
+          "description": "Name of the model in the schema: the Prisma model, or the variable of\nthe Drizzle table."
+        },
+        "table": {
+          "type": "string",
+          "description": "Name of the table in the database."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields that the read compares and the create writes, by their name\nin the code."
+        },
+        "null_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields that the read compares with `null`, for example `deletedAt`.\nA unique constraint does not compare `NULL`, so only a partial unique\nindex covers this condition."
+        },
+        "schema_path": {
+          "type": "string",
+          "description": "Schema file that declares the model."
+        },
+        "schema_line": {
+          "type": "integer",
+          "description": "1-based line of the model in `schema_path`."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a\n`~<k>` suffix when several findings of one type share an identity."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "col",
+        "check_line",
+        "model",
+        "table",
+        "fields",
+        "null_fields",
+        "schema_path",
+        "schema_line",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for a [`MissingUniqueConstraint`] finding under the\n`missing_unique_constraints` key."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -57577,6 +57699,92 @@
         "title_path"
       ],
       "description": "Wire-shape envelope for a [`LowSignalTest`] finding under the\n`low_signal_tests` key."
+    },
+    "MissingUniqueConstraintFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "File with the create call."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line of the create call."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column of the create call."
+        },
+        "check_line": {
+          "type": "integer",
+          "description": "1-based line of the read that looks for the row."
+        },
+        "model": {
+          "type": "string",
+          "description": "Name of the model in the schema: the Prisma model, or the variable of\nthe Drizzle table."
+        },
+        "table": {
+          "type": "string",
+          "description": "Name of the table in the database."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields that the read compares and the create writes, by their name\nin the code."
+        },
+        "null_fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The fields that the read compares with `null`, for example `deletedAt`.\nA unique constraint does not compare `NULL`, so only a partial unique\nindex covers this condition."
+        },
+        "schema_path": {
+          "type": "string",
+          "description": "Schema file that declares the model."
+        },
+        "schema_line": {
+          "type": "integer",
+          "description": "1-based line of the model in `schema_path`."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path."
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "col",
+        "check_line",
+        "model",
+        "table",
+        "fields",
+        "null_fields",
+        "schema_path",
+        "schema_line"
+      ],
+      "description": "Wire-shape envelope for a [`MissingUniqueConstraint`] finding under the\n`missing_unique_constraints` key."
     },
     "UnusedNamespaceMemberFindingDetails": {
       "type": "object",
@@ -61005,6 +61213,45 @@
             },
             "details": {
               "$ref": "#/definitions/LowSignalTestFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "missing-unique-constraint"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/MissingUniqueConstraintFindingDetails"
             }
           },
           "required": [

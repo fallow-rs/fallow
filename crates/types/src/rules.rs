@@ -178,6 +178,8 @@ selectors! {
             "Only report missing target files referenced by package.json#imports or package.json#exports (enables this opt-in rule).",
         LowSignalTests low_signal_tests "low-signal-tests" true
             "Only report low-signal tests (enables this opt-in rule).",
+        MissingUniqueConstraints missing_unique_constraints "missing-unique-constraints" false
+            "Only report creates that check for an existing row without a unique constraint in the Prisma or Drizzle schema.",
         UnprovidedInjects unprovided_injects "unprovided-injects" false
             "Only report unprovided injects.",
         WritesOutsideTransaction writes_outside_transaction "writes-outside-transaction" false
@@ -519,6 +521,10 @@ rules! {
     }
     LowSignalTest = 113, "low-signal-test", "Low-Signal Tests", "source" {
         selector: Some(Selector::LowSignalTests), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    MissingUniqueConstraint = 158, "missing-unique-constraint", "Missing Unique Constraints", "framework" {
+        selector: Some(Selector::MissingUniqueConstraints), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedNamespaceMember = 114, "unused-namespace-member", "Unused Namespace Members", "source" {

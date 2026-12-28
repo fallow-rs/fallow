@@ -227,6 +227,11 @@ fn parse_source_to_module_inner(
         .then(|| crate::test_signals::collect(&parser_return.program, source, &line_offsets))
         .flatten();
 
+    let checked_creates = (gates.collects(crate::ParseNeeds::CHECKED_CREATES)
+        && stripped_glimmer_source.is_none())
+    .then(|| crate::checked_creates::collect(&parser_return.program, source, &line_offsets))
+    .flatten();
+
     let (mut complexity, mut flags) = compute_primary_complexity_and_flags(
         &parser_return.program,
         parser_source,
@@ -283,6 +288,7 @@ fn parse_source_to_module_inner(
     });
     icon_classes.add_to(&mut module);
     module.test_signals = test_signals;
+    module.checked_creates = checked_creates;
     module
 }
 

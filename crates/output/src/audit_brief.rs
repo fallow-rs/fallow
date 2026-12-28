@@ -7,9 +7,9 @@ use serde_json::Value;
 
 /// Wire version for the `fallow audit --brief --format json` envelope.
 ///
-/// Version 17 tracks the embedded dead-code contract: `PolicyRuleKind` adds
-/// the value `proof-producer`.
-pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 1;
+/// Version 2 adds the value `unique-constraint-removed` to the kinds of a
+/// weakening signal.
+pub const REVIEW_BRIEF_SCHEMA_VERSION: u32 = 2;
 
 /// Maximum number of affected-but-not-in-diff paths sampled into
 /// [`ImpactClosureFacts::affected_not_shown`].

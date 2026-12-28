@@ -24,6 +24,7 @@ export const LEGACY_COLLECTIONS = {
   "unused-package-import": "unused_package_imports",
   "missing-package-target": "missing_package_targets",
   "low-signal-test": "low_signal_tests",
+  "missing-unique-constraint": "missing_unique_constraints",
   "unused-namespace-member": "unused_namespace_members",
   "unresolved-import": "unresolved_imports",
   "unlisted-dependency": "unlisted_dependencies",

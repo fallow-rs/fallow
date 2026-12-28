@@ -1103,6 +1103,7 @@ mod tests {
             Rule::TestOnlyExport,
             Rule::TestOnlyFile,
             Rule::LowSignalTest,
+            Rule::MissingUniqueConstraint,
             Rule::UnprovidedInject,
             Rule::WriteOutsideTransaction,
             Rule::UnresolvedImport,

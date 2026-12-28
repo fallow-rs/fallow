@@ -157,6 +157,9 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Setup
     results.writes_outside_transaction =
         super::write_outside_transaction::run_write_outside_transaction_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
+    results.missing_unique_constraints =
+        super::missing_unique_constraint::run_missing_unique_constraint_detector(detector_input);
+    semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
     results.analysis_dependency_credits = analysis_credits;
     SetupAndDetectOutput {
         results,

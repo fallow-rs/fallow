@@ -113,6 +113,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -230,6 +231,9 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         (&f.target.path, f.target.line)
     });
     retain_lines(low_signal_tests, scope, |f| (&f.test.path, f.test.line));
+    retain_lines(missing_unique_constraints, scope, |f| {
+        (&f.create.path, f.create.line)
+    });
     retain_lines(unused_store_members, scope, |f| {
         (&f.member.path, f.member.line)
     });

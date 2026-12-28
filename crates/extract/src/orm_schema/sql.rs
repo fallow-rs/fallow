@@ -88,6 +88,37 @@ pub enum MigrationOp {
         /// New column name.
         to: SqlName,
     },
+    /// A unique index, a unique constraint or a primary key.
+    AddUnique {
+        /// Table name.
+        table: SqlTable,
+        /// The name of the index or of the constraint.
+        name: Option<SqlName>,
+        /// The names in the column list. For an expression, such as
+        /// `lower(email)`, the list also has the name of the function.
+        columns: Vec<SqlName>,
+        /// Whether the statement has `NULLS NOT DISTINCT`.
+        nulls_equal: bool,
+    },
+    /// `DROP INDEX` and `ALTER TABLE ... DROP CONSTRAINT`. The name can also
+    /// be the name of an index that is not unique.
+    DropConstraint {
+        /// The table, when the statement names it.
+        table: Option<SqlTable>,
+        /// The name of the index or of the constraint, with its optional
+        /// database schema.
+        name: SqlTable,
+    },
+    /// `ALTER INDEX ... RENAME TO`, and `RENAME CONSTRAINT`, `RENAME INDEX`
+    /// and `RENAME KEY` of `ALTER TABLE`.
+    RenameConstraint {
+        /// The table, when the statement names it.
+        table: Option<SqlTable>,
+        /// The old name, with its optional database schema.
+        from: SqlTable,
+        /// The new name.
+        to: SqlName,
+    },
 }
 
 /// One change with its place in the migration.
@@ -344,6 +375,37 @@ impl Cursor<'_, '_> {
         Some(table)
     }
 
+    /// Whether the statement has `NULLS NOT DISTINCT`, before or after the
+    /// column list.
+    fn has_equal_nulls(&self) -> bool {
+        self.tokens.windows(3).any(|words| {
+            words[0].is_word("nulls") && words[1].is_word("not") && words[2].is_word("distinct")
+        })
+    }
+
+    /// Every name between the next `(` and the `)` that closes it.
+    fn names_in_list(&mut self) -> Option<Vec<SqlName>> {
+        if !self.eat_symbol(b'(') {
+            return None;
+        }
+        let mut names = Vec::new();
+        let mut depth = 1_usize;
+        while let Some(token) = self.tokens.get(self.position) {
+            self.position += 1;
+            match token {
+                Token::Symbol(b'(') => depth += 1,
+                Token::Symbol(b')') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                token => names.extend(token.name()),
+            }
+        }
+        (!names.is_empty()).then_some(names)
+    }
+
     /// Skip to the token after the next `,` outside parentheses. Returns
     /// `false` at the end of the statement, or at the `)` that closes the
     /// list.
@@ -372,13 +434,7 @@ fn read_statement(tokens: &[Token<'_>], line: u32, out: &mut Vec<MigrationStatem
     if cursor.eat_all(&["alter", "table"]) {
         read_alter_table(&mut cursor, &mut ops);
     } else if cursor.eat_all(&["drop", "table"]) {
-        cursor.eat_all(&["if", "exists"]);
-        while let Some(table) = cursor.table_name() {
-            ops.push(MigrationOp::DropTable { table });
-            if !cursor.eat_symbol(b',') {
-                break;
-            }
-        }
+        read_drop_tables(&mut cursor, &mut ops);
     } else if cursor.eat_all(&["rename", "table"]) {
         while let Some(from) = cursor.table_name() {
             if !cursor.eat("to") {
@@ -393,9 +449,40 @@ fn read_statement(tokens: &[Token<'_>], line: u32, out: &mut Vec<MigrationStatem
             }
         }
     } else if cursor.eat("create") {
-        read_create(&mut cursor, &mut ops);
+        if cursor.eat("unique") {
+            ops.extend(read_unique_index(&mut cursor));
+        } else {
+            read_create(&mut cursor, &mut ops);
+        }
+    } else if cursor.eat_all(&["drop", "index"]) {
+        read_drop_indexes(&mut cursor, &mut ops);
+    } else if cursor.eat_all(&["alter", "index"]) {
+        cursor.eat_all(&["if", "exists"]);
+        ops.extend(read_constraint_rename(&mut cursor, None));
     }
     out.extend(ops.into_iter().map(|op| MigrationStatement { line, op }));
+}
+
+fn read_drop_tables(cursor: &mut Cursor<'_, '_>, ops: &mut Vec<MigrationOp>) {
+    cursor.eat_all(&["if", "exists"]);
+    while let Some(table) = cursor.table_name() {
+        ops.push(MigrationOp::DropTable { table });
+        if !cursor.eat_symbol(b',') {
+            break;
+        }
+    }
+}
+
+fn read_drop_indexes(cursor: &mut Cursor<'_, '_>, ops: &mut Vec<MigrationOp>) {
+    cursor.eat("concurrently");
+    cursor.eat_all(&["if", "exists"]);
+    while let Some(name) = cursor.table_name() {
+        let table = cursor.eat("on").then(|| cursor.table_name()).flatten();
+        ops.push(MigrationOp::DropConstraint { table, name });
+        if !cursor.eat_symbol(b',') {
+            break;
+        }
+    }
 }
 
 /// The words between `CREATE` and `TABLE` or `VIEW`.
@@ -424,11 +511,107 @@ fn read_create(cursor: &mut Cursor<'_, '_>, ops: &mut Vec<MigrationOp>) {
         ops.push(MigrationOp::CreateView { view: name });
         return;
     }
+    let list = cursor.position;
     let columns = cursor.eat_symbol(b'(').then(|| read_column_list(cursor));
+    cursor.position = list;
+    let uniques = read_table_uniques(cursor, &name);
     ops.push(MigrationOp::CreateTable {
         table: name,
         columns: columns.flatten(),
     });
+    ops.extend(uniques);
+}
+
+/// The rest of `CREATE UNIQUE INDEX name ON table (columns)`.
+fn read_unique_index(cursor: &mut Cursor<'_, '_>) -> Option<MigrationOp> {
+    if !cursor.eat("index") {
+        return None;
+    }
+    cursor.eat("concurrently");
+    cursor.eat_all(&["if", "not", "exists"]);
+    let name = if cursor.eat("on") {
+        None
+    } else {
+        let name = cursor.table_name()?.name;
+        if !cursor.eat("on") {
+            return None;
+        }
+        Some(name)
+    };
+    cursor.eat("only");
+    let table = cursor.table_name()?;
+    if cursor.eat("using") {
+        cursor.name()?;
+    }
+    Some(MigrationOp::AddUnique {
+        table,
+        name,
+        columns: cursor.names_in_list()?,
+        nulls_equal: cursor.has_equal_nulls(),
+    })
+}
+
+/// The constraint of `[CONSTRAINT name] UNIQUE (columns)` and
+/// `[CONSTRAINT name] PRIMARY KEY (columns)`.
+fn read_unique_constraint(cursor: &mut Cursor<'_, '_>, table: &SqlTable) -> Option<MigrationOp> {
+    let mut name = if cursor.eat("constraint") {
+        Some(cursor.name()?)
+    } else {
+        None
+    };
+    if cursor.eat("unique") {
+        if !cursor.eat("key") {
+            cursor.eat("index");
+        }
+        cursor.eat_all(&["nulls", "not", "distinct"]);
+        if let Some(index) = cursor.name() {
+            name = Some(index);
+        }
+    } else if !cursor.eat_all(&["primary", "key"]) {
+        return None;
+    }
+    Some(MigrationOp::AddUnique {
+        table: table.clone(),
+        name,
+        columns: cursor.names_in_list()?,
+        nulls_equal: cursor.has_equal_nulls(),
+    })
+}
+
+/// The unique constraints and the primary key in the column list of
+/// `CREATE TABLE`.
+fn read_table_uniques(cursor: &mut Cursor<'_, '_>, table: &SqlTable) -> Vec<MigrationOp> {
+    let mut uniques = Vec::new();
+    if !cursor.eat_symbol(b'(') {
+        return uniques;
+    }
+    loop {
+        let start = cursor.position;
+        if starts_constraint(cursor.tokens.get(start)) {
+            uniques.extend(read_unique_constraint(cursor, table));
+        }
+        cursor.position = start;
+        let more = cursor.skip_item();
+        let item = &cursor.tokens[start..cursor.position];
+        if !starts_constraint(item.first())
+            && let Some(column) = item.first().and_then(Token::name)
+            && item.iter().enumerate().any(|(index, token)| {
+                token.is_word("unique")
+                    || (token.is_word("primary")
+                        && item.get(index + 1).is_some_and(|next| next.is_word("key")))
+            })
+        {
+            uniques.push(MigrationOp::AddUnique {
+                table: table.clone(),
+                name: None,
+                columns: vec![column],
+                nulls_equal: false,
+            });
+        }
+        if !more {
+            return uniques;
+        }
+    }
 }
 
 /// The unquoted words that start a table constraint or another item that is
@@ -497,7 +680,7 @@ fn read_alter_action(cursor: &mut Cursor<'_, '_>, table: &SqlTable) -> Option<Mi
         if !explicit
             && (starts_constraint(next) || next.is_some_and(|word| word.is_word("default")))
         {
-            return None;
+            return read_drop_constraint(cursor, table);
         }
         return Some(MigrationOp::DropColumn {
             table,
@@ -530,7 +713,7 @@ fn read_alter_action(cursor: &mut Cursor<'_, '_>, table: &SqlTable) -> Option<Mi
         let explicit = cursor.eat("column");
         cursor.eat_all(&["if", "not", "exists"]);
         if !explicit && starts_constraint(cursor.tokens.get(cursor.position)) {
-            return None;
+            return read_unique_constraint(cursor, &table);
         }
         return Some(MigrationOp::AddColumn {
             table,
@@ -538,6 +721,37 @@ fn read_alter_action(cursor: &mut Cursor<'_, '_>, table: &SqlTable) -> Option<Mi
         });
     }
     None
+}
+
+/// The rest of `RENAME CONSTRAINT a TO b`, from the old name.
+fn read_constraint_rename(
+    cursor: &mut Cursor<'_, '_>,
+    table: Option<SqlTable>,
+) -> Option<MigrationOp> {
+    let from = cursor.table_name()?;
+    cursor.eat("rename");
+    if !cursor.eat("to") {
+        return None;
+    }
+    Some(MigrationOp::RenameConstraint {
+        table,
+        from,
+        to: cursor.name()?,
+    })
+}
+
+fn read_drop_constraint(cursor: &mut Cursor<'_, '_>, table: SqlTable) -> Option<MigrationOp> {
+    if !["constraint", "index", "key"]
+        .iter()
+        .any(|word| cursor.eat(word))
+    {
+        return None;
+    }
+    cursor.eat_all(&["if", "exists"]);
+    Some(MigrationOp::DropConstraint {
+        table: Some(table),
+        name: cursor.table_name()?,
+    })
 }
 
 fn read_rename(cursor: &mut Cursor<'_, '_>, table: SqlTable) -> Option<MigrationOp> {
@@ -551,7 +765,10 @@ fn read_rename(cursor: &mut Cursor<'_, '_>, table: SqlTable) -> Option<Migration
     }
     let explicit = cursor.eat("column");
     if !explicit && starts_constraint(cursor.tokens.get(cursor.position)) {
-        return None;
+        return ["constraint", "index", "key"]
+            .iter()
+            .any(|word| cursor.eat(word))
+            .then(|| read_constraint_rename(cursor, Some(table)))?;
     }
     let from = cursor.name()?;
     if !cursor.eat("to") {
@@ -591,10 +808,83 @@ mod tests {
                     MigrationOp::RenameColumn { table, from, to } => {
                         format!("rename {table}.{} -> {}", from.text, to.text)
                     }
+                    MigrationOp::AddUnique {
+                        table,
+                        name,
+                        columns,
+                        nulls_equal,
+                    } => {
+                        let name = name.map(|name| name.text).unwrap_or_default();
+                        let columns: Vec<String> =
+                            columns.into_iter().map(|name| name.text).collect();
+                        let nulls = if nulls_equal { " nulls equal" } else { "" };
+                        format!("unique {name} {table}({}){nulls}", columns.join(","))
+                    }
+                    MigrationOp::DropConstraint { table, name } => {
+                        let table = table.map(|table| format!(" on {table}"));
+                        format!("drop constraint {name}{}", table.unwrap_or_default())
+                    }
+                    MigrationOp::RenameConstraint { table, from, to } => {
+                        let table = table.map(|table| format!(" on {table}"));
+                        format!(
+                            "rename constraint {from} -> {}{}",
+                            to.text,
+                            table.unwrap_or_default()
+                        )
+                    }
                 };
                 format!("{}: {text}", statement.line)
             })
             .collect()
+    }
+
+    #[test]
+    fn reads_the_unique_constraints_of_each_dialect() {
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS \"a\" ON \"User\" USING btree (\"email\", lower(\"name\")) WHERE \"x\" IS NULL;",
+                &["1: unique a User(email,lower,name)"],
+            ),
+            (
+                "ALTER TABLE \"User\" ADD CONSTRAINT \"a\" UNIQUE NULLS NOT DISTINCT (\"email\");",
+                &["1: unique a User(email) nulls equal"],
+            ),
+            (
+                "ALTER TABLE `user` ADD UNIQUE KEY `a` (`email`), DROP INDEX `b`;",
+                &["1: unique a user(email)", "1: drop constraint b on user"],
+            ),
+            (
+                "ALTER TABLE users DROP CONSTRAINT IF EXISTS a;\nDROP INDEX IF EXISTS b, app.c;\nDROP INDEX d ON users;",
+                &[
+                    "1: drop constraint a on users",
+                    "2: drop constraint b",
+                    "2: drop constraint app.c",
+                    "3: drop constraint d on users",
+                ],
+            ),
+            (
+                "ALTER INDEX app.a RENAME TO b;\nALTER TABLE users RENAME CONSTRAINT c TO d, RENAME INDEX e TO f;",
+                &[
+                    "1: rename constraint app.a -> b",
+                    "2: rename constraint c -> d on users",
+                    "2: rename constraint e -> f on users",
+                ],
+            ),
+            (
+                "CREATE TABLE t (id integer PRIMARY KEY, email text UNIQUE, a text, b text, CONSTRAINT c UNIQUE (a, b), PRIMARY KEY (a));",
+                &[
+                    "1: create t Some([\"id\", \"email\", \"a\", \"b\"])",
+                    "1: unique  t(id)",
+                    "1: unique  t(email)",
+                    "1: unique c t(a,b)",
+                    "1: unique  t(a)",
+                ],
+            ),
+            ("CREATE INDEX a ON users (email);", &[]),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(read(source), *expected, "{source}");
+        }
     }
 
     #[test]
@@ -677,6 +967,7 @@ mod tests {
             ),
             [
                 "1: create new_User Some([\"id\", \"size\"])",
+                "1: unique  new_User(id)",
                 "6: drop User",
                 "6: drop Old",
                 "7: rename a -> b",
@@ -691,14 +982,12 @@ mod tests {
     #[test]
     fn other_statements_and_text_give_no_change() {
         for source in [
-            "ALTER TABLE \"User\" DROP CONSTRAINT \"User_pkey\", DROP PRIMARY KEY, DROP INDEX i;",
+            "ALTER TABLE \"User\" DROP PRIMARY KEY;",
             "ALTER TABLE \"User\" ALTER COLUMN \"a\" DROP DEFAULT, ALTER COLUMN \"a\" DROP NOT NULL;",
-            "ALTER TABLE \"User\" RENAME CONSTRAINT \"a\" TO \"b\";",
-            "ALTER TABLE \"User\" ADD CONSTRAINT \"a\" UNIQUE (\"b\");",
             "-- ALTER TABLE \"User\" DROP COLUMN \"a\";\n/* DROP TABLE a; /* DROP TABLE b; */ DROP TABLE c; */",
             "INSERT INTO t VALUES ('x''; DROP TABLE a; --');",
             "DO $$ BEGIN ALTER TABLE a DROP COLUMN b; END $$;\nDO $x$ DROP TABLE a; $x$;",
-            "DROP INDEX \"User_email_key\";\nDROP TYPE \"Role\";",
+            "DROP TYPE \"Role\";",
             "SELECT $1; -- migrate:down\nDROP TABLE a;",
         ] {
             assert!(read(source).is_empty(), "{source}: {:?}", read(source));

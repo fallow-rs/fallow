@@ -29,6 +29,7 @@ macro_rules! for_each_ledger_collection {
                 unused_package_imports,
                 missing_package_targets,
                 low_signal_tests,
+                missing_unique_constraints,
                 unused_store_members,
                 unresolved_imports,
                 unlisted_dependencies,
@@ -125,6 +126,7 @@ macro_rules! for_each_ledger_collection {
             $apply!(unused_package_imports, "unused_package_imports");
             $apply!(missing_package_targets, "missing_package_targets");
             $apply!(low_signal_tests, "low_signal_tests");
+            $apply!(missing_unique_constraints, "missing_unique_constraints");
             $apply!(unused_store_members, "unused_store_members");
             $apply!(unresolved_imports, "unresolved_imports");
             $apply!(unlisted_dependencies, "unlisted_dependencies");

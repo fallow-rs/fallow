@@ -1,5 +1,5 @@
-//! The feature flag walk, the component contract scans and the test signal scan
-//! run only when the parse needs their facts, and the parse cache serves an entry only to a run
+//! The feature flag walk, the component contract scans, the test signal scan and
+//! the checked create scan run only when the parse needs their facts, and the parse cache serves an entry only to a run
 //! whose needs the entry covers.
 use std::path::Path;
 
@@ -13,7 +13,8 @@ use crate::{ParseNeeds, parse_all_files_with_mode};
 
 const TSX: &str = "export function Card({ flag }: { flag?: boolean }) { return <p>{String(flag)}</p>; }\n\
 export const enabled = process.env.FEATURE_CHECKOUT === \"1\";\n\
-it(\"renders\", () => {});\n";
+it(\"renders\", () => {});\n\
+export const add = async (db, name) => (await db.tag.findFirst({ where: { name } })) ?? db.tag.create({ data: { name } });\n";
 
 const NO_FACTS: ParseNeeds = crate::ParseNeeds::empty();
 
@@ -21,6 +22,7 @@ const SCANS: ParseNeeds = NO_FACTS
     .with(crate::ParseNeeds::FLAGS)
     .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
     .with(crate::ParseNeeds::TEST_SIGNALS)
+    .with(crate::ParseNeeds::CHECKED_CREATES)
     .with(crate::ParseNeeds::SECURITY);
 
 fn parse_with(path: &str, source: &str, flags: bool, component_contracts: bool) -> ModuleInfo {
@@ -145,6 +147,7 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
             .with(crate::ParseNeeds::COMPONENT_CONTRACTS)
             .with(crate::ParseNeeds::SECURITY),
         NO_FACTS.with(crate::ParseNeeds::TEST_SIGNALS),
+        NO_FACTS.with(crate::ParseNeeds::CHECKED_CREATES),
     ] {
         let second = parse(&files, &store, needs);
         assert_eq!(second.cache_misses, 1, "{needs:?}");
@@ -163,6 +166,10 @@ fn an_entry_without_the_scans_is_not_served_to_a_run_that_needs_them() {
         assert_eq!(
             has_test_signals(module),
             needs.contains(crate::ParseNeeds::TEST_SIGNALS)
+        );
+        assert_eq!(
+            module.checked_creates.is_some(),
+            needs.contains(crate::ParseNeeds::CHECKED_CREATES)
         );
     }
 }

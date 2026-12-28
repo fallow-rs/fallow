@@ -300,6 +300,9 @@ pub enum FixActionType {
     /// of through the export, then make the export internal (manual; used by
     /// test-only-export findings).
     TestThroughInterface,
+    /// Add a unique constraint to the database schema and handle the conflict
+    /// in the code (manual; used by missing-unique-constraint findings).
+    AddUniqueConstraint,
     /// Add a human-authored reason to a suppression that requires one.
     AddSuppressionReason,
     /// Remove or update a suppression that no longer matches a finding.

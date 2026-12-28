@@ -25,12 +25,13 @@ use crate::MemberKind;
 /// from the low-signal test facts.
 /// 4072: `dropped-mapped-column` in the rule table moves the later rule indexes.
 /// 4073: record writes through the outer database client in a transaction callback.
-pub const CACHE_VERSION: u32 = 4073;
+/// 4074: store the creates of a file that check for an existing row.
+pub const CACHE_VERSION: u32 = 4074;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
 /// reason in the commit message and the CHANGELOG.
-pub const DUPLICATION_CACHE_VERSION: u32 = 4015;
+pub const DUPLICATION_CACHE_VERSION: u32 = 4016;
 
 /// Default maximum cache size (256 MB). Overridable per-project via
 /// `cache.maxSizeMb` in the config file or `FALLOW_CACHE_MAX_SIZE` env var.
@@ -71,7 +72,7 @@ macro_rules! assert_cached_type_size {
     };
 }
 
-assert_cached_type_size!(CachedModule, 296);
+assert_cached_type_size!(CachedModule, 312);
 // A pointer or byte block hides the layout of its contents.
 assert_cached_type_size!(super::conversion::Payload, 360);
 assert_cached_type_size!(super::conversion::FlagPayload, 32);
@@ -103,6 +104,8 @@ assert_cached_type_size!(fallow_types::extract::LiteralValue, 24);
 assert_cached_type_size!(fallow_types::extract::LocalFunctionEscape, 8);
 assert_cached_type_size!(fallow_types::extract::TestSignalFacts, 40);
 assert_cached_type_size!(fallow_types::extract::TestSignal, 104);
+assert_cached_type_size!(fallow_types::extract::CheckedCreate, 112);
+assert_cached_type_size!(fallow_types::extract::WrittenField, 32);
 assert_cached_type_size!(CachedLocalTypeDeclaration, 32);
 assert_cached_type_size!(CachedPublicSignatureTypeReference, 64);
 assert_cached_type_size!(CachedSuppression, 88);
@@ -190,6 +193,8 @@ pub struct CachedModule {
     pub(super) component_contracts: Option<Box<[u8]>>,
     /// Low-signal test facts.
     pub(super) test_signals: Option<Box<[u8]>>,
+    /// Creates that depend on a read of the same table.
+    pub(super) checked_creates: Option<Box<[u8]>>,
     /// Security sinks and related facts.
     pub(super) security: Option<Box<[u8]>>,
     /// Function contracts and calls.
@@ -204,6 +209,7 @@ impl CachedModule {
             FLAGS: self.flags.is_some(),
             COMPONENT_CONTRACTS: self.component_contracts.is_some(),
             TEST_SIGNALS: self.test_signals.is_some(),
+            CHECKED_CREATES: self.checked_creates.is_some(),
             SECURITY: self.security.is_some(),
         })
     }

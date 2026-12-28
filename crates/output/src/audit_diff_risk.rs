@@ -246,6 +246,11 @@ pub struct DiffRiskReport {
     /// not a finding: the weakening gate and the review brief report it.
     #[serde(skip)]
     pub lost_proof_rule: Option<crate::WeakeningSignal>,
+    /// The unique constraints that the change removes from the Prisma or
+    /// Drizzle schema. They are not findings: the weakening gate and the
+    /// review brief report them.
+    #[serde(skip)]
+    pub removed_uniques: Vec<crate::WeakeningSignal>,
 }
 
 /// A JSON value of any type.
@@ -357,6 +362,7 @@ impl From<Vec<DiffRiskFinding>> for DiffRiskReport {
             findings,
             policy_changes: Vec::new(),
             lost_proof_rule: None,
+            removed_uniques: Vec::new(),
         }
     }
 }

@@ -39,6 +39,7 @@ const CATEGORY_ICONS: Record<FindingCategory, string> = {
   "unused-package-import": "package",
   "missing-package-target": "error",
   "low-signal-test": "beaker",
+  "missing-unique-constraint": "database",
   "unused-store-member": "symbol-field",
   "unused-server-action": "symbol-method",
   "unused-load-data-keys": "symbol-property",
@@ -472,6 +473,21 @@ export class DeadCodeTreeProvider implements vscode.TreeDataProvider<DeadCodeIte
               t.line,
               t.col,
               "low-signal-test",
+            ),
+        ),
+      );
+    }
+    if (this.result.missing_unique_constraints) {
+      addCategory(
+        "missing-unique-constraint",
+        this.result.missing_unique_constraints.map(
+          (c) =>
+            new FindingItem(
+              `${c.model}(${c.fields.join(", ")})`,
+              c.path,
+              c.line,
+              c.col,
+              "missing-unique-constraint",
             ),
         ),
       );

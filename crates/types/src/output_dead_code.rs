@@ -1221,6 +1221,9 @@ mod output_dead_code_class_member;
 #[path = "output_dead_code_test_only_export.rs"]
 mod output_dead_code_test_only_export;
 pub use output_dead_code_test_only_export::{LowSignalTestFinding, TestOnlyExportFinding};
+#[path = "output_dead_code_missing_unique_constraint.rs"]
+mod output_dead_code_missing_unique_constraint;
+pub use output_dead_code_missing_unique_constraint::MissingUniqueConstraintFinding;
 #[path = "output_dead_code_test_only_file.rs"]
 mod output_dead_code_test_only_file;
 pub use output_dead_code_test_only_file::TestOnlyFileFinding;

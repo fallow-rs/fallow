@@ -678,6 +678,7 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
       "unused-package-import",
       "missing-package-target",
       "low-signal-test",
+      "missing-unique-constraint",
       "unused-store-member",
       "unused-server-action",
       "unused-load-data-key",

@@ -203,6 +203,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "missing-unique-constraint",
+        sarif_description: "Create checks for an existing row, but no unique constraint covers the checked fields",
+        meta_description: "Creates that run only when a read finds no row, while no unique constraint in the Prisma or Drizzle schema covers the checked fields. Parallel requests can create duplicates.",
+        meta_docs_path: "rules/missing-unique-constraint",
+        meta_name: "Missing Unique Constraints",
+        summary_label: "Missing unique constraints",
+        docs_anchor: "missing-unique-constraints",
+        result_key: "missing_unique_constraints",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unused-namespace-member",
         sarif_description: "Namespace member is never referenced",
         meta_description: "Exported members of an exported TypeScript namespace that no code reads.",

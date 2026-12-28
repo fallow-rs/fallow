@@ -1039,6 +1039,12 @@ fn apply_core_dead_code_override_rules(results: &mut AnalysisResults, config: &R
     results
         .low_signal_tests
         .retain(|t| config.resolve_rules_for_path(&t.test.path).low_signal_tests != Severity::Off);
+    results.missing_unique_constraints.retain(|c| {
+        config
+            .resolve_rules_for_path(&c.create.path)
+            .missing_unique_constraints
+            != Severity::Off
+    });
     results.unprovided_injects.retain(|f| {
         config
             .resolve_rules_for_path(&f.inject.path)
@@ -1348,6 +1354,9 @@ fn clear_base_component_dead_code(results: &mut AnalysisResults, rules: &RulesCo
 fn clear_base_suppression_and_framework(results: &mut AnalysisResults, rules: &RulesConfig) {
     if rules.writes_outside_transaction == Severity::Off {
         results.writes_outside_transaction.clear();
+    }
+    if rules.missing_unique_constraints == Severity::Off {
+        results.missing_unique_constraints.clear();
     }
     results.stale_suppressions.retain(|s| {
         if s.missing_reason {
