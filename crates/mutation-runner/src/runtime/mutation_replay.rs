@@ -6,7 +6,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use fallow_engine::mutation::{
-    MutantId, MutationError, MutationOptions, Operator, SourceKind, export_containing,
+    MutantId, MutationError, MutationOptions, Operator, ServerFnBinding, SourceKind,
+    export_containing,
 };
 use fallow_output::{
     MutationReplayCall, MutationReplayInput, MutationReplayInputSource, MutationReplayOutput,
@@ -80,6 +81,7 @@ fn instrument_passes(
     operator: Option<Operator>,
     span: (u32, u32),
     mutant_id: &str,
+    server_fn_imports: std::collections::BTreeMap<(String, String), ServerFnBinding>,
 ) -> impl Iterator<Item = MutationOptions> {
     let requested = std::collections::BTreeSet::from([MutantId(mutant_id.to_owned())]);
     operator
@@ -90,6 +92,7 @@ fn instrument_passes(
             operators,
             ranges: Some(vec![span]),
             requested: requested.clone(),
+            server_fn_imports: server_fn_imports.clone(),
             ..MutationOptions::default()
         })
 }
@@ -124,12 +127,18 @@ fn export_of(
 fn find_target(
     source: &str,
     options: &MutationReplayOptions,
+    server_fn_imports: &std::collections::BTreeMap<(String, String), ServerFnBinding>,
 ) -> ProgrammaticResult<Option<Target>> {
     let file = options.file.as_str();
     let Some(kind) = SourceKind::from_path(file) else {
         return Ok(None);
     };
-    for request in instrument_passes(options.operator, options.span, &options.mutant_id) {
+    for request in instrument_passes(
+        options.operator,
+        options.span,
+        &options.mutant_id,
+        server_fn_imports.clone(),
+    ) {
         let instrumented = match fallow_engine::mutation::instrument_source(source, file, &request)
         {
             Some(Ok(instrumented)) => instrumented,
@@ -495,7 +504,13 @@ pub fn replay_mutation(
             call_timeout,
         )
     };
-    let Some(target) = find_target(&source, options)? else {
+    let empty_imports = std::collections::BTreeMap::new();
+    let server_fn_imports = planned
+        .plan
+        .server_fn_imports
+        .get(&options.file)
+        .unwrap_or(&empty_imports);
+    let Some(target) = find_target(&source, options, server_fn_imports)? else {
         return not_replayable(
             None,
             "a component file has no module exports to call".to_owned(),
@@ -783,7 +798,7 @@ mod tests {
             span: second,
             ..MutationReplayOptions::default()
         };
-        let target = find_target(TWINS, &options)
+        let target = find_target(TWINS, &options, &std::collections::BTreeMap::new())
             .expect("no error")
             .expect("a target");
         assert_eq!(target.export.as_deref(), Ok("second"));
@@ -888,10 +903,65 @@ mod tests {
             span: (0, 1),
             ..MutationReplayOptions::default()
         };
-        let error = find_target(TWINS, &options).err().expect("an error");
+        let error = find_target(TWINS, &options, &std::collections::BTreeMap::new())
+            .err()
+            .expect("an error");
         assert_eq!(
             error.code.as_deref(),
             Some("FALLOW_MUTATION_UNKNOWN_MUTANT")
+        );
+    }
+
+    #[test]
+    fn replay_target_preserves_imported_server_fn_builder_chain() {
+        let source = concat!(
+            "import { base } from './base';\n",
+            "export const echo = base().validator(z.string().trim()).handler(({ data }) => data);\n",
+        );
+        let server_fn_imports = std::collections::BTreeMap::from([(
+            ("./base".to_owned(), "base".to_owned()),
+            ServerFnBinding::Builder,
+        )]);
+        let trim_span = span_of_nth(source, ".trim()", 0);
+        let scoped = fallow_engine::mutation::instrument_source(
+            source,
+            "src/echo.functions.ts",
+            &MutationOptions {
+                operators: vec![Operator::RemovedChainLink],
+                ranges: Some(vec![trim_span]),
+                server_fn_imports: server_fn_imports.clone(),
+                ..MutationOptions::default()
+            },
+        )
+        .expect("layout")
+        .expect("instrumented");
+        let mutant = scoped
+            .mutants
+            .iter()
+            .find(|m| m.span == trim_span)
+            .expect("trim mutant");
+        let options = MutationReplayOptions {
+            file: "src/echo.functions.ts".to_owned(),
+            mutant_id: mutant.id.to_string(),
+            span: trim_span,
+            operator: Some(Operator::RemovedChainLink),
+            ..MutationReplayOptions::default()
+        };
+        let target = find_target(source, &options, &server_fn_imports)
+            .expect("no error")
+            .expect("target");
+        assert!(target.instrumented.contains(&options.mutant_id));
+        assert!(
+            target.instrumented.contains("base().validator("),
+            "builder receiver must stay unswitched in replay:\n{}",
+            target.instrumented
+        );
+        assert!(
+            target
+                .instrumented
+                .contains(").handler(({ data }) => data);"),
+            "handler link must stay unswitched in replay:\n{}",
+            target.instrumented
         );
     }
 

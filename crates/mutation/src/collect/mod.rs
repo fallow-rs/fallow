@@ -67,11 +67,12 @@ mod edit_tests;
 mod equivalent;
 mod filtered_lookups;
 mod opt_in;
-mod server_fn;
+pub mod server_fn;
 
 use compile_time::CompileTimeCalls;
 pub use equivalent::{SkipReason, TruthFlip};
 use filtered_lookups::{FILTER_BOOLEAN, FilteredLookups};
+use server_fn::ServerFnImports;
 
 /// One part of a mutation before token padding and statement guards.
 pub enum EditPart {
@@ -175,7 +176,7 @@ struct PendingFunction {
     constructor: bool,
 }
 
-pub fn collect(program: &Program<'_>, source: &str) -> Collected {
+pub fn collect(program: &Program<'_>, source: &str, imports: &ServerFnImports) -> Collected {
     let arrays = ArrayBindings::scan(program);
     let lookups = source.contains(FILTER_BOOLEAN);
     let semantic =
@@ -212,7 +213,7 @@ pub fn collect(program: &Program<'_>, source: &str) -> Collected {
         filtered_lookups,
         logging_globals: crate::logging_only::LoggingGlobals::scan(program, source),
         compile_time_calls: CompileTimeCalls::scan(program),
-        server_fn_calls: server_fn::calls(program),
+        server_fn_calls: server_fn::calls(program, imports),
         const_declaration: false,
         const_initializer: false,
         logger_call_depth: 0,

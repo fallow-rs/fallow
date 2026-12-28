@@ -444,6 +444,7 @@ pub mod tests {
             authored: Vec::new(),
             overlay_sources: BTreeMap::new(),
             overlay_file_test_files: BTreeMap::new(),
+            server_fn_imports: BTreeMap::new(),
         }
     }
 

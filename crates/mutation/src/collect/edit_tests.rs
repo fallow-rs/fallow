@@ -5,7 +5,7 @@ fn candidate(source: &str, operator: Operator, replacement: &str) -> Candidate {
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_text(&allocator, source, SourceKind::Ts);
     assert!(!parsed.diagnostics.has_errors());
-    collect(&parsed.program, source)
+    collect(&parsed.program, source, &std::collections::BTreeMap::new())
         .sites
         .into_iter()
         .flat_map(|site| site.candidates)

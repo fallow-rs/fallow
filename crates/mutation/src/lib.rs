@@ -49,6 +49,9 @@ pub use authored::{AuthoredEdit, authored_mutant_id};
 pub use blocks::{ScriptBlock, ScriptRole, instrument_blocks};
 pub use code_digest::code_digest;
 pub use collect::SkipReason;
+pub use collect::server_fn::{
+    ModuleServerFnExports, ServerFnBinding, ServerFnImports, is_tanstack_start_package,
+};
 pub use exports::export_containing;
 pub use id::IdEpoch;
 pub use operator::{MutantPolicy, Operator, OperatorTier};
@@ -132,6 +135,11 @@ pub struct MutationOptions {
     /// them. An edit with no host node gives no mutant (see `authored`). A
     /// script block ignores them.
     pub authored: Vec<AuthoredEdit>,
+    /// TanStack Start server-function bindings imported from other project
+    /// modules, keyed by `(module_specifier, local_name)`. Static calls along
+    /// chains rooted at these bindings stay unswitched so the Start compiler
+    /// baseline passes.
+    pub server_fn_imports: std::collections::BTreeMap<(String, String), ServerFnBinding>,
 }
 
 impl Default for MutationOptions {
@@ -145,6 +153,7 @@ impl Default for MutationOptions {
             requested: std::collections::BTreeSet::new(),
             base_source: None,
             authored: Vec::new(),
+            server_fn_imports: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -505,6 +514,23 @@ pub fn outline(source: &str, source_type: SourceKind) -> Result<Outline, Mutatio
     Ok(reach::outline_of(&parsed.program, source))
 }
 
+/// Evaluates the top-level TanStack Start server-function exports of `source`,
+/// given the Start bindings already resolved for its local import names.
+/// Returns `None` when `source` does not parse.
+#[must_use]
+pub fn server_fn_exports(
+    source: &str,
+    source_type: SourceKind,
+    imported: &std::collections::BTreeMap<(String, String), ServerFnBinding>,
+) -> Option<ModuleServerFnExports> {
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = parse_text(&allocator, source, source_type);
+    if parsed.fatal_error || parsed.diagnostics.has_errors() {
+        return None;
+    }
+    Some(collect::server_fn::exports(&parsed.program, imported))
+}
+
 /// True when `source` parses as `source_type`, with no check of reserved
 /// names. An instrumented text declares the prelude functions, so
 /// [`outline()`] refuses it.
@@ -548,7 +574,7 @@ fn instrument_text(
     let source = input.source;
     let allocator = oxc_allocator::Allocator::default();
     let parsed = parse_input(&allocator, input)?;
-    let mut collected = collect::collect(&parsed.program, source);
+    let mut collected = collect::collect(&parsed.program, source, &options.server_fn_imports);
     let line_starts = line_starts(source);
     let reverts = add_reverts(input, options, &parsed.program, &mut collected);
     let ids = table.assign(input.path, offset, &parsed.program, &collected)?;
