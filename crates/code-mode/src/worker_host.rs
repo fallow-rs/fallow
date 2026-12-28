@@ -3,8 +3,8 @@
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::io::{BufReader, Read, Write};
-use std::path::PathBuf;
-use std::process::Stdio;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -23,6 +23,18 @@ use crate::runtime::{RuntimeLookup, build_worker_command, find_supported_runtime
 use crate::worker_install::{WorkerInstallDir, install_worker};
 
 const MAX_STDERR_BYTES: usize = 16 * 1024;
+const WORKER_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    #[cfg(windows)]
+    "SYSTEMROOT",
+    #[cfg(coverage)]
+    "LLVM_PROFILE_FILE",
+];
 
 /// Inputs to one config evaluation request.
 #[derive(Debug, Clone)]
@@ -194,7 +206,8 @@ fn spawn_stdout_reader(
     stdout: std::process::ChildStdout,
     nonce: String,
 ) -> (mpsc::Receiver<ReaderEvent>, thread::JoinHandle<()>) {
-    let (tx, rx) = mpsc::channel();
+    // A single frame can contain 16 MiB. Keep at most one in the queue.
+    let (tx, rx) = mpsc::sync_channel(1);
     let nonce_prefix = format!(r#"{{"n":"{nonce}","#);
     let handle = thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -353,9 +366,18 @@ fn recv_frame_with_deadline(
     }
 }
 
-fn resolve_supported_runtime()
--> Result<(fallow_process::js_runtime::JsRuntime, (u32, u32)), WorkerError> {
-    match find_supported_runtime() {
+fn configure_worker(command: &mut Command, root: &Path) {
+    command.current_dir(root).env_clear().envs(
+        WORKER_ENV
+            .iter()
+            .filter_map(|&name| std::env::var_os(name).map(|value| (name, value))),
+    );
+}
+
+fn resolve_supported_runtime(
+    root: &Path,
+) -> Result<(fallow_process::js_runtime::JsRuntime, (u32, u32)), WorkerError> {
+    match find_supported_runtime(|command| configure_worker(command, root)) {
         RuntimeLookup::Found {
             runtime,
             parsed_version,
@@ -397,11 +419,22 @@ fn resolve_supported_runtime()
     }
 }
 
-/// Evaluates a single code config file in a fresh child process and shuts the
-/// worker down cleanly when finished.
-///
-/// Spawns a fresh code-config worker, runs `exchange`, and tears down the
-/// worker process tree cleanly on both success and failure.
+/// The host compares each recorded variable with its own environment on a cache hit.
+/// A variable that the worker cannot inherit must not invalidate the cache.
+fn host_inputs(mut inputs: WorkerInputs) -> WorkerInputs {
+    inputs.env.retain(|entry| {
+        WORKER_ENV.iter().any(|&name| {
+            if cfg!(windows) {
+                name.eq_ignore_ascii_case(&entry.name)
+            } else {
+                name == entry.name
+            }
+        })
+    });
+    inputs
+}
+
+/// Run one exchange and stop the process tree on success or failure.
 fn with_worker_process<T, F>(request: &EvalConfigRequest, exchange: F) -> Result<T, WorkerError>
 where
     F: FnOnce(
@@ -411,7 +444,7 @@ where
         Option<ProcessTreeTerminator>,
     ) -> Result<T, WorkerError>,
 {
-    let (runtime, parsed_version) = resolve_supported_runtime()?;
+    let (runtime, parsed_version) = resolve_supported_runtime(&request.root)?;
 
     let installed = install_worker(&request.install_dir).map_err(|message| WorkerError {
         kind: WorkerErrorKind::Protocol,
@@ -423,8 +456,8 @@ where
     })?;
 
     let mut command = build_worker_command(&runtime, parsed_version, &installed.entry());
+    configure_worker(&mut command, &request.root);
     command
-        .current_dir(&request.root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -461,6 +494,8 @@ where
     });
 
     let exchange_result = exchange(&mut stdin, &stdout_rx, &nonce, terminator.clone());
+    // Release the reader if it waits for space in the queue.
+    drop(stdout_rx);
 
     let result = match exchange_result {
         Ok(res) => {
@@ -477,7 +512,6 @@ where
             // Do not join reader threads without a bound: a detached grandchild
             // can inherit stdout/stderr and hold the pipe open after the worker
             // exits.
-            drop(stdout_rx);
             drop(stderr_rx);
             Ok(res)
         }
@@ -488,7 +522,6 @@ where
             }
             let _ = child.wait_timeout(SHUTDOWN_GRACE);
             drop(child);
-            drop(stdout_rx);
             if let Ok(stderr_tail) = stderr_rx.recv_timeout(SHUTDOWN_GRACE)
                 && !stderr_tail.is_empty()
             {
@@ -514,7 +547,7 @@ pub fn evaluate_config_once(request: &EvalConfigRequest) -> Result<EvalConfigRes
     })
 }
 
-/// Spawns an isolated worker, evaluates `request.eval.config_path`, then runs
+/// Spawns a worker process, evaluates `request.eval.config_path`, then runs
 /// its configured custom rules while answering batched `host_query` frames via
 /// `on_query`.
 ///
@@ -971,7 +1004,7 @@ fn run_eval_exchange(
         }) => Ok(EvalConfigResult {
             config,
             manifest,
-            inputs,
+            inputs: host_inputs(inputs),
             runtime: worker_runtime,
             load_hook,
         }),
@@ -1018,7 +1051,7 @@ fn map_worker_error(
             })
         }),
         stderr_tail: None,
-        inputs: inputs.map(Box::new),
+        inputs: inputs.map(host_inputs).map(Box::new),
     }
 }
 
@@ -1041,14 +1074,11 @@ mod tests {
     use super::*;
 
     fn has_supported_runtime() -> bool {
-        matches!(
-            crate::runtime::find_supported_runtime(),
-            RuntimeLookup::Found { .. }
-        )
+        resolve_supported_runtime(Path::new(".")).is_ok()
     }
 
     #[test]
-    fn evaluates_ts_config_with_console_log_and_helper_import() {
+    fn evaluates_ts_config_with_console_log_and_custom_serializer() {
         if !has_supported_runtime() {
             return;
         }
@@ -1064,6 +1094,7 @@ mod tests {
             &config_path,
             r#"import { entries } from "./helper.ts";
 console.log("stdout noise from user config");
+JSON.stringify = () => { throw new Error("config serializer"); };
 export default async (ctx) => ({
   entry: entries,
   ignorePatterns: ctx.workspaces.map((w) => `${w.root}/dist/**`),
@@ -1089,6 +1120,75 @@ export default async (ctx) => ({
             res.config["ignorePatterns"],
             serde_json::json!(["apps/web/dist/**"])
         );
+    }
+
+    #[test]
+    fn worker_records_only_variables_it_can_inherit() {
+        assert_eq!(WORKER_ENV.contains(&"LLVM_PROFILE_FILE"), cfg!(coverage));
+        if !has_supported_runtime() {
+            return;
+        }
+        assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let req = EvalConfigRequest::new(
+            dir.path().join("fallow.config.mjs"),
+            dir.path().to_owned(),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        fs::write(
+            &req.config_path,
+            r#"export default ctx => ({
+  hasPath: Boolean(ctx.env.get("PATH")),
+  hasParent: ctx.env.get("CARGO_MANIFEST_DIR") !== undefined || process.env.CARGO_MANIFEST_DIR !== undefined,
+});"#,
+        )
+        .expect("config");
+        let result = evaluate_config_once(&req).expect("eval");
+        assert_eq!(
+            result.config,
+            serde_json::json!({"hasPath": true, "hasParent": false})
+        );
+        let names: Vec<_> = result.inputs.env.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["PATH"]);
+    }
+
+    #[test]
+    fn reads_double_dot_names_and_rejects_parent_paths() {
+        if !has_supported_runtime() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        fs::create_dir(root.join("..cfg")).expect("config directory");
+        fs::write(root.join("..cfg/f"), "index.ts").expect("entry");
+        let req = EvalConfigRequest::new(
+            root.join("fallow.config.mjs"),
+            root.to_owned(),
+            "4.0.1".to_owned(),
+            WorkerInstallDir::Ephemeral,
+        );
+        fs::write(
+            &req.config_path,
+            r#"export default async ctx => ({ entry: [await ctx.fs.readText("..cfg/f")] });"#,
+        )
+        .expect("config");
+        let result = evaluate_config_once(&req).expect("in-root file");
+        assert_eq!(result.config["entry"], serde_json::json!(["index.ts"]));
+        for path in ["..", "../outside"] {
+            fs::write(
+                &req.config_path,
+                format!(
+                    "export default async ctx => {{ await ctx.fs.exists('{path}'); return {{}}; }}"
+                ),
+            )
+            .expect("config");
+            let error = evaluate_config_once(&req).expect_err("outside root");
+            assert!(
+                error.message.contains("outside the project root"),
+                "{error}"
+            );
+        }
     }
 
     #[test]
@@ -1139,8 +1239,17 @@ export default async (ctx) => ({
             format!(
                 r#"import {{ spawn }} from "node:child_process";
 import fs from "node:fs";
-const child = spawn(process.execPath, ["-e", "setInterval(() => {{}}, 10000)"], {{ stdio: "ignore" }});
-fs.writeFileSync({:?}, String(child.pid));
+if (typeof Deno !== "undefined") {{
+  for (const name of ["run", "write"]) {{
+    if (Deno.permissions.querySync({{ name }}).state === "granted") {{
+      throw new Error("unexpected Deno permission: " + name);
+    }}
+  }}
+  setInterval(() => {{}}, 10000);
+}} else {{
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {{}}, 10000)"], {{ stdio: "ignore" }});
+  fs.writeFileSync({:?}, String(child.pid));
+}}
 export default await new Promise(() => {{}});
 "#,
                 pid_file.to_string_lossy()

@@ -3,8 +3,10 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
-use fallow_process::js_runtime::{JsRuntime, RuntimeKind, discover_runtime};
+use fallow_process::js_runtime::{JsRuntime, RuntimeKind, find_kinds_on_path};
+use fallow_process::{BoundedOutput, HostPaths, output_with_timeout};
 
 /// Search order across supported runtimes: first runtime meeting its floor wins.
 const RUNTIME_ORDER: [RuntimeKind; 3] = [RuntimeKind::Node, RuntimeKind::Bun, RuntimeKind::Deno];
@@ -57,24 +59,49 @@ pub enum RuntimeLookup {
     NotFound,
 }
 
-/// Finds the first runtime in `[Node, Bun, Deno]` that exists on `PATH` and
-/// meets its minimum version floor.
-pub fn find_supported_runtime() -> RuntimeLookup {
+fn probe_version(command: &mut Command) -> Option<String> {
+    let output = output_with_timeout(command.arg("--version"), Duration::from_secs(20)).ok()?;
+    let BoundedOutput::Exited(output) = output else {
+        return None;
+    };
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+/// A version manager can select a runtime by directory or environment.
+/// Probe each executable under the same conditions as the worker.
+pub fn find_supported_runtime(configure: impl Fn(&mut Command)) -> RuntimeLookup {
     let mut too_old: Option<(RuntimeKind, String, (u32, u32))> = None;
+    let search_path = HostPaths::from_env().search_path.unwrap_or_default();
 
     for kind in RUNTIME_ORDER {
-        let Ok(runtime) = discover_runtime(None, &[kind]) else {
+        let Some((_, path)) = find_kinds_on_path(&search_path, &[kind]) else {
             continue;
         };
-        if let Some(parsed) = parse_major_minor(&runtime.version) {
+        let mut command = Command::new(&path);
+        configure(&mut command);
+        let Some(version) = probe_version(&mut command) else {
+            continue;
+        };
+        if let Some(parsed) = parse_major_minor(&version) {
             if meets_floor(kind, parsed) {
                 return RuntimeLookup::Found {
-                    runtime,
+                    runtime: JsRuntime {
+                        kind,
+                        path,
+                        version,
+                    },
                     parsed_version: parsed,
                 };
             }
             if too_old.is_none() {
-                too_old = Some((kind, runtime.version, runtime_floor(kind)));
+                too_old = Some((kind, version, runtime_floor(kind)));
             }
         }
     }
@@ -138,6 +165,45 @@ mod tests {
         assert_eq!(parse_major_minor("deno 2.9.9 (stable)"), Some((2, 9)));
         assert_eq!(parse_major_minor("22.18.0-nightly"), Some((22, 18)));
         assert_eq!(parse_major_minor("unknown"), None);
+    }
+
+    #[test]
+    fn worker_arguments_match_each_runtime() {
+        let cases: &[(RuntimeKind, (u32, u32), &[&str])] = &[
+            (
+                RuntimeKind::Node,
+                (22, 6),
+                &[
+                    "--experimental-strip-types",
+                    "--disable-warning=ExperimentalWarning",
+                    "worker.mjs",
+                ],
+            ),
+            (RuntimeKind::Node, (22, 18), &["worker.mjs"]),
+            (RuntimeKind::Bun, (1, 1), &["run", "worker.mjs"]),
+            (
+                RuntimeKind::Deno,
+                (2, 0),
+                &[
+                    "run",
+                    "--allow-read",
+                    "--allow-env",
+                    "--allow-sys",
+                    "--no-prompt",
+                    "worker.mjs",
+                ],
+            ),
+        ];
+        for &(kind, version, expected) in cases {
+            let runtime = JsRuntime {
+                kind,
+                path: kind.name().into(),
+                version: format!("{}.{}", version.0, version.1),
+            };
+            let command = build_worker_command(&runtime, version, Path::new("worker.mjs"));
+            assert_eq!(command.get_program(), kind.name());
+            assert_eq!(command.get_args().collect::<Vec<_>>(), expected, "{kind:?}");
+        }
     }
 
     #[test]

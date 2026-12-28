@@ -18,6 +18,10 @@ let hostFallowVersion = "";
 // user console.log() calls inside fallow.config.ts never corrupt the protocol.
 const rawStdoutWrite = process.stdout.write.bind(process.stdout);
 const rawStderrWrite = process.stderr.write.bind(process.stderr);
+const { parse: parseFrame, stringify: stringifyFrame } = JSON;
+const toWellFormed = String.prototype.toWellFormed
+  ? Function.prototype.call.bind(String.prototype.toWellFormed)
+  : null;
 
 process.stdout.write = (chunk, encoding, callback) => rawStderrWrite(chunk, encoding, callback);
 
@@ -44,17 +48,14 @@ function detectRuntime() {
 }
 
 function wellFormed(_key, value) {
-  if (typeof value === "string" && typeof value.toWellFormed === "function") {
-    return value.toWellFormed();
-  }
-  return value;
+  return typeof value === "string" && toWellFormed ? toWellFormed(value) : value;
 }
 
 function sendFrame(payload) {
-  const frame = { n: sessionNonce, ...payload };
+  const frame = { __proto__: null, n: sessionNonce, ...payload };
   // Start every frame with a leading newline so partial raw fd-1 writes from a
   // child process cannot glue onto the beginning of a protocol frame.
-  rawStdoutWrite(`\n${JSON.stringify(frame, wellFormed)}\n`);
+  rawStdoutWrite(`\n${stringifyFrame(frame, wellFormed)}\n`);
 }
 
 function sha256Hex(bytes) {
@@ -537,6 +538,10 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
     }
   }
 
+  function outsideRoot(rel) {
+    return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel);
+  }
+
   async function resolveInsideRoot(relPath) {
     if (typeof relPath !== "string" || relPath.length === 0) {
       throw new Error("ctx.fs path must be a non-empty relative path");
@@ -546,13 +551,13 @@ function createFsApi(canonicalRoot, recordedFiles, recordedGlobs, isSealed) {
     }
     const resolved = path.resolve(canonicalRoot, relPath);
     const rel = path.relative(canonicalRoot, resolved);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    if (outsideRoot(rel)) {
       throw new Error(`ctx.fs path '${relPath}' resolves outside the project root`);
     }
     try {
       const real = await fsp.realpath(resolved);
       const realRel = path.relative(canonicalRoot, real);
-      if (realRel.startsWith("..") || path.isAbsolute(realRel)) {
+      if (outsideRoot(realRel)) {
         throw new Error(`ctx.fs path '${relPath}' links outside the project root`);
       }
       return real;
@@ -1353,7 +1358,7 @@ async function main() {
     if (!trimmed) return;
     let msg;
     try {
-      msg = JSON.parse(trimmed);
+      msg = parseFrame(trimmed);
     } catch (err) {
       sendFrame({
         kind: "error",
@@ -1430,7 +1435,7 @@ async function main() {
       if (!trimmed) continue;
       let parsed = null;
       try {
-        parsed = JSON.parse(trimmed);
+        parsed = parseFrame(trimmed);
       } catch {
         // Defer malformed JSON handling to processLine so error framing stays uniform.
       }
