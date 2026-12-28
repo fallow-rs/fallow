@@ -384,8 +384,12 @@ console.log(JSON.stringify(process.argv[3] === "graphql" ? replies.graphql : rep
       env: { ...repo.env, PATH: `${bin}:${repo.env.PATH}` },
       encoding: "utf8",
     });
+  mkdirSync(dirname(repo.log), { recursive: true });
+  const time = "2026-11-28T03:00:00Z";
+  writeFileSync(repo.log, `${[time, "pre-commit/typos", "a", "pass", "tree", ""].join("\t")}\n`);
   const first = start();
   assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /pre-commit\/typos +runs +1 +fired +0/u);
   assert.match(first.stdout, /CI on pull requests of o\/r: 2 runs, 1 with a failed gate/u);
   assert.match(first.stdout, /Rust Structure \/ Static checks +fired +1 +fixed +1/u);
   assert.equal(start().stdout, first.stdout);

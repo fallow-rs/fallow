@@ -623,7 +623,9 @@ node scripts/gate-ledger.mjs --only ci --min 5 --json
 | `runs` | Local gates only: the runs that passed or failed. |
 | `skipped` | Local gates only: a command carried a skip flag for the gate. |
 
-`fired` is the sum of `fixed`, `flaky`, `again` and `open`.
+`fired` is the sum of `fixed`, `flaky`, `again` and `open`. The local half
+lists each gate that ran, also when it never fired. The CI half reads only
+failed jobs, so a CI gate that is not in the table did not fail.
 
 ### CI half
 
