@@ -31,16 +31,17 @@ fi
 
 # The two checks are independent, so they run at the same time. The format
 # result goes to a file, because lines of both checks can mix on one stream.
+# `node --run` starts a package.json script faster than npm.
 report=$(mktemp "${TMPDIR:-/tmp}/fallow-js-fmt-XXXXXX")
 format=
 trap '[ -z "$format" ] || kill "$format" 2>/dev/null || :; rm -f "$report"' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-npm run --silent fmt:js:check >"$report" 2>&1 &
+node --run fmt:js:check >"$report" 2>&1 &
 format=$!
 status=0
-npm run --silent lint:js || status=$?
+node --run lint:js || status=$?
 wait "$format" || status=$?
 format=
 cat "$report"

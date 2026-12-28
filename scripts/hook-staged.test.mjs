@@ -381,13 +381,13 @@ test("each script fails when git cannot read the index", () => {
 test("js-lint stops the format check when a signal stops the script", async () => {
   const repo = createRepo();
   mkdirSync(join(repo.root, "node_modules"));
-  const bin = join(repo.work, "npm-bin");
+  const bin = join(repo.work, "node-bin");
   const file = (name) => join(repo.work, name);
   mkdirSync(bin);
   executable(
-    join(bin, "npm"),
+    join(bin, "node"),
     `#!/bin/sh
-[ "$3" = lint:js ] && exit 0
+[ "$2" = lint:js ] && exit 0
 echo $$ > "${file("pid")}.tmp"; mv "${file("pid")}.tmp" "${file("pid")}"
 exec sleep 60
 `,
