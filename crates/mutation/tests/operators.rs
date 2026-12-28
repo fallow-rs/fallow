@@ -1124,6 +1124,136 @@ fn server_fn_aliases_preserve_only_the_builder_chain() {
 }
 
 #[test]
+fn server_fn_method_and_handler_aliases_stay_static_and_finished_calls_mutate() {
+    let result = common::run_with(
+        r"
+        import { createServerFn } from '@tanstack/react-start';
+        const add = createServerFn().middleware;
+        export const built = add([]).handler(h);
+        const finish = createServerFn().handler;
+        export const direct = finish(h);
+        export const after = built().then(use);
+        ",
+        TS,
+        &fallow_mutation::MutationOptions {
+            operators: vec![Operator::RemovedChainLink, Operator::CallExpression],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        pairs(&result, Operator::RemovedChainLink),
+        expected(&[(".then(use)", "")])
+    );
+    assert!(
+        result
+            .mutants
+            .iter()
+            .any(|m| m.operator == Operator::CallExpression && m.original == "built()")
+    );
+    assert!(result.code.contains("add([]).handler(h)"));
+    assert!(result.code.contains("finish(h)"));
+}
+
+#[test]
+fn server_fn_imported_bindings_and_default_export_stay_static() {
+    use fallow_mutation::{ServerFnBinding, server_fn_exports};
+    use std::collections::BTreeMap;
+
+    let imported = BTreeMap::from([
+        (
+            ("./base".to_owned(), "base".to_owned()),
+            ServerFnBinding::Builder,
+        ),
+        (
+            ("./make".to_owned(), "make".to_owned()),
+            ServerFnBinding::Factory,
+        ),
+        (
+            ("./ns".to_owned(), "ns".to_owned()),
+            ServerFnBinding::Namespace(BTreeMap::from([(
+                "wrapped".to_owned(),
+                ServerFnBinding::Builder,
+            )])),
+        ),
+    ]);
+    let source = r"
+        import { base } from './base';
+        import { make } from './make';
+        import * as ns from './ns';
+        const { wrapped } = ns;
+        export const a = base({ method: 'POST' }).validator(z.string().trim()).handler(h);
+        export const b = make().handler(h);
+        export const c = wrapped().handler(h);
+        export default base().validator(schema).handler(h);
+        export const other = fake().handler(h);
+    ";
+    let result = common::run_with(
+        source,
+        TS,
+        &fallow_mutation::MutationOptions {
+            operators: vec![Operator::RemovedChainLink, Operator::CallExpression],
+            server_fn_imports: imported.clone(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        pairs(&result, Operator::RemovedChainLink),
+        expected(&[(".trim()", ""), (".handler(h)", "")])
+    );
+    assert!(
+        result
+            .code
+            .contains("export default base().validator(schema).handler(h);")
+    );
+
+    // A local binding with the same name as an imported binding, without a
+    // matching static import declaration, must not inherit Start protection.
+    let unimported = common::run_with(
+        r"
+        const base = createFakeFn();
+        export const other = base().handler(h);
+        ",
+        TS,
+        &fallow_mutation::MutationOptions {
+            operators: vec![Operator::RemovedChainLink],
+            server_fn_imports: imported.clone(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        pairs(&unimported, Operator::RemovedChainLink),
+        expected(&[(".handler(h)", "")])
+    );
+
+    let Some(exported) = server_fn_exports(
+        r"
+        import { createServerFn } from '@tanstack/react-start';
+        import { base } from './base';
+        export { createServerFn as reexportMake } from '@tanstack/react-start';
+        export const derived = base().middleware([]);
+        const local = createServerFn().middleware([]);
+        export { local as renamed };
+        export default derived;
+        export const finished = derived().handler(h);
+        ",
+        TS,
+        &imported,
+    ) else {
+        panic!("expected source to parse");
+    };
+    assert_eq!(
+        exported.bindings,
+        BTreeMap::from([
+            ("default".to_owned(), ServerFnBinding::Builder),
+            ("derived".to_owned(), ServerFnBinding::Builder),
+            ("reexportMake".to_owned(), ServerFnBinding::Factory),
+            ("renamed".to_owned(), ServerFnBinding::Builder),
+        ])
+    );
+    assert!(exported.declared_exports.contains("finished"));
+}
+
+#[test]
 fn removed_chain_link_gives_the_only_mutants_of_a_fluent_schema() {
     let result = run("export const q = z.number().int().positive();", TS);
     let operators: Vec<_> = result.mutants.iter().map(|m| m.operator).collect();

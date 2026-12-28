@@ -3,11 +3,11 @@
 
 use crate::mutation::MutationPlanRequestFlags;
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use fallow_config::EffectKind;
-use fallow_mutation::{Instrumented, MutationError, MutationOptions, Operator};
+use fallow_mutation::{Instrumented, MutationError, MutationOptions, Operator, ServerFnBinding};
 use fallow_security::ProvenanceBindings;
 use fallow_types::discover::FileId;
 use fallow_types::extract::{FunctionComplexity, ModuleInfo, SinkSite, byte_offset_to_line_col};
@@ -105,6 +105,8 @@ struct Context<'a> {
     constant_parameters: super::constant_condition::ConstantParameters<'a>,
     /// The authored edits of the request, by file.
     authored: FxHashMap<&'a str, Vec<&'a super::AuthoredRequest>>,
+    /// Cross-file TanStack Start server-function bindings imported by candidate files.
+    server_fn_imports: FxHashMap<FileId, BTreeMap<(String, String), ServerFnBinding>>,
 }
 
 /// The input of the probe step of one planned file: the source and the
@@ -293,6 +295,7 @@ impl<'a> Context<'a> {
                 &inputs.results.constant_parameters,
             ),
             authored: authored_by_file(&request.authored),
+            server_fn_imports: FxHashMap::default(),
         }
     }
 }
@@ -316,6 +319,7 @@ pub(super) fn build_staged(
     let mut context = Context::new(inputs, request);
     let graph = context.graph;
     let (candidates, unmatched_paths) = select_files(&context);
+    populate_server_fn_imports(&mut context, &candidates);
     let reachable: Vec<FileId> = candidates
         .iter()
         .map(|candidate| candidate.file_id)
@@ -379,6 +383,7 @@ pub(super) fn build_staged(
         &test_files,
         &overlay_file_test_files,
     );
+    let server_fn_imports = server_fn_imports_by_path(&candidates, &context.server_fn_imports);
     let mut plan = MutationPlan {
         id_epoch: super::IdEpoch::CURRENT.0,
         probes: None,
@@ -404,6 +409,7 @@ pub(super) fn build_staged(
         authored,
         overlay_sources,
         overlay_file_test_files,
+        server_fn_imports,
     };
     plan.content_files = content_files(inputs, request, &context.runner_entries, &plan);
     Ok(StagedPlan {
@@ -412,6 +418,28 @@ pub(super) fn build_staged(
         workers,
         requested: request.flags.contains(MutationPlanRequestFlags::PROBES),
     })
+}
+
+fn populate_server_fn_imports(context: &mut Context<'_>, candidates: &[Candidate<'_>]) {
+    let candidate_ids: Vec<FileId> = candidates
+        .iter()
+        .map(|candidate| candidate.file_id)
+        .collect();
+    context.server_fn_imports =
+        super::server_fn::resolve_imports(context.graph, &context.modules, &candidate_ids);
+}
+
+fn server_fn_imports_by_path(
+    candidates: &[Candidate<'_>],
+    resolved: &FxHashMap<FileId, BTreeMap<(String, String), ServerFnBinding>>,
+) -> BTreeMap<String, BTreeMap<(String, String), ServerFnBinding>> {
+    candidates
+        .iter()
+        .filter_map(|candidate| {
+            let imports = resolved.get(&candidate.file_id)?;
+            (!imports.is_empty()).then(|| (candidate.rel.clone(), imports.clone()))
+        })
+        .collect()
 }
 
 type OverlayInputs = (
@@ -913,15 +941,7 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
     if xxhash_rust::xxh3::xxh3_64(source.as_bytes()) != module.content_hash {
         return skipped(SkipReason::Stale);
     }
-    let mut options = context.options.clone();
-    options.ranges = candidate
-        .added_lines
-        .as_deref()
-        .map(|lines| added_line_ranges(source, lines));
-    if flags.contains(MutationPlanRequestFlags::FUNCTION_SCOPE) {
-        widen_to_functions(candidate, source, &mut options);
-    }
-    options.base_source = context.request.base_sources.get(&candidate.rel).cloned();
+    let mut options = file_mutation_options(context, candidate, source);
     let requests = context
         .authored
         .get(candidate.rel.as_str())
@@ -993,6 +1013,32 @@ fn plan_file(context: &Context<'_>, candidate: &Candidate<'_>) -> FileOutcome {
         reverts_skipped,
         authored: authored.outcomes,
     }
+}
+
+/// Builds per-file instrumentation options from shared plan options and
+/// candidate-specific facts.
+fn file_mutation_options(
+    context: &Context<'_>,
+    candidate: &Candidate<'_>,
+    source: &str,
+) -> MutationOptions {
+    let mut options = context.options.clone();
+    if let Some(imports) = context.server_fn_imports.get(&candidate.file_id) {
+        options.server_fn_imports = imports.clone();
+    }
+    options.ranges = candidate
+        .added_lines
+        .as_deref()
+        .map(|lines| added_line_ranges(source, lines));
+    if context
+        .request
+        .flags
+        .contains(MutationPlanRequestFlags::FUNCTION_SCOPE)
+    {
+        widen_to_functions(candidate, source, &mut options);
+    }
+    options.base_source = context.request.base_sources.get(&candidate.rel).cloned();
+    options
 }
 
 /// Moves the equivalent mutants out of the instrumented `file`.

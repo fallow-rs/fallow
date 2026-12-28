@@ -32,6 +32,7 @@ mod probes;
 mod reach;
 mod revert_sinks;
 mod sampling;
+mod server_fn;
 mod side_effect_calls;
 mod side_effect_origins;
 mod sink_regions;
@@ -52,8 +53,8 @@ pub use authored::{
 pub use fallow_mutation::{
     FunctionRef, IdEpoch, MEMBER_CALL, Mutant, MutantChange, MutantId, MutantPolicy, MutationError,
     MutationOptions, Operator, OperatorTier, Outline, OutlineBody, RESERVED_PREFIX,
-    RevertSkipReason, SkipReason as EquivalentReason, SourceKind, function_probe, module_probe,
-    outline, probe_key,
+    RevertSkipReason, ServerFnBinding, SkipReason as EquivalentReason, SourceKind, function_probe,
+    module_probe, outline, probe_key,
 };
 pub use fallow_output::DiffIndex;
 pub use layout::{export_containing, instrument_source, is_component_file};
@@ -637,6 +638,12 @@ pub struct MutationPlan {
     /// `test_files` so overlay-only files never alter the switch baseline.
     #[serde(skip)]
     pub overlay_file_test_files: BTreeMap<String, Vec<String>>,
+    /// Cross-file TanStack Start server-function bindings imported by each
+    /// candidate file, keyed by root-relative path and then `(specifier, local)`.
+    /// Replay reuses these bindings so re-instrumenting one file keeps its
+    /// builder chains static.
+    #[serde(skip)]
+    pub server_fn_imports: BTreeMap<String, BTreeMap<(String, String), ServerFnBinding>>,
 }
 
 #[cfg(test)]

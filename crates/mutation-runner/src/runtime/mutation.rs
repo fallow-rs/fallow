@@ -1426,6 +1426,7 @@ pub(super) mod tests {
             authored: Vec::new(),
             overlay_sources: std::collections::BTreeMap::new(),
             overlay_file_test_files: std::collections::BTreeMap::new(),
+            server_fn_imports: std::collections::BTreeMap::new(),
         };
         assert!(
             open_result_cache(
@@ -1475,6 +1476,7 @@ pub(super) mod tests {
             authored: Vec::new(),
             overlay_sources: std::collections::BTreeMap::new(),
             overlay_file_test_files: std::collections::BTreeMap::new(),
+            server_fn_imports: std::collections::BTreeMap::new(),
         }
     }
 

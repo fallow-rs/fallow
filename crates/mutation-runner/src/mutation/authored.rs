@@ -578,6 +578,7 @@ mod tests {
                 .collect(),
             overlay_sources: std::collections::BTreeMap::new(),
             overlay_file_test_files: std::collections::BTreeMap::new(),
+            server_fn_imports: std::collections::BTreeMap::new(),
         }
     }
 

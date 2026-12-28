@@ -16,6 +16,8 @@ mod child_roots;
 mod content_files;
 #[path = "data_file_tests.rs"]
 mod data_file;
+#[path = "server_fn_tests.rs"]
+mod server_fn;
 
 const PLANNED: MutantDisposition = MutantDisposition::Planned;
 const NO_COVERAGE: MutantDisposition = MutantDisposition::NoCoverage;

@@ -122,6 +122,7 @@ pub fn instrument_blocks(
             requested: options.requested.clone(),
             base_source: None,
             authored: Vec::new(),
+            server_fn_imports: options.server_fn_imports.clone(),
         };
         let (result, _) = instrument_text(&input, &local_options, &mut table, start)?;
         append_block(result, start, &starts, &mut output)?;
