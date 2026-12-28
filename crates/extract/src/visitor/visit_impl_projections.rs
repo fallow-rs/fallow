@@ -330,9 +330,25 @@ impl ModuleInfoExtractor {
                     };
                     if let Some(path) = projection_property_path(name, &key.text())
                         && seen.insert(key.text().into_owned())
-                        && let ObjectPropertyKind::ObjectProperty(property) = property
                     {
-                        self.record_projection_source(&path, span, &property.value);
+                        match property {
+                            ObjectPropertyKind::ObjectProperty(property) => {
+                                self.record_projection_source(&path, span, &property.value);
+                            }
+                            ObjectPropertyKind::MethodProperty(method)
+                                if method.kind == oxc_ast::ast::ObjectMethodKind::Method =>
+                            {
+                                if path.contains('.')
+                                    && let Some(callback) =
+                                        self.callback_function_proof(&method.value)
+                                    && self.prepare_projection_path(&path, span)
+                                {
+                                    self.retain_callback_result(&path, span, callback);
+                                }
+                            }
+                            ObjectPropertyKind::MethodProperty(_)
+                            | ObjectPropertyKind::SpreadProperty(_) => {}
+                        }
                     }
                 }
             }

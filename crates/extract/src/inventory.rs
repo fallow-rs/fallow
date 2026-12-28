@@ -1679,7 +1679,7 @@ mod component_tests {
                 "filter:15",
                 "map:16",
                 "open:24",
-                "(anonymous_7):26",
+                "cast:26",
                 "never:27",
                 "inPage:28",
                 "(anonymous_10):29",
@@ -1704,7 +1704,7 @@ mod component_tests {
                 "$effect:29",
                 "onMount:30",
                 "click:31",
-                "(anonymous_7):32",
+                "cast:32",
                 "(anonymous_8):33",
             ]
         );

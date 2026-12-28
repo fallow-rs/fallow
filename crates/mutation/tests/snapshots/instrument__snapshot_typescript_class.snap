@@ -9,7 +9,7 @@ interface Opts { retries: number }
 export class Client {
   constructor(private readonly opts: Opts) {}
   async send(body: string): Promise<boolean> {
-    const ok = await this.post((typeof __fallow_m_a === "function" && __fallow_m_a("b797a8882fe4fc92") ? (body && '') : (typeof __fallow_m_c === "function" && __fallow_m_c("b797a8882fe4fc92"), (body ?? (typeof __fallow_m_a === "function" && __fallow_m_a("dc8219974f50107f") ? ('fallow') : (typeof __fallow_m_c === "function" && __fallow_m_c("dc8219974f50107f"), ('')))))));
-    return (typeof __fallow_m_a === "function" && __fallow_m_a("2c1dcd67dbdb2a64") ? (undefined) : (typeof __fallow_m_c === "function" && __fallow_m_c("2c1dcd67dbdb2a64"), (ok satisfies boolean)));
+    const ok = await this.post((typeof __fallow_m_a === "function" && __fallow_m_a("56f8f94c9f00a1d5") ? (body && '') : (typeof __fallow_m_c === "function" && __fallow_m_c("56f8f94c9f00a1d5"), (body ?? (typeof __fallow_m_a === "function" && __fallow_m_a("b7bd8e43d85c312f") ? ('fallow') : (typeof __fallow_m_c === "function" && __fallow_m_c("b7bd8e43d85c312f"), ('')))))));
+    return (typeof __fallow_m_a === "function" && __fallow_m_a("c233b9baf4bf46ad") ? (undefined) : (typeof __fallow_m_c === "function" && __fallow_m_c("c233b9baf4bf46ad"), (ok satisfies boolean)));
   }
 }

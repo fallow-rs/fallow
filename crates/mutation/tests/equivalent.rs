@@ -326,7 +326,7 @@ fn a_skipped_mutant_keeps_the_ids_of_its_duplicates() {
     assert_ne!(result.skipped[0].mutant.id, result.skipped[1].mutant.id);
     assert_eq!(
         ids(Operator::ArithmeticOperator),
-        ["37e0c1d711daffd1", "37d5c2808af6c09e"]
+        ["28e87249c24e2125", "e453be8006ef8818"]
     );
 }
 

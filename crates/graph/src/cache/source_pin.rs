@@ -30,7 +30,7 @@ use syn::{Attribute, Meta, Token};
 use super::GRAPH_CACHE_VERSION;
 
 /// The graph cache version and the source hash that it was decided for.
-const PIN: (u32, &str) = (4057, "9a4d936fb81d63a0");
+const PIN: (u32, &str) = (4058, "5936e5a8bbe4cdf9");
 
 #[test]
 #[cfg_attr(miri, ignore = "the filesystem is blocked by Miri isolation")]

@@ -1076,13 +1076,19 @@ mod tests {
 
     fn chain_receiver_path(links: usize) -> Option<(String, Span)> {
         let allocator = oxc_allocator::Allocator::default();
-        let source = format!("(a{});", ".b".repeat(links));
-        let parsed =
-            oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::ts()).parse();
-        let Some(Statement::ExpressionStatement(statement)) = parsed.program.body.first() else {
-            panic!("expected an expression statement");
-        };
-        receiver_path(&statement.expression)
+        let builder = oxc_ast::builder::AstBuilder::new_fresh(&allocator);
+        let mut expr = Expression::new_identifier(Span::new(1, 2), "a", &builder);
+        for _ in 0..links {
+            expr = Expression::new_static_member_expression(
+                Span::default(),
+                expr,
+                IdentifierName::new(Span::default(), "b", &builder),
+                false,
+                &builder,
+            );
+        }
+        let expr = Expression::new_parenthesized_expression(Span::default(), expr, &builder);
+        receiver_path(&expr)
     }
 
     #[test]

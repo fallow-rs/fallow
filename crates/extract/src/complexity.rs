@@ -798,6 +798,7 @@ impl<'ast> Visit<'ast> for ComplexityVisitor<'_> {
         if let Some(name) = prop.key.static_name() {
             self.pending_identity = Some(FunctionIdentity::public(name.text().into_owned()));
         }
+        self.split.own_name_method(&prop.value);
         walk::walk_object_method_property(self, prop);
         self.pending_identity = None;
     }
