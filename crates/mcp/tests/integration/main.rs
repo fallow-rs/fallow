@@ -8,10 +8,12 @@ mod cloud_runtime_context;
 mod code_mode_stop;
 mod code_mode_worker;
 mod consent_form;
+mod feedback_confirmation;
 mod in_process_telemetry;
 mod inspect_target_cloud;
 mod malformed_stdio;
 mod mutation_authored_overlay;
+mod remote_extends_gate;
 mod resources;
 mod signed_extensions;
 // The surface differential builds `file://` URIs from Unix paths.

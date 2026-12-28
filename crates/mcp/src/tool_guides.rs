@@ -519,7 +519,7 @@ pub static TOOL_GUIDES: std::sync::LazyLock<Vec<ToolGuide>> = std::sync::LazyLoc
         ),
         guide(
             "feedback",
-            "Review the preview first. Submission requires explicit confirmation and network access.",
+            "Review the preview first. Submission asks the user through form confirmation before creating a public issue. Clients without form confirmation receive new_issue_url and start no gh process.",
             &[],
         ),
     ])

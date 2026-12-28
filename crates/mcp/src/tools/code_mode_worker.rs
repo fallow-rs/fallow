@@ -266,6 +266,74 @@ pub struct HostAccess<'a> {
     pub roots: &'a RootScope,
     /// The tools that a host call may name.
     pub tools: &'a ServerScope,
+    /// Whether the server environment permits `allow_remote_extends: true`.
+    pub allow_remote_extends: bool,
+}
+
+/// Inputs for one concurrency-bounded Code Mode execution.
+pub struct CodeModeRun {
+    pub concurrency: std::sync::Arc<tokio::sync::Semaphore>,
+    pub worker: Option<CodeModeWorker>,
+    pub binary: String,
+    pub params: CodeExecuteParams,
+    pub request: Option<CancellationToken>,
+    pub roots: RootScope,
+    pub tools: ServerScope,
+    pub allow_remote_extends: bool,
+}
+
+/// Run [`execute_code_mode_isolated`] under the shared concurrency semaphore
+/// used by direct analysis tools, waiting up to the snippet's `timeout_ms` or
+/// request cancellation before starting the blocking worker.
+pub async fn run_code_mode_isolated_limited(
+    run: CodeModeRun,
+) -> Result<Result<String, String>, rmcp::ErrorData> {
+    let CodeModeRun {
+        concurrency,
+        worker,
+        binary,
+        params,
+        request,
+        roots,
+        tools,
+        allow_remote_extends,
+    } = run;
+    let limits = SnippetLimits::new(&params);
+    let wait_timeout = Duration::from_millis(limits.timeout_ms);
+    let permit = tokio::select! {
+        biased;
+        permit = concurrency.acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => {
+                return Err(rmcp::ErrorData::internal_error(
+                    "code_execute concurrency limiter closed".to_string(),
+                    None,
+                ));
+            }
+        },
+        () = tokio::time::sleep(wait_timeout) => {
+            return Ok(Err(limits.error(TIMED_OUT)));
+        }
+        () = super::super::cancellation::request_cancelled(request.as_ref()) => {
+            return Ok(Err(limits.error(CANCELLED_BY_CLIENT)));
+        }
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        execute_code_mode_isolated(
+            worker.as_ref(),
+            binary,
+            params,
+            request.as_ref(),
+            HostAccess {
+                roots: &roots,
+                tools: &tools,
+                allow_remote_extends,
+            },
+        )
+    })
+    .await
+    .map_err(|err| rmcp::ErrorData::internal_error(format!("code mode task failed: {err}"), None))
 }
 
 /// Run one Code Mode snippet in a snippet process and answer by the deadline.
@@ -613,6 +681,10 @@ impl ServerHost<'_> {
         let tool = CodeModeTool::resolve(name, params)?;
         if !self.access.tools.allows(tool.name()) {
             return Err(crate::scope::disabled_message(tool.name()));
+        }
+        if let Some(args) = params.as_object() {
+            crate::root_scope::check_remote_extends(args, self.access.allow_remote_extends)
+                .map_err(|refusal| refusal.host_call_error())?;
         }
         self.check_root(tool, params)?;
         if !matches!(tool, CodeModeTool::FallowExplain) {
@@ -991,6 +1063,7 @@ mod tests {
         HostAccess {
             roots: &RootScope::Any,
             tools: &ALL_TOOLS,
+            allow_remote_extends: false,
         }
     }
 

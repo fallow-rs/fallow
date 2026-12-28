@@ -25,19 +25,19 @@ use crate::params::{
 };
 use crate::routes::{Arguments, GROUPS, group};
 use crate::tools::{
-    analyze_call, architecture_call, duplication_call, execute_code_mode_isolated, health_call,
-    inspect_target, mutation_inspect_call, mutation_plan_call, request_cancellation,
+    ANALYSIS_CONCURRENCY, CodeModeRun, analyze_call, architecture_call, duplication_call,
+    health_call, inspect_target, mutation_inspect_call, mutation_plan_call, request_cancellation,
     resolve_cargo_fallow, run_analyze, run_architecture, run_audit, run_check_runtime_coverage,
-    run_decision_surface, run_explain, run_feature_flags, run_find_duplication,
-    run_find_similar_code, run_fix_apply_confirmed, run_fix_preview,
+    run_code_mode_isolated_limited, run_decision_surface, run_explain, run_feature_flags,
+    run_find_duplication, run_find_similar_code, run_fix_apply_confirmed, run_fix_preview,
     run_get_cloud_deployment_changes, run_get_cloud_review_packet, run_get_cloud_runtime_context,
     run_graph_query, run_guard, run_health, run_impact_closure, run_inspect_similar_code,
     run_list_boundaries, run_list_suppressions, run_mutation_inspect, run_mutation_plan,
     run_mutation_tasks, run_project_info, run_rust_call, run_security_candidates,
-    run_submit_feedback, run_symbol_impact, run_symbol_trace, run_trace_clone_tool,
+    run_submit_feedback_confirmed, run_symbol_impact, run_symbol_trace, run_trace_clone_tool,
     run_trace_dependency_tool, run_trace_error_tool, run_trace_export_tool, run_trace_file_tool,
     run_trace_import_path_tool, rust_manifest, track_call, unsupported_tool_body,
-    with_mixed_root_warning, with_request_cancellation,
+    with_call_concurrency, with_mixed_root_warning, with_request_cancellation,
 };
 
 mod rust_dispatch;
@@ -87,6 +87,10 @@ pub struct FallowMcp {
     roots: crate::root_scope::RootGuard,
     /// The tools that the server configuration enables.
     scope: crate::scope::ServerScope,
+    /// Shared concurrency limiter across direct typed calls and `code_execute`.
+    concurrency: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Whether the server environment permits `allow_remote_extends: true`.
+    allow_remote_extends: bool,
 }
 
 fn operation(request: &CallToolRequestParams) -> &'static str {
@@ -124,6 +128,12 @@ impl FallowMcp {
             code_mode_worker: crate::tools::CodeModeWorker::current(),
             roots: crate::root_scope::RootGuard::from_env(),
             scope,
+            concurrency: std::sync::Arc::clone(&ANALYSIS_CONCURRENCY),
+            allow_remote_extends: crate::root_scope::allows_remote_extends(
+                std::env::var(crate::root_scope::ALLOW_REMOTE_EXTENDS_ENV)
+                    .ok()
+                    .as_deref(),
+            ),
         }
     }
 
@@ -148,12 +158,15 @@ impl FallowMcp {
             Box::pin(async move {
                 let config = config_argument(&request);
                 let call = ToolCallContext::new(&server, request, context);
-                let work =
-                    with_request_cancellation(cancellation.clone(), server.tool_router.call(call));
+                let work = Box::pin(with_request_cancellation(
+                    cancellation.clone(),
+                    server.tool_router.call(call),
+                ));
+                let work = with_call_concurrency(std::sync::Arc::clone(&server.concurrency), work);
                 let work = crate::root_scope::with_call_scope(scope.clone(), work);
                 let work = crate::outside_config::with_redacted_config(config, &scope, work);
                 let work = track_call(&server.binary, &tool, operation, work);
-                crate::tasks::drive_task(task, &tool, cancellation, work).await
+                Box::pin(crate::tasks::drive_task(task, &tool, cancellation, work)).await
             })
         });
         CallToolResponse::Task(CreateTaskResult::new(task))
@@ -313,7 +326,6 @@ impl FallowMcp {
                     ("project", "info") => invoke!(project_info),
                     ("project", "boundaries") => invoke!(list_boundaries),
                     ("project", "suppressions") => invoke!(list_suppressions),
-                    ("feedback", "") => invoke!(submit_feedback),
                     _ => Ok(invalid("Unknown operation.")),
                 }
             })
@@ -579,12 +591,6 @@ impl FallowMcp {
     ) -> Result<CallToolResult, McpError> {
         run_list_suppressions(params.0).await
     }
-    async fn submit_feedback(
-        &self,
-        params: Parameters<crate::params::SubmitFeedbackParams>,
-    ) -> Result<CallToolResult, McpError> {
-        run_submit_feedback(&self.binary, params.0).await
-    }
 }
 fn dispatch_explain(args: &mut Arguments) -> Option<CallToolResult> {
     match (args.contains_key("rule"), args.remove("tool")) {
@@ -839,20 +845,19 @@ impl FallowMcp {
         let request = request_cancellation();
         let worker = self.code_mode_worker.clone();
         let tools = self.scope.clone();
-        tokio::task::spawn_blocking(move || {
-            execute_code_mode_isolated(
-                worker.as_ref(),
-                binary,
-                params,
-                request.as_ref(),
-                crate::tools::HostAccess {
-                    roots: &scope,
-                    tools: &tools,
-                },
-            )
-        })
+        let concurrency = std::sync::Arc::clone(&self.concurrency);
+        let allow_remote_extends = self.allow_remote_extends;
+        Box::pin(run_code_mode_isolated_limited(CodeModeRun {
+            concurrency,
+            worker,
+            binary,
+            params,
+            request,
+            roots: scope,
+            tools,
+            allow_remote_extends,
+        }))
         .await
-        .map_err(|err| McpError::internal_error(format!("code mode task failed: {err}"), None))
         .map(|result| match result {
             Ok(output) => CallToolResult::success(vec![ContentBlock::text(output)]),
             Err(output) => CallToolResult::error(vec![ContentBlock::text(output)]),
@@ -864,8 +869,22 @@ impl FallowMcp {
         destructive_hint = false,
         open_world_hint = true
     ))]
-    async fn feedback(&self, params: Parameters<Arguments>) -> Result<CallToolResult, McpError> {
-        self.dispatch("feedback", params.0).await
+    async fn feedback(
+        &self,
+        params: Parameters<crate::params::SubmitFeedbackParams>,
+        context: RequestContext<RoleServer>,
+        InputResponses(responses): InputResponses,
+        RequestState(state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
+        Box::pin(run_submit_feedback_confirmed(
+            &self.binary,
+            params.0,
+            &context,
+            responses.as_ref(),
+            state.as_deref(),
+            self.confirm_timeout,
+        ))
+        .await
     }
 }
 
@@ -1027,6 +1046,20 @@ impl ServerHandler for FallowMcp {
             crate::routes::drop_blank_scopes(args);
         }
         let operation = operation(&request);
+        if let Some(args) = request.arguments.as_ref()
+            && let Err(refusal) =
+                crate::root_scope::check_remote_extends(args, self.allow_remote_extends)
+        {
+            return track_call(
+                &self.binary,
+                &tool,
+                operation,
+                std::future::ready(Ok(CallToolResponse::Complete(CallToolResult::error(vec![
+                    ContentBlock::text(refusal.body()),
+                ])))),
+            )
+            .await;
+        }
         let scope = match self.check_project_paths(&request, &context).await {
             Ok(scope) => scope,
             Err(response) => {
@@ -1052,7 +1085,11 @@ impl ServerHandler for FallowMcp {
         let peer = context.peer.clone();
         let config = config_argument(&request);
         let call = ToolCallContext::new(self, request, context);
-        let work = with_request_cancellation(cancellation, self.tool_router.call(call));
+        let work = Box::pin(with_request_cancellation(
+            cancellation,
+            self.tool_router.call(call),
+        ));
+        let work = with_call_concurrency(std::sync::Arc::clone(&self.concurrency), work);
         let work = crate::root_scope::with_call_scope(scope.clone(), work);
         let work = crate::outside_config::with_redacted_config(config, &scope, work);
         let result = track_call(&self.binary, &tool, operation, work).await;
