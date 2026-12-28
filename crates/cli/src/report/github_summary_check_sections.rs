@@ -577,6 +577,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "unprovided-inject",
     ),
     (
+        "Writes outside a transaction",
+        "writes_outside_transaction",
+        "write-outside-transaction",
+    ),
+    (
         "Unused load data keys",
         "unused_load_data_keys",
         "unused-load-data-key",

@@ -181,6 +181,22 @@ expression: json_str
   },
   {
     "type": "issue",
+    "check_name": "fallow/write-outside-transaction",
+    "description": "`prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create`",
+    "categories": [
+      "Bug Risk"
+    ],
+    "severity": "minor",
+    "fingerprint": "99e894a469e2bad3",
+    "location": {
+      "path": "src/orders.ts",
+      "lines": {
+        "begin": 12
+      }
+    }
+  },
+  {
+    "type": "issue",
     "check_name": "fallow/unresolved-import",
     "description": "Import './missing-module' could not be resolved",
     "categories": [

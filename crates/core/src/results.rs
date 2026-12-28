@@ -14,6 +14,7 @@ pub use fallow_types::output_dead_code::{
     UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
     UnusedLoadDataKeyFinding, UnusedOptionalDependencyFinding, UnusedServerActionFinding,
     UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    WriteOutsideTransactionFinding,
 };
 pub use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -41,7 +42,7 @@ pub use fallow_types::results::{
     UnrenderedComponent, UnresolvedCatalogReference, UnresolvedImport, UnusedCatalogEntry,
     UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp,
     UnusedDependency, UnusedDependencyOverride, UnusedExport, UnusedFile, UnusedLoadDataKey,
-    UnusedMember, UnusedServerAction, UnusedSvelteEvent,
+    UnusedMember, UnusedServerAction, UnusedSvelteEvent, WriteOutsideTransaction,
 };
 pub use fallow_types::results::{
     CandidateArgument, ConstantParameter, ConstantParameterCallSite, ConstantParameterCandidates,

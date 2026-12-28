@@ -7,6 +7,7 @@ mod quality;
 pub mod security;
 mod structural;
 pub mod test_only_exports;
+mod transactions;
 mod unused;
 
 use rustc_hash::FxHashMap;
@@ -135,6 +136,7 @@ pub fn build_diagnostics(input: DiagnosticInput<'_>) -> FxHashMap<Uri, Vec<Diagn
     test_only_exports::push_unused_package_import_diagnostics(&mut map, results, &mut mapper);
     test_only_exports::push_missing_package_target_diagnostics(&mut map, results, &mut mapper);
     low_signal_tests::push_low_signal_test_diagnostics(&mut map, results, &mut mapper);
+    transactions::push_write_outside_transaction_diagnostics(&mut map, results, &mut mapper);
     absent_props::push_absent_prop_diagnostics(&mut map, results, &mut mapper);
     constant_parameters::push_constant_parameter_diagnostics(&mut map, results, &mut mapper);
     quality::push_duplicate_export_diagnostics(&mut map, results, &mut mapper);
@@ -575,6 +577,7 @@ mod severity_gate {
             mixed_client_server_barrels: _,
             misplaced_directives: _,
             unprovided_injects: _,
+            writes_outside_transaction: _,
             unrendered_components: _,
             unused_component_props: _,
             absent_component_props: _,
@@ -1418,6 +1421,25 @@ mod severity_gate {
                                 key_name: "ApiKey".to_string(),
                                 framework: "vue".to_string(),
                                 line: 1,
+                                col: 0,
+                            },
+                        ),
+                    );
+                }),
+            ),
+            (
+                "write-outside-transaction",
+                S::WARNING,
+                Box::new(|root, r| {
+                    r.writes_outside_transaction.push(
+                        crate::editor::editor_results::WriteOutsideTransactionFinding::with_actions(
+                            crate::editor::editor_results::WriteOutsideTransaction {
+                                path: root.join("orders.ts"),
+                                callee: "prisma.payment.create".to_string(),
+                                outer_client: "prisma".to_string(),
+                                transaction_client: Some("tx".to_string()),
+                                transaction_line: 1,
+                                line: 2,
                                 col: 0,
                             },
                         ),

@@ -1,0 +1,8 @@
+{
+  "name": "write-outside-transaction-example",
+  "private": true,
+  "main": "src/index.ts",
+  "dependencies": {
+    "@prisma/client": "^7.0.0"
+  }
+}

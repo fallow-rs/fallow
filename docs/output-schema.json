@@ -7050,6 +7050,10 @@
           "type": "integer",
           "description": "Vue/Svelte injects whose key is provided nowhere in the project."
         },
+        "writes_outside_transaction": {
+          "type": "integer",
+          "description": "Database writes in a transaction callback that use the outer client.\nOmitted when zero."
+        },
         "unrendered_components": {
           "type": "integer",
           "description": "Vue/Svelte components reachable but rendered nowhere in the project."
@@ -8176,6 +8180,13 @@
           },
           "description": "Vue `inject(KEY)` / Svelte `getContext(KEY)` calls whose symbol KEY is\nprovided nowhere in the project (the injected-never-provided dead-half).\nWrapped in [`UnprovidedInjectFinding`] so each entry carries a typed\n`actions` array natively. Default severity is `warn`."
         },
+        "writes_outside_transaction": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/WriteOutsideTransactionFinding"
+          },
+          "description": "Prisma or Drizzle writes in a transaction callback that use the client\nwhich opened the transaction, so they run outside it."
+        },
         "unrendered_components": {
           "type": "array",
           "items": {
@@ -8834,6 +8845,11 @@
           "type": "string",
           "const": "provide-inject",
           "description": "Add a provider for an injected key or remove the dead inject call\n(manual; used by unprovided-inject findings)."
+        },
+        {
+          "type": "string",
+          "const": "use-transaction-client",
+          "description": "Call the write on the transaction client, not on the outer client\n(manual; used by write-outside-transaction findings)."
         },
         {
           "type": "string",
@@ -56120,6 +56136,88 @@
       ],
       "description": "Whether this run still detects the mutants that the saved report detects."
     },
+    "WriteOutsideTransactionFinding": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file that contains the write."
+        },
+        "callee": {
+          "type": "string",
+          "description": "The write as the code names it, such as `prisma.payment.create`."
+        },
+        "outer_client": {
+          "type": "string",
+          "description": "The client that opened the transaction, such as `prisma`."
+        },
+        "transaction_client": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The callback parameter that holds the transaction client, such as `tx`.\nAbsent when the parameter is a destructuring pattern, or when another\nbinding hides its name at the write."
+        },
+        "transaction_line": {
+          "type": "integer",
+          "description": "1-based line number of the call that opens the transaction."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number of the write."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column offset of the write."
+        },
+        "finding_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a\n`~<k>` suffix when several findings of one type share an identity.\nLine and column are not inputs, so the id survives line shifts,\nreformats and reorders. A rename of the file or the symbol gives a\nnew id. Absent in output from older versions."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/FindingAction"
+          },
+          "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path. CI formats read it for the annotation, SARIF\nand CodeClimate level. Absent in output from older versions. Not\npart of the finding identity, baseline keys or fingerprints."
+        }
+      },
+      "required": [
+        "path",
+        "callee",
+        "outer_client",
+        "transaction_line",
+        "line",
+        "col",
+        "actions"
+      ],
+      "description": "Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is\nno safe auto-fix: a write that must survive a rollback uses the outer\nclient on purpose. The actions are a manual fix and a line suppression."
+    },
     "FindingLocation": {
       "type": "object",
       "properties": {
@@ -58623,6 +58721,73 @@
         "col"
       ],
       "description": "Wire-shape envelope for an [`UnprovidedInject`] finding. There is no safe\nauto-fix: the fix is binary but judgement-bearing (add a `provide` for the\nkey, or delete the dead inject). Actions are manual remediation guidance\nplus a line-level suppress."
+    },
+    "WriteOutsideTransactionFindingDetails": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file that contains the write."
+        },
+        "callee": {
+          "type": "string",
+          "description": "The write as the code names it, such as `prisma.payment.create`."
+        },
+        "outer_client": {
+          "type": "string",
+          "description": "The client that opened the transaction, such as `prisma`."
+        },
+        "transaction_client": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The callback parameter that holds the transaction client, such as `tx`.\nAbsent when the parameter is a destructuring pattern, or when another\nbinding hides its name at the write."
+        },
+        "transaction_line": {
+          "type": "integer",
+          "description": "1-based line number of the call that opens the transaction."
+        },
+        "line": {
+          "type": "integer",
+          "description": "1-based line number of the write."
+        },
+        "col": {
+          "type": "integer",
+          "description": "0-based byte column offset of the write."
+        },
+        "introduced": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AuditIntroduced"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set by the audit pass when this finding is introduced relative to\nthe merge-base."
+        },
+        "effective_severity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate severity of this finding after `rules` and `overrides[].rules`\nresolve for its path. CI formats read it for the annotation, SARIF\nand CodeClimate level. Absent in output from older versions. Not\npart of the finding identity, baseline keys or fingerprints."
+        }
+      },
+      "required": [
+        "path",
+        "callee",
+        "outer_client",
+        "transaction_line",
+        "line",
+        "col"
+      ],
+      "description": "Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is\nno safe auto-fix: a write that must survive a rollback uses the outer\nclient on purpose. The actions are a manual fix and a line suppression."
     },
     "UnrenderedComponentFindingDetails": {
       "type": "object",
@@ -61629,6 +61794,45 @@
             },
             "details": {
               "$ref": "#/definitions/UnprovidedInjectFindingDetails"
+            }
+          },
+          "required": [
+            "rule",
+            "finding_id",
+            "severity",
+            "location",
+            "actions",
+            "details"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "rule": {
+              "const": "write-outside-transaction"
+            },
+            "finding_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location": {
+              "$ref": "#/definitions/FindingLocation"
+            },
+            "severity": {
+              "$ref": "#/definitions/EffectiveSeverity"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/FindingAction"
+              },
+              "description": "Suggested next steps. Always emitted (possibly empty for\nforward-compat)."
+            },
+            "attribution": {
+              "type": "object"
+            },
+            "details": {
+              "$ref": "#/definitions/WriteOutsideTransactionFindingDetails"
             }
           },
           "required": [

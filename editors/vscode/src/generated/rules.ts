@@ -103,6 +103,7 @@ export const RULE_DEFAULTS = {
   "mixed-client-server-barrel": true,
   "misplaced-directive": true,
   "unprovided-inject": true,
+  "write-outside-transaction": true,
   "unrendered-component": true,
   "unused-component-prop": true,
   "absent-component-prop": true,
@@ -344,6 +345,10 @@ export const DIAGNOSTIC_CATEGORIES: ReadonlyArray<DiagnosticCategory> = [
   {
     "code": "unprovided-inject",
     "label": "Unprovided Injects"
+  },
+  {
+    "code": "write-outside-transaction",
+    "label": "Writes Outside a Transaction"
   },
   {
     "code": "unrendered-component",

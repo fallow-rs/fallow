@@ -142,7 +142,7 @@ pub mod editor_results {
         UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
         UnusedOptionalDependencyFinding, UnusedPackageImportFinding,
         UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
-        UnusedSvelteEventFinding, UnusedTypeFinding,
+        UnusedSvelteEventFinding, UnusedTypeFinding, WriteOutsideTransactionFinding,
     };
     pub use fallow_types::output_dead_code::{
         UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -174,6 +174,7 @@ pub mod editor_results {
         UnusedComponentEmit, UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp,
         UnusedDependency, UnusedDependencyOverride, UnusedExport, UnusedFile, UnusedLoadDataKey,
         UnusedMember, UnusedPackageImport, UnusedServerAction, UnusedSvelteEvent,
+        WriteOutsideTransaction,
     };
     pub use fallow_types::results::{
         ConstantParameter, ConstantParameterCallSite, ConstantParameterFinding,

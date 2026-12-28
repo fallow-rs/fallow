@@ -409,6 +409,14 @@ pub const CHECK_RULES: &[RuleDef] = &[
         docs_path: "rules/unprovided-inject",
     },
     RuleDef {
+        id: "fallow/write-outside-transaction",
+        category: "Policy",
+        name: "Writes outside a transaction",
+        short: "A database write in a transaction callback uses the outer client",
+        full: "A direct Prisma or Drizzle write in the callback of an interactive transaction uses the client that opened the transaction, not the transaction client. The write normally runs on another connection. It stays in the database when the transaction rolls back, and it can wait for a lock or for a free connection. Defaults to `warn`. Set the rule to `off`, for the project or in an override, when the project carries the transaction through `AsyncLocalStorage`: the outer client is then in the transaction. The rule skips a callback without a parameter, so it does not report a callback that forgets the transaction client completely. It also does not report reads, `db.execute(...)`, writes in nested functions such as `items.map(...)`, writes in functions that the callback calls, synchronous Drizzle callbacks, test files, or writes in a `catch` clause or before a `throw`. No finding is not proof that all writes are in the transaction. A Drizzle instance on one `pg` `Client` shares its connection with the transaction. Use the transaction client there too.",
+        docs_path: "rules/write-outside-transaction",
+    },
+    RuleDef {
         id: "fallow/unrendered-component",
         category: "Dead code",
         name: "Unrendered components",
@@ -961,6 +969,10 @@ fn architecture_rule_guide(id: &str) -> Option<RuleGuide> {
         "fallow/missing-suppression-reason" => RuleGuide {
             example: "`// fallow-ignore-next-line unused-export` omits a reason while `requireSuppressionReason` is enabled.",
             how_to_fix: "Add a short reason after the suppression token, or remove the suppression if it is unnecessary.",
+        },
+        "fallow/write-outside-transaction" => RuleGuide {
+            example: "`prisma.$transaction(async (tx) => { await tx.order.update(args); await prisma.payment.create({ data }); })` updates the order in the transaction, but creates the payment outside it.",
+            how_to_fix: "Call the write on the callback parameter, for example `tx.payment.create({ data })`. If the write must persist after a rollback, keep the outer client and add `// fallow-ignore-next-line write-outside-transaction` above the call. If the project carries the transaction through `AsyncLocalStorage`, set `\"write-outside-transaction\": \"off\"` in `rules` or in an override.",
         },
         _ => return None,
     })

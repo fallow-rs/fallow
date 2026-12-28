@@ -72,6 +72,7 @@ mod nesting;
 pub mod og_image;
 mod opaque_loads;
 pub mod orm_schema;
+mod outer_client_writes;
 mod parse;
 mod parse_degradation;
 mod parse_options;

@@ -180,6 +180,8 @@ selectors! {
             "Only report low-signal tests (enables this opt-in rule).",
         UnprovidedInjects unprovided_injects "unprovided-injects" false
             "Only report unprovided injects.",
+        WritesOutsideTransaction writes_outside_transaction "writes-outside-transaction" false
+            "Only report writes that run outside their transaction.",
         UnrenderedComponents unrendered_components "unrendered-components" false
             "Only report unrendered components.",
         UnusedComponentProps unused_component_props "unused-component-props" false
@@ -601,6 +603,10 @@ rules! {
     }
     UnprovidedInject = 127, "unprovided-inject", "Unprovided Injects", "framework" {
         selector: Some(Selector::UnprovidedInjects), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    WriteOutsideTransaction = 157, "write-outside-transaction", "Writes Outside a Transaction", "source" {
+        selector: Some(Selector::WritesOutsideTransaction), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnrenderedComponent = 128, "unrendered-component", "Unrendered Components", "framework" {

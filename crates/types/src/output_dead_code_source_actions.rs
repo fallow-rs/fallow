@@ -330,6 +330,21 @@ pub(super) fn unprovided_inject() -> Vec<FindingAction> {
     ]
 }
 
+pub(super) fn write_outside_transaction(write: &WriteOutsideTransaction) -> Vec<FindingAction> {
+    let description = write.replacement().map_or_else(
+        || "Name the callback parameter and call the write on it.".to_string(),
+        |replacement| format!("Call `{replacement}` instead of `{}`.", write.callee),
+    );
+    vec![
+        manual_framework_fix(
+            FixActionType::UseTransactionClient,
+            &description,
+            "Keep the outer client if this write must persist after a rollback, or if the project carries the transaction through AsyncLocalStorage. Then suppress the line.",
+        ),
+        suppress_line("// fallow-ignore-next-line write-outside-transaction"),
+    ]
+}
+
 pub(super) fn unused_server_action() -> Vec<FindingAction> {
     vec![
         manual_framework_fix(

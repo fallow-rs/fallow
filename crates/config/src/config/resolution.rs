@@ -200,8 +200,9 @@ pub struct ConfigOverride {
     /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
     /// `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
     /// `code-duplication` markers), `test-only-branch`, `test-only-export`,
-    /// `thin-wrapper` and `weakened-test`. The detector of each other rule does
-    /// not run, and fallow reports the entry as an `override-rule-ineffective`
+    /// `test-only-file`, `thin-wrapper`, `weakened-test` and
+    /// `write-outside-transaction`. The detector of each other rule does not
+    /// run, and fallow reports the entry as an `override-rule-ineffective`
     /// diagnostic.
     #[serde(default, deserialize_with = "super::rules::deserialize_override_rules")]
     pub rules: PartialRulesConfig,

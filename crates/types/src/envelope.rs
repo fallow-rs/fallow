@@ -188,6 +188,10 @@ pub struct CheckSummary {
     /// Vue/Svelte injects whose key is provided nowhere in the project.
     #[serde(default)]
     pub unprovided_injects: usize,
+    /// Database writes in a transaction callback that use the outer client.
+    /// Omitted when zero.
+    #[serde(default, skip_serializing_if = "zero_count")]
+    pub writes_outside_transaction: usize,
     /// Vue/Svelte components reachable but rendered nowhere in the project.
     #[serde(default)]
     pub unrendered_components: usize,

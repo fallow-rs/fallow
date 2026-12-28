@@ -3,10 +3,10 @@ source: crates/cli/tests/integration/snapshot_tests.rs
 expression: json_str
 ---
 {
-  "body": "### Fallow codebase report\n\n27 inline comments on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: 9abf4285c83485ee -->",
+  "body": "### Fallow codebase report\n\n28 inline comments on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: e05046fe82049319 -->",
   "summary": {
-    "body": "### Fallow codebase report\n\n27 inline comments on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: 9abf4285c83485ee -->",
-    "fingerprint": "9abf4285c83485ee"
+    "body": "### Fallow codebase report\n\n28 inline comments on the changed lines. Open the Changes tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: e05046fe82049319 -->",
+    "fingerprint": "e05046fe82049319"
   },
   "comments": [
     {
@@ -198,6 +198,16 @@ expression: json_str
         "new_line": 8
       },
       "fingerprint": "090d4d65832bf868"
+    },
+    {
+      "body": "**warning** [`fallow/write-outside-transaction`](https://fallow.tools/docs/rules/write-outside-transaction/): `prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create`\n\n<!-- fallow-fingerprint:v4: 99e894a469e2bad3 -->",
+      "position": {
+        "position_type": "text",
+        "old_path": "src/orders.ts",
+        "new_path": "src/orders.ts",
+        "new_line": 12
+      },
+      "fingerprint": "99e894a469e2bad3"
     },
     {
       "body": "**warning** [`fallow/unused-class-member`](https://fallow.tools/docs/rules/unused-class-member/): Class member `UserService.legacyMethod` is never referenced\n\n<!-- fallow-fingerprint:v4: 25579ea7b6940453 -->",

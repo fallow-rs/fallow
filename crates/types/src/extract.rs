@@ -887,8 +887,8 @@ pub struct DefaultImportWholeObjectUseFact {
 mod semantic;
 pub use semantic::{
     AsyncStaticFactoryFact, DecoratorMetadataReferenceFact, ExportedFactoryPassThroughFact,
-    ForwardOnlyImportBindingFact, SemanticFact, StaticFactoryReadFact, SvelteInstanceScriptFact,
-    WorkerScriptUrlFact,
+    ForwardOnlyImportBindingFact, OuterClientWriteFact, SemanticFact, StaticFactoryReadFact,
+    SvelteInstanceScriptFact, WorkerScriptUrlFact,
 };
 
 pub use crate::extract_namespace_member_uses::{HolderValueFact, NamespaceMemberUseFact};

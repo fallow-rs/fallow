@@ -360,6 +360,11 @@ where
                 .unprovided_injects
                 .push(item.clone());
         }
+        for item in &results.writes_outside_transaction {
+            self.entry_for_path(&item.write.path)
+                .writes_outside_transaction
+                .push(item.clone());
+        }
         for item in &results.unrendered_components {
             self.entry_for_path(&item.component.path)
                 .unrendered_components

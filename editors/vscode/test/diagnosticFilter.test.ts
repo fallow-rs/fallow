@@ -685,6 +685,7 @@ describe("DIAGNOSTIC_CATEGORIES", () => {
       "unused-component-emit",
       "unrendered-component",
       "unprovided-inject",
+      "write-outside-transaction",
       "invalid-client-export",
       "mixed-client-server-barrel",
       "misplaced-directive",

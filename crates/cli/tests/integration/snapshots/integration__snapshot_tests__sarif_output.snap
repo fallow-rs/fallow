@@ -521,6 +521,19 @@ expression: redact_sarif_version(&json_str)
               }
             },
             {
+              "id": "fallow/write-outside-transaction",
+              "shortDescription": {
+                "text": "A database write in a transaction callback uses the outer client"
+              },
+              "fullDescription": {
+                "text": "A direct Prisma or Drizzle write in the callback of an interactive transaction uses the client that opened the transaction, not the transaction client. The write normally runs on another connection. It stays in the database when the transaction rolls back, and it can wait for a lock or for a free connection. Defaults to `warn`. Set the rule to `off`, for the project or in an override, when the project carries the transaction through `AsyncLocalStorage`: the outer client is then in the transaction. The rule skips a callback without a parameter, so it does not report a callback that forgets the transaction client completely. It also does not report reads, `db.execute(...)`, writes in nested functions such as `items.map(...)`, writes in functions that the callback calls, synchronous Drizzle callbacks, test files, or writes in a `catch` clause or before a `throw`. No finding is not proof that all writes are in the transaction. A Drizzle instance on one `pg` `Client` shares its connection with the transaction. Use the transaction client there too."
+              },
+              "helpUri": "https://fallow.tools/docs/rules/write-outside-transaction/",
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            },
+            {
               "id": "fallow/unrendered-component",
               "shortDescription": {
                 "text": "A component is reachable through a barrel but rendered nowhere"
@@ -1107,6 +1120,30 @@ expression: redact_sarif_version(&json_str)
           "partialFingerprints": {
             "tools.fallow.fingerprint/v1": "1462113b4618dcc6",
             "primaryLocationLineHash/v1": "1462113b4618dcc6"
+          }
+        },
+        {
+          "ruleId": "fallow/write-outside-transaction",
+          "level": "warning",
+          "message": {
+            "text": "`prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create`"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 12,
+                  "startColumn": 11
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "tools.fallow.fingerprint/v1": "40c3ff5125e00097",
+            "primaryLocationLineHash/v1": "40c3ff5125e00097"
           }
         },
         {

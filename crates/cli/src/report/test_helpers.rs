@@ -10,6 +10,7 @@ use fallow_types::output_dead_code::{
     UnusedDevDependencyFinding, UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding,
     UnusedLoadDataKeyFinding, UnusedOptionalDependencyFinding, UnusedServerActionFinding,
     UnusedStoreMemberFinding, UnusedSvelteEventFinding, UnusedTypeFinding,
+    WriteOutsideTransactionFinding,
 };
 use fallow_types::results::*;
 
@@ -191,6 +192,18 @@ pub fn sample_results(root: &Path) -> AnalysisResults {
             line: 5,
             col: 2,
         }));
+    r.writes_outside_transaction
+        .push(WriteOutsideTransactionFinding::with_actions(
+            WriteOutsideTransaction {
+                path: root.join("src/orders.ts"),
+                callee: "prisma.payment.create".to_string(),
+                outer_client: "prisma".to_string(),
+                transaction_client: Some("tx".to_string()),
+                transaction_line: 10,
+                line: 12,
+                col: 10,
+            },
+        ));
     r.unrendered_components
         .push(UnrenderedComponentFinding::with_actions(
             UnrenderedComponent {

@@ -329,6 +329,7 @@ describe("runAnalysis retry backoff", () => {
       ["unproduced-catch-tag", ["unproduced_catch_tags"]],
       ["unrendered-component", ["unrendered_components"]],
       ["unprovided-inject", ["unprovided_injects"]],
+      ["write-outside-transaction", ["writes_outside_transaction"]],
       ["invalid-client-export", ["invalid_client_exports"]],
       ["mixed-client-server-barrel", ["mixed_client_server_barrels"]],
       ["misplaced-directive", ["misplaced_directives"]],

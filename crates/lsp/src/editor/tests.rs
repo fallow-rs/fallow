@@ -499,6 +499,7 @@ fn merge_results_covers_all_fields() {
     assert_eq!(target.route_collisions.len(), 1);
     assert_eq!(target.dynamic_segment_name_conflicts.len(), 1);
     assert_eq!(target.unprovided_injects.len(), 1);
+    assert_eq!(target.writes_outside_transaction.len(), 1);
     assert_eq!(target.unrendered_components.len(), 1);
     assert_eq!(target.unused_component_props.len(), 1);
     assert_eq!(
@@ -1076,6 +1077,19 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
                     key_name: "ApiKey".to_string(),
                     framework: "vue".to_string(),
                     line: 25,
+                    col: 0,
+                },
+            ),
+        ],
+        writes_outside_transaction: vec![
+            super::editor_results::WriteOutsideTransactionFinding::with_actions(
+                super::editor_results::WriteOutsideTransaction {
+                    path: "/orders.ts".into(),
+                    callee: "prisma.payment.create".to_string(),
+                    outer_client: "prisma".to_string(),
+                    transaction_client: Some("tx".to_string()),
+                    transaction_line: 1,
+                    line: 2,
                     col: 0,
                 },
             ),

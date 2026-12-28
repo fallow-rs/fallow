@@ -1290,6 +1290,11 @@ const AUDIT_COMPONENT_ROWS: &[AuditRowSpec] = &[
             markdown_table_text(s(it, "framework"))
         )
     }),
+    (
+        "Write outside a transaction",
+        "writes_outside_transaction",
+        |it| code_cell(it, "callee"),
+    ),
     ("Unused load data key", "unused_load_data_keys", |it| {
         code_cell(it, "key_name")
     }),

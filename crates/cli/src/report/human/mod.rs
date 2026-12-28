@@ -131,6 +131,17 @@ pub fn build_section_header(title: &str, count: usize, level: Level) -> String {
     }
 }
 
+/// The title in a line that [`build_section_header`] made, with or without color.
+fn section_header_title(line: &str) -> Option<&str> {
+    let (_, label) = line.split_once('\u{25cf}')?;
+    let (title, _) = label.split_once(" (")?;
+    let title = title
+        .rsplit_once('\u{1b}')
+        .and_then(|(_, styled)| styled.split_once('m'))
+        .map_or(title, |(_, text)| text);
+    Some(title.trim_start())
+}
+
 /// Section footer: description + docs URL (with anchor to specific section).
 fn section_footer_text(title: &str) -> Option<(&'static str, &'static str)> {
     section_dead_code_footer_text(title)
@@ -216,6 +227,10 @@ fn section_dead_code_footer_text(title: &str) -> Option<(&'static str, &'static 
         "Low-signal tests" => Some((
             "Tests with weak or noisy verification signal",
             "https://fallow.tools/docs/rules/low-signal-test/",
+        )),
+        "Writes outside a transaction" => Some((
+            "A database write in a transaction callback that uses the outer client, so a rollback does not undo it",
+            "https://fallow.tools/docs/rules/write-outside-transaction/",
         )),
         "Unused store members" => Some((
             "Store state or actions never accessed by any consumer",
@@ -429,6 +444,7 @@ fn section_finding_kind(title: &str) -> Option<Rule> {
         "Mixed client/server barrels" => Rule::MixedClientServerBarrel,
         "Misplaced directives" => Rule::MisplacedDirective,
         "Unprovided injects" => Rule::UnprovidedInject,
+        "Writes outside a transaction" => Rule::WriteOutsideTransaction,
         "Unrendered components" => Rule::UnrenderedComponent,
         "Unused component props" => Rule::UnusedComponentProp,
         "Prop drilling" => Rule::PropDrilling,
@@ -980,6 +996,7 @@ mod tests {
         "Mixed client/server barrels",
         "Misplaced directives",
         "Unprovided injects",
+        "Writes outside a transaction",
         "Unrendered components",
         "Unused component props",
         "Prop drilling",
@@ -1029,6 +1046,17 @@ mod tests {
                 is_file_level_only(rule),
                 registry_file_level,
                 "{title:?} token {rule:?}: is_file_level_only disagrees with registry suppress_file_level",
+            );
+        }
+    }
+
+    #[test]
+    fn explain_describes_every_dead_code_section() {
+        for &title in ALL_FOOTER_SECTION_TITLES {
+            assert!(
+                check::check_explain_for_header(&build_section_header(title, 1, Level::Warn))
+                    .is_some(),
+                "--explain has no description for {title:?}",
             );
         }
     }

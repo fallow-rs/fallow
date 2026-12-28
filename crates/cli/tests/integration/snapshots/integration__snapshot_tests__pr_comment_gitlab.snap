@@ -5,7 +5,7 @@ expression: output
 <!-- fallow-id: fallow-results -->
 ### Quality gate failed
 
-Fallow codebase report, 29 findings: 5 errors, 24 warnings.
+Fallow codebase report, 30 findings: 5 errors, 25 warnings.
 
 <details>
 <summary>Dead code (13)</summary>
@@ -59,12 +59,13 @@ Fallow codebase report, 29 findings: 5 errors, 24 warnings.
 </details>
 
 <details>
-<summary>Policy (2)</summary>
+<summary>Policy (3)</summary>
 
 | Severity | Rule | Location | Description |
 | --- | --- | --- | --- |
 | warning | [`fallow/mixed-client-server-barrel`](https://fallow.tools/docs/rules/mixed-client-server-barrel/) | `app/components/index.ts:2` | Barrel re-exports both a "use client" module (`./Button`) and a server-only module (`./fetchUser`); one import drags the other's directive across the boundary |
 | warning | [`fallow/invalid-client-export`](https://fallow.tools/docs/rules/invalid-client-export/) | `app/page.tsx:3` | Export `metadata` is not allowed in a "use client" file (Next.js server-only / route-config name) |
+| warning | [`fallow/write-outside-transaction`](https://fallow.tools/docs/rules/write-outside-transaction/) | `src/orders.ts:12` | `prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create` |
 
 </details>
 

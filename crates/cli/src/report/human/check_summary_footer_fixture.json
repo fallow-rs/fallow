@@ -42,6 +42,7 @@
   "invalid_client_exports": {"path": "/app/page.tsx", "export_name": "metadata", "directive": "use client", "line": 22, "col": 0, "actions": []},
   "mixed_client_server_barrels": {"path": "/app/components/index.ts", "client_origin": "./Button", "server_origin": "./fetchUser", "line": 23, "col": 0, "actions": []},
   "misplaced_directives": {"path": "/app/widget.tsx", "directive": "use client", "line": 24, "col": 0, "actions": []},
+  "writes_outside_transaction": {"path": "/orders.ts", "callee": "prisma.payment.create", "outer_client": "prisma", "transaction_client": "tx", "transaction_line": 10, "line": 12, "col": 4, "actions": []},
   "unprovided_injects": {"path": "/Comp.vue", "key_name": "ApiKey", "framework": "vue", "line": 25, "col": 0, "actions": []},
   "unrendered_components": {"path": "/Widget.vue", "component_name": "Widget", "framework": "vue", "line": 26, "col": 0, "actions": []},
   "route_collisions": {"path": "/app/(a)/about/page.tsx", "url": "/about", "conflicting_paths": ["/app/(b)/about/page.tsx"], "line": 1, "col": 0, "actions": []},

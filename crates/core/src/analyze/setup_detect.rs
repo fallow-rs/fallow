@@ -154,6 +154,8 @@ pub(super) fn run_setup_and_detect(input: &SetupAndDetectInput<'_, '_>) -> Setup
         package_imports::run_missing_package_target_detector(detector_input);
     results.low_signal_tests =
         super::low_signal_tests::run_low_signal_test_detector(detector_input);
+    results.writes_outside_transaction =
+        super::write_outside_transaction::run_write_outside_transaction_detector(detector_input);
     semantic_scope::attach(&mut results, input.graph, input.config, plugin_result);
     results.analysis_dependency_credits = analysis_credits;
     SetupAndDetectOutput {

@@ -792,6 +792,9 @@ fallow_types::flag_set! {
         /// binding was used as a whole value (passed / returned). Forces the
         /// `unused-svelte-event` detector to abstain on the whole component.
         HAS_DYNAMIC_DISPATCH,
+        /// `true` when a call opens a database transaction with an inline
+        /// callback. Gates the outer client write pass.
+        HAS_TRANSACTION_CALLBACK,
     }
 }
 

@@ -1530,6 +1530,16 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
         ],
     },
     RuleExample {
+        rule: "write-outside-transaction",
+        args: &[],
+        anchor: ExampleAnchor::Line,
+        base: &[],
+        files: &[
+            file!("write-outside-transaction", "files", "package.json", true),
+            file!("write-outside-transaction", "files", "src/index.ts", false),
+        ],
+    },
+    RuleExample {
         rule: "xpath-injection",
         args: &[],
         anchor: ExampleAnchor::Line,

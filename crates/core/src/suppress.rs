@@ -1104,6 +1104,7 @@ mod tests {
             Rule::TestOnlyFile,
             Rule::LowSignalTest,
             Rule::UnprovidedInject,
+            Rule::WriteOutsideTransaction,
             Rule::UnresolvedImport,
             Rule::DuplicateExport,
             Rule::DuplicateExportAlias,

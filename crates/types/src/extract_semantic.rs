@@ -185,6 +185,28 @@ pub enum SemanticFact {
     /// `export interface` declarations.
     /// Appended because bitcode encodes enum variants by ordinal.
     TypeOnlyNamespaceExport(u32),
+    /// A database write in a transaction callback that uses the client which
+    /// opened the transaction, not the client of the transaction.
+    /// Appended because bitcode encodes enum variants by ordinal.
+    OuterClientWrite(Box<OuterClientWriteFact>),
+}
+
+/// A write that runs outside the transaction whose callback contains it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, bitcode::Encode, bitcode::Decode)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct OuterClientWriteFact {
+    /// Byte offset of the start of the write call.
+    pub span_start: u32,
+    /// Byte offset of the start of the call that opens the transaction.
+    pub transaction_start: u32,
+    /// The static path of the write, such as `prisma.payment.create`.
+    pub callee: String,
+    /// The client that opened the transaction, such as `prisma`.
+    pub outer_client: String,
+    /// The name of the callback parameter, such as `tx`. `None` when the
+    /// parameter is a destructuring pattern, or when another binding hides its
+    /// name at the write.
+    pub transaction_client: Option<String>,
 }
 
 /// The byte range of the instance script of a Svelte component.

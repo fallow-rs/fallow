@@ -4,10 +4,10 @@ expression: json_str
 ---
 {
   "event": "COMMENT",
-  "body": "### Fallow codebase report\n\n27 inline comments on the changed lines. Open the Files changed tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: bcb4807a4a01a634 -->",
+  "body": "### Fallow codebase report\n\n28 inline comments on the changed lines. Open the Files changed tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: 64f91cb4e5b1f2df -->",
   "summary": {
-    "body": "### Fallow codebase report\n\n27 inline comments on the changed lines. Open the Files changed tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: bcb4807a4a01a634 -->",
-    "fingerprint": "bcb4807a4a01a634"
+    "body": "### Fallow codebase report\n\n28 inline comments on the changed lines. Open the Files changed tab to review.\n\n<!-- fallow-review -->\n\n<!-- fallow-fingerprint:v4: 64f91cb4e5b1f2df -->",
+    "fingerprint": "64f91cb4e5b1f2df"
   },
   "comments": [
     {
@@ -142,6 +142,13 @@ expression: json_str
       "side": "RIGHT",
       "body": "**warning** [`fallow/unused-enum-member`](https://fallow.tools/docs/rules/unused-enum-member/): Enum member `Status.Deprecated` is never referenced\n\n<!-- fallow-fingerprint:v4: 090d4d65832bf868 -->",
       "fingerprint": "090d4d65832bf868"
+    },
+    {
+      "path": "src/orders.ts",
+      "line": 12,
+      "side": "RIGHT",
+      "body": "**warning** [`fallow/write-outside-transaction`](https://fallow.tools/docs/rules/write-outside-transaction/): `prisma.payment.create` runs outside the transaction from line 10; use `tx.payment.create`\n\n<!-- fallow-fingerprint:v4: 99e894a469e2bad3 -->",
+      "fingerprint": "99e894a469e2bad3"
     },
     {
       "path": "src/service.ts",

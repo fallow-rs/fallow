@@ -36,6 +36,7 @@ fn action_type(action: &FindingAction) -> &'static str {
             FixActionType::HoistDirective => "hoist-directive",
             FixActionType::WireServerAction => "wire-server-action",
             FixActionType::ProvideInject => "provide-inject",
+            FixActionType::UseTransactionClient => "use-transaction-client",
             FixActionType::UseLoadData => "use-load-data",
             FixActionType::RenderComponent => "render-component",
             FixActionType::UseComponentProp => "use-component-prop",
@@ -188,6 +189,29 @@ fn unprovided_inject_primary_action_is_provide_inject() {
         &finding.actions,
         "provide-inject",
         "// fallow-ignore-next-line unprovided-inject",
+    );
+}
+
+#[test]
+fn write_outside_transaction_primary_action_is_use_transaction_client() {
+    let finding = WriteOutsideTransactionFinding::with_actions(WriteOutsideTransaction {
+        path: PathBuf::from("src/orders.ts"),
+        callee: "this.prisma.payment.create".to_string(),
+        outer_client: "this.prisma".to_string(),
+        transaction_client: Some("tx".to_string()),
+        transaction_line: 5,
+        line: 7,
+        col: 12,
+    });
+
+    assert_eq!(
+        finding.write.replacement().as_deref(),
+        Some("tx.payment.create")
+    );
+    assert_manual_fix_then_suppress(
+        &finding.actions,
+        "use-transaction-client",
+        "// fallow-ignore-next-line write-outside-transaction",
     );
 }
 

@@ -37,6 +37,7 @@ invalid-client-export
 mixed-client-server-barrel
 misplaced-directive
 unprovided-inject
+write-outside-transaction
 unrendered-component
 unused-component-prop
 absent-component-prop

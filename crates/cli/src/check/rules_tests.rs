@@ -236,6 +236,7 @@ fn apply_rules_all_off_clears_everything() {
         low_signal_tests: Severity::Off,
         unused_store_members: Severity::Off,
         unprovided_injects: Severity::Off,
+        writes_outside_transaction: Severity::Off,
         unrendered_components: Severity::Off,
         unused_component_props: Severity::Off,
         absent_component_props: Severity::Off,

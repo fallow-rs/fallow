@@ -434,6 +434,17 @@ pub const FINDING_RESULT_META: &[FindingResultMeta] = &[
         counts_in_total: true,
     },
     FindingResultMeta {
+        code: "write-outside-transaction",
+        sarif_description: "A database write in a transaction callback uses the outer client",
+        meta_description: "A Prisma or Drizzle write in a transaction callback uses the client that opened the transaction, so it runs outside that transaction.",
+        meta_docs_path: "rules/write-outside-transaction",
+        meta_name: "Writes outside a transaction",
+        summary_label: "Writes outside a transaction",
+        docs_anchor: "writes-outside-a-transaction",
+        result_key: "writes_outside_transaction",
+        counts_in_total: true,
+    },
+    FindingResultMeta {
         code: "unrendered-component",
         sarif_description: "A Vue / Svelte component is reachable through a barrel but rendered nowhere",
         meta_description: "A Vue or Svelte single-file component is reachable through the graph but rendered nowhere in the project.",

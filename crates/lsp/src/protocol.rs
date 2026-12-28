@@ -73,6 +73,8 @@ pub struct AnalysisCompleteParams {
     pub low_signal_tests: usize,
     pub unused_store_members: usize,
     pub unprovided_injects: usize,
+    #[serde(default)]
+    pub writes_outside_transaction: usize,
     pub unrendered_components: usize,
     pub unused_component_props: usize,
     #[serde(default)]
@@ -195,6 +197,7 @@ pub fn analysis_complete_params(input: AnalysisCompleteInput<'_>) -> AnalysisCom
         low_signal_tests: results.low_signal_tests.len(),
         unused_store_members: results.unused_store_members.len(),
         unprovided_injects: results.unprovided_injects.len(),
+        writes_outside_transaction: results.writes_outside_transaction.len(),
         unrendered_components: results.unrendered_components.len(),
         unused_component_props: results.unused_component_props.len(),
         absent_component_props: results.absent_component_props.len(),

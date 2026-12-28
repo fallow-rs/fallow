@@ -23,7 +23,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     GroupedByFileInput, MAX_FLAT_ITEMS, build_grouped_by_file, build_section_header, format_path,
     print_explain_tip_if_tty, push_section_footer_rollup, push_section_footer_with_count,
-    push_section_footer_with_fixability, report_line,
+    push_section_footer_with_fixability, report_line, section_finding_kind, section_header_title,
 };
 use crate::report::ArchitectureLayout;
 use crate::report::grouping::OwnershipResolver;
@@ -491,18 +491,12 @@ fn inject_explain_blocks(lines: Vec<String>) -> Vec<String> {
     out
 }
 
-fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleDef> {
+pub(super) fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleDef> {
+    if let Some(rule) = section_header_title(line).and_then(section_finding_kind) {
+        return crate::explain::rule_by_token(rule.descriptor().code);
+    }
+    // These sections have no entry in `section_finding_kind`.
     let mappings = [
-        ("Unused files", "fallow/unused-file"),
-        ("Unused exports", "fallow/unused-export"),
-        ("Unused type exports", "fallow/unused-type"),
-        ("Private type leaks", "fallow/private-type-leak"),
-        (
-            "Deprecated exports in use",
-            "fallow/deprecated-export-in-use",
-        ),
-        ("Unused dependencies", "fallow/unused-dependency"),
-        ("Unused devDependencies", "fallow/unused-dev-dependency"),
         (
             "Unused optionalDependencies",
             "fallow/unused-optional-dependency",
@@ -516,51 +510,15 @@ fn check_explain_for_header(line: &str) -> Option<&'static crate::explain::RuleD
             "Dev dependencies used in production",
             "fallow/dev-dependency-in-production",
         ),
-        ("Unused enum members", "fallow/unused-enum-member"),
-        ("Unused class members", "fallow/unused-class-member"),
-        ("Unused namespace members", "fallow/unused-namespace-member"),
-        (
-            "Unused protected class members",
-            "fallow/unused-protected-class-member",
-        ),
-        ("Namespace escapes", "fallow/namespace-escape"),
-        ("Unused store members", "fallow/unused-store-member"),
-        ("Unresolved imports", "fallow/unresolved-import"),
-        ("Unlisted dependencies", "fallow/unlisted-dependency"),
         ("Unlisted binaries", "fallow/unlisted-binary"),
-        ("Duplicate exports", "fallow/duplicate-export"),
-        ("Circular dependencies", "fallow/circular-dependency"),
         ("Re-Export Cycles", "fallow/re-export-cycle"),
-        ("Package cycles", "fallow/package-cycle"),
-        ("Boundary violations", "fallow/boundary-violation"),
         ("Policy violations", "fallow/policy-violation"),
         ("Stale suppressions", "fallow/stale-suppression"),
         (
             "Missing suppression reasons",
             "fallow/missing-suppression-reason",
         ),
-        ("Unused catalog entries", "fallow/unused-catalog-entry"),
         ("Empty catalog groups", "fallow/empty-catalog-group"),
-        (
-            "Unresolved catalog references",
-            "fallow/unresolved-catalog-reference",
-        ),
-        (
-            "Unused dependency overrides",
-            "fallow/unused-dependency-override",
-        ),
-        (
-            "Misconfigured dependency overrides",
-            "fallow/misconfigured-dependency-override",
-        ),
-        ("Invalid client exports", "fallow/invalid-client-export"),
-        (
-            "Mixed client/server barrels",
-            "fallow/mixed-client-server-barrel",
-        ),
-        ("Unprovided injects", "fallow/unprovided-inject"),
-        ("Unrendered components", "fallow/unrendered-component"),
-        ("Misplaced directives", "fallow/misplaced-directive"),
     ];
     let (_, rule_id) = mappings
         .iter()

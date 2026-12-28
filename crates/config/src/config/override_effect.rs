@@ -143,6 +143,7 @@ const OVERRIDE_EFFECTS: &[(OverrideEffect, &[Rule])] = &[
             Rule::TestOnlyFile,
             Rule::ThinWrapper,
             Rule::WeakenedTest,
+            Rule::WriteOutsideTransaction,
         ],
     ),
 ];

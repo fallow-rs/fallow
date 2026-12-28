@@ -55,11 +55,8 @@ impl AnalysisResults {
     pub fn sort_with<'a>(&'a mut self, runner: impl FnOnce(Vec<SortTask<'a>>)) {
         let mut tasks = Vec::new();
 
-        push_task_if_nonempty(
-            &mut tasks,
-            &mut self.semantic_framework_contracts,
-            |contracts| contracts.sort(),
-        );
+        let contracts = &mut self.semantic_framework_contracts;
+        push_task_if_nonempty(&mut tasks, contracts, |rows| rows.sort());
         push_declaration_tasks(
             &mut tasks,
             &mut self.unused_files,
@@ -93,6 +90,7 @@ impl AnalysisResults {
             &mut self.mixed_client_server_barrels,
             &mut self.misplaced_directives,
             &mut self.unprovided_injects,
+            &mut self.writes_outside_transaction,
             &mut self.unrendered_components,
             &mut self.route_collisions,
             &mut self.dynamic_segment_name_conflicts,
@@ -359,6 +357,7 @@ fn push_framework_tasks<'a>(
     mixed_client_server_barrels: &'a mut [super::MixedClientServerBarrelFinding],
     misplaced_directives: &'a mut [super::MisplacedDirectiveFinding],
     unprovided_injects: &'a mut [super::UnprovidedInjectFinding],
+    writes_outside_transaction: &'a mut [super::WriteOutsideTransactionFinding],
     unrendered_components: &'a mut [super::UnrenderedComponentFinding],
     route_collisions: &'a mut [super::RouteCollisionFinding],
     dynamic_segment_name_conflicts: &'a mut [super::DynamicSegmentNameConflictFinding],
@@ -385,6 +384,12 @@ fn push_framework_tasks<'a>(
             .then(a.inject.line.cmp(&b.inject.line))
             .then(a.inject.col.cmp(&b.inject.col))
             .then(a.inject.key_name.cmp(&b.inject.key_name))
+    });
+    push_sort_if_needed(tasks, writes_outside_transaction, |a, b| {
+        cmp_paths(&a.write.path, &b.write.path)
+            .then(a.write.line.cmp(&b.write.line))
+            .then(a.write.col.cmp(&b.write.col))
+            .then(a.write.callee.cmp(&b.write.callee))
     });
     push_sort_if_needed(tasks, unrendered_components, |a, b| {
         cmp_paths(&a.component.path, &b.component.path)

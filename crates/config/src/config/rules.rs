@@ -246,6 +246,19 @@ pub struct RulesConfig {
     /// outside component trees.
     #[serde(default = "Severity::default_warn", rename = "unprovided-inject")]
     pub unprovided_injects: Severity,
+    /// Prisma or Drizzle writes in a transaction callback that use the client
+    /// which opened the transaction, not the transaction client. Such a write
+    /// normally runs on another connection, so a rollback does not undo it.
+    ///
+    /// Defaults to `warn` because a write can use the outer client on purpose,
+    /// for example a record that must stay after a rollback. Set it to `off`
+    /// when the project carries the transaction through `AsyncLocalStorage`,
+    /// because the outer client is then in the transaction.
+    #[serde(
+        default = "Severity::default_warn",
+        rename = "write-outside-transaction"
+    )]
+    pub writes_outside_transaction: Severity,
     /// Reachable Vue, Svelte, or Astro single-file components, Angular
     /// components, or Lit elements that are never rendered anywhere in the
     /// project.
@@ -755,6 +768,7 @@ impl Default for RulesConfig {
             low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
+            writes_outside_transaction: Severity::Warn,
             unrendered_components: Severity::Warn,
             unused_component_props: Severity::Warn,
             absent_component_props: Severity::Off,
@@ -897,6 +911,7 @@ rule_severities! {
     Rule::LowSignalTest => low_signal_tests,
     Rule::UnusedStoreMember => unused_store_members,
     Rule::UnprovidedInject => unprovided_injects,
+    Rule::WriteOutsideTransaction => writes_outside_transaction,
     Rule::UnresolvedImport => unresolved_imports,
     Rule::UnlistedDependency => unlisted_dependencies,
     Rule::UnlistedBinary => unlisted_binaries,
@@ -1081,6 +1096,7 @@ impl RulesConfig {
                 low_signal_tests,
                 unused_store_members,
                 unprovided_injects,
+                writes_outside_transaction,
                 unrendered_components,
                 unused_component_props,
                 absent_component_props,
@@ -1442,6 +1458,13 @@ pub struct PartialRulesConfig {
         rename = "unprovided-inject"
     )]
     pub unprovided_injects: Option<Severity>,
+    /// Override severity for `write-outside-transaction` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "write-outside-transaction"
+    )]
+    pub writes_outside_transaction: Option<Severity>,
     /// Override severity for `unrendered-component` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

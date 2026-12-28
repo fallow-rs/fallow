@@ -717,6 +717,12 @@
       "seed": "Type export is never imported"
     },
     {
+      "section": "flags:dead-code-filters",
+      "row": "write-outside-transaction",
+      "column": "Description",
+      "seed": "A database write in a transaction callback uses the outer client"
+    },
+    {
       "section": "mcp-resources",
       "row": "fallow://explain",
       "column": "Description",
@@ -1687,6 +1693,12 @@
       "row": "world-writable-permission",
       "column": "Description",
       "seed": "Catalogue security candidate for CWE-732"
+    },
+    {
+      "section": "rules",
+      "row": "write-outside-transaction",
+      "column": "Description",
+      "seed": "A database write in a transaction callback uses the outer client; Checks Prisma and Drizzle transaction callbacks. Test files are skipped. Set the rule to off when the project carries the transaction through AsyncLocalStorage."
     },
     {
       "section": "rules",

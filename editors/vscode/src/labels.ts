@@ -40,6 +40,7 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "unproduced-catch-tag": "unproduced-catch-tag",
   "unrendered-component": "unrendered-component",
   "unprovided-inject": "unprovided-inject",
+  "write-outside-transaction": "write-outside-transaction",
   "invalid-client-export": "invalid-client-export",
   "mixed-client-server-barrel": "mixed-client-server-barrel",
   "misplaced-directive": "misplaced-directive",

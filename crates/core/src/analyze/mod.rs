@@ -78,6 +78,7 @@ mod unused_server_action;
 mod unused_svelte_event;
 mod unused_type_findings;
 mod workspace_index;
+mod write_outside_transaction;
 use workspace_index::source_walked_workspaces_for_graph as walked_workspaces;
 
 mod member_detectors;

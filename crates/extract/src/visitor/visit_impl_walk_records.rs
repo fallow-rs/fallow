@@ -106,6 +106,9 @@ impl<'a> ModuleInfoExtractor {
         self.record_imported_call_site(expr);
         self.record_this_binding_call(expr);
         self.record_mobx_annotation_members(expr);
+        if crate::outer_client_writes::is_transaction_callback(expr) {
+            self.flags.insert(VisitorFlags::HAS_TRANSACTION_CALLBACK);
+        }
     }
 
     /// Record the facts of an assignment before the walk visits its children.

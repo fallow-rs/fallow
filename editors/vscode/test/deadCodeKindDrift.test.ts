@@ -341,6 +341,18 @@ const DEAD_CODE_WIRING = {
     category: "unprovided-inject",
     finding: { ...loc, key_name: "theme", actions: [] },
   },
+  "write-outside-transaction": {
+    field: "writes_outside_transaction",
+    category: "write-outside-transaction",
+    finding: {
+      ...loc,
+      callee: "prisma.payment.create",
+      outer_client: "prisma",
+      transaction_client: "tx",
+      transaction_line: 1,
+      actions: [],
+    },
+  },
   "invalid-client-export": {
     field: "invalid_client_exports",
     category: "invalid-client-export",

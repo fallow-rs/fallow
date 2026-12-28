@@ -26,6 +26,7 @@ use crate::results::{
     UnusedComponentInput, UnusedComponentOutput, UnusedComponentProp, UnusedDependency,
     UnusedDependencyOverride, UnusedEffectLayer, UnusedExport, UnusedFile, UnusedLoadDataKey,
     UnusedMember, UnusedServerAction, UnusedSvelteEvent, UnusedTaggedError,
+    WriteOutsideTransaction,
 };
 use crate::semantic::{
     SemanticCandidateDecision, SemanticCandidateDecisionKind, SemanticCompleteness,
@@ -561,6 +562,14 @@ findings! {
         /// The underlying finding.
         pub inject: UnprovidedInject,
     } => source_actions::unprovided_inject();
+
+    /// Wire-shape envelope for a [`WriteOutsideTransaction`] finding. There is
+    /// no safe auto-fix: a write that must survive a rollback uses the outer
+    /// client on purpose. The actions are a manual fix and a line suppression.
+    WriteOutsideTransactionFinding {
+        /// The underlying finding.
+        pub write: WriteOutsideTransaction,
+    } => source_actions::write_outside_transaction(&write);
 
     /// Wire-shape envelope for an [`UnusedServerAction`] finding. There is no safe
     /// auto-fix: the fix is binary but judgement-bearing (wire the action up to a

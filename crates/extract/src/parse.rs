@@ -896,6 +896,7 @@ pub struct SemanticUsage {
     pub(crate) component_contracts: fallow_types::extract::ComponentContractFacts,
     pub(crate) effect_facts: Option<Box<fallow_types::extract::EffectFacts>>,
     shared_state: crate::shared_state::AccessFacts,
+    outer_client_writes: Vec<fallow_types::extract::OuterClientWriteFact>,
     function_contracts: fallow_types::extract::FunctionContractFacts,
     /// Whether the run reads the test facts and the file uses a test function.
     has_tests: bool,
@@ -954,6 +955,8 @@ fallow_types::flag_set! {
         /// Whether the walk recorded CommonJS facts that a local `exports` or
         /// `module` binding can shadow.
         CJS_ROOTS,
+        /// Whether a call opens a database transaction with an inline callback.
+        TRANSACTION_CALLBACK,
     }
 }
 
@@ -1192,6 +1195,11 @@ fn compute_semantic_usage_with_candidates(
         },
         effect_facts: crate::effect_facts::collect(&semantic, program, imports, exports),
         shared_state: crate::shared_state::collect(&semantic, imports, candidates.mode),
+        outer_client_writes: if flags.contains(CandidateFlags::TRANSACTION_CALLBACK) {
+            crate::outer_client_writes::collect(scoping, program)
+        } else {
+            Vec::new()
+        },
         cjs_shadowed_root_spans: cjs_roots::shadowed_spans(
             &semantic,
             flags.contains(CandidateFlags::CJS_ROOTS),

@@ -34,6 +34,17 @@ impl ModuleInfoExtractor {
         self.semantic_facts
             .extend(facts.into_iter().map(SemanticFact::SharedState));
     }
+    pub(crate) fn push_outer_client_writes(
+        &mut self,
+        writes: Vec<fallow_types::extract::OuterClientWriteFact>,
+    ) {
+        self.semantic_facts.extend(
+            writes
+                .into_iter()
+                .map(|write| SemanticFact::OuterClientWrite(Box::new(write))),
+        );
+    }
+
     pub(super) fn append_shared_state_imports(&mut self, mut other: Self) {
         let start = self.imports.len();
         other.rebase_shared_state(start as u32);

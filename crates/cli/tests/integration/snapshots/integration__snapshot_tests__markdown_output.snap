@@ -2,7 +2,7 @@
 source: crates/cli/tests/integration/snapshot_tests.rs
 expression: output
 ---
-## Fallow: 28 findings found
+## Fallow: 29 findings found
 
 ### Unused files (1)
 
@@ -85,6 +85,10 @@ expression: output
 ### Unprovided injects (1)
 
 - `src/useTheme.ts`:5 `THEME_KEY` has no matching provide(`THEME_KEY`) in this project; at runtime it returns undefined
+
+### Writes outside a transaction (1)
+
+- `src/orders.ts`:12 `prisma.payment.create` runs outside the transaction from line 10 (use `tx.payment.create`)
 
 ### Unused component inputs (1)
 

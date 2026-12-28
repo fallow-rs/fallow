@@ -139,6 +139,7 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
         mixed_client_server_barrels,
         misplaced_directives,
         unprovided_injects,
+        writes_outside_transaction,
         unrendered_components,
         route_collisions,
         dynamic_segment_name_conflicts,
@@ -238,6 +239,9 @@ pub fn retain_in_scope(results: &mut AnalysisResults, scope: &impl ResultScope) 
 
     retain_lines(unprovided_injects, scope, |f| {
         (&f.inject.path, f.inject.line)
+    });
+    retain_lines(writes_outside_transaction, scope, |f| {
+        (&f.write.path, f.write.line)
     });
     retain_lines(unrendered_components, scope, |f| {
         (&f.component.path, f.component.line)

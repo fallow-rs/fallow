@@ -114,7 +114,7 @@ pub(super) fn test_only_export_results(root: &Path) -> AnalysisResults {
     results
 }
 
-pub(super) fn low_signal_test_results(root: &Path) -> AnalysisResults {
+pub(super) fn low_signal_test_and_transaction_results(root: &Path) -> AnalysisResults {
     let mut results = AnalysisResults::default();
     results.low_signal_tests.push(
         fallow_types::output_dead_code::LowSignalTestFinding::with_actions(
@@ -133,16 +133,34 @@ pub(super) fn low_signal_test_results(root: &Path) -> AnalysisResults {
             },
         ),
     );
+    results.writes_outside_transaction.push(
+        fallow_types::output_dead_code::WriteOutsideTransactionFinding::with_actions(
+            fallow_types::results::WriteOutsideTransaction {
+                path: root.join("src/orders.ts"),
+                callee: "prisma.payment.create".to_string(),
+                outer_client: "prisma".to_string(),
+                transaction_client: Some("tx".to_string()),
+                transaction_line: 10,
+                line: 12,
+                col: 4,
+            },
+        ),
+    );
     results
 }
 
 #[test]
-fn dead_code_keys_cover_low_signal_test() {
+fn dead_code_keys_cover_low_signal_test_and_transaction() {
     let root = root();
-    let keys = dead_code_keys(&low_signal_test_results(&root), &root);
+    let keys = dead_code_keys(&low_signal_test_and_transaction_results(&root), &root);
     assert!(
         keys.iter()
             .any(|key| key.starts_with("low-signal-test:src/price.test.ts:")),
+        "{keys:?}"
+    );
+    assert!(
+        keys.iter()
+            .any(|key| key.starts_with("write-outside-transaction:src/orders.ts:")),
         "{keys:?}"
     );
 }

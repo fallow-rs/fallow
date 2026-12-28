@@ -63,6 +63,7 @@ macro_rules! with_baseline_fields {
             missing_package_targets,
             low_signal_tests,
             unprovided_injects,
+            writes_outside_transaction,
             unrendered_components,
             unused_component_props,
             absent_component_props,
@@ -317,6 +318,9 @@ pub struct BaselineData {
     low_signal_tests: Vec<String>,
     #[serde(default)]
     unprovided_injects: Vec<String>,
+    /// Writes outside a transaction, keyed by the canonical finding identity.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    writes_outside_transaction: Vec<String>,
     #[serde(default)]
     unrendered_components: Vec<String>,
     #[serde(default)]

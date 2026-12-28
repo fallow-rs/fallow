@@ -132,6 +132,7 @@
   "weakened-test": "warn",
   "webview-injection": "warn",
   "world-writable-permission": "warn",
+  "write-outside-transaction": "warn",
   "xpath-injection": "warn",
   "xxe": "warn",
   "zip-slip": "warn"
