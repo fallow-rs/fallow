@@ -66,8 +66,8 @@ impl WriteGate {
         self.claim(GATE_WRITING)
     }
 
-    /// Stop the run before its first write. `false` when the writes started
-    /// before: the run then writes each file of the plan.
+    /// Stop the run before its first write. Return `false` if another call
+    /// already stopped the run or claimed the writes.
     #[must_use]
     pub fn stop(&self) -> bool {
         self.claim(GATE_STOPPED)
@@ -139,7 +139,7 @@ pub struct FixOutput {
     pub exit_code: u8,
     /// Whether the analysis returned any findings in scope.
     pub has_findings: bool,
-    /// Preview or apply records, including skips.
+    /// Preview or apply records, including skips and recheck errors.
     pub fixes: Vec<serde_json::Value>,
     /// The bound JSON preview.
     pub plan: Option<FixEditPlan>,
@@ -291,11 +291,19 @@ fn plan_edits(
     Ok((reader, edits))
 }
 
+/// A file outside the edit plan can start to use an export after analysis.
+fn sources_match_analysis(hashes: &fix_plan::CapturedHashes) -> bool {
+    hashes.iter().all(|(path, &expected)| {
+        crate::project_text::read_regular_text(path)
+            .is_ok_and(|source| crate::source::source_content_hash(&source) == expected)
+    })
+}
+
 /// Recompute the local edits and check approval before staging any write.
 ///
 /// # Errors
-/// Returns an error for an invalid approval, an analysis failure or an
-/// incomplete recheck. Per-file failures remain in the returned report.
+/// Returns an error if analysis, approval or cancellation prevents the write.
+/// The report includes write failures and recheck failures.
 pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
     if opts.mode.is_approved() {
         if !*opts.run.run().settings().no_cache.value() {
@@ -335,7 +343,10 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
         let current =
             approval::build(opts, run, config, ids.clone(), &plan).map_err(approval::error)?;
         if let FixMode::Apply(approved) = opts.mode {
-            if failed || run.run().sources_changed() {
+            if failed
+                || !sources_match_analysis(&project.file_hashes)
+                || run.run().sources_changed()
+            {
                 return Err(approval::error(
                     "The analysis inputs changed or planning failed",
                 ));
@@ -367,20 +378,17 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
             .into_owned(),
         );
     }
-    if outcome.had_failures() && !outcome.written.is_empty() {
-        messages.push(
-            "A fix journal was kept for recovery. Run `fallow fix --restore-journal` to restore the original files or `fallow fix --discard-journal` to keep the current files and clear the journal.".to_owned(),
-        );
-    }
     let recheck = if outcome.written.is_empty() {
         None
     } else {
-        Some(approval::recheck(opts, &ids, &fixes).map_err(|error| {
-            ProgrammaticError::new(
-                format!("Fixes were written, but the finding recheck failed. {error}"),
-                2,
-            )
-        })?)
+        match approval::recheck(opts, &ids, &fixes) {
+            Ok(recheck) => Some(recheck),
+            Err(error) => {
+                failed = true;
+                record_recheck_error(error, &mut fixes, &mut messages);
+                None
+            }
+        }
     };
     Ok(FixOutput {
         exit_code: if failed { 2 } else { 0 },
@@ -394,6 +402,28 @@ pub fn run(opts: &FixRequest<'_>) -> Result<FixOutput, ProgrammaticError> {
         skip_counts,
         blocking,
     })
+}
+
+fn record_recheck_error(
+    error: ProgrammaticError,
+    fixes: &mut Vec<serde_json::Value>,
+    messages: &mut Vec<String>,
+) {
+    let message = format!("Fallow wrote the fixes. The recheck failed. {error}");
+    messages.push(fallow_types::display_text::display_text(&message).into_owned());
+    // JSON reports omit host messages. Record the error once, without
+    // the flags that count an applied or skipped edit.
+    let mut diagnostic = serde_json::json!({
+        "type": "recheck_error",
+        "message": message,
+    });
+    if let Some(code) = error.code {
+        diagnostic["code"] = code.into();
+    }
+    if let Some(help) = error.help {
+        diagnostic["help"] = help.into();
+    }
+    fixes.push(diagnostic);
 }
 
 /// Approved plans use JSON records. Restore human explanations for withheld
@@ -491,4 +521,170 @@ fn build_skipped_records(
             record
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_config::{
+        CommandKind, EnvSnapshot, PlannedAnalysis, RunInputs, SelectionInput, Surface,
+    };
+    use fallow_types::sourced::{Given, Origin};
+    use std::fs;
+
+    const LIB: &str = "export const live = 1;\nexport const gone = 2;\n";
+
+    fn project_with_unused_export(root: &Path) -> ResolvedRun {
+        let root = dunce::canonicalize(root).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"name":"app","main":"consumer.js"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("lib.js"), LIB).unwrap();
+        fs::write(
+            root.join("consumer.js"),
+            "\u{feff}import { live } from './lib.js';\r\nconsole.log(live);\r\n",
+        )
+        .unwrap();
+        let mut inputs = RunInputs::new(
+            Surface::Cli,
+            EnvSnapshot::none().with_cwd(root.clone()),
+            CommandKind::Fix,
+            SelectionInput::Single(PlannedAnalysis::DeadCode),
+        );
+        inputs.root = Some(Given {
+            value: root,
+            origin: Origin::Flag("--root"),
+        });
+        inputs.no_cache = Some(Given {
+            value: true,
+            origin: Origin::Flag("--no-cache"),
+        });
+        crate::resolved_run::resolve_run(&inputs).unwrap()
+    }
+
+    fn apply(
+        root: &Path,
+        gate: &WriteGate,
+        refine: fn(&ResolvedConfig, &mut AnalysisResults, bool) -> Result<(), ProgrammaticError>,
+    ) -> Result<FixOutput, ProgrammaticError> {
+        let resolved = project_with_unused_export(root);
+        let runnable = crate::programmatic::run::runnable(&resolved, PlannedAnalysis::DeadCode)?;
+        let mut config = runnable.config().clone();
+        config.type_aware.enabled = true;
+        let request = FixRequest {
+            run: runnable,
+            config: &config,
+            config_path: None,
+            mode: FixMode::PreviewForApproval,
+            output: OutputFormat::Json,
+            no_create_config: true,
+            scope: &FixScope::default(),
+            workspace: None,
+            diff: None,
+            changed_since: |_, _| unreachable!(),
+            report_baselines: |_| {},
+            baselines: &PackageBaselineCache::default(),
+            seed: |_| unreachable!(),
+            reload: &|| unreachable!(),
+            refine: |_, _, _| Ok(()),
+            stop: FixStop {
+                write_gate: Some(gate),
+                cancellation: None,
+            },
+        };
+        let preview = run(&request)?.plan.expect("preview for approval");
+        assert_eq!(preview.files.len(), 1);
+        assert_eq!(preview.files[0].path, "lib.js");
+        run(&FixRequest {
+            mode: FixMode::Apply(&FixApproval::Plan(preview)),
+            refine,
+            ..request
+        })
+    }
+
+    #[test]
+    fn apply_rejects_use_added_after_analysis() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = WriteGate::default();
+        let result = apply(dir.path(), &gate, |config, _, _| {
+            fs::write(
+                config.root.join("consumer.js"),
+                "import { live, gone } from './lib.js';\nconsole.log(live, gone);\n",
+            )
+            .unwrap();
+            Ok(())
+        });
+        assert_eq!(fs::read_to_string(dir.path().join("lib.js")).unwrap(), LIB);
+        assert!(gate.stop());
+        let error = result.err().expect("apply must refuse the stale plan");
+        assert_eq!(error.exit_code, 2);
+        assert!(error.message.contains("analysis inputs changed"), "{error}");
+    }
+
+    #[test]
+    fn apply_rejects_missing_source_after_analysis() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = WriteGate::default();
+        let result = apply(dir.path(), &gate, |config, _, _| {
+            let consumer = config.root.join("consumer.js");
+            if consumer.exists() {
+                fs::remove_file(consumer).unwrap();
+            }
+            Ok(())
+        });
+        assert_eq!(fs::read_to_string(dir.path().join("lib.js")).unwrap(), LIB);
+        assert!(gate.stop());
+        let error = result.err().expect("apply must refuse a missing source");
+        assert_eq!(error.exit_code, 2);
+        assert!(error.message.contains("analysis inputs changed"), "{error}");
+    }
+
+    #[test]
+    fn recheck_failure_keeps_write_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = apply(dir.path(), &WriteGate::default(), |config, _, _| {
+            if fs::read_to_string(config.root.join("lib.js")).unwrap() != LIB {
+                return Err(ProgrammaticError::new("Companion unavailable", 2)
+                    .with_code("COMPANION_UNAVAILABLE")
+                    .with_help("Check the companion."));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(output.exit_code, 2);
+        assert!(output.recheck.is_none());
+        let report = output.report().into_envelope().unwrap();
+        assert_eq!(report["total_fixed"], 1);
+        assert_eq!(report["skipped"], 0);
+        assert!(report.get("recheck").is_none());
+        assert!(
+            output
+                .fixes
+                .iter()
+                .any(|fix| fix["path"] == "lib.js" && fix["applied"] == true)
+        );
+        assert!(
+            output
+                .messages
+                .iter()
+                .any(|message| message.contains("recheck failed")
+                    && message.contains("Companion unavailable"))
+        );
+        let diagnostic = report["fixes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|record| record["type"] == "recheck_error")
+            .expect("the report must explain why the recheck failed");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .unwrap()
+                .contains("Companion unavailable")
+        );
+        assert_eq!(diagnostic["code"], "COMPANION_UNAVAILABLE");
+        assert_eq!(diagnostic["help"], "Check the companion.");
+    }
 }
