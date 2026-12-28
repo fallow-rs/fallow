@@ -114,6 +114,26 @@ fn gate_skips_quoted_heredoc_bodies_with_write_lookalikes() {
         "cat <<'EOF' > script.sh\nxs=[] \\\n  && xs.push(1)\nEOF\nchmod +x script.sh",
         // Quoted heredoc body containing `case` does not disable stripping.
         "cat <<'EOF' > switch.ts\nswitch (x) { case 1: xs.push(1); }\nEOF",
+        // A program runs, but the body or the written file holds no git write.
+        "cat > s.sh <<'EOF'\ngit status\n# commit\nEOF\nchmod +x s.sh && ./s.sh",
+        "ssh host <<'EOF'\ngit log --grep commit\nEOF",
+        "python3 - <<'EOF'\nimport subprocess\nprint(subprocess.check_output(['git','log']))\nprint('commit')\nEOF",
+        // A program that edits text about git does not run git, and Python has
+        // no command in backquotes.
+        "python3 - <<'EOF'\np.write_text('Run git push now, then `git commit`')\nEOF",
+        // Nothing runs the written file.
+        "cat > s.sh <<'EOF'\ngit push\nEOF\nchmod +x s.sh",
+        "cat > notes.md <<'EOF'\nRun `git push` now\nEOF\nnode build.js && cat notes.md",
+        "cat > a.md <<'EOF'\ngit push\nEOF\ncat a.md | grep node",
+        "cat > a.md <<'EOF' && cat a.md\ngit push\nEOF",
+        // The program has its code, so the body or the file is data.
+        "cat > a.md <<'EOF'\ngit push\nEOF\npython3 -c 'import sys; print(sys.argv[1])' a.md",
+        "cat > a.md <<'EOF'\ngit push\nEOF\npython3 scripts/post.py a.md",
+        "python3 scripts/post.py - <<'EOF'\ngit push\nEOF",
+        "cat <<'EOF' | python3 -c 'import sys; print(len(sys.stdin.read()))'\ngit push\nEOF",
+        "cat > a.json <<'EOF'\n{\"a\": \"git push\"}\nEOF\nnode post.mjs < a.json",
+        "python3 -m json.tool <<'EOF'\n{\"a\": \"git push\"}\nEOF",
+        "gh pr create --title x --body \"$(cat <<'EOF'\nRun `git push` and \"git commit\" first.\nEOF\n)\"",
     ]);
 
     // A quoted heredoc body larger than GATE_SMALL_INPUT_LIMIT still skips
@@ -197,6 +217,66 @@ fn gate_audits_real_writes_around_or_disguised_as_heredocs() {
         "S=sh; timeout 10 $S <<'EOF'\ngit push\nEOF",
         "<<'EOF' bash\ngit push\nEOF",
         "2>/dev/null bash <<'EOF'\ngit push\nEOF",
+        // Quotes in the body do not hide the write.
+        "bash <<'EOF'\ngit -c user.name=\"A B\" commit -m x\nEOF",
+        // A shell that another program starts.
+        "ssh host <<'EOF'\ngit push\nEOF",
+        "docker exec -i c bash <<'EOF'\ngit push\nEOF",
+        "busybox sh <<'EOF'\ngit push\nEOF",
+        // A program of another language runs the body.
+        "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['git','-c','user.name=Release Bot','commit','-m','x'])\nEOF",
+        "python3 - <<EOF\nimport os\nos.system('cd x && git push')\nEOF",
+        "cat <<'EOF' |\nimport os\nos.system('git push')\nEOF\npython3 -",
+        "node <<'EOF'\nrequire('child_process').execSync('git commit -m x')\nEOF",
+        "make -f - <<'EOF'\nall:\n\tgit push\nEOF",
+        "python3 -c \"$(cat <<'EOF'\nimport os\nos.system('git push')\nEOF\n)\"",
+        // The command writes a file and then runs it.
+        "cat > s.sh <<'EOF'\ngit commit -m x\nEOF\nchmod +x s.sh && ./s.sh",
+        "cat > s <<'EOF'\n#!/usr/bin/env python3\nimport os\nos.system('git push')\nEOF\nchmod +x s\n./s",
+        "tee s.sh <<'EOF'\ngit push\nEOF\nbash < s.sh",
+        "cat > s.py <<'EOF'\nimport subprocess\nsubprocess.run([\n  'git',\n  'commit',\n])\nEOF\npython3 s.py",
+        "cat > s.py <<'EOF'\nimport os\nos.system('git push')\nEOF\npython3 -W ignore s.py --now",
+        "cat > s.ts <<'EOF'\nawait $`git push`\nEOF\nbun run s.ts",
+        // The line of the here-document goes on after the program.
+        "python3 - <<'EOF' && echo done\nimport os\nos.system('git push')\nEOF",
+        "cat > s.sh <<'EOF' && chmod +x s.sh && ./s.sh\ngit push\nEOF",
+        "cat > s.py <<'EOF'; python3 s.py\nimport os\nos.system('git push')\nEOF",
+        // A nested command does not take the input of the pipeline.
+        "cat <<'EOF' |\nimport os\nos.system('git push')\nEOF\nenv X=\"$(echo z; echo y)\" python3 -",
+    ]);
+}
+
+/// Some git subcommands run a command from an argument, and `git subtree push`
+/// sends commits. A quoted argument of another git subcommand stays data.
+#[test]
+fn gate_audits_git_subcommands_that_run_a_command() {
+    assert_gate_audits(&[
+        "git submodule foreach 'git push'",
+        "git submodule foreach --recursive 'git add -A && \\git commit -m x'",
+        "git submodule foreach \"git\" push",
+        "git rebase --exec 'git commit --amend --no-edit' main",
+        "git rebase -x \"git push\" main",
+        "git bisect run sh -c 'git push'",
+        "git filter-branch --tree-filter 'git push' HEAD",
+        "git subtree push --prefix=dist origin gh-pages",
+        "git subtree -P dist push origin main",
+        "\"git\" subtree --prefix dist push origin main",
+        // The command is in the same word as its option.
+        "if [ -n \"$x\" ]; then git rebase --exec='git push' main; fi",
+        "git rebase -x'git push' main",
+        "git submodule foreach 'git push>/dev/null'",
+        // An argument has the name of git.
+        "find . -name \"git\" -exec git push \\;",
+        "sudo -u git git push",
+    ]);
+    assert_gate_skips(&[
+        "git submodule update --init 'src/push'",
+        "git rebase --exec 'npm test' main",
+        "git bisect run npm test 'commit'",
+        "git subtree pull --prefix=x origin main",
+        "git subtree add --prefix=push x main",
+        "git subtree -m push split --prefix=x",
+        "git subtree split --prefix=dist -b push",
     ]);
 }
 
@@ -238,6 +318,15 @@ fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
         "git log --grep \"git push\"",
         "cat \"${dir}/push.ts\"",
         "echo \"commit\" && bash scripts/check.sh",
+        // A shell after a group does not read the output of the group.
+        "{ echo \"git push\"; }; bash scripts/check.sh",
+        "{ echo \"git push\"; bash scripts/check.sh; }",
+        "if true; then echo \"git push\"; fi; bash scripts/check.sh",
+        // `[` starts a test, not a program name from a glob.
+        "[ \"$x\" = 1 ] && echo \"commit\"",
+        "if [[ $x == \"git push\" ]]; then echo ok; fi",
+        // A case pattern is not a command.
+        "case \"$x\" in (push) echo a;; (*) echo b;; esac",
     ]);
 
     assert_gate_audits(&[
@@ -294,6 +383,17 @@ fn gate_skips_quoted_non_write_arguments_and_keeps_dynamic_writes() {
         "S=\"git commit\"; bash -c \"$S\"",
         "echo \"$(git commit -m x)\"",
         "echo $(case x in x) \"git\" push;; esac)",
+        "[ \"$x\" = 1 ] && \"git\" push",
+        "[g]it push",
+        "case x in (x) \"git\" commit;; esac",
+        "echo $(case x in\n(a) :;;\nb|x) \"git\" push;; esac)",
+        // A pipe after a group reads the output of each command in the group.
+        "{ echo \"git commit -m x\"; } | sh",
+        "(echo \"git push\"; echo x) | sh",
+        "for i in 1; do echo \"git push\"; done | bash",
+        "if true; then echo \"git push\"; fi | bash",
+        "case x in x) echo \"git push\";; esac | sh",
+        "echo \"git push\" | { read x; bash; }",
         "git log -S \"$(git push)\"",
         "cat <(git push)",
         "cat <<EOF\nit's $(\"git\" push) it's\nEOF",

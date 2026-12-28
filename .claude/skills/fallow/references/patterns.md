@@ -753,7 +753,7 @@ Manual files:
 
 ### `.claude/settings.json`
 
-This is the handler that the install writes for a project. When your file holds another handler, run the install again.
+This is the handler that the install writes for a project. When your file holds another handler, run the install again. The matcher names the two Claude Code tools that run a shell command. The install replaces the fallow handler in each matcher group with one handler. It keeps a wider matcher on the fallow group (for example `Bash|Monitor|PowerShell`), and it does not change your own handlers or their matcher.
 
 ```json
 {
@@ -761,7 +761,7 @@ This is the handler that the install writes for a project. When your file holds 
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
@@ -780,9 +780,10 @@ Prefer `fallow setup hooks install --target agent` to install this file. The scr
 
 Behavior you can rely on:
 - The handler runs only the script under `$CLAUDE_PROJECT_DIR`, never a `.claude/hooks/fallow-gate.sh` that a nested repository, submodule or package supplies. It walks up from the session directory and checks for a `.git` entry before it reaches `$CLAUDE_PROJECT_DIR`. When it reaches that directory, it runs the script there, so a session in a package directory audits the install root. When a nested worktree or repository comes first, it runs the same script from the session directory.
-- The hook process can start in a directory that is not the session directory, for example in the main checkout when the session works in a nested git worktree. The script reads the session directory from the `cwd` field of the hook input and finds the audit root from it with the same walk. When the walk finds no script, for example with the user-scope script in `$HOME`, the audit root is the directory of the hook process when it is in the git work tree of the session. Else it is the git top level of the session directory, or the session directory outside a git repository. The audit root is never `$HOME`. The script compares physical paths, so a symlink does not change the walk. When the hook input has no usable `cwd`, the audit runs in the directory of the hook process.
+- The hook process can start in a directory that is not the session directory, for example in the main checkout when the session works in a nested git worktree. The script reads the session directory from the `cwd` field of the hook input and finds the audit root from it with the same walk. The walk accepts only a `fallow-gate.sh` with the marker line of a generated script. When the walk finds no script, for example with the user-scope script in `$HOME`, the audit root is the directory of the hook process when it is in the git work tree of the session. Else it is the git top level of the session directory, or the session directory outside a git repository. The audit root is never `$HOME`. The script compares physical paths, so a symlink does not change the walk. When the hook input has no usable `cwd`, the audit runs in the directory of the hook process.
 - A `git commit` or `git push` can name another work tree. The script audits only that target when the command has the strict form `[cd <dir> &&] git [-C <dir>]... commit|push [<option or name>]...` and git reports another work tree for the target (`git rev-parse --show-toplevel --absolute-git-dir` gives a different top level and a different git directory than for the session directory). For a push, the common git directory must differ too: linked worktrees share refs, so a push from another linked worktree of the session repository audits the session tree and the target. The one exception is a push that cannot send the session branch: the options are only `-u`, `-q`, `--set-upstream`, `--force-with-lease` and `--force-if-includes`, `git rev-parse --symbolic-full-name` gives the checked-out branch of the target for each refspec source, that branch is not the session branch, and a push without a refspec has `push.default` unset or `simple`, `current`, `upstream` or `nothing` and no remote `push` or `mirror` setting. That push audits only the target. A git error during this check keeps the session audit. A target in the same work tree keeps the session audit, because `git commit` commits the whole index. Each word in the strict form must be inert: a `-C` directory resolves physically as in git, a `cd` directory starts with `/`, `./` or `../`, a double-quoted word holds no `$`, backquote or backslash, and only a short list of options such as `-m`, `--amend`, `-S` and `-u` is allowed. Any other command audits the session tree as before, plus each directory that it names in another work tree. The gate blocks when one audit fails.
-- Runs only when the intercepted command is a `git commit` or `git push`, including invocations that pass git-level options before the subcommand (`git -c user.name=x commit`, `git --no-pager commit`, `git -C dir push`, `git --git-dir=/x push`); anything else exits 0. Set `FALLOW_GATE_DEBUG=1` to log skipped commands to stderr.
+- Runs only when the intercepted command is a `git commit`, `git push` or `git subtree push`, including invocations that pass git-level options before the subcommand (`git -c user.name=x commit`, `git --no-pager commit`, `git -C dir push`, `git --git-dir=/x push`); anything else exits 0. Set `FALLOW_GATE_DEBUG=1` to log skipped commands to stderr.
+- Finds a git write in nested commands too. It reads the command that git runs (`git submodule foreach`, `git rebase --exec`, `git bisect run`, `git filter-branch`), the text that `eval` or a shell runs, and a here-document that a program of the same command runs. That program is a shell, `ssh`, `su`, Python, Node.js, Deno, Bun, Perl, Ruby, PHP or `make`. It reads the here-document from the standard input, or it runs the file that the command wrote from it. When the program has its code in an option or in another file (`python3 -c`, `node post.mjs`), the here-document is data. In a program that is not a shell, the gate looks for `git` with `commit` or `push` at the start of a string, a list item or a line.
 - Reads `tool_input.command` and decides if the command is a git write before it starts any program. Most hook inputs need no helper. A hook input that the small built-in reader cannot decode uses the reader order below.
 - Runs only a fallow that the install trusts, never a launcher of the audited tree or its parents. A project-scope gate tries the `node_modules/.bin/fallow` of its install root (two directories above the script), then Yarn Plug'n'Play (`yarn bin fallow` and `yarn exec fallow --`) when a `.pnp.cjs`, `.pnp.js`, or `.pnp.mjs` manifest exists at or above the install root up to the git root, then the `fallow` on PATH, then non-PnP `yarn` and `npx --no-install fallow` in the install root. With `--local-only` (or `FALLOW_GATE_LOCAL_ONLY=1`), a project-scope gate never falls back to `PATH`, non-PnP `yarn`, or `npx --no-install` (for input reading, report reading, or auditing; `jq` stays allowed as a JSON reader) and blocks with exit 2 and an install hint when the project's fallow is missing or fails the `--version` probe. Set `FALLOW_GATE_LOCAL_ONLY=0` to allow `PATH` fallback for one session. A user-scope gate (`--user`) tries the absolute fallow path that the install recorded, then the `fallow` on PATH. The install records the first `fallow` on PATH, as found, that is outside the project, has no `node_modules` component and is not a version-manager shim. Else it records the running binary under the same rule.
 - Skips a recorded fallow or a fallow on PATH that is a version-manager shim. A shim is a file in a directory named `shims` (in any letter case), in `.volta/bin` or `volta/bin`, or in the `bin` directory of `VOLTA_HOME`. A link chain with a hop in such a directory, or with a last file named `mise`, `asdf` or `volta-shim`, is a shim too.
@@ -800,10 +801,10 @@ Behavior you can rely on:
 
 The gate reads the text of one shell command before the command runs. It helps an agent to find problems early. It is not a security boundary. The gate does not audit these cases:
 
-- A script or a program that runs Git, for example `./release.sh`, `make publish`, `npm version` or `gh pr create`. This includes a script that the same command writes and then runs.
+- A script or a program that runs Git, for example `./release.sh`, `make publish`, `npm version` or `gh pr create`. This includes a script that the same command writes without a here-document, for example `echo 'git push' > s.sh && sh s.sh`.
 - A Git alias, for example `git ci`.
-- A Git command that makes or sends commits with another subcommand, for example `git merge`, `git cherry-pick`, `git revert`, `git am`, `git commit-tree` or `git subtree push`.
-- A command that the agent starts with a tool other than `Bash`.
+- A Git command that makes or sends commits with another subcommand, for example `git merge`, `git cherry-pick`, `git revert`, `git am` or `git commit-tree`.
+- A command that the agent starts with a tool other than `Bash` or, in Claude Code, `Monitor`. The gate does not read the syntax of `PowerShell` commands.
 
 More limits apply to a command that the gate audits:
 
@@ -857,7 +858,7 @@ The three agent hooks use the same audit rules. A valid `fail` verdict blocks th
 fallow setup hooks uninstall --target agent
 ```
 
-Removes the fallow-gate handler from `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json` (preserving any other handlers in the same matcher group, and deleting `.codex/hooks.json` or `.cursor/hooks.json` when no other settings remain), deletes each `fallow-gate.sh` that still carries the `# Generated by fallow setup-hooks.` marker, and strips the managed block from `AGENTS.md`. Idempotent: a second run reports `unchanged` / `not present` and exits 0.
+Removes the fallow-gate handler from each matcher group of `.claude/settings.json`, `.cursor/hooks.json`, and `.codex/hooks.json` (preserving any other handlers, and deleting `.codex/hooks.json` or `.cursor/hooks.json` when no other settings remain), deletes each `fallow-gate.sh` that still carries the `# Generated by fallow setup-hooks.` marker, and strips the managed block from `AGENTS.md`. Idempotent: a second run reports `unchanged` / `not present` and exits 0. When a settings file is not valid JSON and can hold the fallow handler, the uninstall stops and keeps the script, so no handler points to a missing file. Correct the file, then run the uninstall again.
 
 Use `--force` to remove a hook script that the user has edited (the marker is no longer present). Use `--dry-run` to preview without touching files.
 

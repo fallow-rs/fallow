@@ -3,14 +3,16 @@ use super::{
     CLAUDE_HOOK_MATCHER, CODEX_HOOK_MATCHER, GateReport, GateScope, HookAgentArg, Mode, Plan,
     ScriptOutcome, SettingsOutcome, SetupHooksFlags, SetupHooksOptions, desired_claude_settings,
     desired_codex_hooks, grok, is_generated_gate_script, is_unmodified_gate_script,
-    merge_settings_value, read_optional_text,
+    read_optional_text,
     render::user_fallow_bin,
     render_event_script,
     script::{
         existing_gate_is_local_only, existing_gate_is_strict, remove_gate_script,
         write_executable_script,
     },
-    serialize_settings, uninstall_hook_settings,
+    serialize_settings,
+    settings::merge_settings_value,
+    uninstall_hook_settings,
 };
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -331,11 +333,9 @@ impl GateTargets {
                 dry_run,
             )?,
             (HookAgentArg::Claude, Mode::Uninstall) => {
-                uninstall_hook_settings(path, CLAUDE_HOOK_MATCHER, false, dry_run)?
+                uninstall_hook_settings(path, false, dry_run)?
             }
-            (HookAgentArg::Codex, Mode::Uninstall) => {
-                uninstall_hook_settings(path, CODEX_HOOK_MATCHER, true, dry_run)?
-            }
+            (HookAgentArg::Codex, Mode::Uninstall) => uninstall_hook_settings(path, true, dry_run)?,
         };
         let script_outcome = match mode {
             Mode::Install => {
