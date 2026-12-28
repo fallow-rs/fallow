@@ -29,9 +29,18 @@ local cargoClippy = new Step {
 // script skips the slow Rust builds for such a push.
 local unlessTagPush = "sh scripts/hook-unless-tag-push.sh origin/main upstream/main --"
 
-hooks {
+// Append the result of a step to the local gate ledger. The trap keeps the
+// exit status of the check, also when the log write fails. The write runs in
+// the background, so the step does not wait for it. See
+// docs/development/quality-gates.md#gate-ledger.
+local function logged(gate: String, check: String): String =
+  "export GATE_NOT_RUN=\"${TMPDIR:-/tmp}/fallow-gate-$$\"; trap 'sh scripts/gate-log.sh \(gate) $? \"$GATE_NOT_RUN\" </dev/null >/dev/null 2>&1 &' EXIT\n\(check)"
+
+// The checks of each hook. `hooks` at the end of this file adds the ledger to
+// every step, so a new step needs no ledger code.
+local checks: Mapping<String, Hook> = new {
   ["pre-commit"] {
-    // Check only. `hk fix` applies the fix commands on request.
+    // Check only. `hk run pre-commit --fix` applies the fix commands.
     fix = false
     // The git stash stack is shared by every worktree of this repository.
     stash = "none"
@@ -44,7 +53,7 @@ hooks {
       // Block hidden and bidi unicode in staged text files. See
       // scripts/scan-hidden-unicode.py and SECURITY.md.
       ["hidden-unicode"] {
-        check = "if command -v python3 >/dev/null 2>&1; then python3 scripts/scan-hidden-unicode.py --mode committed --staged; fi"
+        check = "if command -v python3 >/dev/null 2>&1; then python3 scripts/scan-hidden-unicode.py --mode committed --staged; else sh scripts/hook-not-run.sh; fi"
       }
       // A committed merge-conflict marker is an unresolved conflict, or test
       // data that trips conflict scanners. See scripts/check-conflict-markers.sh.
@@ -115,7 +124,7 @@ hooks {
     steps {
       // A fresh worktree has no node_modules. CI still runs commitlint.
       ["commitlint"] {
-        check = "if [ -x node_modules/.bin/commitlint ]; then node_modules/.bin/commitlint --edit \"{{commit_msg_file}}\"; else echo 'commit-msg: commitlint is not installed, skipping local check (CI still enforces it). Run: pnpm install' >&2; fi"
+        check = "if [ -x node_modules/.bin/commitlint ]; then node_modules/.bin/commitlint --edit \"{{commit_msg_file}}\"; else echo 'commit-msg: commitlint is not installed, skipping local check (CI still enforces it). Run: pnpm install' >&2; sh scripts/hook-not-run.sh; fi"
       }
       // The Commit messages workflow fails a pull request commit without a
       // Signed-off-by line for its author. Check it before the push.
@@ -163,6 +172,23 @@ hooks {
       // resolved conflicts without the pre-commit hook.
       ["js-lint"] {
         check = "sh scripts/hook-js-lint.sh --all"
+      }
+    }
+  }
+}
+
+hooks {
+  for (hook, definition in checks) {
+    [hook] = (definition) {
+      // hk does not start a skipped step, so the report adds the steps of
+      // HK_SKIP_STEPS to the ledger after the hook.
+      report = "[ -z \"$HK_SKIP_STEPS$HK_SKIP_STEP\" ] || sh scripts/gate-log.sh --skipped-steps \(hook) \(definition.steps.keys.join(" "))"
+      steps {
+        for (name, step in definition.steps) {
+          [name] = (step as Step) {
+            check = logged("\(hook)/\(name)", step.check as String)
+          }
+        }
       }
     }
   }

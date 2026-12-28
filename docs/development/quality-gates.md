@@ -30,7 +30,8 @@ Without mise, install `hk` and `pkl` at the versions in `mise.toml`.
 `--mise` starts the hooks through `mise x`, so a shell or git
 client without mise activation still finds hk. `HK=0 git commit` skips the
 hooks for one command. `HK_SKIP_STEPS=<step> git commit` skips only the named
-step, for example `HK_SKIP_STEPS=file-size`.
+step, for example `HK_SKIP_STEPS=file-size`. The [gate ledger](#gate-ledger)
+records the result of each step and each skip.
 
 hk runs the steps of a hook in parallel. A pre-commit step with a `glob` runs
 only when a staged file matches it, so a commit without Rust inputs skips
@@ -42,9 +43,9 @@ resolved conflicts without the pre-commit hook, so the pre-push hook also runs
 `npm run lint:js` and `npm run fmt:js:check` on every file in the JavaScript
 scopes. Like `cargo fmt`, this step checks the working tree, not only the
 pushed commits. The pre-commit hook only checks.
-Run `hk fix` to apply the fix commands, for example `cargo fmt --all`. The
-hooks use `stash = "none"`, because every worktree of this repository shares
-one git stash stack.
+Run `hk run pre-commit --fix` to apply the fix commands, for example
+`cargo fmt --all`. The hooks use `stash = "none"`, because every worktree of
+this repository shares one git stash stack.
 
 Run one hook by hand with `hk run pre-commit` or `hk run pre-push`. Add
 `--plan` to see which steps run and why.
@@ -597,6 +598,110 @@ cargo test --workspace --lib --bins --tests --examples
 cargo check --workspace --benches
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 ```
+
+## Gate ledger
+
+`scripts/gate-ledger.mjs` prints one line per gate for a time window. The
+line shows how often the gate failed and what the next run of the gate did.
+Use it to find a gate that catches problems, a gate that is noise, and a
+gate that people skip.
+
+```bash
+node scripts/gate-ledger.mjs                                       # last 30 days
+node scripts/gate-ledger.mjs --since 2026-11-28 --until 2026-12-27 # both days included
+node scripts/gate-ledger.mjs --only local                          # no GitHub requests
+node scripts/gate-ledger.mjs --only ci --min 5 --json
+```
+
+| Column | Meaning |
+| --- | --- |
+| `fired` | The gate failed. In CI, only the first attempt of a run counts. |
+| `fixed` | The next complete run on a new commit passed the gate. |
+| `flaky` | The gate passed on the same commit, with no change. |
+| `again` | The next complete run failed the gate again. |
+| `open` | The window has no later complete run. |
+| `runs` | Local gates only: the runs that passed or failed. |
+| `skipped` | Local gates only: a command carried a skip flag for the gate. |
+
+`fired` is the sum of `fixed`, `flaky`, `again` and `open`.
+
+### CI half
+
+The CI half reads the runs of `ci.yml` through `gh`. A gate is a job and its
+first failed step, without the shard number. Pull requests and pushes to
+`main` have separate tables. A later run that does not start the job, for
+example because of a path filter, counts as `fixed`.
+
+The script caches each day that ended more than two days ago in
+`gate-ledger/ci/` in the git common directory. All worktrees of a clone share
+that directory. A first run over 30 days takes a few minutes and uses the
+GitHub budget of your account. When the rate limit stops it, run it again
+after the reset: it continues with the days that are not in the cache. Use
+`--refresh` when a rerun changed an old day.
+
+### Local half
+
+Each step in `hk.pkl` and each guard of this repository adds one line to
+`gate-ledger/log.tsv` in the git common directory. git does not track the
+file, and it stays on the machine. You can delete it at any time. The fields
+have tabs between them: time, gate, commit, result, worktree folder and skip
+reason. The log never holds a command or the content of a file.
+`scripts/gate-log.sh` writes every line.
+
+| Gate name | Source |
+| --- | --- |
+| `pre-commit/<step>`, `commit-msg/<step>`, `pre-push/<step>` | A step in `hk.pkl`. A new step gets its line with no extra code. |
+| `pre-commit/*`, `pre-push/*` | A command that skips the whole hook. |
+| `command-guard/installed-fallow`, `command-guard/cargo-output` | `.claude/hooks/pre-bash-guard.py`. It adds a `pass` line only for a command that the gate judges. |
+| `edit-guard/comment-quality`, `stop-guard/comment-quality` | `scripts/check-comment-quality.mjs` as a Claude hook. |
+
+The results are `pass`, `fail`, `skip`, `not-run` (a tool is missing or no
+file is in scope) and `aborted` (a signal stopped the check). When a step
+fails, hk stops the other steps, and those steps add no line. In a pre-commit
+hook, the commit is the parent of the new commit. So a pre-commit gate and a
+guard never count as `flaky`.
+
+The skip reason is the flag that skipped the gate. To add a note, set
+`GATE_SKIP_REASON` in the same command:
+
+```bash
+GATE_SKIP_REASON="server error after a green hook" HK=0 git push
+```
+
+The ledger sees these skips:
+
+- `HK_SKIP_STEPS`, in each shell. hk still runs then and reports the steps.
+- `--no-verify`, `HK=0`, `HK_SKIP_HOOK` and `git -c core.hooksPath`, only in a
+  Claude session. git or hk does not start the hook then, so only the command
+  guard can see the flag.
+- `SKIP_FALLOW_AGENT_GUARD=1`, in a Claude session.
+
+The command guard counts the command before it runs, so a commit that then
+fails still counts as a skip. The ledger does not hold the guards that a
+person installs outside this repository.
+
+A failed log write never changes the result of a gate. A step writes its line
+in the background and does not wait for it.
+
+### When to repair or remove a gate
+
+Read a window of 30 days or more. Do not judge a gate that fired fewer than
+10 times by its shares. Read some of the failures first: the ledger counts
+results, and it does not know if a failure was a real problem.
+
+| Ledger | Meaning | Action |
+| --- | --- | --- |
+| Most of `fired` is `fixed` | The gate finds problems that people then fix. | Keep it. When it fires often in CI, add the same check to a local hook. |
+| `flaky` is 10% of `fired` or more | The result depends on more than the commit. | Repair it: find the outside input, for example another repository or the network. |
+| `again` is a third of `fired` or more | The message does not tell how to fix the problem. | Repair the message or give the fix command. |
+| `skipped` is a third of `fired` or more | The gate blocks valid work, or its fix costs too much. | Read the reasons. Narrow the gate or make it faster. |
+| It fails often on `main` with no fault in the merged change | People learn to ignore a red `main`. | Repair it before other gates, or move it to release validation. |
+| `fired` is 0 over 90 days | The gate is not necessary, or it is broken. | Break the rule on purpose. Repair the gate when it stays green. |
+
+Remove a gate only when the ledger shows no `fixed` failure and another gate
+covers the same problem, or the problem cannot occur. Name the other gate in
+the pull request. A gate for a rare and expensive problem, for example a
+security check, can stay with 0 failures.
 
 ## File size
 
