@@ -610,6 +610,7 @@ fn mixed_severity_rules() -> RulesConfig {
         private_type_leaks: fallow_config::Severity::Warn,
         private_type_leaks_configured: false,
         unused_class_members_configured: false,
+        low_signal_tests_configured: false,
         deprecated_exports_in_use: fallow_config::Severity::Warn,
         unused_dependencies: fallow_config::Severity::Error,
         unused_dev_dependencies: fallow_config::Severity::Warn,

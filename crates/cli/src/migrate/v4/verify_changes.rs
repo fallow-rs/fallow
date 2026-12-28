@@ -19,8 +19,8 @@ pub(super) const COMPLEXITY_VALUES: &str = "complexity-values-and-function-names
 const RULE_REGISTRY: &str = "rule-registry-in-v4-2026-12-16";
 /// The section about the default test files of the duplication analysis.
 pub(super) const DUPLICATION_FILES: &str = "migration-to-v4";
-/// The section about the security evidence filter and the new default of
-/// `deprecated-export-in-use`.
+/// The section about the security evidence filter and the new defaults of
+/// `deprecated-export-in-use` and `low-signal-test`.
 pub(super) const V3_DEFAULTS: &str = "gates-that-depend-on-a-v3-default";
 /// The section about the Angular entry points.
 const CHANGES_WITHIN_V4: &str = "notable-behavior-changes-within-v4";
@@ -87,8 +87,9 @@ impl Evidence<'_> {
                     rows_of(self.only_v3, rule).any(|before| self.same_without_tests(before, row))
                 }))
             .then_some(DUPLICATION_FILES),
-            "deprecated-export-in-use" => (!self.v3_selects_rules()
-                && !self.v3.findings.keys().any(|key| key.rule == rule))
+            "deprecated-export-in-use" | "low-signal-test" => (!self.v3_selects_rules()
+                && !self.v3.findings.keys().any(|key| key.rule == rule)
+                && (rule != "low-signal-test" || item.rows.iter().all(|row| on_by_default(row))))
             .then_some(V3_DEFAULTS),
             "invalid-suppression-marker" | "invalid-threshold-override" => {
                 let noted = self.v3.notes.get(item.key).copied().unwrap_or_default();
@@ -247,6 +248,15 @@ fn crossed_limit(item: &Excess<'_>, own: &Report<'_>, other: &Report<'_>) -> boo
                     _ => crap_in(item.key, row, own, other).is_some_and(|value| value < limit),
                 }
         })
+}
+
+/// Whether a `low-signal-test` finding has a category that runs in a project
+/// that does not set the rule.
+fn on_by_default(finding: &Value) -> bool {
+    matches!(
+        finding["category"].as_str(),
+        Some("empty-test-body" | "discarded-test-result" | "duplicate-table-case")
+    )
 }
 
 fn rows_of<'a>(items: &'a [Excess<'a>], rule: &str) -> impl Iterator<Item = &'a Value> {

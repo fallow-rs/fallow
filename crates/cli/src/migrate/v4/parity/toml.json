@@ -50,6 +50,7 @@
         "Removed top-level rules.coverage-gap set to off so --coverage-gaps still reports gaps at warn. Path overrides stay in effect.",
         "Kept rules.private-type-leak off for --type-aware. In v4 this also disables the rule when explicitly selected.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
+        "low-signal-test was off unless selected in v3. It now warns for empty tests, discarded assertions and duplicate table rows. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Migrated security.categories.exclude to per-code `\"off\"` entries under `rules`.",
         "No included v3 sink remains, so rules.security-sinks is off.",
         "Migrated security.categories to per-code `rules` entries (`security-sinks: \"off\"` plus the included sink codes).",

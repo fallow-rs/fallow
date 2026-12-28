@@ -289,6 +289,7 @@ fn plan_without_config(
     if preserve {
         rule_codes::pin_severities(&mut defaults, &Value::Null)?;
         plan.notes.push(promoted::DEPRECATED_NOTE.into());
+        plan.notes.push(promoted::LOW_SIGNAL_NOTE.into());
         let pinned = config::upgrade_duplication(
             &mut defaults,
             &Value::Null,

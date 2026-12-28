@@ -55,6 +55,7 @@
       "notes": [
         "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
+        "low-signal-test was off unless selected in v3. It now warns for empty tests, discarded assertions and duplicate table rows. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Set duplication.tests.ignore to false to keep the v3 duplication file set. No file matches a v3 test pattern, so the migration added no pattern to duplication.ignore.",
         ".gitlab-ci.yml:5: V4 exits with code 2, because `FALLOW_COMMAND: duplication` does not accept `FALLOW_SCORE`. Set `FALLOW_SCORE` to an empty string for `scan`, or use it with `FALLOW_COMMAND: health`.",
         ".gitlab-ci.yml:4: left unchanged. In v4, `FALLOW_COMMAND: health` gates on blocking findings. Check health jobs in `.gitlab-ci.yml` and its included files. Set `FALLOW_FINDINGS_GATE: \"false\"` only in the health jobs that should keep the v3 behavior.",

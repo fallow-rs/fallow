@@ -77,6 +77,7 @@
       "notes": [
         "fallow 4.0 and later read the upgraded files. Earlier versions, including 3.59, do not accept duplication.tests.ignore.",
         "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
+        "low-signal-test was off unless selected in v3. It now warns for empty tests, discarded assertions and duplicate table rows. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.",
         "Set duplication.tests.ignore to false to keep the v3 duplication file set. No file matches a v3 test pattern, so the migration added no pattern to duplication.ignore.",
         "package.json:9: left unchanged. In v4, `fallow health --min-score` also enforces findings, so combining it with `--fail-on-findings` or `--ci` now fails on findings (v3 skipped findings under `--min-score`). Remove `--fail-on-findings` / `--ci` and add `--no-findings-gate` if this command should gate on the score only.",
         "package.json:7: left unchanged. In v4, `fallow health` with `--css` and a view or badge also gates on blocking complexity findings (v3 gated on styling findings only). Review this command by hand so the styling gate is not disabled.",

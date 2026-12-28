@@ -168,6 +168,7 @@ mod orchestration {
         private_type_leaks: Severity::Off,
         private_type_leaks_configured: false,
         unused_class_members_configured: false,
+        low_signal_tests_configured: false,
         deprecated_exports_in_use: Severity::Off,
         unused_dependencies: Severity::Off,
         unused_dev_dependencies: Severity::Off,

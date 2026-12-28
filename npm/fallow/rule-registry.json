@@ -583,10 +583,10 @@
       "suppressible": true,
       "suppress_comment": "// fallow-ignore-next-line low-signal-test",
       "configurable": true,
-      "default_severity": "off",
-      "opt_in": true,
+      "default_severity": "warn",
+      "opt_in": false,
       "frameworks": [],
-      "note": "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",
+      "note": "Without a severity in the config or an explicit selection, only `empty-test-body`, `discarded-test-result` and `duplicate-table-case` run. Production mode skips test files.",
       "license": "free",
       "license_note": null,
       "docs_url": "https://fallow.tools/docs/rules/low-signal-test/"

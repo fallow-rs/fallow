@@ -630,7 +630,7 @@ builds it from the config in `session_parse::parse_needs`:
 |---|---|---|---|
 | Feature flags | `flag_uses`, `flag_registry_facts` | `fallow flags`, the flags API and MCP tool, `viz --format html` | `reads_feature_flags`, set by `feature_flags_requested` |
 | Component contracts | `component_contracts` | `absent-component-prop` (off by default) | `reads_component_contracts`, the rule globally or in an override |
-| Test signals | `test_signals` | `low-signal-test` (off by default) | `reads_test_signals`, the rule globally or in an override, outside production mode |
+| Test signals | `test_signals` | `low-signal-test` | `reads_test_signals`, the rule globally or in an override, outside production mode |
 | Checked creates | `checked_creates` | `missing-unique-constraint` | `reads_checked_creates`, the rule globally or in an override |
 | Security facts | `security_sinks`, `security_sinks_skipped`, `security_unresolved_callee_sites`, `inert_function_exports`, `tainted_bindings`, `sanitized_sink_args`, `security_control_sites` | `fallow security`, `viz --format html`, the side-effect check of `fallow mutation` | `reads_security_facts`, a security rule globally or in an override, or `security_facts_requested` |
 

@@ -1018,6 +1018,8 @@ fn config_identity(
             opts.output,
         )
     })?;
+    bytes.extend_from_slice(b"\0rule-settings:");
+    bytes.extend_from_slice(config.rules.unserialized_settings().as_bytes());
     if let Some(code_digest) = config
         .code
         .as_ref()
