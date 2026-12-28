@@ -52,7 +52,7 @@ jobs:
     name: Analyze (${{ matrix.language }})
     needs: changes
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
       security-events: write
