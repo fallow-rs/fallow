@@ -29,6 +29,8 @@ const HOST_VARIABLES = "HOME|PATH|USERPROFILE|APPDATA|LOCALAPPDATA|XDG_[A-Z_]+";
 const HOST_KEY = String.raw`(?:"(?:${HOST_VARIABLES})"|r(#*)"(?:${HOST_VARIABLES})"\1)`;
 const TURBOFISH = String.raw`(?:\s*::\s*<[^>()]*>)?`;
 const ALLOW_MARKER = "host-reads: allow";
+// Each read pattern needs one of these words, so a source without them has no read.
+const ANY_READ = /HOME|PATH|USERPROFILE|APPDATA|XDG_|\bvars|home_dir/;
 const ALIAS_PATTERN = /\b(?:var|var_os)\s+as\s+([A-Za-z_]\w*)/g;
 
 const readPatterns = (aliases) => [
@@ -48,6 +50,7 @@ const readPatterns = (aliases) => [
  * marker, does not count.
  */
 export const findHostReads = (source) => {
+  if (!ANY_READ.test(source)) return [];
   const code = stripLiterals(source);
   const regions = testRegions(code);
   const lines = source.split("\n");
