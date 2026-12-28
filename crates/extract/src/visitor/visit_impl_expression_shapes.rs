@@ -529,39 +529,6 @@ pub(super) fn object_values_or_entries_argument_name(expr: &Expression<'_>) -> O
     Some(arg.name.to_string())
 }
 
-/// Collect `(local_name, class_name)` pairs from an `instanceof` guard expression.
-///
-/// Recurses through `&&`-chained conditions so `a instanceof A && b instanceof B`
-/// yields both pairs. Only simple identifier left-hand sides (`x instanceof Cls`)
-/// are collected; complex left-hand expressions are skipped conservatively.
-pub(super) fn collect_instanceof_narrowings<'a>(
-    expr: &'a Expression<'a>,
-    out: &mut Vec<(String, String, Span, Span)>,
-) {
-    match expr {
-        Expression::BinaryExpression(bin) if bin.operator == BinaryOperator::Instanceof => {
-            if let Expression::Identifier(left) = &bin.left
-                && let Expression::Identifier(right) = &bin.right
-            {
-                out.push((
-                    left.name.to_string(),
-                    right.name.to_string(),
-                    left.span,
-                    right.span,
-                ));
-            }
-        }
-        Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
-            collect_instanceof_narrowings(&logical.left, out);
-            collect_instanceof_narrowings(&logical.right, out);
-        }
-        Expression::ParenthesizedExpression(paren) => {
-            collect_instanceof_narrowings(&paren.expression, out);
-        }
-        _ => {}
-    }
-}
-
 impl ModuleInfoExtractor {
     pub(super) fn risky_regex_fragment_for_expr(&self, expr: &Expression<'_>) -> Option<String> {
         match unwrap_static_expr(expr) {

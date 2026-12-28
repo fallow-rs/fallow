@@ -174,6 +174,7 @@ impl<'a> ModuleInfoExtractor {
             }
             let keys: Vec<_> = entries.iter().map(|entry| entry.key.clone()).collect();
             self.credit_destructured_class_members(&class_name, source, &keys, pattern.has_rest());
+            self.record_walk_order_destructure(path, &keys, pattern.has_rest());
             self.record_nested_entries(&entries, Some(path), depth);
             return;
         }

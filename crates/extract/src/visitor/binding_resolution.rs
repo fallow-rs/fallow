@@ -10,14 +10,27 @@ impl ModuleInfoExtractor {
         if pending.is_empty() {
             return;
         }
-        for (local, property_key, type_name) in pending {
-            let Some(properties) = self.interface_property_types.get(&type_name) else {
+        // A later script in this component must not reuse a pending index.
+        self.walk_order_class_bindings
+            .retain(|_, target| matches!(target, WalkOrderClass::Known(_)));
+        for binding in pending {
+            let Some(properties) = self.interface_property_types.get(&binding.type_name) else {
                 continue;
             };
-            let Some(class_name) = properties.get(&property_key) else {
+            let Some(target) = properties.get(&binding.property_key) else {
                 continue;
             };
-            self.insert_class_binding_target_if_absent(local, class_name.name.clone());
+            let class = target.name.clone();
+            let local = binding.local;
+            for member in binding.members {
+                self.walk_order_member_accesses
+                    .push((Some(local.clone()), class.clone(), member));
+            }
+            if binding.whole {
+                self.walk_order_whole_object_uses
+                    .push((local.clone(), class.clone()));
+            }
+            self.insert_class_binding_target_if_absent(local, class);
         }
     }
 

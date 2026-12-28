@@ -62,6 +62,7 @@ impl ModuleInfoExtractor {
     /// different class in a sibling scope.
     pub(super) fn record_walk_order_member_access(&mut self, object: &str, member: &str) -> bool {
         self.observe_loop_update_access(object, member);
+        self.record_guarded_member_access(object, member);
         if self.abstained_direct_object_binding_paths.contains(object)
             && self.direct_object_binding_targets(object).is_some()
         {
@@ -138,15 +139,7 @@ impl ModuleInfoExtractor {
             };
             prefix = parent;
         }
-        if let Some(class) = self.walk_order_class_bindings.get(object)
-            && !self.walk_read_is_shadowed(object)
-        {
-            self.walk_order_member_accesses.push((
-                Some(object.to_string()),
-                class.clone(),
-                member.to_string(),
-            ));
-        }
+        self.record_bound_member_snapshot(object, member);
         false
     }
 

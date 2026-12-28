@@ -392,10 +392,14 @@ impl ModuleInfoExtractor {
             && let Expression::Identifier(callee) = &call.callee
             && self.is_store_factory_call(callee.name.as_str())
         {
-            self.insert_class_binding_target_if_absent(
-                id.name.to_string(),
-                callee.name.to_string(),
-            );
+            // An imported `useMemo` can return a class instance. The class
+            // of that instance takes precedence over a possible store.
+            if super::visit_helpers::is_value_returning_memo_callee(&call.callee)
+                && crate::visitor::helpers::try_extract_factory_new_class(&call.arguments).is_some()
+            {
+                return;
+            }
+            self.insert_scoped_class_binding_target(id.name.to_string(), callee.name.to_string());
             self.store_instance_locals.insert(id.name.to_string());
             return;
         }
@@ -531,7 +535,7 @@ impl ModuleInfoExtractor {
         let Some(receiver) = self.pinia_state_receiver(state) else {
             return;
         };
-        self.push_whole_object_use(match receiver {
+        self.push_walk_order_whole_object_use(match receiver {
             StoreReceiver::Factory(name) | StoreReceiver::Local(name) => name,
         });
     }
@@ -771,9 +775,11 @@ impl ModuleInfoExtractor {
             let Some(member) = prop.key.static_name() else {
                 continue;
             };
+            let member = member.text().into_owned();
+            self.record_walk_order_member_access(object_name, &member);
             self.member_accesses.push(MemberAccess {
                 object: object_name.to_string(),
-                member: member.text().into_owned(),
+                member,
             });
         }
     }

@@ -486,6 +486,24 @@ error by suppressing a downstream detector.
   `var` that is read after its block, and an imported helper without a return
   type that wraps the factory give no credit. The code is in
   `crates/extract/src/visitor/visit_impl_passed_on_locals.rs`.
+- An `instanceof` test can add a class to a member read. Fallow keeps
+  the declared type of the receiver. It also checks each successive guard,
+  both branches of a conditional, and the right operand of `&&` or `||`.
+  A `while` body uses the positive outcome. After the loop or an early
+  exit, Fallow checks the outcome that permits the next statement in the block.
+  The receiver can be a path such as `this.error`. The class can be a
+  namespace member such as `errors.Missing`.
+
+  For `e instanceof A || e instanceof B`, a read can use either class.
+  Fallow credits both. The visitor checks up to 128 nodes per test and
+  keeps up to 64 active guards. It does not infer a guard from a predicate
+  function, an assertion call, a switch case, or a template.
+  See `crates/extract/src/visitor/visit_impl_instanceof_guards.rs`.
+- Local declarations in different functions can use the same name for
+  different classes. The visitor records the class at each read of a
+  typed destructured parameter, a `useMemo` result, a Svelte context, or a
+  Pinia store. A named parameter type can follow the function that uses it.
+  Templates and path lookups keep the first class in the module map.
 - A member name probe (`"name" in value` or `Reflect.has(value, "name")` with
   a static name) is a `MemberNameProbe` fact. The member pass credits class
   members with that name only in the probe module and in its direct import

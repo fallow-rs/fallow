@@ -804,6 +804,29 @@ struct ParamObjectFrame {
     is_function: bool,
 }
 
+/// A declaration inside a guard can hide its receiver, also in a catch clause.
+#[derive(PartialEq, Eq)]
+struct InstanceofGuard {
+    receiver: String,
+    class: String,
+    scope: usize,
+    catch_scope: usize,
+}
+
+/// A named parameter type can follow the function that uses it.
+enum WalkOrderClass {
+    Known(String),
+    Destructure(usize),
+}
+
+struct PendingTypedDestructure {
+    local: String,
+    property_key: String,
+    type_name: String,
+    members: Vec<String>,
+    whole: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct ModuleInfoExtractor {
     pub(crate) exports: Vec<ExportInfo>,
@@ -908,29 +931,28 @@ pub(crate) struct ModuleInfoExtractor {
     /// store-protocol calls (`subscribe`, `set`, `update`) on these bindings do
     /// not credit methods of the same name on the wrapped class `T`.
     svelte_store_bindings: FxHashSet<String>,
-    /// The class each binding name most recently named at this point in the walk,
-    /// never poisoned to `Ambiguous`. `binding_target_names` is module-flat, so a
-    /// name bound to two classes in sibling scopes abstains there; this map keeps
-    /// the walk-order answer, which is the correct one for the scope the access
-    /// was written in.
-    walk_order_class_bindings: FxHashMap<String, String>,
+    /// The class at the current read. The module map can keep the first
+    /// class of the name or mark the name as ambiguous.
+    walk_order_class_bindings: FxHashMap<String, WalkOrderClass>,
+    /// Each direct binding scope saves the classes its declarations hide.
+    saved_class_bindings: Vec<FxHashMap<String, Option<WalkOrderClass>>>,
     /// The class paths of a local whose init is a conditional with branches
     /// of different classes (`const r = f ? p.rotate() : p`). A read on the
     /// local credits each path. The map is module-flat like
     /// `binding_target_names`, so a read in another scope with the same
     /// local name can get extra credit, never less.
     receiver_alias_alternatives: FxHashMap<String, Vec<String>>,
-    /// A scoped target snapshot has no module-flat binding to resolve after scope
-    /// exit. Other snapshots only credit bindings that eventually become ambiguous.
+    /// A missing binding always credits the class path. A named binding
+    /// credits the class only if the module map misses it.
     walk_order_member_accesses: Vec<(Option<String>, String, String)>,
-    /// The `(binding, class)` pair of each whole-object use of a binding,
-    /// taken at the read. It credits the class when sibling scopes make the
-    /// module-flat binding ambiguous.
+    /// Whole-object reads also retain the class that the module map can miss.
     walk_order_whole_object_uses: Vec<(String, String)>,
+    /// The receivers and classes of the active `instanceof` tests.
+    instanceof_guards: Vec<InstanceofGuard>,
     interface_property_types: FxHashMap<String, FxHashMap<String, TypePropertyTarget>>,
     interface_type_links: InterfaceTypeLinks,
     worker_env_bodies: WorkerEnvBodies,
-    pending_typed_destructures: Vec<(String, String, String)>,
+    pending_typed_destructures: Vec<PendingTypedDestructure>,
     iterable_element_types: FxHashMap<String, String>,
     /// Module-scope value bindings whose type is an array (or Vue reactive array)
     /// of a non-builtin class, keyed by binding name -> element class name. Read

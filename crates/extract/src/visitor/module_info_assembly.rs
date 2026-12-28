@@ -52,7 +52,7 @@ impl ModuleInfoExtractor {
         self.resolve_structural_class_calls();
         // Before `resolve_bound_member_accesses` so the re-emitted accesses reach
         // the same typed-property expansion as unambiguous ones.
-        self.resolve_ambiguous_walk_order_uses();
+        self.resolve_walk_order_uses();
         self.resolve_bound_member_accesses();
         self.resolve_imported_call_element_accesses();
         self.complete_binding_producer_calls();

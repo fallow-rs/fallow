@@ -1,52 +1,125 @@
-//! Credit reads through a binding that sibling scopes bind to other classes.
-//!
-//! `binding_target_names` is module-flat. When two sibling functions each
-//! declare `view` with another class, the name becomes ambiguous and credits
-//! no class. The walk keeps the class that the binding held at each read, and
-//! this pass credits that class when the flat binding is ambiguous.
+//! The module map can name a different class or no single class.
+//! Save the class at each read and credit any class the map misses.
 
-use super::{BindingTarget, ModuleInfoExtractor, TypedPropertyExpansion};
+use std::borrow::Cow;
+
+use super::{InstanceofGuard, ModuleInfoExtractor, TypedPropertyExpansion, WalkOrderClass};
 use crate::MemberAccess;
 
 impl ModuleInfoExtractor {
-    /// Record a whole-object use of `binding`, and keep the class that the
-    /// binding holds at this point in the walk.
-    pub(super) fn push_walk_order_whole_object_use(&mut self, binding: String) {
-        if let Some(class) = self.walk_order_class_bindings.get(&binding)
-            && !self.walk_read_is_shadowed(&binding)
-        {
-            self.walk_order_whole_object_uses
-                .push((binding.clone(), class.clone()));
+    fn guard_is_visible(&self, guard: &InstanceofGuard) -> bool {
+        let root = guard.receiver.split('.').next().unwrap_or_default();
+        !self
+            .nested_declaration_stack
+            .iter()
+            .skip(guard.scope)
+            .any(|scope| scope.contains(root))
+            && !self.is_catch_param_name_since(guard.catch_scope, root)
+    }
+
+    /// A guard on `event.detail` also applies to `event.detail.service`.
+    pub(super) fn record_guarded_member_access(&mut self, object: &str, member: &str) {
+        for guard in &self.instanceof_guards {
+            if let Some(suffix) = object.strip_prefix(guard.receiver.as_str())
+                && (suffix.is_empty() || suffix.starts_with('.'))
+                && self.guard_is_visible(guard)
+            {
+                self.walk_order_member_accesses.push((
+                    None,
+                    format!("{}{suffix}", guard.class),
+                    member.to_string(),
+                ));
+            }
         }
+    }
+
+    pub(super) fn record_bound_member_snapshot(&mut self, object: &str, member: &str) {
+        if let Some(class) = self.walk_order_class_bindings.get(object)
+            && !self.walk_read_is_shadowed(object)
+        {
+            match class {
+                WalkOrderClass::Known(name) => self.walk_order_member_accesses.push((
+                    Some(object.to_string()),
+                    name.clone(),
+                    member.to_string(),
+                )),
+                WalkOrderClass::Destructure(index) => self.pending_typed_destructures[*index]
+                    .members
+                    .push(member.to_string()),
+            }
+        }
+    }
+
+    /// The caller already credits the class from the module map. Do not mark
+    /// the local name as a whole object here. It can hide an import.
+    pub(super) fn record_walk_order_destructure(
+        &mut self,
+        path: &str,
+        keys: &[Option<Cow<'_, str>>],
+        has_rest: bool,
+    ) {
+        let object = self.qualify_this_scope(path);
+        for member in keys.iter().flatten() {
+            self.record_guarded_member_access(&object, member);
+            self.record_bound_member_snapshot(&object, member);
+        }
+        if has_rest || keys.iter().any(Option::is_none) {
+            self.record_whole_object_snapshot(&object);
+        }
+    }
+
+    fn record_whole_object_snapshot(&mut self, binding: &str) {
+        for guard in &self.instanceof_guards {
+            if guard.receiver == binding
+                && self.guard_is_visible(guard)
+                && !self.whole_object_uses.contains(&guard.class)
+            {
+                self.whole_object_uses.push(guard.class.clone());
+            }
+        }
+        if let Some(class) = self.walk_order_class_bindings.get(binding)
+            && !self.walk_read_is_shadowed(binding)
+        {
+            match class {
+                WalkOrderClass::Known(name) => self
+                    .walk_order_whole_object_uses
+                    .push((binding.to_string(), name.clone())),
+                WalkOrderClass::Destructure(index) => {
+                    self.pending_typed_destructures[*index].whole = true;
+                }
+            }
+        }
+    }
+
+    pub(super) fn push_walk_order_whole_object_use(&mut self, binding: String) {
+        self.record_whole_object_snapshot(&binding);
         self.push_whole_object_use(binding);
     }
 
-    pub(super) fn resolve_ambiguous_walk_order_uses(&mut self) {
-        self.resolve_ambiguous_walk_order_member_accesses();
-        self.resolve_ambiguous_walk_order_whole_object_uses();
+    pub(super) fn resolve_walk_order_uses(&mut self) {
+        self.resolve_walk_order_member_accesses();
+        self.resolve_walk_order_whole_object_uses();
     }
 
-    fn binding_is_ambiguous(&self, binding: &str) -> bool {
-        matches!(
-            self.binding_target_names.get(binding),
-            Some(BindingTarget::Ambiguous)
-        )
+    fn flat_target_misses(&self, binding: &str, class: &str) -> bool {
+        self.binding_target_names
+            .get(binding)
+            .is_some_and(|target| target.class_name() != Some(class))
     }
 
-    fn resolve_ambiguous_walk_order_whole_object_uses(&mut self) {
+    fn resolve_walk_order_whole_object_uses(&mut self) {
         for (binding, class) in std::mem::take(&mut self.walk_order_whole_object_uses) {
-            if self.binding_is_ambiguous(&binding) {
+            if self.flat_target_misses(&binding, &class) {
                 self.push_whole_object_use(class);
             }
         }
     }
 
-    /// Scoped compound targets survive scope exit; module-flat targets only need
-    /// walk-order credit when sibling scopes make their final binding ambiguous.
-    fn resolve_ambiguous_walk_order_member_accesses(&mut self) {
+    /// A guard or a scoped path has no binding in the module map.
+    fn resolve_walk_order_member_accesses(&mut self) {
         for (binding, object, member) in std::mem::take(&mut self.walk_order_member_accesses) {
             if let Some(binding) = binding {
-                if !self.binding_is_ambiguous(&binding)
+                if !self.flat_target_misses(&binding, &object)
                     || (self.svelte_store_bindings.contains(&binding)
                         && crate::sfc_store::is_svelte_store_protocol_method(&member))
                 {

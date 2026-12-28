@@ -73,6 +73,8 @@ pub(super) mod visit_helpers;
 mod visit_html_element_alias;
 #[path = "visit_impl_html_template.rs"]
 mod visit_html_template;
+#[path = "visit_impl_instanceof_guards.rs"]
+mod visit_instanceof_guards;
 #[path = "visit_impl_jsx_runtime.rs"]
 mod visit_jsx_runtime;
 #[path = "visit_impl_member_destructuring.rs"]
@@ -430,6 +432,18 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.static_class_member_depth -= delta;
     }
 
+    fn visit_statement(&mut self, stmt: &Statement<'a>) {
+        // A single statement, such as a loop body without braces, has no
+        // sibling that can inherit its guards.
+        let depth = self.instanceof_guards.len();
+        walk::walk_statement(self, stmt);
+        self.leave_instanceof_guards(depth);
+    }
+
+    fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        self.visit_guarded_statements(statements, false);
+    }
+
     fn visit_block_statement(&mut self, stmt: &BlockStatement<'a>) {
         self.block_depth += 1;
         let param_object_pushed = self.enter_param_object_block();
@@ -442,12 +456,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
             self.preseed_scope_declarations(&stmt.body);
         }
         self.preseed_direct_object_binding_targets(&stmt.body);
-        for statement in &stmt.body {
-            self.visit_statement(statement);
-            if self.namespace_depth == 0 {
-                self.record_fail_closed_guard_after_statement(statement);
-            }
-        }
+        self.visit_guarded_statements(&stmt.body, self.namespace_depth == 0);
         if type_alias_scope_pushed {
             self.pop_function_type_alias_scope();
         }
@@ -1699,56 +1708,19 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     }
 
     fn visit_while_statement(&mut self, stmt: &WhileStatement<'a>) {
-        self.visit_expression(&stmt.test);
-        let values = self.push_conditional_binding_scope(&[]);
-        self.visit_statement(&stmt.body);
-        self.pop_optional_binding_scope(values);
+        self.visit_guarded_while(stmt);
     }
 
     fn visit_logical_expression(&mut self, expr: &LogicalExpression<'a>) {
-        self.visit_expression(&expr.left);
-        let values = self.push_conditional_binding_scope(&[]);
-        self.visit_expression(&expr.right);
-        self.pop_optional_binding_scope(values);
+        self.visit_guarded_logical(expr);
     }
 
     fn visit_conditional_expression(&mut self, expr: &ConditionalExpression<'a>) {
-        self.visit_expression(&expr.test);
-        let values = self.push_conditional_binding_scope(&[]);
-        self.visit_expression(&expr.consequent);
-        let consequent = self.pop_conditional_binding_scope(values);
-        let values = self.push_conditional_binding_scope(&[]);
-        self.visit_expression(&expr.alternate);
-        let alternate = self.pop_conditional_binding_scope(values);
-        self.join_conditional_binding_scopes(&consequent, &alternate);
+        self.visit_guarded_conditional(expr);
     }
 
     fn visit_if_statement(&mut self, stmt: &IfStatement<'a>) {
-        self.capture_origin_guard_observation(stmt);
-        // Record `x instanceof ClassName` narrowings from the test condition so
-        // that method calls on `x` inside the body (e.g. `x.getMessage()`) are
-        // credited as uses of `ClassName.getMessage`, preventing false
-        // unused-class-member findings. The bindings are module-scoped (not
-        // strictly block-scoped), which is conservative: it may credit accesses
-        // outside the guard, but that produces at most false negatives, not false
-        // positives.
-        let mut narrowings = Vec::new();
-        collect_instanceof_narrowings(&stmt.test, &mut narrowings);
-        for (local, class_name, _, _) in &narrowings {
-            self.insert_class_binding_target_if_absent(local.clone(), class_name.clone());
-        }
-        self.visit_expression(&stmt.test);
-        let values = self.push_conditional_binding_scope(&narrowings);
-        let guards = self.push_equality_guards(&stmt.test);
-        self.visit_statement(&stmt.consequent);
-        self.pop_equality_guards(guards);
-        let consequent = self.pop_conditional_binding_scope(values);
-        let values = self.push_conditional_binding_scope(&[]);
-        if let Some(alternate) = &stmt.alternate {
-            self.visit_statement(alternate);
-        }
-        let alternate = self.pop_conditional_binding_scope(values);
-        self.join_conditional_binding_scopes(&consequent, &alternate);
+        self.visit_guarded_if(stmt);
     }
 
     fn visit_spread_element(&mut self, elem: &SpreadElement<'a>) {

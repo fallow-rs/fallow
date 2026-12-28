@@ -3,7 +3,7 @@
 use super::visit_helpers::*;
 use super::*;
 use crate::js_text::JsText;
-use crate::visitor::VisitorFlags;
+use crate::visitor::{PendingTypedDestructure, VisitorFlags, WalkOrderClass};
 use crate::{SemanticFact, TypeAliasSurfaceTargetFact};
 
 use super::type_flow::TypeFlow;
@@ -928,7 +928,7 @@ impl ModuleInfoExtractor {
                     .find(|(path, _, _)| path == &key)
                     .and_then(|(_, _, origin)| origin);
                 self.record_binding_class_proof(&local, &class_name.name, origin);
-                self.insert_class_binding_target_if_absent(local, class_name.name.clone());
+                self.insert_scoped_class_binding_target(local, class_name.name.clone());
             }
         } else if let Some(type_name) = extract_type_annotation_name(type_annotation) {
             for (local, key) in bindings {
@@ -950,8 +950,18 @@ impl ModuleInfoExtractor {
                         self.add_direct_binding_requirement(&local, reference, owner);
                     }
                 }
+                self.save_outer_class(&local);
+                let index = self.pending_typed_destructures.len();
+                self.walk_order_class_bindings
+                    .insert(local.clone(), WalkOrderClass::Destructure(index));
                 self.pending_typed_destructures
-                    .push((local, key, type_name.clone()));
+                    .push(PendingTypedDestructure {
+                        local,
+                        property_key: key,
+                        type_name: type_name.clone(),
+                        members: Vec::new(),
+                        whole: false,
+                    });
             }
         }
     }
