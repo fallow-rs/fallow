@@ -35,12 +35,52 @@ test("sampleRate sets the stride of the store entry", () => {
   assert.equal(strideOf({ sampleRate: 0.25 }), "4");
 });
 
+test("invalid wallTime options return InvalidArg", () => {
+  for (const sampleRate of [0, -1, 1.5]) {
+    assert.throws(
+      () => instrument(SOURCE, "a.js", { wallTime: { sampleRate } }),
+      {
+        code: "InvalidArg",
+        message: /wallTime\.sampleRate must be a finite number in \(0, 1\]/u,
+      },
+      String(sampleRate),
+    );
+  }
+  for (const sampleRate of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => instrument(SOURCE, "a.js", { wallTime: { sampleRate } }),
+      {
+        code: "InvalidArg",
+        message: /Failed to convert js number to serde_json::Number/u,
+      },
+      String(sampleRate),
+    );
+  }
+  assert.throws(() => instrument(SOURCE, "a.js", { wallTime: { sampleRate: 1e-12 } }), {
+    code: "InvalidArg",
+    message: /wallTime\.sampleRate stride exceeds/u,
+  });
+  for (const wallTime of [
+    { sampleRate: "1" },
+    "true",
+    1,
+    [],
+    { rate: 1 },
+    { sampleRate: 1, rate: 1 },
+  ]) {
+    assert.throws(
+      () => instrument(SOURCE, "a.js", { wallTime }),
+      {
+        code: "InvalidArg",
+        message: /^invalid instrument options:/u,
+      },
+      JSON.stringify(wallTime),
+    );
+  }
+});
+
 test("an invalid call gives the error of oxc-coverage-instrument", () => {
   const calls = [
-    ...[0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1e-12, "1"].map((sampleRate) => ({
-      wallTime: { sampleRate },
-    })),
-    ...["true", 1, [], { rate: 1 }, { sampleRate: 1, rate: 1 }].map((wallTime) => ({ wallTime })),
     { coverageVariable: "1a" },
     { coverageVariable: "toString" },
     { emitDecoratorMetadata: true },

@@ -178,12 +178,6 @@ export const optionSets = {
     emitDecoratorMetadata: true,
     strictNullChecks: false,
   }),
-  // The 0.24.0 release of the reference package has the same wall-time code.
-  "wall time": ({ typescript }) => ({
-    sourceMap: true,
-    stripTypescript: typescript === true,
-    wallTime: { sampleRate: 0.5 },
-  }),
   "composed input source map": () => ({
     sourceMap: true,
     inputSourceMap,

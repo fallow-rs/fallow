@@ -28,3 +28,21 @@ for (const [setName, optionsFor] of Object.entries(optionSets)) {
     }
   });
 }
+
+test("TypeScript cast, satisfies, and non-null assertions preserve function names", () => {
+  const source = `
+type F = () => number;
+export const cast = (() => 1) as F;
+export const satisfied = (() => 2) satisfies F;
+export const nonNull = (() => 3)!;
+`;
+  for (const stripTypescript of [false, true]) {
+    const options = { stripTypescript };
+    const expected = reference.instrument(source, "ts-fn-names.ts", options);
+    const actual = instrument(source, "ts-fn-names.ts", options);
+    assert.deepEqual(actual, expected, `stripTypescript=${stripTypescript}`);
+    const fileCoverage = JSON.parse(actual.coverageMap);
+    const names = Object.values(fileCoverage.fnMap).map((fn) => fn.name);
+    assert.deepEqual(names, ["cast", "satisfied", "nonNull"], `stripTypescript=${stripTypescript}`);
+  }
+});

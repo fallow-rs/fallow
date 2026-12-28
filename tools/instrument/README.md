@@ -10,9 +10,9 @@ need coverage without wall-time sampling, or when you need its adapters,
 reports, remap functions, or WebAssembly.
 
 `instrument` accepts each option of `instrument` in `oxc-coverage-instrument`
-0.24.0 except `functionIdentityOverlay`. That version is the last one with
-`wallTime`. Without `wallTime`, the code, the coverage map, and the source map are
-byte-identical to the output of `oxc-coverage-instrument` 0.24.0.
+0.25.0, plus `wallTime`. Without `wallTime`, the code, the coverage map, and
+the source map are byte-identical to the output of `oxc-coverage-instrument`
+0.25.0.
 
 ## Install
 

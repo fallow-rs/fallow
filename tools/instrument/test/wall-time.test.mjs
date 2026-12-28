@@ -3,6 +3,8 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { instrument } from "@fallow-cli/instrument";
 
+import { sources } from "./sources.mjs";
+
 const SOURCE = `
 function sync(value) { return value * 2; }
 function outer() { return sync(1) + sync(2); }
@@ -109,4 +111,16 @@ test("each helper has the name of the coverage function and a fixed suffix", () 
   };
   const added = [...identifiers({ wallTime: true }).difference(identifiers())];
   assert.deepEqual(added.toSorted(), suffixes.toSorted());
+});
+
+test("wallTime preserves the coverage map across all shared sources", () => {
+  for (const source of sources) {
+    const baseOptions = { sourceMap: true, stripTypescript: source.typescript === true };
+    const withoutWallTime = instrument(source.text, source.name, baseOptions);
+    const withWallTime = instrument(source.text, source.name, {
+      ...baseOptions,
+      wallTime: { sampleRate: 0.5 },
+    });
+    assert.equal(withWallTime.coverageMap, withoutWallTime.coverageMap, source.name);
+  }
 });
