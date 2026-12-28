@@ -120,6 +120,7 @@ pub(super) fn warn_about_another_install_state(
 pub(super) fn run_notes(
     config: &ResolvedConfig,
     opts: &CheckOptions<'_>,
+    run_by_overrides: fallow_types::rules::RuleSet,
     loaded: Option<&LoadedBaselineStaleness>,
 ) -> Vec<WorkspaceDiagnostic> {
     // A `--file` run drops dependency findings, so it reports none, like a
@@ -137,7 +138,7 @@ pub(super) fn run_notes(
         fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
             config,
             opts.surface.requested(opts.filters).explicit(),
-            fallow_types::rules::RuleSet::empty(),
+            run_by_overrides,
             reports_dependencies,
         ),
     );
