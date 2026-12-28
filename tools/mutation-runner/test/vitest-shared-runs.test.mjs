@@ -32,9 +32,15 @@ const CROSS_B = "crossset/b.test.ts::expects no run of a before it";
 const NOHIT_FIRST = "nohit/first.test.ts::adds";
 const NOHIT_PLAIN = "nohit/plain.test.ts::runs no source code";
 
-const startProject = async (packageName, configPath, env = {}, options = {}) => {
-  const fixture = createFixtureProject({ packageName, ...options });
-  const companion = startCompanion();
+const startProject = (packageName, configPath, env, options = {}) =>
+  startFixture(
+    createFixtureProject({ packageName, ...options }),
+    startCompanion(),
+    configPath,
+    env,
+  );
+
+const startFixture = async (fixture, companion, configPath, env = {}) => {
   let nextId = 1;
   const request = (message) => companion.request({ id: nextId++, ...message });
   const ready = await request({
@@ -437,51 +443,52 @@ test("resets counter", () => {
       assert.equal(exited.status, "killed", JSON.stringify(exited));
     });
 
-    test("a project with explicit includeTaskLocation: true keeps task.location on mutant runs", async () => {
-      const fixture = createFixtureProject({ packageName });
-      writeFileSync(
-        join(fixture.root, "loc.test.ts"),
-        `import { expect, test } from "vitest";
+    for (const includeTaskLocation of [undefined, false, true]) {
+      test(`mutant runs respect includeTaskLocation when it is ${includeTaskLocation ?? "unset"}`, async (t) => {
+        const fixture = createFixtureProject({ packageName });
+        const companion = startCompanion();
+        t.after(() => {
+          companion.stop();
+          fixture.cleanup();
+        });
+        const config = { test: { include: ["loc.test.ts"], includeTaskLocation } };
+        writeFileSync(
+          join(fixture.root, "vitest.loc.config.mjs"),
+          `export default ${JSON.stringify(config)};\n`,
+        );
+        writeFileSync(
+          join(fixture.root, "loc.test.ts"),
+          `import { expect, inject, test } from "vitest";
 import { add } from "./src/math";
 test("reads task location", ({ task }) => {
-  expect(task.location?.line).toBeGreaterThan(0);
+  if (${includeTaskLocation === true}) {
+    expect(task.location?.line).toBeGreaterThan(0);
+  } else if (inject("fallowActiveMutant") !== null) {
+    expect(task.location).toBeUndefined();
+  }
   expect(add(2, 3)).toBe(5);
 });
 `,
-      );
-      writeFileSync(
-        join(fixture.root, "vitest.loc.config.mjs"),
-        `export default { test: { include: ["loc.test.ts"], includeTaskLocation: true } };\n`,
-      );
-      const companion = startCompanion();
-      let nextId = 1;
-      const req = (message) => companion.request({ id: nextId++, ...message });
-      try {
-        const ready = await req({
-          type: "init",
-          root: fixture.root,
-          runner: "vitest",
-          config_path: "vitest.loc.config.mjs",
-          run_dir: fixture.runDir,
-          path_map: fixture.pathMap,
-        });
-        assert.equal(ready.type, "ready", JSON.stringify(ready));
-        const dryRun = await req({ type: "dry_run", test_files: [] });
-        assert.equal(dryRun.type, "dry_run_result", JSON.stringify(dryRun));
-        const locTest = "loc.test.ts::reads task location";
-        const result = await req({
-          type: "run",
-          mutant_id: "m9",
-          test_ids: [locTest],
-          timeout_ms: 10_000,
-          bail: true,
-        });
-        assert.equal(result.status, "survived", JSON.stringify(result));
-      } finally {
-        companion.stop();
-        fixture.cleanup();
-      }
-    });
+        );
+        const project = await startFixture(fixture, companion, "vitest.loc.config.mjs");
+        const { tests } = project.dryRun;
+        assert.equal(tests[0].status, "pass", JSON.stringify(tests));
+        assert.ok(tests[0].line > 0, JSON.stringify(tests));
+
+        const ids = ["loc.test.ts::reads task location"];
+        const isolated = await project.run("m9", ids);
+        assert.equal(isolated.status, "survived", JSON.stringify(isolated));
+        assert.equal(isolated.worker_mode, "isolated");
+        const mode = await project.check(ids);
+        assert.equal(mode, "reused");
+        const reused = await project.run("m9", ids, { worker_mode: mode });
+        assert.equal(reused.status, "survived", JSON.stringify(reused));
+        assert.equal(reused.worker_mode, "reused");
+        const killed = await project.run("m1", ids, { worker_mode: mode });
+        assert.equal(killed.status, "killed", JSON.stringify(killed));
+        assert.match(killed.tests[0].message, /expected -1 to be 5/u);
+      });
+    }
 
     test("a check request with an unknown test is a bad request", async () => {
       const checked = await shared.companion.request({
