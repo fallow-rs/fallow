@@ -40,7 +40,7 @@ local function logged(gate: String, check: String): String =
 // every step, so a new step needs no ledger code.
 local checks: Mapping<String, Hook> = new {
   ["pre-commit"] {
-    // Check only. `hk fix` applies the fix commands on request.
+    // Check only. `hk run pre-commit --fix` applies the fix commands.
     fix = false
     // The git stash stack is shared by every worktree of this repository.
     stash = "none"

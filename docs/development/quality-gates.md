@@ -43,9 +43,9 @@ resolved conflicts without the pre-commit hook, so the pre-push hook also runs
 `npm run lint:js` and `npm run fmt:js:check` on every file in the JavaScript
 scopes. Like `cargo fmt`, this step checks the working tree, not only the
 pushed commits. The pre-commit hook only checks.
-Run `hk fix` to apply the fix commands, for example `cargo fmt --all`. The
-hooks use `stash = "none"`, because every worktree of this repository shares
-one git stash stack.
+Run `hk run pre-commit --fix` to apply the fix commands, for example
+`cargo fmt --all`. The hooks use `stash = "none"`, because every worktree of
+this repository shares one git stash stack.
 
 Run one hook by hand with `hk run pre-commit` or `hk run pre-push`. Add
 `--plan` to see which steps run and why.

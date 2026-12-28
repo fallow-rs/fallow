@@ -37,6 +37,7 @@ SCRATCH_FOLDER = ".plans"
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 MKTEMP = re.compile(r"^\$\(mktemp -d(?: (?P<template>[^-\s)][^\s)]*))?\)(?P<rest>[^\s;]*)")
 
+GATE_LOG = Path(__file__).resolve().parents[2] / "scripts" / "gate-log.sh"
 SKIP_FLAG = "SKIP_FALLOW_AGENT_GUARD=1"
 # Gate names in the ledger. See docs/development/quality-gates.md#gate-ledger.
 INSTALLED_FALLOW = "command-guard/installed-fallow"
@@ -121,12 +122,16 @@ def best_effort(function):
 
 @best_effort
 def log_gate(repo: Path, gate: str, result: str, reason: str = "", note: str = "") -> None:
-    """Append one line to the gate ledger. The line never holds the command."""
+    """Append one line to the gate ledger. The line never holds the command.
+
+    `repo` can be another clone that the command names, so the guard runs the
+    script of its own checkout. The script finds the log from its directory.
+    """
     env = dict(os.environ)
     if note:
         env["GATE_SKIP_REASON"] = note
     subprocess.run(
-        ["sh", str(repo / "scripts" / "gate-log.sh"), gate, result, reason],
+        ["sh", str(GATE_LOG), gate, result, reason],
         cwd=repo,
         env=env,
         stdin=subprocess.DEVNULL,

@@ -294,8 +294,15 @@ test("the command guard gives the same verdict when the log cannot be written", 
   mkdirSync(repo.log, { recursive: true });
   assert.equal(guard(repo, "fallow dead-code"), true);
   assert.equal(guard(repo, "HK=0 git push"), false);
-  rmSync(join(repo.root, "scripts/gate-log.sh"));
-  assert.equal(guard(repo, "fallow dead-code"), true);
+});
+
+test("the command guard never runs a script of the repository that a command names", (t) => {
+  const repo = createRepo(t);
+  const marker = join(repo.root, "ran");
+  writeFileSync(join(repo.root, "scripts/gate-log.sh"), `touch ${JSON.stringify(marker)}\n`);
+  assert.equal(guard(repo, "HK=0 git push"), false);
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(repo.verdicts(), [["pre-push/*", "skip", "HK=0"]]);
 });
 
 test("the comment guard records its verdict for a source file only", (t) => {
