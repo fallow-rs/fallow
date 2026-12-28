@@ -151,15 +151,13 @@ fn top_level_initializers<'a>(statement: &'a Statement<'a>) -> Vec<&'a Expressio
         }
         _ => None,
     };
-    declaration
-        .map(|declaration| {
-            declaration
-                .declarations
-                .iter()
-                .filter_map(|declarator| declarator.init.as_ref())
-                .collect()
-        })
-        .unwrap_or_default()
+    declaration.map_or_default(|declaration| {
+        declaration
+            .declarations
+            .iter()
+            .filter_map(|declarator| declarator.init.as_ref())
+            .collect()
+    })
 }
 
 fn data_source_argument<'a>(expression: &'a Expression<'a>) -> Option<&'a Expression<'a>> {

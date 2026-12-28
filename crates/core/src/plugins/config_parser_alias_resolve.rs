@@ -140,6 +140,7 @@ fn resolve_object_alias_pairs_kinded(
                     );
                 }
             }
+            ObjectPropertyKind::MethodProperty(_) => {}
             // `{ ...sharedAliases, '@': './src' }`
             ObjectPropertyKind::SpreadProperty(spread) => {
                 let spread_pairs = resolve_alias_pairs_kinded(

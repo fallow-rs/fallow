@@ -395,18 +395,14 @@ impl<'r> ExportLineIndex<'r> {
     /// Names of the exports in `path` on lines `start..=end`, in the order of
     /// the findings.
     fn names_in(&self, path: &Path, start: u32, end: u32) -> Vec<String> {
-        let mut matches: Vec<(usize, &str)> = self
-            .by_path
-            .get(path)
-            .map(|entries| {
-                let first = entries.partition_point(|&(line, _, _)| line < start);
-                entries[first..]
-                    .iter()
-                    .take_while(|&&(line, _, _)| line <= end)
-                    .map(|&(_, position, name)| (position, name))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut matches: Vec<(usize, &str)> = self.by_path.get(path).map_or_default(|entries| {
+            let first = entries.partition_point(|&(line, _, _)| line < start);
+            entries[first..]
+                .iter()
+                .take_while(|&&(line, _, _)| line <= end)
+                .map(|&(_, position, name)| (position, name))
+                .collect()
+        });
         matches.sort_unstable_by_key(|&(position, _)| position);
         matches
             .into_iter()

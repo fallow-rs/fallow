@@ -292,7 +292,7 @@ fn collect_file_items(
     published: &FxHashSet<(FileId, String)>,
 ) -> Vec<Item> {
     let relative = &relative_paths[&node.file_id];
-    let dir = relative.parent().map(Path::to_path_buf).unwrap_or_default();
+    let dir = relative.parent().map_or_default(Path::to_path_buf);
     let line_of = |offset: u32| {
         fallow_types::extract::byte_offset_to_line_col(&module.line_offsets, offset).0
     };
@@ -483,12 +483,7 @@ fn outside_users(
                 .map(|path| (reference.from_file, path))
         })
         .filter(|(_, path)| !is_excluded_file(root, path))
-        .map(|(file, path)| {
-            (
-                file,
-                path.parent().map(Path::to_path_buf).unwrap_or_default(),
-            )
-        })
+        .map(|(file, path)| (file, path.parent().map_or_default(Path::to_path_buf)))
         .collect()
 }
 

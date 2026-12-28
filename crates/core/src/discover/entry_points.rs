@@ -790,9 +790,7 @@ pub fn discover_root_entry_points(
     }
 
     if include_nested_package_entries {
-        let exports_dirs = root_pkg
-            .map(PackageJson::exports_subdirectories)
-            .unwrap_or_default();
+        let exports_dirs = root_pkg.map_or_default(PackageJson::exports_subdirectories);
         let mut nested_entries = PackageEntryBuckets {
             runtime: &mut discovery.entries,
             support: &mut discovery.support_entries,

@@ -922,7 +922,7 @@ impl<S> RuntimeCollector<'_, '_, S> {
         self.erase_member_prefix_modifiers(
             prefix_start,
             prop.key.span().start,
-            prop.computed,
+            prop.key.is_computed(),
             MemberModifiers {
                 accessibility: prop.accessibility,
                 readonly: prop.readonly,
@@ -931,7 +931,7 @@ impl<S> RuntimeCollector<'_, '_, S> {
         );
         self.erase_member_key_suffix(
             prop.key.span().end,
-            prop.computed,
+            prop.key.is_computed(),
             prop.optional,
             prop.definite,
         );
@@ -945,7 +945,7 @@ impl<S> RuntimeCollector<'_, '_, S> {
         self.erase_member_prefix_modifiers(
             prefix_start,
             method.key.span().start,
-            method.computed,
+            method.key.is_computed(),
             MemberModifiers {
                 accessibility: method.accessibility,
                 readonly: false,
@@ -954,7 +954,7 @@ impl<S> RuntimeCollector<'_, '_, S> {
         );
         self.erase_member_key_suffix(
             method.key.span().end,
-            method.computed,
+            method.key.is_computed(),
             method.optional,
             false,
         );
@@ -968,14 +968,19 @@ impl<S> RuntimeCollector<'_, '_, S> {
         self.erase_member_prefix_modifiers(
             prefix_start,
             acc.key.span().start,
-            acc.computed,
+            acc.key.is_computed(),
             MemberModifiers {
                 accessibility: acc.accessibility,
                 readonly: false,
                 r#override: acc.r#override,
             },
         );
-        self.erase_member_key_suffix(acc.key.span().end, acc.computed, false, acc.definite);
+        self.erase_member_key_suffix(
+            acc.key.span().end,
+            acc.key.is_computed(),
+            false,
+            acc.definite,
+        );
     }
 }
 

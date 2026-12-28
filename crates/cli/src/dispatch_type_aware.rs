@@ -39,7 +39,7 @@ fn effective_policy(dispatch: &DispatchContext<'_>) -> TypeAwareConfig {
     } else {
         flags.discovered(dispatch.root)
     };
-    let mut policy = config.map(|config| config.type_aware).unwrap_or_default();
+    let mut policy = config.map_or_default(|config| config.type_aware);
     let env = EnvSnapshot::capture();
     if let Ok(Some(require)) = env.parse(EnvVar::TypeAwareRequire, TypeAwareRequire::from_env_value)
     {

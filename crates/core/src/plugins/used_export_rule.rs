@@ -150,15 +150,14 @@ impl<'a> ConfigExportCredit<'a> {
     ) -> Self {
         let matchers = plugin_result
             .filter(|_| include_entry_exports)
-            .map(|pr| {
+            .map_or_default(|pr| {
                 PathRuleIndex::build(
                     pr.config_export_credits
                         .iter()
                         .map(|rule| (&rule.rule.path, rule.rule.exports.as_slice())),
                     "config export credit pattern",
                 )
-            })
-            .unwrap_or_default();
+            });
         Self { matchers }
     }
 

@@ -244,9 +244,7 @@ pub fn inspect(
         current_sha256,
         code,
         covering_tests,
-        static_test_files: saved_file
-            .map(|file| file.static_test_files.clone())
-            .unwrap_or_default(),
+        static_test_files: saved_file.map_or_default(|file| file.static_test_files.clone()),
         killed_by: mutant.killed_by.clone(),
         killing_tests,
         kill_matrix_complete: mutant.kill_matrix_complete,
@@ -336,9 +334,7 @@ fn inspect_authored(
         current_sha256,
         code,
         covering_tests,
-        static_test_files: saved_file
-            .map(|file| file.static_test_files.clone())
-            .unwrap_or_default(),
+        static_test_files: saved_file.map_or_default(|file| file.static_test_files.clone()),
         killed_by: result.killed_by.clone(),
         killing_tests: Vec::new(),
         kill_matrix_complete: false,

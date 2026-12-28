@@ -117,7 +117,7 @@ fn audit_with(dir: &Path, extra: &[&str]) -> Audit {
     let json = crate::common::parse_analysis(&output);
     let entries = json["dead_code"]["unused_catalog_entries"]
         .as_array()
-        .map(|items| {
+        .map_or_default(|items| {
             items
                 .iter()
                 .map(|item| {
@@ -127,8 +127,7 @@ fn audit_with(dir: &Path, extra: &[&str]) -> Audit {
                     )
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     Audit {
         code: output.code,
         verdict: json["verdict"].as_str().unwrap().to_string(),

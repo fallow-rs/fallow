@@ -61,15 +61,12 @@ fn root_arg(tmp: &TempDir) -> String {
 }
 
 fn notices<'a>(diagnostics: &'a Value, kind: &str) -> Vec<&'a Value> {
-    diagnostics
-        .as_array()
-        .map(|entries| {
-            entries
-                .iter()
-                .filter(|entry| entry["kind"] == kind)
-                .collect()
-        })
-        .unwrap_or_default()
+    diagnostics.as_array().map_or_default(|entries| {
+        entries
+            .iter()
+            .filter(|entry| entry["kind"] == kind)
+            .collect()
+    })
 }
 
 #[test]

@@ -1346,7 +1346,7 @@ fn as_const_object_members(init: &Expression<'_>) -> Option<Vec<(String, String)
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 return None;
             };
-            if property.computed {
+            if property.key.is_computed() {
                 return None;
             }
             let name = property.key.static_name()?.text().into_owned();
@@ -2110,8 +2110,7 @@ mod tests {
     fn constants(source: &str) -> Vec<FlagConstant> {
         extract_facts(source)
             .registry_facts
-            .map(|facts| facts.constants)
-            .unwrap_or_default()
+            .map_or_default(|facts| facts.constants)
     }
 
     #[test]

@@ -58,13 +58,12 @@ fn run(dir: &TempDir, baseline_flag: &str, baseline: &str) -> (CommandOutput, Va
 fn mismatches(json: &Value) -> Vec<&Value> {
     json["workspace_diagnostics"]
         .as_array()
-        .map(|diagnostics| {
+        .map_or_default(|diagnostics| {
             diagnostics
                 .iter()
                 .filter(|diagnostic| diagnostic["kind"] == "baseline-install-state-mismatch")
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn saved_state(dir: &TempDir) -> Value {

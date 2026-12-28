@@ -165,8 +165,7 @@ fn glob_excludes(source: &str) -> Vec<String> {
     let info = parse_source(source);
     info.dynamic_import_patterns
         .first()
-        .map(|pattern| pattern.excludes.clone())
-        .unwrap_or_default()
+        .map_or_default(|pattern| pattern.excludes.clone())
 }
 
 #[test]

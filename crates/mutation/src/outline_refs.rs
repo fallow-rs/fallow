@@ -116,9 +116,8 @@ fn pattern_names(pattern: &ObjectPattern<'_>) -> Option<Vec<String>> {
         .properties
         .iter()
         .map(|property| match &property.key {
-            _ if property.computed => None,
             PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-            PropertyKey::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
+            PropertyKey::StaticStringLiteral(literal) => literal.value.as_str().map(str::to_owned),
             _ => None,
         })
         .collect()

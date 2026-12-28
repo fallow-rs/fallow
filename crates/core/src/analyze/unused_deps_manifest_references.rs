@@ -16,9 +16,7 @@ pub(super) struct RootManifest<'a> {
 }
 
 pub(super) fn script_used_set(plugin_result: Option<&AggregatedPluginResult>) -> FxHashSet<&str> {
-    plugin_result
-        .map(|pr| pr.script_used_packages.iter().map(String::as_str).collect())
-        .unwrap_or_default()
+    plugin_result.map_or_default(|pr| pr.script_used_packages.iter().map(String::as_str).collect())
 }
 
 /// The dependencies that an override value names, as in `"ms": "$ms"`, for each

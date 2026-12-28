@@ -100,8 +100,7 @@ fn unlisted_sites(results: &AnalysisResults) -> Vec<(String, String, u32)> {
                 let file = site
                     .path
                     .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                    .map_or_default(|name| name.to_string_lossy().into_owned());
                 (finding.dep.package_name.clone(), file, site.line)
             })
         })

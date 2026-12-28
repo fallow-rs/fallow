@@ -17,8 +17,7 @@ use std::borrow::Cow;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, BindingPattern, CallExpression, Class, ClassElement,
-    Declaration, ExportDefaultDeclarationKind, Expression, ObjectPropertyKind, Program,
-    PropertyKey, Statement,
+    Declaration, ExportDefaultDeclarationKind, Expression, Program, PropertyKey, Statement,
 };
 use oxc_semantic::{AstNodes, NodeId, Semantic, SymbolId};
 use oxc_span::{GetSpan, Span};
@@ -722,17 +721,17 @@ impl<'s, 'a> Collector<'s, 'a> {
                 continue;
             };
             for property in &object.properties {
-                let ObjectPropertyKind::ObjectProperty(property) = property else {
+                let Some(key) = property.key() else {
                     continue;
                 };
-                if property.computed {
+                if key.is_computed() {
                     continue;
                 }
-                if let Some(tag) = property_key_name(&property.key) {
-                    let quoted = matches!(property.key, PropertyKey::StringLiteral(_));
+                if let Some(tag) = property_key_name(key) {
+                    let quoted = matches!(key, PropertyKey::StaticStringLiteral(_));
                     self.caught_tags.push(EffectCaughtTag {
                         tag: tag.to_string(),
-                        span_start: property.key.span().start + u32::from(quoted),
+                        span_start: key.span().start + u32::from(quoted),
                     });
                 }
             }
@@ -799,7 +798,9 @@ fn unwrap_type_wrappers<'e, 'a>(expression: &'e Expression<'a>) -> &'e Expressio
 fn property_key_name<'k>(key: &'k PropertyKey<'_>) -> Option<Cow<'k, str>> {
     match key {
         PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str().into()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.text()),
+        PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+            Some(literal.value.text())
+        }
         _ => None,
     }
 }

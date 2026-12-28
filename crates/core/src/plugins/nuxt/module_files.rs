@@ -146,7 +146,7 @@ fn environment_objects<'a>(
             ObjectPropertyKind::ObjectProperty(property) => {
                 config_parser::object_expression(&property.value)
             }
-            ObjectPropertyKind::SpreadProperty(_) => None,
+            ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
         });
     ENVIRONMENT_KEYS
         .iter()

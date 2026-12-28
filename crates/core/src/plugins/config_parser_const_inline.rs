@@ -215,16 +215,17 @@ impl<'a, 'v> Inliner<'a, 'v> {
     /// properties. Returns, for each resulting property, whether it is a copy.
     /// Returns `None` when no spread resolves, and leaves `obj` unchanged.
     fn splice_spreads(&mut self, obj: &mut ObjectExpression<'a>) -> Option<Vec<bool>> {
-        let sources: Vec<_> = obj
-            .properties
-            .iter()
-            .map(|prop| match prop {
-                ObjectPropertyKind::SpreadProperty(spread) => self
-                    .spread_source(&spread.argument)
-                    .map(|object| (object, self.literals.can_be_undefined(&spread.argument))),
-                ObjectPropertyKind::ObjectProperty(_) => None,
-            })
-            .collect();
+        let sources: Vec<_> =
+            obj.properties
+                .iter()
+                .map(|prop| match prop {
+                    ObjectPropertyKind::SpreadProperty(spread) => self
+                        .spread_source(&spread.argument)
+                        .map(|object| (object, self.literals.can_be_undefined(&spread.argument))),
+                    ObjectPropertyKind::ObjectProperty(_)
+                    | ObjectPropertyKind::MethodProperty(_) => None,
+                })
+                .collect();
         if sources.iter().all(Option::is_none) {
             return None;
         }
@@ -441,14 +442,15 @@ fn last_static_property<'v, 'a>(
         .iter()
         .any(|prop| match prop {
             ObjectPropertyKind::SpreadProperty(_) => true,
-            ObjectPropertyKind::ObjectProperty(prop) => prop.computed,
+            ObjectPropertyKind::ObjectProperty(prop) => prop.key.is_computed(),
+            ObjectPropertyKind::MethodProperty(prop) => prop.key.is_computed(),
         });
     if overridable {
         return None;
     }
     match &object.properties[index] {
         ObjectPropertyKind::ObjectProperty(prop) => Some(&prop.value),
-        ObjectPropertyKind::SpreadProperty(_) => None,
+        ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
     }
 }
 
@@ -457,12 +459,9 @@ fn static_key<'p>(prop: &'p ObjectPropertyKind<'_>) -> Option<&'p str> {
     let ObjectPropertyKind::ObjectProperty(prop) = prop else {
         return None;
     };
-    if prop.computed || prop.kind != PropertyKind::Init {
-        return None;
-    }
     match &prop.key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-        PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+        PropertyKey::StaticStringLiteral(literal) => literal.value.as_str(),
         _ => None,
     }
 }

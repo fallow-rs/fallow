@@ -319,15 +319,12 @@ fn half_untracked_report(source: &Value) -> Value {
 }
 
 fn warning_codes(report: &Value) -> Vec<String> {
-    report["warnings"]
-        .as_array()
-        .map(|warnings| {
-            warnings
-                .iter()
-                .filter_map(|warning| warning["code"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    report["warnings"].as_array().map_or_default(|warnings| {
+        warnings
+            .iter()
+            .filter_map(|warning| warning["code"].as_str().map(str::to_owned))
+            .collect()
+    })
 }
 
 /// Istanbul instruments every function when the module loads, so V8 lazy

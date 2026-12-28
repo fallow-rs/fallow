@@ -42,19 +42,16 @@ fn tested_function_project() -> tempfile::TempDir {
 }
 
 fn crap_findings(json: &serde_json::Value) -> Vec<&serde_json::Value> {
-    json["findings"]
-        .as_array()
-        .map(|findings| {
-            findings
-                .iter()
-                .filter(|finding| {
-                    finding["exceeded"]
-                        .as_str()
-                        .is_some_and(|exceeded| exceeded.contains("crap"))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    json["findings"].as_array().map_or_default(|findings| {
+        findings
+            .iter()
+            .filter(|finding| {
+                finding["exceeded"]
+                    .as_str()
+                    .is_some_and(|exceeded| exceeded.contains("crap"))
+            })
+            .collect()
+    })
 }
 
 #[test]
@@ -108,15 +105,15 @@ fn health_production_coverage_gaps_credit_the_test_files() {
     );
     let json = parse_analysis(&output);
     let summary = &json["coverage_gaps"]["summary"];
-    let untested_files: Vec<&str> = json["coverage_gaps"]["files"]
-        .as_array()
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|file| file["path"].as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let untested_files: Vec<&str> =
+        json["coverage_gaps"]["files"]
+            .as_array()
+            .map_or_default(|files| {
+                files
+                    .iter()
+                    .filter_map(|file| file["path"].as_str())
+                    .collect()
+            });
     assert_eq!(
         untested_files,
         vec!["src/index.ts"],

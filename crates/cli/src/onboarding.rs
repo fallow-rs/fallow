@@ -859,7 +859,7 @@ mod tests {
                 && !info.workspace_patterns.is_empty()
             {
                 assert_eq!(
-                    parsed.workspaces.map(|w| w.patterns).unwrap_or_default(),
+                    parsed.workspaces.map_or_default(|w| w.patterns),
                     info.workspace_patterns,
                     "workspace patterns must survive the round-trip (correct config key)"
                 );

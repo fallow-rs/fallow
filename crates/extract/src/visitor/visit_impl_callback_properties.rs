@@ -125,8 +125,7 @@ impl ModuleInfoExtractor {
                         return None;
                     };
                     let key = property.key.static_name()?;
-                    if !keys.insert(key.text().into_owned()) || property.kind != PropertyKind::Init
-                    {
+                    if !keys.insert(key.text().into_owned()) {
                         return None;
                     }
                     if key == "get" {
@@ -290,8 +289,7 @@ impl ModuleInfoExtractor {
     ) {
         let mut value = self
             .direct_binding_value(name)
-            .map(|(value, _)| self.projection_value_view(value).clone())
-            .unwrap_or_default();
+            .map_or_default(|(value, _)| self.projection_value_view(value).clone());
         value.callback_result = Some(callback);
         if let Some(value) = self.allocate_projection_value(value) {
             self.attach_direct_binding_value(name, value);

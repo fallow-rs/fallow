@@ -1112,8 +1112,7 @@ fn build_merged_comment_content(input: &ReviewCommentRenderInput<'_, '_>) -> Str
         }
         let audit_label = finding
             .audit
-            .map(|audit| format!(" ({})", audit.label()))
-            .unwrap_or_default();
+            .map_or_default(|audit| format!(" ({})", audit.label()));
         write!(
             content,
             "**{}**{} {}: {}",

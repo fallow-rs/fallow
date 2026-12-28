@@ -401,7 +401,9 @@ fn is_remote_name(name: &str) -> bool {
 fn static_key<'k>(key: &'k PropertyKey<'_>) -> Option<Cow<'k, str>> {
     match key {
         PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.as_str().into()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.text()),
+        PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+            Some(literal.value.text())
+        }
         _ => None,
     }
 }

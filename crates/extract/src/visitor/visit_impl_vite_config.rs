@@ -131,12 +131,10 @@ fn vite_config_literal_specifier(raw: &str) -> Option<String> {
 fn config_file_option<'a, 'b>(obj: &'b ObjectExpression<'a>) -> Option<&'b Expression<'a>> {
     obj.properties.iter().rev().find_map(|prop| match prop {
         ObjectPropertyKind::ObjectProperty(prop)
-            if prop.kind == PropertyKind::Init
-                && !prop.method
-                && prop
-                    .key
-                    .static_name()
-                    .is_some_and(|name| name == "configFile") =>
+            if prop
+                .key
+                .static_name()
+                .is_some_and(|name| name == "configFile") =>
         {
             Some(&prop.value)
         }

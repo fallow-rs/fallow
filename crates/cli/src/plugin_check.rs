@@ -131,8 +131,7 @@ fn plugin_packages(
     let root_pkg = fallow_config::load_dir_package_json(root);
     let root_dependencies = root_pkg
         .as_ref()
-        .map(PackageJson::all_dependency_names)
-        .unwrap_or_default();
+        .map_or_default(PackageJson::all_dependency_names);
     let mut packages: Vec<PluginPackage> = root_pkg
         .map(|_| PluginPackage {
             label: ".".to_owned(),

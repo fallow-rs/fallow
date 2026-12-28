@@ -76,8 +76,7 @@ pub fn tasks(
     let authored = report
         .authored
         .as_ref()
-        .map(crate::mutation_authored_saved::SavedAuthored::entries)
-        .unwrap_or_default();
+        .map_or_default(crate::mutation_authored_saved::SavedAuthored::entries);
     for entry in authored
         .iter()
         .filter(|entry| crate::mutation_authored_saved::is_open(entry))
@@ -147,8 +146,7 @@ fn run_scope(report: &SavedReport) -> Option<MutationTasksScope> {
     let authored = report
         .authored
         .as_ref()
-        .map(crate::mutation_authored_saved::SavedAuthored::entries)
-        .unwrap_or_default();
+        .map_or_default(crate::mutation_authored_saved::SavedAuthored::entries);
     let files: std::collections::BTreeSet<&str> = report
         .mutants
         .iter()

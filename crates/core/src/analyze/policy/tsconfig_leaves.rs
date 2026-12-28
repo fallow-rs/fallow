@@ -104,16 +104,14 @@ impl ConfigFiles {
     /// which files the config compiles.
     pub(super) fn new(merged: &MergedTsconfig) -> Option<Self> {
         let files_value = merged.file_set(TsconfigFileSet::Files);
-        let files = files_value
-            .map(|value| {
-                value
-                    .strings()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|file| merged.resolve_path(file, value.origin()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let files = files_value.map_or_default(|value| {
+            value
+                .strings()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|file| merged.resolve_path(file, value.origin()))
+                .collect()
+        });
         let include = match merged.file_set_patterns(TsconfigFileSet::Include) {
             Some(patterns) => patterns
                 .into_iter()

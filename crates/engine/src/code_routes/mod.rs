@@ -533,6 +533,15 @@ fn constructor_prefix(options: Option<&Argument<'_>>) -> Option<String> {
                         .map(|prefix| join_path("", &prefix));
                 }
             }
+            ObjectPropertyKind::MethodProperty(method) => {
+                if method
+                    .key
+                    .static_name()
+                    .is_some_and(|name| name.text() == "prefix")
+                {
+                    return None;
+                }
+            }
             ObjectPropertyKind::SpreadProperty(_) => return None,
         }
     }

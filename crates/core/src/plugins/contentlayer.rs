@@ -97,18 +97,16 @@ fn collect_content_patterns(
     root: &Path,
 ) -> Vec<String> {
     let config_path = ast.path;
-    ast.literal()
-        .map(|program| {
-            let mut collector = ContentlayerCollector {
-                content_dirs: Vec::new(),
-                document_patterns: Vec::new(),
-                config_path,
-                root,
-            };
-            collector.visit_program(program);
-            collector.into_patterns()
-        })
-        .unwrap_or_default()
+    ast.literal().map_or_default(|program| {
+        let mut collector = ContentlayerCollector {
+            content_dirs: Vec::new(),
+            document_patterns: Vec::new(),
+            config_path,
+            root,
+        };
+        collector.visit_program(program);
+        collector.into_patterns()
+    })
 }
 
 struct ContentlayerCollector<'a> {

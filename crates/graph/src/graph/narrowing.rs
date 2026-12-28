@@ -288,15 +288,13 @@ fn default_import_has_whole_object_use(module: &ResolvedModule, local_name: &str
 
 /// Extract member access names for a given local variable from a resolved module.
 fn extract_accessed_members(source_mod: Option<&&ResolvedModule>, local_name: &str) -> Vec<String> {
-    source_mod
-        .map(|m| {
-            m.member_accesses
-                .iter()
-                .filter(|ma| ma.object == local_name)
-                .map(|ma| ma.member.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    source_mod.map_or_default(|m| {
+        m.member_accesses
+            .iter()
+            .filter(|ma| ma.object == local_name)
+            .map(|ma| ma.member.clone())
+            .collect()
+    })
 }
 
 /// Mark every export slot of the target, `default` included, as referenced

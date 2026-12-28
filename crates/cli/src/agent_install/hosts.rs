@@ -231,22 +231,20 @@ fn home_signals(
     env_get: &impl Fn(&str) -> Option<OsString>,
 ) -> Vec<(PathBuf, String)> {
     match harness {
-        Harness::Claude => home
-            .map(|h| vec![(h.join(".claude"), "~/.claude".to_string())])
-            .unwrap_or_default(),
+        Harness::Claude => {
+            home.map_or_default(|h| vec![(h.join(".claude"), "~/.claude".to_string())])
+        }
         Harness::Codex => codex_user_dir(home, env_get).into_iter().collect(),
-        Harness::Grok => home
-            .map(|h| {
-                vec![
-                    (h.join(".cursor"), "~/.cursor".to_string()),
-                    (h.join(".grok"), "~/.grok".to_string()),
-                ]
-            })
-            .unwrap_or_default(),
+        Harness::Grok => home.map_or_default(|h| {
+            vec![
+                (h.join(".cursor"), "~/.cursor".to_string()),
+                (h.join(".grok"), "~/.grok".to_string()),
+            ]
+        }),
         Harness::Opencode => opencode_user_dir(home, env_get).into_iter().collect(),
-        Harness::Gemini => home
-            .map(|h| vec![(h.join(".gemini"), "~/.gemini".to_string())])
-            .unwrap_or_default(),
+        Harness::Gemini => {
+            home.map_or_default(|h| vec![(h.join(".gemini"), "~/.gemini".to_string())])
+        }
         Harness::Copilot => copilot_user_dir(home, env_get).into_iter().collect(),
     }
 }

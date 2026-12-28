@@ -265,9 +265,7 @@ fn the_removal_of_a_fallback_that_names_a_function_is_no_skip() {
         assert_eq!(result.mutants.len() + result.skipped.len(), 1, "{source}");
         let skipped = result.skipped.first().map(|entry| &entry.mutant);
         let mutant = skipped.or_else(|| result.mutants.first());
-        let mutated = mutant
-            .map(|mutant| apply(&source, mutant))
-            .unwrap_or_default();
+        let mutated = mutant.map_or_default(|mutant| apply(&source, mutant));
         let same = run_node(&source) == run_node(&mutated);
         (skipped.is_some(), same)
     };

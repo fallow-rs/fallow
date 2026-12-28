@@ -511,8 +511,7 @@ impl<'a> ManifestChain<'a> {
             .entry(manifest.to_path_buf())
             .or_insert_with(|| {
                 PackageJson::load(manifest)
-                    .map(|pkg| pkg.all_dependency_names().into_iter().collect())
-                    .unwrap_or_default()
+                    .map_or_default(|pkg| pkg.all_dependency_names().into_iter().collect())
             })
             .contains(package)
     }
@@ -521,16 +520,14 @@ impl<'a> ManifestChain<'a> {
         self.installed
             .entry(manifest.to_path_buf())
             .or_insert_with(|| {
-                PackageJson::load(manifest)
-                    .map(|pkg| {
-                        pkg.dependencies
-                            .iter()
-                            .chain(&pkg.dev_dependencies)
-                            .chain(&pkg.optional_dependencies)
-                            .flat_map(|deps| deps.keys().cloned())
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                PackageJson::load(manifest).map_or_default(|pkg| {
+                    pkg.dependencies
+                        .iter()
+                        .chain(&pkg.dev_dependencies)
+                        .chain(&pkg.optional_dependencies)
+                        .flat_map(|deps| deps.keys().cloned())
+                        .collect()
+                })
             })
             .contains(package)
     }

@@ -373,9 +373,7 @@ pub(super) fn extract_pattern_binding_names(pattern: &str) -> Vec<String> {
         return extract_pattern_binding_names(lhs);
     }
 
-    valid_identifier(pattern)
-        .map(|ident| vec![ident.to_string()])
-        .unwrap_or_default()
+    valid_identifier(pattern).map_or_default(|ident| vec![ident.to_string()])
 }
 
 fn split_top_level(source: &str, delimiter: char) -> Vec<&str> {

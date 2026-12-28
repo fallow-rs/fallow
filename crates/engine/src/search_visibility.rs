@@ -713,8 +713,7 @@ pub(crate) fn export_declarations(
             })
             .collect(),
         None => oxc_span::SourceType::from_path(path)
-            .map(|source_type| top_level_statements(source, source_type))
-            .unwrap_or_default(),
+            .map_or_default(|source_type| top_level_statements(source, source_type)),
     };
     let offsets = fallow_types::extract::compute_line_offsets(source);
     let line = |offset: u32| fallow_types::extract::byte_offset_to_line_col(&offsets, offset).0;
@@ -728,8 +727,7 @@ pub(crate) fn export_declarations(
         };
         let local = source
             .get(start as usize..)
-            .map(identifier_prefix)
-            .unwrap_or_default();
+            .map_or_default(identifier_prefix);
         let statement = if containing.is_specifier_list {
             statements
                 .iter()
@@ -811,8 +809,8 @@ fn top_level_statement(statement: &oxc_ast::ast::Statement<'_>) -> TopLevelState
     TopLevelStatement {
         start: span.start,
         end: span.end,
-        declared: declaration.map(declared_names).unwrap_or_default(),
-        literal_names: declaration.map(literal_names).unwrap_or_default(),
+        declared: declaration.map_or_default(declared_names),
+        literal_names: declaration.map_or_default(literal_names),
         is_specifier_list: matches!(statement, Statement::ExportNamedDeclaration(_)),
         is_re_export: matches!(
             statement,
@@ -876,11 +874,11 @@ fn is_literal_value(expression: &oxc_ast::ast::Expression<'_>, depth: usize) -> 
         Expression::ObjectExpression(object) => {
             object.properties.iter().all(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => {
-                    !property.computed
-                        && !property.method
-                        && is_literal_value(&property.value, depth + 1)
+                    !property.key.is_computed() && is_literal_value(&property.value, depth + 1)
                 }
-                ObjectPropertyKind::SpreadProperty(_) => false,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    false
+                }
             })
         }
         _ => false,

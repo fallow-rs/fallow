@@ -53,8 +53,7 @@ pub fn build_guard_report(
             &config.workspace_patterns,
             &config.ignore_workspaces,
         )
-        .map(|(workspaces, _)| workspaces)
-        .unwrap_or_default();
+        .map_or_default(|(workspaces, _)| workspaces);
         let root_name = load_dir_package_json(&config.root).and_then(|pkg| pkg.name);
         BannedDependencyWorkspaceIndex::new(&config.root, root_name, &workspaces)
     });

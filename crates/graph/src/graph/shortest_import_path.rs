@@ -321,7 +321,7 @@ mod tests {
                 let resolved_imports = edges
                     .iter()
                     .find(|(source, _)| *source == id)
-                    .map(|(source, targets)| {
+                    .map_or_default(|(source, targets)| {
                         targets
                             .iter()
                             .map(|&target| {
@@ -332,8 +332,7 @@ mod tests {
                                 )
                             })
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 ResolvedModule {
                     file_id: FileId(id),
                     path: module_path(id),

@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "4.1.0"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/fallow-rs/fallow"
 homepage = "https://fallow.tools/docs/"
@@ -34,16 +34,18 @@ fallow-security = { version = "4.1.0", path = "crates/security" }
 fallow-types = { version = "4.1.0", path = "crates/types" }
 
 # Parsing & analysis
-oxc_allocator = "0.158"
-oxc_ast = "0.158"
-oxc_ast_visit = "0.158"
-oxc_parser = "0.158"
+oxc_allocator = "0.164"
+oxc_ast = "0.164"
+oxc_ast_visit = "0.164"
+oxc_parser = "0.164"
 oxc_resolver = { version = "11.25", features = ["yarn_pnp"] }
-oxc_semantic = "0.158"
-oxc_span = "0.158"
-oxc_str = "0.158"
-oxc_syntax = "0.158"
-oxc_coverage_instrument = "0.21.0"
+oxc_semantic = "0.164"
+oxc_span = "0.164"
+oxc_str = "0.164"
+oxc_syntax = "0.164"
+oxc_coverage_instrument = "0.25.0"
+oxc_coverage_types = "0.25.0"
+oxc_coverage_v8 = "0.25.0"
 # CSS AST parser (browser-grade, built on Mozilla cssparser/selectors). Pinned
 # exact because it has no stable release line and pre-release semver matching is
 # brittle. Used by fallow-extract for CSS class/import extraction and analytics.

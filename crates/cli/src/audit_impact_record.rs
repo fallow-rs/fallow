@@ -18,8 +18,7 @@ pub(super) fn record_audit_impact(
     let mut findings = result
         .check
         .as_ref()
-        .map(|c| crate::impact::collect_dead_code_findings(&c.results))
-        .unwrap_or_default();
+        .map_or_default(|c| crate::impact::collect_dead_code_findings(&c.results));
     if let Some(health) = result.health.as_ref() {
         findings.extend(crate::impact::collect_complexity_findings(&health.report));
     }

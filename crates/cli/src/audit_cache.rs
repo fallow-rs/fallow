@@ -946,8 +946,7 @@ pub(super) fn audit_workspace_patterns(opts: &AuditOptions<'_>) -> Vec<String> {
     );
     loaded_config(opts.root, opts.config_path.as_deref(), options)
         .and_then(|config| config.workspaces)
-        .map(|workspaces| workspaces.patterns)
-        .unwrap_or_default()
+        .map_or_default(|workspaces| workspaces.patterns)
 }
 
 /// The `ignoreWorkspaces` matcher of the audit config.
@@ -965,9 +964,9 @@ pub(super) fn audit_ignore_workspaces(
         code_trust,
         &env,
     );
-    loaded_config(opts.root, opts.config_path.as_deref(), options)
-        .map(|config| fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces))
-        .unwrap_or_default()
+    loaded_config(opts.root, opts.config_path.as_deref(), options).map_or_default(|config| {
+        fallow_config::IgnoreWorkspacesMatcher::compile(&config.ignore_workspaces)
+    })
 }
 
 #[cfg(test)]

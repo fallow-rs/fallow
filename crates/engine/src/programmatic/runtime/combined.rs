@@ -961,17 +961,15 @@ fn combined_next_steps(
     plugin_base: &std::path::Path,
     workspaces: Option<&[WorkspaceInfo]>,
 ) -> Vec<fallow_types::output::NextStep> {
-    let clone_fingerprints = duplication
-        .map(|duplication| {
-            duplication
-                .output
-                .report
-                .clone_groups
-                .iter()
-                .map(|group| group.fingerprint.as_str())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let clone_fingerprints = duplication.map_or_default(|duplication| {
+        duplication
+            .output
+            .report
+            .clone_groups
+            .iter()
+            .map(|group| group.fingerprint.as_str())
+            .collect::<Vec<_>>()
+    });
     let audit_changed = audit_changed_applicable(root);
     let workspace_ref = audit_changed
         .then(|| {

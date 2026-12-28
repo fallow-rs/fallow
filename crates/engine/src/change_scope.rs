@@ -413,14 +413,13 @@ pub fn package_baseline_statuses(
             let prefix = scope
                 .project_root()
                 .strip_prefix(&root)
-                .map(|relative| {
+                .map_or_default(|relative| {
                     relative
                         .components()
                         .map(|component| component.as_os_str().to_string_lossy())
                         .collect::<Vec<_>>()
                         .join("/")
-                })
-                .unwrap_or_default();
+                });
             scope
                 .configured_baselines()
                 .map(move |(key, reference)| PackageBaselineStatus {

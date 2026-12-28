@@ -336,8 +336,7 @@ fn json_rule_rows<'a>(report: &'a Value, rule: &str) -> Vec<&'a Value> {
         return report
             .pointer(pointer)
             .and_then(Value::as_array)
-            .map(|rows| rows.iter().collect())
-            .unwrap_or_default();
+            .map_or_default(|rows| rows.iter().collect());
     }
     let mut rows = Vec::new();
     tagged_rows(report, rule, &mut rows);

@@ -581,8 +581,7 @@ impl Reader<'_> {
             .arguments
             .get(2)
             .and_then(Argument::as_expression)
-            .map(table_uniques)
-            .unwrap_or_default();
+            .map_or_default(table_uniques);
         self.file.tables.push(RawTable {
             function,
             name: name.into_owned(),
@@ -723,6 +722,7 @@ fn column_entries(object: &ObjectExpression<'_>) -> Vec<ColumnEntry> {
                     _ => None,
                 }
             }
+            ObjectPropertyKind::MethodProperty(_) => None,
             ObjectPropertyKind::ObjectProperty(property) => {
                 let field = property_name(&property.key)?;
                 let chain = CallChain::of(&property.value);
@@ -747,7 +747,9 @@ fn column_entries(object: &ObjectExpression<'_>) -> Vec<ColumnEntry> {
 fn property_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.text().into_owned()),
+        PropertyKey::StaticStringLiteral(literal) | PropertyKey::StringLiteral(literal) => {
+            Some(literal.value.text().into_owned())
+        }
         _ => None,
     }
 }
@@ -790,7 +792,9 @@ fn table_uniques(expression: &Expression<'_>) -> Vec<OrmUnique> {
             .iter()
             .filter_map(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => Some(&property.value),
-                ObjectPropertyKind::SpreadProperty(_) => None,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    None
+                }
             })
             .collect(),
         Some(Expression::ArrayExpression(array)) => array

@@ -59,19 +59,15 @@ fn format_type_aware_metadata(
         .and_then(|identity| serde_json::to_value(identity.completeness).ok())
         .and_then(|value| value.as_str().map(str::to_owned))
         .unwrap_or_else(|| "unknown".to_string());
-    let capabilities = meta
-        .identity
-        .as_ref()
-        .map(|identity| {
-            identity
-                .capabilities
-                .iter()
-                .filter_map(|capability| serde_json::to_value(capability).ok())
-                .filter_map(|value| value.as_str().map(str::to_owned))
-                .collect::<Vec<_>>()
-                .join(",")
-        })
-        .unwrap_or_default();
+    let capabilities = meta.identity.as_ref().map_or_default(|identity| {
+        identity
+            .capabilities
+            .iter()
+            .filter_map(|capability| serde_json::to_value(capability).ok())
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join(",")
+    });
     let prefix = scope.map_or_else(
         || "type-aware".to_string(),
         |scope| format!("type-aware[{scope}]"),

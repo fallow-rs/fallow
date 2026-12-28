@@ -1929,12 +1929,11 @@ fn dead_code_human_output_for_individual_filters() {
 fn combined_check_unused_export_names(json: &serde_json::Value) -> Vec<String> {
     json["check"]["unused_exports"]
         .as_array()
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter_map(|v| v["export_name"].as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]
@@ -2328,8 +2327,7 @@ fn bun_resolutions_surface_as_unused_overrides_in_json_output() {
     // the absence of the bun kinds rather than an empty array.
     let bun_kind = json["workspace_diagnostics"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+        .map_or_default(Vec::as_slice)
         .iter()
         .filter_map(|entry| entry["kind"].as_str())
         .find(|kind| kind.starts_with("bun-"));
@@ -2800,16 +2798,16 @@ fn one_glob_declared_in_two_manifests_reports_one_diagnostic() {
             "--no-cache",
         ]);
         let json = parse_json(&run_fallow_raw(&argv));
-        let patterns: Vec<String> = json["workspace_diagnostics"]
-            .as_array()
-            .map(|diagnostics| {
-                diagnostics
-                    .iter()
-                    .filter(|entry| entry["kind"] == "glob-matched-no-package-json")
-                    .map(|entry| entry["pattern"].as_str().unwrap_or_default().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let patterns: Vec<String> =
+            json["workspace_diagnostics"]
+                .as_array()
+                .map_or_default(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .filter(|entry| entry["kind"] == "glob-matched-no-package-json")
+                        .map(|entry| entry["pattern"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                });
         assert_eq!(
             patterns,
             ["pkgs/*"],
@@ -4146,9 +4144,8 @@ fn a_built_in_ignore_exclusion_raises_no_reachability_caveat() {
         "fixture must actually trigger the diagnostic: {}",
         json["workspace_diagnostics"]
     );
-    let caveated: Vec<&serde_json::Value> = json["unused_files"]
-        .as_array()
-        .map(|files| {
+    let caveated: Vec<&serde_json::Value> =
+        json["unused_files"].as_array().map_or_default(|files| {
             files
                 .iter()
                 .filter(|file| {
@@ -4157,8 +4154,7 @@ fn a_built_in_ignore_exclusion_raises_no_reachability_caveat() {
                         .is_some_and(|caveats| !caveats.is_empty())
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     assert!(
         caveated.is_empty(),
         "no finding may inherit a caveat from this advisory: {caveated:?}"

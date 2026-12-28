@@ -49,10 +49,7 @@ pub(super) fn scan_code_literal_classes(source: &str) -> CodeLiteralClasses {
             }
             quote @ (b'\'' | b'"') => {
                 let end = string_end(bytes, i + 1, quote);
-                let tokens = source
-                    .get(i + 1..end)
-                    .map(literal_tokens)
-                    .unwrap_or_default();
+                let tokens = source.get(i + 1..end).map_or_default(literal_tokens);
                 if !tokens.is_empty() && names_a_class(bytes, i) {
                     out.tokens.extend(tokens.into_iter().map(str::to_owned));
                 }

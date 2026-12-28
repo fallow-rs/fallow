@@ -153,7 +153,7 @@ fn share_nonempty<T>(slice: &Arc<[T]>) -> Option<Arc<[T]>> {
 }
 
 fn shared_or_empty<T>(slice: Option<&Arc<[T]>>) -> Arc<[T]> {
-    slice.map(Arc::clone).unwrap_or_default()
+    slice.map_or_default(Arc::clone)
 }
 
 /// Restore an entry for a caller that can accept missing optional facts.
@@ -238,9 +238,8 @@ fn restore(
         cached.flags.as_deref(),
         needs.contains(crate::ParseNeeds::FLAGS),
     )?;
-    let (flag_uses, flag_registry_facts) = flags
-        .map(|flags| (flags.uses, flags.registry))
-        .unwrap_or_default();
+    let (flag_uses, flag_registry_facts) =
+        flags.map_or_default(|flags| (flags.uses, flags.registry));
     let component_contracts = decode_scan(
         cached.component_contracts.as_deref(),
         needs.contains(crate::ParseNeeds::COMPONENT_CONTRACTS),

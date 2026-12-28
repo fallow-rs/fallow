@@ -120,14 +120,11 @@ impl AuditDupeDeltaState {
         base_sources: &FxHashMap<PathBuf, String>,
     ) -> DuplicationAnalysis {
         let extra_ignores = build_ignore_set(config);
-        let default_skip_counts = extra_ignores
-            .as_ref()
-            .map(|ignores| {
-                std::iter::repeat_with(|| AtomicUsize::new(0))
-                    .take(ignores.defaults.len())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        let default_skip_counts = extra_ignores.as_ref().map_or_default(|ignores| {
+            std::iter::repeat_with(|| AtomicUsize::new(0))
+                .take(ignores.defaults.len())
+                .collect::<Vec<_>>()
+        });
         let symlinks = SymlinkMemo::new(root);
         // The exact comparison reads the same files, so it counts no skips.
         let exact_skip_counts: Vec<AtomicUsize> = default_skip_counts

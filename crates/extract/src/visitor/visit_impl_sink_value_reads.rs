@@ -113,9 +113,9 @@ fn property_reads_only_identifiers(
 ) -> bool {
     match prop {
         ObjectPropertyKind::ObjectProperty(prop) => {
-            !prop.computed && only_identifier_reads(&prop.value, allow_optional, reads)
+            !prop.key.is_computed() && only_identifier_reads(&prop.value, allow_optional, reads)
         }
-        ObjectPropertyKind::SpreadProperty(_) => false,
+        ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => false,
     }
 }
 

@@ -415,8 +415,7 @@ pub(super) fn project(
     let plugins = value
         .get_mut("framework")
         .and_then(Value::as_array_mut)
-        .map(std::mem::take)
-        .unwrap_or_default();
+        .map_or_default(std::mem::take);
     visit_paths(value, &mut rewrite);
     for plugin in plugins {
         let copies = plugin_copies_of(plugin, prefix, &package);

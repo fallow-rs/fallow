@@ -1354,11 +1354,9 @@ impl<'ast> Visit<'ast> for SelectionKeyVisitor {
                         syn::Member::Named(name) => name.to_string(),
                         syn::Member::Unnamed(_) => String::new(),
                     },
-                    syn::Expr::Path(path) => path
-                        .path
-                        .get_ident()
-                        .map(ToString::to_string)
-                        .unwrap_or_default(),
+                    syn::Expr::Path(path) => {
+                        path.path.get_ident().map_or_default(ToString::to_string)
+                    }
                     _ => String::new(),
                 };
                 self.record(field.span().start().line, &base, &field_name);
@@ -1387,8 +1385,7 @@ impl<'ast> Visit<'ast> for SelectionKeyVisitor {
                         .path
                         .segments
                         .last()
-                        .map(|segment| segment.ident.to_string())
-                        .unwrap_or_default();
+                        .map_or_default(|segment| segment.ident.to_string());
                     self.record(name.span().start().line, &type_name, &field_name);
                 }
             }

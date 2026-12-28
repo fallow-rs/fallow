@@ -1171,8 +1171,7 @@ fn compute_audit_brief_data(input: AuditBriefDataInput<'_>) -> AuditBriefData {
 
     let root = input
         .check
-        .map(|check| check.config.root.clone())
-        .unwrap_or_default();
+        .map_or_default(|check| check.config.root.clone());
     let max_file_size_bytes = input
         .check
         .and_then(|check| check.config.max_file_size_bytes);
@@ -1664,9 +1663,8 @@ fn compute_decision_surface_with_lookups(
     // Aggregate per changed file: ONE contract decision per changed file (R1
     // batch-consolidate), counting its distinct non-diff consumers as the blast.
     let closure = check.impact_closure.as_ref();
-    let mut coordination: Vec<CoordinationAnchor> = closure
-        .map(|c| review_deltas::aggregate_coordination_gaps(&c.coordination_gap))
-        .unwrap_or_default();
+    let mut coordination: Vec<CoordinationAnchor> =
+        closure.map_or_default(|c| review_deltas::aggregate_coordination_gaps(&c.coordination_gap));
     let affected_not_shown = closure.map_or(0, |c| c.affected_not_shown.len() as u64);
 
     let empty_routing = fallow_output::RoutingFacts::default();

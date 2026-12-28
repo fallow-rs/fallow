@@ -333,7 +333,7 @@ impl<'a> Literals<'a> {
         let first = function.returned.first()?;
         // Each `return` is a spread, so the inline pass follows a name or a
         // call here in the same way as in the source.
-        let builder = AstBuilder::new(allocator);
+        let builder = AstBuilder::new_fresh(allocator);
         let entries = function.returned.iter().map(|value| {
             ArrayExpressionElement::new_spread_element(
                 value.span(),

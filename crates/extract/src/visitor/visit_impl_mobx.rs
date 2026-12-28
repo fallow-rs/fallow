@@ -61,7 +61,7 @@ impl ModuleInfoExtractor {
             };
             // `member: false` excludes the member from MobX, so MobX does
             // not read it.
-            if property.computed
+            if property.key.is_computed()
                 || matches!(property.value, Expression::BooleanLiteral(ref value) if !value.value)
             {
                 continue;

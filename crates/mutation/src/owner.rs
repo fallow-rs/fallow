@@ -1,8 +1,7 @@
 //! Lexical names distinguish equal functions even when only one is selected.
 
 use oxc_ast::ast::{
-    ExportDefaultDeclarationKind, Expression, MethodDefinitionKind, ObjectProperty, PropertyKey,
-    PropertyKind,
+    ExportDefaultDeclarationKind, Expression, MethodDefinitionKind, ObjectMethodKind, PropertyKey,
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -40,13 +39,12 @@ impl From<MethodDefinitionKind> for MemberKind {
     }
 }
 
-impl MemberKind {
-    pub fn property(property: &ObjectProperty<'_>) -> Self {
-        match property.kind {
-            PropertyKind::Get => Self::Getter,
-            PropertyKind::Set => Self::Setter,
-            PropertyKind::Init if property.method => Self::Method,
-            PropertyKind::Init => Self::Field,
+impl From<ObjectMethodKind> for MemberKind {
+    fn from(kind: ObjectMethodKind) -> Self {
+        match kind {
+            ObjectMethodKind::Get => Self::Getter,
+            ObjectMethodKind::Set => Self::Setter,
+            ObjectMethodKind::Method => Self::Method,
         }
     }
 }

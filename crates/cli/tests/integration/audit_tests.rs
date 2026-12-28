@@ -4767,9 +4767,8 @@ fn create_independent_slices_fixture_at(
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
-    let codeowners_key = config_codeowners
-        .map(|path| format!(r#", "codeowners": "{path}""#))
-        .unwrap_or_default();
+    let codeowners_key =
+        config_codeowners.map_or_default(|path| format!(r#", "codeowners": "{path}""#));
     for sub in ["src/core", "src/app", "src/tools"] {
         fs::create_dir_all(dir.join(sub)).unwrap();
     }
@@ -5922,13 +5921,12 @@ fn audit_type_aware_new_file_keeps_type_aware_attribution() {
     let json = crate::common::parse_analysis(&output);
     let warnings: Vec<String> = json["_meta"]["type_aware"]["warnings"]
         .as_array()
-        .map(|warnings| {
+        .map_or_default(|warnings| {
             warnings
                 .iter()
                 .filter_map(|warning| warning.as_str().map(str::to_string))
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     assert!(
         !warnings
             .iter()
@@ -6044,13 +6042,12 @@ fn audit_type_aware_base_snapshot_cache_preserves_identity_comparison() {
         let json = crate::common::parse_analysis(output);
         let warnings: Vec<String> = json["_meta"]["type_aware"]["warnings"]
             .as_array()
-            .map(|warnings| {
+            .map_or_default(|warnings| {
                 warnings
                     .iter()
                     .filter_map(|warning| warning.as_str().map(str::to_string))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert!(
             !warnings
                 .iter()
@@ -6587,13 +6584,12 @@ fn a_skip_of_another_walk_is_in_the_audit_root_and_not_in_the_brief() {
         let json = parse_json(&run_fallow_raw(&args));
         let skips: Vec<&serde_json::Value> = json["workspace_diagnostics"]
             .as_array()
-            .map(|diagnostics| {
+            .map_or_default(|diagnostics| {
                 diagnostics
                     .iter()
                     .filter(|diagnostic| diagnostic["kind"] == "skipped-large-file")
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert_eq!(
             skips.len(),
             expected,
@@ -6655,13 +6651,12 @@ fn audit_json_root_carries_the_analyze_appended_undeclared_workspace() {
         let json = parse_json(&run_fallow_raw(&args));
         let undeclared: Vec<&serde_json::Value> = json["workspace_diagnostics"]
             .as_array()
-            .map(|diagnostics| {
+            .map_or_default(|diagnostics| {
                 diagnostics
                     .iter()
                     .filter(|diagnostic| diagnostic["kind"] == "undeclared-workspace")
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert_eq!(
             undeclared.len(),
             1,
@@ -6712,21 +6707,21 @@ fn audit_json_root_keeps_both_overlapping_glob_diagnostics() {
             "--no-cache",
         ]);
         let json = parse_json(&run_fallow_raw(&args));
-        let patterns: Vec<String> = json["workspace_diagnostics"]
-            .as_array()
-            .map(|diagnostics| {
-                diagnostics
-                    .iter()
-                    .filter(|diagnostic| diagnostic["kind"] == "glob-matched-no-package-json")
-                    .map(|diagnostic| {
-                        diagnostic["pattern"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let patterns: Vec<String> =
+            json["workspace_diagnostics"]
+                .as_array()
+                .map_or_default(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .filter(|diagnostic| diagnostic["kind"] == "glob-matched-no-package-json")
+                        .map(|diagnostic| {
+                            diagnostic["pattern"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned()
+                        })
+                        .collect()
+                });
         assert_eq!(
             patterns,
             ["pkgs/*", "pkgs/a*"],

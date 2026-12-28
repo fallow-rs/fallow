@@ -57,9 +57,9 @@ pub(super) fn base_selectors(
     if selectors.is_empty() {
         return Vec::new();
     }
-    let renames = base_ref
-        .map(|base_ref| fallow_engine::audit::audit_run::renamed_files(head_root, base_ref))
-        .unwrap_or_default();
+    let renames = base_ref.map_or_default(|base_ref| {
+        fallow_engine::audit::audit_run::renamed_files(head_root, base_ref)
+    });
     // Git names the renamed files under its canonical top-level directory.
     let root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
     let pairs: Vec<(String, String)> = renames

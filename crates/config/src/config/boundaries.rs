@@ -837,11 +837,7 @@ impl BoundaryConfig {
             .zones
             .iter()
             .flat_map(|zone| {
-                let zone_root = zone
-                    .root
-                    .as_deref()
-                    .map(normalize_zone_root)
-                    .unwrap_or_default();
+                let zone_root = zone.root.as_deref().map_or_default(normalize_zone_root);
                 zone.auto_discover.iter().filter_map(move |raw_dir| {
                     let dir = normalize_auto_discover_dir(raw_dir)?;
                     let relative = join_relative_path(&zone_root, &dir);
@@ -1211,10 +1207,7 @@ fn merge_zone_by_name(expanded_zones: &mut Vec<BoundaryZone>, mut zone: Boundary
 
 /// The normalized root of a zone; no root is the empty root.
 fn effective_zone_root(zone: &BoundaryZone) -> String {
-    zone.root
-        .as_deref()
-        .map(normalize_zone_root)
-        .unwrap_or_default()
+    zone.root.as_deref().map_or_default(normalize_zone_root)
 }
 
 /// Prefix each glob of the zone with its literal root and clear the root.
@@ -1741,11 +1734,7 @@ fn discover_child_zones_in_dir(
 
 fn discover_child_zones(project_root: &Path, zone: &BoundaryZone) -> DiscoveryOutcome {
     let mut accumulator = ChildZoneAccumulator::default();
-    let normalized_root = zone
-        .root
-        .as_deref()
-        .map(normalize_zone_root)
-        .unwrap_or_default();
+    let normalized_root = zone.root.as_deref().map_or_default(normalize_zone_root);
     let mut had_invalid_path = false;
 
     for (source_index, raw_dir) in zone.auto_discover.iter().enumerate() {

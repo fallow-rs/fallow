@@ -188,7 +188,11 @@ impl QueryBindings {
                 }
             }
             BindingPattern::ArrayPattern(arr) => {
-                for elem in arr.elements.iter().flatten() {
+                for elem in arr
+                    .elements
+                    .iter()
+                    .filter_map(oxc_ast::ast::ArrayPatternElement::as_binding_pattern)
+                {
                     self.shadow_pattern(elem);
                 }
                 if let Some(rest) = &arr.rest {

@@ -819,8 +819,7 @@ impl ProjectScope {
         let complete = scope_values_are_literal(config, test);
         let patterns = |key: &str| {
             test.and_then(|test| config_parser::property_expr(test, key))
-                .map(config_parser::expression_to_string_or_array)
-                .unwrap_or_default()
+                .map_or_default(config_parser::expression_to_string_or_array)
         };
         Self {
             jsx: JsxTransform::read(config),

@@ -664,16 +664,16 @@ fn list_json_keeps_both_overlapping_glob_diagnostics() {
         assert_eq!(output.code, 0, "stderr: {}", output.stderr);
 
         let json = parse_json(&output);
-        let patterns: Vec<String> = json["workspace_diagnostics"]
-            .as_array()
-            .map(|diagnostics| {
-                diagnostics
-                    .iter()
-                    .filter(|entry| entry["kind"] == "glob-matched-no-package-json")
-                    .map(|entry| entry["pattern"].as_str().unwrap_or_default().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let patterns: Vec<String> =
+            json["workspace_diagnostics"]
+                .as_array()
+                .map_or_default(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .filter(|entry| entry["kind"] == "glob-matched-no-package-json")
+                        .map(|entry| entry["pattern"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                });
         assert_eq!(
             patterns,
             ["pkgs/*", "pkgs/a*"],
@@ -926,7 +926,7 @@ fn list_records_the_plugin_diagnostics_the_analysis_records() {
     let plugin_kinds = |json: &serde_json::Value| -> Vec<String> {
         json["workspace_diagnostics"]
             .as_array()
-            .map(|diagnostics| {
+            .map_or_default(|diagnostics| {
                 diagnostics
                     .iter()
                     .filter_map(|diagnostic| diagnostic["kind"].as_str())
@@ -934,7 +934,6 @@ fn list_records_the_plugin_diagnostics_the_analysis_records() {
                     .map(str::to_owned)
                     .collect()
             })
-            .unwrap_or_default()
     };
     let expected = plugin_kinds(&analysis);
     assert_eq!(
@@ -1384,7 +1383,7 @@ fn workspace_entries_outside_the_root_report_the_entry_and_not_the_directory() {
         let json = parse_json(&output);
         let skipped: Vec<(String, String)> = json["workspace_diagnostics"]
             .as_array()
-            .map(|diagnostics| {
+            .map_or_default(|diagnostics| {
                 diagnostics
                     .iter()
                     .filter(|entry| entry["kind"] == "workspace-glob-outside-root")
@@ -1395,8 +1394,7 @@ fn workspace_entries_outside_the_root_report_the_entry_and_not_the_directory() {
                         )
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert_eq!(
             skipped,
             [("package.json".to_owned(), "../outside/*".to_owned())],
@@ -1433,16 +1431,16 @@ fn configured_workspace_entry_outside_the_root_is_anchored_at_dot() {
         let output = run_fallow_combined_in_root(&root, args);
         assert!(output.code <= 1, "stderr: {}", output.stderr);
         let json = parse_json(&output);
-        let paths: Vec<String> = json["workspace_diagnostics"]
-            .as_array()
-            .map(|diagnostics| {
-                diagnostics
-                    .iter()
-                    .filter(|entry| entry["kind"] == "workspace-glob-outside-root")
-                    .map(|entry| entry["path"].as_str().unwrap_or_default().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let paths: Vec<String> =
+            json["workspace_diagnostics"]
+                .as_array()
+                .map_or_default(|diagnostics| {
+                    diagnostics
+                        .iter()
+                        .filter(|entry| entry["kind"] == "workspace-glob-outside-root")
+                        .map(|entry| entry["path"].as_str().unwrap_or_default().to_owned())
+                        .collect()
+                });
         assert_eq!(paths, ["."], "`fallow {args:?}`: {json}");
         assert!(
             !output.stdout.contains("secret-dir"),

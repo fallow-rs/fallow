@@ -439,8 +439,7 @@ impl<'a> AuditHost for ReportHost<'a> {
             .type_aware()
             .ok()
             .filter(|settings| subanalyses.dead_code.is_some() && *settings.enabled.value())
-            .map(|settings| settings.projects.value().clone())
-            .unwrap_or_default();
+            .map_or_default(|settings| settings.projects.value().clone());
         Ok(ProgrammaticAuditAnalyses {
             subanalyses,
             config: self.config,

@@ -851,7 +851,7 @@ fn duplication_failure_label(groups: Option<usize>, stale: usize, invalid: usize
 fn health_failure_nudge(root: &Path, health_result: Option<&HealthResult>) -> String {
     health_result
         .filter(|r| !r.report.targets.is_empty())
-        .map(|r| {
+        .map_or_default(|r| {
             if let Some(top) = r
                 .report
                 .targets
@@ -864,7 +864,6 @@ fn health_failure_nudge(root: &Path, health_result: Option<&HealthResult>) -> St
                 String::new()
             }
         })
-        .unwrap_or_default()
 }
 
 fn print_failure_followups(root: &Path) {
@@ -964,8 +963,7 @@ fn print_combined_json(
         });
         let fp_refs: Vec<&str> = duplication_fingerprints
             .as_ref()
-            .map(|(_, ordered)| ordered.iter().map(String::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|(_, ordered)| ordered.iter().map(String::as_str).collect());
         let next_steps = crate::report::suggestions::build_combined_next_steps_with_fingerprints(
             input.check_result.map(|result| &result.results),
             &fp_refs,

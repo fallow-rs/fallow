@@ -270,15 +270,12 @@ fn collect_callees(
     }
     sort_hops(&mut resolved);
 
-    let unresolved = module_by_id
-        .get(&module_id)
-        .map(|info| {
-            let resolved_locals = direct_callee_bindings(graph, module_id)
-                .map(|(_, _, local_name, _)| local_name)
-                .collect();
-            collect_unresolved_callees(info, &resolved_locals)
-        })
-        .unwrap_or_default();
+    let unresolved = module_by_id.get(&module_id).map_or_default(|info| {
+        let resolved_locals = direct_callee_bindings(graph, module_id)
+            .map(|(_, _, local_name, _)| local_name)
+            .collect();
+        collect_unresolved_callees(info, &resolved_locals)
+    });
 
     (resolved, unresolved)
 }

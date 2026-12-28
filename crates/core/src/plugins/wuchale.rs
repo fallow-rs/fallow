@@ -122,13 +122,11 @@ fn credit_config_imports(result: &mut PluginResult, ast: &config_parser::ParsedC
 }
 
 fn extract_require_sources(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
-    ast.literal()
-        .map(|program| {
-            let mut collector = RequireSourceCollector::default();
-            collector.visit_program(program);
-            collector.sources
-        })
-        .unwrap_or_default()
+    ast.literal().map_or_default(|program| {
+        let mut collector = RequireSourceCollector::default();
+        collector.visit_program(program);
+        collector.sources
+    })
 }
 
 #[derive(Default)]
@@ -155,19 +153,17 @@ fn extract_vite_custom_config_files(
     root: &Path,
 ) -> Vec<String> {
     let config_path = ast.path;
-    ast.literal()
-        .map(|program| {
-            let mut collector = WuchaleVitePluginCollector {
-                callable_names: Vec::new(),
-                namespaces: Vec::new(),
-                custom_config_files: Vec::new(),
-                config_path,
-                root,
-            };
-            collector.visit_program(program);
-            collector.custom_config_files
-        })
-        .unwrap_or_default()
+    ast.literal().map_or_default(|program| {
+        let mut collector = WuchaleVitePluginCollector {
+            callable_names: Vec::new(),
+            namespaces: Vec::new(),
+            custom_config_files: Vec::new(),
+            config_path,
+            root,
+        };
+        collector.visit_program(program);
+        collector.custom_config_files
+    })
 }
 
 struct WuchaleVitePluginCollector<'a> {

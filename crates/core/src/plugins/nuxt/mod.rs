@@ -22,7 +22,7 @@ use fallow_config::{AutoImportKind, AutoImportRule};
 use fallow_extract::JsText;
 use fallow_types::discover::FileId;
 use fallow_types::extract::ExportName;
-use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey, PropertyKind};
+use oxc_ast::ast::{Expression, ObjectExpression, ObjectPropertyKind, PropertyKey};
 
 use super::production_output::{NUXT_CONFIG_FILES, nuxt_package_bundling};
 use super::{Plugin, PluginResult, config_parser, has_glob_syntax};
@@ -996,15 +996,12 @@ fn derive_component_name(rel: &Path) -> Option<String> {
     if stem.is_empty() {
         return None;
     }
-    let dir_segments: Vec<&str> = rel
-        .parent()
-        .map(|parent| {
-            parent
-                .components()
-                .filter_map(|c| c.as_os_str().to_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let dir_segments: Vec<&str> = rel.parent().map_or_default(|parent| {
+        parent
+            .components()
+            .filter_map(|c| c.as_os_str().to_str())
+            .collect()
+    });
     Some(resolve_component_name(&dir_segments, stem))
 }
 
@@ -1433,13 +1430,10 @@ fn has_unresolvable_top_level_property(obj: &ObjectExpression<'_>) -> bool {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return true;
         };
-        property.kind != PropertyKind::Init
-            || property.method
-            || property.computed
-            || !matches!(
-                property.key,
-                PropertyKey::StaticIdentifier(_) | PropertyKey::StringLiteral(_)
-            )
+        !matches!(
+            property.key,
+            PropertyKey::StaticIdentifier(_) | PropertyKey::StaticStringLiteral(_)
+        )
     })
 }
 
@@ -1528,10 +1522,8 @@ fn hook_surfaces(expr: &Expression<'_>) -> Option<SurfaceKeys> {
         imports: false,
     };
     for property in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(property) = property else {
-            return None;
-        };
-        let name = static_key_name(&property.key)?;
+        let key = property.key()?;
+        let name = static_key_name(key)?;
         let namespace = name.split(':').next().unwrap_or(&name);
         found.components |= namespace == "components";
         found.imports |= namespace == "imports";
@@ -1543,7 +1535,9 @@ fn hook_surfaces(expr: &Expression<'_>) -> Option<SurfaceKeys> {
 fn static_key_name<'a>(key: &'a PropertyKey<'a>) -> Option<std::borrow::Cow<'a, str>> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.as_str().into()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.text()),
+        PropertyKey::StaticStringLiteral(lit) | PropertyKey::StringLiteral(lit) => {
+            Some(lit.value.text())
+        }
         _ => None,
     }
 }
@@ -1625,19 +1619,24 @@ enum PropertyLookup<'a> {
 fn sole_static_property<'a>(obj: &'a ObjectExpression<'a>, key: &str) -> PropertyLookup<'a> {
     let mut found = None;
     for prop in &obj.properties {
-        let ObjectPropertyKind::ObjectProperty(property) = prop else {
+        let (prop_key, prop_value) = match prop {
+            ObjectPropertyKind::ObjectProperty(property) => (&property.key, Some(&property.value)),
+            ObjectPropertyKind::MethodProperty(method) => (&method.key, None),
+            ObjectPropertyKind::SpreadProperty(_) => return PropertyLookup::Unknown,
+        };
+        let Some(name) = static_key_name(prop_key) else {
             return PropertyLookup::Unknown;
         };
-        match &property.key {
-            PropertyKey::StaticIdentifier(id) if id.name == key => {}
-            PropertyKey::StringLiteral(literal) if literal.value == key => {}
-            PropertyKey::StaticIdentifier(_) | PropertyKey::StringLiteral(_) => continue,
-            _ => return PropertyLookup::Unknown,
+        if name != key {
+            continue;
         }
+        let Some(value) = prop_value else {
+            return PropertyLookup::Unknown;
+        };
         if found.is_some() {
             return PropertyLookup::Unknown;
         }
-        found = Some(&property.value);
+        found = Some(value);
     }
     found.map_or(PropertyLookup::Absent, PropertyLookup::Found)
 }

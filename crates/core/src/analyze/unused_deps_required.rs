@@ -74,23 +74,21 @@ pub(super) fn extend(
 pub(super) fn plugin_referenced_set(
     plugin_result: Option<&AggregatedPluginResult>,
 ) -> FxHashSet<&str> {
-    plugin_result
-        .map(|pr| {
-            pr.referenced_dependencies
-                .iter()
-                .map(String::as_str)
-                .chain(
-                    pr.required_dependencies
-                        .iter()
-                        .filter(|requirement| requirement.credits_every_manifest)
-                        .flat_map(|requirement| {
-                            std::iter::once(requirement.package_name.as_str())
-                                .chain(requirement.provided_by.iter().copied())
-                        }),
-                )
-                .collect()
-        })
-        .unwrap_or_default()
+    plugin_result.map_or_default(|pr| {
+        pr.referenced_dependencies
+            .iter()
+            .map(String::as_str)
+            .chain(
+                pr.required_dependencies
+                    .iter()
+                    .filter(|requirement| requirement.credits_every_manifest)
+                    .flat_map(|requirement| {
+                        std::iter::once(requirement.package_name.as_str())
+                            .chain(requirement.provided_by.iter().copied())
+                    }),
+            )
+            .collect()
+    })
 }
 
 /// Whether `ignorePatterns` or `ignoreWorkspaces` covers the config file.

@@ -755,8 +755,7 @@ mod tests {
         let full = fallow_output::explain::AUDIT_RULES
             .iter()
             .find(|rule| rule.id == "fallow/added-suppression")
-            .map(|rule| rule.full)
-            .unwrap_or_default();
+            .map_or_default(|rule| rule.full);
         for token in SUPPRESSION_TOKENS.iter().chain([&FALLOW_IGNORE_TOKEN]) {
             assert!(
                 full.contains(&format!("`{token}`")),

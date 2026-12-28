@@ -80,14 +80,12 @@ pub fn compare_with_base(
     let mut head_side = critical_entry_side(input.head_graph, root, &selectors, true);
     keep_entries(&mut head_side, &selectors, &head_entries);
     let changed: FxHashSet<String> =
-        fallow_engine::changed_files::changed_files(root, &base_commit)
-            .map(|files| {
-                files
-                    .iter()
-                    .map(|path| relative_key_path(path, root))
-                    .collect()
-            })
-            .unwrap_or_default();
+        fallow_engine::changed_files::changed_files(root, &base_commit).map_or_default(|files| {
+            files
+                .iter()
+                .map(|path| relative_key_path(path, root))
+                .collect()
+        });
     let report = compare(&CompareInput {
         selectors: &selectors,
         head: Some(&head_side),

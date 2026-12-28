@@ -92,7 +92,7 @@ impl<'a> ModuleInfoExtractor {
             }
             let value = values.get(index);
             after_spread |= matches!(value, Some(ArrayExpressionElement::SpreadElement(_)));
-            let Some(element) = element else {
+            let Some(element) = element.as_binding_pattern() else {
                 continue;
             };
             match value.and_then(ArrayExpressionElement::as_expression) {
@@ -666,10 +666,11 @@ fn object_literal_property_value<'b, 'a>(
     key: &str,
 ) -> Option<&'b Expression<'a>> {
     object.properties.iter().rev().find_map(|property| {
-        let ObjectPropertyKind::ObjectProperty(property) = property else {
-            return None;
-        };
-        if !property.key.static_name().is_some_and(|name| name == key) {
+        if !property
+            .key()
+            .and_then(PropertyKey::static_name)
+            .is_some_and(|name| name == key)
+        {
             return None;
         }
         object_property_value(property)
@@ -679,12 +680,14 @@ fn object_literal_property_value<'b, 'a>(
 /// The value that reading an object literal property gives: the value of a
 /// plain property, or the value that a getter returns. A setter gives none.
 pub(in crate::visitor) fn object_property_value<'b, 'a>(
-    property: &'b ObjectProperty<'a>,
+    property: &'b ObjectPropertyKind<'a>,
 ) -> Option<&'b Expression<'a>> {
-    match property.kind {
-        PropertyKind::Init => Some(&property.value),
-        PropertyKind::Get => getter_return_value(&property.value),
-        PropertyKind::Set => None,
+    match property {
+        ObjectPropertyKind::ObjectProperty(property) => Some(&property.value),
+        ObjectPropertyKind::MethodProperty(method) if method.kind == ObjectMethodKind::Get => {
+            getter_return_value(&method.value)
+        }
+        ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => None,
     }
 }
 
@@ -694,10 +697,7 @@ pub(in crate::visitor) fn object_property_value<'b, 'a>(
 /// The getter has its own `this`, which is the object literal, not the
 /// instance of an enclosing class. A value read off `this` names nothing that
 /// the enclosing scope can resolve, so it gives no value.
-fn getter_return_value<'b, 'a>(value: &'b Expression<'a>) -> Option<&'b Expression<'a>> {
-    let Expression::FunctionExpression(getter) = value else {
-        return None;
-    };
+fn getter_return_value<'b, 'a>(getter: &'b Function<'a>) -> Option<&'b Expression<'a>> {
     match getter.body.as_deref()?.statements.as_slice() {
         [Statement::ReturnStatement(statement)] => statement
             .argument

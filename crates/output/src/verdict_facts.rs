@@ -432,14 +432,13 @@ pub fn read_baseline_verdict(staleness: &Value) -> BaselineVerdict {
         scope_reasons: staleness
             .get("scope_reasons")
             .and_then(Value::as_array)
-            .map(|reasons| {
+            .map_or_default(|reasons| {
                 reasons
                     .iter()
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect()
-            })
-            .unwrap_or_default(),
+            }),
     }
 }
 

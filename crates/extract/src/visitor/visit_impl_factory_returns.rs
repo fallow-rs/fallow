@@ -489,6 +489,7 @@ fn object_literal_is_final(object: &ObjectExpression<'_>) -> bool {
             property.key.static_name().is_some()
                 && object_expression_of(&property.value).is_none_or(object_literal_is_final)
         }
+        ObjectPropertyKind::MethodProperty(method) => method.key.static_name().is_some(),
     })
 }
 

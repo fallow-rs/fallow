@@ -1300,8 +1300,7 @@ fn enrich_ownership(
 fn primary_owner(codeowners: &CodeOwners, path: &str) -> Vec<String> {
     codeowners
         .owner_of(Path::new(path))
-        .map(|owner| vec![owner.to_owned()])
-        .unwrap_or_default()
+        .map_or_default(|owner| vec![owner.to_owned()])
 }
 
 fn enrich_churn(

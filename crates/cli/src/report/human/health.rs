@@ -1394,8 +1394,7 @@ fn push_vital_signal_parts(
         let since_suffix = report
             .hotspot_summary
             .as_ref()
-            .map(|s| format!(" (since {})", s.since))
-            .unwrap_or_default();
+            .map_or_default(|s| format!(" (since {})", s.since));
         parts.push(format!(
             "{hc} churn hotspot{}{since_suffix}",
             plural(hc as usize)

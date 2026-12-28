@@ -132,7 +132,7 @@ fn settle_worktree(
     };
     match take_end(start) {
         Ok(end) => WorktreeEnd {
-            changed_paths: end.map(|end| start.changed_paths(&end)).unwrap_or_default(),
+            changed_paths: end.map_or_default(|end| start.changed_paths(&end)),
             check_error: None,
         },
         Err(error) => WorktreeEnd {
@@ -267,7 +267,7 @@ pub(super) fn worktree_check(
     MutationWorktreeCheck {
         checked: start.is_some(),
         allow_dirty,
-        dirty_at_start: start.map(WorktreeSnapshot::dirty_paths).unwrap_or_default(),
+        dirty_at_start: start.map_or_default(WorktreeSnapshot::dirty_paths),
         changed_paths,
     }
 }

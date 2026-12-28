@@ -134,8 +134,7 @@ fn extract_static_plugins(
     value
         .get("serve")
         .and_then(|serve| serve.get("static")?.get("plugins"))
-        .map(preload_values)
-        .unwrap_or_default()
+        .map_or_default(preload_values)
         .into_iter()
         .filter_map(|raw| config_module(raw, config_path, root))
         .collect()

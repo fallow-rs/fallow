@@ -498,9 +498,7 @@ fn binding_pattern_value_name(pattern: &BindingPattern<'_>) -> Option<String> {
     match pattern {
         BindingPattern::BindingIdentifier(id) => Some(id.name.to_string()),
         BindingPattern::ArrayPattern(array) => array.elements.iter().rev().find_map(|element| {
-            let Some(pattern) = element else {
-                return None;
-            };
+            let pattern = element.as_binding_pattern()?;
             let BindingPattern::BindingIdentifier(id) = pattern else {
                 return None;
             };

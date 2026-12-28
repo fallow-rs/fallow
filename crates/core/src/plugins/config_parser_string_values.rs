@@ -34,16 +34,14 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
         Expression::TemplateLiteral(t) if t.expressions.is_empty() => t
             .quasis
             .first()
-            .map(|q| vec![q.value.raw.to_string()])
-            .unwrap_or_default(),
+            .map_or_default(|q| vec![q.value.raw.to_string()]),
         Expression::ArrayExpression(arr) => arr
             .elements
             .iter()
             .filter_map(|el| el.as_expression())
             .flat_map(|e| match e {
                 Expression::ObjectExpression(obj) => find_property(obj, "input")
-                    .map(|p| string_or_array_in(&p.value, scope))
-                    .unwrap_or_default(),
+                    .map_or_default(|p| string_or_array_in(&p.value, scope)),
                 _ => path_string_in(e, scope).into_iter().collect(),
             })
             .collect(),
@@ -55,9 +53,9 @@ pub(super) fn string_or_array_in(expr: &Expression, scope: PathScope<'_>) -> Vec
                     match &p.value {
                         Expression::ArrayExpression(_) => string_or_array_in(&p.value, scope),
                         Expression::ObjectExpression(value_obj) => {
-                            find_property(value_obj, "import")
-                                .map(|import_prop| string_or_array_in(&import_prop.value, scope))
-                                .unwrap_or_default()
+                            find_property(value_obj, "import").map_or_default(|import_prop| {
+                                string_or_array_in(&import_prop.value, scope)
+                            })
                         }
                         _ => path_string_in(&p.value, scope).into_iter().collect(),
                     }

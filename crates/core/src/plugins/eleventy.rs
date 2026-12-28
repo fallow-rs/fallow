@@ -309,12 +309,9 @@ fn split_formats(value: &str) -> Vec<String> {
 
 fn read_settings(ast: &config_parser::ParsedConfigAst<'_, '_>) -> EleventySettings {
     ast.read(|program| {
-        let exported = exported_config_object(program)
-            .map(ObjectSettings::from_object)
-            .unwrap_or_default();
-        let returned = config_parser::find_config_object(program)
-            .map(ObjectSettings::from_object)
-            .unwrap_or_default();
+        let exported = exported_config_object(program).map_or_default(ObjectSettings::from_object);
+        let returned =
+            config_parser::find_config_object(program).map_or_default(ObjectSettings::from_object);
         let mut parameters = ParameterCollector::default();
         parameters.visit_program(program);
         let mut calls = ConfigCallCollector::new(parameters.names);
@@ -594,7 +591,7 @@ fn template_dirs(settings: &EleventySettings, root: &Path) -> Option<Dirs> {
             if !input.as_os_str().is_empty()
                 && crate::discover::project_read::is_probed_file(&root.join(&input))
             {
-                input.parent().map(Path::to_path_buf).unwrap_or_default()
+                input.parent().map_or_default(Path::to_path_buf)
             } else {
                 input
             }

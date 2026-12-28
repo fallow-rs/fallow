@@ -733,8 +733,7 @@ fn remove_unwritten_managed_files(
 fn managed_files(skill: &ReleasedSkill) -> Vec<String> {
     let mut files: Vec<String> = skill
         .embedded()
-        .map(|embedded| embedded.files.iter().map(|f| f.path.to_string()).collect())
-        .unwrap_or_default();
+        .map_or_default(|embedded| embedded.files.iter().map(|f| f.path.to_string()).collect());
     for known in ["SKILL.md", "agents/openai.yaml"] {
         if !files.iter().any(|f| f == known) {
             files.push(known.to_string());

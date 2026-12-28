@@ -184,7 +184,6 @@ fn property_observations(
         if key.as_js_str().is_empty()
             || key.as_js_str().contains('.')
             || !keys.insert(key.text().into_owned())
-            || property.method
             || out.len() >= MAX_PROJECTION_VALUES
         {
             return None;
@@ -269,8 +268,7 @@ impl ModuleInfoExtractor {
         self.record_binding_declaration(binding.name.as_str(), binding.span);
         let mut value = self
             .direct_binding_value(binding.name.as_str())
-            .map(|(id, _)| self.projection_value_view(id).clone())
-            .unwrap_or_default();
+            .map_or_default(|(id, _)| self.projection_value_view(id).clone());
         value.factory_callee = Some((binding.name.to_string(), binding.span));
         if let Some(id) = self.allocate_projection_value(value) {
             self.attach_direct_binding_value(binding.name.as_str(), id);

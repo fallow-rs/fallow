@@ -197,8 +197,7 @@ fn package_catalog(pkg: &serde_json::Value, root: &Path, project_root: &Path) ->
     let package_dir = root
         .strip_prefix(project_root)
         .ok()
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
+        .map_or_default(|rel| rel.to_string_lossy().replace('\\', "/"));
     if package_dir.is_empty() {
         workspaces.add_root(name, None);
     } else {

@@ -184,9 +184,7 @@ fn read_scope(object: &ObjectExpression<'_>) -> Scope {
     Scope {
         documents: pointers("documents"),
         schema: pointers("schema"),
-        plugins: config_parser::property_expr(object, "plugins")
-            .map(plugin_names)
-            .unwrap_or_default(),
+        plugins: config_parser::property_expr(object, "plugins").map_or_default(plugin_names),
         presets: config_parser::property_string(object, "preset")
             .into_iter()
             .collect(),
@@ -225,7 +223,9 @@ fn pointer_strings(value: &Expression<'_>, out: &mut Vec<String>) {
                     .key
                     .static_name()
                     .and_then(|name| name.as_str().map(str::to_owned)),
-                ObjectPropertyKind::SpreadProperty(_) => None,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    None
+                }
             }
         }));
     };

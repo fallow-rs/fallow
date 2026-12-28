@@ -133,8 +133,7 @@ impl ConfigInputs {
         let pnpm_include_paths = pnpm_workspace_bytes
             .as_deref()
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .map(crate::pnpm_workspace_include_paths_from_source)
-            .unwrap_or_default();
+            .map_or_default(crate::pnpm_workspace_include_paths_from_source);
         let pnpm_include_files = pnpm_include_paths
             .into_iter()
             .map(|relative| (&self.root, self.root.join(relative)));

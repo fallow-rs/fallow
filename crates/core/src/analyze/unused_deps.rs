@@ -155,8 +155,7 @@ impl WorkspaceOwnershipIndex {
             .iter()
             .map(|root| {
                 root.parent()
-                    .map(|parent| by_root.containing(parent).copied().collect())
-                    .unwrap_or_default()
+                    .map_or_default(|parent| by_root.containing(parent).copied().collect())
             })
             .collect();
 
@@ -943,9 +942,7 @@ fn own_peer_dependency_names(pkg: &PackageJson) -> FxHashSet<&str> {
 fn plugin_tooling_set(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> FxHashSet<&str> {
-    plugin_result
-        .map(|pr| pr.tooling_dependencies.iter().map(String::as_str).collect())
-        .unwrap_or_default()
+    plugin_result.map_or_default(|pr| pr.tooling_dependencies.iter().map(String::as_str).collect())
 }
 
 /// The plugin tooling sets for the unused-dependency check.
@@ -1096,9 +1093,7 @@ fn build_unused_dependency_scan<'a>(
     root: RootManifest<'a>,
     override_references: &'a [(PathBuf, Vec<String>)],
 ) -> UnusedDependencyScan<'a> {
-    let peer_extra_seeds = plugin_result
-        .map(peer_closure_shared_seeds)
-        .unwrap_or_default();
+    let peer_extra_seeds = plugin_result.map_or_default(peer_closure_shared_seeds);
     let package_referenced = manifest_references(plugin_result, override_references);
     let root_peer_seeds = PeerSeedInput {
         shared: &peer_extra_seeds,
@@ -2068,27 +2063,22 @@ struct UnlistedDependencyPluginParts<'a> {
 fn build_unlisted_dependency_plugin_parts(
     plugin_result: Option<&crate::plugins::AggregatedPluginResult>,
 ) -> UnlistedDependencyPluginParts<'_> {
-    let virtual_prefixes = plugin_result
-        .map(|pr| {
-            pr.virtual_module_prefixes
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
+    let virtual_prefixes = plugin_result.map_or_default(|pr| {
+        pr.virtual_module_prefixes
+            .iter()
+            .map(String::as_str)
+            .collect()
+    });
 
-    let virtual_suffixes = plugin_result
-        .map(|pr| {
-            pr.virtual_package_suffixes
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default();
+    let virtual_suffixes = plugin_result.map_or_default(|pr| {
+        pr.virtual_package_suffixes
+            .iter()
+            .map(String::as_str)
+            .collect()
+    });
 
     let plugin_tooling = plugin_result
-        .map(|pr| pr.tooling_dependencies.iter().map(String::as_str).collect())
-        .unwrap_or_default();
+        .map_or_default(|pr| pr.tooling_dependencies.iter().map(String::as_str).collect());
     let provided_dependency_rules: &[ProvidedDependencyRule] =
         plugin_result.map_or(&[], |pr| pr.provided_dependencies.as_slice());
     let compiled_provided_dependency_rules =

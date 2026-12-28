@@ -80,14 +80,11 @@ fn prop_drilling_key(chain: &Value) -> String {
 }
 
 fn health_only_prop_drilling_count(env: &Value, health: &Value) -> usize {
-    let check_keys: FxHashSet<String> = env
-        .get("check")
-        .map(|check| {
-            arr(check, "prop_drilling_chains")
-                .map(prop_drilling_key)
-                .collect()
-        })
-        .unwrap_or_default();
+    let check_keys: FxHashSet<String> = env.get("check").map_or_default(|check| {
+        arr(check, "prop_drilling_chains")
+            .map(prop_drilling_key)
+            .collect()
+    });
     if check_keys.is_empty() {
         return arr(health, "prop_drilling_chains").count();
     }
@@ -487,9 +484,7 @@ fn complexity_breakdown_label(summary: &Value, counts: &CombinedCounts) -> Strin
     let accepted = baselined_complexity(summary)
         .filter(|&(_, accepted)| accepted > 0)
         .map(|(_, accepted)| accepted);
-    let baseline_suffix = accepted
-        .map(|count| format!(", {count} in the baseline"))
-        .unwrap_or_default();
+    let baseline_suffix = accepted.map_or_default(|count| format!(", {count} in the baseline"));
     let new_prefix = if accepted.is_some() { "new " } else { "" };
 
     if counts.unlisted_complex_units == 0 && counts.listed_files > 0 {
@@ -612,8 +607,7 @@ fn combined_complexity_breakdown(env: &Value, counts: &CombinedCounts) -> String
     let file_lines_footer = summary
         .get("max_file_lines_threshold")
         .filter(|value| !value.is_null())
-        .map(|value| format!(", file lines > {}", fmt_num(value)))
-        .unwrap_or_default();
+        .map_or_default(|value| format!(", file lines > {}", fmt_num(value)));
     let files = threshold_or(&summary, "files_analyzed", "unknown");
     let functions = threshold_or(&summary, "functions_analyzed", "unknown");
     let label = complexity_breakdown_label(&summary, counts);

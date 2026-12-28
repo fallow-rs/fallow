@@ -370,9 +370,7 @@ impl ModuleInfoExtractor {
         func_id: Option<&BindingIdentifier<'_>>,
         params: &FormalParameters<'_>,
     ) -> FxHashSet<String> {
-        let mut roots = func_id
-            .map(|id| FxHashSet::from_iter([id.name.to_string()]))
-            .unwrap_or_default();
+        let mut roots = func_id.map_or_default(|id| FxHashSet::from_iter([id.name.to_string()]));
         for param in &params.items {
             roots.extend(
                 param

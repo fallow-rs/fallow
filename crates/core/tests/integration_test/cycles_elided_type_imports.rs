@@ -22,8 +22,7 @@ fn cycle_groups() -> Vec<String> {
             first
                 .parent()
                 .and_then(|dir| dir.strip_prefix(&root).ok())
-                .map(|dir| dir.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default()
+                .map_or_default(|dir| dir.to_string_lossy().replace('\\', "/"))
         })
         .collect();
     groups.sort();

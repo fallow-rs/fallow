@@ -393,15 +393,14 @@ fn combined_programmatic_json_carries_diagnostics_without_a_dead_code_section() 
         let json = serialize_combined_programmatic_json(output).expect("combined json");
         let skips: Vec<&serde_json::Value> = json["workspace_diagnostics"]
             .as_array()
-            .map(|diagnostics| {
+            .map_or_default(|diagnostics| {
                 diagnostics
                     .iter()
                     .filter(|diagnostic| {
                         diagnostic["kind"] == "bun-lockb-override-resolution-skipped"
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         assert_eq!(
             skips.len(),
             1,

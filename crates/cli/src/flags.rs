@@ -293,8 +293,7 @@ fn run_regression_gate(
     let reasons: Vec<RetirementReason> = opts
         .retirement
         .as_ref()
-        .map(|args| args.reasons.iter().map(|&reason| reason.into()).collect())
-        .unwrap_or_default();
+        .map_or_default(|args| args.reasons.iter().map(|&reason| reason.into()).collect());
     let mut regression = RegressionOpts {
         scoped: !scope.is_whole_project(),
         ..opts.regression
@@ -1109,13 +1108,10 @@ fn retirement_line(row: &RetirementFlag) -> String {
     };
     let reasons: Vec<&str> = row.reasons.iter().map(|reason| reason.code()).collect();
     let separator = "\u{00b7}".dimmed();
-    let age = row
-        .age_days
-        .map(|days| {
-            let unit = if days == 1 { "day" } else { "days" };
-            format!(" {separator} {days} {unit}")
-        })
-        .unwrap_or_default();
+    let age = row.age_days.map_or_default(|days| {
+        let unit = if days == 1 { "day" } else { "days" };
+        format!(" {separator} {days} {unit}")
+    });
     format!(
         "{} {} {}{age} {separator} {reads} {separator} {}",
         row.flag_name.bold(),
@@ -1148,10 +1144,7 @@ fn print_flags_compact(
         };
         textln!("{tag}:{relative}:{}:{}", flag.line, flag.flag_name);
     }
-    for line in retirement
-        .map(crate::flags_retirement_formats::compact_lines)
-        .unwrap_or_default()
-    {
+    for line in retirement.map_or_default(crate::flags_retirement_formats::compact_lines) {
         textln!("{line}");
     }
 }

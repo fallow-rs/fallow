@@ -170,8 +170,7 @@ impl AutoConfig {
             }
             // `.autorc` holds YAML or JSON, and YAML reads JSON too.
             _ => fallow_config::yaml::parse(ast.source)
-                .map(|document| Self::from_node(document.root()))
-                .unwrap_or_default(),
+                .map_or_default(|document| Self::from_node(document.root())),
         }
     }
 

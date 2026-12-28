@@ -258,17 +258,13 @@ impl ReachFacts {
     /// The facts of `plan`, a plan with probes, under `root`.
     #[must_use]
     pub fn new(root: &Path, plan: &MutationPlan) -> Self {
-        let probed = plan
-            .probes
-            .as_ref()
-            .map(|probes| {
-                probes
-                    .files
-                    .iter()
-                    .map(|(path, file)| (path.clone(), file.outline.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let probed = plan.probes.as_ref().map_or_default(|probes| {
+            probes
+                .files
+                .iter()
+                .map(|(path, file)| (path.clone(), file.outline.clone()))
+                .collect()
+        });
         // Each test worker loads the setup files and their reach.
         let config: rustc_hash::FxHashSet<&str> = plan
             .config_support_files
@@ -595,11 +591,7 @@ fn check_loaded(
     if file.changed {
         same_run(path, file.recorded, outline, entered, readers)?;
     }
-    let mutants = facts
-        .mutants
-        .get(path)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let mutants = facts.mutants.get(path).map_or_default(Vec::as_slice);
     let entered_keys: BTreeSet<&str> = entered.iter().map(|body| body.key.as_str()).collect();
     for &span in mutants {
         match outline.body_of(span) {
@@ -723,11 +715,7 @@ impl ReachStore {
         for key in groups.keys() {
             files.insert(by_key.get(*key).ok_or(KeepReason::UnknownLoadedFile)?);
         }
-        let reach = facts
-            .reach
-            .get(test_file)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let reach = facts.reach.get(test_file).map_or_default(Vec::as_slice);
         for path in reach {
             if !snapshot.files.contains_key(path) {
                 return Err(KeepCause::at(KeepReason::NewReachFile, path));
@@ -771,11 +759,7 @@ impl ReachStore {
             return Err(KeepCause::at(KeepReason::NewReachFile, path));
         };
         let current = facts.fact(path);
-        let mutants = facts
-            .mutants
-            .get(path)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
+        let mutants = facts.mutants.get(path).map_or_default(Vec::as_slice);
         if !old.starts_with('o') {
             return check_unprobed(old, &current.key, path, mutants);
         }
@@ -912,8 +896,7 @@ impl ReachStore {
                 let entered = share
                     .entered
                     .get(test_file)
-                    .map(|ids| ids.iter().cloned().collect())
-                    .unwrap_or_default();
+                    .map_or_default(|ids| ids.iter().cloned().collect());
                 self.tests.insert(
                     test_file.clone(),
                     ReachEntry {

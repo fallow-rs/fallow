@@ -131,9 +131,7 @@ pub fn dependency_key_names(keys: &[String]) -> String {
                 .map_or((rest, None), |(index, _)| {
                     (&rest[..index], rest[index + 1..].split_once("->"))
                 });
-            let range_text = range
-                .map(|(from, to)| format!(" {from} to {to}"))
-                .unwrap_or_default();
+            let range_text = range.map_or_default(|(from, to)| format!(" {from} to {to}"));
             let manifest_text = if manifest.is_empty() || manifest == "package.json" {
                 String::new()
             } else {

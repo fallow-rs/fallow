@@ -24,8 +24,7 @@ fn unused_file_names(results: &fallow_core::results::AnalysisResults) -> Vec<Str
             f.file
                 .path
                 .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
+                .map_or_default(|n| n.to_string_lossy().into_owned())
         })
         .collect();
     names.sort();

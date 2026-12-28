@@ -225,7 +225,7 @@ fn collect_post_process_item(expr: &Expression<'_>, extracted: &mut ExtractedPos
     }
     let args = config_parser::property_expr(obj, "args")
         .and_then(config_parser::array_expression)
-        .map(|array| {
+        .map_or_default(|array| {
             array
                 .elements
                 .iter()
@@ -235,8 +235,7 @@ fn collect_post_process_item(expr: &Expression<'_>, extracted: &mut ExtractedPos
                         .unwrap_or_else(|| DYNAMIC_ARG_PLACEHOLDER.to_string())
                 })
                 .collect()
-        })
-        .unwrap_or_default();
+        });
     extracted
         .commands
         .push(PostProcessCommand { command, args });

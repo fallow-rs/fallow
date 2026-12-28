@@ -582,16 +582,16 @@ fn thread_loader_resources_load_out_of_thread() {
         "a thread loader resource is not same-thread startup code"
     );
 
-    let eager_packages: Vec<&str> = graph
-        .eager_package_imports
-        .get(&entry)
-        .map(|imports| {
-            imports
-                .iter()
-                .map(|import| import.specifier.as_str())
-                .collect()
-        })
-        .unwrap_or_default();
+    let eager_packages: Vec<&str> =
+        graph
+            .eager_package_imports
+            .get(&entry)
+            .map_or_default(|imports| {
+                imports
+                    .iter()
+                    .map(|import| import.specifier.as_str())
+                    .collect()
+            });
     assert_eq!(
         eager_packages,
         ["plain-pkg"],

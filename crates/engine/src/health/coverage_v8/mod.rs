@@ -478,10 +478,19 @@ mod tests {
     fn private_method_pragmas_match_single_dump_counts() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.js");
-        for source in [
-            "class A { y = 2; /* istanbul ignore next */ #read() { return this.y; } }",
-            "class A { y = 2; /* v8 ignore start */ #read() { return this.y; } /* v8 ignore stop */ }",
-            "export /* istanbul ignore next */ const { a = class { #read() { return this.y; } y = 2; } } = function () {};",
+        for (source, expects_private_fn) in [
+            (
+                "class A { y = 2; /* istanbul ignore next */ #read() { return this.y; } }",
+                true,
+            ),
+            (
+                "class A { y = 2; /* v8 ignore start */ #read() { return this.y; } /* v8 ignore stop */ }",
+                false,
+            ),
+            (
+                "export /* istanbul ignore next */ const { a = class { #read() { return this.y; } y = 2; } } = function () {};",
+                false,
+            ),
         ] {
             std::fs::write(&path, source).unwrap();
             let end = u32::try_from(source.len()).unwrap();
@@ -501,7 +510,11 @@ mod tests {
                 ],
             );
             let mut expected = convert_file(&path, std::slice::from_ref(&run)).unwrap();
-            assert_eq!(expected.fn_map["0"].name, "#read");
+            if expects_private_fn {
+                assert_eq!(expected.fn_map["0"].name, "#read", "{source}");
+            } else {
+                assert!(expected.fn_map.is_empty(), "{source}");
+            }
             let single = expected.clone();
             add_counts(&mut expected, &single);
             let actual = convert_file(&path, &[Arc::clone(&run), run]).unwrap();

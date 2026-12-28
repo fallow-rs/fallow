@@ -331,15 +331,12 @@ fn overrides_lookup(
         Lookup::Unknown => None,
         Lookup::Unset => Some((Vec::new(), None)),
         Lookup::Set { value, abs } => Some((
-            value
-                .as_array()
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|entry| override_rules(entry, v3))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            value.as_array().map_or_default(|entries| {
+                entries
+                    .iter()
+                    .filter_map(|entry| override_rules(entry, v3))
+                    .collect()
+            }),
             Some(abs.to_path_buf()),
         )),
     }

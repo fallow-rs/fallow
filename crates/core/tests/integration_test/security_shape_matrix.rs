@@ -286,9 +286,7 @@ fn plain_callee(matcher: &Matcher, pattern: &str) -> (String, String) {
     }
     let provenance = matcher.import_provenance.as_deref();
     if let Some(rest) = pattern.strip_prefix("*.") {
-        let import = provenance
-            .map(|module| format!("import obj from \"{module}\";\n"))
-            .unwrap_or_default();
+        let import = provenance.map_or_default(|module| format!("import obj from \"{module}\";\n"));
         return (import, format!("obj.{rest}"));
     }
     let import = match (provenance, pattern.split_once('.')) {

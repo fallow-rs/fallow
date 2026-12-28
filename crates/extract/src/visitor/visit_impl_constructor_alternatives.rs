@@ -110,9 +110,9 @@ impl ModuleInfoExtractor {
                 .filter(|entry| entry.declaration_span == Some(*declaration))
                 .and_then(|entry| entry.value),
         };
-        value
-            .map(|id| Arc::clone(&self.projection_value_view(id).constructor_alternatives))
-            .unwrap_or_default()
+        value.map_or_default(|id| {
+            Arc::clone(&self.projection_value_view(id).constructor_alternatives)
+        })
     }
 
     fn refuse_constructor_root_write(&mut self, path: &str, declaration: Span) {
@@ -281,8 +281,9 @@ impl ModuleInfoExtractor {
         let input = self.direct_binding_values[view]
             .properties
             .get(property)
-            .map(|id| Arc::clone(&self.projection_value_view(*id).constructor_alternatives))
-            .unwrap_or_default();
+            .map_or_default(|id| {
+                Arc::clone(&self.projection_value_view(*id).constructor_alternatives)
+            });
         let output = Arc::clone(&self.projection_value_view(value).constructor_alternatives);
         if self.direct_object_binding_branch_scopes.is_empty() {
             return Some(view);
@@ -345,10 +346,9 @@ impl ModuleInfoExtractor {
         let Some(entry) = self.direct_binding_entry(path) else {
             return;
         };
-        let input = entry
-            .value
-            .map(|id| Arc::clone(&self.projection_value_view(id).constructor_alternatives))
-            .unwrap_or_default();
+        let input = entry.value.map_or_default(|id| {
+            Arc::clone(&self.projection_value_view(id).constructor_alternatives)
+        });
         let output = Arc::clone(&self.projection_value_view(value).constructor_alternatives);
         let target = ConstructorWriteTarget::Root {
             path: path.to_string(),

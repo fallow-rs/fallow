@@ -1241,13 +1241,12 @@ fn local_base_names_keep_unexported_base_heritage() {
         info.class_heritage
             .iter()
             .find(|heritage| heritage.export_name == name)
-            .map(|heritage| {
+            .map_or_default(|heritage| {
                 (
                     heritage.local_base_extends.clone(),
                     heritage.local_base_implements.clone(),
                 )
             })
-            .unwrap_or_default()
     };
     assert_eq!(
         names("Deep"),

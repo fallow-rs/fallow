@@ -107,7 +107,9 @@ fn extract_exec_commands(ast: &ParsedConfigAst<'_, '_>) -> Vec<String> {
                 };
                 let key_name = match &prop.key {
                     PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
-                    PropertyKey::StringLiteral(lit) => lit.value.as_str(),
+                    PropertyKey::StaticStringLiteral(lit) | PropertyKey::StringLiteral(lit) => {
+                        lit.value.as_str()
+                    }
                     _ => None,
                 };
                 if key_name.is_some_and(|key| key.ends_with("Cmd"))

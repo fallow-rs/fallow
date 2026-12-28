@@ -218,8 +218,7 @@ fn workspace_root_lists(workspace_root: &Path, member: &Path) -> bool {
         Path::new("pnpm-workspace.yaml"),
         DEFAULT_MAX_READ_BYTES,
     )
-    .map(|content| crate::pnpm_workspace_packages(&content))
-    .unwrap_or_default();
+    .map_or_default(|content| crate::pnpm_workspace_packages(&content));
     let manifest = workspace_root.join("package.json");
     if manifest.symlink_metadata().is_ok()
         && let Ok(pkg) = crate::PackageJson::load_inside(workspace_root, &manifest)

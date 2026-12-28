@@ -154,9 +154,8 @@ fn write_envelope_with_review_id(
     review_id: Option<&str>,
 ) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
-    let scope_marker = review_id
-        .map(|review_id| format!("\n<!-- fallow-review-id: {review_id} -->"))
-        .unwrap_or_default();
+    let scope_marker =
+        review_id.map_or_default(|review_id| format!("\n<!-- fallow-review-id: {review_id} -->"));
     let comments = fingerprints
         .iter()
         .map(|fingerprint| {

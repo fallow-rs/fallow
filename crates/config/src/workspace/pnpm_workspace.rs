@@ -441,13 +441,12 @@ fn packages_of(root: YamlNode<'_>) -> Vec<String> {
 fn patched_dependencies_of(root: YamlNode<'_>) -> Vec<String> {
     root.get("patchedDependencies")
         .and_then(YamlNode::as_mapping)
-        .map(|mapping| {
+        .map_or_default(|mapping| {
             mapping
                 .iter()
                 .filter_map(|(key, _)| key.scalar_text().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn includes_of(root: YamlNode<'_>) -> Vec<PnpmWorkspaceInclude> {
@@ -784,8 +783,7 @@ pub fn pnpm_workspace_include_paths_from_source(source: &str) -> Vec<PathBuf> {
 #[must_use]
 pub fn pnpm_workspace_include_paths(workspace_dir: &Path) -> Vec<PathBuf> {
     read_pnpm_workspace(workspace_dir)
-        .map(|source| pnpm_workspace_include_paths_from_source(&source))
-        .unwrap_or_default()
+        .map_or_default(|source| pnpm_workspace_include_paths_from_source(&source))
 }
 
 /// The `packages` patterns of a `pnpm-workspace.yaml` source.

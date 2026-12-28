@@ -377,8 +377,7 @@ fn sidecar_package_version_key(binary: &Path) -> Vec<u64> {
     package_json
         .get("version")
         .and_then(serde_json::Value::as_str)
-        .map(parse_sidecar_version_key)
-        .unwrap_or_default()
+        .map_or_default(parse_sidecar_version_key)
 }
 
 fn parse_sidecar_version_key(version: &str) -> Vec<u64> {
@@ -645,8 +644,7 @@ fn preprocess_v8_coverage_file(
     let cache = dump
         .source_map_cache
         .as_ref()
-        .map(parse_source_map_cache)
-        .unwrap_or_default();
+        .map_or_default(parse_source_map_cache);
 
     let (scripts, dropped) = coverage_inputs::scripts_inside_root(root, dump.result);
     let (remapped_files, residual_scripts) =
@@ -1050,7 +1048,6 @@ fn write_istanbul_coverage_file(
                 b: BTreeMap::new(),
                 b_t: None,
                 input_source_map: None,
-                x_fallow_function_map: None,
             },
         );
     }

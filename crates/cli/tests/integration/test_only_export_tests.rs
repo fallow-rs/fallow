@@ -23,15 +23,12 @@ fn dead_code(root: &Path, extra: &[&str]) -> Value {
 }
 
 fn names(json: &Value, key: &str) -> Vec<String> {
-    let mut names: Vec<String> = json[key]
-        .as_array()
-        .map(|findings| {
-            findings
-                .iter()
-                .map(|finding| finding["export_name"].as_str().unwrap().to_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut names: Vec<String> = json[key].as_array().map_or_default(|findings| {
+        findings
+            .iter()
+            .map(|finding| finding["export_name"].as_str().unwrap().to_owned())
+            .collect()
+    });
     names.sort();
     names
 }
@@ -261,8 +258,7 @@ fn test_only_use_keeps_expected_unused_live() {
     let json = dead_code(dir.path(), &[]);
     let stale: Vec<&Value> = json["stale_suppressions"]
         .as_array()
-        .map(|entries| entries.iter().collect())
-        .unwrap_or_default();
+        .map_or_default(|entries| entries.iter().collect());
     assert!(
         stale
             .iter()

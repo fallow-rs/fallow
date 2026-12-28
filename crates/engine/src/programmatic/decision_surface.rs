@@ -675,8 +675,7 @@ fn append_public_api_decision(decisions: &mut Vec<Decision>, inputs: &DecisionIn
             .public_api_added
             .first()
             .and_then(|k| k.split("::").next())
-            .map(str::to_string)
-            .unwrap_or_default();
+            .map_or_default(str::to_string);
         let internal_consumer_count = (inputs.internal_consumers)(&anchor_file);
         decisions.push(build_decision(
             DecisionSpec {

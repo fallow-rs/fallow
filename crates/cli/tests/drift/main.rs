@@ -510,22 +510,19 @@ fn write_empty_dead_code_baseline(scratch: &std::path::Path) -> PathBuf {
 /// The group fields that a `--group` selector and a `--trend-from` baseline
 /// decide: the kept keys, the echoed selector, and the trend status per group.
 fn grouped_health_view(envelope: &Value) -> Value {
-    let groups: Vec<Value> = envelope["groups"]
-        .as_array()
-        .map(|groups| {
-            groups
-                .iter()
-                .map(|group| {
-                    serde_json::json!({
-                        "key": group["key"],
-                        "trend_status": group["trend_status"],
-                        "severity_critical_count": group["severity_critical_count"],
-                        "hotspot_count": group["hotspot_count"],
-                    })
+    let groups: Vec<Value> = envelope["groups"].as_array().map_or_default(|groups| {
+        groups
+            .iter()
+            .map(|group| {
+                serde_json::json!({
+                    "key": group["key"],
+                    "trend_status": group["trend_status"],
+                    "severity_critical_count": group["severity_critical_count"],
+                    "hotspot_count": group["hotspot_count"],
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+            })
+            .collect()
+    });
     serde_json::json!({
         "group_filter": envelope["group_filter"],
         "groups": groups,

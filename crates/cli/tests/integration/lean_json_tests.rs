@@ -248,8 +248,7 @@ fn rule_codes(meta: &Value) -> Vec<String> {
     let mut codes: Vec<String> = meta
         .get("rules")
         .and_then(Value::as_object)
-        .map(|rules| rules.keys().cloned().collect())
-        .unwrap_or_default();
+        .map_or_default(|rules| rules.keys().cloned().collect());
     codes.sort();
     codes
 }

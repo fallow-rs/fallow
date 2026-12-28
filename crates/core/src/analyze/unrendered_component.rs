@@ -381,8 +381,7 @@ fn graph_path(graph: &ModuleGraph, file_id: FileId) -> std::path::PathBuf {
     graph
         .modules()
         .get(file_id.0 as usize)
-        .map(|m| m.path.clone())
-        .unwrap_or_default()
+        .map_or_default(|m| m.path.clone())
 }
 
 /// SFC bindings effectively exposed by a non-private package entry point.

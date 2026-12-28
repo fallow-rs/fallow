@@ -782,8 +782,7 @@ fn renamed_functions_note(
         .filter(|(path, names)| {
             let changed =
                 fallow_io::read_guard::read_to_string_inside(root, &root.join(path), 1024 * 1024)
-                    .map(|source| v3_names_that_changed(Path::new(path), &source))
-                    .unwrap_or_default();
+                    .map_or_default(|source| v3_names_that_changed(Path::new(path), &source));
             names.iter().any(|name| changed.contains(*name))
         })
         .map(|(path, _)| path)

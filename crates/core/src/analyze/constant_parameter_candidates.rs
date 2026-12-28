@@ -70,8 +70,7 @@ impl Gate<'_> {
             .graph
             .modules()
             .get(file.0 as usize)
-            .map(|node| node.path.clone())
-            .unwrap_or_default()
+            .map_or_default(|node| node.path.clone())
     }
 
     fn reachable(&self, file: FileId) -> bool {

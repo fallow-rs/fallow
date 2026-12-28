@@ -142,13 +142,12 @@ fn prune_dead_code(dir: &TempDir, flags: &[&str]) -> (CommandOutput, Value) {
 fn scope_reasons(json: &Value) -> Vec<String> {
     json["baseline_staleness"]["scope_reasons"]
         .as_array()
-        .map(|reasons| {
+        .map_or_default(|reasons| {
             reasons
                 .iter()
                 .map(|reason| reason.as_str().unwrap().to_owned())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 fn step<'a>(json: &'a Value, id: &str) -> Option<&'a Value> {

@@ -487,8 +487,7 @@ fn migrate_workspace_field(
             migrate_ignore_deps(value, &scope.field(name), &mut scratch, warnings);
             settings.ignore_dependencies = scratch
                 .get("ignoreDependencies")
-                .map(string_or_array)
-                .unwrap_or_default();
+                .map_or_default(string_or_array);
         }
         "ignoreBinaries" => {
             if migrate_ignore_binaries(value, &scope.field(name), config, warnings) {

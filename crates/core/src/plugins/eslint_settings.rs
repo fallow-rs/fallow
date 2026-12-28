@@ -234,6 +234,7 @@ fn collect_settings_from_object<'a>(
                     slot.set(&prop.value, unconditional);
                 }
             }
+            ObjectPropertyKind::MethodProperty(_) => {}
             ObjectPropertyKind::SpreadProperty(spread) => {
                 collect_settings_from_expr(&spread.argument, depth - 1, unconditional, out);
             }
@@ -358,6 +359,7 @@ fn collect_setting_object_names(
                     out.push(key);
                 }
             }
+            ObjectPropertyKind::MethodProperty(_) => {}
             ObjectPropertyKind::SpreadProperty(spread) => {
                 collect_setting_value_names(&spread.argument, depth, kind, out);
             }
@@ -511,7 +513,7 @@ impl<'a> ConfigObjectCollector<'a> {
                 {
                     self.walk_expr(&spread.argument, depth - 1, hops);
                 }
-                ObjectPropertyKind::SpreadProperty(_) => {}
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {}
             }
         }
     }

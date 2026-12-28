@@ -91,19 +91,17 @@ impl Plugin for FumadocsPlugin {
 
 fn collect_content_dirs(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path) -> Vec<String> {
     let config_path = ast.path;
-    ast.literal()
-        .map(|program| {
-            let mut collector = ContentDirCollector {
-                dirs: Vec::new(),
-                config_path,
-                root,
-            };
-            collector.visit_program(program);
-            collector.dirs.sort();
-            collector.dirs.dedup();
-            collector.dirs
-        })
-        .unwrap_or_default()
+    ast.literal().map_or_default(|program| {
+        let mut collector = ContentDirCollector {
+            dirs: Vec::new(),
+            config_path,
+            root,
+        };
+        collector.visit_program(program);
+        collector.dirs.sort();
+        collector.dirs.dedup();
+        collector.dirs
+    })
 }
 
 struct ContentDirCollector<'a> {

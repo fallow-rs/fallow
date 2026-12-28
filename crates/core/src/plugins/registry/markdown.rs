@@ -20,8 +20,7 @@ impl PluginRegistry {
         let mut rules = Vec::new();
         let root_deps = std::cell::LazyCell::new(|| {
             fallow_config::load_dir_package_json(project_root)
-                .map(|pkg| pkg.all_dependency_names())
-                .unwrap_or_default()
+                .map_or_default(|pkg| pkg.all_dependency_names())
         });
         for root in std::iter::once(project_root).chain(workspaces.iter().map(|ws| &ws.root)) {
             let ctx = PluginContext { root, project_root };

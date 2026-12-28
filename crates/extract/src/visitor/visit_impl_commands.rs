@@ -264,8 +264,7 @@ fn program_invocation(
     } else {
         args_expr
             .and_then(unwrap_array_expression)
-            .map(|array| static_string_prefix(&array.elements))
-            .unwrap_or_default()
+            .map_or_default(|array| static_string_prefix(&array.elements))
     };
     CommandInvocation {
         command,

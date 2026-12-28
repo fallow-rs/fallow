@@ -63,7 +63,9 @@ fn configured_entry_patterns(
                 ObjectPropertyKind::ObjectProperty(property) => {
                     config_parser::object_expression(&property.value)
                 }
-                ObjectPropertyKind::SpreadProperty(_) => None,
+                ObjectPropertyKind::MethodProperty(_) | ObjectPropertyKind::SpreadProperty(_) => {
+                    None
+                }
             });
         let mut patterns = Vec::new();
         for config in std::iter::once(config).chain(environments) {

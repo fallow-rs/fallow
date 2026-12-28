@@ -806,7 +806,7 @@ fn progress_line(data: &serde_json::Value) -> String {
     let steps = data
         .get("steps")
         .and_then(serde_json::Value::as_array)
-        .map(|steps| {
+        .map_or_default(|steps| {
             steps
                 .iter()
                 .filter_map(|step| {
@@ -816,14 +816,12 @@ fn progress_line(data: &serde_json::Value) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
-        })
-        .unwrap_or_default();
+        });
     let next = data
         .get("next")
         .and_then(|next| next.get("message"))
         .and_then(serde_json::Value::as_str)
-        .map(|message| format!("\n  next: {message}"))
-        .unwrap_or_default();
+        .map_or_default(|message| format!("\n  next: {message}"));
     format!("activation: {steps}{next}")
 }
 

@@ -179,9 +179,7 @@ pub fn collect_dependency_names(
     root_pkg: Option<&PackageJson>,
     is_monorepo: bool,
 ) -> Vec<String> {
-    let mut names: Vec<String> = root_pkg
-        .map(PackageJson::all_dependency_names)
-        .unwrap_or_default();
+    let mut names: Vec<String> = root_pkg.map_or_default(PackageJson::all_dependency_names);
     if !is_monorepo {
         return names;
     }
@@ -216,7 +214,7 @@ fn detect_workspace_shape(
     } else {
         Vec::new()
     };
-    let pkg_workspace_patterns = pkg.map(PackageJson::workspace_patterns).unwrap_or_default();
+    let pkg_workspace_patterns = pkg.map_or_default(PackageJson::workspace_patterns);
     let has_pnpm_workspaces = !pnpm_patterns.is_empty();
     let has_pkg_workspaces = !pkg_workspace_patterns.is_empty();
     let is_monorepo = has_pnpm_workspaces || has_pkg_workspaces;
@@ -284,8 +282,7 @@ fn detect_ui_framework(all_deps: &[String]) -> Option<String> {
 /// Read workspace patterns from `pnpm-workspace.yaml`.
 fn read_pnpm_workspace_patterns(root: &Path) -> Vec<String> {
     fallow_config::read_pnpm_workspace(root)
-        .map(|content| fallow_config::pnpm_workspace_packages(&content))
-        .unwrap_or_default()
+        .map_or_default(|content| fallow_config::pnpm_workspace_packages(&content))
 }
 
 /// Build a JSON config string tailored to the detected project.

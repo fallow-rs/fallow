@@ -300,7 +300,7 @@ impl SarifSourceSnippetCache {
                 Some(root) => fallow_io::read_guard::read_to_string_inside(root, &resolved, max),
                 None => fallow_io::read_guard::read_to_string_bounded(&resolved, max),
             };
-            let lines = source.map(SourceLines::new).unwrap_or_default();
+            let lines = source.map_or_default(SourceLines::new);
             self.files.insert(resolved.clone().into_owned(), lines);
         }
         self.files

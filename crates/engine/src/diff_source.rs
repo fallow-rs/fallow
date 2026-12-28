@@ -273,8 +273,7 @@ pub fn place_diff(
 /// are the same directory.
 fn root_offset_below(base: &Path, root: &Path) -> String {
     root.strip_prefix(base)
-        .map(|offset| offset.display().to_string().replace('\\', "/"))
-        .unwrap_or_default()
+        .map_or_default(|offset| offset.display().to_string().replace('\\', "/"))
 }
 
 /// The base a diff's paths were written relative to, plus whether the evidence

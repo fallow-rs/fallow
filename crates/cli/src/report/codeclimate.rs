@@ -152,7 +152,7 @@ pub fn annotation_codeclimate_findings(
         envelope
             .get("security_findings")
             .and_then(serde_json::Value::as_array)
-            .map(|findings| {
+            .map_or_default(|findings| {
                 findings
                     .iter()
                     .filter(|finding| fallow_output::wire::security_rule(finding).is_some())
@@ -166,7 +166,6 @@ pub fn annotation_codeclimate_findings(
                     })
                     .collect()
             })
-            .unwrap_or_default()
     } else {
         Vec::new()
     };

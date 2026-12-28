@@ -433,16 +433,13 @@ fn jsx_tag_only_bindings_for<'a>(
     modules_by_id: &FxHashMap<FileId, &'a ModuleInfo>,
     file_id: FileId,
 ) -> FxHashSet<&'a str> {
-    modules_by_id
-        .get(&file_id)
-        .map(|module| {
-            module
-                .jsx_tag_only_import_bindings()
-                .iter()
-                .map(String::as_str)
-                .collect()
-        })
-        .unwrap_or_default()
+    modules_by_id.get(&file_id).map_or_default(|module| {
+        module
+            .jsx_tag_only_import_bindings()
+            .iter()
+            .map(String::as_str)
+            .collect()
+    })
 }
 
 fn insert_imported_value_use(

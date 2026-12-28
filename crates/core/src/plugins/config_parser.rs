@@ -921,7 +921,7 @@ pub(crate) fn find_property<'a>(
 fn property_key_matches(key: &PropertyKey, name: &str) -> bool {
     match key {
         PropertyKey::StaticIdentifier(id) => id.name == name,
-        PropertyKey::StringLiteral(s) => s.value == name,
+        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => s.value == name,
         _ => false,
     }
 }
@@ -933,9 +933,7 @@ fn get_object_string_property(obj: &ObjectExpression, key: &str) -> Option<Strin
 
 /// Get an array of strings from an object property.
 fn get_object_string_array_property(obj: &ObjectExpression, key: &str) -> Vec<String> {
-    find_property(obj, key)
-        .map(|p| expression_to_string_array(&p.value))
-        .unwrap_or_default()
+    find_property(obj, key).map_or_default(|p| expression_to_string_array(&p.value))
 }
 
 /// Navigate a nested property path and get a string array.
@@ -1497,7 +1495,9 @@ fn collect_all_string_values(expr: &Expression, values: &mut Vec<String>) {
 pub(crate) fn property_key_to_string(key: &PropertyKey) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(s) => Some(s.value.text().into_owned()),
+        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+            Some(s.value.text().into_owned())
+        }
         _ => None,
     }
 }

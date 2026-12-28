@@ -26,9 +26,9 @@
 use oxc_ast::ast::{
     ArrowFunctionBody, ArrowFunctionExpression, BindingPattern, Class, ExportDefaultDeclaration,
     Expression, Function, FunctionBody, JSXText, MethodDefinition, MethodDefinitionKind,
-    ObjectExpression, ObjectProperty, Program, PropertyDefinition, PropertyKey, PropertyKind,
-    RegExpLiteral, StringLiteral, TemplateElement, VariableDeclaration, VariableDeclarationKind,
-    VariableDeclarator,
+    ObjectExpression, ObjectMethodKind, ObjectMethodProperty, ObjectProperty, Program,
+    PropertyDefinition, PropertyKey, RegExpLiteral, StringLiteral, TemplateElement,
+    VariableDeclaration, VariableDeclarationKind, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::{GetSpan, Span};
@@ -747,7 +747,7 @@ impl<'a> Visit<'a> for Collector<'_, '_> {
         });
         self.owners.push(OwnerSegment::member(
             &it.key,
-            it.computed,
+            it.key.is_computed(),
             it.kind.into(),
             it.r#static,
         ));
@@ -762,7 +762,7 @@ impl<'a> Visit<'a> for Collector<'_, '_> {
             self.set_pending(value, tag, key_name(&it.key));
             self.owners.push(OwnerSegment::member(
                 &it.key,
-                it.computed,
+                it.key.is_computed(),
                 MemberKind::Field,
                 it.r#static,
             ));
@@ -773,19 +773,36 @@ impl<'a> Visit<'a> for Collector<'_, '_> {
 
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
         self.visit_property_key(&it.key);
-        let tag = match it.kind {
-            PropertyKind::Init => "property",
-            PropertyKind::Get => "get",
-            PropertyKind::Set => "set",
-        };
-        self.set_pending(&it.value, tag, key_name(&it.key));
+        self.set_pending(&it.value, "property", key_name(&it.key));
         self.owners.push(OwnerSegment::member(
             &it.key,
-            it.computed,
-            MemberKind::property(it),
+            it.key.is_computed(),
+            MemberKind::Field,
             false,
         ));
         self.visit_expression(&it.value);
+        self.owners.pop();
+    }
+
+    fn visit_object_method_property(&mut self, it: &ObjectMethodProperty<'a>) {
+        self.visit_property_key(&it.key);
+        let tag = match it.kind {
+            ObjectMethodKind::Method => "property",
+            ObjectMethodKind::Get => "get",
+            ObjectMethodKind::Set => "set",
+        };
+        self.pending = key_name(&it.key).map(|name| PendingName {
+            span: it.value.span,
+            tag,
+            name,
+        });
+        self.owners.push(OwnerSegment::member(
+            &it.key,
+            it.key.is_computed(),
+            it.kind.into(),
+            false,
+        ));
+        self.visit_function(&it.value, ScopeFlags::Function);
         self.owners.pop();
     }
 

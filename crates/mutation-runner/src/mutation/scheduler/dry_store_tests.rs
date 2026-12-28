@@ -125,8 +125,7 @@ fn first_dry_run(spawner: &FakeSpawner) -> Vec<String> {
     dry_runs(spawner)
         .into_iter()
         .next()
-        .map(|(_, files)| files)
-        .unwrap_or_default()
+        .map_or_default(|(_, files)| files)
 }
 
 fn dry_files(spawner: &FakeSpawner) -> Vec<String> {

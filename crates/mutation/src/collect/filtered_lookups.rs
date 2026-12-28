@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oxc_ast::ast::{
     BindingPattern, CallExpression, ChainElement, Declaration, ExportDeclaration, Expression,
-    IdentifierReference, ObjectPropertyKind, Program, PropertyKey, PropertyKind,
-    TaggedTemplateExpression, UnaryExpression, VariableDeclaration, VariableDeclarationKind,
-    WithStatement,
+    IdentifierReference, ObjectPropertyKind, Program, PropertyKey, TaggedTemplateExpression,
+    UnaryExpression, VariableDeclaration, VariableDeclarationKind, WithStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::Semantic;
@@ -208,17 +207,17 @@ fn is_closed_object_literal(init: &Expression<'_>) -> bool {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return false;
         };
-        if property.computed || property.method || property.kind != PropertyKind::Init {
+        if property.key.is_computed() {
             return false;
         }
         let key = match &property.key {
             PropertyKey::StaticIdentifier(name) => name.name.as_str(),
             // A key with a lone surrogate is not `__proto__` or a falsy key.
-            PropertyKey::StringLiteral(literal) => match literal.value.as_str() {
+            PropertyKey::StaticStringLiteral(literal) => match literal.value.as_str() {
                 Some(key) => key,
                 None => return true,
             },
-            PropertyKey::NumericLiteral(literal) => {
+            PropertyKey::StaticNumericLiteral(literal) => {
                 return literal.value != 0.0 && !literal.value.is_nan();
             }
             _ => return false,

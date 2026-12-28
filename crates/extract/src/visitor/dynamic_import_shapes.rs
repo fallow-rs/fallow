@@ -65,6 +65,27 @@ pub(super) fn try_extract_property_callback_import<'a, 'b>(
     Some((import_expr, sources))
 }
 
+pub(super) fn try_extract_method_property_callback_import<'a, 'b>(
+    prop: &'b oxc_ast::ast::ObjectMethodProperty<'a>,
+) -> Option<(&'b ImportExpression<'a>, Vec<String>)> {
+    let property_name = prop.key.static_name()?;
+    if !matches!(
+        &*property_name.text(),
+        "component" | "loadChildren" | "loadComponent"
+    ) {
+        return None;
+    }
+
+    let body = prop.value.body.as_ref()?;
+    let import_expr = extract_import_from_return_body(&body.statements)?;
+    let mut sources = Vec::new();
+    collect_static_import_specifiers(&import_expr.source, &mut sources);
+    if sources.is_empty() {
+        return None;
+    }
+    Some((import_expr, sources))
+}
+
 /// The element list of a `Promise.all([...])` initializer, seen through
 /// `await` and parentheses. Each element keeps its array index, so a caller
 /// can pair it with the matching element of an array destructuring pattern.
@@ -409,7 +430,7 @@ fn extract_member_names_from_object(
         .properties
         .iter()
         .map(|prop| match prop {
-            ObjectPropertyKind::ObjectProperty(property) if !property.computed => {
+            ObjectPropertyKind::ObjectProperty(property) if !property.key.is_computed() => {
                 match &property.value {
                     Expression::StaticMemberExpression(member)
                         if matches!(&member.object, Expression::Identifier(object) if object.name == param_name) =>

@@ -683,7 +683,9 @@ fn harvest_destructured_props(pattern: &BindingPattern<'_>) -> Option<Vec<Harves
     for prop in &obj.properties {
         let key_name = match &prop.key {
             PropertyKey::StaticIdentifier(id) => id.name.to_string(),
-            PropertyKey::StringLiteral(s) => s.value.text().into_owned(),
+            PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+                s.value.text().into_owned()
+            }
             _ => return None,
         };
         let local = binding_pattern_local_name(&prop.value)?;

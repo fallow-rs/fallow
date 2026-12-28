@@ -350,6 +350,7 @@ impl<'b, 'a> ConfigModule<'b, 'a> {
                             property.key.static_name()?;
                             self.read_value(&property.value)
                         }
+                        ObjectPropertyKind::MethodProperty(_) => None,
                         ObjectPropertyKind::SpreadProperty(spread) => {
                             self.read_value(&spread.argument)
                         }
@@ -436,6 +437,9 @@ fn is_inert(value: &Expression<'_>) -> bool {
             object.properties.iter().all(|property| match property {
                 ObjectPropertyKind::ObjectProperty(property) => {
                     property.key.static_name().is_some() && is_inert(&property.value)
+                }
+                ObjectPropertyKind::MethodProperty(property) => {
+                    property.key.static_name().is_some()
                 }
                 ObjectPropertyKind::SpreadProperty(spread) => is_inert(&spread.argument),
             })

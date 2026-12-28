@@ -34,8 +34,7 @@ impl RuntimeKind {
     fn from_executable(path: &Path) -> Self {
         let name = path
             .file_stem()
-            .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+            .map_or_default(|stem| stem.to_string_lossy().to_ascii_lowercase());
         if name.starts_with("bun") {
             Self::Bun
         } else if name.starts_with("deno") {

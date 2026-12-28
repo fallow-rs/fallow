@@ -7,8 +7,7 @@ pub fn build_markdown(results: &AnalysisResults, root: &Path) -> String {
     let mut out = results
         .shared_state
         .as_ref()
-        .map(|inventory| crate::shared_state::markdown(inventory, root))
-        .unwrap_or_default();
+        .map_or_default(|inventory| crate::shared_state::markdown(inventory, root));
 
     if total == 0 {
         out.push_str("## Fallow: no findings found\n");

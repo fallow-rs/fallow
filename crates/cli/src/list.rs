@@ -707,16 +707,13 @@ fn build_list_json_output_input(
     // The plugin stage's diagnostics explain the plugins and entry points
     // above, so they travel whenever the stage ran, like on the analysis
     // envelopes (issue #2804).
-    let plugin_diagnostics = input
-        .plugin_result
-        .map(|plugin_result| {
-            plugin_result
-                .plugin_diagnostics(opts.root)
-                .into_iter()
-                .map(|diagnostic| diagnostic.into_root_relative(opts.root))
-                .collect()
-        })
-        .unwrap_or_default();
+    let plugin_diagnostics = input.plugin_result.map_or_default(|plugin_result| {
+        plugin_result
+            .plugin_diagnostics(opts.root)
+            .into_iter()
+            .map(|diagnostic| diagnostic.into_root_relative(opts.root))
+            .collect()
+    });
 
     ListJsonOutputInput {
         plugins,

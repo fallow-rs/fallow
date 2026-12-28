@@ -107,13 +107,12 @@ fn styling_repository(audit: &str) -> (tempfile::TempDir, PathBuf) {
 fn styling_sub_kinds(report: &Value) -> Vec<String> {
     report["complexity"]["styling_findings"]
         .as_array()
-        .map(|findings| {
+        .map_or_default(|findings| {
             findings
                 .iter()
                 .filter_map(|finding| finding["sub_kind"].as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 const LOCAL_STYLING: &str = "raw-style-value";

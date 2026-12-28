@@ -117,9 +117,9 @@ pub fn compare_entry_weight(
             let exceeded = before.is_some_and(|before| {
                 tolerance.exceeded(to_usize(before.eager_bytes), to_usize(current.eager_bytes))
             });
-            let known: FxHashSet<&str> = before
-                .map(|before| before.eager_packages.iter().map(String::as_str).collect())
-                .unwrap_or_default();
+            let known: FxHashSet<&str> = before.map_or_default(|before| {
+                before.eager_packages.iter().map(String::as_str).collect()
+            });
             let new_eager_packages = if before.is_some() {
                 current
                     .eager_packages
@@ -199,8 +199,7 @@ pub fn save_entry_weight_baseline(
         git_sha: super::baseline::current_git_sha(root),
         analysis_identity: existing
             .as_ref()
-            .map(|existing| existing.analysis_identity.clone())
-            .unwrap_or_default(),
+            .map_or_default(|existing| existing.analysis_identity.clone()),
         count_settings: existing
             .as_ref()
             .and_then(|saved| saved.count_settings.clone()),

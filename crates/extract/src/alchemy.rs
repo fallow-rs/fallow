@@ -241,7 +241,7 @@ fn property_value<'b, 'a>(
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return None;
         };
-        if property.computed || property.kind != PropertyKind::Init {
+        if property.key.is_computed() {
             return None;
         }
         (property.key.static_name().is_some_and(|name| name == key)).then_some(&property.value)

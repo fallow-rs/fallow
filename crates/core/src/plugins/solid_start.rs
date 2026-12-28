@@ -250,8 +250,7 @@ impl<'a> Visit<'a> for StartCallCollector {
                 .first()
                 .and_then(Argument::as_expression)
                 .and_then(config_parser::object_expression)
-                .map(start_options)
-                .unwrap_or_default();
+                .map_or_default(start_options);
             self.options = Some(options);
         }
         walk::walk_call_expression(self, call);
@@ -264,8 +263,7 @@ fn start_options(obj: &ObjectExpression<'_>) -> StartOptions {
         route_dir: config_parser::property_string(obj, "routeDir"),
         middleware: config_parser::property_string(obj, "middleware"),
         extensions: config_parser::property_expr(obj, "extensions")
-            .map(config_parser::expression_to_string_or_array)
-            .unwrap_or_default(),
+            .map_or_default(config_parser::expression_to_string_or_array),
     }
 }
 

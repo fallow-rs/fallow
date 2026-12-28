@@ -9,8 +9,7 @@ use super::{AuditResult, AuditVerdict, build_status_parts, pass_finding_noun};
 pub(super) fn fail_on_findings_reason(result: &AuditResult) -> String {
     result
         .failed_on_warnings
-        .map(|switch| format!(" (warn, fails under {switch})"))
-        .unwrap_or_default()
+        .map_or_default(|switch| format!(" (warn, fails under {switch})"))
 }
 
 /// The status line of an audit whose exit follows its verdict alone.

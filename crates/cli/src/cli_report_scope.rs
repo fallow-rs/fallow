@@ -346,8 +346,7 @@ fn apply_inherited_mixed_test_files(
     report
         .test_harness_profile
         .as_deref()
-        .map(|profile| profile.mixed_test_files.clone())
-        .unwrap_or_default()
+        .map_or_default(|profile| profile.mixed_test_files.clone())
 }
 
 fn filter_duplication_buckets(

@@ -100,6 +100,7 @@ fn expression_holds_no_instance(expr: &Expression<'_>) -> bool {
                 ObjectPropertyKind::ObjectProperty(property) => {
                     expression_holds_no_instance(&property.value)
                 }
+                ObjectPropertyKind::MethodProperty(_) => true,
                 ObjectPropertyKind::SpreadProperty(_) => false,
             })
         }

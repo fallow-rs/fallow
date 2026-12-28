@@ -77,8 +77,7 @@ define_plugin!(
             let project_root_rel = config_path
                 .parent()
                 .and_then(|p| p.strip_prefix(_root).ok())
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|p| p.to_string_lossy().into_owned());
 
             for field in &["main", "browser"] {
                 let mains = ast.object_nested_strings(&["targets"], &["options", field]);

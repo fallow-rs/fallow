@@ -705,7 +705,7 @@ impl ModuleInfoExtractor {
                 continue;
             }
             if let Some(binding) = pattern.elements.get(index) {
-                if let Some(binding) = binding {
+                if let Some(binding) = binding.as_binding_pattern() {
                     self.handle_dynamic_import_declaration(binding, import_expr.span, &sources);
                 } else {
                     self.discarded_import_spans.insert(import_expr.span);

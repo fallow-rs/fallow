@@ -350,13 +350,12 @@ fn diagnostic_kinds(subcommand: &str, root: &Path) -> Vec<String> {
     let json = crate::common::parse_json(&out);
     json["workspace_diagnostics"]
         .as_array()
-        .map(|entries| {
+        .map_or_default(|entries| {
             entries
                 .iter()
                 .filter_map(|entry| entry["kind"].as_str().map(str::to_owned))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[test]

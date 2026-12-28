@@ -370,7 +370,11 @@ fn visit_binding_pattern_names(pattern: &BindingPattern<'_>, on_name: &mut impl 
             }
         }
         BindingPattern::ArrayPattern(arr) => {
-            for elem in arr.elements.iter().flatten() {
+            for elem in arr
+                .elements
+                .iter()
+                .filter_map(oxc_ast::ast::ArrayPatternElement::as_binding_pattern)
+            {
                 visit_binding_pattern_names(elem, on_name);
             }
             if let Some(rest) = &arr.rest {
@@ -449,7 +453,9 @@ fn visit_promise_all_bindings(
     on_namespace: &mut impl FnMut(&str),
 ) {
     for (elem_pat, elem_expr) in pattern.elements.iter().zip(items.iter()) {
-        let (Some(elem_pat), Some(elem_expr)) = (elem_pat, elem_expr.as_expression()) else {
+        let (Some(elem_pat), Some(elem_expr)) =
+            (elem_pat.as_binding_pattern(), elem_expr.as_expression())
+        else {
             continue;
         };
         if import_expr_package(elem_expr) == Some(package) {

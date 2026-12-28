@@ -830,15 +830,13 @@ fn a_module_with_only_a_direct_eval_stores_the_flag() {
 fn opaque_loads(source: &str) -> OpaqueLoads {
     parse(source)
         .function_contracts
-        .map(|facts| facts.opaque_loads)
-        .unwrap_or_default()
+        .map_or_default(|facts| facts.opaque_loads)
 }
 
 fn opaque_loads_at(path: &str, source: &str) -> OpaqueLoads {
     parse_at(path, source)
         .function_contracts
-        .map(|facts| facts.opaque_loads)
-        .unwrap_or_default()
+        .map_or_default(|facts| facts.opaque_loads)
 }
 
 fn read_names(names: &[&str]) -> OpaqueLoads {

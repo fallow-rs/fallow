@@ -28,14 +28,12 @@ pub(super) fn config_commands(
     if !is_probed_file(&path) {
         return package
             .and_then(|package| package.inline_tool_config("nodemonConfig"))
-            .map(|settings| commands(settings, &start))
-            .unwrap_or_default();
+            .map_or_default(|settings| commands(settings, &start));
     }
     read_project_file(dir, &path)
         .filter(|_| !is_ignored(config, &path))
         .and_then(|source| serde_json::from_str(source.trim_start_matches('\u{FEFF}')).ok())
-        .map(|settings: Value| commands(&settings, &start))
-        .unwrap_or_default()
+        .map_or_default(|settings: Value| commands(&settings, &start))
 }
 
 /// The commands of `settings`. nodemon takes the script from its command line

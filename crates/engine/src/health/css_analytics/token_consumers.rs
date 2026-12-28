@@ -993,9 +993,8 @@ pub(super) fn build_css_in_js_token_consumers(
     let mut out: Vec<TokenConsumers> = Vec::new();
     for (idx, definer) in definers.entries.iter().enumerate() {
         for leaf in &definer.leaves {
-            let mut consumers: Vec<TokenConsumerLocation> = hits
-                .get(&(idx, leaf.path.clone()))
-                .map(|set| {
+            let mut consumers: Vec<TokenConsumerLocation> =
+                hits.get(&(idx, leaf.path.clone())).map_or_default(|set| {
                     set.iter()
                         .map(|(path, line, kind)| TokenConsumerLocation {
                             path: path.clone(),
@@ -1003,8 +1002,7 @@ pub(super) fn build_css_in_js_token_consumers(
                             kind: *kind,
                         })
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             consumers.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
             let consumer_count = saturate_len(consumers.len());
             consumers.truncate(TOKEN_CONSUMER_SAMPLE_CAP);

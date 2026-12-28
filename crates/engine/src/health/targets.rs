@@ -796,18 +796,16 @@ fn evidence_functions(
     top_fns: Option<&Vec<(String, u32, u16)>>,
     extraction_only: bool,
 ) -> Vec<EvidenceFunction> {
-    top_fns
-        .map(|fns| {
-            fns.iter()
-                .filter(|(_, _, cog)| !extraction_only || *cog >= COGNITIVE_EXTRACTION_THRESHOLD)
-                .map(|(name, line, cog)| EvidenceFunction {
-                    name: name.clone(),
-                    line: *line,
-                    cognitive: *cog,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    top_fns.map_or_default(|fns| {
+        fns.iter()
+            .filter(|(_, _, cog)| !extraction_only || *cog >= COGNITIVE_EXTRACTION_THRESHOLD)
+            .map(|(name, line, cog)| EvidenceFunction {
+                name: name.clone(),
+                line: *line,
+                cognitive: *cog,
+            })
+            .collect()
+    })
 }
 
 /// Render a file's circular-dependency cycle members as display strings.
@@ -815,15 +813,12 @@ fn cycle_path_evidence(
     cycle_members: &rustc_hash::FxHashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
     path: &std::path::Path,
 ) -> Vec<String> {
-    cycle_members
-        .get(path)
-        .map(|files| {
-            files
-                .iter()
-                .map(|f| f.to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
+    cycle_members.get(path).map_or_default(|files| {
+        files
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect()
+    })
 }
 
 /// Hidden change-coupling partners of `path`, strongest first, capped.

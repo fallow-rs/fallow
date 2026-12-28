@@ -78,7 +78,7 @@ fn read_override_sources(
     let yaml_path = config.root.join(PNPM_WORKSPACE_FILE);
     let mut workspace_yaml_data = project_file(&config.root, PNPM_WORKSPACE_FILE)
         .and_then(|path| crate::discover::project_read::read_project_file(&config.root, &path))
-        .map(|yaml_source| {
+        .map_or_default(|yaml_source| {
             parse_pnpm_workspace_overrides(&yaml_source).unwrap_or_else(|error| {
                 diagnostics.push(OverrideReadDiagnostic::MalformedWorkspaceYaml {
                     yaml_path: yaml_path.clone(),
@@ -86,8 +86,7 @@ fn read_override_sources(
                 });
                 PnpmOverrideData::default()
             })
-        })
-        .unwrap_or_default();
+        });
 
     let root_pkg_path = config.root.join(ROOT_PACKAGE_JSON);
     let root_pkg_source = PackageJson::read_source(&root_pkg_path).ok();
@@ -119,8 +118,7 @@ fn read_override_sources(
     let mut package_json_data = root_pkg_source
         .as_deref()
         .filter(|_| reads_pnpm_overrides)
-        .map(parse_pnpm_package_json_overrides)
-        .unwrap_or_default();
+        .map_or_default(parse_pnpm_package_json_overrides);
     let pnpm_syntax = PnpmOverrideSyntax::for_declared(declared);
     if pnpm_syntax == PnpmOverrideSyntax::Literal {
         reject_dependency_group_keys(&mut workspace_yaml_data);
@@ -128,8 +126,7 @@ fn read_override_sources(
     }
     let npm_package_json_data = root_pkg_source
         .as_deref()
-        .map(parse_npm_package_json_overrides)
-        .unwrap_or_default();
+        .map_or_default(parse_npm_package_json_overrides);
 
     // bun's `OverrideMap::parse_append` (src/install/lockfile/OverrideMap.rs)
     // takes the `overrides` property when it exists, whatever its value, and
@@ -142,8 +139,7 @@ fn read_override_sources(
     let parsed_bun_resolutions = root_pkg_source
         .as_deref()
         .filter(|_| uses_bun)
-        .map(parse_bun_package_json_resolutions)
-        .unwrap_or_default();
+        .map_or_default(parse_bun_package_json_resolutions);
     let bun_resolutions_shadowed =
         manifest_declares_overrides && !parsed_bun_resolutions.entries.is_empty();
     if bun_resolutions_shadowed {

@@ -54,8 +54,7 @@ fn visibility_tag_on_re_export_marks_re_export_and_source_used() {
                 .export
                 .path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             (file, e.export.export_name.clone(), e.export.is_re_export)
         })
         .collect();
@@ -91,8 +90,7 @@ fn expected_unused_tag_on_re_export_keeps_reason() {
             let file = s
                 .path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             (file, s.line)
         })
         .collect();
@@ -111,8 +109,7 @@ fn expected_unused_tag_on_re_export_keeps_reason() {
                 .export
                 .path
                 .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_default(|name| name.to_string_lossy().into_owned());
             (file, e.export.export_name.clone(), e.export.is_re_export)
         })
         .collect();

@@ -81,8 +81,7 @@ pub(super) fn warn_unresolved_maps(log_prefix: &str, unresolved: &[UnresolvedMap
         let source_root = map
             .source_root
             .as_deref()
-            .map(|root| format!(" with sourceRoot \"{root}\""))
-            .unwrap_or_default();
+            .map_or_default(|root| format!(" with sourceRoot \"{root}\""));
         errln!(
             "  {}: \"{}\"{source_root} resolves to {}, which does not exist",
             map.map_path,

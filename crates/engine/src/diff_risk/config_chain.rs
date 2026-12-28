@@ -322,7 +322,7 @@ impl ConfigChain {
         depth: usize,
     ) -> Option<Vec<Option<usize>>> {
         let extends = take_extends(&mut value)?;
-        let dir = abs.parent().map(Path::to_path_buf).unwrap_or_default();
+        let dir = abs.parent().map_or_default(Path::to_path_buf);
         let id = self.values.len();
         self.values.push((abs.clone(), value));
         self.index.insert(abs, id);

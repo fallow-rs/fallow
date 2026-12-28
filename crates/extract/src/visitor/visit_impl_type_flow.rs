@@ -293,23 +293,28 @@ impl<'s, 'b, 'a> Walk<'s, 'b, 'a> {
 
     fn object(&mut self, object: &ObjectExpression<'_>) {
         for property in &object.properties {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
-                continue;
-            };
-            let key = (property.kind == PropertyKind::Init && !property.method)
-                .then(|| property.key.static_name())
-                .flatten()
-                .map(|name| name.text().into_owned());
-            let Some(key) = key.filter(|_| self.path.is_some()) else {
-                self.expression_without_paths(&property.value);
-                continue;
-            };
-            if let Some(path) = self.path.as_mut() {
-                path.push(key);
-            }
-            self.expression(&property.value);
-            if let Some(path) = self.path.as_mut() {
-                path.pop();
+            match property {
+                ObjectPropertyKind::ObjectProperty(property) => {
+                    let key = property
+                        .key
+                        .static_name()
+                        .map(|name| name.text().into_owned());
+                    let Some(key) = key.filter(|_| self.path.is_some()) else {
+                        self.expression_without_paths(&property.value);
+                        continue;
+                    };
+                    if let Some(path) = self.path.as_mut() {
+                        path.push(key);
+                    }
+                    self.expression(&property.value);
+                    if let Some(path) = self.path.as_mut() {
+                        path.pop();
+                    }
+                }
+                ObjectPropertyKind::MethodProperty(method) => {
+                    self.push_flow(function_flow(&method.value, &self.scope.shadowed));
+                }
+                ObjectPropertyKind::SpreadProperty(_) => {}
             }
         }
     }

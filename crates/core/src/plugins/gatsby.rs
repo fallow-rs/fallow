@@ -105,7 +105,9 @@ fn extract_gatsby_plugin_resolves(
         if let ObjectPropertyKind::ObjectProperty(p) = prop {
             let is_match = match &p.key {
                 PropertyKey::StaticIdentifier(id) => id.name == "plugins",
-                PropertyKey::StringLiteral(s) => s.value == "plugins",
+                PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+                    s.value == "plugins"
+                }
                 _ => false,
             };
             if is_match {
@@ -127,7 +129,9 @@ fn extract_gatsby_plugin_resolves(
                 if let ObjectPropertyKind::ObjectProperty(p) = prop {
                     let is_resolve = match &p.key {
                         PropertyKey::StaticIdentifier(id) => id.name == "resolve",
-                        PropertyKey::StringLiteral(s) => s.value == "resolve",
+                        PropertyKey::StaticStringLiteral(s) | PropertyKey::StringLiteral(s) => {
+                            s.value == "resolve"
+                        }
                         _ => false,
                     };
                     if is_resolve && let Expression::StringLiteral(s) = &p.value {

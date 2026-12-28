@@ -96,8 +96,7 @@ fn action_step<'a>(
     let id = step.get("id").and_then(|id| id.as_str());
     let inputs = step
         .get("with")
-        .map(|inputs| mapping_lines(source, inputs))
-        .unwrap_or_default();
+        .map_or_default(|inputs| mapping_lines(source, inputs));
     if shared.contains(&(line - 1)) {
         if !is_old {
             groups
@@ -249,9 +248,7 @@ fn note_step_changes(
 /// Append a new YAML mapping entry after `after_index` without shifting line
 /// indices of subsequent mapping blocks.
 pub(super) fn append_mapping_line(lines: &mut [String], after_index: usize, line_body: &str) {
-    let indent = key_line(&lines[after_index])
-        .map(|key| key.indent.to_owned())
-        .unwrap_or_default();
+    let indent = key_line(&lines[after_index]).map_or_default(|key| key.indent.to_owned());
     let crlf = lines.iter().any(|line| line.ends_with("\r\n"));
     let target = &mut lines[after_index];
     if target.ends_with("\r\n") {

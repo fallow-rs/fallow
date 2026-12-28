@@ -491,12 +491,11 @@ fn next_fixture_round_trips_routes_through_the_blob() {
         function
             .get("routeIds")
             .and_then(serde_json::Value::as_array)
-            .map(|ids| {
+            .map_or_default(|ids| {
                 ids.iter()
                     .map(|id| id.as_str().expect("id").to_owned())
                     .collect()
             })
-            .unwrap_or_default()
     };
     let all_ids: Vec<String> = json["routes"]
         .as_array()

@@ -88,8 +88,7 @@ impl ConfigArgument {
         });
         let problem = if is_load_code {
             let position = position_in(&error)
-                .map(|(line, column)| format!(" at line {line} column {column}"))
-                .unwrap_or_default();
+                .map_or_default(|(line, column)| format!(" at line {line} column {column}"));
             format!(
                 "failed to load config: `{}` does not load{position}",
                 self.config

@@ -1632,9 +1632,7 @@ fn finalize_css_analytics_computation(
         is_replay,
     } = input;
     let walk_ref = walk.as_ref();
-    let referenced_fonts = font_face_plan
-        .map(FontFaceScanPlan::finish)
-        .unwrap_or_default();
+    let referenced_fonts = font_face_plan.map_or_default(FontFaceScanPlan::finish);
     let metrics = finalize_css_token_metrics(
         &walk_ref.tokens,
         prepared_metrics,

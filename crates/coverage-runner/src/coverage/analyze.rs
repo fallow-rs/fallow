@@ -2084,8 +2084,7 @@ export const createStore = (rows: string[]) => {
         let description = finding
             .actions
             .first()
-            .map(|action| action.description.clone())
-            .unwrap_or_default();
+            .map_or_default(|action| action.description.clone());
         assert!(
             description.starts_with("Callback passed to references;"),
             "callback copy must name the call site, got {description:?}"

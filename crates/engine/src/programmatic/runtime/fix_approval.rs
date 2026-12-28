@@ -267,9 +267,7 @@ pub(super) fn checked_results(
     opts: &FixRequest<'_>,
     quiet: bool,
 ) -> Result<(AnalysisResults, GraphFacts), ProgrammaticError> {
-    let graph_facts = graph
-        .map(|graph| GraphFacts::from_graph(graph, &results))
-        .unwrap_or_default();
+    let graph_facts = graph.map_or_default(|graph| GraphFacts::from_graph(graph, &results));
     if config.type_aware.enabled {
         // The companion does not see the cancellation and can run for minutes.
         if opts.stop.is_cancelled() {

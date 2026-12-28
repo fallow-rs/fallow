@@ -20,9 +20,8 @@ type MisconfiguredPairs = FxHashSet<(String, DependencyOverrideMisconfigReason)>
 /// Write a pnpm project with one stale entry in each override source and one
 /// empty-value entry in `pnpm.overrides`.
 fn write_project(root: &Path, package_manager: Option<&str>) {
-    let package_manager_line = package_manager
-        .map(|value| format!(r#"  "packageManager": "{value}","#))
-        .unwrap_or_default();
+    let package_manager_line =
+        package_manager.map_or_default(|value| format!(r#"  "packageManager": "{value}","#));
     fs::write(
         root.join("package.json"),
         format!(

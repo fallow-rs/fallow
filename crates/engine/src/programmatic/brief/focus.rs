@@ -49,10 +49,8 @@ pub(super) fn build_focus_map(
 
     // Coordination-gap changed files (the signature-change change-shape proxy):
     // the changed files whose contract is consumed outside the diff.
-    let coordination_changed_files: Vec<String> = check
-        .impact_closure
-        .as_ref()
-        .map(|c| {
+    let coordination_changed_files: Vec<String> =
+        check.impact_closure.as_ref().map_or_default(|c| {
             let mut files: Vec<String> = c
                 .coordination_gap
                 .iter()
@@ -61,8 +59,7 @@ pub(super) fn build_focus_map(
             files.sort_unstable();
             files.dedup();
             files
-        })
-        .unwrap_or_default();
+        });
 
     // Security taint touch: the brief path carries no security findings (the taint
     // engine is the opt-in `fallow security` command), so this is empty today. The
