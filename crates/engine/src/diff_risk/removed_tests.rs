@@ -241,12 +241,14 @@ pub(super) fn detect_removed_tests(root: &Path, files: &[FileTexts], raw: &mut V
         .map(|file| {
             let base = file.base.as_deref().unwrap_or("");
             let head = file.head.as_deref().unwrap_or("");
+            let (base_cases, base_asserts) = text::test_counts(&file.rel, base);
+            let (head_cases, head_asserts) = text::test_counts(&file.rel, head);
             Counts {
                 rel: &file.rel,
-                base_cases: text::test_case_count(base),
-                head_cases: text::test_case_count(head),
-                base_asserts: text::assertion_count(base),
-                head_asserts: text::assertion_count(head),
+                base_cases,
+                head_cases,
+                base_asserts,
+                head_asserts,
                 explained: removed_names.explain(base, head),
                 assertions_led: {
                     let (asserts, code) = text::removed_assertion_lines(base, head);

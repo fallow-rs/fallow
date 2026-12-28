@@ -1,8 +1,13 @@
 //! Line-level detectors over the base and head text of one changed file.
 //!
 //! The detectors are syntactic. They compare token counts and added lines,
-//! and they do not parse the file. A line counts as added when its trimmed
-//! text occurs more often in head than in base, so a moved line is not added.
+//! with a syntax check for literal test tables. A line counts as added when
+//! its trimmed text occurs more often in head than in base.
+
+#[path = "each.rs"]
+mod each;
+
+pub(super) use each::test_counts;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -29,6 +34,7 @@ const TEST_CASE_MEMBERS: &[&str] = &[
     "skip",
     "only",
     "each",
+    "for",
     "todo",
     "concurrent",
     "sequential",
