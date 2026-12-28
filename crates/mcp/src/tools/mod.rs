@@ -76,7 +76,9 @@ pub use decision_surface::run_decision_surface;
 pub use duplication::run_find_duplication;
 pub use explain::run_explain;
 pub use fallback_policy::{bundled_provider_invocation, run_bundled_provider};
-pub use feedback::run_submit_feedback_confirmed;
+pub use feedback::{
+    FeedbackConfirmContext, PendingFeedbackConfirmations, run_submit_feedback_confirmed,
+};
 #[cfg(test)]
 pub use fix::run_fix_apply;
 

@@ -1,11 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::hash::{BuildHasher as _, RandomState};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rmcp::ErrorData as McpError;
 use rmcp::model::{
     BooleanSchema, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest,
-    ElicitRequestParams, ElicitationSchema, InputRequest, InputRequests, InputRequiredResult,
-    InputResponses, PrimitiveSchemaDefinition,
+    ElicitRequestParams, ElicitResult, ElicitationSchema, InputRequest, InputRequests,
+    InputRequiredResult, InputResponses, PrimitiveSchemaDefinition,
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Value, json};
@@ -20,13 +22,87 @@ const MISSING_CONFIRM: &str = r#"{"error":true,"message":"submit: true needs con
 
 /// The key of the feedback confirmation form in `inputRequests` and
 /// `inputResponses`.
-pub const FEEDBACK_CONFIRM_INPUT_KEY: &str = "confirm_feedback_submit";
+const FEEDBACK_CONFIRM_INPUT_KEY: &str = "confirm_feedback_submit";
 
 /// The boolean field of the feedback confirmation form.
 const FEEDBACK_CONFIRM_FIELD: &str = "submit";
 
 /// The prefix of `requestState` for a pending feedback submission.
 const FEEDBACK_STATE_PREFIX: &str = "feedback-v1:";
+
+/// Upper bound on pending single-use `input_required` confirmation tokens kept
+/// in memory per server instance.
+const MAX_PENDING_CONFIRMATIONS: usize = 64;
+
+/// Single-use confirmation tokens for `feedback` on the `2026-07-28`
+/// `input_required` route. Each issued `requestState` can be consumed at most
+/// once, so replaying an accepted retry never creates a duplicate public issue.
+#[derive(Clone, Default)]
+pub struct PendingFeedbackConfirmations {
+    inner: Arc<Mutex<PendingState>>,
+}
+
+#[derive(Default)]
+struct PendingState {
+    next_seq: u64,
+    entries: VecDeque<(String, String)>,
+}
+
+impl PendingFeedbackConfirmations {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn issue(&self, digest: &str) -> String {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.next_seq = guard.next_seq.wrapping_add(1);
+        let seq = guard.next_seq;
+        let salt = RandomState::new().hash_one(seq);
+        let nonce = format!("{salt:016x}-{seq}");
+        if guard.entries.len() >= MAX_PENDING_CONFIRMATIONS {
+            guard.entries.pop_front();
+        }
+        guard.entries.push_back((nonce.clone(), digest.to_owned()));
+        drop(guard);
+        format!("{FEEDBACK_STATE_PREFIX}{nonce}:{digest}")
+    }
+
+    fn consume(&self, state: Option<&str>, expected_digest: &str) -> bool {
+        let Some(rest) = state.and_then(|value| value.strip_prefix(FEEDBACK_STATE_PREFIX)) else {
+            return false;
+        };
+        let Some((nonce, state_digest)) = rest.split_once(':') else {
+            return false;
+        };
+        if state_digest != expected_digest {
+            return false;
+        }
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let removed = guard
+            .entries
+            .iter()
+            .position(|(n, d)| n == nonce && d == expected_digest)
+            .map(|pos| guard.entries.remove(pos));
+        drop(guard);
+        removed.is_some()
+    }
+}
+
+/// Inputs for one confirmed `feedback` call.
+pub struct FeedbackConfirmContext<'a> {
+    pub context: &'a RequestContext<RoleServer>,
+    pub responses: Option<&'a InputResponses>,
+    pub state: Option<&'a str>,
+    pub confirm_timeout: Duration,
+    pub confirmations: &'a PendingFeedbackConfirmations,
+}
 
 /// Run `fallow feedback` with human confirmation before creating a public
 /// GitHub issue.
@@ -40,10 +116,7 @@ const FEEDBACK_STATE_PREFIX: &str = "feedback-v1:";
 pub async fn run_submit_feedback_confirmed(
     binary: &str,
     params: SubmitFeedbackParams,
-    context: &RequestContext<RoleServer>,
-    responses: Option<&InputResponses>,
-    state: Option<&str>,
-    confirm_timeout: Duration,
+    confirm: FeedbackConfirmContext<'_>,
 ) -> Result<CallToolResponse, McpError> {
     if params.submit != Some(true) {
         let args = build_submit_feedback_args(&params);
@@ -83,31 +156,40 @@ pub async fn run_submit_feedback_confirmed(
     }
 
     let route = confirm_route(
-        context.protocol_version().as_ref(),
-        context.client_capabilities().as_ref(),
+        confirm.context.protocol_version().as_ref(),
+        confirm.context.client_capabilities().as_ref(),
     );
     if route == ConfirmRoute::Unconfirmed {
         return Ok(not_submitted(NotSubmitted::Unsupported, &preview));
     }
 
     let answer = if route == ConfirmRoute::InputRequired {
-        match fix_confirm::read_retry_field(
-            responses,
-            state,
-            FEEDBACK_CONFIRM_INPUT_KEY,
-            FEEDBACK_STATE_PREFIX,
-            &preview.digest,
-            FEEDBACK_CONFIRM_FIELD,
-        ) {
-            Some(answer) => Ok(answer),
-            None => return Ok(feedback_input_required(&preview).into()),
+        let parsed = confirm
+            .responses
+            .and_then(|map| map.get(FEEDBACK_CONFIRM_INPUT_KEY))
+            .and_then(|raw| serde_json::from_value::<ElicitResult>(raw.clone()).ok());
+        match parsed {
+            Some(result)
+                if confirm
+                    .confirmations
+                    .consume(confirm.state, &preview.digest) =>
+            {
+                Ok(fix_confirm::answer_from_result_field(
+                    &result,
+                    FEEDBACK_CONFIRM_FIELD,
+                ))
+            }
+            _ => {
+                let state = confirm.confirmations.issue(&preview.digest);
+                return Ok(feedback_input_required(&preview, state).into());
+            }
         }
     } else {
         fix_confirm::request_elicitation(
-            context,
+            confirm.context,
             feedback_elicit_params(&preview),
             FEEDBACK_CONFIRM_FIELD,
-            confirm_timeout,
+            confirm.confirm_timeout,
             "the feedback call was cancelled",
             "feedback",
         )
@@ -270,16 +352,13 @@ fn feedback_elicit_params(preview: &FeedbackPreview) -> ElicitRequestParams {
     }
 }
 
-fn feedback_input_required(preview: &FeedbackPreview) -> InputRequiredResult {
+fn feedback_input_required(preview: &FeedbackPreview, state: String) -> InputRequiredResult {
     let mut requests = InputRequests::new();
     requests.insert(
         FEEDBACK_CONFIRM_INPUT_KEY.to_owned(),
         InputRequest::Elicitation(ElicitRequest::new(feedback_elicit_params(preview))),
     );
-    InputRequiredResult::new(
-        Some(requests),
-        Some(format!("{FEEDBACK_STATE_PREFIX}{}", preview.digest)),
-    )
+    InputRequiredResult::new(Some(requests), Some(state))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,7 +429,7 @@ fn not_submitted(reason: NotSubmitted, preview: &FeedbackPreview) -> CallToolRes
         body["new_issue_url_truncated"] = json!(preview.new_issue_url_truncated);
         body["feedback"] = feedback;
     }
-    CallToolResult::structured(body).into()
+    super::api_runtime::json_success("feedback", &body).into()
 }
 
 #[cfg(test)]

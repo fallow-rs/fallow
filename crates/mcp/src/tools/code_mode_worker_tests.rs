@@ -438,3 +438,50 @@ async fn code_mode_concurrency_cap_bounds_parallel_calls() {
     assert_eq!(first["result"], 1);
     assert_eq!(second["result"], 2);
 }
+
+#[tokio::test]
+async fn code_mode_wait_and_execution_share_one_deadline() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("package.json"), r#"{"name":"cm-deadline"}"#).expect("pkg");
+    let root = Some(dir.path().to_string_lossy().into_owned());
+    let concurrency = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let worker = CodeModeWorker::server_binary(server_binary());
+
+    // One shared wall-clock deadline covers both semaphore wait and execution:
+    // hold the permit for 250ms, then run an infinite loop with timeout_ms=400.
+    // The snippet must time out within its single budget rather than getting a
+    // fresh 400ms after waiting.
+    let permit = std::sync::Arc::clone(&concurrency)
+        .acquire_owned()
+        .await
+        .expect("acquire permit");
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        drop(permit);
+    });
+    let started = Instant::now();
+    let queued_timeout = run_code_mode_isolated_limited(CodeModeRun {
+        concurrency: std::sync::Arc::clone(&concurrency),
+        worker: Some(worker),
+        binary: "fallow".to_string(),
+        params: CodeExecuteParams {
+            code: "while (true) {}".to_string(),
+            root,
+            timeout_ms: Some(400),
+            max_output_bytes: Some(100_000),
+        },
+        request: None,
+        roots: RootScope::Any,
+        tools: ServerScope::all(),
+        allow_remote_extends: false,
+    })
+    .await
+    .expect("structured timeout result")
+    .expect_err("infinite loop must time out");
+    assert!(queued_timeout.contains("timed out"), "{queued_timeout}");
+    assert!(
+        started.elapsed() < Duration::from_millis(620),
+        "wait + execution must share one deadline, elapsed {:?}",
+        started.elapsed()
+    );
+}

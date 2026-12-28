@@ -264,6 +264,35 @@ fn assert_inline_feedback_confirmation(
         "{retry_resp}"
     );
     assert_eq!(gh_invocations(log_path).len(), 2);
+
+    // Replaying the same accepted `requestState` must require fresh
+    // confirmation and start zero additional `gh` processes.
+    let replay_id = inline.alloc_id();
+    inline.send(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": replay_id,
+        "method": "tools/call",
+        "params": {
+            "name": "feedback",
+            "arguments": {
+                "message": "Export check flagged a used helper",
+                "type": "false-positive",
+                "submit": true,
+                "confirm": digest
+            },
+            "inputResponses": {
+                "confirm_feedback_submit": { "action": "accept", "content": { "submit": true } }
+            },
+            "requestState": state,
+            "_meta": meta
+        }
+    }));
+    let replay_resp = inline.next_message(replay_id);
+    assert_eq!(
+        replay_resp["result"]["resultType"], "input_required",
+        "replayed requestState must not submit a duplicate issue: {replay_resp}"
+    );
+    assert_eq!(gh_invocations(log_path).len(), 2);
 }
 
 #[cfg(unix)]
@@ -422,14 +451,32 @@ fn feedback_submit_without_elicitation_starts_no_process() {
         "a client without elicitation must start 0 gh processes"
     );
 
-    // Code Mode must also keep feedback excluded.
+    // Code Mode must also keep feedback excluded on a JavaScript project root.
+    let js_project = tempfile::tempdir().expect("js project");
+    std::fs::write(
+        js_project.path().join("package.json"),
+        r#"{"name":"feedback-cm-test"}"#,
+    )
+    .expect("write package.json");
     let cm_id = client.call_tool(
         "code_execute",
         &serde_json::json!({
+            "root": js_project.path(),
             "code": "return fallow.run('feedback', { message: 'nope' });"
         }),
     );
     let cm_resp = client.next_message(cm_id);
     assert_eq!(cm_resp["result"]["isError"], true, "{cm_resp}");
+    let cm_text = cm_resp["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        !cm_text.contains("FALLOW_RUST_UNSUPPORTED_TOOL"),
+        "Code Mode test must hit feedback exclusion, not Rust root refusal: {cm_text}"
+    );
+    assert!(
+        cm_text.contains("feedback"),
+        "Code Mode refusal must name feedback: {cm_text}"
+    );
     assert!(gh_invocations(&log_path).is_empty());
 }

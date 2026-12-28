@@ -130,7 +130,7 @@ pub fn execute_code_mode(
 /// cancellation flag of a running in-process host call. The interrupt check
 /// does not run inside a native builtin of the engine, so this run can pass
 /// its deadline. The server runs each snippet with
-/// [`execute_code_mode_isolated`], which can always stop it.
+/// [`run_code_mode_isolated_limited`], which can always stop it.
 #[cfg(test)]
 fn execute_code_mode_in(
     binary: String,

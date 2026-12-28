@@ -269,22 +269,21 @@ pub enum Answer {
 
 /// Read the answer from an elicitation result for the boolean `field`.
 ///
-/// An accept is a yes only when `field` is absent (the schema default is
-/// `true`) or `true`. Any other value is a decline, so a client that sends a
-/// malformed answer triggers no action.
+/// An accept is a yes only when `content` is omitted or is a JSON object where
+/// `field` is absent (the schema default is `true`) or `true`. Any non-object
+/// content or non-true `field` value is a decline, so malformed client content
+/// triggers no action.
 #[must_use]
 pub fn answer_from_result_field(result: &ElicitResult, field: &str) -> Answer {
     match result.action {
-        ElicitationAction::Accept => {
-            let confirmed = result
-                .content
-                .as_ref()
-                .and_then(|content| content.get(field));
-            match confirmed {
+        ElicitationAction::Accept => match result.content.as_ref() {
+            None => Answer::Accepted,
+            Some(Value::Object(map)) => match map.get(field) {
                 None | Some(Value::Bool(true)) => Answer::Accepted,
                 Some(_) => Answer::Declined,
-            }
-        }
+            },
+            Some(_) => Answer::Declined,
+        },
         ElicitationAction::Decline => Answer::Declined,
         // A cancel, and any action that a later protocol revision adds,
         // triggers no action.
@@ -297,26 +296,6 @@ pub fn answer_from_result_field(result: &ElicitResult, field: &str) -> Answer {
 #[must_use]
 fn answer_from_result(result: &ElicitResult) -> Answer {
     answer_from_result_field(result, CONFIRM_FIELD)
-}
-
-/// Read the answer of a retry on the `InputRequired` route for `input_key` and
-/// `field`. `None` means the server must send the form again.
-#[must_use]
-pub fn read_retry_field(
-    responses: Option<&InputResponses>,
-    state: Option<&str>,
-    input_key: &str,
-    state_prefix: &str,
-    expected_digest: &str,
-    field: &str,
-) -> Option<Answer> {
-    let response = responses?.get(input_key)?;
-    let digest = state?.strip_prefix(state_prefix)?;
-    if digest != expected_digest {
-        return None;
-    }
-    let result = serde_json::from_value::<ElicitResult>(response.clone()).ok()?;
-    Some(answer_from_result_field(&result, field))
 }
 
 /// Read the answer of a retry on the `InputRequired` route. `None` means
@@ -333,14 +312,13 @@ pub fn read_retry(
     state: Option<&str>,
     plan: &FixPlan,
 ) -> Option<Answer> {
-    read_retry_field(
-        responses,
-        state,
-        CONFIRM_INPUT_KEY,
-        STATE_PREFIX,
-        &plan.digest,
-        CONFIRM_FIELD,
-    )
+    let response = responses?.get(CONFIRM_INPUT_KEY)?;
+    let digest = state?.strip_prefix(STATE_PREFIX)?;
+    if digest != plan.digest {
+        return None;
+    }
+    let result = serde_json::from_value::<ElicitResult>(response.clone()).ok()?;
+    Some(answer_from_result_field(&result, CONFIRM_FIELD))
 }
 
 /// Why an `elicitation/create` round trip produced no user answer.
@@ -686,6 +664,10 @@ mod tests {
             json!({"apply": "false"}),
             json!({"apply": 1}),
             json!({"apply": null}),
+            json!("true"),
+            json!([true]),
+            json!(1),
+            json!(null),
         ] {
             let result = ElicitResult::new(ElicitationAction::Accept).with_content(content.clone());
             assert_eq!(answer_from_result(&result), Answer::Declined, "{content}");

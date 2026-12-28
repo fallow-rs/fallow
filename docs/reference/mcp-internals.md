@@ -519,18 +519,19 @@ The runner checks it against the current files before it writes. See `crates/mcp
 requires `confirm` (the preview's `feedback.digest`) and human confirmation
 before `fallow feedback --yes` invokes `gh issue create`:
 
-- The server first runs `fallow feedback` with `--confirm` and without `--yes`
-  to verify the digest and obtain the exact `title`, `body`, `digest`, and
-  `new_issue_url`. A validation or digest error returns at once without
-  prompting or starting `gh`.
+- The server first runs `fallow feedback` without `--yes` to validate the
+  fields and obtain the exact `title`, `body`, `digest`, and `new_issue_url`,
+  then checks `confirm` against that `digest`. A validation or digest error
+  returns at once without prompting or starting `gh`.
 - When the client declares form elicitation, the server sends a confirmation
   form showing the repository, `title`, and full `body` with one boolean field
   `submit` (default `true`): `elicitation/create` before protocol `2026-07-28`,
-  or `InputRequiredResult` under `confirm_feedback_submit` with `requestState`
-  bound to `feedback-v1:<digest>` from `2026-07-28`.
+  or `InputRequiredResult` under `confirm_feedback_submit` with a single-use
+  `requestState` (`feedback-v1:<nonce>:<digest>`) from `2026-07-28`.
 - Only an accept runs `fallow feedback --yes --confirm=<digest>`. A decline,
   cancel, timeout, or client error returns `submitted: false` and starts no
-  `gh` process.
+  `gh` process. Replaying a consumed `requestState` prompts again instead of
+  creating a duplicate issue.
 - When the client does not declare form elicitation, the server never starts
   `gh`. It returns `submitted: false`, `confirmation: "unsupported"`, and the
   prefilled `new_issue_url` for the user to open in a browser.
@@ -716,7 +717,8 @@ a parameter, so a new tool gets the same behavior without a signature change.
   and output cap for the snippet process.
 - The server waits for the snippet process on a blocking thread, outside the
   task-local scope. `code_execute` therefore reads the request token before
-  `spawn_blocking` and passes it to `execute_code_mode_isolated`. A cancel
+  acquiring the shared concurrency permit and passes it to
+  `run_code_mode_isolated_limited`. A cancel
   then acts at each place where the deadline acts. The server kills the
   snippet process. A subprocess host call kills its process tree in the
   `run_fallow_sync` poll loop. An in-process host call sets its cancellation

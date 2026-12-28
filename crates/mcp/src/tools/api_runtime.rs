@@ -187,6 +187,19 @@ where
     if call.abandoned.saturated() {
         return Ok(Err(queue_full_error(call.tool)));
     }
+    if call
+        .request
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        let before_writes = call.write_gate.as_deref().map(WriteGate::stop);
+        return Ok(Err(stop_error(
+            call.tool,
+            call.timeout,
+            false,
+            before_writes,
+        )));
+    }
     let deadline = tokio::time::Instant::now() + call.timeout;
     let permit = tokio::select! {
         biased;

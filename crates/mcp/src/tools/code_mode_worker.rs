@@ -282,9 +282,9 @@ pub struct CodeModeRun {
     pub allow_remote_extends: bool,
 }
 
-/// Run [`execute_code_mode_isolated`] under the shared concurrency semaphore
-/// used by direct analysis tools, waiting up to the snippet's `timeout_ms` or
-/// request cancellation before starting the blocking worker.
+/// Run one Code Mode snippet in an isolated snippet process under the shared
+/// concurrency semaphore used by direct analysis tools, carrying one
+/// wall-clock deadline across semaphore admission and snippet execution.
 pub async fn run_code_mode_isolated_limited(
     run: CodeModeRun,
 ) -> Result<Result<String, String>, rmcp::ErrorData> {
@@ -299,9 +299,20 @@ pub async fn run_code_mode_isolated_limited(
         allow_remote_extends,
     } = run;
     let limits = SnippetLimits::new(&params);
-    let wait_timeout = Duration::from_millis(limits.timeout_ms);
+    if request
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Ok(Err(limits.error(CANCELLED_BY_CLIENT)));
+    }
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(limits.timeout_ms);
+    let wait_deadline = tokio::time::Instant::now() + Duration::from_millis(limits.timeout_ms);
     let permit = tokio::select! {
         biased;
+        () = super::super::cancellation::request_cancelled(request.as_ref()) => {
+            return Ok(Err(limits.error(CANCELLED_BY_CLIENT)));
+        }
         permit = concurrency.acquire_owned() => match permit {
             Ok(permit) => permit,
             Err(_) => {
@@ -311,49 +322,51 @@ pub async fn run_code_mode_isolated_limited(
                 ));
             }
         },
-        () = tokio::time::sleep(wait_timeout) => {
+        () = tokio::time::sleep_until(wait_deadline) => {
             return Ok(Err(limits.error(TIMED_OUT)));
         }
-        () = super::super::cancellation::request_cancelled(request.as_ref()) => {
-            return Ok(Err(limits.error(CANCELLED_BY_CLIENT)));
-        }
     };
+    if request
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Ok(Err(limits.error(CANCELLED_BY_CLIENT)));
+    }
+    if Instant::now() >= deadline && limits.timeout_ms > 0 {
+        return Ok(Err(limits.error(TIMED_OUT)));
+    }
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        execute_code_mode_isolated(
-            worker.as_ref(),
-            binary,
-            params,
-            request.as_ref(),
-            HostAccess {
-                roots: &roots,
-                tools: &tools,
-                allow_remote_extends,
+        execute_isolated_with_deadline(
+            IsolatedExecution {
+                worker: worker.as_ref(),
+                binary,
+                params,
+                request: request.as_ref(),
+                cwd: Path::new("."),
+                access: HostAccess {
+                    roots: &roots,
+                    tools: &tools,
+                    allow_remote_extends,
+                },
             },
+            deadline,
         )
     })
     .await
     .map_err(|err| rmcp::ErrorData::internal_error(format!("code mode task failed: {err}"), None))
 }
 
-/// Run one Code Mode snippet in a snippet process and answer by the deadline.
-///
-/// The server kills the snippet process tree when `timeout_ms` plus a short
-/// grace time passes, or when the client cancels `request`, also while the
-/// snippet is inside a native builtin call. Host calls run in this process,
-/// under the deadline of the snippet and the cancel of `request`. Without a
-/// `worker`, the snippet does not run. A host call that `access` does not
-/// allow fails, and the snippet gets the error.
-pub fn execute_code_mode_isolated(
-    worker: Option<&CodeModeWorker>,
+struct IsolatedExecution<'a> {
+    worker: Option<&'a CodeModeWorker>,
     binary: String,
     params: CodeExecuteParams,
-    request: Option<&CancellationToken>,
-    access: HostAccess<'_>,
-) -> Result<String, String> {
-    execute_isolated_in(worker, binary, params, request, Path::new("."), access)
+    request: Option<&'a CancellationToken>,
+    cwd: &'a Path,
+    access: HostAccess<'a>,
 }
 
+#[cfg(test)]
 fn execute_isolated_in(
     worker: Option<&CodeModeWorker>,
     binary: String,
@@ -362,7 +375,33 @@ fn execute_isolated_in(
     cwd: &Path,
     access: HostAccess<'_>,
 ) -> Result<String, String> {
-    let started = Instant::now();
+    let limits = SnippetLimits::new(&params);
+    let deadline = Instant::now() + Duration::from_millis(limits.timeout_ms);
+    execute_isolated_with_deadline(
+        IsolatedExecution {
+            worker,
+            binary,
+            params,
+            request,
+            cwd,
+            access,
+        },
+        deadline,
+    )
+}
+
+fn execute_isolated_with_deadline(
+    exec: IsolatedExecution<'_>,
+    deadline: Instant,
+) -> Result<String, String> {
+    let IsolatedExecution {
+        worker,
+        binary,
+        params,
+        request,
+        cwd,
+        access,
+    } = exec;
     let limits = SnippetLimits::new(&params);
     if matches!(access.roots, RootScope::Within(_))
         && let Err(refusal) = access
@@ -378,7 +417,20 @@ fn execute_isolated_in(
              unknown; {RESTART_HINT}"
         )));
     };
-    let deadlines = Deadlines::new(started, Duration::from_millis(limits.timeout_ms));
+    let now = Instant::now();
+    let remaining = deadline.saturating_duration_since(now);
+    if remaining.is_zero() && limits.timeout_ms > 0 {
+        return Err(limits.error(TIMED_OUT));
+    }
+    let remaining_ms = u64::try_from(remaining.as_millis())
+        .unwrap_or(limits.timeout_ms)
+        .min(limits.timeout_ms);
+    let worker_timeout_ms = if limits.timeout_ms == 0 {
+        Some(0)
+    } else {
+        Some(remaining_ms.max(1))
+    };
+    let deadlines = Deadlines::new(now, remaining);
 
     let mut process = worker.take().map_err(|error| limits.error(&error))?;
     let start = WorkerStart {
@@ -387,7 +439,7 @@ fn execute_isolated_in(
         cwd: cwd.to_path_buf(),
         code: params.code,
         root: params.root,
-        timeout_ms: params.timeout_ms,
+        timeout_ms: worker_timeout_ms,
         max_output_bytes: Some(limits.max_output_bytes),
         allowed_tools: Some(
             access

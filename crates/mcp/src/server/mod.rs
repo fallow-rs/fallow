@@ -25,9 +25,10 @@ use crate::params::{
 };
 use crate::routes::{Arguments, GROUPS, group};
 use crate::tools::{
-    ANALYSIS_CONCURRENCY, CodeModeRun, analyze_call, architecture_call, duplication_call,
-    health_call, inspect_target, mutation_inspect_call, mutation_plan_call, request_cancellation,
-    resolve_cargo_fallow, run_analyze, run_architecture, run_audit, run_check_runtime_coverage,
+    ANALYSIS_CONCURRENCY, CodeModeRun, FeedbackConfirmContext, PendingFeedbackConfirmations,
+    analyze_call, architecture_call, duplication_call, health_call, inspect_target,
+    mutation_inspect_call, mutation_plan_call, request_cancellation, resolve_cargo_fallow,
+    run_analyze, run_architecture, run_audit, run_check_runtime_coverage,
     run_code_mode_isolated_limited, run_decision_surface, run_explain, run_feature_flags,
     run_find_duplication, run_find_similar_code, run_fix_apply_confirmed, run_fix_preview,
     run_get_cloud_deployment_changes, run_get_cloud_review_packet, run_get_cloud_runtime_context,
@@ -89,6 +90,8 @@ pub struct FallowMcp {
     scope: crate::scope::ServerScope,
     /// Shared concurrency limiter across direct typed calls and `code_execute`.
     concurrency: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Single-use confirmation tokens for `feedback` on protocol `2026-07-28`.
+    feedback_confirmations: PendingFeedbackConfirmations,
     /// Whether the server environment permits `allow_remote_extends: true`.
     allow_remote_extends: bool,
 }
@@ -129,6 +132,7 @@ impl FallowMcp {
             roots: crate::root_scope::RootGuard::from_env(),
             scope,
             concurrency: std::sync::Arc::clone(&ANALYSIS_CONCURRENCY),
+            feedback_confirmations: PendingFeedbackConfirmations::new(),
             allow_remote_extends: crate::root_scope::allows_remote_extends(
                 std::env::var(crate::root_scope::ALLOW_REMOTE_EXTENDS_ENV)
                     .ok()
@@ -879,10 +883,13 @@ impl FallowMcp {
         Box::pin(run_submit_feedback_confirmed(
             &self.binary,
             params.0,
-            &context,
-            responses.as_ref(),
-            state.as_deref(),
-            self.confirm_timeout,
+            FeedbackConfirmContext {
+                context: &context,
+                responses: responses.as_ref(),
+                state: state.as_deref(),
+                confirm_timeout: self.confirm_timeout,
+                confirmations: &self.feedback_confirmations,
+            },
         ))
         .await
     }

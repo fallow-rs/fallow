@@ -66,6 +66,7 @@ impl Fixture {
             roots: crate::root_scope::RootGuard::with_allow_any(true),
             scope: crate::scope::ServerScope::all(),
             concurrency: std::sync::Arc::new(tokio::sync::Semaphore::new(4)),
+            feedback_confirmations: crate::tools::PendingFeedbackConfirmations::new(),
             allow_remote_extends: false,
         };
         Self { dir, server }
