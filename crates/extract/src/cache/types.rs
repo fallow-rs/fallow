@@ -21,7 +21,9 @@ use crate::MemberKind;
 /// 4068: record whether the header of a file marks it as generated code.
 /// 4069: retain the class of each guarded or local member read.
 /// 4070: store the low-signal test facts of a file.
-pub const CACHE_VERSION: u32 = 4070;
+/// 4071: leave out placeholder, skipped and non-runner tests, and assertions that Vitest awaits,
+/// from the low-signal test facts.
+pub const CACHE_VERSION: u32 = 4071;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

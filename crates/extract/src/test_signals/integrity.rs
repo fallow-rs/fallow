@@ -48,6 +48,32 @@ pub(super) fn assertion_import_names(
     (names, async_names)
 }
 
+/// Whether the `expect` of the file is the one of Vitest: the file imports from
+/// `vitest`, and no other module gives it a binding named `expect`.
+///
+/// Vitest tracks the promise of each async assertion. When the test does not
+/// await one, Vitest 4 and earlier await it at the end of the test, and later
+/// versions fail the test. So such an assertion cannot fail unseen.
+pub(super) fn uses_vitest_expect(program: &Program<'_>) -> bool {
+    let mut imports_vitest = false;
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        if import.source.value == "vitest" {
+            imports_vitest = true;
+        } else if import
+            .specifiers
+            .iter()
+            .flatten()
+            .any(|specifier| specifier.local().name == "expect")
+        {
+            return false;
+        }
+    }
+    imports_vitest
+}
+
 pub(super) fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
     match callee.without_parentheses() {
         Expression::Identifier(id) => id.name == "expect",
@@ -253,12 +279,14 @@ pub(super) fn is_empty_callback_body(body: CallbackBody<'_, '_>) -> bool {
 }
 
 /// Detect a discarded assertion or unawaited async assertion in a statement
-/// expression inside a test body.
+/// expression inside a test body. `expect_tracks_promises` leaves out the
+/// unawaited `expect` promises, see [`uses_vitest_expect`].
 pub(super) fn detect_discarded_statement_result(
     expr: &Expression<'_>,
     assert_imports: &FxHashSet<String>,
     async_assert_imports: &FxHashMap<String, String>,
     expect_shadowed: bool,
+    expect_tracks_promises: bool,
 ) -> Option<String> {
     let inner = expr.without_parentheses();
     if let Expression::AwaitExpression(await_expr) = inner {
@@ -271,7 +299,10 @@ pub(super) fn detect_discarded_statement_result(
         return Some(evidence);
     }
     if let Expression::CallExpression(call) = inner {
-        if !expect_shadowed && let Some(evidence) = detect_unawaited_async_expect(call) {
+        if !expect_shadowed
+            && !expect_tracks_promises
+            && let Some(evidence) = detect_unawaited_async_expect(call)
+        {
             return Some(evidence);
         }
         if let Some(evidence) =
@@ -310,10 +341,23 @@ fn is_uncalled_matcher_property(prop: &str) -> bool {
         .is_some_and(u8::is_ascii_uppercase)
 }
 
+/// Whether an argument is a Chai `should` assertion, such as
+/// `expect(value.should.be.eql(1))`. It throws before `expect` runs, so the
+/// call needs no matcher.
+fn has_should_argument(call: &CallExpression<'_>) -> bool {
+    call.arguments
+        .iter()
+        .filter_map(Argument::as_expression)
+        .any(|argument| match argument.without_parentheses() {
+            Expression::CallExpression(inner) => is_should_call(inner),
+            other => member_chain_has_should(other),
+        })
+}
+
 fn detect_bare_expect_without_matcher(expr: &Expression<'_>) -> Option<String> {
     match expr {
         Expression::CallExpression(call) if is_expect_root_callee(&call.callee) => {
-            Some("expect() without matcher".to_string())
+            (!has_should_argument(call)).then(|| "expect() without matcher".to_string())
         }
         Expression::StaticMemberExpression(member) => {
             let mut props = vec![member.property.name.as_str()];

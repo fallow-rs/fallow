@@ -1380,3 +1380,101 @@ it('loop-assign', () => {
         "nested helper return must pass while mutated and conditional arrays must warn: {findings:?}"
     );
 }
+
+/// The categories that a run with every category reports, in source order.
+fn reported(source: &str) -> Vec<LowSignalTestCategory> {
+    classify(source, Path::new("a.test.ts"), LowSignalTestCategory::ALL)
+        .iter()
+        .map(|signal| signal.category)
+        .collect()
+}
+
+#[test]
+fn a_should_assertion_inside_expect_is_not_discarded() {
+    let source = "it('a', () => { expect(user.name.should.be.eql('x')); });";
+    assert_eq!(reported(source), []);
+    let control = "it('a', () => { expect(user.name.eql('x')); });";
+    assert_eq!(
+        reported(control),
+        [LowSignalTestCategory::DiscardedTestResult]
+    );
+}
+
+#[test]
+fn a_bare_playwright_skip_leaves_out_the_tests_of_its_suite() {
+    let suite = |skip: &str| {
+        format!("test.describe('s', () => {{ {skip}; test('a', async () => {{}}); }});")
+    };
+    for skip in ["test.fixme()", "test.skip()", "test.skip(true, 'later')"] {
+        assert_eq!(reported(&suite(skip)), [], "{skip}");
+        let file = format!("{skip};\ntest('a', async () => {{}});");
+        assert_eq!(reported(&file), [], "{skip} at the top of the file");
+    }
+    for control in ["test.skip(isMobile, 'later')", "test.slow()"] {
+        assert_eq!(
+            reported(&suite(control)),
+            [LowSignalTestCategory::EmptyTestBody],
+            "{control}"
+        );
+    }
+    let sibling = "test.describe('s', () => { test.fixme(); });\ntest('a', async () => {});";
+    assert_eq!(reported(sibling), [LowSignalTestCategory::EmptyTestBody]);
+}
+
+#[test]
+fn a_call_of_a_declared_function_without_a_title_is_not_a_test() {
+    let source = "declare function test<T>(callback: (value: T) => void): T;\ntest(() => {});";
+    assert_eq!(reported(source), []);
+    let titled =
+        "declare function test(title: string, run: () => void): void;\ntest('a', () => {});";
+    assert_eq!(reported(titled), [LowSignalTestCategory::EmptyTestBody]);
+    let imported = "import { test } from 'node:test';\ntest(() => {});";
+    assert_eq!(reported(imported), [LowSignalTestCategory::EmptyTestBody]);
+}
+
+#[test]
+fn an_empty_test_that_stands_in_for_a_suite_is_not_reported() {
+    for source in [
+        "describe('s', () => { if (isDev) { it('is skipped', () => {}); return } });",
+        "if (!hasDb) it('is skipped', () => {}); else { describe('s', suite); }",
+        "if (hasDb) { suite(); } else { it('is skipped', () => {}); }",
+    ] {
+        assert_eq!(reported(source), [], "{source}");
+    }
+    for control in [
+        "if (isDev) { it('a', () => {}); it('b', () => { expect(run()).toBe(1); }); }",
+        "if (isDev) { it('a', () => { run(); }); return }",
+        "for (const x of xs) { it('a', () => {}); }",
+    ] {
+        assert_eq!(reported(control).len(), 1, "{control}");
+    }
+}
+
+#[test]
+fn an_unawaited_vitest_assertion_is_not_discarded() {
+    let test = "it('a', () => { expect(load()).rejects.toThrow(); });";
+    assert_eq!(
+        reported(&format!("import {{ expect, it }} from 'vitest';\n{test}")),
+        []
+    );
+    for other in [
+        "import { expect, it } from '@jest/globals';",
+        "import { vi } from 'vitest';\nimport { expect } from '@playwright/test';",
+        "",
+    ] {
+        assert_eq!(
+            reported(&format!("{other}\n{test}")),
+            [LowSignalTestCategory::DiscardedTestResult],
+            "{other}"
+        );
+    }
+    for discarded in ["expect(load())", "assert.rejects(load())"] {
+        assert_eq!(
+            reported(&format!(
+                "import {{ expect, it }} from 'vitest';\nit('a', () => {{ {discarded}; }});"
+            )),
+            [LowSignalTestCategory::DiscardedTestResult],
+            "{discarded}"
+        );
+    }
+}
