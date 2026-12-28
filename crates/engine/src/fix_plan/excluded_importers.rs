@@ -12,6 +12,7 @@ use fallow_types::extract::{ImportedName, ModuleInfo};
 use fallow_types::output_dead_code::MutationEvidence;
 use fallow_types::path_util::display_relative;
 use fallow_types::results::{AnalysisResults, UnusedMember};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 
@@ -21,6 +22,10 @@ use crate::module_graph::{ImportTarget, NamedReExport, RetainedModuleGraph};
 
 const MAX_FILES: usize = 20_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+// Flush after either threshold. A large file can exceed the byte threshold by itself.
+const BATCH_FILES: usize = 64;
+const BATCH_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct Imports {
@@ -378,9 +383,10 @@ fn may_import(bytes: &[u8], words: &[memchr::memmem::Finder<'_>]) -> bool {
             || quotes.any(|i| matches!(bytes.get(i + 1), Some(b'#' | b'@' | b'~' | b'$'))))
 }
 
-fn parse(path: &Path, source: &str, id: FileId) -> Option<ModuleInfo> {
+fn parse(path: &Path, source: &str) -> Option<ModuleInfo> {
+    // The scan assigns graph IDs in path order after it drops files without imports.
     let module = fallow_extract::parse_source_with_request(
-        id,
+        FileId(0),
         path,
         source,
         &fallow_extract::ParseRequest {
@@ -404,6 +410,13 @@ fn file_limit() -> usize {
     MAX_FILES
 }
 
+fn scan_error(base: &Path, path: &Path, why: &str) -> String {
+    format!(
+        "Fallow could not check `{}` for imports. {why}",
+        display_relative(base, path)
+    )
+}
+
 fn scan(
     opts: &PlanRequest<'_>,
     targets: &FxHashSet<&PathBuf>,
@@ -416,14 +429,16 @@ fn scan(
     let full = production_graph(opts.config);
     let mut files = Vec::new();
     let mut modules = Vec::new();
+    let mut batch = Vec::new();
+    let mut batch_bytes = 0;
     let mut files_left = file_limit();
     let mut bytes_left = MAX_BYTES;
-    let walk = ignore::WalkBuilder::new(&base)
+    let mut walk = ignore::WalkBuilder::new(&base)
         .standard_filters(false)
         .filter_entry(|entry| entry.file_name() != "node_modules" && entry.file_name() != ".git")
         .sort_by_file_path(Path::cmp)
         .build();
-    for entry in walk {
+    let read: Result<(), String> = walk.try_for_each(|entry| {
         let entry =
             entry.map_err(|error| format!("Fallow could not check excluded files. {error}"))?;
         let path = entry.path();
@@ -435,14 +450,9 @@ fn scan(
             || opts.captured_hashes.contains_key(path)
             || (!check_members && full.contains(path))
         {
-            continue;
+            return Ok(());
         }
-        let stopped = |why: &str| {
-            format!(
-                "Fallow could not check `{}` for imports. {why}",
-                display_relative(&base, path)
-            )
-        };
+        let stopped = |why: &str| scan_error(&base, path, why);
         files_left = files_left
             .checked_sub(1)
             .ok_or_else(|| stopped("The scan reached its file limit."))?;
@@ -454,13 +464,53 @@ fn scan(
         )?;
         bytes_left -= bytes.len() as u64;
         if !may_import(&bytes, &words) {
-            continue;
+            return Ok(());
         }
         let source =
-            std::str::from_utf8(&bytes).map_err(|_| stopped("The file contains invalid UTF-8."))?;
-        let id = next_id(&files)?;
+            String::from_utf8(bytes).map_err(|_| stopped("The file contains invalid UTF-8."))?;
+        batch_bytes += source.len();
+        batch.push((entry.into_path(), source));
+        if batch.len() >= BATCH_FILES || batch_bytes >= BATCH_BYTES {
+            parse_batch(&base, &mut batch, check_members, &mut files, &mut modules)?;
+            batch_bytes = 0;
+        }
+        Ok(())
+    });
+    // Report a parse error in the last batch before a later read error.
+    parse_batch(&base, &mut batch, check_members, &mut files, &mut modules)?;
+    read?;
+    if modules.is_empty() {
+        return Ok(Consumers::default());
+    }
+    for path in targets {
+        files.push(DiscoveredFile {
+            id: next_id(&files)?,
+            path: (*path).clone(),
+            size_bytes: 0,
+        });
+    }
+    Ok(resolve(&base, &packages, &files, &modules, routes, &full))
+}
+
+/// Use the analysis pool for independent parses. Keep the order of the
+/// walk for file IDs, the first failure and the importer in each message.
+fn parse_batch(
+    base: &Path,
+    batch: &mut Vec<(PathBuf, String)>,
+    check_members: bool,
+    files: &mut Vec<DiscoveredFile>,
+    modules: &mut Vec<ModuleInfo>,
+) -> Result<(), String> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let parsed: Vec<_> = batch
+        .par_iter()
+        .map(|(path, source)| parse(path, source))
+        .collect();
+    for ((path, source), module) in batch.drain(..).zip(parsed) {
         let module =
-            parse(path, source, id).ok_or_else(|| stopped("Fallow could not parse the file."))?;
+            module.ok_or_else(|| scan_error(base, &path, "Fallow could not parse the file."))?;
         if module.imports.is_empty()
             && module.re_exports.is_empty()
             && module.dynamic_imports.is_empty()
@@ -469,10 +519,11 @@ fn scan(
         {
             continue;
         }
+        let id = next_id(files)?;
         files.push(DiscoveredFile {
             id,
-            path: entry.into_path(),
-            size_bytes: bytes.len() as u64,
+            path,
+            size_bytes: source.len() as u64,
         });
         // Keep only the edges and member reads.
         modules.push(ModuleInfo {
@@ -489,17 +540,7 @@ fn scan(
             ..ModuleInfo::empty(id)
         });
     }
-    if modules.is_empty() {
-        return Ok(Consumers::default());
-    }
-    for path in targets {
-        files.push(DiscoveredFile {
-            id: next_id(&files)?,
-            path: (*path).clone(),
-            size_bytes: 0,
-        });
-    }
-    Ok(resolve(&base, &packages, &files, &modules, routes, &full))
+    Ok(())
 }
 
 fn next_id(files: &[DiscoveredFile]) -> Result<FileId, String> {

@@ -493,10 +493,7 @@ fn has_planned_source_fix_cli(source: &Path, type_aware: bool) -> bool {
     })
 }
 
-/// Preview directly in-process on the read-only fixture without cache writes so
-/// fixtures with no planned source fix skip both the subprocess spawn and the
-/// directory copy. Type-aware fixtures fall back to the CLI preview so the
-/// sidecar environment stays identical.
+/// Use the CLI for type-aware fixtures so the sidecar has the same environment.
 fn has_planned_source_fix(source: &Path, type_aware: bool) -> bool {
     if type_aware {
         return has_planned_source_fix_cli(source, true);
@@ -576,13 +573,14 @@ fn check_fixture(source: &Path) -> Option<(Vec<String>, Vec<String>)> {
     let name = source.file_name()?.to_string_lossy().to_string();
     let type_aware = name.starts_with(TYPE_AWARE_PREFIX);
 
-    if !has_planned_source_fix(source, type_aware) {
-        return None;
-    }
-
+    // The preview checks excluded consumers up to the Git root. Run both
+    // steps on the same copy so other fixtures cannot affect the result.
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     copy_fixture_tree(source, root);
+    if !has_planned_source_fix(root, type_aware) {
+        return None;
+    }
 
     let files_before = script_files(root);
     let others_before = other_files(root);
