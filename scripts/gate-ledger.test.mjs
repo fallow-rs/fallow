@@ -245,12 +245,16 @@ test("the command guard records blocks, passes and skips, without the command", 
   assert.equal(guard(repo, "fallow dead-code"), true);
   assert.equal(guard(repo, "cargo run --bin fallow -- dead-code"), false);
   assert.equal(guard(repo, "SKIP_FALLOW_AGENT_GUARD=1 fallow dead-code"), false);
+  assert.equal(guard(repo, "export SKIP_FALLOW_AGENT_GUARD=1; ls\nfallow audit"), false);
+  assert.equal(guard(repo, "SKIP_FALLOW_AGENT_GUARD=1 true"), false);
   assert.equal(guard(repo, "cargo test --workspace"), true);
   assert.equal(guard(repo, "cargo test --workspace > log 2>&1"), false);
   assert.deepEqual(repo.verdicts(), [
     ["command-guard/installed-fallow", "fail", ""],
     ["command-guard/installed-fallow", "pass", ""],
     ["command-guard/installed-fallow", "skip", "SKIP_FALLOW_AGENT_GUARD"],
+    ["command-guard/installed-fallow", "skip", "SKIP_FALLOW_AGENT_GUARD"],
+    ["command-guard/*", "skip", "SKIP_FALLOW_AGENT_GUARD"],
     ["command-guard/cargo-output", "fail", ""],
     ["command-guard/cargo-output", "pass", ""],
   ]);

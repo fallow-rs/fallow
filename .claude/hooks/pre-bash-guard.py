@@ -147,9 +147,11 @@ def log_guard_skip(command: str, cwd: Path) -> None:
     repo = find_repo_root(cwd)
     if repo is None:
         return
-    commands = [argv for argv in map(strip_env, shell_segments(command)) if argv]
+    segments = shell_segments(command)
+    commands = [argv for argv in map(strip_env, segments) if argv]
     gates = []
-    if uses_foreign_fallow(commands):
+    # `runs_foreign_fallow` does not split at a newline or at a glued `;`.
+    if runs_foreign_fallow(" && ".join(map(shlex.join, segments)), cwd):
         gates.append(INSTALLED_FALLOW)
     if uses_unbounded_workspace_cargo(command, commands):
         gates.append(CARGO_OUTPUT)
