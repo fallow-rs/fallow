@@ -1,6 +1,7 @@
 //! TanStack Start reads the calls from `createServerFn` to `handler` at compile time.
 //! A mutation switch breaks that chain even when no mutant runs (#7842).
 //! Only the calls must stay static. The collector still visits their arguments.
+//! The collector cannot resolve a factory from another project module.
 
 use std::collections::BTreeSet;
 
@@ -38,6 +39,8 @@ pub(super) fn calls(program: &Program<'_>) -> BTreeSet<(u32, u32)> {
                 Some(
                     "@tanstack/react-start"
                         | "@tanstack/solid-start"
+                        | "@tanstack/start"
+                        | "@tanstack/start/client"
                         | "@tanstack/vue-start"
                         | "@tanstack/start-client-core"
                 )

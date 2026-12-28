@@ -1093,12 +1093,25 @@ fn server_fn_aliases_preserve_only_the_builder_chain() {
         r"
         import { createServerFn as make } from '@tanstack/react-start';
         import * as start from '@tanstack/react-start';
+        import { createServerFn as legacy } from '@tanstack/start';
         const base = make().middleware([auth]);
         export const save = base({ method: 'POST' }).validator(z.string().trim()).handler(saveData);
         export const old = start.createServerFn().inputValidator(schema).handler(read);
+        const cacheType = 'static';
+        export const cached = legacy().type(cacheType).validator(schema).handler(read);
         const other = api.createServerFn().validator(local).handler(localHandler);
         ",
         TS,
+    );
+    assert!(
+        result
+            .code
+            .contains("start.createServerFn().inputValidator(schema).handler(read)")
+    );
+    assert!(
+        result
+            .code
+            .contains("legacy().type(cacheType).validator(schema).handler(read)")
     );
     assert_eq!(
         pairs(&result, Operator::RemovedChainLink),
