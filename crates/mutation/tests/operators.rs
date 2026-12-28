@@ -1056,6 +1056,74 @@ fn removed_chain_link_omits_each_fluent_link_of_a_module_const() {
 }
 
 #[test]
+fn server_fn_calls_stay_static_and_schema_calls_can_mutate() {
+    let server = r#"export const echo = createServerFn({ method: "POST" }).validator(schema).handler(({ data }) => data);"#;
+    let source = format!(
+        r"
+        import {{ createServerFn }} from '@tanstack/react-start';
+        const schema = z.string().trim().min(1);
+        {server}
+        const result = echo().then(use);
+    "
+    );
+    let result = common::run_with(
+        &source,
+        TS,
+        &fallow_mutation::MutationOptions {
+            operators: vec![Operator::RemovedChainLink, Operator::CallExpression],
+            ..Default::default()
+        },
+    );
+    assert!(result.code.contains(server));
+    assert!(
+        result
+            .mutants
+            .iter()
+            .any(|m| m.operator == Operator::CallExpression && m.original == "echo()")
+    );
+    assert_eq!(
+        pairs(&result, Operator::RemovedChainLink),
+        expected(&[(".trim()", ""), (".min(1)", ""), (".then(use)", "")])
+    );
+}
+
+#[test]
+fn server_fn_aliases_preserve_only_the_builder_chain() {
+    let result = run(
+        r"
+        import { createServerFn as make } from '@tanstack/react-start';
+        import * as start from '@tanstack/react-start';
+        import { createServerFn as legacy } from '@tanstack/start';
+        const base = make().middleware([auth]);
+        export const save = base({ method: 'POST' }).validator(z.string().trim()).handler(saveData);
+        export const old = start.createServerFn().inputValidator(schema).handler(read);
+        const cacheType = 'static';
+        export const cached = legacy().type(cacheType).validator(schema).handler(read);
+        const other = api.createServerFn().validator(local).handler(localHandler);
+        ",
+        TS,
+    );
+    assert!(
+        result
+            .code
+            .contains("start.createServerFn().inputValidator(schema).handler(read)")
+    );
+    assert!(
+        result
+            .code
+            .contains("legacy().type(cacheType).validator(schema).handler(read)")
+    );
+    assert_eq!(
+        pairs(&result, Operator::RemovedChainLink),
+        expected(&[
+            (".trim()", ""),
+            (".validator(local)", ""),
+            (".handler(localHandler)", "")
+        ])
+    );
+}
+
+#[test]
 fn removed_chain_link_gives_the_only_mutants_of_a_fluent_schema() {
     let result = run("export const q = z.number().int().positive();", TS);
     let operators: Vec<_> = result.mutants.iter().map(|m| m.operator).collect();
