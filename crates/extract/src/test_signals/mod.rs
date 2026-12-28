@@ -29,7 +29,7 @@ use queries::{
     QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
 };
 
-use inactive::{branch_placeholder, declares_test_function, skips_its_tests};
+use inactive::{branch_placeholder, declared_test_functions, skips_its_tests, uses_other_runner};
 use names::{NameTree, Rows, TitleText};
 
 /// One match, before the names of all tests in the file are known.
@@ -99,10 +99,11 @@ pub fn collect(
         pending: Vec::new(),
         first_active_test: None,
         names: NameTree::new(),
-        skipped_depth: u32::from(skips_its_tests(&program.body)),
+        skipped_depth: 0,
         uncertain_depth: 0,
         placeholders: FxHashSet::default(),
     };
+    collector.skipped_depth = u32::from(collector.skips_its_tests(&program.body));
     collector.visit_program(program);
     if collector.pending.is_empty() && collector.first_active_test.is_none() {
         return None;
@@ -144,8 +145,9 @@ fallow_types::flag_set! {
         HAS_OPAQUE_LOAD,
         HAS_TYPE_ASSERTIONS,
         SHADOWS_EXPECT,
-        /// The file declares a function with the name of a test function.
-        DECLARES_TEST_FUNCTION,
+        /// The file imports from a runner in which a bare `test.skip()` does
+        /// not skip the other tests.
+        USES_OTHER_RUNNER,
         USES_VITEST_EXPECT,
     }
 }
@@ -161,6 +163,8 @@ fallow_types::flag_set! {
 
 struct FileFacts {
     flags: FileFactFlags,
+    /// Functions with the name of a test function that the file declares.
+    own_test_functions: FxHashSet<String>,
     assertion_helpers: FxHashSet<String>,
     /// Names that the file binds to a function double of its own, see
     /// [`is_function_double`].
@@ -231,11 +235,12 @@ fn collect_file_facts(program: &Program<'_>) -> FileFacts {
     if uses_vitest_expect(program) {
         flags.insert(FileFactFlags::USES_VITEST_EXPECT);
     }
-    if declares_test_function(program) {
-        flags.insert(FileFactFlags::DECLARES_TEST_FUNCTION);
+    if uses_other_runner(program) {
+        flags.insert(FileFactFlags::USES_OTHER_RUNNER);
     }
     FileFacts {
         flags,
+        own_test_functions: declared_test_functions(program),
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
         double_factories,
@@ -885,13 +890,19 @@ impl<'a> FileCollector<'a> {
             return;
         };
         let (line, col) = byte_offset_to_line_col(self.line_offsets, call.span.start);
-        self.first_active_test.get_or_insert((line, col));
+        let is_placeholder = self.placeholders.contains(&call.span.start);
+        if !is_placeholder {
+            self.first_active_test.get_or_insert((line, col));
+        }
 
         let title = extract_title(call);
         let mut title_path = self.suite_titles.clone();
         title_path.push(title);
 
-        if self.placeholders.contains(&call.span.start) {
+        if is_placeholder {
+            if let Some(table) = each.table() {
+                self.check_duplicate_table_rows(table, &title_path, call.span.start, false);
+            }
             return;
         }
         let is_empty_body = is_empty_callback_body(body);
@@ -1084,7 +1095,7 @@ impl<'a> FileCollector<'a> {
             self.check_duplicate_table_rows(table, &title_path, call.span.start, true);
         }
         if let Some(body) = extract_callback(call) {
-            let skipped = u32::from(skips_its_tests(body.statements()));
+            let skipped = u32::from(self.skips_its_tests(body.statements()));
             self.skipped_depth += skipped;
             match body {
                 CallbackBody::Function(f) => self.visit_function_body(f),
@@ -1100,13 +1111,22 @@ impl<'a> FileCollector<'a> {
     /// runner. A test of a runner has a title before its callback, so only a
     /// call that starts with a function counts.
     fn is_own_function_call(&self, call: &CallExpression<'_>) -> bool {
-        self.file_facts
+        matches!(
+            call.callee.without_parentheses(),
+            Expression::Identifier(callee)
+                if self.file_facts.own_test_functions.contains(callee.name.as_str())
+        ) && matches!(
+            call.arguments.first(),
+            Some(Argument::ArrowFunctionExpression(_) | Argument::FunctionExpression(_))
+        )
+    }
+
+    fn skips_its_tests(&self, statements: &[Statement<'_>]) -> bool {
+        !self
+            .file_facts
             .flags
-            .contains(FileFactFlags::DECLARES_TEST_FUNCTION)
-            && matches!(
-                call.arguments.first(),
-                Some(Argument::ArrowFunctionExpression(_) | Argument::FunctionExpression(_))
-            )
+            .contains(FileFactFlags::USES_OTHER_RUNNER)
+            && skips_its_tests(statements)
     }
 
     fn is_subtest_call(&self, call: &CallExpression<'_>) -> bool {
@@ -1535,7 +1555,8 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                 self.assert_imports,
                 self.async_assert_imports,
                 expect_shadowed,
-                self.flags.contains(BodyFlags::EXPECT_TRACKS_PROMISES),
+                // A nested function can run after the end of the test.
+                self.nested_fn_depth == 0 && self.flags.contains(BodyFlags::EXPECT_TRACKS_PROMISES),
             )
         {
             self.discarded_result = Some(evidence);

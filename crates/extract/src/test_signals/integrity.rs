@@ -5,7 +5,7 @@ use crate::JsText;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, BinaryOperator, BindingPattern,
     CallExpression, Expression, ForStatement, ForStatementInit, FormalParameters, IfStatement,
-    Program, Statement, UnaryOperator,
+    ImportDeclaration, ImportDeclarationSpecifier, Program, Statement, UnaryOperator,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -36,7 +36,7 @@ pub(super) fn assertion_import_names(
         }
         for specifier in import.specifiers.iter().flatten() {
             let local = specifier.local().name.to_string();
-            if let oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
+            if let ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
                 let imported = named.imported.name().as_str();
                 if matches!(imported, "rejects" | "doesNotReject") {
                     async_names.insert(local.clone(), imported.to_string());
@@ -48,12 +48,13 @@ pub(super) fn assertion_import_names(
     (names, async_names)
 }
 
-/// Whether the `expect` of the file is the one of Vitest: the file imports from
-/// `vitest`, and no other module gives it a binding named `expect`.
+/// Whether the `expect` of the file is the one of Vitest: the file imports a
+/// value from `vitest`, and no other module gives it a binding named `expect`.
+/// A type import does not show which runner runs the file.
 ///
-/// Vitest tracks the promise of each async assertion. When the test does not
-/// await one, Vitest 4 and earlier await it at the end of the test, and later
-/// versions fail the test. So such an assertion cannot fail unseen.
+/// Vitest tracks the promise of each async assertion that the test body makes.
+/// When the test does not await one, Vitest 4 awaits it at the end of the test,
+/// and Vitest 5 fails the test. So such an assertion cannot fail unseen.
 pub(super) fn uses_vitest_expect(program: &Program<'_>) -> bool {
     let mut imports_vitest = false;
     for statement in &program.body {
@@ -61,7 +62,7 @@ pub(super) fn uses_vitest_expect(program: &Program<'_>) -> bool {
             continue;
         };
         if import.source.value == "vitest" {
-            imports_vitest = true;
+            imports_vitest |= imports_a_value(import);
         } else if import
             .specifiers
             .iter()
@@ -72,6 +73,16 @@ pub(super) fn uses_vitest_expect(program: &Program<'_>) -> bool {
         }
     }
     imports_vitest
+}
+
+fn imports_a_value(import: &ImportDeclaration<'_>) -> bool {
+    !import.import_kind.is_type()
+        && import.specifiers.iter().flatten().any(|specifier| {
+            !matches!(
+                specifier,
+                ImportDeclarationSpecifier::ImportSpecifier(named) if named.import_kind.is_type()
+            )
+        })
 }
 
 pub(super) fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
@@ -348,11 +359,50 @@ fn has_should_argument(call: &CallExpression<'_>) -> bool {
     call.arguments
         .iter()
         .filter_map(Argument::as_expression)
-        .any(|argument| match argument.without_parentheses() {
-            Expression::CallExpression(inner) => is_should_call(inner),
-            other => member_chain_has_should(other),
-        })
+        .any(is_should_assertion)
 }
+
+/// Whether `expr` is a complete Chai `should` assertion: a chain through
+/// `should` that ends in a call, or in a property that asserts when it is read.
+fn is_should_assertion(expr: &Expression<'_>) -> bool {
+    let mut current = match expr.without_parentheses() {
+        Expression::CallExpression(call) => call.callee.without_parentheses(),
+        Expression::StaticMemberExpression(member)
+            if CHAI_PROPERTY_ASSERTIONS.contains(&member.property.name.as_str()) =>
+        {
+            member.object.without_parentheses()
+        }
+        _ => return false,
+    };
+    loop {
+        current = match current {
+            Expression::StaticMemberExpression(member) if member.property.name == "should" => {
+                return true;
+            }
+            Expression::StaticMemberExpression(member) => member.object.without_parentheses(),
+            Expression::CallExpression(call) => call.callee.without_parentheses(),
+            _ => return false,
+        };
+    }
+}
+
+/// The Chai properties that assert when a test reads them.
+const CHAI_PROPERTY_ASSERTIONS: &[&str] = &[
+    "ok",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "NaN",
+    "exist",
+    "empty",
+    "arguments",
+    "Arguments",
+    "extensible",
+    "sealed",
+    "frozen",
+    "finite",
+];
 
 fn detect_bare_expect_without_matcher(expr: &Expression<'_>) -> Option<String> {
     match expr {
