@@ -205,11 +205,16 @@ fn read_model(block: &Block, models: &FxHashSet<&str>, case_sensitive: bool) -> 
             table.uniques.push(OrmUnique {
                 fields: vec![field.to_owned()],
                 partial: false,
+                nulls_equal: false,
             });
         }
         table.columns.push(OrmColumn {
             name: mapped.unwrap_or_else(|| field.to_owned()),
             field: field.to_owned(),
+            // A function, such as `cuid()`, has an inner parenthesis.
+            fixed_default: attributes
+                .iter()
+                .any(|found| found.name == "default" && found.arguments.matches('(').count() == 1),
         });
     }
     Some(table)
@@ -268,6 +273,7 @@ impl Attribute<'_> {
         (!fields.is_empty()).then(|| OrmUnique {
             fields,
             partial: self.arguments[end..].contains("where:"),
+            nulls_equal: false,
         })
     }
 }

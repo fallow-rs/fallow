@@ -37,6 +37,8 @@ pub enum WeakeningKindArg {
     TrustedFileEdited,
     /// A config change relaxed a gate setting or removed a seal.
     PolicyRelaxed,
+    /// A Prisma or Drizzle model lost a unique constraint.
+    UniqueConstraintRemoved,
 }
 
 impl WeakeningKindArg {
@@ -52,6 +54,7 @@ impl WeakeningKindArg {
             Self::SecurityCheckRemoved => &[WeakeningKind::SecurityCheckRemoved],
             Self::TrustedFileEdited => &[WeakeningKind::TrustedFileEdited],
             Self::PolicyRelaxed => &[WeakeningKind::PolicyRelaxed],
+            Self::UniqueConstraintRemoved => &[WeakeningKind::UniqueConstraintRemoved],
         }
     }
 }

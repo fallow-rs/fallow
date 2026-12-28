@@ -100,6 +100,11 @@ fn push_summary_member_parts(parts: &mut Vec<String>, results: &AnalysisResults)
         "write outside a transaction",
         "writes outside a transaction",
     );
+    push_summary_part(
+        parts,
+        results.missing_unique_constraints.len(),
+        "missing unique constraints",
+    );
     push_summary_part(parts, results.unused_store_members.len(), "store members");
 }
 

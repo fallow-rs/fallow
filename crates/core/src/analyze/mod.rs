@@ -30,6 +30,7 @@ mod jsx_runtime_credits;
 mod low_signal_tests;
 mod members;
 mod misplaced_directive;
+mod missing_unique_constraint;
 mod mixed_barrel;
 mod namespace_escape_detector;
 mod package_cycles;

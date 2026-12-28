@@ -172,6 +172,9 @@ pub struct ModuleInfo {
     /// Low-signal test cases. `None` when the file declares no test, and when
     /// the run does not read these facts.
     pub test_signals: Option<Box<TestSignalFacts>>,
+    /// Create calls that depend on a read of the same table. `None` when the
+    /// file has no such call, and when the run does not read these facts.
+    pub checked_creates: Option<Box<[CheckedCreate]>>,
     /// Effect layer, tagged error and `catchTag` facts. Set only for a module
     /// that imports `effect` or an `@effect/*` package.
     pub effect_facts: Option<Box<EffectFacts>>,
@@ -300,6 +303,7 @@ impl ModuleInfo {
             referenced_import_bindings: Vec::new(),
             component_contracts: None,
             test_signals: None,
+            checked_creates: None,
             effect_facts: None,
             function_contracts: None,
         }
@@ -1119,7 +1123,7 @@ const _: () = assert!(std::mem::size_of::<SemanticFact>() == 80);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<SinkSite>() == 224);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 736);
+const _: () = assert!(std::mem::size_of::<ModuleInfo>() == 752);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ImportBindingReference>() == 64);
 #[cfg(target_pointer_width = "64")]
@@ -1243,6 +1247,9 @@ pub use factory::*;
 #[path = "extract_component_contracts.rs"]
 mod component_contracts;
 pub use component_contracts::*;
+#[path = "extract_checked_creates.rs"]
+mod checked_creates;
+pub use checked_creates::*;
 #[path = "extract_test_signals.rs"]
 mod test_signals;
 pub use test_signals::*;

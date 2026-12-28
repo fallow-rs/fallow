@@ -247,6 +247,21 @@ pub(super) fn check_sections_core() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Missing unique constraints",
+            key: "missing_unique_constraints",
+            header: "Creates that check for an existing row, while no unique constraint covers the checked fields.\n\n| File | Line | Model | Fields | Schema |\n|------|-----:|-------|--------|--------|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} | {} | {} |",
+                    path_cell(it, "path"),
+                    num(it, "line"),
+                    code_cell(it, "model"),
+                    backtick_join(it, "fields"),
+                    path_cell(it, "schema_path"),
+                )
+            },
+        },
+        SectionSpec {
             name: "Unused namespace members",
             key: "unused_namespace_members",
             header: "Exported members of an exported TypeScript namespace that no code reads.\n\n| File | Line | Namespace | Member |\n|------|-----:|-----------|--------|\n",
@@ -450,6 +465,11 @@ pub(super) const DEAD_CODE_CATEGORIES: &[(&str, &str, &str)] = &[
         "missing-package-target",
     ),
     ("Low-signal tests", "low_signal_tests", "low-signal-test"),
+    (
+        "Missing unique constraints",
+        "missing_unique_constraints",
+        "missing-unique-constraint",
+    ),
     (
         "Unresolved imports",
         "unresolved_imports",

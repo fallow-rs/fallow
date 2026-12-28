@@ -65,6 +65,7 @@ export interface AnalysisCompleteParams {
   unusedPackageImports?: number;
   missingPackageTargets?: number;
   lowSignalTests?: number;
+  missingUniqueConstraints?: number;
   unusedStoreMembers?: number;
   unusedServerActions?: number;
   unusedLoadDataKeys?: number;
@@ -352,6 +353,7 @@ const BREAKDOWN_LINES: ReadonlyArray<BreakdownLine> = [
     label: "missing package targets",
   },
   { count: "lowSignalTests", icon: "$(warning)", label: "low-signal tests" },
+  { count: "missingUniqueConstraints", icon: "$(warning)", label: "missing unique constraints" },
   { count: "unusedStoreMembers", icon: "$(info)", label: "unused store members" },
   { count: "unusedServerActions", icon: "$(warning)", label: "unused server actions" },
   { count: "unusedLoadDataKeys", icon: "$(info)", label: "unused load data keys" },

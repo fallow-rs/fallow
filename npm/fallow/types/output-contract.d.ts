@@ -1736,6 +1736,20 @@ attribution?: {
 }
 details: LowSignalTestFindingDetails
 } | {
+rule: "missing-unique-constraint"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: MissingUniqueConstraintFindingDetails
+} | {
 rule: "unused-namespace-member"
 finding_id: string
 location: FindingLocation
@@ -2461,7 +2475,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -3896,7 +3910,7 @@ export type RetirementActionType = "review-retirement"
  * State of a flag in a `--flag-state` vendor export.
  */
 export type VendorFlagState = ("on" | "off" | "rolled_out" | "archived" | "experiment")
-export type ReviewBriefSchemaVersion = 1
+export type ReviewBriefSchemaVersion = 2
 /**
  * The exactly-three shippable decision categories (the SOLID-3). No cut category
  * (abstraction / deletion / convention / irreversibility) is representable: this
@@ -3935,7 +3949,7 @@ export type ContractIncompleteReason = ("inferred_return_type" | "inferred_type"
 /**
  * The kind of guardrail that a change weakened.
  */
-export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed")
+export type WeakeningKind = ("test-weakened" | "threshold-lowered" | "suppression-added" | "security-check-removed" | "trusted-file-edited" | "policy-relaxed" | "unique-constraint-removed")
 /**
  * Where a cognitive-complexity improvement came from.
  */
@@ -6671,6 +6685,11 @@ missing_package_targets?: number
  */
 low_signal_tests?: number
 /**
+ * Creates that check for an existing row without a unique constraint.
+ * Omitted when zero.
+ */
+missing_unique_constraints?: number
+/**
  * Unused store members.
  */
 unused_store_members?: number
@@ -8466,6 +8485,66 @@ test_id_exact?: boolean
  * `evidence`. Only on `duplicate-table-case`.
  */
 table_row?: (number | null)
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MissingUniqueConstraint`] finding under the
+ * `missing_unique_constraints` key.
+ */
+export interface MissingUniqueConstraintFindingDetails {
+/**
+ * File with the create call.
+ */
+path: string
+/**
+ * 1-based line of the create call.
+ */
+line: number
+/**
+ * 0-based byte column of the create call.
+ */
+col: number
+/**
+ * 1-based line of the read that looks for the row.
+ */
+check_line: number
+/**
+ * Name of the model in the schema: the Prisma model, or the variable of
+ * the Drizzle table.
+ */
+model: string
+/**
+ * Name of the table in the database.
+ */
+table: string
+/**
+ * The fields that the read compares and the create writes, by their name
+ * in the code.
+ */
+fields: string[]
+/**
+ * The fields that the read compares with `null`, for example `deletedAt`.
+ * A unique constraint does not compare `NULL`, so only a partial unique
+ * index covers this condition.
+ */
+null_fields: string[]
+/**
+ * Schema file that declares the model.
+ */
+schema_path: string
+/**
+ * 1-based line of the model in `schema_path`.
+ */
+schema_line: number
 /**
  * Set by the audit pass when this finding is introduced relative to
  * the merge-base.
@@ -37059,6 +37138,76 @@ introduced?: (AuditIntroduced | null)
  * resolve for its path. CI formats read it for the annotation, SARIF
  * and CodeClimate level. Absent in output from older versions. Not
  * part of the finding identity, baseline keys or fingerprints.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * Wire-shape envelope for a [`MissingUniqueConstraint`] finding under the
+ * `missing_unique_constraints` key.
+ */
+export interface MissingUniqueConstraintFinding {
+/**
+ * File with the create call.
+ */
+path: string
+/**
+ * 1-based line of the create call.
+ */
+line: number
+/**
+ * 0-based byte column of the create call.
+ */
+col: number
+/**
+ * 1-based line of the read that looks for the row.
+ */
+check_line: number
+/**
+ * Name of the model in the schema: the Prisma model, or the variable of
+ * the Drizzle table.
+ */
+model: string
+/**
+ * Name of the table in the database.
+ */
+table: string
+/**
+ * The fields that the read compares and the create writes, by their name
+ * in the code.
+ */
+fields: string[]
+/**
+ * The fields that the read compares with `null`, for example `deletedAt`.
+ * A unique constraint does not compare `NULL`, so only a partial unique
+ * index covers this condition.
+ */
+null_fields: string[]
+/**
+ * Schema file that declares the model.
+ */
+schema_path: string
+/**
+ * 1-based line of the model in `schema_path`.
+ */
+schema_line: number
+/**
+ * Stable id of this finding: `dc1:<rule>:<16 hex digits>`, with a
+ * `~<k>` suffix when several findings of one type share an identity.
+ */
+finding_id?: (string | null)
+/**
+ * Suggested next steps. Always emitted (possibly empty for
+ * forward-compat).
+ */
+actions: FindingAction[]
+/**
+ * Set by the audit pass when this finding is introduced relative to
+ * the merge-base.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Gate severity of this finding after `rules` and `overrides[].rules`
+ * resolve for its path.
  */
 effective_severity?: (EffectiveSeverity | null)
 }

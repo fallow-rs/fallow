@@ -2,7 +2,24 @@
 
 Starting with v1.0, fallow follows [semantic versioning](https://semver.org/).
 
-## Dropped mapped columns in `fallow audit` in v4.1 (2026-12-27)
+## Missing unique constraints in v4.2 (2026-12-28)
+
+The new rule `missing-unique-constraint` reports a Prisma or Drizzle create that runs only when a read of the same table finds no row, while no unique constraint covers the checked fields.
+
+- The rule defaults to `warn`. It can add findings to a run of `fallow` or `fallow dead-code` in a project that uses Prisma or Drizzle. `--ci` and `--fail-on-findings` fail on a `warn` finding, so such a run can fail after the upgrade. To turn the rule off, set `rules.missing-unique-constraint` to `off`.
+- A finding is an entry of `findings[]` with `rule: "missing-unique-constraint"`. Its `details` have `path`, `line`, `col`, `check_line`, `model`, `table`, `fields`, `null_fields`, `schema_path` and `schema_line`. The `summary` object can have the optional count `missing_unique_constraints`, which is absent when the rule finds nothing. The findings count toward `total_findings`.
+- `null_fields` lists the fields that the read compares with `null`. A unique constraint does not compare `NULL`, so only a partial unique index covers such a check.
+- The shared `actions[].type` enum has the new value `add-unique-constraint`, with `auto_fixable: false`, only for this finding type.
+- The `rules` config, `overrides[].rules`, `--only-rules`, `--skip-rules` and the suppression comments accept the new name. The rule ID is `fallow/missing-unique-constraint`, and the `finding_id` prefix is `dc1:missing-unique-constraint:`.
+- A saved baseline from an earlier version has no entry for the rule, so its findings are new. No dead-code `schema_version` moves.
+
+`fallow audit` has the new weakening kind `unique-constraint-removed`. A signal names a unique constraint or primary key that a changed Prisma or Drizzle schema file loses, while the model still has all fields of the constraint. It also names a unique index that a new SQL migration drops and that no schema file declares, such as a partial index.
+
+- `audit.failOnWeakening: true`, a bare `--fail-on-weakening` and `--fail-on-weakening=all` now also arm this kind. List the other kinds to leave it out. An older Fallow version rejects `unique-constraint-removed` in `audit.failOnWeakening`.
+- A constraint on fewer of the same fields gives no signal. A change from a full to a partial constraint on the same fields gives no signal. A unique index in a new SQL migration of the change also keeps the rule.
+- The value is new in the required `kind` enum of `weakening[]`, so the `schema_version` of the `audit-brief`, `review-walkthrough-guide` and `review-walkthrough-validation` reports moves from 1 to 2. `fallow report --from` reads a brief of both versions. An older Fallow version rejects a saved brief of version 2.
+
+## Dropped mapped columns in `fallow audit` in v4.2 (2026-12-27)
 
 `fallow audit` has a new rule, `dropped-mapped-column`. It reports a SQL migration that the change adds when the migration drops or renames a column or a table that the Prisma or Drizzle schema of the merge base still maps.
 

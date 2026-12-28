@@ -146,6 +146,7 @@ fn facts(info: &ModuleInfo) -> FactView {
             // `unused_import_bindings` list that is compared above.
             component_contracts,
             test_signals,
+            checked_creates,
             type_referenced_import_bindings,
             value_referenced_import_bindings,
             referenced_import_bindings,

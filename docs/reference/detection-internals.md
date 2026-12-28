@@ -2190,6 +2190,40 @@ Preserve these properties:
   `degrades_analysis`. It is not a `source_never_analyzed` kind, so no
   finding gets a caveat.
 
+## Missing unique constraints
+
+`missing-unique-constraint` reports a Prisma or Drizzle create that depends on
+a read of the same table, when no unique constraint covers the compared
+fields. The work has two parts:
+
+1. `crates/extract/src/checked_creates.rs` collects a `CheckedCreate` in the
+   cached parse. A text search for the create calls and the read calls comes
+   first, so another file gets no walk. The reader follows a guard on the read
+   (`if`, an early return, `?:`, `&&`, `||`) to the create. It gives no fact
+   for a filter with an operator, for a read with `orderBy`, for an insert with
+   `onConflict*`, for a function that takes a lock, or for a create in a deeper
+   loop than its read.
+2. `crates/core/src/analyze/missing_unique_constraint.rs` compares the facts
+   with the schema. It looks for `.prisma` files and Drizzle tables only when a
+   file outside the tests and seeds has a fact. It reads the SQL migrations
+   only when the schema leaves a candidate.
+
+Two packages can declare a table with the same name. The detector uses the
+declarations that share the most parent folders with the file of the create.
+`SqlUniques` in `crates/extract/src/orm_schema/sql_uniques.rs` replays the
+migrations of each folder, so it follows a renamed or dropped table, column or
+index. It leaves out revert scripts such as `0001_name.down.sql`.
+
+A constraint covers a create when each of its fields has the same value in
+both creates: the read compares the field, a repeat of the request writes the
+same value, or the database writes a fixed default. A field that the read
+compares with `null` does not count, because `NULL` values are distinct. The
+exception is `NULLS NOT DISTINCT`. A partial constraint covers its fields.
+
+The detector reads the schema from disk. The in-memory base run of
+`fallow audit` therefore stops for a change of a file with Drizzle tables, and
+the base worktree gives the base findings.
+
 ## Test-side files and test-only exports
 
 `fallow_core::test_side::TestSideMatcher` is the one definition of a

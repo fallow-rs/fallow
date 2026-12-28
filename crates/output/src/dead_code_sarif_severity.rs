@@ -26,6 +26,7 @@ pub(super) fn dead_code_rule_severity(rules: &RulesConfig, finding_code: &str) -
         "unused-package-import" => rules.unused_package_imports,
         "missing-package-target" => rules.missing_package_targets,
         "low-signal-test" => rules.low_signal_tests,
+        "missing-unique-constraint" => rules.missing_unique_constraints,
         "unused-store-member" => rules.unused_store_members,
         "unresolved-import" => rules.unresolved_imports,
         "unlisted-dependency" => rules.unlisted_dependencies,

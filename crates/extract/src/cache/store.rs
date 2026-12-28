@@ -636,6 +636,9 @@ impl CacheStore {
         refreshed.test_signals = refreshed
             .test_signals
             .or_else(|| cached.test_signals.take());
+        refreshed.checked_creates = refreshed
+            .checked_creates
+            .or_else(|| cached.checked_creates.take());
         refreshed.security = refreshed.security.or_else(|| cached.security.take());
         *cached = refreshed;
         true

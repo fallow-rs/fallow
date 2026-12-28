@@ -97,6 +97,13 @@ pub(super) fn collect_member_findings(
     for f in &results.low_signal_tests {
         push(&f.test.path, "low-signal-test", Some(f.test.message()));
     }
+    for f in &results.missing_unique_constraints {
+        push(
+            &f.create.path,
+            "missing-unique-constraint",
+            Some(f.create.message()),
+        );
+    }
 }
 
 fn member_id(member: &fallow_types::results::UnusedMember) -> String {

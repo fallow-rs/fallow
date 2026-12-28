@@ -57,6 +57,7 @@
   "misplaced-directive": "warn",
   "missing-package-target": "off",
   "missing-suppression-reason": "off",
+  "missing-unique-constraint": "warn",
   "mixed-client-server-barrel": "warn",
   "mysql-multiple-statements": "warn",
   "namespace-escape": "off",

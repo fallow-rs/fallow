@@ -225,6 +225,8 @@ const WATCHED_FILE_GLOBS: &[&str] = &[
     "**/{tsconfig*,jsconfig*}.{json,jsonc}",
     "**/fallow-plugin-*.{toml,json,jsonc}",
     "**/.fallow/plugins/*.{toml,json,jsonc}",
+    // The database schema that `missing-unique-constraint` reads.
+    "**/*.{prisma,sql}",
 ];
 
 /// Glob patterns registered for `workspace/didChangeWatchedFiles`.

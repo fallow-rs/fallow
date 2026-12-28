@@ -198,7 +198,7 @@ pub struct ConfigOverride {
     /// `high-cognitive-complexity`, `high-crap-score`,
     /// `high-cyclomatic-complexity`, `introduced-clone-group`,
     /// `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,
-    /// `low-signal-test`, `prop-drilling`, `stale-suppression` (only for
+    /// `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for
     /// `code-duplication` markers), `test-only-branch`, `test-only-export`,
     /// `test-only-file`, `thin-wrapper`, `weakened-test` and
     /// `write-outside-transaction`. The detector of each other rule does not
@@ -1604,6 +1604,20 @@ impl ResolvedConfig {
                         .low_signal_tests
                         .is_some_and(|severity| severity != Severity::Off)
                 }))
+    }
+
+    /// Whether the run reads the creates that depend on a read of the same
+    /// table: the `missing-unique-constraint` rule is on, globally or in an
+    /// override.
+    #[must_use]
+    pub fn reads_checked_creates(&self) -> bool {
+        self.rules.missing_unique_constraints != Severity::Off
+            || self.overrides.iter().any(|override_config| {
+                override_config
+                    .rules
+                    .missing_unique_constraints
+                    .is_some_and(|severity| severity != Severity::Off)
+            })
     }
 
     fn low_signal_no_production_reach_enabled(&self) -> bool {

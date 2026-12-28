@@ -2,6 +2,7 @@ mod absent_props;
 mod constant_parameters;
 mod line_suppression;
 mod low_signal_tests;
+mod missing_unique_constraints;
 mod namespace_escapes;
 mod quick_fix;
 mod suppress;
@@ -179,6 +180,7 @@ fn line_suppression_actions(
         && results.namespace_escapes.is_empty()
         && results.test_only_exports.is_empty()
         && results.low_signal_tests.is_empty()
+        && results.missing_unique_constraints.is_empty()
     {
         return Vec::new();
     }
@@ -200,6 +202,8 @@ fn line_suppression_actions(
     actions.extend(low_signal_tests::low_signal_test_actions(
         results, &document,
     ));
+    actions
+        .extend(missing_unique_constraints::missing_unique_constraint_actions(results, &document));
     actions
 }
 

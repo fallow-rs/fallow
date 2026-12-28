@@ -25,6 +25,7 @@ const CATEGORY_TO_REGISTRY_CODE = {
   "unused-package-import": "unused-package-import",
   "missing-package-target": "missing-package-target",
   "low-signal-test": "low-signal-test",
+  "missing-unique-constraint": "missing-unique-constraint",
   "unused-store-member": "unused-store-member",
   "unused-server-action": "unused-server-action",
   "unused-load-data-keys": "unused-load-data-key",

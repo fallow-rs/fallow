@@ -24,6 +24,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         unused_package_imports: _unused_package_imports,
         missing_package_targets: _missing_package_targets,
         low_signal_tests: _low_signal_tests,
+        missing_unique_constraints: _missing_unique_constraints,
         unused_store_members: _unused_store_members,
         unresolved_imports: _unresolved_imports,
         unlisted_dependencies: _unlisted_dependencies,

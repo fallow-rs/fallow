@@ -26,17 +26,21 @@ pub enum WeakeningKind {
     /// turned off `audit.failOnFindings`, or removed the `sealed` flag of a
     /// config source.
     PolicyRelaxed,
+    /// A Prisma or Drizzle model lost a unique constraint, while the model
+    /// still has the fields of that constraint.
+    UniqueConstraintRemoved,
 }
 
 impl WeakeningKind {
     /// Every kind, in declaration order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::TestWeakened,
         Self::ThresholdLowered,
         Self::SuppressionAdded,
         Self::SecurityCheckRemoved,
         Self::TrustedFileEdited,
         Self::PolicyRelaxed,
+        Self::UniqueConstraintRemoved,
     ];
 
     /// The kebab-case name of the kind, as the config and the output spell it.
@@ -49,6 +53,7 @@ impl WeakeningKind {
             Self::SecurityCheckRemoved => "security-check-removed",
             Self::TrustedFileEdited => "trusted-file-edited",
             Self::PolicyRelaxed => "policy-relaxed",
+            Self::UniqueConstraintRemoved => "unique-constraint-removed",
         }
     }
 }

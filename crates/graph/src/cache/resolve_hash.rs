@@ -346,6 +346,7 @@ mod tests {
             referenced_import_bindings: _,
             component_contracts: _,
             test_signals: _,
+            checked_creates: _,
             effect_facts: _,
             function_contracts: _,
         } = module();

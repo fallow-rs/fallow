@@ -346,6 +346,7 @@
             "unused-package-import": true,
             "missing-package-target": true,
             "low-signal-test": true,
+            "missing-unique-constraint": true,
             "unused-namespace-member": true,
             "unused-store-member": true,
             "unresolved-import": true,
@@ -497,6 +498,9 @@
               "type": "boolean"
             },
             "low-signal-test": {
+              "type": "boolean"
+            },
+            "missing-unique-constraint": {
               "type": "boolean"
             },
             "unused-namespace-member": {

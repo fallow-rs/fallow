@@ -14,6 +14,7 @@ pub(super) fn parse_needs(
         FLAGS: config.reads_feature_flags(),
         COMPONENT_CONTRACTS: config.reads_component_contracts(),
         TEST_SIGNALS: config.reads_test_signals(),
+        CHECKED_CREATES: config.reads_checked_creates(),
         SECURITY: config.reads_security_facts(),
     })
 }

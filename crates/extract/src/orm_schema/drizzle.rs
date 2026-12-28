@@ -198,6 +198,7 @@ enum ColumnEntry {
         field: String,
         name: Option<String>,
         unique: bool,
+        fixed_default: bool,
     },
     Spread(String),
 }
@@ -353,7 +354,7 @@ impl<'f> Project<'f> {
         entries: &[ColumnEntry],
         snake_case: bool,
     ) {
-        let mut columns: Vec<(&str, Option<&str>, bool)> = Vec::new();
+        let mut columns: Vec<(&str, Option<&str>, bool, bool)> = Vec::new();
         let mut positions: FxHashMap<&str, usize> = FxHashMap::default();
         let mut expanded: FxHashSet<(usize, &str)> = FxHashSet::default();
         let mut open = vec![(file, entries.iter())];
@@ -373,8 +374,9 @@ impl<'f> Project<'f> {
                     field,
                     name,
                     unique,
+                    fixed_default,
                 }) => {
-                    let column = (field.as_str(), name.as_deref(), *unique);
+                    let column = (field.as_str(), name.as_deref(), *unique, *fixed_default);
                     match positions.entry(field) {
                         Entry::Occupied(position) => columns[*position.get()] = column,
                         Entry::Vacant(position) => {
@@ -385,11 +387,12 @@ impl<'f> Project<'f> {
                 }
             }
         }
-        for (field, name, unique) in columns {
+        for (field, name, unique, fixed_default) in columns {
             if unique {
                 table.uniques.push(OrmUnique {
                     fields: vec![field.to_owned()],
                     partial: false,
+                    nulls_equal: false,
                 });
             }
             table.columns.push(OrmColumn {
@@ -399,6 +402,7 @@ impl<'f> Project<'f> {
                     None => field.to_owned(),
                 },
                 field: field.to_owned(),
+                fixed_default,
             });
         }
     }
@@ -665,14 +669,14 @@ fn is_enum_function(function: &str) -> bool {
 
 /// A chain of method calls on one root call, such as
 /// `text('email').notNull().unique()`.
-struct CallChain<'e, 'a> {
-    root: &'e CallExpression<'a>,
+pub struct CallChain<'e, 'a> {
+    pub root: &'e CallExpression<'a>,
     /// The calls on the root, from the last to the first.
-    methods: Vec<(&'e str, &'e CallExpression<'a>)>,
+    pub methods: Vec<(&'e str, &'e CallExpression<'a>)>,
 }
 
 impl<'e, 'a> CallChain<'e, 'a> {
-    fn of(expression: &'e Expression<'a>) -> Option<Self> {
+    pub fn of(expression: &'e Expression<'a>) -> Option<Self> {
         let Expression::CallExpression(call) = expression.get_inner_expression() else {
             return None;
         };
@@ -695,13 +699,20 @@ impl<'e, 'a> CallChain<'e, 'a> {
         None
     }
 
+    /// The call of a method on the root.
+    pub fn method(&self, method: &str) -> Option<&'e CallExpression<'a>> {
+        self.methods
+            .iter()
+            .find_map(|(name, call)| (*name == method).then_some(*call))
+    }
+
     fn calls(&self, method: &str) -> bool {
-        self.methods.iter().any(|(name, _)| *name == method)
+        self.method(method).is_some()
     }
 
     /// The last name of the root callee: `text` for both `text()` and
     /// `t.text()`.
-    fn root_name(&self) -> Option<&'e str> {
+    pub fn root_name(&self) -> Option<&'e str> {
         match &self.root.callee {
             Expression::Identifier(identifier) => Some(identifier.name.as_str()),
             Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
@@ -732,24 +743,33 @@ fn column_entries(object: &ObjectExpression<'_>) -> Vec<ColumnEntry> {
                     .and_then(Argument::as_expression)
                     .and_then(static_string)
                     .map(Cow::into_owned);
+                let fixed_default = chain
+                    .as_ref()
+                    .and_then(|chain| first_argument(chain.method("default")?))
+                    .is_some_and(|value| value.get_inner_expression().is_literal());
                 let unique =
                     chain.is_some_and(|chain| chain.calls("unique") || chain.calls("primaryKey"));
                 Some(ColumnEntry::Column {
                     field,
                     name,
                     unique,
+                    fixed_default,
                 })
             }
         })
         .collect()
 }
 
-fn property_name(key: &PropertyKey<'_>) -> Option<String> {
+pub fn property_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(identifier) => Some(identifier.name.to_string()),
         PropertyKey::StringLiteral(literal) => Some(literal.value.text().into_owned()),
         _ => None,
     }
+}
+
+pub fn first_argument<'e, 'a>(call: &'e CallExpression<'a>) -> Option<&'e Expression<'a>> {
+    call.arguments.first()?.as_expression()
 }
 
 /// The object of `{ ... }`, `() => ({ ... })` and `() => { return { ... } }`.
@@ -761,7 +781,7 @@ fn returned_object<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e ObjectE
 }
 
 /// The value of an expression, or the value that a function returns.
-fn returned_expression<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
+pub fn returned_expression<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
     match expression.get_inner_expression() {
         Expression::ArrowFunctionExpression(function) => match &function.body {
             ArrowFunctionBody::FunctionBody(body) => returned_by(body),
@@ -806,15 +826,12 @@ fn table_uniques(expression: &Expression<'_>) -> Vec<OrmUnique> {
 fn table_unique(expression: &Expression<'_>) -> Option<OrmUnique> {
     let chain = CallChain::of(expression)?;
     let arguments = match chain.root_name()? {
-        "unique" | "uniqueIndex" => {
-            &chain
-                .methods
-                .iter()
-                .find(|(name, _)| matches!(*name, "on" | "onOnly"))?
-                .1
-                .arguments
-        }
-        "primaryKey" => &chain.root.arguments,
+        "unique" | "uniqueIndex" => match chain.method("on").or_else(|| chain.method("onOnly")) {
+            Some(call) => call.arguments.as_slice(),
+            // The first argument is the index method: `.using("btree", t.id)`.
+            None => chain.method("using")?.arguments.get(1..)?,
+        },
+        "primaryKey" => chain.root.arguments.as_slice(),
         _ => return None,
     };
     let columns: Vec<&Expression<'_>> = match arguments.first().and_then(Argument::as_expression) {
@@ -853,6 +870,7 @@ fn table_unique(expression: &Expression<'_>) -> Option<OrmUnique> {
         // An index on an expression, such as `lower(email)`, does not cover
         // the plain column.
         partial: chain.calls("where") || fields.len() != columns.len(),
+        nulls_equal: chain.calls("nullsNotDistinct"),
         fields,
     })
 }

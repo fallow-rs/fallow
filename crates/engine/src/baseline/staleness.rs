@@ -167,6 +167,7 @@ impl super::BaselineData {
             + self.unused_package_imports.len()
             + self.missing_package_targets.len()
             + self.low_signal_tests.len()
+            + self.missing_unique_constraints.len()
             + self.unprovided_injects.len()
             + self.writes_outside_transaction.len()
             + self.unrendered_components.len()

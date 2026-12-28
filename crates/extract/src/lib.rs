@@ -64,6 +64,7 @@ mod jsdoc_imports;
 mod literal_membership;
 mod markdown;
 pub use markdown::with_markdown_source;
+mod checked_creates;
 pub mod mdx;
 mod module_info;
 mod module_parse;
@@ -250,6 +251,9 @@ fallow_types::flag_set! {
         /// The low-signal test facts (`ModuleInfo::test_signals`), for the
         /// `low-signal-test` rule.
         TEST_SIGNALS,
+        /// The checked creates (`ModuleInfo::checked_creates`), for the
+        /// `missing-unique-constraint` rule.
+        CHECKED_CREATES,
         /// The security facts (`ModuleInfo::security_sinks` and the related
         /// fields), for the security rules.
         SECURITY,
@@ -265,6 +269,7 @@ impl ParseNeeds {
         FLAGS: true,
         COMPONENT_CONTRACTS: true,
         TEST_SIGNALS: true,
+        CHECKED_CREATES: true,
         SECURITY: true,
     });
 

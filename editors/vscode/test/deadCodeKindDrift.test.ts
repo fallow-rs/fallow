@@ -265,6 +265,21 @@ const DEAD_CODE_WIRING = {
       actions: [],
     },
   },
+  "missing-unique-constraint": {
+    field: "missing_unique_constraints",
+    category: "missing-unique-constraint",
+    finding: {
+      ...loc,
+      check_line: 2,
+      model: "User",
+      table: "User",
+      fields: ["email"],
+      null_fields: [],
+      schema_path: "schema.prisma",
+      schema_line: 1,
+      actions: [],
+    },
+  },
   "unused-server-action": {
     field: "unused_server_actions",
     category: "unused-server-action",

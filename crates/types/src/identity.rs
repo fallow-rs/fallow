@@ -39,20 +39,20 @@ use crate::output_dead_code::{
     DevDependencyInProductionFinding, DuplicateExportAliasFinding, DuplicateExportFinding,
     DuplicatePropShapeFinding, DynamicSegmentNameConflictFinding, EmptyCatalogGroupFinding,
     InvalidClientExportFinding, LowSignalTestFinding, MisconfiguredDependencyOverrideFinding,
-    MisplacedDirectiveFinding, MissingPackageTargetFinding, MixedClientServerBarrelFinding,
-    NamespaceEscapeFinding, PackageCycleFinding, PolicyViolationFinding, PrivateTypeLeakFinding,
-    PropDrillingChainFinding, ReExportCycleFinding, RouteCollisionFinding,
-    TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding, ThinWrapperFinding,
-    TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding, UnlistedBinaryFinding,
-    UnlistedDependencyFinding, UnprovidedInjectFinding, UnrenderedComponentFinding,
-    UnresolvedCatalogReferenceFinding, UnresolvedImportFinding, UnusedCatalogEntryFinding,
-    UnusedClassMemberFinding, UnusedComponentEmitFinding, UnusedComponentInputFinding,
-    UnusedComponentOutputFinding, UnusedComponentPropFinding, UnusedDependencyFinding,
-    UnusedDependencyOverrideFinding, UnusedDevDependencyFinding, UnusedEnumMemberFinding,
-    UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding, UnusedNamespaceMemberFinding,
-    UnusedOptionalDependencyFinding, UnusedPackageImportFinding, UnusedProtectedClassMemberFinding,
-    UnusedServerActionFinding, UnusedStoreMemberFinding, UnusedSvelteEventFinding,
-    UnusedTypeFinding, WriteOutsideTransactionFinding,
+    MisplacedDirectiveFinding, MissingPackageTargetFinding, MissingUniqueConstraintFinding,
+    MixedClientServerBarrelFinding, NamespaceEscapeFinding, PackageCycleFinding,
+    PolicyViolationFinding, PrivateTypeLeakFinding, PropDrillingChainFinding, ReExportCycleFinding,
+    RouteCollisionFinding, TestOnlyDependencyFinding, TestOnlyExportFinding, TestOnlyFileFinding,
+    ThinWrapperFinding, TypeOnlyDependencyFinding, UnconsumedWorkspaceExportFinding,
+    UnlistedBinaryFinding, UnlistedDependencyFinding, UnprovidedInjectFinding,
+    UnrenderedComponentFinding, UnresolvedCatalogReferenceFinding, UnresolvedImportFinding,
+    UnusedCatalogEntryFinding, UnusedClassMemberFinding, UnusedComponentEmitFinding,
+    UnusedComponentInputFinding, UnusedComponentOutputFinding, UnusedComponentPropFinding,
+    UnusedDependencyFinding, UnusedDependencyOverrideFinding, UnusedDevDependencyFinding,
+    UnusedEnumMemberFinding, UnusedExportFinding, UnusedFileFinding, UnusedLoadDataKeyFinding,
+    UnusedNamespaceMemberFinding, UnusedOptionalDependencyFinding, UnusedPackageImportFinding,
+    UnusedProtectedClassMemberFinding, UnusedServerActionFinding, UnusedStoreMemberFinding,
+    UnusedSvelteEventFinding, UnusedTypeFinding, WriteOutsideTransactionFinding,
 };
 use crate::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
@@ -467,6 +467,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         unused_package_imports,
         missing_package_targets,
         low_signal_tests,
+        missing_unique_constraints,
         unused_store_members,
         unresolved_imports,
         unlisted_dependencies,
@@ -562,6 +563,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
     visitor.visit(unused_package_imports);
     visitor.visit(missing_package_targets);
     visitor.visit(low_signal_tests);
+    visitor.visit(missing_unique_constraints);
     visitor.visit(unused_store_members);
     visitor.visit(unresolved_imports);
     visitor.visit(unlisted_dependencies);
@@ -931,6 +933,17 @@ identified!(
     ],
     position: |g| (g.test.line, g.test.col, 0),
 );
+identified!(
+    MissingUniqueConstraintFinding,
+    token: |_t| "missing-unique-constraint",
+    parts: |f, p| vec![
+        p.key(&f.create.path),
+        f.create.model.clone(),
+        sorted_names(&f.create.fields),
+        sorted_names(&f.create.null_fields),
+    ],
+    position: |g| (g.create.line, g.create.col, 0),
+);
 
 identified!(
     UnusedNamespaceMemberFinding,
@@ -945,6 +958,14 @@ identified!(
     parts: |f, p| member_parts(&f.member, p),
     position: |g| (g.member.line, g.member.col, 0),
 );
+
+/// The names in alphabetic order. The order of the fields in the code does not
+/// change the constraint.
+fn sorted_names(names: &[String]) -> String {
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    names.join(",")
+}
 
 fn member_parts(member: &crate::results::UnusedMember, paths: &IdentityPaths<'_>) -> Vec<String> {
     vec![
@@ -1689,6 +1710,33 @@ mod tests {
             ids(&results.package_cycles),
             vec![Some("dc1:package-cycle:fed127e4525389ac".to_owned())]
         );
+    }
+
+    #[test]
+    fn the_order_of_the_checked_fields_does_not_change_the_id() {
+        let id = |fields: [&str; 2]| {
+            let create = crate::results::MissingUniqueConstraint {
+                path: "/repo/src/a.ts".into(),
+                line: 4,
+                col: 2,
+                check_line: 2,
+                model: "User".to_owned(),
+                table: "User".to_owned(),
+                fields: fields.map(str::to_owned).to_vec(),
+                null_fields: Vec::new(),
+                schema_path: "/repo/schema.prisma".into(),
+                schema_line: 1,
+            };
+            let mut results = AnalysisResults {
+                missing_unique_constraints: vec![MissingUniqueConstraintFinding::with_actions(
+                    create,
+                )],
+                ..AnalysisResults::default()
+            };
+            stamp_dead_code_finding_ids(&mut results, Path::new("/repo"));
+            ids(&results.missing_unique_constraints)
+        };
+        assert_eq!(id(["email", "teamId"]), id(["teamId", "email"]));
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub(super) fn all_warning_rules() -> RulesConfig {
         unused_package_imports: Severity::Off,
         missing_package_targets: Severity::Off,
         low_signal_tests: Severity::Off,
+        missing_unique_constraints: Severity::Off,
         unused_store_members: Severity::Warn,
         unprovided_injects: Severity::Warn,
         writes_outside_transaction: Severity::Off,
@@ -124,9 +125,8 @@ fn promote_warns_to_errors_promotes_all_warns() {
     assert_eq!(rules.unused_catalog_entries, Severity::Error);
 }
 
-#[test]
-fn promote_warns_to_errors_preserves_off() {
-    let mut rules = RulesConfig {
+fn all_off_rules() -> RulesConfig {
+    RulesConfig {
         unused_files: Severity::Off,
         unused_exports: Severity::Off,
         unused_types: Severity::Off,
@@ -148,6 +148,7 @@ fn promote_warns_to_errors_preserves_off() {
         unused_package_imports: Severity::Off,
         missing_package_targets: Severity::Off,
         low_signal_tests: Severity::Off,
+        missing_unique_constraints: Severity::Off,
         unused_store_members: Severity::Off,
         unprovided_injects: Severity::Off,
         writes_outside_transaction: Severity::Off,
@@ -218,7 +219,12 @@ fn promote_warns_to_errors_preserves_off() {
         introduced_clone_group: Severity::Warn,
         added_dependency: Severity::Warn,
         dropped_mapped_column: Severity::Warn,
-    };
+    }
+}
+
+#[test]
+fn promote_warns_to_errors_preserves_off() {
+    let mut rules = all_off_rules();
     promote_warns_to_errors(&mut rules);
 
     assert_eq!(rules.unused_files, Severity::Off);

@@ -280,6 +280,7 @@
         "unused-package-import": "off",
         "missing-package-target": "off",
         "low-signal-test": "off",
+        "missing-unique-constraint": "warn",
         "unused-store-member": "warn",
         "unprovided-inject": "warn",
         "write-outside-transaction": "warn",
@@ -467,7 +468,7 @@
       "default": []
     },
     "overrides": {
-      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
+      "description": "Ordered list of per-file rule severity overrides layered on top of top-level `rules`. Each entry specifies `files` (glob patterns) and `rules` (partial map of rules to `error`, `warn`, or `off`). Entries apply in order, and later entries win if multiple entries match the same file. A single `*` matches within one path segment; use `**` to match across directories.\n\nAn override can turn on a rule that is `off` at the top level only for the security rules and for `absent-component-prop`, `added-dependency`, `added-suppression`, `code-duplication`, `constant-parameter`, `diverged-clone-sibling`, `dropped-mapped-column`, `duplicate-prop-shape`, `high-cognitive-complexity`, `high-crap-score`, `high-cyclomatic-complexity`, `introduced-clone-group`, `invalid-suppression-marker`, `invalid-threshold-override`, `long-file`, `low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for `code-duplication` markers), `test-only-branch`, `test-only-export`, `test-only-file`, `thin-wrapper`, `weakened-test` and `write-outside-transaction`. The detector of each other rule does not run while the top-level rule is `off`, and fallow reports the entry as an `override-rule-ineffective` diagnostic. Turn such a rule on in `rules` and use an override to set `off` for excluded paths. Project-level rules ignore per-file overrides: `unused-dependency`, `unused-dev-dependency`, `unused-optional-dependency`, `unlisted-dependency`, `unlisted-binary`, `type-only-dependency`, `test-only-dependency`, `dev-dependency-in-production`, `duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`. Setting any of those in an override emits an `override-rule-ineffective` diagnostic naming the right setting to use.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/ConfigOverride"
@@ -2272,6 +2273,11 @@
           "description": "Tests with weak, empty, or noisy verification signal: empty test bodies,\nsmoke tests, discarded test results, test files reaching zero production\nmodules, mock-call mirrors, real timer waits, wall-clock performance\nassertions, duplicate `.each` table rows, and opt-in unguarded assertion\nloops. Opt-in; defaults to `off`.",
           "$ref": "#/$defs/Severity",
           "default": "off"
+        },
+        "missing-unique-constraint": {
+          "description": "Creates that check for an existing row, while no unique constraint of\nthe Prisma or Drizzle schema covers the checked fields. Two requests at\nthe same time can both find no row and both create it.",
+          "$ref": "#/$defs/Severity",
+          "default": "warn"
         },
         "unused-store-member": {
           "description": "Pinia store members (`state`, `getters`, `actions`, or setup-store\nreturn keys) declared but never accessed anywhere in the project.\n\nDefaults to `warn` because store plugins, `$onAction`, and dynamic\ndispatch can access members without direct references.",
@@ -4307,7 +4313,7 @@
           }
         },
         "rules": {
-          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`test-only-file`, `thin-wrapper`, `weakened-test` and\n`write-outside-transaction`. The detector of each other rule does not\nrun, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
+          "description": "Rule severities (`error`, `warn`, or `off`) applied to files matching\n`files`. Any omitted rule keeps its top-level severity.\n\nProject-level rules ignore per-file overrides: `unused-dependency`,\n`unused-dev-dependency`, `unused-optional-dependency`,\n`unlisted-dependency`, `unlisted-binary`, `type-only-dependency`,\n`test-only-dependency`, `dev-dependency-in-production`,\n`duplicate-export`, `re-export-cycle`, and `unused-catalog-entry`.\nSetting one here triggers an `override-rule-ineffective` diagnostic\npointing to the supported option.\n\nWhen a rule is `off` at the top level, an override can turn it on only if\nit is a security rule or one of `absent-component-prop`,\n`added-dependency`, `added-suppression`, `code-duplication`,\n`constant-parameter`, `diverged-clone-sibling`,\n`dropped-mapped-column`, `duplicate-prop-shape`,\n`high-cognitive-complexity`, `high-crap-score`,\n`high-cyclomatic-complexity`, `introduced-clone-group`,\n`invalid-suppression-marker`, `invalid-threshold-override`, `long-file`,\n`low-signal-test`, `missing-unique-constraint`, `prop-drilling`, `stale-suppression` (only for\n`code-duplication` markers), `test-only-branch`, `test-only-export`,\n`test-only-file`, `thin-wrapper`, `weakened-test` and\n`write-outside-transaction`. The detector of each other rule does not\nrun, and fallow reports the entry as an `override-rule-ineffective`\ndiagnostic.",
           "$ref": "#/$defs/PartialRulesConfig",
           "default": {}
         }
@@ -4521,6 +4527,17 @@
         },
         "low-signal-test": {
           "description": "Override severity for `low-signal-test` on matching files. Omit to inherit from top-level `rules`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Severity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing-unique-constraint": {
+          "description": "Override severity for `missing-unique-constraint` on matching files. Omit to inherit from top-level `rules`.",
           "anyOf": [
             {
               "$ref": "#/$defs/Severity"
@@ -5934,7 +5951,7 @@
           ]
         },
         "failOnWeakening": {
-          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), and `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. The kinds come from the `weakened-test` and `added-suppression` rules and from the CI security scan, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
+          "description": "Fail `fallow audit` with exit code 1 when the change weakens a guardrail (default: off; CLI override: `--fail-on-weakening` and `--no-fail-on-weakening`).\n\n`true` gates every weakening kind. A list gates only the listed kinds: `test-weakened` (a test removed, skipped or focused, or fewer assertions), `threshold-lowered` (a lower coverage threshold or a less strict Fallow rule), `suppression-added` (a new suppression comment or a new Fallow ignore entry), `security-check-removed` (a security step removed from a CI workflow, or a security sink swapped in a source file), `trusted-file-edited` (a change of a file in the `allowedFiles` of a proof producer rule), `policy-relaxed` (a config change that removes a kind from this key, moves `gate` from `all` to `new-only`, turns off `failOnFindings`, or removes the `sealed` flag of a config source), and `unique-constraint-removed` (a Prisma or Drizzle model that loses a unique constraint or a primary key and keeps its fields). The `guardrail-weakening` entry of `gate_outcomes` reports the result. When the CI security scan cannot compare every selected file, the gate fails. When `policy-relaxed` is armed and a config source that Fallow cannot read, such as an `npm:` extends target, can set one of these values, the gate also fails. The gate is independent of the audit verdict, and the review brief never applies it. Some kinds come from the `weakened-test` and `added-suppression` rules, so a rule set to `off` gives no signal for its kinds. A change can edit this key in its own config, so a CI job that must keep the gate on passes `--fail-on-weakening` on the command line. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.",
           "anyOf": [
             {
               "$ref": "#/$defs/FailOnWeakening"
@@ -6134,6 +6151,11 @@
           "description": "A change of the config relaxed a gate setting: it removed a kind from\n`audit.failOnWeakening`, moved `audit.gate` from `all` to `new-only`,\nturned off `audit.failOnFindings`, or removed the `sealed` flag of a\nconfig source.",
           "type": "string",
           "const": "policy-relaxed"
+        },
+        {
+          "description": "A Prisma or Drizzle model lost a unique constraint, while the model\nstill has the fields of that constraint.",
+          "type": "string",
+          "const": "unique-constraint-removed"
         }
       ]
     },

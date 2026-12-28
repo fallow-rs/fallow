@@ -895,6 +895,11 @@ incomparable scopes. A valid empty diff passes.
   that has severity `off`, or that a supplied diff does not have, still
   changes the end state, but gives no finding. A supplied diff
   (`--diff-file`, `--diff-stdin`) scopes only this diff-risk rule.
+  The same pass compares the unique constraints of the changed Prisma and
+  Drizzle files (`crates/engine/src/diff_risk/removed_uniques.rs`) and gives
+  `unique-constraint-removed` signals. They are not findings. A new migration
+  that drops an index starts a replay of the migrations in its folder, so the
+  pass also finds a dropped index that no schema file declares.
   The brief `weakening[]` signals for tests, thresholds and suppressions are
   a projection of these findings (`crates/cli/src/audit_weakening.rs`). Do not
   add a second detector there. The trusted-file scan in the same file gives one

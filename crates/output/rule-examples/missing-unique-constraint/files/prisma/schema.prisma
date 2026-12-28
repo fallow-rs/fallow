@@ -1,0 +1,9 @@
+datasource db {
+  provider = "postgresql"
+}
+
+model Subscription {
+  id     Int    @id @default(autoincrement())
+  userId String
+  planId String
+}

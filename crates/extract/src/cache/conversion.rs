@@ -249,6 +249,10 @@ fn restore(
         cached.test_signals.as_deref(),
         needs.contains(crate::ParseNeeds::TEST_SIGNALS),
     )?;
+    let checked_creates = decode_optional(
+        cached.checked_creates.as_deref(),
+        needs.contains(crate::ParseNeeds::CHECKED_CREATES),
+    )?;
     let complexity = decode_optional(
         cached.complexity.as_deref(),
         needs.contains(crate::ParseNeeds::COMPLEXITY),
@@ -266,6 +270,7 @@ fn restore(
     // Each reader owns its mutable lists and sparse groups. The store
     // retains the originals for other readers and the next save.
     let payload = Payload::clone(&cached.payload);
+    let module_flags = module_flags(&payload);
     Ok(crate::ModuleInfo {
         file_id,
         content_hash: cached.content_hash,
@@ -287,26 +292,9 @@ fn restore(
         security_facts,
         component_contracts,
         test_signals,
+        checked_creates,
         function_contracts,
-        module_flags: ModuleFlags::from_script(payload.jsx_runtime_from_config)
-            .with_value(ModuleFlags::HAS_CJS_EXPORTS, payload.has_cjs_exports)
-            .with_value(
-                ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
-                payload.has_angular_component_template_url,
-            )
-            .with_value(ModuleFlags::PARSE_PANICKED, payload.parse_panicked)
-            .with_value(
-                ModuleFlags::PARSE_NESTING_TOO_DEEP,
-                payload.parse_nesting_too_deep,
-            )
-            .with_value(
-                ModuleFlags::HAS_OPAQUE_MODULE_LOAD,
-                payload.has_opaque_module_load,
-            )
-            .with_value(
-                ModuleFlags::HAS_GENERATED_HEADER,
-                payload.has_generated_header,
-            ),
+        module_flags,
         parse_error_count: payload.parse_error_count,
         unused_import_bindings: payload.unused_import_bindings.into_vec(),
         type_referenced_import_bindings: payload.type_referenced_import_bindings.into_vec(),
@@ -337,6 +325,28 @@ fn restore(
         imported_call_sites: Arc::clone(&cached.imported_call_sites),
         import_binding_references: Arc::clone(&cached.import_binding_references),
     })
+}
+
+fn module_flags(payload: &Payload) -> ModuleFlags {
+    ModuleFlags::from_script(payload.jsx_runtime_from_config)
+        .with_value(ModuleFlags::HAS_CJS_EXPORTS, payload.has_cjs_exports)
+        .with_value(
+            ModuleFlags::HAS_ANGULAR_COMPONENT_TEMPLATE_URL,
+            payload.has_angular_component_template_url,
+        )
+        .with_value(ModuleFlags::PARSE_PANICKED, payload.parse_panicked)
+        .with_value(
+            ModuleFlags::PARSE_NESTING_TOO_DEEP,
+            payload.parse_nesting_too_deep,
+        )
+        .with_value(
+            ModuleFlags::HAS_OPAQUE_MODULE_LOAD,
+            payload.has_opaque_module_load,
+        )
+        .with_value(
+            ModuleFlags::HAS_GENERATED_HEADER,
+            payload.has_generated_header,
+        )
 }
 
 fn encode_block<T: Encode>(facts: Option<&T>) -> Box<[u8]> {
@@ -384,6 +394,9 @@ pub fn module_to_cached(
         test_signals: extracted
             .contains(crate::ParseNeeds::TEST_SIGNALS)
             .then(|| encode_block(module.test_signals.as_deref())),
+        checked_creates: extracted
+            .contains(crate::ParseNeeds::CHECKED_CREATES)
+            .then(|| encode_block(module.checked_creates.as_ref())),
         line_offsets: Arc::clone(&module.line_offsets),
         member_accesses: Arc::clone(&module.member_accesses),
         semantic_facts: share_nonempty(&module.semantic_facts),
