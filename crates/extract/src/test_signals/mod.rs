@@ -6,7 +6,7 @@ use fallow_types::results::LowSignalTestCategory;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, AwaitExpression, BinaryOperator,
     BindingPattern, CallExpression, Expression, FunctionBody, NewExpression, ObjectPropertyKind,
-    Program, UnaryOperator, VariableDeclaration,
+    Program, Statement, UnaryOperator, VariableDeclaration,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_span::GetSpan;
@@ -23,12 +23,13 @@ use integrity::{
     is_potentially_empty_for_each, is_property_assertion, is_same_file_helper_call, is_should_call,
     length_assignment_target, member_chain_has_should, mutated_collection_target,
     non_empty_guard_target, parse_expect_call, program_shadows_expect,
-    top_level_non_empty_array_vars,
+    top_level_non_empty_array_vars, uses_vitest_expect,
 };
 use queries::{
     QueryBindings, TestingLibraryImports, collect_file_query_bindings, is_throwing_query_call,
 };
 
+use inactive::{branch_placeholder, declared_test_functions, skips_its_tests, uses_other_runner};
 use names::{NameTree, Rows, TitleText};
 
 /// One match, before the names of all tests in the file are known.
@@ -100,7 +101,9 @@ pub fn collect(
         names: NameTree::new(),
         skipped_depth: 0,
         uncertain_depth: 0,
+        placeholders: FxHashSet::default(),
     };
+    collector.skipped_depth = u32::from(collector.skips_its_tests(&program.body));
     collector.visit_program(program);
     if collector.pending.is_empty() && collector.first_active_test.is_none() {
         return None;
@@ -142,6 +145,10 @@ fallow_types::flag_set! {
         HAS_OPAQUE_LOAD,
         HAS_TYPE_ASSERTIONS,
         SHADOWS_EXPECT,
+        /// The file imports from a runner in which a bare `test.skip()` does
+        /// not skip the other tests.
+        USES_OTHER_RUNNER,
+        USES_VITEST_EXPECT,
     }
 }
 
@@ -150,11 +157,14 @@ fallow_types::flag_set! {
         HAS_SUBTESTS,
         ADVANCES_TIMERS,
         EXPECT_SHADOWED,
+        EXPECT_TRACKS_PROMISES,
     }
 }
 
 struct FileFacts {
     flags: FileFactFlags,
+    /// Functions with the name of a test function that the file declares.
+    own_test_functions: FxHashSet<String>,
     assertion_helpers: FxHashSet<String>,
     /// Names that the file binds to a function double of its own, see
     /// [`is_function_double`].
@@ -222,8 +232,15 @@ fn collect_file_facts(program: &Program<'_>) -> FileFacts {
     if file_shadows_expect {
         flags.insert(FileFactFlags::SHADOWS_EXPECT);
     }
+    if uses_vitest_expect(program) {
+        flags.insert(FileFactFlags::USES_VITEST_EXPECT);
+    }
+    if uses_other_runner(program) {
+        flags.insert(FileFactFlags::USES_OTHER_RUNNER);
+    }
     FileFacts {
         flags,
+        own_test_functions: declared_test_functions(program),
         assertion_helpers: scanner.assertion_helpers,
         callback_doubles: scanner.callback_doubles,
         double_factories,
@@ -336,6 +353,18 @@ impl<'a> Visit<'a> for FileFactScanner<'_> {
 enum CallbackBody<'b, 'a> {
     Function(&'b FunctionBody<'a>),
     Arrow(&'b ArrowFunctionBody<'a>),
+}
+
+impl<'b, 'a> CallbackBody<'b, 'a> {
+    /// The statements of the body. Empty for an arrow function that returns
+    /// an expression.
+    fn statements(self) -> &'b [Statement<'a>] {
+        match self {
+            Self::Function(body) => &body.statements,
+            Self::Arrow(ArrowFunctionBody::FunctionBody(body)) => &body.statements,
+            Self::Arrow(_) => &[],
+        }
+    }
 }
 
 fn expr_function_has_direct_assertion(
@@ -787,6 +816,9 @@ struct FileCollector<'a> {
     /// around the current call. A test in them can register zero times,
     /// more than once, or out of source order.
     uncertain_depth: u32,
+    /// Start offsets of the empty tests that stand in for a suite, see
+    /// [`branch_placeholder`].
+    placeholders: FxHashSet<u32>,
 }
 
 impl<'a> FileCollector<'a> {
@@ -858,12 +890,21 @@ impl<'a> FileCollector<'a> {
             return;
         };
         let (line, col) = byte_offset_to_line_col(self.line_offsets, call.span.start);
-        self.first_active_test.get_or_insert((line, col));
+        let is_placeholder = self.placeholders.contains(&call.span.start);
+        if !is_placeholder {
+            self.first_active_test.get_or_insert((line, col));
+        }
 
         let title = extract_title(call);
         let mut title_path = self.suite_titles.clone();
         title_path.push(title);
 
+        if is_placeholder {
+            if let Some(table) = each.table() {
+                self.check_duplicate_table_rows(table, &title_path, call.span.start, false);
+            }
+            return;
+        }
         let is_empty_body = is_empty_callback_body(body);
         let mut analyzer = self.build_body_analyzer(body, params, context_param);
         match body {
@@ -936,6 +977,13 @@ impl<'a> FileCollector<'a> {
             || body_shadows_expect(body, params)
         {
             body_flags.insert(BodyFlags::EXPECT_SHADOWED);
+        }
+        if self
+            .file_facts
+            .flags
+            .contains(FileFactFlags::USES_VITEST_EXPECT)
+        {
+            body_flags.insert(BodyFlags::EXPECT_TRACKS_PROMISES);
         }
         TestBodyAnalyzer {
             source: self.source,
@@ -1047,13 +1095,38 @@ impl<'a> FileCollector<'a> {
             self.check_duplicate_table_rows(table, &title_path, call.span.start, true);
         }
         if let Some(body) = extract_callback(call) {
+            let skipped = u32::from(self.skips_its_tests(body.statements()));
+            self.skipped_depth += skipped;
             match body {
                 CallbackBody::Function(f) => self.visit_function_body(f),
                 CallbackBody::Arrow(a) => self.visit_arrow_function_body(a),
             }
+            self.skipped_depth -= skipped;
         }
         self.suite_titles.pop();
         self.names.close();
+    }
+
+    /// Whether `call` calls a function that the file declares, not a test
+    /// runner. A test of a runner has a title before its callback, so only a
+    /// call that starts with a function counts.
+    fn is_own_function_call(&self, call: &CallExpression<'_>) -> bool {
+        matches!(
+            call.callee.without_parentheses(),
+            Expression::Identifier(callee)
+                if self.file_facts.own_test_functions.contains(callee.name.as_str())
+        ) && matches!(
+            call.arguments.first(),
+            Some(Argument::ArrowFunctionExpression(_) | Argument::FunctionExpression(_))
+        )
+    }
+
+    fn skips_its_tests(&self, statements: &[Statement<'_>]) -> bool {
+        !self
+            .file_facts
+            .flags
+            .contains(FileFactFlags::USES_OTHER_RUNNER)
+            && skips_its_tests(statements)
     }
 
     fn is_subtest_call(&self, call: &CallExpression<'_>) -> bool {
@@ -1159,10 +1232,10 @@ impl<'a> Visit<'a> for FileCollector<'a> {
                 self.skipped_depth -= 1;
             }
             Some(TestOrSuiteKind::Suite { each }) => self.visit_suite(call, each),
-            Some(TestOrSuiteKind::Test { each }) => {
+            Some(TestOrSuiteKind::Test { each }) if !self.is_own_function_call(call) => {
                 self.analyze_test_call(call, each);
             }
-            None => {
+            Some(TestOrSuiteKind::Test { .. }) | None => {
                 // A test call that the rule does not read, such as
                 // `test.skipIf(cond)(title, fn)` or `test.for(rows)(title, fn)`,
                 // still registers an unknown number of tests.
@@ -1190,11 +1263,21 @@ impl<'a> Visit<'a> for FileCollector<'a> {
         visit_for_of_statement, walk_for_of_statement, ForOfStatement;
         visit_while_statement, walk_while_statement, WhileStatement;
         visit_do_while_statement, walk_do_while_statement, DoWhileStatement;
-        visit_if_statement, walk_if_statement, IfStatement;
         visit_switch_statement, walk_switch_statement, SwitchStatement;
         visit_conditional_expression, walk_conditional_expression, ConditionalExpression;
         visit_logical_expression, walk_logical_expression, LogicalExpression;
         visit_arrow_function_expression, walk_arrow_function_expression, ArrowFunctionExpression;
+    }
+
+    fn visit_if_statement(&mut self, node: &oxc_ast::ast::IfStatement<'a>) {
+        self.placeholders.extend(
+            std::iter::once(&node.consequent)
+                .chain(&node.alternate)
+                .filter_map(branch_placeholder),
+        );
+        self.uncertain_depth += 1;
+        walk::walk_if_statement(self, node);
+        self.uncertain_depth -= 1;
     }
 
     fn visit_function(
@@ -1472,6 +1555,8 @@ impl<'a> Visit<'a> for TestBodyAnalyzer<'a> {
                 self.assert_imports,
                 self.async_assert_imports,
                 expect_shadowed,
+                // A nested function can run after the end of the test.
+                self.nested_fn_depth == 0 && self.flags.contains(BodyFlags::EXPECT_TRACKS_PROMISES),
             )
         {
             self.discarded_result = Some(evidence);
@@ -1882,6 +1967,7 @@ impl<'a> Visit<'a> for LiteralSpans {
 }
 
 mod doubles;
+mod inactive;
 mod integrity;
 mod names;
 mod queries;

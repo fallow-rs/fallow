@@ -5,7 +5,7 @@ use crate::JsText;
 use oxc_ast::ast::{
     Argument, ArrayExpressionElement, ArrowFunctionBody, BinaryOperator, BindingPattern,
     CallExpression, Expression, ForStatement, ForStatementInit, FormalParameters, IfStatement,
-    Program, Statement, UnaryOperator,
+    ImportDeclaration, ImportDeclarationSpecifier, Program, Statement, UnaryOperator,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -36,7 +36,7 @@ pub(super) fn assertion_import_names(
         }
         for specifier in import.specifiers.iter().flatten() {
             let local = specifier.local().name.to_string();
-            if let oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
+            if let ImportDeclarationSpecifier::ImportSpecifier(named) = specifier {
                 let imported = named.imported.name().as_str();
                 if matches!(imported, "rejects" | "doesNotReject") {
                     async_names.insert(local.clone(), imported.to_string());
@@ -46,6 +46,43 @@ pub(super) fn assertion_import_names(
         }
     }
     (names, async_names)
+}
+
+/// Whether the `expect` of the file is the one of Vitest: the file imports a
+/// value from `vitest`, and no other module gives it a binding named `expect`.
+/// A type import does not show which runner runs the file.
+///
+/// Vitest tracks the promise of each async assertion that the test body makes.
+/// When the test does not await one, Vitest 4 awaits it at the end of the test,
+/// and Vitest 5 fails the test. So such an assertion cannot fail unseen.
+pub(super) fn uses_vitest_expect(program: &Program<'_>) -> bool {
+    let mut imports_vitest = false;
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        if import.source.value == "vitest" {
+            imports_vitest |= imports_a_value(import);
+        } else if import
+            .specifiers
+            .iter()
+            .flatten()
+            .any(|specifier| specifier.local().name == "expect")
+        {
+            return false;
+        }
+    }
+    imports_vitest
+}
+
+fn imports_a_value(import: &ImportDeclaration<'_>) -> bool {
+    !import.import_kind.is_type()
+        && import.specifiers.iter().flatten().any(|specifier| {
+            !matches!(
+                specifier,
+                ImportDeclarationSpecifier::ImportSpecifier(named) if named.import_kind.is_type()
+            )
+        })
 }
 
 pub(super) fn is_expect_root_callee(callee: &Expression<'_>) -> bool {
@@ -253,12 +290,14 @@ pub(super) fn is_empty_callback_body(body: CallbackBody<'_, '_>) -> bool {
 }
 
 /// Detect a discarded assertion or unawaited async assertion in a statement
-/// expression inside a test body.
+/// expression inside a test body. `expect_tracks_promises` leaves out the
+/// unawaited `expect` promises, see [`uses_vitest_expect`].
 pub(super) fn detect_discarded_statement_result(
     expr: &Expression<'_>,
     assert_imports: &FxHashSet<String>,
     async_assert_imports: &FxHashMap<String, String>,
     expect_shadowed: bool,
+    expect_tracks_promises: bool,
 ) -> Option<String> {
     let inner = expr.without_parentheses();
     if let Expression::AwaitExpression(await_expr) = inner {
@@ -271,7 +310,10 @@ pub(super) fn detect_discarded_statement_result(
         return Some(evidence);
     }
     if let Expression::CallExpression(call) = inner {
-        if !expect_shadowed && let Some(evidence) = detect_unawaited_async_expect(call) {
+        if !expect_shadowed
+            && !expect_tracks_promises
+            && let Some(evidence) = detect_unawaited_async_expect(call)
+        {
             return Some(evidence);
         }
         if let Some(evidence) =
@@ -310,10 +352,62 @@ fn is_uncalled_matcher_property(prop: &str) -> bool {
         .is_some_and(u8::is_ascii_uppercase)
 }
 
+/// Whether an argument is a Chai `should` assertion, such as
+/// `expect(value.should.be.eql(1))`. It throws before `expect` runs, so the
+/// call needs no matcher.
+fn has_should_argument(call: &CallExpression<'_>) -> bool {
+    call.arguments
+        .iter()
+        .filter_map(Argument::as_expression)
+        .any(is_should_assertion)
+}
+
+/// Whether `expr` is a complete Chai `should` assertion: a chain through
+/// `should` that ends in a call, or in a property that asserts when it is read.
+fn is_should_assertion(expr: &Expression<'_>) -> bool {
+    let mut current = match expr.without_parentheses() {
+        Expression::CallExpression(call) => call.callee.without_parentheses(),
+        Expression::StaticMemberExpression(member)
+            if CHAI_PROPERTY_ASSERTIONS.contains(&member.property.name.as_str()) =>
+        {
+            member.object.without_parentheses()
+        }
+        _ => return false,
+    };
+    loop {
+        current = match current {
+            Expression::StaticMemberExpression(member) if member.property.name == "should" => {
+                return true;
+            }
+            Expression::StaticMemberExpression(member) => member.object.without_parentheses(),
+            Expression::CallExpression(call) => call.callee.without_parentheses(),
+            _ => return false,
+        };
+    }
+}
+
+/// The Chai properties that assert when a test reads them.
+const CHAI_PROPERTY_ASSERTIONS: &[&str] = &[
+    "ok",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "NaN",
+    "exist",
+    "empty",
+    "arguments",
+    "Arguments",
+    "extensible",
+    "sealed",
+    "frozen",
+    "finite",
+];
+
 fn detect_bare_expect_without_matcher(expr: &Expression<'_>) -> Option<String> {
     match expr {
         Expression::CallExpression(call) if is_expect_root_callee(&call.callee) => {
-            Some("expect() without matcher".to_string())
+            (!has_should_argument(call)).then(|| "expect() without matcher".to_string())
         }
         Expression::StaticMemberExpression(member) => {
             let mut props = vec![member.property.name.as_str()];
