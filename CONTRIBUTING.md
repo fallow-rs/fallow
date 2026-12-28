@@ -349,7 +349,7 @@ npm run generate:contracts:check
 - **Commit linting**: `npm run commitlint -- --last --verbose` uses the same rule set as CI
 - **Signed commits**: `git commit -S` (or `git commit -S -s` to add the sign-off too)
 - **Sign-off**: `git commit -s` (see [Developer Certificate of Origin](#developer-certificate-of-origin))
-- The pre-commit hook checks `cargo fmt`, and the pre-push hook runs `cargo clippy`
+- The pre-commit hook checks the format of the staged Rust files, and the pre-push hook runs `cargo fmt` and `cargo clippy`
 
 ## Developer Certificate of Origin
 

@@ -798,13 +798,30 @@ test("the API facade boundary also covers scripts, manifests and documentation",
   assert.deepEqual(matches.stdout.trim().split(/\r?\n/u).toSorted(), allowed.toSorted());
 });
 
-test("Miri cfg guard runs for commits and on every pull request", () => {
-  const preCommit = readFileSync("hk.pkl", "utf8");
+test("Miri cfg guard runs for pushes and on every pull request", () => {
+  const hooks = readFileSync("hk.pkl", "utf8");
+  const command = readFileSync("scripts/hook-cargo-fallow.sh", "utf8");
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   const manifest = readFileSync("Cargo.toml", "utf8");
   const job = /\n  cargo-fallow:\n[\s\S]*?(?=\n  [\w-]+:\n)/u.exec(ci)?.[0] ?? "";
 
-  assert.match(preCommit, /cargo fallow boundaries --fail-on-issues/u);
+  // `cargo fallow check` runs the boundary rules, unless the command selects
+  // other checks.
+  const prePush = /\["pre-push"\][\s\S]*$/u.exec(hooks)?.[0] ?? "";
+  assert.match(prePush, /sh scripts\/hook-cargo-fallow\.sh origin\/main upstream\/main/u);
+  const checks = command.match(/exec cargo fallow check .*/gu) ?? [];
+  assert.equal(checks.length, 2);
+  for (const check of checks) {
+    assert.match(check, /--fail-on-issues/u);
+    assert.doesNotMatch(check, /--(?:only|skip)\b/u);
+  }
+  // Without a `command` input, the action runs `cargo fallow check`.
+  assert.match(job, /uses: fallow-rs\/cargo-fallow@/u);
+  assert.doesNotMatch(job, /^\s+(?:command|args|fail-on-issues):/mu);
+  // A finding in the baseline does not fail the check. Only the complexity
+  // check can have accepted findings, so no boundary violation can hide.
+  const baseline = readJson("cargo-fallow-baseline.json");
+  assert.deepEqual([...new Set(baseline.findings.map(({ check }) => check))], ["complexity"]);
   assert.match(
     manifest,
     /rule = "miri-build-compiles"\nbuilds = \[\["test"\], \["test", "miri"\]\]/u,
@@ -819,6 +836,7 @@ test("file-size guard runs for commits and on every pull request", () => {
   const ci = readFileSync(".github/workflows/ci.yml", "utf8");
   const job = /\n  cargo-fallow:\n[\s\S]*?(?=\n  [\w-]+:\n)/u.exec(ci)?.[0] ?? "";
 
+  assert.match(preCommit, /staged\("scripts\/hook-file-size\.mjs"/u);
   assert.match(preCommit, /cargo fallow size --staged --fail-on-growth/u);
   // A path filter on the job would let a pull request skip the step.
   assert.doesNotMatch(job.split("steps:")[0], /^\s+if:/mu);

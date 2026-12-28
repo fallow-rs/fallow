@@ -9,16 +9,20 @@ local rustInputs = List(
   "**/*.rs",
   "**/Cargo.toml",
   "Cargo.lock",
-  "rust-toolchain.toml",
-  ".rustfmt.toml",
+  "**/rust-toolchain",
+  "**/rust-toolchain.toml",
+  "**/rustfmt.toml",
+  "**/.rustfmt.toml",
   ".clippy.toml",
+  ".cargo/config",
   ".cargo/config.toml"
 )
 
-local cargoFmt = new Step {
-  check = "cargo fmt --all -- --check"
-  fix = "cargo fmt --all"
-}
+// Run a script that reads only the staged content. Without Node.js, run the
+// command that checks the workspace. See
+// docs/development/quality-gates.md#staged-content.
+local function staged(script: String, command: String): String =
+  "if command -v node >/dev/null 2>&1; then node \(script); else \(command); fi"
 
 // A Rust step of the pre-push hook. The script skips the command when no pushed
 // commit changes a Rust input against main, for example for a release tag, and
@@ -53,9 +57,15 @@ local checks: Mapping<String, Hook> = new {
     // The git stash stack is shared by every worktree of this repository.
     stash = "none"
     steps {
-      ["cargo-fmt"] = (cargoFmt) { glob = rustInputs }
+      // The pre-push hook and CI run `cargo fmt` for the workspace.
+      ["cargo-fmt"] {
+        glob = rustInputs
+        check = staged("scripts/hook-cargo-fmt.mjs", "cargo fmt --all -- --check")
+        fix = "cargo fmt --all"
+      }
+      // The CI `typos` job checks every file.
       ["typos"] {
-        check = "if command -v typos >/dev/null 2>&1; then typos; else sh scripts/hook-tool-hint.sh typos; fi"
+        check = "sh scripts/hook-typos.sh"
       }
       // Block hidden and bidi unicode in staged text files. See
       // scripts/scan-hidden-unicode.py and SECURITY.md.
@@ -69,13 +79,6 @@ local checks: Mapping<String, Hook> = new {
       }
       ["comment-quality"] {
         check = "if command -v node >/dev/null 2>&1; then node scripts/check-comment-quality.mjs --staged; else sh scripts/hook-tool-hint.sh node; fi"
-      }
-      // The Miri CI job is path-filtered and can merge red. The cargo-fallow
-      // rule `miri-build-compiles` catches a cfg(test) path to a not(miri)
-      // item before it leaves this machine.
-      ["miri-cfg"] {
-        glob = List("**/*.rs")
-        check = "if command -v cargo-fallow >/dev/null 2>&1; then cargo fallow boundaries --fail-on-issues --quiet; else sh scripts/hook-tool-hint.sh cargo-fallow; fi"
       }
       // Miri isolation blocks file system calls. A test in a Miri crate that
       // calls the file system needs a `cfg_attr(miri, ignore ...)` mark.
@@ -100,10 +103,11 @@ local checks: Mapping<String, Hook> = new {
         check = "if command -v node >/dev/null 2>&1; then node scripts/check-tsconfig-reads.mjs; else sh scripts/hook-tool-hint.sh node; fi"
       }
       // A Rust file over 2000 lines must not grow. The step measures the
-      // staged blob. See docs/development/quality-gates.md#file-size.
+      // staged blob, and starts cargo-fallow only for a long file that grew.
+      // See docs/development/quality-gates.md#file-size.
       ["file-size"] {
         glob = List("**/*.rs")
-        check = "if command -v cargo-fallow >/dev/null 2>&1; then cargo fallow size --staged --fail-on-growth --quiet; else sh scripts/hook-tool-hint.sh cargo-fallow; fi"
+        check = staged("scripts/hook-file-size.mjs", "if command -v cargo-fallow >/dev/null 2>&1; then cargo fallow size --staged --fail-on-growth --quiet; else sh scripts/hook-tool-hint.sh cargo-fallow; fi")
       }
       // The same limit for .mjs and .ts files, through `fallow audit` and
       // health.maxFileLines. The audit reads the working tree, not the staged
@@ -158,7 +162,9 @@ local checks: Mapping<String, Hook> = new {
       ["cargo-clippy"] = rustPush("cargo clippy --workspace --all-targets -- -D warnings")
       // Same command as the required "Rust Structure" CI job: unused
       // dependencies and files, visibility, crate boundaries, complexity and
-      // duplication, and the file-growth gate against the base branch. See
+      // duplication, and the file-growth gate against the base branch. The
+      // boundary rule `miri-build-compiles` finds a cfg(test) path to a
+      // not(miri) item, which the path-filtered Miri CI job can miss. See
       // docs/development/quality-gates.md#rust-structure.
       ["cargo-fallow"] = rustPush("sh scripts/hook-cargo-fallow.sh origin/main upstream/main")
       // Same rule as the "File length" step of the CI "Fallow Self Analysis"

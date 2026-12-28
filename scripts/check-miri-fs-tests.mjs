@@ -33,7 +33,6 @@ const FN_ITEM = /^fn\s+([A-Za-z_]\w*)/;
 const TEST_ATTRIBUTE = /^#\[\s*test\s*\]$/;
 const IGNORE_ATTRIBUTE = /^#\[\s*(?:ignore\b|cfg_attr\s*\(\s*miri\s*,\s*ignore\b)/;
 const PATH_ATTRIBUTE = /^#\[\s*path\s*=\s*"([^"]+)"\s*\]$/;
-const WORD_CHAR = /\w/;
 
 /**
  * Returns the package names that the Miri job in the CI workflow tests.
@@ -162,18 +161,20 @@ const endItem = (state) => {
 };
 
 const PUNCTUATION = { "{": openScope, "}": closeScope, ";": endItem };
-const ATTRIBUTE_START = /^#!?\[/;
+// The only places where the scan state can change.
+const TOKEN = /#!?\[|[{};]|\b(?:mod|fn)\b/g;
 
 const step = (state, index) => {
   const char = state.code[index];
-  if (char === "#" && ATTRIBUTE_START.test(state.code.slice(index, index + 3))) {
-    return readAttribute(state, index);
-  }
-  if (WORD_CHAR.test(char) && !WORD_CHAR.test(state.code[index - 1] ?? "")) {
-    return readWord(state, index);
-  }
-  PUNCTUATION[char]?.(state, index);
+  if (char === "#") return readAttribute(state, index);
+  if (PUNCTUATION[char] === undefined) return readWord(state, index);
+  PUNCTUATION[char](state, index);
   return index + 1;
+};
+
+const nextToken = (code, from) => {
+  TOKEN.lastIndex = from;
+  return TOKEN.exec(code)?.index ?? null;
 };
 
 /**
@@ -196,8 +197,8 @@ export const scanFile = (source) => {
     armedFn: null,
     armedModule: null,
   };
-  let index = 0;
-  while (index < code.length) index = step(state, index);
+  let index = nextToken(code, 0);
+  while (index !== null) index = nextToken(code, step(state, index));
   return { tests: state.tests, children: state.children, fileGated: state.fileGated };
 };
 

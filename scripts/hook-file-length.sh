@@ -20,19 +20,22 @@ skip() {
   exit 0
 }
 
-# Prefer the binary of this checkout. An installed fallow is the fallback, but
-# only with the major version of this repository, because another major version
-# can reject the config files of this repository.
-fallow="${CARGO_TARGET_DIR:-target}/debug/fallow"
-if [ ! -x "$fallow" ]; then
-  command -v fallow >/dev/null 2>&1 || skip "no fallow binary"
-  needed=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([0-9]*\)\..*/\1/p' Cargo.toml)
-  installed=$(fallow --version 2>/dev/null | sed -n 's/^fallow \([0-9][^ ]*\).*/\1/p' | head -n 1) || installed=
-  if [ -z "$needed" ] || [ "${installed%%.*}" != "$needed" ]; then
-    skip "the installed fallow has version ${installed:-unknown}, and this repository needs version ${needed:-unknown}.x"
+# Set `fallow` to a usable binary, or skip the check.
+find_fallow() {
+  # Prefer the binary of this checkout. An installed fallow is the fallback, but
+  # only with the major version of this repository, because another major version
+  # can reject the config files of this repository.
+  fallow="${CARGO_TARGET_DIR:-target}/debug/fallow"
+  if [ ! -x "$fallow" ]; then
+    command -v fallow >/dev/null 2>&1 || skip "no fallow binary"
+    needed=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([0-9]*\)\..*/\1/p' Cargo.toml)
+    installed=$(fallow --version 2>/dev/null | sed -n 's/^fallow \([0-9][^ ]*\).*/\1/p' | head -n 1) || installed=
+    if [ -z "$needed" ] || [ "${installed%%.*}" != "$needed" ]; then
+      skip "the installed fallow has version ${installed:-unknown}, and this repository needs version ${needed:-unknown}.x"
+    fi
+    fallow=fallow
   fi
-  fallow=fallow
-fi
+}
 
 # `fallow audit` of version 4.0.1 or older reads the base files at the commit
 # that `--base` names. When the base branch removed lines from a long file
@@ -43,6 +46,12 @@ fi
 for base in "$@"; do
   if git rev-parse --verify --quiet "${base}^{commit}" >/dev/null 2>&1; then
     merge_base=$(git merge-base HEAD "$base" 2>/dev/null) || merge_base=$base
+    # Most changes have no long file, and the audit takes some seconds. When the
+    # list cannot be made, the audit runs.
+    if long=$(node "${0%/*}/changed-long-files.mjs" "$merge_base" 2>/dev/null) && [ -z "$long" ]; then
+      exit 0
+    fi
+    find_fallow
     exec "$fallow" audit --config scripts/fallow-file-length.json --base "$merge_base" --no-css --quiet
   fi
 done

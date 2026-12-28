@@ -10,6 +10,9 @@ const CFG_ATTRIBUTE = /#\[\s*cfg\s*\(([^\]]*)\)\s*\]/g;
 const TEST_ITEM =
   /^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|const|unsafe)\s+)*(?:mod|fn|impl)\b/;
 const MOD_DECLARATION = /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/g;
+// Blanked literals cannot make a declaration, but a blanked comment can: the
+// comment in `mod /* note */ name;` becomes spaces.
+const MAYBE_MOD_DECLARATION = /\bmod(?:\s|\/[/*])/;
 const PATH_ATTRIBUTE = /#\[\s*path\s*=\s*"([^"]+)"\s*\]/;
 
 const splitArguments = (text) => {
@@ -56,12 +59,11 @@ const hasTestCfg = (attributes) =>
 
 const closingBrace = (code, open) => {
   let depth = 0;
-  for (let index = open; index < code.length; index += 1) {
-    if (code[index] === "{") depth += 1;
-    if (code[index] === "}") {
-      depth -= 1;
-      if (depth === 0) return index + 1;
-    }
+  const brace = /[{}]/g;
+  brace.lastIndex = open;
+  for (let match = brace.exec(code); match !== null; match = brace.exec(code)) {
+    depth += match[0] === "{" ? 1 : -1;
+    if (depth === 0) return match.index + 1;
   }
   return code.length;
 };
@@ -95,6 +97,7 @@ export const inRegions = (regions, offset) =>
  * it is inside a `#[cfg(test)]` item.
  */
 export const moduleDeclarations = (source) => {
+  if (!MAYBE_MOD_DECLARATION.test(source)) return [];
   const code = stripLiterals(source);
   const regions = testRegions(code);
   return [...code.matchAll(MOD_DECLARATION)].map((match) => {

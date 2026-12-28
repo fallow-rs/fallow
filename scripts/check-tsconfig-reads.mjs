@@ -45,6 +45,7 @@ const isWholeLiteral = (source, code, start, end) =>
  * marker, does not count.
  */
 export const findTsconfigReads = (source) => {
+  if (!source.includes("compilerOptions")) return [];
   const code = stripLiterals(source);
   const withoutComments = stripComments(source);
   const regions = testRegions(code);

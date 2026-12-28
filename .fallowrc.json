@@ -17,7 +17,7 @@
     "tests/coverage-producer-corpus/**",
     "tests/semantic-clone-corpus/**"
   ],
-  "ignoreBinaries": ["getconf"],
+  "ignoreBinaries": ["getconf", "rustfmt"],
   "ignoreDependencies": [
     "@fallow-cli/fallow-node-*",
     "@types/trusted-types",

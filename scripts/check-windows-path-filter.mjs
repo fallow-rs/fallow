@@ -4,11 +4,11 @@
 // every file in CI. This check applies the same rules to the staged files, or
 // to every file when ci.yml is staged, so a gap shows before the push. It
 // reads the index, not the working tree.
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { runCliMain } from "./cli-main.mjs";
+import { gitReader, pathList, readBlobs, stagedChanges } from "./lib/staged.mjs";
 import {
   hasWindowsSpecificCode,
   manifestOf,
@@ -21,28 +21,6 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CI_WORKFLOW = ".github/workflows/ci.yml";
 
-const gitReader =
-  (root) =>
-  (args, input = "") =>
-    execFileSync("git", args, { cwd: root, input, maxBuffer: 1 << 30 });
-
-const pathList = (output) => output.toString("utf8").split("\0").filter(Boolean);
-
-/** Returns the text of each object name in `names`, in order. */
-const readBlobs = (git, names) => {
-  if (names.length === 0) return [];
-  const output = git(["cat-file", "--batch"], `${names.join("\n")}\n`);
-  let offset = 0;
-  return names.map((name) => {
-    const headerEnd = output.indexOf(10, offset);
-    const size = Number(output.subarray(offset, headerEnd).toString("utf8").split(" ")[2]);
-    if (!Number.isInteger(size)) throw new Error(`git has no blob for ${name}`);
-    const start = headerEnd + 1;
-    offset = start + size + 1;
-    return output.subarray(start, start + size).toString("utf8");
-  });
-};
-
 const isCrateSource = (file) => file.startsWith("crates/") && file.endsWith(".rs");
 
 /** Returns one message for each rule that the index of `root` breaks. */
@@ -50,7 +28,9 @@ export const findFilterGaps = (root) => {
   const git = gitReader(root);
   const [workflow] = readBlobs(git, [`:${CI_WORKFLOW}`]);
   const filterPaths = windowsFilterPaths(workflow);
-  const staged = pathList(git(["diff", "--cached", "--name-only", "--diff-filter=d", "-z"]));
+  const staged = stagedChanges(git)
+    .filter(({ mode }) => mode !== null)
+    .map((change) => change.path);
   // A staged workflow can remove a filter entry or a linted crate, which
   // affects files that the commit does not change.
   const candidates = staged.includes(CI_WORKFLOW)

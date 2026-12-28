@@ -50,7 +50,10 @@ fn main() -> io::Result<()> {
         return Ok(());
     }
     if matches!(mode.as_str(), "env" | "env-wire") {
-        assert_eq!(std::env::var("CARGO_PKG_NAME").as_deref(), Ok("fallow-process"));
+        assert_eq!(
+            std::env::var("CARGO_PKG_NAME").as_deref(),
+            Ok("fallow-process")
+        );
         assert!(std::env::var_os("CARGO_PKG_VERSION_MAJOR").is_some());
         assert!(std::env::var_os("CARGO_PKG_VERSION_MINOR").is_some());
         for key in ["CARGO_PKG_VERSION", "CARGO_MANIFEST_DIR", "PATH"] {

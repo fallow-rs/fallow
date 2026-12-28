@@ -6,7 +6,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,30 +91,54 @@ test("the pre-push hook checks JavaScript files without a staged file", () => {
   const prePush = /\n {2}\["pre-push"\] \{[\s\S]*?\n {2}\}/u.exec(hooks)?.[0] ?? "";
   assert.match(prePush, /sh scripts\/hook-js-lint\.sh --all/u);
 
-  // A stub npm records its arguments, so the test does not depend on the
-  // format state of the checkout. The directory has no git repository and no
-  // staged file, so only the --all mode reaches npm.
+  // A stub node records its arguments, so the test does not depend on the
+  // format state of the checkout. The directory has no staged file, so
+  // only the --all mode starts the checks.
   const dir = mkdtempSync(join(tmpdir(), "hook-js-lint-"));
   try {
     mkdirSync(join(dir, "node_modules"));
     mkdirSync(join(dir, "bin"));
     const calls = join(dir, "calls");
-    const stub = join(dir, "bin", "npm");
-    writeFileSync(stub, `#!/bin/sh\necho "$*" >> "${calls}"\n`);
+    const stub = join(dir, "bin", "node");
+    writeFileSync(
+      stub,
+      `#!/bin/sh\n[ "$1" = --run ] || exec "${process.execPath}" "$@"\necho "$*" >> "${calls}"\necho "out $2"\n[ "$2" != "$FAILS" ]\n`,
+    );
     chmodSync(stub, 0o755);
-    const run = (args) =>
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+    );
+    const run = (args, fails = "") =>
       spawnSync("sh", [join(repoRoot, "scripts/hook-js-lint.sh"), ...args], {
         cwd: dir,
-        env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+        env: {
+          ...env,
+          FAILS: fails,
+          PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+          TMPDIR: dir,
+        },
         encoding: "utf8",
       });
 
     const all = run(["--all"]);
     assert.equal(all.status, 0, all.stderr);
-    assert.equal(readFileSync(calls, "utf8"), "run --silent lint:js\nrun --silent fmt:js:check\n");
+    // The two checks run at the same time, so their order can differ.
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n").toSorted(), [
+      "--run fmt:js:check",
+      "--run lint:js",
+    ]);
+    for (const script of ["lint:js", "fmt:js:check"]) {
+      const failed = run(["--all"], script);
+      assert.equal(failed.status, 1, script);
+      assert.match(failed.stdout, /out lint:js\nout fmt:js:check\n/u);
+    }
+    assert.deepEqual(readdirSync(dir).toSorted(), ["bin", "calls", "node_modules"]);
 
     rmSync(calls);
-    run([]);
+    symlinkSync(join(repoRoot, "scripts"), join(dir, "scripts"));
+    assert.equal(spawnSync("git", ["init", "--quiet"], { cwd: dir, env }).status, 0);
+    const unstaged = run([]);
+    assert.equal(unstaged.status, 0, unstaged.stderr);
     assert.equal(existsSync(calls), false, "without --all, no staged file means no check");
   } finally {
     rmSync(dir, { recursive: true, force: true });
