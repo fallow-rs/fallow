@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use tempfile::tempdir;
 
-use super::{PROJECT_FALLOW_HANDLER_COMMAND, codex_project_handler_command};
+use super::{
+    PROJECT_FALLOW_HANDLER_COMMAND, codex_project_handler_command, desired_claude_settings,
+};
 use fallow_engine::stub_executable::write_stub_executable;
 
 /// Runs `handler` through `sh -c` from `cwd` with a stub gate script at
@@ -382,5 +384,29 @@ fn claude_handler_runs_the_script_of_the_physical_root() {
         real.to_string_lossy(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Users copy the settings block of the released skill page by hand. It must
+/// hold the same handler as the install writes.
+#[test]
+fn documented_claude_handler_matches_the_installed_handler() {
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the crate folder");
+    let page = std::fs::read_to_string(
+        Path::new(&manifest_dir).join("../../npm/fallow/skills/fallow/references/patterns.md"),
+    )
+    .unwrap();
+    let block = page
+        .split_once("### `.claude/settings.json`")
+        .and_then(|(_, rest)| rest.split_once("```json"))
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(block, _)| block)
+        .expect("the page has a settings block");
+    let documented: serde_json::Value = serde_json::from_str(block).unwrap();
+
+    assert_eq!(documented, desired_claude_settings(false).unwrap());
+    assert_eq!(
+        documented["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        PROJECT_FALLOW_HANDLER_COMMAND
     );
 }

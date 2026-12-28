@@ -13,9 +13,10 @@ use fallow_engine::stub_executable::write_stub_executable;
 
 const STUB_FALLOW: &str = "#!/bin/sh\n\
 if [ \"$1\" = \"hooks\" ]; then exit 2; fi\n\
-if [ \"$1\" = \"--version\" ]; then echo 'fallow 9.0.0'; \
+if [ \"$1\" = \"--version\" ]; then echo \"fallow ${FALLOW_STUB_VERSION:-9.0.0}\"; \
 if [ -n \"$FALLOW_STUB_VERSION_TAIL\" ]; then echo \"$FALLOW_STUB_VERSION_TAIL\"; fi; exit 0; fi\n\
 pwd -P >> \"$FALLOW_STUB_LOG\"\n\
+case \" $* \" in *' --staged '*) echo index ;; *) echo tree ;; esac >> \"$FALLOW_STUB_LOG.views\"\n\
 if [ -f .stub-error ]; then echo '{\"error\":true,\"message\":\"stub\"}'; exit 2; fi\n\
 if [ -f .stub-pass-report ]; then cat .stub-pass-report; exit 0; fi\n\
 if [ -f .stub-report ]; then cat .stub-report; exit \"${FALLOW_STUB_STATUS:-1}\"; fi\n\
@@ -116,6 +117,9 @@ struct GateRun {
     output: Output,
     /// The directory of each `audit` call, in call order.
     audit_dirs: Vec<PathBuf>,
+    /// The content of each `audit` call, in call order: `index` with
+    /// `--staged`, else `tree`.
+    audit_views: Vec<String>,
 }
 
 /// Runs `script` in bash from `process_dir`, the way a handler starts it.
@@ -208,7 +212,16 @@ fn run_gate_with_shell(
         .lines()
         .map(PathBuf::from)
         .collect();
-    GateRun { output, audit_dirs }
+    let audit_views = std::fs::read_to_string(stub.path().join("audit-dir.log.views"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    GateRun {
+        output,
+        audit_dirs,
+        audit_views,
+    }
 }
 
 fn commit_payload(cwd: &Path) -> serde_json::Value {
@@ -1232,6 +1245,11 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
         (
             "--git-dir and --work-tree",
             "git --git-dir=../../wt-c/.git --work-tree=../../wt-c commit".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "-C with a glued redirection",
+            "git -C ../../wt-c push>/dev/null".to_owned(),
             vec![a, c],
         ),
         (
@@ -2817,3 +2835,132 @@ fn gate_keeps_drive_like_paths_relative_on_posix() {
 
 #[path = "setup_hooks_grok_tests.rs"]
 mod grok;
+
+/// A repository with a gate, where `a.txt` has other content in the index than
+/// in the work tree.
+fn repo_with_a_stale_index() -> (TempDir, PathBuf, PathBuf) {
+    let (tmp, root) = spaced_root();
+    let repo = root.join("repo");
+    init_repo(&repo);
+    let gate = install_gate(&repo, ".claude");
+    std::fs::write(repo.join("a.txt"), "staged\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    std::fs::write(repo.join("a.txt"), "corrected\n").unwrap();
+    (tmp, repo, gate)
+}
+
+/// `git commit` records the index, so the gate audits the index when it
+/// differs from the work tree. A form that takes content from the work tree
+/// keeps the audit of the work tree. A push, a program that the gate does not
+/// know, and a change of the index in a loop or in the message add the audit of
+/// the work tree.
+#[test]
+fn gate_audits_the_index_when_it_differs_from_the_work_tree() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, repo, gate) = repo_with_a_stale_index();
+    let message = "\"$(cat <<'EOF'\nfix: don't add `x` (git add -A)\n\nBody\nEOF\n)\"";
+    let index = ["index"].as_slice();
+    let tree = ["tree"].as_slice();
+    let both = ["tree", "index"].as_slice();
+    let cases: Vec<(String, &[&str])> = vec![
+        ("git commit -m x".to_owned(), index),
+        (format!("git commit -m {message} 2>&1 | tail -3"), index),
+        (
+            "git status && git commit --amend -m \"add a\"".to_owned(),
+            index,
+        ),
+        ("git -c user.name='A B' commit -sm x>log".to_owned(), index),
+        ("git commit -F - <<'EOF'\ngit add\nEOF".to_owned(), index),
+        ("git commit -m x --".to_owned(), index),
+        (
+            "git diff-index --cached --quiet HEAD -- || git commit -m x".to_owned(),
+            index,
+        ),
+        ("git commit -a -m x".to_owned(), tree),
+        ("git commit --all -m x".to_owned(), tree),
+        ("git commit -sam x".to_owned(), tree),
+        ("git commit -m\"$(date)\" -a".to_owned(), tree),
+        ("git commit -m x a.txt".to_owned(), tree),
+        ("git commit -m x -- a.txt".to_owned(), tree),
+        ("git commit &>log -am x".to_owned(), tree),
+        ("git commit -m \"123\">log -a".to_owned(), tree),
+        ("git commit -m \"x\"$ARGS".to_owned(), tree),
+        ("git commit $ARGS -m x".to_owned(), tree),
+        (format!("git add -A && git commit -m {message}"), tree),
+        ("git commit -m \"$(git add -A; echo x)\"".to_owned(), tree),
+        ("GIT_INDEX_FILE=i git commit -m x".to_owned(), tree),
+        ("sh -c 'git add -A && git commit -m x'".to_owned(), tree),
+        ("git push".to_owned(), tree),
+        ("git commit -m x && git push".to_owned(), both),
+        ("npm test && git commit -m x".to_owned(), both),
+        (
+            "until git commit -m x; do git add -A; done".to_owned(),
+            both,
+        ),
+        (
+            "git commit -F - <<EOF\n$(git add -A)x\nEOF".to_owned(),
+            both,
+        ),
+        (
+            "git commit -m x && sh -c 'git commit -am y'".to_owned(),
+            both,
+        ),
+    ];
+    let run = |command: &str, env: &[(&str, &str)]| {
+        run_gate_with_env(
+            &gate,
+            &repo,
+            &repo.join("home"),
+            &command_payload(&repo, command),
+            env,
+        )
+    };
+    for (command, expected) in &cases {
+        let result = run(command, &[]);
+        assert_eq!(&result.audit_views, expected, "{command:?}");
+        assert_eq!(result.output.status.code(), Some(0), "{command:?}");
+    }
+
+    let old = run("git commit -m x", &[("FALLOW_STUB_VERSION", "3.42.0")]);
+    assert_eq!(old.audit_views, ["tree"], "a fallow without --staged");
+    assert!(
+        String::from_utf8_lossy(&old.output.stderr).contains("cannot audit the staged content")
+    );
+
+    git(&repo, &["add", "a.txt"]);
+    let same = run("git commit -m x", &[]);
+    assert_eq!(same.audit_views, ["tree"], "the index equals the work tree");
+}
+
+/// The finding of a staged audit can be absent from the file on disk, so the
+/// block message tells the reader to stage the correction.
+#[test]
+fn gate_block_message_names_the_staged_content() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, repo, gate) = repo_with_a_stale_index();
+    std::fs::write(repo.join(STUB_FAIL_MARKER), "").unwrap();
+    for (command, output, named) in [
+        ("git commit -m x", "", true),
+        ("git commit -m x", "json", true),
+        ("git commit -a -m x", "", false),
+    ] {
+        let run = run_gate_with_env(
+            &gate,
+            &repo,
+            &repo.join("home"),
+            &command_payload(&repo, command),
+            &[("FALLOW_GATE_OUTPUT", output)],
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(2), "{command}: {stderr}");
+        assert_eq!(
+            stderr.contains("Run git add for each corrected file"),
+            named,
+            "{command}: {stderr}"
+        );
+    }
+}
