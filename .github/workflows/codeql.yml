@@ -3,7 +3,7 @@ name: CodeQL
 # Static analysis for the Rust crates, the JavaScript and TypeScript tools and
 # the workflows. It runs on GitHub-hosted runners, so it costs no paid minutes.
 # The Analyze checks are not required checks, and findings show as code
-# scanning alerts. The Rust analysis takes about 20 minutes, longer than CI on
+# scanning alerts. The Rust analysis takes 50 to 75 minutes, longer than CI on
 # most pull requests, so it runs on pushes to main and on the schedule. A pull
 # request analyzes Rust only when it changes the CodeQL configuration. A Rust
 # alert then shows after the next analyzed push to main.
@@ -52,7 +52,7 @@ jobs:
     name: Analyze (${{ matrix.language }})
     needs: changes
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
       security-events: write

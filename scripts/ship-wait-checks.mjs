@@ -181,7 +181,7 @@ Options:
                           if it contains the given commit (--commit only).
   --follow-main           The same as --follow ${DEFAULT_BRANCH}.
   --interval <seconds>    The time between two reads (default: 30).
-  --timeout <minutes>     The maximum wait (default: 60). With
+  --timeout <minutes>     The maximum wait (default: 150). With
                           --follow, the maximum wait for all commits.
   --error-window <seconds>
                           The maximum time of failed reads in a row
@@ -1247,7 +1247,7 @@ const parseOptions = (argv) => {
       follow: { type: "string" },
       "follow-main": { type: "boolean", default: false },
       interval: { type: "string", default: "30" },
-      timeout: { type: "string", default: "60" },
+      timeout: { type: "string", default: "150" },
       "error-window": { type: "string", default: String(READ_ERROR_WINDOW_SECONDS) },
       help: { type: "boolean", short: "h", default: false },
     },
