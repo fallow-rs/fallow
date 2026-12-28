@@ -1190,8 +1190,8 @@ mod tests {
         assert!(is_file_level_only(
             section_suppress_rule("Unused files").unwrap()
         ));
-        // duplicate-export is file-level-only (issue #1820 review note): its
-        // detector consumes only file-level suppression.
+        // The registry keeps duplicate-export file-level-only, so the footer
+        // gives the form that hides the finding with one comment.
         assert!(is_file_level_only(
             section_suppress_rule("Duplicate exports").unwrap()
         ));

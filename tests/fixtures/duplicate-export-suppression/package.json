@@ -1,0 +1,6 @@
+{
+  "name": "duplicate-export-suppression",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

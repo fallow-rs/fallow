@@ -16,8 +16,8 @@ use crate::graph::{
 };
 use crate::resolve::{has_react_native_plugin, platform_family_key};
 use crate::results::{
-    DuplicateExport, DuplicateLocation, ExportUsage, PrivateTypeLeak, ReferenceLocation,
-    StaleSuppression, SuppressionOrigin, UnusedExport,
+    DuplicateExport, ExportUsage, PrivateTypeLeak, ReferenceLocation, StaleSuppression,
+    SuppressionOrigin, UnusedExport,
 };
 use crate::suppress::{Rule, SuppressionContext};
 
@@ -34,6 +34,9 @@ mod cjs;
 #[path = "unused_exports_condition_targets.rs"]
 mod condition_targets;
 use condition_targets::ConditionTargetFamilies;
+#[path = "unused_exports_duplicate_locations.rs"]
+mod duplicate_locations;
+use duplicate_locations::{DuplicateReport, reported_duplicate_locations};
 #[path = "unused_exports_declaration_siblings.rs"]
 mod declaration_siblings;
 use declaration_siblings::{
@@ -1432,6 +1435,12 @@ pub(super) fn find_duplicate_exports_with_plugins(
         condition_families: &condition_families,
     };
 
+    let report = DuplicateReport {
+        graph,
+        line_offsets_by_file,
+        suppressions,
+    };
+
     let mut sorted_locations: Vec<_> = export_locations.into_iter().collect();
     sorted_locations.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -1442,8 +1451,7 @@ pub(super) fn find_duplicate_exports_with_plugins(
                 name,
                 locations,
                 &dynamic_re_export_sources,
-                graph,
-                line_offsets_by_file,
+                &report,
                 &collapse,
             )
         })
@@ -1620,17 +1628,17 @@ struct AlternativeFiles<'a> {
 /// Evaluate one same-name export group into an optional duplicate finding:
 /// strip re-export chain members, collapse Metro platform-extension families
 /// and the targets of each package `imports` entry (see [`AlternativeFiles`]),
-/// drop each manual mock whose own module is in the group,
-/// partition the remaining origins into importer-connected components, and
-/// collect the surviving locations.
+/// drop each manual mock whose own module is in the group, and collect the
+/// locations that the remaining origins report (see
+/// [`reported_duplicate_locations`]).
 fn evaluate_duplicate_export_group(
     name: String,
     locations: Vec<ExportEntry>,
     dynamic_re_export_sources: &DynamicReExportSources,
-    graph: &ModuleGraph,
-    line_offsets_by_file: &LineOffsetsMap<'_>,
+    report: &DuplicateReport<'_>,
     collapse: &AlternativeFiles<'_>,
 ) -> Option<DuplicateExport> {
+    let graph = report.graph;
     // One module that exports a name twice holds a TypeScript declaration
     // merge (`class C` plus `namespace C`), not a second origin.
     let mut seen_modules: FxHashSet<usize> = FxHashSet::default();
@@ -1675,22 +1683,7 @@ fn evaluate_duplicate_export_group(
         return None;
     }
 
-    // Partition independent entries into connected components where two
-    // entries are connected when they share a common importer. This prevents
-    // a cross-package member (e.g. a backend `class Label` that no frontend
-    // module imports) from inflating `value_modules` and defeating the
-    // value+type self-suppression check that should apply only to the
-    // frontend component.
-    let components = partition_by_common_importer(&independent_entries, &name, graph);
-
-    let mut surviving_locations: Vec<DuplicateLocation> = Vec::new();
-    for component_indices in components {
-        surviving_locations.extend(component_duplicate_locations(
-            &component_indices,
-            &independent_entries,
-            line_offsets_by_file,
-        ));
-    }
+    let surviving_locations = reported_duplicate_locations(independent_entries, &name, report);
 
     if surviving_locations.len() <= 1 {
         return None;
@@ -1831,51 +1824,6 @@ fn is_re_export_chain_member(
         .get(&entry.module_idx)
         .and_then(|exports| exports.get(export_name))
         .is_some_and(|sources| sources.iter().any(|source| group_modules.contains(source)))
-}
-
-/// Resolve one importer-connected component into the duplicate locations it
-/// contributes, dropping unrelated singletons and the TypeScript value+type
-/// self-pair (a runtime value re-declared alongside its type alias).
-fn component_duplicate_locations(
-    component_indices: &[usize],
-    independent_entries: &[ExportEntry],
-    line_offsets_by_file: &LineOffsetsMap<'_>,
-) -> Vec<DuplicateLocation> {
-    if component_indices.len() <= 1 {
-        // A singleton component shares no importer with any sibling; it is an
-        // unrelated leaf and must be dropped.
-        return Vec::new();
-    }
-
-    // Value+type self-suppression: a single value export paired with a single
-    // type export in the same importer-connected component is the TypeScript
-    // pattern of re-declaring a runtime value alongside its type alias, not a
-    // genuine duplicate.
-    let value_count = component_indices
-        .iter()
-        .filter(|&&i| !independent_entries[i].is_type_only)
-        .count();
-    let type_count = component_indices
-        .iter()
-        .filter(|&&i| independent_entries[i].is_type_only)
-        .count();
-    if value_count == 1 && type_count == 1 {
-        return Vec::new();
-    }
-
-    component_indices
-        .iter()
-        .map(|&i| {
-            let e = &independent_entries[i];
-            let (line, col) =
-                byte_offset_to_line_col(line_offsets_by_file, e.file_id, e.span_start);
-            DuplicateLocation {
-                path: e.path.clone(),
-                line,
-                col,
-            }
-        })
-        .collect()
 }
 
 /// Collect usage counts for all exports in the module graph.
