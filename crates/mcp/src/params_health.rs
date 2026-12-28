@@ -171,10 +171,9 @@ pub struct HealthParams {
     pub trend: Option<bool>,
 
     /// Compare current metrics against this snapshot file instead of the newest
-    /// file in `.fallow/snapshots/`. Implies `trend`. With `group_by`, each group
-    /// is compared by key when the snapshot holds the same grouping. A
-    /// relative path resolves against the working directory of the MCP
-    /// server, so pass an absolute path. Passed through to `--trend-from`.
+    /// file in `.fallow/snapshots/`. Implies `trend`. The server resolves
+    /// relative paths against the project root. With `group_by`, Fallow
+    /// compares groups by key when the snapshot uses the same groups.
     pub trend_from: Option<String>,
 
     /// Analysis effort level. Controls the depth of analysis: "low" (fast, surface-level),

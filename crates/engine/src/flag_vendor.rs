@@ -107,17 +107,17 @@ impl VendorExport {
     ///
     /// # Errors
     ///
-    /// Returns an error that names the two keys.
+    /// Returns an error with the positions of both entries.
     pub fn check_key_prefix(&self, prefix: Option<&str>) -> Result<(), FlagStateError> {
-        let mut keys_by_name: FxHashMap<&str, &str> = FxHashMap::default();
-        for flag in &self.flags {
+        let mut positions = FxHashMap::default();
+        for (index, flag) in self.flags.iter().enumerate() {
             let key = flag.state.key.as_str();
             let name = code_name(key, prefix);
-            if let Some(first) = keys_by_name.insert(name, key) {
+            if let Some(first) = positions.insert(name, index + 1) {
                 return Err(FlagStateError::new(format!(
-                    "{} has the keys {first:?} and {key:?}, which both name the flag {name:?} after flags.vendorKeyPrefix {:?} is removed",
+                    "In {}, entries {first} and {} name the same flag after Fallow removes `flags.vendorKeyPrefix`.",
                     self.display_path,
-                    prefix.unwrap_or_default()
+                    index + 1
                 )));
             }
         }
@@ -184,12 +184,19 @@ fn display_path(path: &Path, root: &Path) -> String {
 fn parse_flag_state(bytes: &[u8], display_path: String) -> Result<VendorExport, FlagStateError> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| FlagStateError::new(format!("{display_path} is not UTF-8 text")))?;
-    let file: FlagStateFile = serde_json::from_str(text)
-        .map_err(|error| FlagStateError::new(format!("{display_path} is not valid: {error}")))?;
+    let file: FlagStateFile = serde_json::from_str(text).map_err(|error| {
+        // Serde can include a key or value. Keep only the category and position.
+        let message = error.to_string();
+        let reason = ["unknown variant", "unknown field"]
+            .into_iter()
+            .find(|kind| message.starts_with(kind))
+            .unwrap_or("the flag state is not valid");
+        let position = crate::saved_file::json_error_position(&error);
+        FlagStateError::new(format!("{display_path}: {reason} ({position})"))
+    })?;
     if file.schema_version != FLAG_STATE_SCHEMA_VERSION {
         return Err(FlagStateError::new(format!(
-            "{display_path} has schema_version {}, but this build reads schema_version {FLAG_STATE_SCHEMA_VERSION}",
-            file.schema_version
+            "{display_path} must use schema_version {FLAG_STATE_SCHEMA_VERSION}"
         )));
     }
     if file.source.trim().is_empty() {
@@ -199,13 +206,12 @@ fn parse_flag_state(bytes: &[u8], display_path: String) -> Result<VendorExport, 
     }
     if date_epoch(&file.exported_at).is_none() {
         return Err(FlagStateError::new(format!(
-            "{display_path} has exported_at {:?}, which does not start with a YYYY-MM-DD date",
-            file.exported_at
+            "In {display_path}, exported_at must start with a YYYY-MM-DD date"
         )));
     }
     let lines = key_lines(text);
     let mut seen: FxHashSet<&str> = FxHashSet::default();
-    for entry in &file.flags {
+    for (index, entry) in file.flags.iter().enumerate() {
         if entry.key.is_empty() {
             return Err(FlagStateError::new(format!(
                 "{display_path} has a flag with an empty key"
@@ -213,8 +219,8 @@ fn parse_flag_state(bytes: &[u8], display_path: String) -> Result<VendorExport, 
         }
         if !seen.insert(entry.key.as_str()) {
             return Err(FlagStateError::new(format!(
-                "{display_path} has the key {:?} more than one time",
-                entry.key
+                "In {display_path}, entry {} repeats a flag key",
+                index + 1
             )));
         }
     }
@@ -770,28 +776,29 @@ mod tests {
             ("not json", "is not valid"),
             (
                 r#"{"schema_version":2,"source":"x","exported_at":"2026-01-01","flags":[]}"#,
-                "schema_version 2",
+                "must use schema_version 1",
             ),
             (
-                r#"{"schema_version":1,"source":"x","exported_at":"yesterday","flags":[]}"#,
+                r#"{"schema_version":1,"source":"x","exported_at":"private-date","flags":[]}"#,
                 "YYYY-MM-DD",
             ),
             (
-                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"a","state":"paused"}]}"#,
+                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"a","state":"private-state"}]}"#,
                 "unknown variant",
             ),
             (
-                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"a","state":"on"},{"key":"a","state":"off"}]}"#,
-                "more than one time",
+                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"private-key","state":"on"},{"key":"private-key","state":"off"}]}"#,
+                "entry 2 repeats a flag key",
             ),
             (
-                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"a","state":"on","enabled":true}]}"#,
+                r#"{"schema_version":1,"source":"x","exported_at":"2026-01-01","flags":[{"key":"a","state":"on","private-field":true}]}"#,
                 "unknown field",
             ),
         ];
         for (input, expected) in cases {
             let error =
                 parse_flag_state(input.as_bytes(), "state.json".to_string()).expect_err(input);
+            assert!(!error.message.contains("private-"), "{}", error.message);
             assert!(
                 error.message.contains(expected),
                 "{input}: {}",
@@ -813,7 +820,7 @@ mod tests {
             .check_key_prefix(Some("app."))
             .expect_err("two keys name `checkout`");
         assert!(
-            error.message.contains(r#""checkout" and "app.checkout""#),
+            error.message.contains("entries 1 and 2") && !error.message.contains("checkout"),
             "{}",
             error.message
         );

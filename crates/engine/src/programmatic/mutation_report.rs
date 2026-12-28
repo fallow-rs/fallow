@@ -315,9 +315,9 @@ pub fn parse_saved_report(bytes: &[u8]) -> Result<SavedReport, fallow_output::Pr
         && kind != "mutation"
         && kind != "mutation-plan"
     {
-        return Err(report_input_error(format!(
-            "the file is a `{kind}` document, not a mutation report or plan"
-        )));
+        return Err(report_input_error(
+            "The file has an invalid document kind. Use the JSON output of `fallow mutation`.",
+        ));
     }
     report.validate_ids()?;
     Ok(report)
@@ -461,9 +461,9 @@ pub fn report_relative_path(file: &str) -> Result<&Path, fallow_output::Programm
             )
         })
     {
-        return Err(report_input_error(format!(
-            "the report path `{file}` is not inside the project root"
-        )));
+        return Err(report_input_error(
+            "The report path is not inside the project root.",
+        ));
     }
     Ok(relative)
 }

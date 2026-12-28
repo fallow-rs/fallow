@@ -43,18 +43,45 @@ task route too. A tool without `root`, such as `explain`, needs no roots.
 - `code_execute` reads the scope of its call from a task-local value. The
   server host of the snippet process checks the root of each host call,
   with the same missing-root rule.
-- `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns off the root check.
-- The root check does not cover `config` or `coverage`: a call can name a file
-  outside the roots. An error about such a file must not show its text.
-  `crates/mcp/src/outside_config.rs` replaces the error of a `config` outside
-  the roots and the project, for a direct call and for a host call. It keeps
-  the path and the position, or the name of the setting that is not valid. A
-  new error code that quotes only an argument of the call goes in
-  `ARGUMENT_CODES`. With `FALLOW_MCP_ALLOW_ANY_ROOT=1` it keeps the
-  error. The coverage reader of the engine has the same rule for a file
-  outside the project, on every surface.
+- The server uses the same resolved root for the scope check and config
+  discovery. It resolves symbolic links and `..` before it searches parent
+  directories.
+- `FALLOW_MCP_ALLOW_ANY_ROOT=1` lets the client select any project. The server
+  still checks input files and code configs. An explicit or discovered code
+  config must stay inside the client roots, or inside the project scope
+  when the server accepts any root.
 - The fix runner checks write access to each file in an approved fix plan.
   Use the CLI to save a baseline or snapshot.
+
+### Input files
+
+The client roots limit the choice of project. A client can supply a regular
+input file outside those roots. For example, a CI job can keep a baseline in
+a temporary directory. The server checks the target of each symbolic link.
+It refuses pipes, devices, sockets and other special files with
+`FALLOW_MCP_INPUT_NOT_A_FILE` before it starts a tool or a Code Mode host call.
+
+| Parameter | Base for a relative path | Accepted input |
+|---|---|---|
+| `config` | Server working directory | Config file |
+| `flag_state`, `churn_file`, `report`, `mutants`, `trend_from` | Project root | Regular file |
+| `baseline`, `regression_baseline`, `dead_code_baseline`, `health_baseline`, `duplication_baseline` | Project root | Regular file |
+| `type_aware_projects` | Project root | List of TypeScript config files |
+| `coverage` on `analyze` and `audit` | Project root | Coverage file or directory |
+| `coverage` on the `coverage` tool, `runtime_coverage` | Server working directory | Coverage file or directory |
+
+`coverage_root` maps paths in a coverage report. The fix and similar-code
+tools accept inline JSON objects for `plan` and `snapshot`. File selectors
+such as `file`, `files` and `paths` refer to project files.
+
+The flag state, churn and mutation readers report JSON errors by line and
+column. For a validation error, they identify the field or entry without
+the value. The coverage reader hides text from files outside the project.
+`crates/mcp/src/outside_config.rs` also hides config text outside both the
+client roots and the project. It keeps the path and position or the name
+of the invalid setting. List codes that quote only call arguments in
+`ARGUMENT_CODES`. With `FALLOW_MCP_ALLOW_ANY_ROOT=1`, the server keeps the
+original config error.
 
 ## Resources
 

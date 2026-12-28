@@ -1,5 +1,4 @@
-//! Confine the project root of a tool call, and the baseline files that a
-//! call saves.
+//! Check the project root and input files of each tool call.
 //!
 //! The CLI confines each file that it writes to the `--root` that it gets, to
 //! the Git work tree of that root, and to a few shared directories (the temp
@@ -21,13 +20,11 @@
 //! `FALLOW_MCP_ALLOW_ANY_ROOT=1` turns the root check off, for a user who
 //! analyzes a sibling directory on purpose.
 //!
-//! A save parameter (`save_baseline`, `save_regression_baseline`,
-//! `save_snapshot`) can name an existing file. The server refuses the call
-//! when that file is not a file that fallow saves, so a call cannot replace a
-//! source file or a manifest. This check stays on with the opt-out.
+//! An input file can reside outside the project. The server checks its type
+//! before dispatch, even when the caller can select any root.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,8 +40,8 @@ pub const ALLOW_ANY_ROOT_ENV: &str = "FALLOW_MCP_ALLOW_ANY_ROOT";
 pub const ROOT_OUTSIDE_SCOPE_CODE: &str = "FALLOW_MCP_ROOT_OUTSIDE_SCOPE";
 /// The `code` of a call refused because the client roots cannot be read.
 pub const ROOTS_UNAVAILABLE_CODE: &str = "FALLOW_MCP_CLIENT_ROOTS_UNAVAILABLE";
-/// The `code` of a refused save path.
-pub const SAVE_TARGET_CODE: &str = "FALLOW_MCP_SAVE_TARGET_NOT_FALLOW";
+/// The `code` for an input that does not resolve to a regular file.
+pub const INPUT_NOT_A_FILE_CODE: &str = "FALLOW_MCP_INPUT_NOT_A_FILE";
 
 /// The key of the roots request in `inputRequests` and `inputResponses`.
 pub const ROOTS_INPUT_KEY: &str = "fallow_client_roots";
@@ -57,11 +54,6 @@ const ROOTS_TIMEOUT: Duration = Duration::from_secs(10);
 /// server reads the list again after this time. The time also covers the
 /// retry rounds of one tool call on protocol `2026-07-28`.
 const UNNOTIFIED_ROOTS_TTL: Duration = Duration::from_secs(30);
-
-/// The largest existing save target that the server reads to classify it.
-/// A larger file is refused: no baseline or snapshot that fallow saves gets
-/// near this size.
-const MAX_CLASSIFIED_BYTES: u64 = 256 * 1024 * 1024;
 
 const ROOT_HELP: &str = "Add the directory as a root in the MCP client, or start the server \
                          with FALLOW_MCP_ALLOW_ANY_ROOT=1 to accept any root.";
@@ -86,10 +78,86 @@ impl Refusal {
     }
 }
 
-/// The tool parameters that save a file. The CLI resolves a relative path
-/// against its working directory, which is the working directory of the
-/// server.
-const SAVE_PARAMS: [&str; 3] = ["save_baseline", "save_regression_baseline", "save_snapshot"];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Input {
+    /// The CLI reader also accepts a stream.
+    File,
+    /// The reader checks the file and reports a missing path.
+    GuardedFile,
+    Coverage,
+}
+
+/// Each base matches the reader of the parameter. The standalone `coverage`
+/// tool passes its `coverage` argument to the runtime coverage reader.
+fn input_policy<'a>(
+    tool: &str,
+    param: &str,
+    root: &'a Path,
+    cwd: &'a Path,
+) -> Option<(&'a Path, Input)> {
+    match (tool, param) {
+        (_, "config") => Some((cwd, Input::GuardedFile)),
+        ("coverage", "coverage") | (_, "runtime_coverage") => Some((cwd, Input::Coverage)),
+        (_, "coverage") => Some((root, Input::Coverage)),
+        (_, "flag_state" | "churn_file" | "mutants") => Some((root, Input::File)),
+        (
+            _,
+            "report"
+            | "trend_from"
+            | "baseline"
+            | "regression_baseline"
+            | "dead_code_baseline"
+            | "health_baseline"
+            | "duplication_baseline"
+            | "type_aware_projects",
+        ) => Some((root, Input::GuardedFile)),
+        _ => None,
+    }
+}
+
+fn check_input_files(
+    tool: &str,
+    arguments: &Map<String, Value>,
+    root: &Path,
+    cwd: &Path,
+) -> Result<(), Refusal> {
+    for (param, value) in arguments {
+        let Some((base, kind)) = input_policy(tool, param, root, cwd) else {
+            continue;
+        };
+        let paths = value
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+        for path in paths.iter().filter_map(Value::as_str) {
+            let path = match param.as_str() {
+                "report" | "mutants" => path.trim(),
+                _ => path,
+            };
+            if path.is_empty() {
+                continue;
+            }
+            // Follow links without opening a device or waiting for a pipe.
+            let accepted = match std::fs::metadata(base.join(path)) {
+                Ok(meta) => meta.is_file() || (kind == Input::Coverage && meta.is_dir()),
+                Err(error) => {
+                    // Keep the reader's error for a missing file if it checks the file type.
+                    kind != Input::File && error.kind() == std::io::ErrorKind::NotFound
+                }
+            };
+            if !accepted {
+                return Err(Refusal {
+                    code: INPUT_NOT_A_FILE_CODE,
+                    message: format!("`{param}` does not name a regular file: `{path}`."),
+                    help: match kind {
+                        Input::File | Input::GuardedFile => "Pass the path to a regular file.",
+                        Input::Coverage => "Pass a coverage file or a coverage directory.",
+                    },
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
 /// The directories inside which a tool call may name its `root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,58 +207,43 @@ impl RootScope {
         }
     }
 
-    /// Check the `root` and the save parameters of one tool call. `cwd` is
-    /// the working directory of the server and of the CLI that it starts.
+    /// Check the project and the input files before a tool or host call runs.
     pub fn check_arguments(
         &self,
+        tool: &str,
         arguments: &Map<String, Value>,
         cwd: &Path,
     ) -> Result<(), Refusal> {
-        match arguments.get("root") {
-            None | Some(Value::Null) => self.check_root(".", cwd)?,
-            Some(Value::String(root)) => self.check_root(root, cwd)?,
-            // The tool rejects a root of another type when it parses its
-            // parameters.
-            Some(_) => {}
-        }
-        let root_arg = arguments
-            .get("root")
-            .and_then(Value::as_str)
-            .filter(|root| !root.is_empty())
-            .unwrap_or(".");
-        let explicit_config = arguments
-            .get("config")
-            .and_then(Value::as_str)
-            .filter(|cfg| !cfg.is_empty());
-        if let Some(config) = explicit_config {
-            if fallow_config::is_code_config_path(Path::new(config)) {
-                self.check_code_config(config, root_arg, cwd)?;
-            }
-        } else if let Ok(Some(discovered)) =
-            fallow_config::FallowConfig::try_find_config_path_with_trust(
-                &cwd.join(root_arg),
+        let text = |name: &str| {
+            arguments
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        };
+        let root = self.check_root(text("root").unwrap_or("."), cwd)?;
+        let config = match text("config") {
+            Some(path) => Some(PathBuf::from(path)),
+            None => fallow_config::FallowConfig::try_find_config_path_with_trust(
+                &root,
                 fallow_config::CodeConfigTrust::Allow,
             )
-            && fallow_config::is_code_config_path(&discovered)
-        {
-            self.check_code_config(&discovered.to_string_lossy(), root_arg, cwd)?;
+            .ok()
+            .flatten(),
+        };
+        if let Some(config) = config.filter(|path| fallow_config::is_code_config_path(path)) {
+            self.check_code_config(&config, &root, cwd)?;
         }
-        for param in SAVE_PARAMS {
-            if let Some(path) = arguments.get(param).and_then(Value::as_str) {
-                check_save_target(param, path, cwd)?;
-            }
-        }
-        Ok(())
+        check_input_files(tool, arguments, &root, cwd)
     }
 
     /// Refuse a code config (`fallow.config.{ts,mts,js,mjs}`) outside the
     /// allowed roots, even when `FALLOW_MCP_ALLOW_ANY_ROOT` is enabled (in
     /// which case it must stay inside the analyzed project scope base).
-    fn check_code_config(&self, config: &str, root_arg: &str, cwd: &Path) -> Result<(), Refusal> {
+    fn check_code_config(&self, config: &Path, root: &Path, cwd: &Path) -> Result<(), Refusal> {
         let allowed = match self {
             Self::Within(_) => self.contains(config, cwd),
             Self::Any => {
-                let project_base = fallow_config::project_scope_base(&cwd.join(root_arg));
+                let project_base = fallow_config::project_scope_base(root);
                 Self::Within(vec![project_base]).contains(config, cwd)
             }
         };
@@ -200,7 +253,8 @@ impl RootScope {
         Err(Refusal {
             code: "FALLOW_CODE_CONFIG_UNTRUSTED",
             message: format!(
-                "refusing to execute code config `{config}` outside the allowed project roots."
+                "refusing to execute code config `{}` outside the allowed project roots.",
+                config.display()
             ),
             help: "Use a code config inside the allowed project roots.",
         })
@@ -208,23 +262,27 @@ impl RootScope {
 
     /// Whether `path` resolves inside an allowed directory. Without a check,
     /// every path does.
-    pub fn contains(&self, path: &str, cwd: &Path) -> bool {
+    pub fn contains(&self, path: impl AsRef<Path>, cwd: &Path) -> bool {
         match self {
             Self::Any => true,
-            Self::Within(dirs) => resolve(Path::new(path), cwd)
+            Self::Within(dirs) => resolve(path.as_ref(), cwd)
                 .is_some_and(|resolved| dirs.iter().any(|dir| resolved.starts_with(dir))),
         }
     }
 
-    /// Check one `root` value. An empty value means the working directory of
-    /// the server, as it does for the CLI.
-    pub fn check_root(&self, root: &str, cwd: &Path) -> Result<(), Refusal> {
+    /// Return the same resolved root for the scope check and config discovery.
+    pub fn check_root(&self, root: &str, cwd: &Path) -> Result<PathBuf, Refusal> {
         let root = if root.is_empty() { "." } else { root };
+        let resolved = resolve(Path::new(root), cwd);
         let Self::Within(dirs) = self else {
-            return Ok(());
+            return resolved.ok_or_else(|| Refusal {
+                code: "FALLOW_INVALID_ROOT",
+                message: format!("Cannot resolve root `{root}`."),
+                help: "Pass the path to an existing project directory.",
+            });
         };
-        if self.contains(root, cwd) {
-            return Ok(());
+        if let Some(path) = resolved.filter(|path| dirs.iter().any(|dir| path.starts_with(dir))) {
+            return Ok(path);
         }
         let allowed = if dirs.is_empty() {
             "no directory, because no root of the client exists".to_string()
@@ -391,81 +449,6 @@ pub fn call_scope() -> RootScope {
     })
 }
 
-/// Refuse a save path that names an existing regular file that fallow did
-/// not save. An empty value names the default location, which the CLI owns.
-///
-/// The CLI writes through a symlink at the path, so the file behind it is
-/// classified. A path with `..` after a missing directory is also checked in
-/// its lexical form, because a writer can normalize it.
-fn check_save_target(param: &str, path: &str, cwd: &Path) -> Result<(), Refusal> {
-    if path.is_empty() {
-        return Ok(());
-    }
-    let joined = cwd.join(path);
-    for candidate in [joined.clone(), lexical(&joined)] {
-        // `metadata` follows a symlink. A directory, a device, a pipe and a
-        // missing file go to the CLI write guard, which has its own rules.
-        if std::fs::metadata(&candidate).is_ok_and(|metadata| metadata.is_file()) {
-            return classify_existing(param, path, &candidate);
-        }
-    }
-    Ok(())
-}
-
-fn classify_existing(param: &str, path: &str, target: &Path) -> Result<(), Refusal> {
-    let refuse = |reason: &str| Refusal {
-        code: SAVE_TARGET_CODE,
-        message: format!(
-            "`{param}` names `{path}`, which exists and {reason}. The server does not \
-             replace it."
-        ),
-        help: "Choose a new path, or the path of an earlier fallow baseline or snapshot.",
-    };
-    let size = std::fs::metadata(target).map_or(u64::MAX, |metadata| metadata.len());
-    if size > MAX_CLASSIFIED_BYTES {
-        return Err(refuse("is too large to be a file that fallow saves"));
-    }
-    let bytes =
-        std::fs::read(target).map_err(|error| refuse(&format!("cannot be read ({error})")))?;
-    match std::str::from_utf8(&bytes) {
-        Ok(content) if is_saved_by_fallow(content) => Ok(()),
-        _ => Err(refuse("is not a file that fallow saves")),
-    }
-}
-
-/// Whether `content` is a baseline, a regression baseline or a health
-/// snapshot that fallow saves.
-pub fn is_saved_by_fallow(content: &str) -> bool {
-    if fallow_engine::baseline::saved_file::is_saved_baseline(content) {
-        return true;
-    }
-    let Ok(value) = serde_json::from_str::<Value>(content) else {
-        return false;
-    };
-    if value.get("snapshot_schema_version").is_some() {
-        return serde_json::from_value::<fallow_output::VitalSignsSnapshot>(value).is_ok();
-    }
-    // `--save-regression-baseline <file>` writes these three fields.
-    value.get("schema_version").is_some_and(Value::is_u64)
-        && value.get("fallow_version").is_some_and(Value::is_string)
-        && value.get("timestamp").is_some_and(Value::is_string)
-}
-
-/// `path` with `.` and `..` folded without the file system.
-fn lexical(path: &Path) -> PathBuf {
-    let mut folded = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                folded.pop();
-            }
-            other => folded.push(other),
-        }
-    }
-    folded
-}
-
 /// The canonical form of `path` relative to `cwd`. A missing tail is kept
 /// as written below the nearest existing ancestor. A `..` in that tail
 /// gives `None`, because it cannot be resolved without the directory.
@@ -578,11 +561,15 @@ mod tests {
         let scope = scope_of(&project);
         for arguments in [json!({}), json!({ "root": null }), json!({ "root": "" })] {
             let error = scope
-                .check_arguments(&args(arguments), &server)
+                .check_arguments("analyze", &args(arguments), &server)
                 .unwrap_err();
             assert_eq!(error.code, ROOT_OUTSIDE_SCOPE_CODE);
         }
-        assert!(scope.check_arguments(&args(json!({})), &project).is_ok());
+        assert!(
+            scope
+                .check_arguments("analyze", &args(json!({})), &project)
+                .is_ok()
+        );
     }
 
     #[cfg(unix)]
@@ -646,83 +633,168 @@ mod tests {
         assert_eq!(root_uri_path("not a uri"), None);
     }
 
-    fn refused(cwd: &Path, param: &str, path: &str) -> bool {
-        RootScope::Any
-            .check_arguments(&args(json!({ param: path })), cwd)
-            .is_err_and(|error| error.code == SAVE_TARGET_CODE && error.message.contains(param))
+    #[test]
+    fn every_path_parameter_has_a_policy() {
+        // Discovery omits descriptions. Classify each free text or list parameter
+        // so that a new file input cannot silently miss the check.
+        let selectors = [
+            "root",
+            "file",
+            "files",
+            "paths",
+            "from",
+            "to",
+            "workspace",
+            "coverage_root",
+            "base",
+            "candidate_id",
+            "change",
+            "changed_since",
+            "changed_workspaces",
+            "class_name",
+            "code",
+            "commit_sha",
+            "cursor",
+            "duplication_mode",
+            "effort",
+            "environment",
+            "export_name",
+            "finding_ids",
+            "fingerprint",
+            "flag_age",
+            "functions",
+            "gate",
+            "group",
+            "group_by",
+            "member_name",
+            "min_severity",
+            "mode",
+            "mutant_id",
+            "only_analyses",
+            "only_rules",
+            "operators",
+            "package",
+            "package_name",
+            "project_id",
+            "queries",
+            "repo",
+            "sections",
+            "sha",
+            "since",
+            "skip_analyses",
+            "skip_rules",
+            "sort",
+            "source",
+            "specifiers",
+            "test_profile",
+            "tolerance",
+            "trace",
+            "worsened",
+        ];
+        for group in crate::routes::GROUPS.iter() {
+            let schema = group.schema();
+            let fields = schema["properties"].as_object().unwrap();
+            if !fields.contains_key("root") {
+                continue;
+            }
+            for (name, field) in fields {
+                let text_or_list = |ty: &Value| ty == "string" || ty == "array";
+                let ty = &field["type"];
+                if field.get("enum").is_none()
+                    && (text_or_list(ty)
+                        || ty
+                            .as_array()
+                            .is_some_and(|types| types.iter().any(text_or_list)))
+                {
+                    let dir = Path::new(".");
+                    assert!(
+                        selectors.contains(&name.as_str())
+                            || input_policy(group.name, name, dir, dir).is_some(),
+                        "{}.{name} needs a path policy",
+                        group.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn an_existing_file_that_fallow_did_not_save_is_refused() {
+    fn input_files_use_the_directory_of_the_reader() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
-        std::fs::write(cwd.join("index.ts"), "export const a = 1;\n").unwrap();
-        std::fs::write(cwd.join("package.json"), r#"{"name":"app"}"#).unwrap();
-        std::fs::write(cwd.join("empty.json"), "").unwrap();
-        std::fs::write(cwd.join("logo.png"), [0x89, b'P', b'N', b'G', 0xff, 0xfe]).unwrap();
-        std::fs::write(
-            cwd.join("report.json"),
-            r#"{"findings":[],"summary":{"files_analyzed":3}}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            cwd.join("fake-snapshot.json"),
-            r#"{"snapshot_schema_version":3}"#,
-        )
-        .unwrap();
-        for (param, path) in [
-            ("save_baseline", "index.ts"),
-            ("save_baseline", "empty.json"),
-            ("save_baseline", "logo.png"),
-            ("save_baseline", "report.json"),
-            ("save_baseline", "missing/../index.ts"),
-            ("save_regression_baseline", "package.json"),
-            ("save_snapshot", "fake-snapshot.json"),
+        let project = cwd.join("project");
+        std::fs::create_dir_all(project.join("input")).unwrap();
+        std::fs::write(cwd.join("input"), "{}").unwrap();
+        let check = |param: &str, value: Value| {
+            let arguments = args(json!({ "root": "project", param: value }));
+            scope_of(&project).check_arguments("analyze", &arguments, cwd)
+        };
+        for param in [
+            "flag_state",
+            "churn_file",
+            "mutants",
+            "report",
+            "trend_from",
+            "baseline",
+            "regression_baseline",
+            "dead_code_baseline",
+            "health_baseline",
+            "duplication_baseline",
         ] {
-            assert!(refused(cwd, param, path), "{param} {path}");
+            let error = check(param, json!("input")).unwrap_err();
+            assert_eq!(error.code, INPUT_NOT_A_FILE_CODE, "{param}");
+            assert!(check(param, json!("../input")).is_ok(), "{param}");
         }
+        assert!(check("config", json!("input")).is_ok());
+        assert!(check("coverage", json!("input")).is_ok());
+        assert!(check("runtime_coverage", json!("project/input")).is_ok());
+        assert_eq!(
+            check("type_aware_projects", json!(["../input", "input"]))
+                .unwrap_err()
+                .code,
+            INPUT_NOT_A_FILE_CODE
+        );
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_symlink_to_a_source_file_is_refused() {
+    fn a_link_to_a_device_is_refused_with_any_root() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
-        std::fs::write(cwd.join("index.ts"), "export const a = 1;\n").unwrap();
-        std::os::unix::fs::symlink(cwd.join("index.ts"), cwd.join("baseline.json")).unwrap();
-        assert!(refused(cwd, "save_baseline", "baseline.json"));
+        std::os::unix::fs::symlink("/dev/null", cwd.join("input")).unwrap();
+        let arguments = args(json!({ "mutants": " input " }));
+        let error = RootScope::Any
+            .check_arguments("mutation", &arguments, cwd)
+            .unwrap_err();
+        assert_eq!(error.code, INPUT_NOT_A_FILE_CODE);
+        let app = cwd.join("project");
+        std::fs::create_dir_all(app.join("input")).unwrap();
+        let coverage = args(json!({ "root": "project", "coverage": "input" }));
+        assert!(
+            RootScope::Any
+                .check_arguments("analyze", &coverage, cwd)
+                .is_ok()
+        );
+        assert_eq!(
+            RootScope::Any
+                .check_arguments("coverage", &coverage, cwd)
+                .unwrap_err()
+                .code,
+            INPUT_NOT_A_FILE_CODE
+        );
     }
 
     #[test]
-    fn a_new_or_fallow_save_target_is_accepted() {
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = dir.path();
-        let dead = fallow_engine::baseline::BaselineData::from_results_with_identity(
-            &fallow_types::results::AnalysisResults::default(),
-            cwd,
-            fallow_types::semantic::SemanticAnalysisIdentity::syntactic(),
-        );
-        std::fs::write(
-            cwd.join("dead.json"),
-            serde_json::json!({"version": 4, "dead_code": dead}).to_string(),
-        )
-        .expect("write dead-code baseline");
-        std::fs::write(cwd.join("old.json"), r#"{"clone_groups":[]}"#).unwrap();
-        std::fs::write(
-            cwd.join("regression.json"),
-            r#"{"schema_version":3,"fallow_version":"4.0.0","timestamp":"2026-01-01T00:00:00Z","dead_code":{}}"#,
-        )
-        .unwrap();
-        assert!(refused(cwd, "save_baseline", "old.json"));
-        for path in ["new.json", "dead.json", "regression.json", ""] {
-            let arguments = args(json!({
-                "save_baseline": path,
-                "save_regression_baseline": path,
-            }));
-            assert!(
-                RootScope::Any.check_arguments(&arguments, cwd).is_ok(),
-                "{path}"
-            );
+    fn saved_files_are_inputs_only() {
+        for group in crate::routes::GROUPS.iter() {
+            let schema = group.schema();
+            for param in ["save_baseline", "save_regression_baseline", "save_snapshot"] {
+                assert!(
+                    schema["properties"].get(param).is_none(),
+                    "{}.{param}",
+                    group.name
+                );
+            }
         }
     }
 
@@ -748,23 +820,23 @@ mod tests {
 
         let project_scope = RootScope::for_listed(Some(std::slice::from_ref(&project)), &project);
         let err_within = project_scope
-            .check_arguments(&outside_args, &project)
+            .check_arguments("analyze", &outside_args, &project)
             .expect_err("outside code config must fail under Within");
         assert_eq!(err_within.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
 
         let err_any = RootScope::Any
-            .check_arguments(&outside_args, &project)
+            .check_arguments("analyze", &outside_args, &project)
             .expect_err("outside code config must fail even under RootScope::Any");
         assert_eq!(err_any.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
 
         assert!(
             project_scope
-                .check_arguments(&inside_args, &project)
+                .check_arguments("analyze", &inside_args, &project)
                 .is_ok()
         );
         assert!(
             RootScope::Any
-                .check_arguments(&inside_args, &project)
+                .check_arguments("analyze", &inside_args, &project)
                 .is_ok()
         );
 
@@ -772,12 +844,24 @@ mod tests {
         let pkg = project.join("packages/app");
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::write(pkg.join("package.json"), r#"{"name":"sub"}"#).unwrap();
-        let discovered_args = args(json!({
-            "root": pkg.display().to_string(),
-        }));
-        let err_discovered = RootScope::for_listed(Some(std::slice::from_ref(&pkg)), &pkg)
-            .check_arguments(&discovered_args, &pkg)
-            .expect_err("discovered parent code config outside allowed root must be refused");
-        assert_eq!(err_discovered.code, "FALLOW_CODE_CONFIG_UNTRUSTED");
+        let demo = pkg.join("fixtures/demo");
+        std::fs::create_dir_all(&demo).unwrap();
+        std::fs::write(demo.join(".fallowrc.json"), "{}").unwrap();
+        let scope = scope_of(&pkg);
+        let check = |root: &Path| {
+            let arguments = args(json!({ "root": root }));
+            let error = scope
+                .check_arguments("analyze", &arguments, &pkg)
+                .unwrap_err();
+            assert_eq!(error.code, "FALLOW_CODE_CONFIG_UNTRUSTED", "{root:?}");
+        };
+        check(&pkg);
+        check(&demo.join("../.."));
+        #[cfg(unix)]
+        {
+            let link = outer.path().join("app-link");
+            std::os::unix::fs::symlink(&pkg, &link).unwrap();
+            check(&link);
+        }
     }
 }

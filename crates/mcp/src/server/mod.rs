@@ -161,9 +161,8 @@ impl FallowMcp {
 }
 
 impl FallowMcp {
-    /// Check the root and the save paths of a call to a tool that takes a
-    /// `root`, before the call runs on either route. The error is the
-    /// response: a refusal, or the roots request of protocol `2026-07-28`.
+    /// Check the root and input files before a tool runs on either route.
+    /// Return a refusal or the roots request for protocol `2026-07-28`.
     async fn check_project_paths(
         &self,
         request: &CallToolRequestParams,
@@ -195,19 +194,19 @@ impl FallowMcp {
             }
             crate::root_scope::Lookup::Refuse(refusal) => return Err(refuse(refusal)),
         };
+        let tool = request.name.clone();
         let arguments = request.arguments.clone().unwrap_or_default();
         let checked_scope = scope.clone();
-        // The save check reads an existing target file from disk.
-        let checked =
-            tokio::task::spawn_blocking(move || checked_scope.check_arguments(&arguments, &cwd))
-                .await
-                .map_err(|error| {
-                    CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(
-                        crate::tools::validation_error_body(format!(
-                            "the root check failed: {error}"
-                        )),
-                    )]))
-                })?;
+        // Config discovery and file metadata checks use the file system.
+        let checked = tokio::task::spawn_blocking(move || {
+            checked_scope.check_arguments(&tool, &arguments, &cwd)
+        })
+        .await
+        .map_err(|error| {
+            CallToolResponse::Complete(CallToolResult::error(vec![ContentBlock::text(
+                crate::tools::validation_error_body(format!("the root check failed: {error}")),
+            )]))
+        })?;
         checked.map_err(refuse)?;
         Ok(scope)
     }

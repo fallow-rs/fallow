@@ -4,6 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
+//! A file argument must leave the protocol stream available for the next call.
 //! A `code_execute` snippet must end at its `timeout_ms`, also when it spends
 //! that time inside one native builtin of the JS engine. The engine checks its
 //! interrupt handler only between bytecode steps, so a long builtin call does
@@ -88,6 +89,112 @@ fn a_snippet_with_a_large_allocation_ends_with_an_error() {
             "{snippet}: answered after {elapsed:?}"
         );
     }
+    server.close_and_wait_for_exit();
+}
+
+#[cfg(unix)]
+#[test]
+fn special_files_are_refused_as_input_files() {
+    use serde_json::json;
+
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    write_project(root);
+    std::fs::write(
+        root.join("saved.json"),
+        r#"{"kind":"mutation","mutants":[]}"#,
+    )
+    .unwrap();
+    let pipe = root.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut server = McpServer::start();
+    let timeout = Duration::from_secs(2);
+    for path in [
+        pipe.as_path(),
+        Path::new("/dev/stdin"),
+        Path::new("/dev/null"),
+    ] {
+        for (tool, param, mut args) in [
+            (
+                "analyze",
+                "flag_state",
+                json!({"kind":"flags","retirement":true}),
+            ),
+            (
+                "analyze",
+                "churn_file",
+                json!({"kind":"health","hotspots":true}),
+            ),
+            (
+                "mutation",
+                "mutants",
+                json!({"kind":"tasks","report":"saved.json"}),
+            ),
+            ("mutation", "report", json!({"kind":"tasks"})),
+            ("analyze", "trend_from", json!({"kind":"health"})),
+            ("analyze", "coverage", json!({"kind":"health"})),
+            ("analyze", "runtime_coverage", json!({"kind":"health"})),
+            ("coverage", "coverage", json!({})),
+            ("analyze", "config", json!({"kind":"dead-code"})),
+            (
+                "analyze",
+                "type_aware_projects",
+                json!({"kind":"dead-code"}),
+            ),
+            ("analyze", "baseline", json!({"kind":"dead-code"})),
+            (
+                "analyze",
+                "regression_baseline",
+                json!({"kind":"dead-code"}),
+            ),
+            ("audit", "dead_code_baseline", json!({})),
+            ("audit", "health_baseline", json!({})),
+            ("audit", "duplication_baseline", json!({})),
+        ] {
+            args["root"] = json!(root);
+            args[param] = if param == "type_aware_projects" {
+                json!([path])
+            } else {
+                json!(path)
+            };
+            let id = server.take_id();
+            server.send(&json!({
+                "jsonrpc":"2.0", "id":id, "method":"tools/call",
+                "params":{"name":tool, "arguments":args}
+            }));
+            let response = server.response(id, timeout);
+            let result = &response["result"];
+            assert_eq!(result["isError"], true, "{param}: {response}");
+            let body: serde_json::Value =
+                serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                body["code"], "FALLOW_MCP_INPUT_NOT_A_FILE",
+                "{param}: {body}"
+            );
+            let id = server.take_id();
+            server.send(&json!({"jsonrpc":"2.0", "id":id, "method":"tools/list"}));
+            assert!(server.response(id, timeout)["result"]["tools"].is_array());
+        }
+    }
+    let (envelope, _) = server.code_execute_in(
+        "return fallow.analyze({kind:'flags', retirement:true, flag_state:'/dev/stdin'});",
+        10_000,
+        root.to_str(),
+    );
+    assert_eq!(envelope["ok"], false, "{envelope}");
+    assert!(
+        envelope["error"]
+            .as_str()
+            .unwrap()
+            .contains("FALLOW_MCP_INPUT_NOT_A_FILE"),
+        "{envelope}"
+    );
     server.close_and_wait_for_exit();
 }
 

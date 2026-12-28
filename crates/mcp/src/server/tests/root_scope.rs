@@ -1,9 +1,4 @@
-//! The server refuses a tool call whose `root` is outside the roots of the
-//! client, or outside its own directory when the client declares no root,
-//! and a save path that names an existing file that fallow did not save.
-//!
-//! The tests speak raw JSON-RPC, so the server sends a real `roots/list`
-//! request, and they run the real `fallow` binary.
+//! Exercise project scope and input files over JSON-RPC.
 
 use std::path::Path;
 
@@ -11,9 +6,7 @@ use serde_json::{Value, json};
 
 use super::e2e::fallow_binary;
 use super::fix_confirmation::{Client, body, library, project};
-use crate::root_scope::{
-    ROOT_OUTSIDE_SCOPE_CODE, ROOTS_INPUT_KEY, ROOTS_UNAVAILABLE_CODE, is_saved_by_fallow,
-};
+use crate::root_scope::{ROOT_OUTSIDE_SCOPE_CODE, ROOTS_INPUT_KEY, ROOTS_UNAVAILABLE_CODE};
 
 const UNUSED_EXPORT: &str = "export const unusedHelper";
 
@@ -257,9 +250,9 @@ async fn a_tool_without_a_root_needs_no_roots() {
     assert_eq!(response["result"]["isError"], false, "{response}");
 }
 
-/// Each file that the CLI saves is a valid save target for the next save.
-#[test]
-fn every_file_that_the_cli_saves_is_recognised() {
+/// The server reads each kind of file that the CLI saves.
+#[tokio::test]
+async fn every_file_that_the_cli_saves_is_recognised() {
     let (_dir, root) = project();
     let save = |args: &[&str]| {
         let status = std::process::Command::new(fallow_binary())
@@ -284,19 +277,39 @@ fn every_file_that_the_cli_saves_is_recognised() {
         "snapshot.json",
     ]);
     save(&["dead-code", "--save-regression-baseline", "regression.json"]);
-    for file in [
-        "dead.json",
-        "duplication.json",
-        "health.json",
-        "snapshot.json",
-        "regression.json",
+    let mut client = Client::start();
+    client.initialize(json!({})).await;
+    for (id, mut arguments) in [
+        (2, json!({"kind":"dead-code", "baseline":"dead.json"})),
+        (
+            3,
+            json!({"kind":"duplication", "baseline":"duplication.json"}),
+        ),
+        (
+            4,
+            json!({"kind":"health", "baseline":"health.json", "trend_from":"snapshot.json"}),
+        ),
+        (
+            5,
+            json!({"kind":"dead-code", "fail_on_regression":true, "regression_baseline":"regression.json"}),
+        ),
     ] {
-        let content = std::fs::read_to_string(root.join(file)).expect("a saved file");
-        assert!(is_saved_by_fallow(&content), "{file}: {content}");
+        arguments["root"] = json!(root);
+        client.send(call(id, "analyze", arguments)).await;
+        let response = client.next(id).await;
+        assert_eq!(response["result"]["isError"], false, "{response}");
     }
-    assert!(!is_saved_by_fallow(
-        &std::fs::read_to_string(root.join("package.json")).unwrap()
-    ));
+    client
+        .send(call(
+            6,
+            "analyze",
+            json!({
+                "root":root, "kind":"dead-code", "baseline":"package.json"
+            }),
+        ))
+        .await;
+    let response = client.next(6).await;
+    assert_eq!(response["result"]["isError"], true, "{response}");
 }
 
 /// A config with a private field name and value, outside of every project.
@@ -347,5 +360,52 @@ async fn the_error_of_a_config_outside_the_project_hides_its_text() {
         let response = client.next(id).await;
         assert_eq!(response["result"]["isError"], true, "{tool}: {response}");
         assert_hides_the_file(&response);
+    }
+}
+
+#[tokio::test]
+async fn the_error_of_an_input_file_outside_the_project_hides_its_text() {
+    let (_dir, root) = project();
+    let outside = tempfile::tempdir().unwrap();
+    let path = outside.path().join("input.json");
+    std::fs::write(&path, "\n  \"private-marker\"").unwrap();
+    std::fs::write(
+        root.join("saved.json"),
+        r#"{"kind":"mutation","mutants":[]}"#,
+    )
+    .unwrap();
+    let mut client = Client::start_confined();
+    client.initialize(json!({ "roots": {} })).await;
+    for (id, tool, mut arguments, code) in [
+        (
+            2,
+            "analyze",
+            json!({"kind":"flags","retirement":true,"flag_state":path}),
+            "FALLOW_FLAG_STATE_INVALID",
+        ),
+        (
+            3,
+            "analyze",
+            json!({"kind":"health","hotspots":true,"churn_file":path}),
+            "FALLOW_HEALTH_FAILED",
+        ),
+        (
+            4,
+            "mutation",
+            json!({"kind":"tasks","report":"saved.json","mutants":path}),
+            "FALLOW_MUTATION_AUTHORED_INVALID",
+        ),
+    ] {
+        arguments["root"] = json!(root);
+        client.send(call(id, tool, arguments)).await;
+        let response = if id == 2 {
+            answer_roots(&mut client, id, &[&root]).await
+        } else {
+            client.next(id).await
+        };
+        assert_refused(&response, code);
+        let text = response.to_string();
+        assert!(text.contains("line 2, column 18"), "{text}");
+        assert!(!text.contains("private-marker"), "{text}");
     }
 }

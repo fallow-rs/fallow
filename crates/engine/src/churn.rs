@@ -325,13 +325,14 @@ struct ChurnFileEvent {
 /// array is valid (no hotspots), not an error. Never runs `git`.
 pub(crate) fn analyze_churn_from_file(path: &Path, root: &Path) -> Result<ChurnResult, String> {
     let raw = read_churn_file_with_limit(path, MAX_CHURN_FILE_BYTES)?;
-    let doc: ChurnFileDoc = serde_json::from_str(&raw)
-        .map_err(|e| format!("failed to parse churn file {}: {e}", path.display()))?;
+    let doc: ChurnFileDoc = serde_json::from_str(&raw).map_err(|error| {
+        let position = crate::saved_file::json_error_position(&error);
+        format!("failed to parse churn file {}: {position}", path.display())
+    })?;
     if doc.schema != CHURN_FILE_SCHEMA {
         return Err(format!(
-            "churn file {} declares schema \"{}\", expected \"{CHURN_FILE_SCHEMA}\"",
-            path.display(),
-            doc.schema
+            "churn file {} has an invalid schema, expected \"{CHURN_FILE_SCHEMA}\"",
+            path.display()
         ));
     }
     if doc.events.len() > MAX_CHURN_EVENTS {
@@ -378,10 +379,16 @@ fn churn_event_state_from_doc(
     path: &Path,
     root: &Path,
 ) -> Result<ChurnEventState, String> {
-    let mut builder = ChurnFileImportBuilder::new(path, root, churn_file_future_limit());
+    let mut builder = ChurnFileImportBuilder::new(root, churn_file_future_limit());
 
-    for event in &doc.events {
-        builder.push_event(event)?;
+    for (index, event) in doc.events.iter().enumerate() {
+        builder.push_event(event).map_err(|reason| {
+            format!(
+                "churn file {}, event {}: {reason}",
+                path.display(),
+                index + 1
+            )
+        })?;
     }
 
     Ok(builder.finish())
@@ -408,7 +415,6 @@ fn churn_file_future_limit() -> u64 {
 }
 
 struct ChurnFileImportBuilder<'a> {
-    path: &'a Path,
     root: &'a Path,
     future_limit: u64,
     files: FxHashMap<PathBuf, FileEvents>,
@@ -420,9 +426,8 @@ struct ChurnFileImportBuilder<'a> {
 }
 
 impl<'a> ChurnFileImportBuilder<'a> {
-    fn new(path: &'a Path, root: &'a Path, future_limit: u64) -> Self {
+    fn new(root: &'a Path, future_limit: u64) -> Self {
         Self {
-            path,
             root,
             future_limit,
             files: FxHashMap::default(),
@@ -434,22 +439,20 @@ impl<'a> ChurnFileImportBuilder<'a> {
         }
     }
 
-    fn push_event(&mut self, event: &ChurnFileEvent) -> Result<(), String> {
-        let rel = normalize_churn_event_path(self.path, &event.path)?;
-        validate_churn_event_timestamp(self.path, event.timestamp, self.future_limit, &rel)?;
+    fn push_event(&mut self, event: &ChurnFileEvent) -> Result<(), &'static str> {
+        let rel = normalize_churn_event_path(&event.path)?;
+        if event.timestamp > self.future_limit {
+            return Err(
+                "the timestamp is more than a year in the future. Use Unix seconds (UTC) instead of milliseconds.",
+            );
+        }
 
-        let abs_path = self.root.join(&rel);
+        let abs_path = self.root.join(rel);
         let totals = self.totals.entry(abs_path.clone()).or_default();
         totals.0 += u64::from(event.added);
         totals.1 += u64::from(event.deleted);
         if totals.0 > u64::from(u32::MAX) || totals.1 > u64::from(u32::MAX) {
-            return Err(format!(
-                "churn file {} has line totals for \"{rel}\" exceeding the u32 limit \
-                 (added {}, deleted {})",
-                self.path.display(),
-                totals.0,
-                totals.1
-            ));
+            return Err("line totals exceed the u32 limit");
         }
         let author_idx = self.intern_author(event.author.as_deref());
         let commit_idx = event
@@ -490,14 +493,11 @@ impl<'a> ChurnFileImportBuilder<'a> {
     }
 }
 
-fn normalize_churn_event_path(path: &Path, event_path: &str) -> Result<String, String> {
+fn normalize_churn_event_path(event_path: &str) -> Result<String, &'static str> {
     let normalized = event_path.replace('\\', "/");
     let rel = normalized.trim();
     if rel.is_empty() {
-        return Err(format!(
-            "churn file {} has an event with an empty path",
-            path.display()
-        ));
+        return Err("empty path");
     }
     let bytes = rel.as_bytes();
     let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
@@ -506,30 +506,9 @@ fn normalize_churn_event_path(path: &Path, event_path: &str) -> Result<String, S
         .components()
         .all(|component| matches!(component, Component::Normal(_)));
     if rel.starts_with('/') || has_drive_prefix || has_empty_component || !components_are_normal {
-        return Err(format!(
-            "churn file {} has an invalid repo-relative event path \"{event_path}\"",
-            path.display()
-        ));
+        return Err("invalid repo-relative event path");
     }
     Ok(rel.to_string())
-}
-
-fn validate_churn_event_timestamp(
-    path: &Path,
-    timestamp: u64,
-    future_limit: u64,
-    rel: &str,
-) -> Result<(), String> {
-    if timestamp <= future_limit {
-        return Ok(());
-    }
-
-    Err(format!(
-        "churn file {} has event timestamp {} for \"{rel}\" more than a year in the \
-         future; timestamps must be unix SECONDS (not milliseconds), UTC",
-        path.display(),
-        timestamp
-    ))
 }
 
 /// Maximum size of a churn cache file (64 MB). The incremental cache stores
@@ -1772,6 +1751,7 @@ mod tests {
         );
         let err = analyze_churn_from_file(&path, Path::new("/project")).unwrap_err();
         assert!(err.contains("expected \"fallow-churn/v1\""), "{err}");
+        assert!(!err.contains("fallow-churn/v2"), "{err}");
     }
 
     #[test]
@@ -1832,7 +1812,8 @@ mod tests {
             );
             let path = write_churn_file(dir.path(), &body);
             let err = analyze_churn_from_file(&path, Path::new("/project")).unwrap_err();
-            assert!(err.contains(event_path), "{event_path}: {err}");
+            assert!(!err.contains(event_path), "{event_path}: {err}");
+            assert!(err.contains("event 1"), "{err}");
             assert!(err.contains("repo-relative"), "{event_path}: {err}");
         }
     }
@@ -1928,8 +1909,11 @@ mod tests {
             ] }"#,
         );
         let err = analyze_churn_from_file(&path, Path::new("/project")).unwrap_err();
-        assert!(err.contains("exceeding the u32 limit"), "{err}");
-        assert!(err.contains("src/a.ts"), "{err}");
+        assert!(
+            err.contains("event 2: line totals exceed the u32 limit"),
+            "{err}"
+        );
+        assert!(!err.contains("src/a.ts"), "{err}");
     }
 
     #[test]
