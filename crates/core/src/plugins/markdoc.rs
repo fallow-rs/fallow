@@ -99,7 +99,7 @@ fn credit_component(
 
 /// The file that an import of `path` loads. Vite adds an extension or
 /// `/index` to a path that names no file.
-fn module_file(path: PathBuf) -> PathBuf {
+pub(super) fn module_file(path: PathBuf) -> PathBuf {
     if project_read::is_probed_file(&path) {
         return path;
     }

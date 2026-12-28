@@ -9,6 +9,7 @@ export default defineConfig({
         Header: "./src/components/Header.astro",
       },
       customCss: ["./src/styles/custom.css", "@fontsource/inter"],
+      routeMiddleware: ["./src/routeData"],
     }),
   ],
 });

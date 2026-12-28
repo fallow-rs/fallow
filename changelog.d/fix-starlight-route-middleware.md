@@ -1,0 +1,3 @@
+### Fixed
+
+- **`fallow dead-code` no longer reports Starlight route middleware or `ec.config.mjs` as unused files.** The Astro plugin now reads the `routeMiddleware` option of the Starlight integration, as a string or an array. A path, with or without an extension, is a used file, and its `onRequest` export is used. A package specifier is a used dependency. Because such a file is now used, fallow reports its other exports on their own: an export that nothing imports is an `unused-export`, as in `src/middleware`. In a package that depends on `@astrojs/starlight` or `astro-expressive-code`, `ec.config.mjs` and its default export are used.
