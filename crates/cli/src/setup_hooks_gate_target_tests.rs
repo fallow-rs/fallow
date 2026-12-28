@@ -109,6 +109,60 @@ fn gate_audits_the_session_tree_for_other_git_writes() {
     assert_cases(&trees, &cases);
 }
 
+/// Quoted words and wrapper options do not hide the tree that a git write
+/// names.
+#[test]
+fn gate_audits_the_tree_that_a_quoted_or_wrapped_write_names() {
+    if skip_without_tools() {
+        return;
+    }
+    let trees = two_worktrees();
+    let (a, c) = (trees.a.as_path(), trees.c.as_path());
+    let cases: Vec<(&str, String, Vec<&Path>)> = vec![
+        (
+            "quoted -c value with a space",
+            "git -C ../../wt-c -c user.name=\"A B\" commit -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "quoted -c value with a shell separator",
+            "git -c user.name='R&D (Bot)' -c user.email=a@b -C ../../wt-c commit".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "quoted git and quoted subcommand",
+            "\"git\" -C ../../wt-c 'commit' -m x".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "cd before a quoted git",
+            "cd ../../wt-c && \"git\" commit -m x; true".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "env -C",
+            "env -C ../../wt-c X=1 git commit".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "env --chdir with a quoted path",
+            "env --chdir=\"../../wt b\" git commit".to_owned(),
+            vec![a, trees.b.as_path()],
+        ),
+        (
+            "sudo -D",
+            "sudo -D ../../wt-c git commit".to_owned(),
+            vec![a, c],
+        ),
+        (
+            "subtree push in another tree",
+            "git -C ../../wt-c subtree push --prefix=x origin main".to_owned(),
+            vec![a, c],
+        ),
+    ];
+    assert_cases(&trees, &cases);
+}
+
 /// Shell forms that a simple scan can read wrong still audit the session
 /// tree.
 #[test]
@@ -138,7 +192,7 @@ fn gate_audits_the_session_tree_for_shell_forms() {
         (
             "bash -c",
             "bash -c 'git -C ../../wt-c commit -m x'".to_owned(),
-            vec![a],
+            vec![a, c],
         ),
         ("sh -c", "sh -c \"git commit -m x\"".to_owned(), vec![a]),
         ("eval", "eval 'git commit -m x'".to_owned(), vec![a]),

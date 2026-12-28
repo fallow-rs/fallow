@@ -292,7 +292,8 @@ fn gate_audits_the_nested_worktree_of_the_session() {
 }
 
 /// A session in a subdirectory audits the install root, whatever the
-/// directory of the hook process is.
+/// directory of the hook process is. A file with the name of the gate script
+/// that fallow did not generate does not make its directory an install root.
 #[test]
 fn gate_audits_the_install_root_from_a_session_subdirectory() {
     if skip_without_tools() {
@@ -303,7 +304,8 @@ fn gate_audits_the_install_root_from_a_session_subdirectory() {
     init_repo(&repo);
     let gate = install_gate(&repo, ".claude");
     let session = repo.join("src/deep");
-    std::fs::create_dir_all(&session).unwrap();
+    std::fs::create_dir_all(session.join(".claude/hooks")).unwrap();
+    std::fs::write(session.join(".claude/hooks/fallow-gate.sh"), "").unwrap();
     let elsewhere = root.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
 
