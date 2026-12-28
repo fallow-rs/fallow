@@ -4,7 +4,7 @@
 //! lists its project-level findings in `effective_severity.rs`, and a test
 //! there fails when that list and the project-level class differ.
 
-use fallow_types::rules::{RULES, Rule};
+use fallow_types::rules::{RULES, Rule, RuleSet};
 use fallow_types::workspace::{OVERRIDE_REASON_BASE_RULE_OFF, OVERRIDE_REASON_PROJECT_LEVEL};
 
 use super::ResolvedConfig;
@@ -209,6 +209,14 @@ pub fn project_level_override_rules(rules: &PartialRulesConfig) -> Vec<&'static 
         })
         .map(|(_, rule)| rule.descriptor().code)
         .collect()
+}
+
+/// The rules whose detector starts when only an override turns the rule on.
+#[must_use]
+pub fn rules_that_an_override_starts() -> RuleSet {
+    classified_rules()
+        .filter(|(effect, _)| *effect == OverrideEffect::PerFile)
+        .fold(RuleSet::empty(), |rules, (_, rule)| rules.with(rule))
 }
 
 impl ResolvedConfig {

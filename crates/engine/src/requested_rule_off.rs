@@ -10,22 +10,64 @@ use fallow_types::extract::ModuleInfo;
 use fallow_types::finding_filter_set::Selection;
 use fallow_types::rules::{Rule, RuleSet, RuleSurface, Selector, rule_group};
 
-/// The rules that are off at the top level and that `overrides` turns on for
-/// one or more of `files`. The entries apply in order, as for a finding, so a
-/// later entry can turn a rule off again.
+/// The security and health rules that are off at the top level and that
+/// `overrides` turns on for one or more of `files`.
 ///
 /// Only the rules that Fallow resolves for the path of each finding can run
 /// then: the security rules, the complexity rules and
-/// `invalid-threshold-override`. For the other rules, the top-level `off`
-/// stops the detector.
+/// `invalid-threshold-override`. For the other rules of these commands, the
+/// top-level `off` stops the detector.
 #[must_use]
 pub fn rules_run_by_overrides(config: &ResolvedConfig, files: &[DiscoveredFile]) -> RuleSet {
     let resolved_per_path = RuleSurface::Security
         .rules()
         .union(rule_group("complexity").unwrap_or_default())
         .with(Rule::InvalidThresholdOverride);
+    raised_by_overrides(config, files, resolved_per_path)
+}
+
+/// The rules of `requested` that are off at the top level and that a
+/// dead-code or duplication run still checks, because `overrides` turns them
+/// on for one or more of `files`. `surface` is the command.
+#[must_use]
+pub fn requested_rules_run_by_overrides(
+    config: &ResolvedConfig,
+    files: &[DiscoveredFile],
+    requested: RuleSet,
+    surface: RuleSurface,
+) -> RuleSet {
+    if requested.is_empty() || config.overrides.is_empty() {
+        return RuleSet::empty();
+    }
+    let mut stopped = RuleSet::empty();
+    if surface == RuleSurface::DeadCode {
+        // An override starts `stale-suppression` only for the markers that
+        // clone detection checks.
+        stopped = stopped.with(Rule::StaleSuppression);
+        // The detectors of these rules do not start in production mode.
+        if config.production() {
+            stopped = stopped
+                .with(Rule::LowSignalTest)
+                .with(Rule::TestOnlyExport)
+                .with(Rule::TestOnlyFile);
+        }
+    }
+    let started = fallow_config::rules_that_an_override_starts()
+        .intersection(surface.rules())
+        .difference(stopped);
+    raised_by_overrides(config, files, requested.intersection(started))
+}
+
+/// The rules of `candidates` that are off at the top level and on for one or
+/// more of `files`. The entries apply in order, as for a finding, so a later
+/// entry can turn a rule off again.
+fn raised_by_overrides(
+    config: &ResolvedConfig,
+    files: &[DiscoveredFile],
+    candidates: RuleSet,
+) -> RuleSet {
     let off = |rules: &RulesConfig, rule: Rule| rules.severity_for_kind(rule) == Severity::Off;
-    let raised = resolved_per_path
+    let raised = candidates
         .iter()
         .filter(|rule| off(&config.rules, *rule))
         .filter(|rule| {
@@ -74,8 +116,9 @@ fn requested_check(requested: RuleSet, rule: Rule) -> bool {
 
 /// Report each explicit request that config disabled once per rule.
 /// Exclusions and default runs have no explicit requests. `run_by_overrides`
-/// has the result of [`rules_run_by_overrides`] for a request that can name
-/// such a rule, else it is empty.
+/// has the result of [`rules_run_by_overrides`] or
+/// [`requested_rules_run_by_overrides`] for a request that can name such a
+/// rule, else it is empty.
 #[must_use]
 pub fn requested_rule_off_diagnostics(
     config: &ResolvedConfig,

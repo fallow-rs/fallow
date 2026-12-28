@@ -4,6 +4,7 @@
     reason = "tests use unwrap and expect to keep fixture setup concise"
 )]
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::Value;
@@ -23,16 +24,90 @@ fn write_config(root: &Path, config: &str) {
 }
 
 #[test]
-fn default_config_reports_no_low_signal_tests() {
+fn a_project_runs_the_full_category_set_only_where_it_sets_the_rule() {
+    const ON_BY_DEFAULT: [&str; 3] = [
+        "discarded-test-result",
+        "duplicate-table-case",
+        "empty-test-body",
+    ];
     let dir = copy_fixture(FIXTURE);
-    let json = dead_code(dir.path(), &[]);
+    std::fs::write(
+        dir.path().join("src/unfinished.test.ts"),
+        "import { expect, it } from 'vitest';\n\
+         it('is empty', () => {});\n\
+         it('has no matcher', () => { expect(1); });\n",
+    )
+    .expect("write test file");
+    let categories = |config: &str, extra: &[&str], path_part: &str| -> BTreeSet<String> {
+        write_config(dir.path(), config);
+        let json = dead_code(dir.path(), extra);
+        json["low_signal_tests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|finding| finding["path"].as_str().unwrap().contains(path_part))
+            .map(|finding| finding["category"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    assert!(categories("{}", &[], "").iter().eq(ON_BY_DEFAULT));
+
+    let set = categories(r#"{ "rules": { "low-signal-test": "warn" } }"#, &[], "");
+    assert_eq!(set.len(), 8, "{set:?}");
+    let selected = categories("{}", &["--only-rules", "low-signal-test"], "");
+    assert_eq!(selected, set);
+
+    let off = r#"{ "rules": { "low-signal-test": "off" } }"#;
+    assert!(categories(off, &[], "").is_empty());
+
+    let listed = r#"{ "lowSignalTests": { "categories": ["smoke"] } }"#;
+    assert!(categories(listed, &[], "").iter().eq(["smoke"]));
+
+    let override_one = r#"{ "overrides": [{ "files": ["src/price.test.ts"], "rules": { "low-signal-test": "warn" } }] }"#;
+    assert!(categories(override_one, &[], "src/price.test.ts").contains("smoke"));
+    let elsewhere: BTreeSet<_> = {
+        let json = dead_code(dir.path(), &[]);
+        json["low_signal_tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["path"] != "src/price.test.ts")
+            .map(|finding| finding["category"].as_str().unwrap().to_owned())
+            .collect()
+    };
     assert!(
-        json.get("low_signal_tests").is_none()
-            || json["low_signal_tests"]
-                .as_array()
-                .is_some_and(Vec::is_empty),
-        "default config must leave low-signal-tests off"
+        elsewhere
+            .iter()
+            .all(|name| ON_BY_DEFAULT.contains(&name.as_str())),
+        "{elsewhere:?}"
     );
+}
+
+/// `src/price.test.ts` has a marker above a smoke test. The default categories
+/// do not include `smoke`, so no finding uses the marker in a project that
+/// leaves the rule unset.
+#[test]
+fn a_marker_for_a_category_that_is_not_on_by_default_is_not_stale() {
+    let dir = copy_fixture(FIXTURE);
+    let stale = |config: &str| -> usize {
+        write_config(dir.path(), config);
+        let json = dead_code(dir.path(), &[]);
+        json["stale_suppressions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["origin"]["finding_kind"] == "low-signal-test")
+            .count()
+    };
+
+    assert_eq!(stale("{}"), 0);
+    assert_eq!(
+        stale(r#"{ "rules": { "low-signal-test": "warn" } }"#),
+        0,
+        "the smoke finding uses the marker"
+    );
+    let without_smoke = r#"{ "lowSignalTests": { "categories": ["empty-test-body"] } }"#;
+    assert_eq!(stale(without_smoke), 1, "the project left smoke out");
 }
 
 #[test]
@@ -256,6 +331,41 @@ describe("auth", () => {
         .find(|f| f["title_path"] == serde_json::json!(["auth", "smoke checks critical module"]))
         .expect("inherited smoke test finding");
     assert_eq!(inherited["introduced"], false);
+}
+
+/// `{}` and `"low-signal-test": "warn"` serialize to the same rules, but only
+/// the second one reports smoke tests. The cached base of one must not serve
+/// the other, because each old smoke test then counts as introduced.
+#[test]
+fn audit_does_not_reuse_the_base_of_a_config_that_leaves_the_rule_unset() {
+    let dir = copy_fixture(FIXTURE);
+    // The cache key holds the names of the changed files. This text differs
+    // from both configs below, so the config file is changed in both runs.
+    write_config(dir.path(), r#"{ "rules": {} }"#);
+    git(dir.path(), &["init", "-q", "-b", "main"]);
+    commit_all(dir.path(), "base");
+    let test_file = dir.path().join("src/critical.test.ts");
+    let source = std::fs::read_to_string(&test_file).expect("read test file");
+    std::fs::write(&test_file, format!("{source}// edited\n")).expect("edit test file");
+
+    let introduced = |config: &str| -> Vec<bool> {
+        write_config(dir.path(), config);
+        let output = run_fallow_in_root(
+            "audit",
+            dir.path(),
+            &["--base", "main", "--format", "json", "--quiet"],
+        );
+        parse_analysis(&output)["dead_code"]["low_signal_tests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|finding| finding["introduced"].as_bool().expect("introduced flag"))
+            .collect()
+    };
+
+    assert!(introduced("{}").is_empty());
+    let set = introduced(r#"{ "rules": { "low-signal-test": "warn" } }"#);
+    assert!(!set.is_empty() && !set.contains(&true), "{set:?}");
 }
 
 #[test]

@@ -14,9 +14,8 @@ impl ResolvedRun {
     /// The digest includes:
     /// - the serialized `FallowConfig` (with `extends` resolved and checkout
     ///   directory prefixes normalized);
-    /// - non-serialized rule state that affects runtime severity
-    ///   (`unused_class_members_configured`, `private_type_leaks_configured`,
-    ///   and `explicitly_disabled`);
+    /// - the rule settings that serialization leaves out
+    ///   (`RulesConfig::unserialized_settings`);
     /// - whether a config file was loaded vs defaults;
     /// - loaded rule packs and external plugins from the resolved mode entry.
     pub(super) fn config_fingerprint(&self) -> String {
@@ -24,15 +23,6 @@ impl ResolvedRun {
 
         let mut config_value = serde_json::to_value(&self.file).unwrap_or(serde_json::Value::Null);
         normalize_paths(&mut config_value, &prefixes);
-
-        let mut disabled_codes: Vec<&'static str> = self
-            .file
-            .rules
-            .explicitly_disabled
-            .iter()
-            .map(|rule| rule.descriptor().code)
-            .collect();
-        disabled_codes.sort_unstable();
 
         let (rule_packs, external_plugins) =
             self.off
@@ -51,9 +41,7 @@ impl ResolvedRun {
         let payload = serde_json::json!({
             "config_loaded": self.config_file.value().is_some(),
             "config": config_value,
-            "unused_class_members_configured": self.file.rules.unused_class_members_configured,
-            "private_type_leaks_configured": self.file.rules.private_type_leaks_configured,
-            "explicitly_disabled": disabled_codes,
+            "unserialized_rule_settings": self.file.rules.unserialized_settings(),
             "rule_packs": rule_packs,
             "external_plugins": external_plugins,
         });

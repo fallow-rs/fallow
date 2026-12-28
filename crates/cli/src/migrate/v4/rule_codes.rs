@@ -176,7 +176,11 @@ fn implicit_defaults(explicit: &Value) -> Result<Object, String> {
         if super::promoted::SELECTABLE.contains(&code)
             || matches!(
                 code,
-                "private-type-leak" | "coverage-gaps" | "security-sinks" | "server-leaks"
+                "private-type-leak"
+                    | "low-signal-test"
+                    | "coverage-gaps"
+                    | "security-sinks"
+                    | "server-leaks"
             )
         {
             continue;

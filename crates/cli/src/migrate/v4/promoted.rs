@@ -10,10 +10,11 @@ pub(super) const SELECTABLE: &[&str] = &[
     "unused-protected-class-member",
     "namespace-escape",
     "test-only-export",
-    "low-signal-test",
 ];
 
 pub(super) const DEPRECATED_NOTE: &str = "deprecated-export-in-use was off unless selected in v3. It now warns even on unselected runs. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.";
+
+pub(super) const LOW_SIGNAL_NOTE: &str = "low-signal-test was off unless selected in v3. It now warns for empty tests, discarded assertions and duplicate table rows. Even --preserve-v3-defaults leaves it unset because off would also silence explicit selections. If you never select this rule, you can set it to off.";
 
 fn canonical(name: &str) -> &str {
     replacement_rule_code(name).unwrap_or(name)
@@ -59,12 +60,14 @@ pub(super) fn upgrade(
     preserve: bool,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
-    let mut explain_deprecated = preserve
-        && effective["rules"].as_object().is_none_or(|rules| {
-            !rules
-                .keys()
-                .any(|name| canonical(name) == "deprecated-export-in-use")
-        });
+    let left_unset = |code: &str| {
+        preserve
+            && effective["rules"]
+                .as_object()
+                .is_none_or(|rules| !rules.keys().any(|name| canonical(name) == code))
+    };
+    let mut explain_deprecated = left_unset("deprecated-export-in-use");
+    let explain_low_signal = left_unset("low-signal-test");
     if let Some(rules) = config.get_mut("rules").and_then(Value::as_object_mut) {
         let disabled: Vec<_> = rules
             .iter()
@@ -75,6 +78,10 @@ pub(super) fn upgrade(
             let code = canonical(&key);
             if code == "private-type-leak" {
                 notes.push("Kept rules.private-type-leak off for --type-aware. In v4 this also disables the rule when explicitly selected.".into());
+                continue;
+            }
+            if code == "low-signal-test" {
+                notes.push(format!("Kept rules.{key} off. In v4 this also disables the rule when explicitly selected."));
                 continue;
             }
             if code != "coverage-gaps" && !SELECTABLE.contains(&code) {
@@ -99,6 +106,9 @@ pub(super) fn upgrade(
     }
     if explain_deprecated {
         notes.push(DEPRECATED_NOTE.into());
+    }
+    if explain_low_signal {
+        notes.push(LOW_SIGNAL_NOTE.into());
     }
     Ok(())
 }

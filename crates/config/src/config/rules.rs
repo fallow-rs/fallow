@@ -226,12 +226,21 @@ pub struct RulesConfig {
     /// smoke tests, discarded test results, test files reaching zero production
     /// modules, mock-call mirrors, real timer waits, wall-clock performance
     /// assertions, duplicate `.each` table rows, and opt-in unguarded assertion
-    /// loops. Opt-in; defaults to `off`.
+    /// loops. Defaults to `warn`. When neither `rules` nor an override sets the
+    /// rule, only `empty-test-body`, `discarded-test-result` and
+    /// `duplicate-table-case` run. `lowSignalTests.categories` selects others.
     #[serde(
         default = "RulesConfig::default_low_signal_tests",
         rename = "low-signal-test"
     )]
     pub low_signal_tests: Severity,
+    /// Whether the project or the run asks for `low-signal-test` itself: a
+    /// severity in `rules`, in a matching override, or an explicit selection.
+    /// Without it, only the categories that are on by default run.
+    /// Deserialization of [`FallowConfig`](crate::FallowConfig) sets this flag.
+    /// Set it when you assign the severity directly.
+    #[serde(skip)]
+    pub low_signal_tests_configured: bool,
     /// Creates that check for an existing row, while no unique constraint of
     /// the Prisma or Drizzle schema covers the checked fields. Two requests at
     /// the same time can both find no row and both create it.
@@ -742,11 +751,13 @@ pub(super) fn deserialize_project_rules<'de, D: serde::Deserializer<'de>>(
         .fold(RuleSet::empty(), RuleSet::with);
     let private_type_leaks_configured = value.get("private-type-leak").is_some();
     let configured = value.get("unused-class-member").is_some();
+    let low_signal_tests_configured = value.get("low-signal-test").is_some();
     let mut rules: RulesConfig = super::tracked_deserializer::deserialize_with_path(&value)
         .map_err(map_tracked_rule_error)?;
     rules.explicitly_disabled = explicitly_disabled;
     rules.private_type_leaks_configured = private_type_leaks_configured;
     rules.unused_class_members_configured = configured;
+    rules.low_signal_tests_configured = low_signal_tests_configured;
     Ok(rules)
 }
 
@@ -774,6 +785,7 @@ impl Default for RulesConfig {
             unused_package_imports: Self::UNUSED_PACKAGE_IMPORTS_DEFAULT,
             missing_package_targets: Self::MISSING_PACKAGE_TARGETS_DEFAULT,
             low_signal_tests: Self::LOW_SIGNAL_TESTS_DEFAULT,
+            low_signal_tests_configured: false,
             missing_unique_constraints: Self::MISSING_UNIQUE_CONSTRAINTS_DEFAULT,
             unused_store_members: Severity::Warn,
             unprovided_injects: Severity::Warn,
@@ -1031,7 +1043,7 @@ impl RulesConfig {
     }
 
     /// Default severity of the `low-signal-test` rule.
-    pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Off;
+    pub const LOW_SIGNAL_TESTS_DEFAULT: Severity = Severity::Warn;
     /// Default severity of the `missing-unique-constraint` rule.
     pub const MISSING_UNIQUE_CONSTRAINTS_DEFAULT: Severity = Severity::Warn;
 
@@ -1042,8 +1054,31 @@ impl RulesConfig {
         Self::MISSING_UNIQUE_CONSTRAINTS_DEFAULT
     }
 
+    /// The settings that serialization leaves out, as stable text. Two configs
+    /// with the same serialized rules can give different findings when this
+    /// text differs, so each cache key and fingerprint of a config includes it.
+    #[must_use]
+    pub fn unserialized_settings(&self) -> String {
+        let mut disabled: Vec<&str> = self
+            .explicitly_disabled
+            .iter()
+            .map(|rule| rule.descriptor().code)
+            .collect();
+        disabled.sort_unstable();
+        format!(
+            "private-type-leak-set={} unused-class-member-set={} low-signal-test-set={} disabled={}",
+            self.private_type_leaks_configured,
+            self.unused_class_members_configured,
+            self.low_signal_tests_configured,
+            disabled.join(",")
+        )
+    }
+
     /// Raise explicitly requested opt-in rules without lowering configured errors.
+    ///
+    /// An explicit `low-signal-test` request also runs every default category.
     pub fn activate_explicit_opt_ins(&mut self, selected: RuleSet) {
+        self.low_signal_tests_configured |= selected.names_code(Rule::LowSignalTest);
         for rule in selected.difference(self.explicitly_disabled).iter() {
             if selected.names_code(rule)
                 && let Some(level @ Severity::Off) = self.severity_mut(rule)
@@ -1080,6 +1115,7 @@ impl RulesConfig {
     /// Apply a partial rules config on top. Only `Some` fields override.
     pub const fn apply_partial(&mut self, partial: &PartialRulesConfig) {
         self.unused_class_members_configured |= partial.unused_class_members.is_some();
+        self.low_signal_tests_configured |= partial.low_signal_tests.is_some();
         apply_partial_rules!(
             self,
             partial,

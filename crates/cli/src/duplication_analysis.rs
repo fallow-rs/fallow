@@ -215,11 +215,17 @@ pub(super) fn session_diagnostics(
     analysis: &fallow_engine::duplication::DuplicationAnalysis,
 ) -> Vec<fallow_config::WorkspaceDiagnostic> {
     let mut diagnostics = session.workspace_diagnostics().to_vec();
+    let requested = opts.overrides.rules.explicit();
     diagnostics.extend(
         fallow_engine::requested_rule_off::requested_rule_off_diagnostics(
             session.config(),
-            opts.overrides.rules.explicit(),
-            fallow_types::rules::RuleSet::empty(),
+            requested,
+            fallow_engine::requested_rule_off::requested_rules_run_by_overrides(
+                session.config(),
+                session.files(),
+                requested,
+                fallow_types::rules::RuleSurface::Duplication,
+            ),
             false,
         ),
     );

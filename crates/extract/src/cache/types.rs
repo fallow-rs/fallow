@@ -26,8 +26,10 @@ use crate::MemberKind;
 /// 4072: `dropped-mapped-column` in the rule table moves the later rule indexes.
 /// 4073: record writes through the outer database client in a transaction callback.
 /// 4074: store the creates of a file that check for an existing row.
-/// 4075: upgrade Oxc to 0.164 (`ToJsString` numeric key formatting and AST changes).
-pub const CACHE_VERSION: u32 = 4075;
+/// 4075: store the low-signal test facts by default. An older cache holds them only for a
+/// project that turned the rule on.
+/// 4076: upgrade Oxc to 0.164 (`ToJsString` numeric key formatting and AST changes).
+pub const CACHE_VERSION: u32 = 4076;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

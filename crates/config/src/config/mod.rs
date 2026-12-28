@@ -115,7 +115,9 @@ pub use mutation::{
     MutationCacheKey, MutationConfig, MutationOperatorName, MutationReachSelection,
     MutationRetryScope, MutationRunner,
 };
-pub use override_effect::{IneffectiveOverrideRule, project_level_override_rules};
+pub use override_effect::{
+    IneffectiveOverrideRule, project_level_override_rules, rules_that_an_override_starts,
+};
 pub use parsing::{
     CODE_CONFIG_FILE_NAMES, CONFIG_FILE_NAMES, ConfigLoadOptions, RemoteExtendsFetcher,
     STATIC_CONFIG_FILE_NAMES, UNRECOGNIZED_CONFIG_FILE_NAMES, config_file_name,
@@ -364,8 +366,10 @@ impl CircularDependenciesConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct LowSignalTestsConfig {
-    /// Categories to enable. When omitted, all default categories run.
-    /// `unguarded-assertion-loop` runs only when listed here.
+    /// Categories to enable. When omitted, a project that sets or selects the
+    /// `low-signal-test` rule runs every category except
+    /// `unguarded-assertion-loop`. Any other project runs `empty-test-body`,
+    /// `discarded-test-result` and `duplicate-table-case`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",

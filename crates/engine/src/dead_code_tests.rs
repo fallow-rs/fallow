@@ -103,7 +103,7 @@ fn a_tsconfig_extends_target_outside_the_walk_is_an_input() {
 }
 
 #[test]
-fn analysis_fingerprint_depends_on_the_version_and_not_on_the_root() {
+fn analysis_fingerprint_depends_on_the_version_and_hidden_rules_but_not_on_the_root() {
     let config_at = |root: &std::path::Path| {
         fallow_config::FallowConfig::default().resolve(
             root.to_path_buf(),
@@ -124,6 +124,10 @@ fn analysis_fingerprint_depends_on_the_version_and_not_on_the_root() {
     assert_eq!(base, analysis_fingerprint_for_version(&config_a, "1.0.0"));
     assert_eq!(base, analysis_fingerprint_for_version(&config_b, "1.0.0"));
     assert_ne!(base, analysis_fingerprint_for_version(&config_a, "1.0.1"));
+
+    let mut config_set = config_at(a.path());
+    config_set.rules.low_signal_tests_configured = true;
+    assert_ne!(base, analysis_fingerprint_for_version(&config_set, "1.0.0"));
 }
 
 #[test]

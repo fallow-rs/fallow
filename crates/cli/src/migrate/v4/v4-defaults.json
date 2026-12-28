@@ -51,7 +51,7 @@
   "jwt-verify-missing-algorithms": "warn",
   "llm-call-injection": "warn",
   "long-file": "warn",
-  "low-signal-test": "off",
+  "low-signal-test": "warn",
   "mass-assignment": "warn",
   "misconfigured-dependency-override": "warn",
   "misplaced-directive": "warn",

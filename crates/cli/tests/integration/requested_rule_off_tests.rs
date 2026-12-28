@@ -624,6 +624,146 @@ fn only_unset_opt_ins_can_be_activated_by_name() {
     }
 }
 
+/// The entries of a typed dead-code run that selects `code`.
+fn typed_entries(root: &Path, code: &str) -> Vec<(String, String)> {
+    use fallow_engine::programmatic::{AnalysisOptions, DeadCodeOptions};
+    let requested =
+        fallow_types::rules::resolve_rule_names([code], fallow_types::rules::RuleSurface::DeadCode)
+            .expect("rule code");
+    let output = fallow_engine::programmatic::run_dead_code(&DeadCodeOptions {
+        analysis: AnalysisOptions {
+            root: Some(root.to_path_buf()),
+            ..AnalysisOptions::default()
+        },
+        selection: fallow_types::finding_filter_set::Selection::Only(requested),
+        ..DeadCodeOptions::default()
+    })
+    .expect("typed run");
+    entries(
+        &fallow_engine::programmatic::serialize_dead_code_programmatic_json(output)
+            .expect("typed JSON"),
+    )
+}
+
+/// The detector of these rules also starts when only an override turns the
+/// rule on, so "did not check" is false.
+#[test]
+fn a_raised_override_of_a_dead_code_rule_removes_the_note() {
+    let dir = issue_project();
+    let root = dir.path();
+    write(
+        root,
+        "package.json",
+        r#"{"name":"repro","private":true,"type":"module","main":"src/index.js",
+            "devDependencies":{"vitest":"4.0.0"}}"#,
+    );
+    write(
+        root,
+        "src/add.js",
+        "export const add = (a, b) => a + b;\nexport const forTests = 1;\n",
+    );
+    write(
+        root,
+        "src/index.js",
+        "import { add } from './add.js';\nconsole.log(add(1, 5), add(2, 5));\n",
+    );
+    write(
+        root,
+        "src/add.test.js",
+        "import { it } from 'vitest';\nimport { forTests } from './add.js';\n\
+         it('is empty', () => {});\nconsole.log(forTests);\n",
+    );
+    for code in ["low-signal-test", "constant-parameter", "test-only-export"] {
+        let args = ["dead-code", "--only-rules", code];
+        for (files, runs) in [("src/**", true), ("none/**", false)] {
+            set_config(
+                root,
+                &json!({
+                    "rules": { code: "off" },
+                    "overrides": [{ "files": [files], "rules": { code: "warn" } }],
+                }),
+            );
+            let envelope = json_run(root, &args);
+            assert_eq!(
+                envelope["total_findings"],
+                i32::from(runs),
+                "{code} {files}"
+            );
+            let expected = if runs {
+                Vec::new()
+            } else {
+                vec![entry(code, &format!("--only-rules {code}"))]
+            };
+            assert_eq!(entries(&envelope), expected, "{code} {files}");
+            assert_eq!(typed_entries(root, code), expected, "{code} {files}");
+        }
+    }
+
+    // Production mode does not start the detector of a test rule.
+    let code = "low-signal-test";
+    set_config(
+        root,
+        &json!({
+            "production": true,
+            "rules": { code: "off" },
+            "overrides": [{ "files": ["src/**"], "rules": { code: "warn" } }],
+        }),
+    );
+    let expected = vec![entry(code, &format!("--only-rules {code}"))];
+    let envelope = json_run(root, &["dead-code", "--only-rules", code]);
+    assert_eq!(entries(&envelope), expected);
+    assert_eq!(typed_entries(root, code), expected);
+}
+
+/// `fallow duplication` checks its own markers for each file, so an override
+/// alone starts `stale-suppression` there.
+#[test]
+fn a_raised_override_of_a_duplication_marker_rule_removes_the_note() {
+    use fallow_engine::programmatic::{AnalysisOptions, DuplicationOptions};
+    let dir = issue_project();
+    let root = dir.path();
+    write(
+        root,
+        "src/index.js",
+        "// fallow-ignore-file code-duplication\nexport const a = 1;\n",
+    );
+    let code = "stale-suppression";
+    let args = ["duplication", "--only-rules", code];
+    for (files, runs) in [("src/**", true), ("none/**", false)] {
+        set_config(
+            root,
+            &json!({
+                "rules": { code: "off" },
+                "overrides": [{ "files": [files], "rules": { code: "warn" } }],
+            }),
+        );
+        let envelope = json_run(root, &args);
+        let expected = if runs {
+            Vec::new()
+        } else {
+            vec![entry(code, &format!("--only-rules {code}"))]
+        };
+        assert_eq!(entries(&envelope), expected, "{files}");
+        let requested = fallow_types::rules::resolve_rule_names(
+            [code],
+            fallow_types::rules::RuleSurface::Duplication,
+        )
+        .expect("rule code");
+        let output = fallow_engine::programmatic::run_duplication(&DuplicationOptions {
+            analysis: AnalysisOptions {
+                root: Some(root.to_path_buf()),
+                ..AnalysisOptions::default()
+            },
+            selection: fallow_types::finding_filter_set::Selection::Only(requested),
+            ..DuplicationOptions::default()
+        })
+        .expect("typed run");
+        let typed = fallow_engine::programmatic::serialize_duplication_programmatic_json(output)
+            .expect("typed JSON");
+        assert_eq!(entries(&typed), expected, "{files}");
+    }
+}
+
 /// A top-level `off` stops the detector, also when an override raises the rule
 /// for some files. So "did not check" stays true.
 #[test]

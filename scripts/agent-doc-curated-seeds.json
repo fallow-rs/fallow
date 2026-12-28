@@ -1200,7 +1200,7 @@
       "section": "rules",
       "row": "low-signal-test",
       "column": "Description",
-      "seed": "Test provides weak or noisy verification signal; Opt-in check for test files; the rule defaults to off. Production mode skips test files."
+      "seed": "Test provides weak or noisy verification signal; Without a severity in the config or an explicit selection, only `empty-test-body`, `discarded-test-result` and `duplicate-table-case` run. Production mode skips test files."
     },
     {
       "section": "rules",

@@ -1969,7 +1969,9 @@ export interface RulesConfig {
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
    * assertions, duplicate `.each` table rows, and opt-in unguarded assertion
-   * loops. Opt-in; defaults to `off`.
+   * loops. Defaults to `warn`. When neither `rules` nor an override sets the
+   * rule, only `empty-test-body`, `discarded-test-result` and
+   * `duplicate-table-case` run. `lowSignalTests.categories` selects others.
    */
   "low-signal-test"?: "error" | "warn" | "off";
   /**
@@ -2771,8 +2773,10 @@ export interface TestOnlyExportsConfig {
  */
 export interface LowSignalTestsConfig {
   /**
-   * Categories to enable. When omitted, all default categories run.
-   * `unguarded-assertion-loop` runs only when listed here.
+   * Categories to enable. When omitted, a project that sets or selects the
+   * `low-signal-test` rule runs every category except
+   * `unguarded-assertion-loop`. Any other project runs `empty-test-body`,
+   * `discarded-test-result` and `duplicate-table-case`.
    */
   categories?: readonly LowSignalTestCategory[] | null;
   /**
@@ -5221,7 +5225,9 @@ export interface RulesConfig1 {
    * smoke tests, discarded test results, test files reaching zero production
    * modules, mock-call mirrors, real timer waits, wall-clock performance
    * assertions, duplicate `.each` table rows, and opt-in unguarded assertion
-   * loops. Opt-in; defaults to `off`.
+   * loops. Defaults to `warn`. When neither `rules` nor an override sets the
+   * rule, only `empty-test-body`, `discarded-test-result` and
+   * `duplicate-table-case` run. `lowSignalTests.categories` selects others.
    */
   "low-signal-test"?: "error" | "warn" | "off";
   /**
@@ -6035,8 +6041,10 @@ export interface TestOnlyExportsConfig1 {
  */
 export interface LowSignalTestsConfig1 {
   /**
-   * Categories to enable. When omitted, all default categories run.
-   * `unguarded-assertion-loop` runs only when listed here.
+   * Categories to enable. When omitted, a project that sets or selects the
+   * `low-signal-test` rule runs every category except
+   * `unguarded-assertion-loop`. Any other project runs `empty-test-body`,
+   * `discarded-test-result` and `duplicate-table-case`.
    */
   categories?: readonly LowSignalTestCategory[] | null;
   /**

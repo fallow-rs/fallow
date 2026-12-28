@@ -490,7 +490,7 @@ fn apply_source_finding_meta(bare_id: &str, m: &mut RuleMeta) -> bool {
         }
         "low-signal-test" => {
             m.note = Some(
-                "Opt-in check for test files; the rule defaults to off. Production mode skips test files.",
+                "Without a severity in the config or an explicit selection, only `empty-test-body`, `discarded-test-result` and `duplicate-table-case` run. Production mode skips test files.",
             );
         }
         "missing-unique-constraint" => {

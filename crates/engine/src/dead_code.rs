@@ -292,6 +292,7 @@ fn analysis_fingerprint_for_version(config: &ResolvedConfig, version: &str) -> S
             "cascade-hidden"
         },
         &rules,
+        &config.rules.unserialized_settings(),
         &type_aware,
         &max_file_size,
         &input_files,

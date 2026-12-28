@@ -1203,6 +1203,23 @@ fn report_meta(
     meta
 }
 
+/// The requested rules that the config turned off for every analyzed file.
+fn dead_code_rule_off_diagnostics(
+    session: &AnalysisSession,
+    requested: RuleSet,
+    reports_dependencies: bool,
+) -> Vec<fallow_config::WorkspaceDiagnostic> {
+    use crate::requested_rule_off as notes;
+    let config = session.config();
+    let run_by_overrides = notes::requested_rules_run_by_overrides(
+        config,
+        session.files(),
+        requested,
+        fallow_types::rules::RuleSurface::DeadCode,
+    );
+    notes::requested_rule_off_diagnostics(config, requested, run_by_overrides, reports_dependencies)
+}
+
 fn build_dead_code_programmatic_output(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
@@ -1268,10 +1285,9 @@ fn build_dead_code_programmatic_output(
         session.current_workspace_diagnostics(),
         crate::dead_code::config_pattern_diagnostics(session.config(), reports_dependencies)
             .into_iter()
-            .chain(crate::requested_rule_off::requested_rule_off_diagnostics(
-                session.config(),
+            .chain(dead_code_rule_off_diagnostics(
+                session,
                 requested_rules,
-                fallow_types::rules::RuleSet::empty(),
                 reports_dependencies,
             ))
             .collect(),
