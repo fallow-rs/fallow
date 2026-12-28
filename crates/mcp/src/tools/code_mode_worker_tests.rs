@@ -1,4 +1,6 @@
-use super::tests::{host_with_spent_budget, run, server_binary};
+#[cfg(unix)]
+use super::tests::run;
+use super::tests::{host_with_spent_budget, server_binary};
 use super::*;
 
 #[cfg(unix)]
