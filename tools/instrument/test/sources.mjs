@@ -184,4 +184,20 @@ export const optionSets = {
     composeInputSourceMap: true,
     stripTypescript: true,
   }),
+  "function counters only": ({ typescript }) => ({
+    counters: "functions",
+    nameCallbackArguments: true,
+    stripTypescript: typescript === true,
+  }),
+  "external coverage map": ({ typescript }) => ({
+    coverageMapStorage: "external",
+    sourceMap: true,
+    stripTypescript: typescript === true,
+  }),
+  "function counters with external coverage map": ({ typescript }) => ({
+    counters: "functions",
+    coverageMapStorage: "external",
+    nameCallbackArguments: true,
+    stripTypescript: typescript === true,
+  }),
 };

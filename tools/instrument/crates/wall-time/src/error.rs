@@ -12,6 +12,10 @@ pub enum WallTimeError {
     /// above `i32::MAX`. The stride is `1 / rate`, rounded to the nearest
     /// integer.
     InvalidSampleRate(f64),
+    /// Wall-time sampling cannot be combined with
+    /// [`CoverageMapStorage::External`](oxc_coverage_instrument::CoverageMapStorage::External),
+    /// because wall-time readers need `fnMap` at runtime.
+    ExternalCoverageMapStorage,
     /// The instrumenter failed. The text of this error is the text of the
     /// inner one.
     Instrument(InstrumentError),
@@ -33,6 +37,12 @@ impl fmt::Display for WallTimeError {
                     i32::MAX
                 )
             }
+            Self::ExternalCoverageMapStorage => {
+                write!(
+                    f,
+                    "wallTime cannot be combined with coverageMapStorage: 'external' because wall-time readers need fnMap at runtime"
+                )
+            }
             Self::Instrument(error) => error.fmt(f),
         }
     }
@@ -41,7 +51,7 @@ impl fmt::Display for WallTimeError {
 impl Error for WallTimeError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::InvalidSampleRate(_) => None,
+            Self::InvalidSampleRate(_) | Self::ExternalCoverageMapStorage => None,
             // The text already has the inner error, so the chain skips it.
             Self::Instrument(error) => error.source(),
         }

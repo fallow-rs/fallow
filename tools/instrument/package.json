@@ -1,6 +1,6 @@
 {
   "name": "@fallow-cli/instrument",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Istanbul-compatible coverage instrumentation for JavaScript and TypeScript, with optional wall-time sampling per function.",
   "main": "index.js",
@@ -63,6 +63,6 @@
   },
   "devDependencies": {
     "@napi-rs/cli": "3.12.0",
-    "oxc-coverage-instrument": "0.25.0"
+    "oxc-coverage-instrument": "0.26.0"
   }
 }
