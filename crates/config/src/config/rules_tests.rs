@@ -46,7 +46,7 @@ fn rules_default_severities() {
     assert_eq!(rules.dev_dependencies_in_production, Severity::Warn);
     assert_eq!(rules.test_only_exports, Severity::Off);
     assert_eq!(rules.constant_parameters, Severity::Off);
-    assert_eq!(rules.low_signal_tests, Severity::Off);
+    assert_eq!(rules.low_signal_tests, Severity::Warn);
     assert_eq!(rules.missing_unique_constraints, Severity::Warn);
     assert_eq!(rules.unused_dependencies, Severity::Error);
     assert_eq!(rules.unused_dev_dependencies, Severity::Warn);
@@ -780,6 +780,7 @@ fn reads_call_facts_tracks_low_signal_no_production_reach() {
 
     let mut enabled = crate::FallowConfig::default();
     enabled.rules.low_signal_tests = Severity::Warn;
+    enabled.rules.low_signal_tests_configured = true;
     let resolved_enabled = enabled.clone().resolve(
         root.clone(),
         crate::OutputFormat::Human,

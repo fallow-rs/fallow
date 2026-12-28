@@ -285,6 +285,21 @@ fn a_v3_selection_that_v4_lost_is_different() {
 }
 
 #[test]
+fn only_the_default_low_signal_categories_explain_a_new_finding() {
+    for (category, verdict) in [
+        ("empty-test-body", VerifyVerdict::Explained),
+        ("smoke", VerifyVerdict::Different),
+    ] {
+        let mut case = Case::load("dead_code");
+        rows(&mut case.v4["report"], "/findings").push(json!({
+            "rule": "low-signal-test",
+            "details": {"path": "src/a.test.ts", "line": 1, "category": category},
+        }));
+        assert_eq!(case.compare().verdict, verdict, "{category}");
+    }
+}
+
+#[test]
 fn a_combined_selection_explains_only_the_analysis_it_omits() {
     for (selection, change) in [
         ("dead-code,health", Some(verify_changes::ANALYSIS_SELECTION)),

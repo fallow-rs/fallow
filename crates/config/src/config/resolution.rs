@@ -1598,12 +1598,7 @@ impl ResolvedConfig {
     pub fn reads_test_signals(&self) -> bool {
         !self.production()
             && (self.rules.low_signal_tests != Severity::Off
-                || self.overrides.iter().any(|override_config| {
-                    override_config
-                        .rules
-                        .low_signal_tests
-                        .is_some_and(|severity| severity != Severity::Off)
-                }))
+                || self.low_signal_tests_on_in_override())
     }
 
     /// Whether the run reads the creates that depend on a read of the same
@@ -1620,17 +1615,31 @@ impl ResolvedConfig {
             })
     }
 
-    fn low_signal_no_production_reach_enabled(&self) -> bool {
+    /// Whether the `no-production-reach` category of `low-signal-test` runs on
+    /// some file. It is not on by default, so a project must list it, or set
+    /// the rule, or select it.
+    #[must_use]
+    pub fn low_signal_no_production_reach_enabled(&self) -> bool {
         if !self.reads_test_signals() {
             return false;
         }
-        self.low_signal_tests
-            .categories
-            .as_ref()
-            .is_none_or(|cats| {
-                cats.iter()
-                    .any(|category| category == "no-production-reach")
-            })
+        let Some(listed) = &self.low_signal_tests.categories else {
+            return (self.rules.low_signal_tests_configured
+                && self.rules.low_signal_tests != Severity::Off)
+                || self.low_signal_tests_on_in_override();
+        };
+        listed
+            .iter()
+            .any(|category| category == "no-production-reach")
+    }
+
+    fn low_signal_tests_on_in_override(&self) -> bool {
+        self.overrides.iter().any(|override_config| {
+            override_config
+                .rules
+                .low_signal_tests
+                .is_some_and(|severity| severity != Severity::Off)
+        })
     }
 
     /// Whether a rule pack rule reports exported provers or forged proof

@@ -30,6 +30,17 @@ impl CategorySet {
         Self(0b0000_0000_1111_1111)
     }
 
+    /// The categories of a project that neither sets nor selects the rule:
+    /// the ones where a finding is almost always a defect of the test.
+    #[must_use]
+    const fn on_by_default() -> Self {
+        Self(
+            Self::bit(LowSignalTestCategory::EmptyTestBody)
+                | Self::bit(LowSignalTestCategory::DiscardedTestResult)
+                | Self::bit(LowSignalTestCategory::DuplicateTableCase),
+        )
+    }
+
     /// Empty category set.
     #[must_use]
     const fn empty() -> Self {
@@ -80,19 +91,19 @@ pub(super) fn run_low_signal_test_detector(
         return Vec::new();
     }
 
-    let categories = resolve_categories(config);
+    let listed = listed_categories(config);
     let facts_by_file: FxHashMap<FileId, &TestSignalFacts> = input
         .modules
         .iter()
         .filter_map(|module| Some((module.file_id, module.test_signals.as_deref()?)))
         .collect();
-    if categories.is_empty() || facts_by_file.is_empty() {
+    if listed.is_some_and(CategorySet::is_empty) || facts_by_file.is_empty() {
         return Vec::new();
     }
 
     let kept_files = compute_kept_files(input.graph, config);
     let test_matcher = TestSideMatcher::with_support_reach(config, input.graph);
-    let reaches_production = if categories.contains(LowSignalTestCategory::NoProductionReach) {
+    let reaches_production = if config.low_signal_no_production_reach_enabled() {
         compute_production_reaching_files(input.graph, &test_matcher)
     } else {
         None
@@ -111,11 +122,15 @@ pub(super) fn run_low_signal_test_detector(
         if !test_matcher.is_test_side(module)
             || !is_js_or_ts_file(&module.path)
             || kept_files.contains(&module.file_id)
-            || !is_enabled_for_path(config, &module.path)
         {
             continue;
         }
-        let missing_production_reach = !facts.has_opaque_load
+        let Some(categories) = categories_for_path(config, listed, &module.path) else {
+            continue;
+        };
+        let missing_production_reach = categories
+            .contains(LowSignalTestCategory::NoProductionReach)
+            && !facts.has_opaque_load
             && !facts.has_type_assertions
             && reaches_production.as_ref().is_some_and(|reaches| {
                 !reaches.contains(&module.file_id)
@@ -220,21 +235,35 @@ fn test_id_file(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
-fn resolve_categories(config: &ResolvedConfig) -> CategorySet {
-    let Some(list) = &config.low_signal_tests.categories else {
-        return CategorySet::default_enabled();
-    };
+/// The categories that `lowSignalTests.categories` lists.
+fn listed_categories(config: &ResolvedConfig) -> Option<CategorySet> {
+    let list = config.low_signal_tests.categories.as_ref()?;
     let mut set = CategorySet::empty();
     for raw in list {
         if let Some(cat) = LowSignalTestCategory::parse(raw) {
             set.insert(cat);
         }
     }
-    set
+    Some(set)
 }
 
-fn is_enabled_for_path(config: &ResolvedConfig, path: &Path) -> bool {
-    config.resolve_rules_for_path(path).low_signal_tests != Severity::Off
+/// The categories that run on `path`, or `None` when the rule is off there.
+fn categories_for_path(
+    config: &ResolvedConfig,
+    listed: Option<CategorySet>,
+    path: &Path,
+) -> Option<CategorySet> {
+    let rules = config.resolve_rules_for_path(path);
+    if rules.low_signal_tests == Severity::Off {
+        return None;
+    }
+    Some(listed.unwrap_or_else(|| {
+        if rules.low_signal_tests_configured {
+            CategorySet::default_enabled()
+        } else {
+            CategorySet::on_by_default()
+        }
+    }))
 }
 
 fn is_js_or_ts_file(path: &Path) -> bool {

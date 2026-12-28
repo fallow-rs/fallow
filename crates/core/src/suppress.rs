@@ -789,6 +789,19 @@ const fn candidate_finding_kind(candidate: &SuppressedSemanticCandidate) -> Rule
     }
 }
 
+/// Whether `rule` is `low-signal-test` in a project that neither sets nor
+/// selects it. Only a part of its categories runs then, so an unconsumed
+/// marker can still be valid for `--only-rules low-signal-test`.
+fn runs_only_default_categories(
+    config: &ResolvedConfig,
+    file_rules: &RulesConfig,
+    rule: Rule,
+) -> bool {
+    rule == Rule::LowSignalTest
+        && !file_rules.low_signal_tests_configured
+        && config.low_signal_tests.categories.is_none()
+}
+
 /// Build the [`StaleSuppression`] entry for an unconsumed suppression, or `None`
 /// if the suppression is exempt (non-core kind, disabled rule, disabled policy).
 ///
@@ -806,6 +819,7 @@ fn stale_entry_for_suppression(
                 && rule.descriptor().suppress.is_some()
                 && (s.scope == SuppressionScope::File || !rule.descriptor().suppress_file_level())
                 && file_rules.severity_for_kind(rule) != Severity::Off
+                && !runs_only_default_categories(config, file_rules, rule)
         })
     {
         return None;
@@ -817,7 +831,8 @@ fn stale_entry_for_suppression(
     }
 
     if let Some(kind) = s.finding_kind_target()
-        && file_rules.severity_for_kind(kind) == Severity::Off
+        && (file_rules.severity_for_kind(kind) == Severity::Off
+            || runs_only_default_categories(config, file_rules, kind))
     {
         return None;
     }

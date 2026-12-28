@@ -366,8 +366,10 @@ impl CircularDependenciesConfig {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct LowSignalTestsConfig {
-    /// Categories to enable. When omitted, all default categories run.
-    /// `unguarded-assertion-loop` runs only when listed here.
+    /// Categories to enable. When omitted, a project that sets or selects the
+    /// `low-signal-test` rule runs every category except
+    /// `unguarded-assertion-loop`. Any other project runs `empty-test-body`,
+    /// `discarded-test-result` and `duplicate-table-case`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(
         feature = "schema",
