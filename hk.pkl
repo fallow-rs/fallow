@@ -38,10 +38,11 @@ local function logged(gate: String, check: String): String =
 
 // The same for a step that checks an existing commit. Its line is a receipt, so
 // it also holds the state of the tree. The first part of the pipe reads that
-// state in the background when the step starts. The step keeps its own stdin.
+// state in the background when the step starts. The `.start` file tells the log
+// script when that was. The step keeps its own stdin.
 // The subshell is necessary: in `{ }`, the sh of macOS does not run the trap.
 local function receipted(gate: String, check: String): String =
-  "export GATE_NOT_RUN=\"${TMPDIR:-/tmp}/fallow-gate-$$\"; exec 4<&0; { sh scripts/gate-log.sh --state </dev/null 2>/dev/null & } | ( exec 3<&0 <&4 4<&-; trap 'sh scripts/gate-log.sh \(gate) $? \"$GATE_NOT_RUN\" --state-on-stdin <&3 >/dev/null 2>&1 &' EXIT\n\(check)\n)"
+  "export GATE_NOT_RUN=\"${TMPDIR:-/tmp}/fallow-gate-$$\"; set -C; { :; } 2>/dev/null >\"$GATE_NOT_RUN.start\" || :; set +C; exec 4<&0; { sh scripts/gate-log.sh --state </dev/null 2>/dev/null & } | ( exec 3<&0 <&4 4<&-; trap 'sh scripts/gate-log.sh \(gate) $? \"$GATE_NOT_RUN\" --state-on-stdin <&3 >/dev/null 2>&1 &' EXIT\n\(check)\n)"
 
 // The checks of each hook. `hooks` at the end of this file adds the ledger to
 // every step, so a new step needs no ledger code.

@@ -648,8 +648,8 @@ Each step in `hk.pkl` and each guard of this repository adds one line to
 file, and it stays on the machine. You can delete it at any time. The fields
 have tabs between them: time, gate, commit, result, worktree folder, skip
 reason, tree state and exit status. A line from an older checkout has no tree
-state and no exit status. The log never holds the content of a file. It holds
-a command only when `scripts/gate-run.sh` started that command.
+state and no exit status. The log reads no file. It holds a command only when
+`scripts/gate-run.sh` started that command, and then with all its arguments.
 `scripts/gate-log.sh` writes every line.
 
 | Gate name | Source |
@@ -707,7 +707,7 @@ The script prints each `pre-push` step in the `hk.pkl` of the commit, and each
 | `passed` | The last run on this commit ended with exit status 0. |
 | `failed` | The last run on this commit ended with another exit status. |
 | `skipped` | No run on this commit counts, and a skip flag skipped the gate. The detail shows the flag and the note. |
-| `not run` | No run on this commit counts. The detail shows the reason. |
+| `not run` | No run on this commit counts, or the last one ended with the status of a signal. The detail shows the reason. |
 
 These rules apply:
 
@@ -721,6 +721,9 @@ These rules apply:
   before the commit exists, so it cannot give a receipt.
 - To get the receipt of one step, run
   `hk run pre-push --step <step>` on the clean commit.
+- `--markdown` leaves out the note of a skip and each `run/<command>`, because
+  they are free text and a pull request is public. `--commands` adds the
+  commands. Read them before you publish the table.
 
 The script only reports. It does not block a commit, a push or a merge, and a
 missing receipt does not change its exit status.
@@ -733,7 +736,13 @@ Receipts have these limits:
   with 0 shows as `passed`, unless it calls `scripts/hook-not-run.sh`.
 - A skip that the ledger cannot see shows as `not run`. The same applies to a
   step that `hk` stops after another step failed.
-- An edit that somebody reverts before the gate ends stays invisible.
+- An edit that somebody reverts before the gate ends stays invisible. The same
+  applies to a file that git ignores, and to a file with the
+  `assume-unchanged` or `skip-worktree` flag.
+- A receipt of `cargo-fallow` or `file-length` is about the base branch at the
+  time of the run. The base branch can move after it.
+- When two runs of one gate end at almost the same time, their lines can be in
+  the wrong order.
 - `scripts/gate-run.sh` writes the command text to the log. Do not put a
   secret in an argument.
 
@@ -743,8 +752,10 @@ With both halves, `scripts/gate-ledger.mjs` compares pull requests with a
 complete set of passed receipts with the other pull requests. It answers one
 question: does a pull request with a complete set fail CI less often?
 
-Each pull request counts one time, with its first complete CI run after the
-first receipt in the log. Only receipts from before that run count.
+Each pull request branch counts one time, with its first complete CI run after
+the first receipt in the log. Only receipts from before that run count. Two
+pull requests with one branch name count as one. Release and Dependabot
+branches do this, and few others.
 
 | Group | Pull requests |
 | --- | --- |
@@ -766,7 +777,8 @@ node scripts/gate-ledger.mjs --since 2026-12-30 --until 2027-01-28
 ```
 
 When a group is still too small on that date, run the command again each month
-with a later `--until`.
+with a later `--until`. Do not stop at the first interval that leaves out 0
+by a small margin: each extra look makes a chance result more likely.
 
 ### When to repair or remove a gate
 

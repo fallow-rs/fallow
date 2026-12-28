@@ -148,7 +148,12 @@ const createRepo = (t) => {
 
 // The shell code that hk.pkl puts around the check of each step.
 const stepCommand = (gate, check) => {
-  const wrapper = gate.startsWith("pre-push/") ? "receipted" : "logged";
+  // Take the choice of the wrapper from hk.pkl too, so a push step that loses
+  // its receipt fails here.
+  const [, hook, then, otherwise] = /if \(hook == "([\w-]+)"\) (\w+)\(.*\n\s*else (\w+)\(/u.exec(
+    HK_PKL,
+  );
+  const wrapper = gate.startsWith(`${hook}/`) ? then : otherwise;
   const template = new RegExp(
     `^local function ${wrapper}\\(.*\\n {2}"(export GATE_NOT_RUN=.*)"$`,
     "mu",
@@ -256,10 +261,22 @@ test("a commit or an edit during the run gives no receipt", async (t) => {
   const repo = createCleanRepo(t);
   const reason = "the commit or the tree changed during the run";
   const started = repo.git("rev-parse", "HEAD");
-  // The state is read in the background, so the check waits before the change.
   await repo.push("sleep 1; git commit --quiet --allow-empty -m y", [FMT]);
   assert.deepEqual(repo.verdictOf(FMT, started), ["not run", 0, reason]);
   assert.deepEqual(repo.verdictOf(FMT), ["not run", null, "no run for this commit"]);
+  // A slow first read of the state sees only the new commit.
+  const bin = join(dirname(repo.root), `${basename(repo.root)}-bin`);
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  mkdirSync(bin);
+  const slow = `#!/bin/sh\n[ "$1" != --no-optional-locks ] || sleep 1\nPATH=\${PATH#*:} exec git "$@"\n`;
+  writeFileSync(join(bin, "git"), slow);
+  chmodSync(join(bin, "git"), 0o755);
+  const env = { ...repo.env, PATH: `${bin}:${repo.env.PATH}` };
+  const check = "git commit --quiet --allow-empty -m z; sleep 2";
+  assert.equal(runStep({ ...repo, env }, check, FMT).status, 0);
+  await waitForLines(repo, 2);
+  assert.deepEqual(repo.verdictOf(FMT), ["not run", 0, reason]);
+  // The state is read in the background, so the check waits before the edit.
   await repo.push("sleep 1; echo >new", [FMT]);
   assert.deepEqual(repo.verdictOf(FMT), ["not run", 0, reason]);
 });
@@ -273,8 +290,21 @@ test("the last run on the clean commit decides between passed and failed", async
   assert.deepEqual(repo.verdictOf(FMT), ["passed", 0, ""]);
   await repo.push("false\ntrue", [FMT]);
   assert.deepEqual(repo.verdictOf(FMT), ["failed", 1, ""]);
-  await repo.push("sh scripts/hook-tool-hint.sh cargo-fallow", ["pre-push/cargo-fallow"]);
-  assert.equal(repo.verdictOf("pre-push/cargo-fallow")[0], "not run");
+  await repo.push("exit 143", [FMT]);
+  const aborted = "the run ended with the status of a signal";
+  assert.deepEqual(repo.verdictOf(FMT), ["not run", 143, aborted]);
+});
+
+test("a step that did not run its check has no receipt, also without a marker folder", async (t) => {
+  const repo = createCleanRepo(t);
+  const hint = "sh scripts/hook-tool-hint.sh cargo-fallow";
+  await repo.push(hint, [FMT]);
+  const nothing = "the gate had no tool or nothing to check";
+  assert.deepEqual(repo.verdictOf(FMT), ["not run", 0, nothing]);
+  const env = { ...repo.env, TMPDIR: join(repo.root, "missing") };
+  assert.equal(runStep({ ...repo, env }, hint, FMT).status, 0);
+  await waitForLines(repo, 2);
+  assert.deepEqual(repo.verdictOf(FMT), ["not run", 0, "the run has no tree state"]);
 });
 
 test("a skipped hook or step shows as skipped, and does not cancel a receipt", async (t) => {
@@ -300,6 +330,8 @@ test("a line without a tree state stays readable and is not a receipt", (t) => {
   writeFileSync(repo.log, `${line.join("\t")}\n`);
   assert.equal(repo.lines().length, 1);
   assert.deepEqual(repo.verdictOf(FMT), ["not run", null, "the run has no tree state"]);
+  writeFileSync(repo.log, `${[...line, "clean", ""].join("\t")}\n`);
+  assert.equal(repo.verdictOf(FMT)[0], "not run", "a pass without an exit status");
 });
 
 test("a push step keeps its input, output and exit status", async (t) => {
@@ -317,7 +349,12 @@ test("gate-run.sh records a command under its own text and keeps its exit status
   const start = (...args) =>
     spawnSync("sh", ["scripts/gate-run.sh", ...args], { cwd: repo.root, env: repo.env }).status;
   assert.equal(start("sh", "-c", "exit\t5"), 5);
-  assert.deepEqual(repo.verdictOf("run/sh -c exit 5"), ["failed", 5, ""]);
+  assert.deepEqual(repo.verdictOf("run/sh -c 'exit 5'"), ["failed", 5, ""]);
+  assert.equal(start("sh", "-c", "exit", "5"), 0);
+  assert.deepEqual(repo.verdictOf("run/sh -c 'exit 5'"), ["failed", 5, ""]);
+  assert.deepEqual(repo.verdictOf("run/sh -c exit 5"), ["passed", 0, ""]);
+  assert.equal(start("sh", "-c", ": it's"), 2);
+  assert.deepEqual(repo.verdictOf("run/sh -c ': it'\\''s'"), ["failed", 2, ""]);
   assert.equal(start("true"), 0);
   assert.deepEqual(repo.verdictOf("run/true"), ["passed", 0, ""]);
   assert.equal(start("sh", "scripts/hook-not-run.sh"), 0);
@@ -329,9 +366,18 @@ test("gate-run.sh records a command under its own text and keeps its exit status
 test("the receipt check prints a table and refuses an unknown commit", (t) => {
   const repo = createCleanRepo(t);
   const options = { cwd: repo.root, env: repo.env, encoding: "utf8" };
+  spawnSync("sh", ["scripts/gate-run.sh", "true", "a|b"], options);
+  assert.equal(guard(repo, "GATE_SKIP_REASON='private note' HK=0 git push"), false);
+  const withCommands = spawnSync(
+    process.execPath,
+    [RECEIPTS, "--markdown", "--commands"],
+    options,
+  ).stdout;
+  assert.match(withCommands, /\| `run\/true 'a\\\|b'` \| passed \| exit 0,/u);
   const table = spawnSync(process.execPath, [RECEIPTS, "--markdown"], options);
   assert.equal(table.status, 0, table.stderr);
-  assert.match(table.stdout, /\| `pre-push\/cargo-fmt` \| not run \| no run for this commit \|/u);
+  assert.doesNotMatch(table.stdout, /run\/|private note/u);
+  assert.match(table.stdout, /\| `pre-push\/cargo-fmt` \| skipped \| HK=0, /u);
   assert.match(table.stdout, /^0 of \d+ required gates passed on this commit\.$/mu);
   const unknown = spawnSync(process.execPath, [RECEIPTS, "nope"], options);
   assert.equal(unknown.status, 1);
@@ -370,7 +416,7 @@ test("a pull request counts once, by the receipts from before its first complete
     pullRequest("late", ["lint"]),
     pullRequest("skip"),
     pullRequest("old", ["lint"]),
-    pullRequest("none", ["lint"]),
+    pullRequest("none", [], { conclusion: "failure" }),
     pullRequest("cancelled", ["lint"], { conclusion: "cancelled" }),
     pullRequest("early", ["lint"], { created: "2026-12-28T00:00:00Z" }),
   ];
@@ -394,7 +440,10 @@ test("the comparison gives an answer only with enough pull requests in both grou
     return compareReceipts(runs, lines, () => GATES);
   };
   assert.match(formatComparison(compare(199)).at(-1), /No answer yet/u);
-  assert.match(formatComparison(compare(200)).at(-1), /Difference -10\.0%.*fewer CI failures/u);
+  assert.match(
+    formatComparison(compare(200)).at(-1),
+    /Difference -10\.0 percentage points.*fewer CI failures/u,
+  );
   // The published example of Newcombe (1998), method 10: 56/70 against 48/80.
   const { low, high } = differenceOf({ failed: 56, total: 70 }, { failed: 48, total: 80 });
   assert.deepEqual([low.toFixed(4), high.toFixed(4)], ["0.0524", "0.3339"]);

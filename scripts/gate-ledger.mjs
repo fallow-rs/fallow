@@ -357,14 +357,19 @@ const summarizeWindow = ({ since, until }, lines) => {
   return summarizeLocal(lines.filter(inWindow));
 };
 
-/** The required gates of a commit. A commit that git removed uses those of HEAD. */
-const gatesOfCommit = (commit) => {
-  const read = (name) =>
-    execFileSync("git", ["show", `${name}:hk.pkl`], { encoding: "utf8", stdio: "pipe" });
+/**
+ * The required gates of the commit of a CI run. Git removes the commits of a
+ * merged branch after some time. The gates then come from the last commit
+ * before the CI run in the history of HEAD, so a later change of hk.pkl does
+ * not change the result of an old run.
+ */
+const gatesOfRun = ({ sha, created }) => {
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", stdio: "pipe" });
   try {
-    return requiredGates(read(commit));
+    return requiredGates(git("show", `${sha}:hk.pkl`));
   } catch {
-    return requiredGates(read("HEAD"));
+    const before = git("rev-list", "--max-count=1", `--before=${created}`, "HEAD").trim();
+    return requiredGates(git("show", `${before}:hk.pkl`));
   }
 };
 
@@ -412,7 +417,7 @@ const main = async (options) => {
   const lines = options.only === "ci" ? null : readLog(ledgerDir);
   if (ci) report.ci = ci.report;
   if (lines) report.local = summarizeWindow(options, lines);
-  if (ci && lines) report.receipts = compareReceipts(ci.pullRequestRuns, lines, gatesOfCommit);
+  if (ci && lines) report.receipts = compareReceipts(ci.pullRequestRuns, lines, gatesOfRun);
   if (options.json) console.log(JSON.stringify(report, null, 2));
   else printText(report, options);
 };

@@ -51,8 +51,10 @@ request, also follow [the serial merge reference](references/serial-merge.md).
    example "not run". Do not name a gate from memory. A missing receipt does
    not block the merge. To get one, run the gate on the clean commit with
    `hk run pre-push --step <step>`, or run another command with
-   `sh scripts/gate-run.sh <command>`. Leave out a `run/` row that shows a
-   private path. See "Gate receipts" in `docs/development/quality-gates.md`.
+   `sh scripts/gate-run.sh <command>`. Add `--commands` to show the
+   receipts of these commands. Then read each command first, because the pull
+   request is public: publish no secret and no private path. See "Gate
+   receipts" in `docs/development/quality-gates.md`.
 6. Verify that public contracts and generated files are pushed. Merge each
    companion change into the default branch of its repository (for example
    fallow-docs `main`). A pushed feature branch is not enough: the release

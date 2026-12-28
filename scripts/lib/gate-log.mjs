@@ -57,7 +57,11 @@ export const requiredGates = (hkPkl) => {
   return steps.map((step) => `${PRE_PUSH}/${step}`);
 };
 
-const isReceipt = ({ tree, result }) => tree === "clean" && ["pass", "fail"].includes(result);
+const RUN_VERDICTS = { pass: "passed", fail: "failed", aborted: "not run" };
+
+/** A run that checked the commit. A pass also needs its exit status as proof. */
+const isReceipt = ({ tree, result, exit }) =>
+  tree === "clean" && result in RUN_VERDICTS && (result !== "pass" || exit === 0);
 
 const NOT_RUN_REASONS = {
   dirty: "the tree had uncommitted or untracked files",
@@ -68,17 +72,20 @@ const NOT_RUN_REASONS = {
 const notRunReason = (line) => {
   if (line === undefined) return "no run for this commit";
   if (line.result === "not-run") return "the gate had no tool or nothing to check";
-  if (line.result === "aborted") return "a signal stopped the run";
+  if (line.result === "aborted") return "the run ended with the status of a signal";
   return NOT_RUN_REASONS[line.tree] ?? "the run has no tree state";
 };
 
 const verdictOf = (gate, lines) => {
-  const wholeHook = gate.replace(/\/.*$/su, "/*");
-  const own = lines.filter((line) => line.gate === gate || line.gate === wholeHook);
+  const skipsHook = (line) => line.gate === `${PRE_PUSH}/*` && line.result === "skip";
+  const own = lines.filter(
+    (line) => line.gate === gate || (gate.startsWith(`${PRE_PUSH}/`) && skipsHook(line)),
+  );
   const run = own.findLast(isReceipt);
   if (run) {
-    const verdict = run.result === "pass" ? "passed" : "failed";
-    return { gate, verdict, exit: run.exit, time: run.time, reason: "" };
+    const verdict = RUN_VERDICTS[run.result];
+    const reason = verdict === "not run" ? notRunReason(run) : "";
+    return { gate, verdict, exit: run.exit, time: run.time, reason };
   }
   const skip = own.findLast(({ result }) => result === "skip");
   const last = skip ?? own.at(-1);

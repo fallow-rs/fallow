@@ -11,9 +11,13 @@
 #   sh scripts/gate-log.sh --skipped-steps <hook> <step>...
 #   sh scripts/gate-log.sh --state
 #
-# --state prints the commit and the state of the tree. A caller reads it before
+# --state prints the commit and the state of the tree. A caller reads it when
 # the check starts and gives it back with --state-on-stdin after the check, so
-# a commit or an edit during the check cannot get a receipt.
+# a commit or an edit during the check cannot get a receipt. The caller also
+# makes the file <not-run marker>.start before the check. The state can be read
+# some time later, and a HEAD that moved after that file was made shows it.
+# Without the file, the folder of the markers is not usable, so a step that did
+# not run its check cannot tell it. The tree state is then unknown.
 #
 # The log is <git common dir>/gate-ledger/log.tsv, so all worktrees of a clone
 # share one log and git never tracks it. Each line holds these fields, with
@@ -43,7 +47,7 @@ append() {
 # Without the optional locks, it cannot block a git command of the user.
 print_state() {
   changes=$(git --no-optional-locks status --porcelain=v2 --branch --no-ahead-behind \
-    --untracked-files=normal) || return 1
+    --untracked-files=normal --ignore-submodules=none) || return 1
   state=clean
   head=
   while IFS= read -r line; do
@@ -112,11 +116,14 @@ case $1 in
 esac
 if [ "${4:-}" = "--state-on-stdin" ]; then
   read -r before_commit before_tree
-  if [ -n "$before_tree" ]; then
+  head_log=$(git rev-parse --path-format=absolute --git-path logs/HEAD)
+  if [ -n "$before_tree" ] && [ -f "$3.start" ] && [ -f "$head_log" ]; then
     commit=$before_commit
     tree=$before_tree
     [ "$(print_state)" = "$before_commit $before_tree" ] || tree=changed
+    [ -z "$(find "$head_log" -newer "$3.start")" ] || tree=changed
   fi
+  rm -f "$3.start"
 fi
 
 case $2 in

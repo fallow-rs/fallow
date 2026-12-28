@@ -36,7 +36,7 @@ const groupOf = (run, lines, gatesOf) => {
   const pushLines = own.filter(({ gate }) => gate.startsWith("pre-push/"));
   if (pushLines.length === 0) return "none";
   if (pushLines.every(({ tree, result }) => tree === "" && result !== "skip")) return null;
-  const { passed, required } = summaryOf(receiptsOf(own, run.sha, gatesOf(run.sha)));
+  const { passed, required } = summaryOf(receiptsOf(own, run.sha, gatesOf(run)));
   return passed === required ? "complete" : "incomplete";
 };
 
@@ -64,7 +64,7 @@ export const differenceOf = (a, b) => {
 const answerOf = ({ low, high }) => {
   if (high < 0) return "a complete set of receipts goes with fewer CI failures";
   if (low > 0) return "a complete set of receipts goes with more CI failures";
-  return "the data shows no difference";
+  return "inconclusive, because the interval holds 0";
 };
 
 /**
@@ -72,8 +72,8 @@ const answerOf = ({ low, high }) => {
  * (each required gate has a passed receipt from before the CI run),
  * `incomplete`, and `none` (the log has no pre-push line for the commit). `others` is
  * the sum of the last two. `answer` stays null until `complete` and `others`
- * each have `needed` pull requests. `gatesOf` gives the required gates of a
- * commit.
+ * each have `needed` pull requests. `gatesOf` gives the required gates of
+ * a CI run.
  */
 export const compareReceipts = (runs, lines, gatesOf) => {
   const groups = {
@@ -87,7 +87,8 @@ export const compareReceipts = (runs, lines, gatesOf) => {
     if (name === null) continue;
     const group = groups[name];
     group.total += 1;
-    if (run.failedFirst.length > 0) group.failed += 1;
+    // The run can fail without a failed job, for example after a job timeout.
+    if (run.conclusion === "failure" || run.failedFirst.length > 0) group.failed += 1;
   }
   const { complete, incomplete, none } = groups;
   const others = {
@@ -107,6 +108,7 @@ export const compareReceipts = (runs, lines, gatesOf) => {
 };
 
 const percent = (share) => `${(100 * share).toFixed(1)}%`;
+const points = (share) => (100 * share).toFixed(1);
 
 const groupLine = (label, { total, failed }) =>
   `  ${label.padEnd(10)}  pull requests ${String(total).padStart(4)}   failed ${String(failed).padStart(4)}` +
@@ -116,7 +118,7 @@ const conclusionOf = ({ difference, needed, answer }) => {
   if (difference === null)
     return `  No answer yet: "complete" and "others" each need ${needed} pull requests.`;
   const { share, low, high } = difference;
-  return `  Difference ${percent(share)}, 95% interval ${percent(low)} to ${percent(high)}: ${answer}.`;
+  return `  Difference ${points(share)} percentage points, 95% interval ${points(low)} to ${points(high)}: ${answer}.`;
 };
 
 export const formatComparison = (comparison) => {
