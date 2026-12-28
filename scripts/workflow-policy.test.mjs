@@ -16,6 +16,17 @@ import { test } from "node:test";
 
 import { CHANNEL_SKIPS } from "./release-channel.mjs";
 import {
+  hasWindowsSpecificCode,
+  indentedBlock,
+  isIgnoredLine,
+  listedPaths,
+  manifestOf,
+  matchesListedPath,
+  packageName,
+  windowsFilterPaths,
+  windowsLintedPackages,
+} from "./lib/windows-path-filter.mjs";
+import {
   checkCheckoutHardening,
   checkCredentialEnvironmentApproval,
   checkDependabotAutoMerge,
@@ -53,34 +64,6 @@ const listCompositeActionFiles = () => {
     .toSorted();
   return existsSync("action.yml") ? ["action.yml", ...nested] : nested;
 };
-
-const isIgnoredLine = (line) => line.trim() === "" || line.trimStart().startsWith("#");
-
-const indentationOf = (line) => line.length - line.trimStart().length;
-
-const isBlockBoundary = (line, indent) => !isIgnoredLine(line) && indentationOf(line) <= indent;
-
-const findBlockEnd = (lines, start, indent) => {
-  const relativeEnd = lines.slice(start + 1).findIndex((line) => isBlockBoundary(line, indent));
-  return relativeEnd === -1 ? lines.length : start + 1 + relativeEnd;
-};
-
-const indentedBlock = (source, key, indent) => {
-  const lines = source.split(/\r?\n/);
-  const prefix = " ".repeat(indent);
-  const start = lines.findIndex((line) => line === `${prefix}${key}:`);
-  assert.notEqual(start, -1, `missing ${key} block`);
-  const end = findBlockEnd(lines, start, indent);
-  return lines.slice(start, end).join("\n");
-};
-
-const listedPaths = (block) =>
-  Array.from(block.matchAll(/^\s+- '([^']+)'$/gm), (match) => match[1]);
-
-const matchesListedPath = (patterns, path) =>
-  patterns.some((pattern) =>
-    pattern.endsWith("/**") ? path.startsWith(pattern.slice(0, -2)) : path === pattern,
-  );
 
 test("workflow block parser ignores blank lines and comments before a sibling", () => {
   const source = ["root:", "  value: true", "", "# note", "sibling:", "  value: false"].join("\n");
@@ -926,17 +909,6 @@ test("CI caches are scoped to the analyzed root", () => {
   );
 });
 
-// A predicate that names Windows or excludes Unix selects code that only
-// compiles and runs on Windows. `any(unix, windows)` means "any supported host"
-// and is not Windows-specific, so an `any(...)` group must not also name unix.
-const windowsCfgPattern =
-  /\bcfg(?:_attr)?!?\s*\(\s*(?:windows\b|target_(?:os|family)\s*=\s*"windows"|not\s*\(\s*unix\s*\)|all\s*\([^()]*(?:\bwindows\b|"windows"|not\s*\(\s*unix\s*\))|any\s*\((?![^()]*\bunix\b)[^()]*(?:\bwindows\b|"windows")|any\s*\([^()]*not\s*\(\s*unix\s*\))/;
-
-const hasWindowsSpecificCode = (source) =>
-  source
-    .split(/\r?\n/)
-    .some((line) => !line.trimStart().startsWith("//") && windowsCfgPattern.test(line));
-
 const rustSourceFiles = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -970,14 +942,8 @@ test("Windows cfg detection covers the attribute and macro forms", () => {
 // request that changes such a file must start a Windows job, or a Windows-only
 // lint or failure reaches main unseen. Test files under `tests/` are in scope
 // too: the Windows job builds and lints every test target of its packages.
-// The `windows-type-aware` filter counts as coverage because its job runs the
-// type-aware transport tests on Windows.
 test("every Rust file with Windows-specific code starts a Windows CI job", () => {
-  const workflow = readWorkflow(".github/workflows/ci.yml");
-  const windowsPaths = [
-    ...listedPaths(indentedBlock(workflow, "windows-rust", 12)),
-    ...listedPaths(indentedBlock(workflow, "windows-type-aware", 12)),
-  ];
+  const windowsPaths = windowsFilterPaths(readWorkflow(".github/workflows/ci.yml"));
   const windowsFiles = rustSourceFiles("crates").filter((path) =>
     hasWindowsSpecificCode(readFileSync(path, "utf8")),
   );
@@ -998,16 +964,8 @@ test("every Rust file with Windows-specific code starts a Windows CI job", () =>
 // Windows-specific code that is not in that list starts the job but is never
 // linted on Windows, so a Windows-only clippy failure reaches main unseen.
 test("the Windows clippy step lints every crate with Windows-specific code", () => {
-  const workflow = readWorkflow(".github/workflows/ci.yml");
-  const clippyLine = indentedBlock(workflow, "windows-clippy", 2)
-    .split("\n")
-    .find((line) => line.includes("cargo clippy"));
-  assert.ok(clippyLine, "the windows-clippy job must run cargo clippy");
-  const linted = new Set([...clippyLine.matchAll(/-p ([\w-]+)/g)].map((match) => match[1]));
-  const packageOf = (path) => {
-    const manifest = readFileSync(join("crates", path.split("/")[1], "Cargo.toml"), "utf8");
-    return manifest.match(/^name\s*=\s*"([^"]+)"/m)[1];
-  };
+  const linted = windowsLintedPackages(readWorkflow(".github/workflows/ci.yml"));
+  const packageOf = (path) => packageName(readFileSync(manifestOf(path), "utf8"));
   const windowsPackages = new Set(
     rustSourceFiles("crates")
       .filter((path) => hasWindowsSpecificCode(readFileSync(path, "utf8")))

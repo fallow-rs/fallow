@@ -35,6 +35,7 @@
     "sync:emitted-versions": "node scripts/sync-emitted-versions.mjs",
     "check:emitted-versions": "node scripts/sync-emitted-versions.mjs --check",
     "check:miri-fs-tests": "node scripts/check-miri-fs-tests.mjs",
+    "check:windows-path-filter": "node scripts/check-windows-path-filter.mjs",
     "check:host-reads": "node scripts/check-host-reads.mjs",
     "check:self-analysis": "node scripts/check-self-analysis.mjs",
     "check:tsconfig-reads": "node scripts/check-tsconfig-reads.mjs",

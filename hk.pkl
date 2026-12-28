@@ -67,6 +67,12 @@ hooks {
         glob = List("**/*.rs")
         check = "if command -v node >/dev/null 2>&1; then node scripts/check-miri-fs-tests.mjs; else sh scripts/hook-tool-hint.sh node; fi"
       }
+      // A Rust file with Windows-specific code must start a Windows CI job. The
+      // step applies the rules of scripts/workflow-policy.test.mjs to the index.
+      ["windows-path-filter"] {
+        glob = List("crates/**/*.rs", ".github/workflows/ci.yml")
+        check = "if command -v node >/dev/null 2>&1; then node scripts/check-windows-path-filter.mjs; else sh scripts/hook-tool-hint.sh node; fi"
+      }
       // HostPaths is the one reader of HOME, PATH and the per-user folders.
       ["host-reads"] {
         glob = List("**/*.rs")
