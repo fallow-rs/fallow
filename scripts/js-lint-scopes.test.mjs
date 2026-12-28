@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -98,18 +99,36 @@ test("the pre-push hook checks JavaScript files without a staged file", () => {
     mkdirSync(join(dir, "bin"));
     const calls = join(dir, "calls");
     const stub = join(dir, "bin", "npm");
-    writeFileSync(stub, `#!/bin/sh\necho "$*" >> "${calls}"\n`);
+    writeFileSync(
+      stub,
+      `#!/bin/sh\necho "$*" >> "${calls}"\necho "out $3"\n[ "$3" != "$FAILS" ]\n`,
+    );
     chmodSync(stub, 0o755);
-    const run = (args) =>
+    const run = (args, fails = "") =>
       spawnSync("sh", [join(repoRoot, "scripts/hook-js-lint.sh"), ...args], {
         cwd: dir,
-        env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` },
+        env: {
+          ...process.env,
+          FAILS: fails,
+          PATH: `${join(dir, "bin")}:${process.env.PATH}`,
+          TMPDIR: dir,
+        },
         encoding: "utf8",
       });
 
     const all = run(["--all"]);
     assert.equal(all.status, 0, all.stderr);
-    assert.equal(readFileSync(calls, "utf8"), "run --silent lint:js\nrun --silent fmt:js:check\n");
+    // The two checks run at the same time, so their order can differ.
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n").toSorted(), [
+      "run --silent fmt:js:check",
+      "run --silent lint:js",
+    ]);
+    for (const script of ["lint:js", "fmt:js:check"]) {
+      const failed = run(["--all"], script);
+      assert.equal(failed.status, 1, script);
+      assert.match(failed.stdout, /out lint:js\nout fmt:js:check\n/u);
+    }
+    assert.deepEqual(readdirSync(dir).toSorted(), ["bin", "calls", "node_modules"]);
 
     rmSync(calls);
     run([]);

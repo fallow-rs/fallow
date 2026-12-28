@@ -27,5 +27,17 @@ if [ ! -d node_modules ]; then
   exit 0
 fi
 
-npm run --silent lint:js
-npm run --silent fmt:js:check
+# The two checks are independent, so they run at the same time. The format
+# result goes to a file, because lines of both checks can mix on one stream.
+report=$(mktemp "${TMPDIR:-/tmp}/fallow-js-fmt-XXXXXX")
+trap 'rm -f "$report"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+npm run --silent fmt:js:check >"$report" 2>&1 &
+format=$!
+status=0
+npm run --silent lint:js || status=$?
+wait "$format" || status=$?
+cat "$report"
+exit "$status"
