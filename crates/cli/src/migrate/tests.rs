@@ -92,7 +92,7 @@ fn auto_detect_stylelintrc_json() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
 
     assert_eq!(result.sources, vec![".stylelintrc.json"]);
     assert_eq!(result.config["rules"]["css-selector-complexity"], "warn");
@@ -311,7 +311,7 @@ fn package_knip_and_standalone_stylelint_keep_both_rule_sets() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(root).unwrap();
+    let result = migrate_auto_detect(root);
     assert_eq!(result.config["rules"]["unused-file"], "off");
     assert_eq!(result.config["rules"]["css-selector-complexity"], "warn");
 }
@@ -327,7 +327,7 @@ fn standalone_jscpd_preserves_package_knip_settings() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(root).unwrap();
+    let result = migrate_auto_detect(root);
     assert_eq!(result.config["entry"], serde_json::json!(["src/main.ts"]));
     assert_eq!(result.config["duplication"]["minTokens"], 80);
 }
@@ -582,7 +582,7 @@ fn auto_detect_no_configs_found() {
         let _ = std::fs::remove_file(tmpdir.join(name));
     }
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     assert!(result.sources.is_empty());
 }
 
@@ -603,7 +603,7 @@ fn auto_detect_knip_ts_skipped_with_warning() {
     let path = tmpdir.join("knip.ts");
     std::fs::write(&path, "export default {};").unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     assert!(result.sources.is_empty());
     assert!(!result.warnings.is_empty());
     assert!(
@@ -628,7 +628,7 @@ fn auto_detect_knip_json_takes_precedence_over_knip_jsonc() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     assert_eq!(result.sources.len(), 1);
     assert_eq!(result.sources[0], "knip.json");
     let config_obj = result.config.as_object().unwrap();
@@ -660,7 +660,7 @@ fn auto_detect_standalone_knip_prevents_package_json_knip() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     assert_eq!(result.sources.len(), 1);
     assert_eq!(result.sources[0], "knip.json");
     let config_obj = result.config.as_object().unwrap();
@@ -692,7 +692,7 @@ fn auto_detect_standalone_jscpd_prevents_package_json_jscpd() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     let jscpd_source = result
         .sources
         .iter()
@@ -726,7 +726,7 @@ fn auto_detect_package_json_with_both_knip_and_jscpd() {
     )
     .unwrap();
 
-    let result = migrate_auto_detect(tmpdir).unwrap();
+    let result = migrate_auto_detect(tmpdir);
     assert_eq!(result.sources.len(), 2);
     assert!(result.sources[0].contains("knip"));
     assert!(result.sources[1].contains("jscpd"));
@@ -1262,4 +1262,100 @@ fn source_path_line_breaks_stay_inside_the_comment() {
         jsonc_parser::parse_to_serde_value(&jsonc_out, &jsonc_parser::ParseOptions::default())
             .unwrap();
     assert_eq!(jsonc_config.entry, vec!["src/index.ts"]);
+}
+
+#[test]
+fn an_unreadable_config_does_not_stop_the_other_tools() {
+    for (name, text) in [
+        (".stylelintrc", "rules:\n  block-no-empty: true\n"),
+        ("knip.json", "{ bad"),
+        ("package.json", "{ bad"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join(".jscpd.json"), r#"{"minTokens":70}"#).unwrap();
+        std::fs::write(root.join(name), text).unwrap();
+        let result = migrate_auto_detect(root);
+        assert_eq!(result.sources, [".jscpd.json"]);
+        assert_eq!(result.config["duplication"]["minTokens"], 70);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.field == name && w.message.contains("failed to parse")),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_bad_file_allows_the_next_config_for_that_tool() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(root.join("knip.json"), "{ bad").unwrap();
+    std::fs::write(root.join("knip.jsonc"), r#"{"entry":["app.ts"]}"#).unwrap();
+    std::fs::write(root.join(".jscpd.json"), "{ bad").unwrap();
+    std::fs::write(root.join("package.json"), r#"{"jscpd":{"minTokens":75}}"#).unwrap();
+    let result = migrate_auto_detect(root);
+    assert_eq!(result.sources, ["knip.jsonc", "package.json (jscpd key)"]);
+    assert_eq!(result.config["duplication"]["minTokens"], 75);
+    assert_eq!(result.config["entry"][0], "app.ts");
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .map(|w| w.field.as_str())
+            .collect::<Vec<_>>(),
+        ["knip.json", ".jscpd.json"]
+    );
+}
+
+#[test]
+fn a_js_stylelint_config_is_read_from_its_export() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("stylelint.config.mjs");
+    std::fs::write(&path, "/** @type {import('stylelint').Config} */\nexport default { extends: ['stylelint-config-standard'] };").unwrap();
+    migrate_from_file(&path).unwrap();
+
+    for script in [
+        "import { rules } from './shared.mjs';\nexport default CONFIG;",
+        "const { a } = require('a');\nmodule.exports = CONFIG;",
+        "export default defineConfig(CONFIG);",
+        "const config = CONFIG;\nexport default config;",
+        "const config=CONFIG; module.exports=config;",
+        "// export default {}\nexport default CONFIG; // }",
+    ] {
+        std::fs::write(
+            &path,
+            script.replace("CONFIG", "{ rules: { 'max-nesting-depth': 3 } }"),
+        )
+        .unwrap();
+        let result = migrate_from_file(&path).unwrap();
+        assert_eq!(
+            result.config["rules"]["css-selector-complexity"], "warn",
+            "{script}"
+        );
+    }
+}
+
+#[test]
+fn a_js_stylelint_config_requires_an_exported_object() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("stylelint.config.js");
+    for script in [
+        "const other = { rules: {} }; export default [];",
+        "export default []; const other = { rules: {} };",
+        "/* module.exports = { rules: {} }; */",
+        "export default [{ rules: {} }];",
+        "const text = 'module.exports = { rules: {} };';",
+        "export default makeConfig({ rules: {} });",
+        "const other = { rules: {} }; export default missing;",
+    ] {
+        std::fs::write(&path, script).unwrap();
+        let message = migrate_from_file(&path).unwrap_err();
+        assert!(
+            message.contains("no object literal found"),
+            "{script}: {message}"
+        );
+    }
 }
