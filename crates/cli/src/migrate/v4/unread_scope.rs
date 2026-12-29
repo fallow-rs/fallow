@@ -254,18 +254,19 @@ fn gate_migrations(
     Option<Migration>,
     Option<Migration>,
 ) {
-    let reads_parse_error = matches!(
+    let reads_gates = matches!(
         command,
         "fallow"
             | "dead-code"
             | "check"
             | "architecture"
+            | "duplication"
+            | "dupes"
             | "health"
             | "audit"
             | "review"
             | "decision-surface"
     );
-    let reads_stale_baseline = reads_parse_error || matches!(command, "duplication" | "dupes");
     let accepted_findings_without_gate = matches!(
         command,
         "workspaces" | "project workspaces" | "trace-error" | "trace error"
@@ -279,17 +280,17 @@ fn gate_migrations(
             | Report::VerifyTests
             | Report::MutationArtifact
     ) || accepted_without_gate(command);
-    let parse_error_gate = if reads_parse_error {
+    let parse_error_gate = if reads_gates {
         None
     } else if matches!(
         command,
-        "duplication" | "dupes" | "fix" | "doctor" | "security blind-spots" | "security survivors"
+        "fix" | "doctor" | "security blind-spots" | "security survivors"
     ) {
         Some(Migration::Unavailable)
     } else {
         Some(Migration::Remove)
     };
-    let stale_baseline_gate = if reads_stale_baseline {
+    let stale_baseline_gate = if reads_gates {
         None
     } else if matches!(
         command,
@@ -299,7 +300,7 @@ fn gate_migrations(
     } else {
         Some(Migration::Remove)
     };
-    let findings_option = if reads_stale_baseline {
+    let findings_option = if reads_gates {
         None
     } else if accepted_findings_without_gate || report == Report::Render {
         Some(Migration::Remove)
@@ -313,7 +314,7 @@ fn gate_migrations(
     } else {
         CiFormat::QuietOnly
     };
-    let ci_option = if reads_stale_baseline || command == "report" {
+    let ci_option = if reads_gates || command == "report" {
         None
     } else if accepted_findings_without_gate {
         Some(Migration::CiOutput(ci_format))

@@ -782,6 +782,7 @@ mod tests {
         for kept in [
             "fallow audit --decisions --ci --fail-on-findings",
             "fallow audit --decisions --fail-on-stale-baseline --fail-on-parse-error",
+            "fallow duplication --fail-on-parse-error",
             "fallow report --from r.json --ci",
         ] {
             let result = rewrite_command(kept);

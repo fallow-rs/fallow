@@ -439,11 +439,14 @@ fn print_human_sections(
         has_any_findings,
     );
 
+    let failed_parse_files =
+        combined_parse_error_outcome(check_result, duplication_result, health_result)
+            .map_or(0, |outcome| outcome.files.len());
     // A section can return its standalone gate verdict. The combined
     // envelope owns those gates, so propagate only errors from the printer.
     for code in [
         print_check_section(opts, check_result, resolver, show_headers),
-        print_duplication_section(opts, duplication_result, show_headers),
+        print_duplication_section(opts, duplication_result, failed_parse_files, show_headers),
         print_health_section(opts, health_result, show_headers),
     ] {
         if code != ExitCode::SUCCESS && code != crate::exit_codes::exit_gate_failed() {
@@ -533,6 +536,7 @@ fn print_check_section(
 fn print_duplication_section(
     opts: &CombinedOptions<'_>,
     duplication_result: Option<&DuplicationResult>,
+    failed_parse_files: usize,
     show_headers: bool,
 ) -> ExitCode {
     let Some(result) = duplication_result else {
@@ -550,6 +554,7 @@ fn print_duplication_section(
             SUMMARY: opts.flags.contains(CombinedFlags::SUMMARY),
             SUMMARY_HEADING: !show_headers,
         }),
+        run_failed_parse_files: failed_parse_files,
         json_style: opts.json_style,
     })
 }
@@ -1328,7 +1333,7 @@ fn combined_gate_outcomes(
                 .should_fail_on_coverage_gaps
                 .then_some(result.coverage_gaps_has_error_findings)
         }),
-        parse_error: combined_parse_error_outcome(check_result, health_result),
+        parse_error: combined_parse_error_outcome(check_result, duplication_result, health_result),
     })
 }
 
@@ -1357,17 +1362,22 @@ fn combined_error_findings(
     }
 }
 
-/// The combined run's `parse-error` gate over its dead-code and health
-/// sections, shared by the exit path and the `gate_outcomes` entry. `None`
+/// The combined run's `parse-error` gate over its dead-code, duplication and
+/// health sections, shared by the exit path and the `gate_outcomes` entry. `None`
 /// unless the flag or the config key armed it. The combined run applies this
 /// gate in every output format, so the entry keeps `enforced: true`.
-pub fn combined_parse_error_outcome(
+fn combined_parse_error_outcome(
     check_result: Option<&CheckResult>,
+    duplication_result: Option<&DuplicationResult>,
     health_result: Option<&crate::health::HealthResult>,
 ) -> Option<fallow_output::GateOutcome> {
     let sections: Vec<_> = check_result
         .map(|result| (&result.config, result.workspace_diagnostics.as_slice()))
         .into_iter()
+        .chain(
+            duplication_result
+                .map(|result| (&result.config, result.workspace_diagnostics.as_slice())),
+        )
         .chain(
             health_result.map(|result| (&result.config, result.workspace_diagnostics.as_slice())),
         )

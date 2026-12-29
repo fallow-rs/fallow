@@ -552,7 +552,6 @@ pub fn check_gate_outcomes(
 }
 
 /// The inputs of [`duplication_gate_outcomes`].
-#[derive(Clone, Copy)]
 pub struct DuplicationGateInputs<'a> {
     /// Clone results before the display limit.
     pub clones: crate::duplication::CloneMeasurement,
@@ -562,6 +561,8 @@ pub struct DuplicationGateInputs<'a> {
     pub fail_on_stale_baseline: bool,
     /// Number of invalid or stale markers at error severity.
     pub marker_errors: usize,
+    /// The `parse-error` gate, when it is armed. See [`parse_error_outcome`].
+    pub parse_error: Option<GateOutcome>,
 }
 
 /// The gates a duplication run evaluated.
@@ -579,6 +580,7 @@ pub fn duplication_gate_outcomes(
         baseline_staleness,
         fail_on_stale_baseline,
         marker_errors,
+        ref parse_error,
     } = *input;
     let mut gates = GateOutcomes::new();
     gates.insert_if(
@@ -591,6 +593,7 @@ pub fn duplication_gate_outcomes(
         stale_baseline_outcome(baseline_staleness, fail_on_stale_baseline),
     );
     gates.insert_if(GateName::BaselineGrowth, growth);
+    gates.insert_if(GateName::ParseError, parse_error.clone());
     finish(gates, advisory)
 }
 

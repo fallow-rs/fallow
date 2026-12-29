@@ -1099,14 +1099,6 @@ fn run_bare_combined(
     analyses: combined::BareAnalyses,
 ) -> ExitCode {
     let cli = dispatch.cli;
-    let output = dispatch.output;
-    if cli.fail_on_parse_error && !analyses.run_check && !analyses.run_health {
-        return error::emit_input_error_with_style(
-            "--fail-on-parse-error needs the dead-code or health analysis, and this run analyzes neither. Include dead-code or health in --only-analyses or --skip-analyses, or remove the flag.",
-            output,
-            dispatch.json_style,
-        );
-    }
     let scope = match crate::scope_path::resolve_command_scope(
         dispatch.root,
         dispatch.output,

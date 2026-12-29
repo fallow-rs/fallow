@@ -35,7 +35,8 @@ use crate::report::{
 
 #[path = "check_final_status.rs"]
 mod final_status;
-use final_status::emit_grouped_final_status;
+pub(super) use final_status::failed_parse_line;
+use final_status::{clean_status_line, emit_grouped_final_status};
 #[path = "check_members.rs"]
 mod members;
 #[path = "check_named_pkg_dep.rs"]
@@ -202,32 +203,6 @@ pub(in crate::report) struct PrintHumanInput<'a> {
     pub failed_parse_files: usize,
     /// Where the architecture findings render.
     pub architecture_layout: ArchitectureLayout,
-}
-
-/// The final status line of a run with no finding.
-///
-/// When an armed `parse-error` gate failed, the run exits 1, so the line says
-/// that instead of "No findings found". The gate lines that follow name the
-/// files.
-fn clean_status_line(elapsed: Duration, failed_parse_files: usize) -> String {
-    let seconds = elapsed.as_secs_f64();
-    if failed_parse_files == 0 {
-        return format!("\u{2713} No findings found ({seconds:.2}s)")
-            .green()
-            .bold()
-            .to_string();
-    }
-    let noun = if failed_parse_files == 1 {
-        "file did"
-    } else {
-        "files did"
-    };
-    format!(
-        "\u{2717} 0 findings, parse-error gate failed: {failed_parse_files} {noun} not parse ({seconds:.2}s)"
-    )
-    .red()
-    .bold()
-    .to_string()
 }
 
 pub(in crate::report) fn print_human(input: &PrintHumanInput<'_>) {

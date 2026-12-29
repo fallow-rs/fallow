@@ -777,7 +777,7 @@ fn run_combined_with_project_artifacts(
             default_ignore_skips: project.default_ignore_skips,
             focused_on_changed_files: changed_files.is_some(),
             // The dead-code section of this run states them.
-            source_problems: crate::results::DuplicationSourceProblems::default(),
+            source_problems: None,
         },
         start,
     )?;

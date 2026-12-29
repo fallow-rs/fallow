@@ -461,6 +461,7 @@ fn build_audit_duplication_options<'a>(
         flags: fallow_types::flag_set!(DuplicationFlags {
             NO_CACHE: opts.flags.contains(AuditFlags::NO_CACHE),
             QUIET: opts.flags.contains(AuditFlags::QUIET),
+            FAIL_ON_PARSE_ERROR: opts.flags.contains(AuditFlags::FAIL_ON_PARSE_ERROR),
             USE_SHARED_DIFF_INDEX: true,
             EXPLAIN: opts.flags.contains(AuditFlags::EXPLAIN),
             EXPLAIN_SKIPPED: opts.flags.contains(AuditFlags::EXPLAIN_SKIPPED),

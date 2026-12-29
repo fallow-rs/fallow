@@ -652,7 +652,7 @@ export interface FallowConfig {
   /**
    * Fail the run with exit code 1 if fallow cannot parse a source file cleanly (default: `false`; CLI equivalent: `--fail-on-parse-error`).
    *
-   * When `true`, any `source-parse-degraded` or `source-nesting-too-deep` diagnostic in `workspace_diagnostics[]` triggers the `parse-error` gate in `gate_outcomes` and lists the affected files. When `false`, parse errors only warn. Applies to `fallow dead-code`, `fallow health`, `fallow audit`, `fallow architecture`, and bare `fallow`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
+   * When `true`, any `source-parse-degraded` or `source-nesting-too-deep` diagnostic in `workspace_diagnostics[]` triggers the `parse-error` gate in `gate_outcomes` and lists the affected files. When `false`, parse errors only warn. Applies to `fallow dead-code`, `fallow architecture`, `fallow duplication`, `fallow health`, `fallow audit`, and bare `fallow`. Older fallow versions reject this key as unknown, so pair it with `minimumVersion`.
    */
   failOnParseError?: boolean;
   cache?: CacheConfig;

@@ -3660,7 +3660,7 @@
       "type": "bool",
       "required": false,
       "description": "Exit with code 1 if Fallow cannot parse a source file cleanly",
-      "long_description": "Exit with code 1 if Fallow cannot parse a source file cleanly.\n\nEnables the `parse-error` gate: any file with a `source-parse-degraded` or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run and is listed in `gate_outcomes[\"parse-error\"]`. Off by default because valid syntax newer than the parser can trigger parse errors. Applies to `dead-code`, `architecture`, `health`, `audit`, and bare `fallow`, in every output format. Also configurable via `failOnParseError` in the config file.",
+      "long_description": "Exit with code 1 if Fallow cannot parse a source file cleanly.\n\nEnables the `parse-error` gate: any file with a `source-parse-degraded` or `source-nesting-too-deep` entry in `workspace_diagnostics[]` fails the run and is listed in `gate_outcomes[\"parse-error\"]`. Off by default because valid syntax newer than the parser can trigger parse errors. Applies to `dead-code`, `architecture`, `duplication`, `health`, `audit`, and bare `fallow`, in every output format. Also configurable via `failOnParseError` in the config file.",
       "possible_values": [
         "true",
         "false"
@@ -3668,7 +3668,7 @@
       "command_support": {
         "default": {
           "status": "rejected",
-          "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, health, audit or the bare run."
+          "message": "--fail-on-parse-error is not valid with `fallow <command>`. Use it with dead-code, architecture, duplication, health, audit or the bare run."
         },
         "commands": [
           {
@@ -3690,6 +3690,10 @@
           {
             "status": "supported",
             "command": "audit"
+          },
+          {
+            "status": "supported",
+            "command": "duplication"
           },
           {
             "status": "rejected",
