@@ -272,11 +272,11 @@ const fn change_scope_owner(
 
 /// How one audit side narrows its dead-code findings before the comparison.
 #[derive(Clone, Copy)]
-pub(super) struct AuditFindingScope<'a> {
-    pub(super) changed_files: &'a FxHashSet<PathBuf>,
+struct AuditFindingScope<'a> {
+    changed_files: &'a FxHashSet<PathBuf>,
     /// The attribution compares the findings with a base, and narrows them.
-    pub(super) compares_with_base: bool,
-    pub(super) snapshot: fallow_config::AnalysisSnapshot,
+    compares_with_base: bool,
+    snapshot: fallow_config::AnalysisSnapshot,
 }
 
 /// Narrow the dead-code findings of one audit side.
