@@ -734,6 +734,14 @@ pub(super) struct CssScanItem<'a> {
     /// Further stylesheets of the same source whose analytics merge into
     /// `source`'s (hoisted Sass parent-suffix rules).
     pub(super) layers: Vec<String>,
+    /// Custom properties referenced by `@container` preludes in a preprocessor
+    /// source, including blocks whose body only invokes a mixin or whose value
+    /// uses Sass interpolation.
+    pub(super) container_referenced_custom_properties: Vec<String>,
+    /// Exact source-line `@container style(...)` custom property reads from a
+    /// preprocessor source, collected before hoisting replays wrappers onto
+    /// other lines.
+    pub(super) container_style_property_reads: Vec<(String, u32)>,
     pub(super) policy: GradePolicy,
     pub(super) report_notable: bool,
     /// `true` for the lowered form of a Sass/Less source.
@@ -745,6 +753,8 @@ impl<'a> CssScanItem<'a> {
         Self {
             source,
             layers: Vec::new(),
+            container_referenced_custom_properties: Vec::new(),
+            container_style_property_reads: Vec::new(),
             policy,
             report_notable,
             from_preprocessor: false,
@@ -785,10 +795,17 @@ pub(super) fn preprocessor_source_of(
 }
 
 fn preprocessor_scan_item(source: &str) -> Option<CssScanItem<'static>> {
-    let mut layers = preprocessor_virtual_stylesheets(source).into_iter();
-    let main = layers.next()?;
+    let lowering = lower_preprocessor_stylesheet(source);
+    let mut layers = lowering.layers.into_iter();
+    let main = match layers.next() {
+        Some(main) => main,
+        None if !lowering.container_referenced_custom_properties.is_empty() => String::new(),
+        None => return None,
+    };
     let mut item = CssScanItem::new(std::borrow::Cow::Owned(main), GradePolicy::Structural, true);
     item.layers = layers.collect();
+    item.container_referenced_custom_properties = lowering.container_referenced_custom_properties;
+    item.container_style_property_reads = lowering.container_style_property_reads;
     item.from_preprocessor = true;
     Some(item)
 }

@@ -154,6 +154,12 @@ pub struct CssAnalytics {
     pub defined_custom_properties: Vec<String>,
     /// Distinct custom properties referenced via `var()` in the stylesheet.
     pub referenced_custom_properties: Vec<String>,
+    /// Located custom properties queried by `@container style(...)` rules as
+    /// `(name, 1-based line)`, sorted and deduplicated (internal staging,
+    /// never serialized).
+    #[serde(skip)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub container_style_property_reads: Vec<(String, u32)>,
     /// Distinct `@keyframes` names defined in the stylesheet, sorted.
     pub defined_keyframes: Vec<String>,
     /// Distinct `@keyframes` names referenced via `animation` / `animation-name`.

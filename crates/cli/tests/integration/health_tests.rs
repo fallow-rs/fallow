@@ -4489,6 +4489,46 @@ fn health_css_flag_surfaces_css_analytics() {
     );
 }
 
+#[test]
+fn health_css_counts_container_style_queries_as_custom_property_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_file(
+        &root.join("package.json"),
+        r#"{"name":"css-style-query-repro","private":true}"#,
+    );
+    write_file(&root.join(".fallowrc.json"), r#"{"entry":["src/main.ts"]}"#);
+    write_file(&root.join("src/main.ts"), "import './theme.css';\n");
+    write_file(
+        &root.join("src/theme.css"),
+        ":root { --brand: red; --unused: blue; }\n\
+         @container style(--brand: red) { a { color: blue; } }\n",
+    );
+
+    let out = run_fallow_in_root(
+        "health",
+        root,
+        &[
+            "--css",
+            "--no-cache",
+            "--report-only",
+            "--quiet",
+            "--format",
+            "json",
+        ],
+    );
+    let json = crate::common::parse_analysis(&out);
+    let summary = &json["css_analytics"]["summary"];
+    assert_eq!(
+        summary["custom_properties_defined"], 2,
+        "summary: {summary}"
+    );
+    assert_eq!(
+        summary["custom_properties_unreferenced"], 1,
+        "summary: {summary}"
+    );
+}
+
 /// Assert the styling-health confidence marker shape: a `high`/`low` enum, with
 /// the prose reason present iff `low` and omitted iff `high`.
 fn assert_styling_confidence_shape(styling: &serde_json::Value) {
