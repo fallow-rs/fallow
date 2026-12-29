@@ -29,9 +29,11 @@ pub(super) const TOOLS: &[ConfigTool] = &[
             ".knip.json",
             ".knip.jsonc",
             "knip.ts",
+            "knip.js",
             "knip.config.ts",
+            "knip.config.js",
         ],
-        unsupported: &[("ts", "TypeScript")],
+        unsupported: &[("ts", "TypeScript"), ("js", "JavaScript")],
         convert_to: "knip.json",
         load: load_json_or_jsonc,
         migrate: |_, value, config, warnings| migrate_knip(value, config, warnings),
@@ -52,11 +54,28 @@ pub(super) const TOOLS: &[ConfigTool] = &[
             ".stylelintrc",
             ".stylelintrc.json",
             ".stylelintrc.jsonc",
+            ".stylelintrc.yaml",
+            ".stylelintrc.yml",
+            ".stylelintrc.js",
+            ".stylelintrc.ts",
+            ".stylelintrc.cjs",
+            ".stylelintrc.mjs",
+            ".stylelintrc.mts",
+            ".stylelintrc.cts",
             "stylelint.config.js",
+            "stylelint.config.ts",
             "stylelint.config.cjs",
             "stylelint.config.mjs",
+            "stylelint.config.mts",
+            "stylelint.config.cts",
         ],
-        unsupported: &[],
+        unsupported: &[
+            ("ts", "TypeScript"),
+            ("mts", "TypeScript"),
+            ("cts", "TypeScript"),
+            ("yaml", "YAML"),
+            ("yml", "YAML"),
+        ],
         convert_to: ".stylelintrc.json",
         load: load_stylelint_config,
         migrate: |_, value, config, warnings| migrate_stylelint(value, config, warnings),
@@ -253,4 +272,19 @@ fn token(mut text: &str) -> Option<(&str, &str)> {
         _ => {}
     }
     Some(text.split_at(text.len() - chars.as_str().len()))
+}
+
+#[test]
+fn stylelint_names_cover_the_root_files_of_the_plugin() {
+    let (patterns, _) =
+        fallow_engine::plugins::registry::builtin_config_lookup("stylelint").unwrap();
+    let tool = TOOLS
+        .iter()
+        .find(|tool| tool.source == "stylelint")
+        .unwrap();
+    for pattern in patterns.iter().filter(|pattern| !pattern.contains('/')) {
+        for name in crate::plugin_check::expand_braces(pattern) {
+            assert!(tool.files.contains(&name.as_str()), "{name}");
+        }
+    }
 }

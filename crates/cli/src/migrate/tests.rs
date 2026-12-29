@@ -1359,3 +1359,74 @@ fn a_js_stylelint_config_requires_an_exported_object() {
         );
     }
 }
+
+#[test]
+fn each_config_name_of_a_tool_is_named_in_the_result() {
+    for name in [
+        "knip.json",
+        "knip.jsonc",
+        ".knip.json",
+        ".knip.jsonc",
+        "knip.ts",
+        "knip.js",
+        "knip.config.ts",
+        "knip.config.js",
+        ".stylelintrc",
+        ".stylelintrc.json",
+        ".stylelintrc.jsonc",
+        ".stylelintrc.yaml",
+        ".stylelintrc.yml",
+        ".stylelintrc.js",
+        ".stylelintrc.ts",
+        ".stylelintrc.cjs",
+        ".stylelintrc.mjs",
+        "stylelint.config.js",
+        "stylelint.config.ts",
+        "stylelint.config.cjs",
+        "stylelint.config.mjs",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join(".jscpd.json"), r#"{"minTokens":70}"#).unwrap();
+        std::fs::write(root.join(name), "export default { rules: {} };").unwrap();
+        let result = migrate_auto_detect(root);
+        assert!(
+            result.sources.iter().any(|s| s == name)
+                || result.warnings.iter().any(|w| w.field == name),
+            "{name}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_format_names_the_conversion() {
+    let temp = tempfile::tempdir().unwrap();
+    for name in [
+        "knip.js",
+        "knip.config.js",
+        "stylelint.config.ts",
+        "stylelint.config.mts",
+        ".stylelintrc.cts",
+        ".stylelintrc.ts",
+        ".stylelintrc.yml",
+        ".stylelintrc.yaml",
+    ] {
+        let path = temp.path().join(name);
+        std::fs::write(&path, "export default { rules: {} };").unwrap();
+        let message = migrate_from_file(&path).unwrap_err();
+        let target = if name.starts_with("knip") {
+            "knip.json"
+        } else {
+            ".stylelintrc.json"
+        };
+        assert!(
+            message.contains("cannot be parsed")
+                && message.contains(name)
+                && message.contains(target),
+            "{message}"
+        );
+    }
+    let path = temp.path().join(".stylelintrc.js");
+    std::fs::write(&path, "module.exports = { rules: {} };").unwrap();
+    migrate_from_file(&path).unwrap();
+}
