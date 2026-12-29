@@ -1390,3 +1390,80 @@ fn moving_script_parent_folder_out_of_project_with_symlink_invalidates_cache() {
         vec!["rimraf"]
     );
 }
+
+#[test]
+fn canonical_package_json_digest_is_order_independent_and_sensitive() {
+    let first: fallow_config::PackageJson = serde_json::from_str(
+        r#"{
+            "name": "app",
+            "scripts": { "build": "tsc", "lint": "eslint ." },
+            "dependencies": { "alpha": "1.0.0", "beta": "2.0.0" },
+            "exports": { "./b": "./dist/b.js", "./a": { "import": "./a.mjs", "require": "./a.cjs" } }
+        }"#,
+    )
+    .expect("parse first package.json");
+    let reordered: fallow_config::PackageJson = serde_json::from_str(
+        r#"{
+            "exports": { "./a": { "require": "./a.cjs", "import": "./a.mjs" }, "./b": "./dist/b.js" },
+            "dependencies": { "beta": "2.0.0", "alpha": "1.0.0" },
+            "scripts": { "lint": "eslint .", "build": "tsc" },
+            "name": "app"
+        }"#,
+    )
+    .expect("parse reordered package.json");
+    let modified: fallow_config::PackageJson = serde_json::from_str(
+        r#"{
+            "name": "app",
+            "scripts": { "build": "tsc", "lint": "eslint src" },
+            "dependencies": { "alpha": "1.0.0", "beta": "2.0.0" },
+            "exports": { "./b": "./dist/b.js", "./a": { "import": "./a.mjs", "require": "./a.cjs" } }
+        }"#,
+    )
+    .expect("parse modified package.json");
+
+    assert_eq!(
+        super::compute_manifests_digest(Some(&first), &[]),
+        super::compute_manifests_digest(Some(&reordered), &[]),
+        "reordered JSON keys must hash identically"
+    );
+    assert_ne!(
+        super::compute_manifests_digest(Some(&first), &[]),
+        super::compute_manifests_digest(Some(&modified), &[]),
+        "edited manifest value must change digest"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn is_clean_below_scope_rejects_traversal_and_prefix_collisions() {
+    let base = Path::new("/tmp/project");
+    assert!(super::is_clean_below_scope(base, base));
+    assert!(super::is_clean_below_scope(
+        Path::new("/tmp/project/src/a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("/tmp/project2/src/a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("/tmp/project/"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("/tmp/project/src//a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("/tmp/project/./a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("/tmp/project/src/../a.ts"),
+        base
+    ));
+    assert!(!super::is_clean_below_scope(
+        Path::new("relative/a.ts"),
+        base
+    ));
+}

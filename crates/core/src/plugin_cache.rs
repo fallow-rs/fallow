@@ -39,7 +39,14 @@ use crate::{LoadedWorkspacePackage, PluginScriptInput};
 #[path = "plugin_cache_dto.rs"]
 mod dto;
 
-use dto::{CachedAggregatedPluginResult, path_to_utf8};
+use dto::{CachedAggregatedPluginResult, hash_canonical_serde, path_to_utf8};
+
+/// Minimum item count before dispatching snapshot or validation work across Rayon.
+const PARALLEL_THRESHOLD: usize = 16;
+
+/// Size cutoff below which watched files are read in one pre-sized buffer
+/// instead of zeroing a streaming stack buffer.
+const SMALL_WATCHED_FILE_BYTES: u64 = 64 * 1024;
 
 /// On-disk schema version for the plugin and script stage cache.
 const PLUGIN_SCRIPT_CACHE_VERSION: u32 = 4002;
@@ -261,7 +268,6 @@ pub fn save(
         tracing::debug!("Skipped plugin and script cache save: unsupported runtime field");
         return;
     };
-    let _ = target.write_gitignore();
     let store = PluginScriptCacheStore {
         version: PLUGIN_SCRIPT_CACHE_VERSION,
         manifest,
@@ -363,6 +369,9 @@ fn is_safe_manifest_path(raw: &str, scope_base: &Path) -> bool {
         return false;
     }
     let path = Path::new(raw);
+    if is_clean_below_scope(path, scope_base) {
+        return true;
+    }
     if !path.is_absolute() {
         return false;
     }
@@ -421,62 +430,73 @@ fn manifest_matches(manifest: &PluginScriptCacheManifest, input: &PluginScriptIn
         canonical: &canonical_scope_base,
     };
 
-    if !manifest
-        .watched_files
-        .par_iter()
-        .all(|entry| validate_watched_file(entry, scope))
-    {
+    if !all_maybe_par(&manifest.watched_files, |entry| {
+        validate_watched_file(entry, scope)
+    }) {
         return false;
     }
 
     let cache_dir = &input.config.cache_dir;
-    if !manifest
-        .watched_dirs
-        .par_iter()
-        .all(|entry| validate_watched_dir(entry, cache_dir, scope))
-    {
+    if !all_maybe_par(&manifest.watched_dirs, |entry| {
+        validate_watched_dir(entry, cache_dir, scope)
+    }) {
         return false;
     }
 
-    if !manifest
-        .watched_symlinks
-        .par_iter()
-        .all(validate_watched_symlink)
-    {
+    if !all_maybe_par(&manifest.watched_symlinks, validate_watched_symlink) {
         return false;
     }
 
-    if !manifest
-        .watched_canonical_paths
-        .par_iter()
-        .all(|entry| validate_watched_canonical_path(entry, scope))
-    {
+    if !all_maybe_par(&manifest.watched_canonical_paths, |entry| {
+        validate_watched_canonical_path(entry, scope)
+    }) {
         return false;
     }
 
-    if !manifest
-        .watched_dir_exists
-        .par_iter()
-        .all(|path| validate_present_path(path, true, scope))
-    {
+    if !all_maybe_par(&manifest.watched_dir_exists, |path| {
+        validate_present_path(path, true, scope)
+    }) {
         return false;
     }
 
-    if !manifest
-        .watched_file_exists
-        .par_iter()
-        .all(|path| validate_present_path(path, false, scope))
-    {
+    if !all_maybe_par(&manifest.watched_file_exists, |path| {
+        validate_present_path(path, false, scope)
+    }) {
         return false;
     }
 
-    manifest
-        .watched_missing
-        .par_iter()
-        .all(|path| match std::fs::symlink_metadata(path) {
+    all_maybe_par(
+        &manifest.watched_missing,
+        |path| match std::fs::symlink_metadata(path) {
             Err(error) => error.kind() == std::io::ErrorKind::NotFound,
             Ok(_) => false,
-        })
+        },
+    )
+}
+
+fn all_maybe_par<T: Sync>(items: &[T], predicate: impl Fn(&T) -> bool + Send + Sync) -> bool {
+    if items.len() < PARALLEL_THRESHOLD {
+        items.iter().all(predicate)
+    } else {
+        items.par_iter().all(predicate)
+    }
+}
+
+fn try_map_maybe_par<T: Sync, U: Send>(
+    items: &[T],
+    mapper: impl Fn(&T) -> Option<U> + Send + Sync,
+) -> Option<Vec<U>> {
+    if items.len() < PARALLEL_THRESHOLD {
+        items.iter().map(mapper).collect()
+    } else {
+        items.par_iter().map(mapper).collect()
+    }
+}
+
+fn cmp_path_bytes(a: &Path, b: &Path) -> std::cmp::Ordering {
+    a.as_os_str()
+        .as_encoded_bytes()
+        .cmp(b.as_os_str().as_encoded_bytes())
 }
 
 fn validate_present_path(raw: &str, expect_dir: bool, scope: ScopePaths<'_>) -> bool {
@@ -718,7 +738,55 @@ fn collect_ancestor_ignore_paths(
     Some(())
 }
 
+fn is_clean_below_scope(path: &Path, scope_base: &Path) -> bool {
+    let path_bytes = path.as_os_str().as_encoded_bytes();
+    let base_bytes = scope_base.as_os_str().as_encoded_bytes();
+    let Some(rest) = path_bytes.strip_prefix(base_bytes) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return path.is_absolute();
+    }
+    #[cfg(unix)]
+    let sep = b'/';
+    #[cfg(not(unix))]
+    let sep = b'\\';
+    let suffix = if base_bytes.last() == Some(&sep) {
+        rest
+    } else {
+        let Some((&first, tail)) = rest.split_first() else {
+            return false;
+        };
+        if first != sep {
+            return false;
+        }
+        tail
+    };
+    if suffix.is_empty() {
+        return false;
+    }
+    let mut seg_start = 0;
+    for (idx, &byte) in suffix.iter().enumerate() {
+        #[cfg(not(unix))]
+        if byte == b'/' {
+            return false;
+        }
+        if byte == sep {
+            let seg = &suffix[seg_start..idx];
+            if seg.is_empty() || seg == b"." || seg == b".." {
+                return false;
+            }
+            seg_start = idx + 1;
+        }
+    }
+    let last = &suffix[seg_start..];
+    !last.is_empty() && last != b"." && last != b".."
+}
+
 fn clean_manifest_path(path: &Path, scope_base: &Path) -> Option<PathBuf> {
+    if is_clean_below_scope(path, scope_base) {
+        return Some(path.to_path_buf());
+    }
     if !path.is_absolute() {
         return None;
     }
@@ -744,6 +812,13 @@ fn clean_manifest_path(path: &Path, scope_base: &Path) -> Option<PathBuf> {
         }
     }
     Some(out)
+}
+
+fn clean_manifest_path_owned(path: PathBuf, scope_base: &Path) -> Option<PathBuf> {
+    if is_clean_below_scope(&path, scope_base) {
+        return Some(path);
+    }
+    clean_manifest_path(&path, scope_base)
 }
 
 fn is_cache_artifact_name(name: &[u8]) -> bool {
@@ -778,7 +853,7 @@ fn normalize_traced_paths(
         if is_cache_internal_path(&path, cache_dir) {
             continue;
         }
-        out.insert(clean_manifest_path(&path, scope_base)?);
+        out.insert(clean_manifest_path_owned(path, scope_base)?);
     }
     Some(out)
 }
@@ -793,7 +868,7 @@ fn normalize_traced_files(
         if is_cache_internal_path(&path, cache_dir) {
             continue;
         }
-        let clean = clean_manifest_path(&path, scope_base)?;
+        let clean = clean_manifest_path_owned(path, scope_base)?;
         match out.get_mut(&clean) {
             Some(existing) => match (*existing, observed) {
                 (Some(prev), Some(next)) if prev != next => return None,
@@ -854,35 +929,31 @@ fn build_manifest(
 
     let mut sorted_files: Vec<(PathBuf, Option<u64>)> =
         file_map.iter().map(|(k, v)| (k.clone(), *v)).collect();
-    sorted_files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-    let watched_files: Vec<WatchedFileEntry> = sorted_files
-        .par_iter()
-        .map(|(path, observed)| snapshot_watched_file(path, *observed, read_started_ns, scope))
-        .collect::<Option<Vec<_>>>()?;
+    sorted_files.sort_unstable_by(|(a, _), (b, _)| cmp_path_bytes(a, b));
+    let watched_files = try_map_maybe_par(&sorted_files, |(path, observed)| {
+        snapshot_watched_file(path, *observed, read_started_ns, scope)
+    })?;
 
     let mut sorted_dirs: Vec<PathBuf> = dir_set.iter().cloned().collect();
-    sorted_dirs.sort_unstable();
-    let watched_dirs: Vec<WatchedDirEntry> = sorted_dirs
-        .par_iter()
-        .map(|path| snapshot_watched_dir(path, cache_dir, read_started_ns, scope))
-        .collect::<Option<Vec<_>>>()?;
+    sorted_dirs.sort_unstable_by(|a, b| cmp_path_bytes(a, b));
+    let watched_dirs = try_map_maybe_par(&sorted_dirs, |path| {
+        snapshot_watched_dir(path, cache_dir, read_started_ns, scope)
+    })?;
 
     let mut sorted_symlinks: Vec<PathBuf> = symlink_set
         .into_iter()
         .filter(|path| !file_map.contains_key(path))
         .collect();
-    sorted_symlinks.sort_unstable();
-    let watched_symlinks: Vec<WatchedSymlinkEntry> = sorted_symlinks
-        .par_iter()
-        .map(|path| snapshot_watched_symlink(path, read_started_ns))
-        .collect::<Option<Vec<_>>>()?;
+    sorted_symlinks.sort_unstable_by(|a, b| cmp_path_bytes(a, b));
+    let watched_symlinks = try_map_maybe_par(&sorted_symlinks, |path| {
+        snapshot_watched_symlink(path, read_started_ns)
+    })?;
 
     let mut sorted_canonical_paths: Vec<PathBuf> = canonical_path_set.into_iter().collect();
-    sorted_canonical_paths.sort_unstable();
-    let watched_canonical_paths: Vec<WatchedCanonicalPathEntry> = sorted_canonical_paths
-        .par_iter()
-        .map(|path| snapshot_watched_canonical_path(path, scope))
-        .collect::<Option<Vec<_>>>()?;
+    sorted_canonical_paths.sort_unstable_by(|a, b| cmp_path_bytes(a, b));
+    let watched_canonical_paths = try_map_maybe_par(&sorted_canonical_paths, |path| {
+        snapshot_watched_canonical_path(path, scope)
+    })?;
 
     let existing_watched_dirs: FxHashSet<&Path> = watched_dirs
         .iter()
@@ -1033,6 +1104,16 @@ fn hash_file_inside_scope(scope: ScopePaths<'_>, path: &Path) -> Option<(std::fs
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > MAX_WATCHED_FILE_BYTES {
         return None;
+    }
+    if meta.len() <= SMALL_WATCHED_FILE_BYTES {
+        let mut data = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.take(MAX_WATCHED_FILE_BYTES + 1)
+            .read_to_end(&mut data)
+            .ok()?;
+        if (data.len() as u64) > MAX_WATCHED_FILE_BYTES {
+            return None;
+        }
+        return Some((meta, xxh3_64(&data)));
     }
     let mut hasher = Xxh3::new();
     let mut buf = [0_u8; 8192];
@@ -1252,12 +1333,12 @@ fn compute_config_digest(config: &ResolvedConfig) -> u64 {
 }
 
 fn compute_workspaces_digest(workspaces: &[WorkspaceInfo]) -> u64 {
-    let mut keys: Vec<(&str, &Path, bool)> = workspaces
+    let mut keys: Vec<(&str, &[u8], bool)> = workspaces
         .iter()
         .map(|ws| {
             (
                 ws.name.as_str(),
-                ws.root.as_path(),
+                ws.root.as_os_str().as_encoded_bytes(),
                 ws.is_internal_dependency,
             )
         })
@@ -1272,12 +1353,7 @@ fn compute_workspaces_digest(workspaces: &[WorkspaceInfo]) -> u64 {
 }
 
 fn hash_canonical_package_json(hasher: &mut Xxh3, pkg: &PackageJson) -> Option<()> {
-    let mut value = serde_json::to_value(pkg).ok()?;
-    value.sort_all_objects();
-    let bytes = serde_json::to_vec(&value).ok()?;
-    hasher.update(&(bytes.len() as u64).to_le_bytes());
-    hasher.update(&bytes);
-    Some(())
+    hash_canonical_serde(hasher, pkg)
 }
 
 fn compute_manifests_digest(
@@ -1293,7 +1369,9 @@ fn compute_manifests_digest(
         None => hasher.update(&[0]),
     }
     let mut ordered: Vec<&LoadedWorkspacePackage> = workspace_pkgs.iter().collect();
-    ordered.sort_unstable_by(|(a, _), (b, _)| a.root.cmp(&b.root).then(a.name.cmp(&b.name)));
+    ordered.sort_unstable_by(|(a, _), (b, _)| {
+        cmp_path_bytes(&a.root, &b.root).then(a.name.cmp(&b.name))
+    });
     hasher.update(&(ordered.len() as u64).to_le_bytes());
     for (ws, pkg) in ordered {
         let root_bytes = ws.root.as_os_str().as_encoded_bytes();
@@ -1467,7 +1545,10 @@ fn compute_git_exclude_digest(root: &Path, scope_base: &Path) -> Option<u64> {
 }
 
 fn compute_discovered_files_digest(files: &[DiscoveredFile]) -> u64 {
-    let mut paths: Vec<&Path> = files.iter().map(|file| file.path.as_path()).collect();
+    let mut paths: Vec<&[u8]> = files
+        .iter()
+        .map(|file| file.path.as_os_str().as_encoded_bytes())
+        .collect();
     paths.sort_unstable();
     let mut hasher = FxHasher::default();
     paths.len().hash(&mut hasher);
@@ -1478,7 +1559,10 @@ fn compute_discovered_files_digest(files: &[DiscoveredFile]) -> u64 {
 }
 
 fn compute_paths_digest(paths: &[PathBuf]) -> u64 {
-    let mut refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+    let mut refs: Vec<&[u8]> = paths
+        .iter()
+        .map(|path| path.as_os_str().as_encoded_bytes())
+        .collect();
     refs.sort_unstable();
     let mut hasher = FxHasher::default();
     refs.len().hash(&mut hasher);

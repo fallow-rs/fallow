@@ -1012,3 +1012,486 @@ fn sorted_role_map(map: &FxHashMap<String, EntryPointRole>) -> Vec<(String, Entr
     out.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
     out
 }
+
+/// Hash any `Serialize` value canonically into `hasher` so unordered maps
+/// (such as `HashMap` or `serde_json::Map`) produce identical digests
+/// regardless of iteration order, without building an intermediate JSON tree.
+pub(super) fn hash_canonical_serde<T: Serialize>(
+    hasher: &mut xxhash_rust::xxh3::Xxh3,
+    value: &T,
+) -> Option<()> {
+    value.serialize(CanonicalXxh3Serializer(hasher)).ok()
+}
+
+#[derive(Debug)]
+struct CanonicalHashError;
+
+impl std::fmt::Display for CanonicalHashError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("canonical serialization failed")
+    }
+}
+
+impl std::error::Error for CanonicalHashError {}
+
+impl serde::ser::Error for CanonicalHashError {
+    fn custom<T: std::fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+struct CanonicalXxh3Serializer<'a>(&'a mut xxhash_rust::xxh3::Xxh3);
+
+impl CanonicalXxh3Serializer<'_> {
+    fn tag(&mut self, byte: u8) {
+        self.0.update(&[byte]);
+    }
+
+    fn write_len(&mut self, len: usize) {
+        self.0.update(&(len as u64).to_le_bytes());
+    }
+}
+
+impl<'a> serde::Serializer for CanonicalXxh3Serializer<'a> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+    type SerializeSeq = SeqHasher<'a>;
+    type SerializeTuple = SeqHasher<'a>;
+    type SerializeTupleStruct = SeqHasher<'a>;
+    type SerializeTupleVariant = SeqHasher<'a>;
+    type SerializeMap = MapHasher<'a>;
+    type SerializeStruct = StructHasher<'a>;
+    type SerializeStructVariant = StructHasher<'a>;
+
+    fn serialize_bool(mut self, v: bool) -> Result<(), Self::Error> {
+        self.tag(0x01);
+        self.0.update(&[u8::from(v)]);
+        Ok(())
+    }
+
+    fn serialize_i8(mut self, v: i8) -> Result<(), Self::Error> {
+        self.tag(0x02);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_i16(mut self, v: i16) -> Result<(), Self::Error> {
+        self.tag(0x03);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_i32(mut self, v: i32) -> Result<(), Self::Error> {
+        self.tag(0x04);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_i64(mut self, v: i64) -> Result<(), Self::Error> {
+        self.tag(0x05);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_i128(mut self, v: i128) -> Result<(), Self::Error> {
+        self.tag(0x06);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_u8(mut self, v: u8) -> Result<(), Self::Error> {
+        self.tag(0x07);
+        self.0.update(&[v]);
+        Ok(())
+    }
+
+    fn serialize_u16(mut self, v: u16) -> Result<(), Self::Error> {
+        self.tag(0x08);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_u32(mut self, v: u32) -> Result<(), Self::Error> {
+        self.tag(0x09);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_u64(mut self, v: u64) -> Result<(), Self::Error> {
+        self.tag(0x0a);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_u128(mut self, v: u128) -> Result<(), Self::Error> {
+        self.tag(0x0b);
+        self.0.update(&v.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_f32(mut self, v: f32) -> Result<(), Self::Error> {
+        self.tag(0x0c);
+        let bits = if v == 0.0 {
+            0.0_f32.to_bits()
+        } else {
+            v.to_bits()
+        };
+        self.0.update(&bits.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_f64(mut self, v: f64) -> Result<(), Self::Error> {
+        self.tag(0x0d);
+        let bits = if v == 0.0 {
+            0.0_f64.to_bits()
+        } else {
+            v.to_bits()
+        };
+        self.0.update(&bits.to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_char(mut self, v: char) -> Result<(), Self::Error> {
+        self.tag(0x0e);
+        self.0.update(&u32::from(v).to_le_bytes());
+        Ok(())
+    }
+
+    fn serialize_str(mut self, v: &str) -> Result<(), Self::Error> {
+        self.tag(0x0f);
+        self.write_len(v.len());
+        self.0.update(v.as_bytes());
+        Ok(())
+    }
+
+    fn serialize_bytes(mut self, v: &[u8]) -> Result<(), Self::Error> {
+        self.tag(0x10);
+        self.write_len(v.len());
+        self.0.update(v);
+        Ok(())
+    }
+
+    fn serialize_none(mut self) -> Result<(), Self::Error> {
+        self.tag(0x11);
+        Ok(())
+    }
+
+    fn serialize_some<T: Serialize + ?Sized>(mut self, value: &T) -> Result<(), Self::Error> {
+        self.tag(0x12);
+        value.serialize(self)
+    }
+
+    fn serialize_unit(mut self) -> Result<(), Self::Error> {
+        self.tag(0x13);
+        Ok(())
+    }
+
+    fn serialize_unit_struct(mut self, name: &'static str) -> Result<(), Self::Error> {
+        self.tag(0x14);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        Ok(())
+    }
+
+    fn serialize_unit_variant(
+        mut self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+    ) -> Result<(), Self::Error> {
+        self.tag(0x15);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        self.0.update(&variant_index.to_le_bytes());
+        self.write_len(variant.len());
+        self.0.update(variant.as_bytes());
+        Ok(())
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        mut self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.tag(0x16);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        mut self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.tag(0x17);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        self.0.update(&variant_index.to_le_bytes());
+        self.write_len(variant.len());
+        self.0.update(variant.as_bytes());
+        value.serialize(self)
+    }
+
+    fn serialize_seq(mut self, _len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        self.tag(0x18);
+        Ok(SeqHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+
+    fn serialize_tuple(mut self, _len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        self.tag(0x19);
+        Ok(SeqHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+
+    fn serialize_tuple_struct(
+        mut self,
+        name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        self.tag(0x1a);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        Ok(SeqHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+
+    fn serialize_tuple_variant(
+        mut self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        self.tag(0x1b);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        self.0.update(&variant_index.to_le_bytes());
+        self.write_len(variant.len());
+        self.0.update(variant.as_bytes());
+        Ok(SeqHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Ok(MapHasher {
+            parent: self.0,
+            entries: Vec::with_capacity(len.unwrap_or(0)),
+            pending_key: None,
+        })
+    }
+
+    fn serialize_struct(
+        mut self,
+        name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        self.tag(0x1d);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        Ok(StructHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+
+    fn serialize_struct_variant(
+        mut self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        self.tag(0x1e);
+        self.write_len(name.len());
+        self.0.update(name.as_bytes());
+        self.0.update(&variant_index.to_le_bytes());
+        self.write_len(variant.len());
+        self.0.update(variant.as_bytes());
+        Ok(StructHasher {
+            hasher: self.0,
+            count: 0,
+        })
+    }
+}
+
+struct SeqHasher<'a> {
+    hasher: &'a mut xxhash_rust::xxh3::Xxh3,
+    count: u64,
+}
+
+impl SeqHasher<'_> {
+    fn push<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CanonicalHashError> {
+        self.count += 1;
+        value.serialize(CanonicalXxh3Serializer(self.hasher))
+    }
+
+    fn finish(self) {
+        self.hasher.update(&self.count.to_le_bytes());
+        self.hasher.update(&[0xff]);
+    }
+}
+
+impl serde::ser::SerializeSeq for SeqHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.push(value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for SeqHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.push(value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for SeqHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.push(value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for SeqHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.push(value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+struct StructHasher<'a> {
+    hasher: &'a mut xxhash_rust::xxh3::Xxh3,
+    count: u64,
+}
+
+impl StructHasher<'_> {
+    fn field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), CanonicalHashError> {
+        self.count += 1;
+        self.hasher.update(&(key.len() as u64).to_le_bytes());
+        self.hasher.update(key.as_bytes());
+        value.serialize(CanonicalXxh3Serializer(self.hasher))
+    }
+
+    fn finish(self) {
+        self.hasher.update(&self.count.to_le_bytes());
+        self.hasher.update(&[0xfe]);
+    }
+}
+
+impl serde::ser::SerializeStruct for StructHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.field(key, value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for StructHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.field(key, value)
+    }
+
+    fn end(self) -> Result<(), Self::Error> {
+        self.finish();
+        Ok(())
+    }
+}
+
+struct MapHasher<'a> {
+    parent: &'a mut xxhash_rust::xxh3::Xxh3,
+    entries: Vec<(u128, u128)>,
+    pending_key: Option<u128>,
+}
+
+impl serde::ser::SerializeMap for MapHasher<'_> {
+    type Ok = ();
+    type Error = CanonicalHashError;
+
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Self::Error> {
+        let mut key_hasher = xxhash_rust::xxh3::Xxh3::new();
+        key.serialize(CanonicalXxh3Serializer(&mut key_hasher))?;
+        self.pending_key = Some(key_hasher.digest128());
+        Ok(())
+    }
+
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        let key_digest = self.pending_key.take().ok_or(CanonicalHashError)?;
+        let mut val_hasher = xxhash_rust::xxh3::Xxh3::new();
+        value.serialize(CanonicalXxh3Serializer(&mut val_hasher))?;
+        self.entries.push((key_digest, val_hasher.digest128()));
+        Ok(())
+    }
+
+    fn end(mut self) -> Result<(), Self::Error> {
+        self.entries.sort_unstable();
+        self.parent.update(&[0x1c]);
+        self.parent
+            .update(&(self.entries.len() as u64).to_le_bytes());
+        for (key_digest, val_digest) in self.entries {
+            self.parent.update(&key_digest.to_le_bytes());
+            self.parent.update(&val_digest.to_le_bytes());
+        }
+        Ok(())
+    }
+}

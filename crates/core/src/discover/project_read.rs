@@ -454,7 +454,6 @@ enum DirListing {
 
 impl DirListing {
     fn read(dir: &Path) -> Self {
-        record_traced_dir(dir);
         let read_dir = match std::fs::read_dir(dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::Missing,
@@ -1373,7 +1372,15 @@ impl ReadTraceScope {
         {
             traces.retain(|entry| !Arc::ptr_eq(entry, &self.trace));
         }
+        TRACE_GENERATION.fetch_add(1, Ordering::AcqRel);
     }
+}
+
+std::thread_local! {
+    /// Directories already recorded into all active traces on this thread for
+    /// the current [`TRACE_GENERATION`].
+    static TRACED_DIRS: std::cell::RefCell<(u64, rustc_hash::FxHashSet<PathBuf>)> =
+        std::cell::RefCell::default();
 }
 
 impl Drop for ReadTraceScope {
@@ -1437,14 +1444,41 @@ pub fn record_traced_file_bytes(path: &Path, bytes: &[u8]) {
 /// Record a file whose content was read during plugin or script analysis.
 pub fn record_traced_file(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.files.entry(path.to_path_buf()).or_insert(None);
+        if !trace.files.contains_key(path) {
+            trace.files.entry(path.to_path_buf()).or_insert(None);
+        }
     });
 }
 
 /// Record a directory whose entry listing was inspected during plugin or script analysis.
 pub fn record_traced_dir(dir: &Path) {
+    if ACTIVE_TRACE_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let generation = TRACE_GENERATION.load(Ordering::Acquire);
+    let already_seen = TRACED_DIRS
+        .try_with(|seen| {
+            let seen = seen.borrow();
+            seen.0 == generation && seen.1.contains(dir)
+        })
+        .unwrap_or(false);
+    if already_seen {
+        return;
+    }
     with_active_traces(dir, |trace| {
-        trace.dirs.insert(dir.to_path_buf());
+        if !trace.dirs.contains(dir) {
+            trace.dirs.insert(dir.to_path_buf());
+        }
+    });
+    let _ = TRACED_DIRS.try_with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.0 != generation {
+            seen.1.clear();
+            seen.0 = generation;
+        }
+        if TRACE_GENERATION.load(Ordering::Acquire) == generation {
+            seen.1.insert(dir.to_path_buf());
+        }
     });
 }
 
@@ -1470,35 +1504,45 @@ pub fn record_traced_walk_dir(dir: &Path) {
 /// Record a symlink whose target was read via `read_link`.
 pub fn record_traced_symlink(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.symlinks.insert(path.to_path_buf());
+        if !trace.symlinks.contains(path) {
+            trace.symlinks.insert(path.to_path_buf());
+        }
     });
 }
 
 /// Record a path whose canonical target affects path-containment decisions.
 pub fn record_traced_canonical_path(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.canonical_paths.insert(path.to_path_buf());
+        if !trace.canonical_paths.contains(path) {
+            trace.canonical_paths.insert(path.to_path_buf());
+        }
     });
 }
 
 /// Record a directory whose existence was probed as present.
 pub fn record_traced_dir_exists(dir: &Path) {
     with_active_traces(dir, |trace| {
-        trace.dir_exists.insert(dir.to_path_buf());
+        if !trace.dir_exists.contains(dir) {
+            trace.dir_exists.insert(dir.to_path_buf());
+        }
     });
 }
 
 /// Record a file whose existence was probed as present.
 pub fn record_traced_file_exists(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.file_exists.insert(path.to_path_buf());
+        if !trace.file_exists.contains(path) {
+            trace.file_exists.insert(path.to_path_buf());
+        }
     });
 }
 
 /// Record a path whose probe observed absence.
 pub fn record_traced_missing(path: &Path) {
     with_active_traces(path, |trace| {
-        trace.missing.insert(path.to_path_buf());
+        if !trace.missing.contains(path) {
+            trace.missing.insert(path.to_path_buf());
+        }
     });
 }
 
