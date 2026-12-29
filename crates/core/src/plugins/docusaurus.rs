@@ -14,7 +14,7 @@ use super::{
     config_parser,
 };
 
-const ENABLERS: &[&str] = &["@docusaurus/core"];
+const CORE_PACKAGE: &str = "@docusaurus/core";
 
 const ENTRY_PATTERNS: &[&str] = &[
     "docs/**/*.{md,mdx}",
@@ -41,7 +41,7 @@ const CONFIG_PATTERNS: &[&str] = &["docusaurus.config.{js,ts,mjs,cjs,mts,cts}"];
 const ALWAYS_USED: &[&str] = &["docusaurus.config.{js,ts,mjs,cjs,mts,cts}"];
 
 const TOOLING_DEPENDENCIES: &[&str] = &[
-    "@docusaurus/core",
+    CORE_PACKAGE,
     "@docusaurus/preset-classic",
     "@docusaurus/plugin-content-docs",
     "@docusaurus/plugin-content-blog",
@@ -102,7 +102,7 @@ impl Plugin for DocusaurusPlugin {
     }
 
     fn enablers(&self) -> &'static [&'static str] {
-        ENABLERS
+        &[CORE_PACKAGE]
     }
 
     fn entry_patterns(&self) -> &'static [&'static str] {
@@ -110,6 +110,9 @@ impl Plugin for DocusaurusPlugin {
     }
 
     fn markdown_sources(&self, ctx: &PluginContext<'_>) -> Vec<MarkdownSource> {
+        if !can_use_docusaurus(ctx) {
+            return Vec::new();
+        }
         for extension in ["js", "ts", "mjs", "cjs", "mts", "cts"] {
             let path = ctx.root.join(format!("docusaurus.config.{extension}"));
             if let Some(pages) = ctx.with_config_file(&path, |ast| {
@@ -254,6 +257,22 @@ impl Plugin for DocusaurusPlugin {
         result.referenced_dependencies = sort_strings(referenced_dependencies);
         result
     }
+}
+
+// The registry resolves script commands for each package with Markdown rules.
+// Only a workspace script can activate a dependency from the project root.
+fn can_use_docusaurus(ctx: &PluginContext<'_>) -> bool {
+    let manifest = |dir: &Path| fallow_config::PackageJson::load(&dir.join("package.json"));
+    let Ok(package) = manifest(ctx.root) else {
+        return false;
+    };
+    package.has_dependency(CORE_PACKAGE)
+        || (ctx.root != ctx.project_root
+            && package
+                .scripts
+                .as_ref()
+                .is_some_and(|scripts| !scripts.is_empty())
+            && manifest(ctx.project_root).is_ok_and(|root| root.has_dependency(CORE_PACKAGE)))
 }
 
 /// Only content roots have a Markdown extension in the entry patterns.
@@ -994,6 +1013,31 @@ mod tests {
             .virtual_module_prefixes()
             .iter()
             .any(|prefix| crate::analyze::matches_virtual_prefix(prefix, spec))
+    }
+
+    #[test]
+    fn markdown_discovery_skips_unrelated_packages_but_keeps_hoisted_sites() {
+        let project = tempdir().unwrap();
+        let site = project.path().join("site");
+        fs::create_dir(&site).unwrap();
+        fs::write(
+            site.join("package.json"),
+            r#"{"scripts":{"start":"docusaurus start"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            project.path().join("package.json"),
+            r#"{"devDependencies":{"@docusaurus/core":"^3"}}"#,
+        )
+        .unwrap();
+        let sources = |project_root: &Path| {
+            DocusaurusPlugin.markdown_sources(&PluginContext {
+                root: &site,
+                project_root,
+            })
+        };
+        assert!(sources(&site).is_empty());
+        assert!(!sources(project.path()).is_empty());
     }
 
     #[test]
