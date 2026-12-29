@@ -199,6 +199,51 @@ mod tests {
     }
 
     #[test]
+    fn migrate_knip_value_export_kinds() {
+        for (kinds, expected, warning) in [
+            (
+                serde_json::json!({"class": true, "enum": true, "function": true, "variable": true, "type": true}),
+                serde_json::json!({"type": true, "unusedExports": true}),
+                None,
+            ),
+            (
+                serde_json::json!({"function": true, "class": true}),
+                Value::Null,
+                Some("class, function"),
+            ),
+            (
+                serde_json::json!({"member": true, "type": true}),
+                serde_json::json!({"type": true}),
+                Some("member"),
+            ),
+            (
+                serde_json::json!({"function": false, "member": false}),
+                Value::Null,
+                None,
+            ),
+        ] {
+            let mut config = empty_config();
+            let mut warnings = Vec::new();
+            migrate_knip(
+                &serde_json::json!({"ignoreExportsUsedInFile": kinds}),
+                &mut config,
+                &mut warnings,
+            );
+            assert_eq!(
+                config.get("ignoreExportsUsedInFile"),
+                (!expected.is_null()).then_some(&expected),
+                "{kinds}"
+            );
+            if let Some(text) = warning {
+                assert_eq!(warning_fields(&warnings), ["ignoreExportsUsedInFile"]);
+                assert!(warnings[0].message.contains(text), "{warnings:?}");
+            } else {
+                assert!(warnings.is_empty(), "{warnings:?}");
+            }
+        }
+    }
+
+    #[test]
     fn migrate_knip_cycles_allow_becomes_circular_dependencies_allow() {
         let knip: serde_json::Value = serde_json::from_str(
             r#"{"cycles": {"allow": [["src/a.ts", "src/b.ts"]]}, "rules": {"cycles": "warn"}}"#,

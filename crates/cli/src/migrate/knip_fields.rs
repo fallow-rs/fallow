@@ -602,6 +602,8 @@ fn migrate_ignore_names(
     any
 }
 
+const VALUE_EXPORT_KINDS: [&str; 4] = ["class", "enum", "function", "variable"];
+
 /// Migrate knip `ignoreExportsUsedInFile` to fallow.
 pub(super) fn migrate_ignore_exports_used_in_file(
     value: &Value,
@@ -628,6 +630,33 @@ pub(super) fn migrate_ignore_exports_used_in_file(
         if let Some(enabled) = obj.get(key).and_then(Value::as_bool) {
             migrated.insert(key.to_string(), Value::Bool(enabled));
         }
+    }
+
+    let enabled = |kind: &str| obj.get(kind).and_then(Value::as_bool) == Some(true);
+    let kinds: Vec<_> = VALUE_EXPORT_KINDS
+        .into_iter()
+        .filter(|kind| enabled(kind))
+        .collect();
+    if kinds.len() == VALUE_EXPORT_KINDS.len() {
+        migrated.insert("unusedExports".to_owned(), Value::Bool(true));
+    } else if !kinds.is_empty() {
+        warnings.push(MigrationWarning {
+            source: "knip",
+            field: "ignoreExportsUsedInFile".to_owned(),
+            message: format!(
+                "Fallow cannot ignore only these value exports ({}). It can report them even when their own file uses them.",
+                kinds.join(", ")
+            ),
+            suggestion: Some("Set ignoreExportsUsedInFile.unusedExports to true to ignore all value exports that their own file uses.".to_owned()),
+        });
+    }
+    if enabled("member") {
+        warnings.push(MigrationWarning {
+            source: "knip",
+            field: "ignoreExportsUsedInFile".to_owned(),
+            message: "Fallow has no `member` setting. It can report a class or enum member that only its own file uses.".to_owned(),
+            suggestion: None,
+        });
     }
 
     if !migrated.is_empty() {
