@@ -7,9 +7,15 @@ mod collection;
 #[macro_use]
 #[path = "audit_keys_ledger_collections.rs"]
 mod ledger_collections;
+#[path = "audit_keys_compared.rs"]
+mod compared;
 #[path = "audit_keys_styling.rs"]
 mod styling;
 
+pub(crate) use compared::{
+    append_compared_findings, clone_compared_findings, keeping_compared_findings,
+    take_compared_findings,
+};
 pub(crate) use styling::{
     styling_finding_is_introduced, styling_keys, styling_ledger_keys, styling_ledger_keys_with_diff,
 };
@@ -580,77 +586,6 @@ fn escape_key_part(path: &str) -> String {
 /// a new second finding with an inherited key is introduced.
 pub(crate) fn collection_keys<T: IdentifiedFinding>(items: &[T], root: &Path) -> Vec<String> {
     dead_code_occurrence_keys(items, &IdentityPaths::new(root))
-}
-
-/// Move the findings that `takes` accepts out of `results`, in result order.
-///
-/// `takes` gets the JSON key of the collection and the audit key of the
-/// finding. Only the collections of the audit ledger take part.
-pub(crate) fn take_compared_findings(
-    results: &mut fallow_types::results::AnalysisResults,
-    root: &Path,
-    takes: impl Fn(&str, &str) -> bool,
-) -> fallow_types::results::AnalysisResults {
-    let mut taken = fallow_types::results::AnalysisResults::default();
-    macro_rules! take {
-        ($(@no_slot)? $field:ident, $collection:literal) => {
-            if !$field.is_empty() {
-                let keys = collection_keys($field, root);
-                let mut keys = keys.iter();
-                taken.$field = $field
-                    .extract_if(.., |_| {
-                        keys.next().is_some_and(|key| takes($collection, key))
-                    })
-                    .collect();
-            }
-        };
-    }
-    for_each_ledger_collection!(results, take);
-    taken
-}
-
-/// Move every finding of the audit ledger collections of `from` to the end of
-/// the same collection of `results`.
-pub(crate) fn append_compared_findings(
-    results: &mut fallow_types::results::AnalysisResults,
-    from: &mut fallow_types::results::AnalysisResults,
-) {
-    macro_rules! append {
-        ($(@no_slot)? $field:ident, $collection:literal) => {
-            $field.append(&mut from.$field);
-        };
-    }
-    for_each_ledger_collection!(results, append);
-}
-
-/// Run `narrow` on `results` without the collections that an audit compares.
-///
-/// The suppressed semantic groups stay as well: type-aware refinement turns
-/// them into stale suppressions, and an audit compares those.
-pub(crate) fn keeping_compared_findings(
-    results: &mut fallow_types::results::AnalysisResults,
-    narrow: impl FnOnce(&mut fallow_types::results::AnalysisResults),
-) {
-    let mut compared = fallow_types::results::AnalysisResults::default();
-    append_compared_findings(&mut compared, results);
-    let groups = std::mem::take(&mut results.suppressed_semantic_groups);
-    narrow(results);
-    results.suppressed_semantic_groups = groups;
-    append_compared_findings(results, &mut compared);
-}
-
-/// A copy of the audit ledger collections of `results`.
-pub(crate) fn clone_compared_findings(
-    results: &fallow_types::results::AnalysisResults,
-) -> fallow_types::results::AnalysisResults {
-    let mut copy = fallow_types::results::AnalysisResults::default();
-    macro_rules! clone_into {
-        ($(@no_slot)? $field:ident, $collection:literal) => {
-            copy.$field.clone_from($field);
-        };
-    }
-    for_each_ledger_collection!(results, clone_into);
-    copy
 }
 
 /// The six dependency-related finding slices, bundled so the dependency
