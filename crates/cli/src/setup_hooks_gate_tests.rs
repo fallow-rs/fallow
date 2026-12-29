@@ -3059,6 +3059,24 @@ fn gate_does_not_run_promisor_lazy_fetch() {
     );
 }
 
+fn git_commit(dir: &Path, message: &str) {
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+}
+
 /// Refreshing a stat-dirty but unchanged file during `gate_index_differs` must
 /// not fire `post-index-change` hooks from `.git/hooks`, `core.hooksPath`, or
 /// Git 2.54+ config-defined `hook.<name>.command` entries, while keeping the
@@ -3081,7 +3099,7 @@ fn gate_does_not_run_post_index_change_hooks() {
         let marker = root.join(format!("marker-{mode}"));
         std::fs::write(repo.join("a.txt"), "hello\n").unwrap();
         git(&repo, &["add", "a.txt"]);
-        git(&repo, &["commit", "-q", "-m", "add a"]);
+        git_commit(&repo, "add a");
 
         match mode {
             "dotgit-hooks" => {
@@ -3158,7 +3176,7 @@ fn gate_index_differs_preserves_crlf_rename_and_relative_semantics() {
     git(&repo1, &["config", "core.autocrlf", "true"]);
     std::fs::write(repo1.join("crlf.txt"), b"hello\r\nworld\r\n").unwrap();
     git(&repo1, &["add", "crlf.txt"]);
-    git(&repo1, &["commit", "-q", "-m", "add crlf"]);
+    git_commit(&repo1, "add crlf");
     // Rewrite identical CRLF bytes to dirty mtime without changing content.
     std::fs::write(repo1.join("crlf.txt"), b"hello\r\nworld\r\n").unwrap();
     let clean_crlf = run_gate_with_shell(
@@ -3191,7 +3209,7 @@ fn gate_index_differs_preserves_crlf_rename_and_relative_semantics() {
     let gate2 = install_gate(&repo2, ".claude");
     std::fs::write(repo2.join("a.txt"), "same\n").unwrap();
     git(&repo2, &["add", "a.txt"]);
-    git(&repo2, &["commit", "-q", "-m", "add a"]);
+    git_commit(&repo2, "add a");
     git(&repo2, &["mv", "a.txt", "b.txt"]);
     let clean_rename = run_gate_with_shell(
         shell,
@@ -3227,7 +3245,7 @@ fn gate_index_differs_preserves_crlf_rename_and_relative_semantics() {
     std::fs::write(repo3.join("root.txt"), "initial\n").unwrap();
     std::fs::write(sub.join("app.txt"), "app\n").unwrap();
     git(&repo3, &["add", "root.txt", "packages/app/app.txt"]);
-    git(&repo3, &["commit", "-q", "-m", "init sub"]);
+    git_commit(&repo3, "init sub");
     git(&repo3, &["config", "diff.relative", "true"]);
     std::fs::write(repo3.join("root.txt"), "staged\n").unwrap();
     git(&repo3, &["add", "root.txt"]);
