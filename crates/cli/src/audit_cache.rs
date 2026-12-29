@@ -133,7 +133,10 @@ use fallow_engine::resolved_run::ResolvedRun;
 /// Version 4009 folds code-config custom-rule digests into the config identity
 /// so editing a custom rule or its tracked env inputs invalidates base snapshots.
 /// Version 4010 includes clone keys for consecutive equal blocks before a similar block.
-pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4010;
+/// Version 4011 stores the dead-code keys of every kind for the whole base. A
+/// version-4010 snapshot holds only the kinds that omit the use site, so an old
+/// finding outside the changed files looks new.
+pub(super) const AUDIT_BASE_SNAPSHOT_CACHE_VERSION: u32 = 4011;
 const MAX_AUDIT_BASE_SNAPSHOT_CACHE_SIZE: usize = 16 * 1024 * 1024;
 /// Most snapshot files that one cache version directory keeps. Each key folds
 /// in the base SHA and the changed files, so every new commit or edit adds a

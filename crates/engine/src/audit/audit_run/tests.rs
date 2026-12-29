@@ -1,8 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fallow_types::output_dead_code::{UnusedDependencyFinding, UnusedExportFinding};
-use fallow_types::results::{DependencyLocation, UnusedDependency, UnusedExport};
+use fallow_types::output_dead_code::{
+    DuplicateExportFinding, UnresolvedImportFinding, UnusedDependencyFinding, UnusedExportFinding,
+};
+use fallow_types::results::{
+    DependencyLocation, DuplicateExport, DuplicateLocation, UnresolvedImport, UnusedDependency,
+    UnusedExport,
+};
 use rustc_hash::FxHashSet;
 
 use super::base_files::{is_analysis_input, is_non_behavioral_doc, js_ts_tokens_equivalent};
@@ -345,6 +350,19 @@ fn fill_dependency_collections(results: &mut AnalysisResults, changed: &Path, un
     }
 }
 
+/// Narrow `results` to `changed`, as the audit does without a base.
+fn retain_change(results: &mut AnalysisResults, root: &Path, changed: &FxHashSet<PathBuf>) {
+    let config = fallow_config::FallowConfig::default().resolve(
+        root.to_path_buf(),
+        fallow_config::OutputFormat::Json,
+        1,
+        true,
+        true,
+        None,
+    );
+    ChangeFindings::new(root, changed, None, IgnoredFindings::of(&config)).retain(results);
+}
+
 #[test]
 fn dependency_findings_stay_only_for_changed_manifests() {
     let root = PathBuf::from("/repo");
@@ -352,22 +370,9 @@ fn dependency_findings_stay_only_for_changed_manifests() {
     let unchanged_manifest = root.join("package.json");
     let mut results = AnalysisResults::default();
     fill_dependency_collections(&mut results, &changed_manifest, &unchanged_manifest);
-    results
-        .unused_exports
-        .push(UnusedExportFinding::with_actions(UnusedExport {
-            path: root.join("src/unchanged.ts"),
-            export_name: "value".to_string(),
-            is_type_only: false,
-            line: 1,
-            col: 0,
-            span_start: 0,
-            is_re_export: false,
-            deprecated: false,
-            deprecated_reason: None,
-        }));
     let changed: FxHashSet<PathBuf> = std::iter::once(changed_manifest).collect();
 
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
 
     macro_rules! names {
         ($field:ident, $name:expr) => {
@@ -395,11 +400,6 @@ fn dependency_findings_stay_only_for_changed_manifests() {
     for (collection, names) in collections {
         assert_eq!(names, vec!["kept"], "{collection}");
     }
-    assert_eq!(
-        results.unused_exports.len(),
-        1,
-        "the dependency scope leaves source findings to the changed-file filter"
-    );
 }
 
 /// A catalog finding carries its file relative to the analysis root.
@@ -424,12 +424,12 @@ fn a_relative_catalog_anchor_resolves_against_the_root() {
         .push(finding("pnpm-workspace.yaml"));
     let changed: FxHashSet<PathBuf> = std::iter::once(root.join("pnpm-workspace.yaml")).collect();
 
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
     assert_eq!(results.unused_catalog_entries.len(), 1);
 
     let changed: FxHashSet<PathBuf> =
         std::iter::once(root.join("packages/a/package.json")).collect();
-    scope_dependency_findings(&mut results, &root, &changed);
+    retain_change(&mut results, &root, &changed);
     assert!(results.unused_catalog_entries.is_empty());
 }
 
@@ -966,7 +966,6 @@ impl AuditAnalyses for StubAnalyses {
                 public_api_signatures: None,
                 public_api_signatures_fell_back: false,
                 own_config_unused_code: None,
-                unscoped_keys: None,
                 critical_entries: None,
             }),
             ..AuditAnalysesView::default()
@@ -1694,8 +1693,37 @@ fn a_head_signature_that_differs_from_every_base_is_a_change() {
 }
 
 #[test]
-fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
+fn a_base_snapshot_keeps_the_keys_outside_the_focus_apart() {
     let root = PathBuf::from("/repo");
+    let mut base = StubAnalyses::new(&root);
+    base.results
+        .unused_dependencies
+        .push(unused_dependency("stale-pkg", &root.join("package.json")));
+    let focus: FxHashSet<PathBuf> = std::iter::once(root.join("src/util.ts")).collect();
+
+    let snapshot = AuditKeySnapshot::from_base_view(&base.view(), Some(&focus));
+
+    let export = "unused-export:src/util.ts:unusedValue".to_string();
+    let dependency = "unused-dependency:package.json:stale-pkg".to_string();
+    assert_eq!(
+        snapshot.dead_code,
+        std::iter::once(export.clone()).collect::<FxHashSet<_>>()
+    );
+    assert_eq!(
+        snapshot.unscoped_dead_code,
+        [export, dependency].into_iter().collect::<FxHashSet<_>>()
+    );
+}
+
+/// Narrow `head` against a base that reports `base_keys`, with `src/a.ts` as
+/// the only changed file.
+fn narrow_against(head: &mut AnalysisResults, base_keys: &[&str]) -> FxHashSet<String> {
+    let root = PathBuf::from("/repo");
+    let changed: FxHashSet<PathBuf> = std::iter::once(root.join("src/a.ts")).collect();
+    let snapshot = AuditKeySnapshot {
+        unscoped_dead_code: base_keys.iter().map(|key| (*key).to_string()).collect(),
+        ..AuditKeySnapshot::default()
+    };
     let config = fallow_config::FallowConfig::default().resolve(
         root.clone(),
         fallow_config::OutputFormat::Json,
@@ -1704,41 +1732,75 @@ fn snapshot_prefers_unscoped_boundary_edges_and_cycles_over_filtered_results() {
         true,
         None,
     );
-    let results = AnalysisResults::default();
-    let boundary_edges: FxHashSet<String> = std::iter::once("domain->-app".to_string()).collect();
-    let cycles: FxHashSet<String> = std::iter::once("src/a.ts|src/b.ts".to_string()).collect();
-    let dead_code: FxHashSet<String> =
-        std::iter::once("unlisted-dependency:left-pad".to_string()).collect();
+    let change = ChangeFindings::new(&root, &changed, None, IgnoredFindings::of(&config));
+    let base = BaseEvidence {
+        snapshot: &snapshot,
+        syntactic: false,
+        head_syntactic: None,
+    };
+    scope_head_findings(head, &root, &change, Some(&base))
+}
 
-    let snapshot = AuditKeySnapshot::from_view(&AuditAnalysesView {
-        dead_code: Some(DeadCodeView {
-            results: &results,
-            config: &config,
-            root: &root,
-            type_aware: None,
-            syntactic_keys: None,
-            public_api: None,
-            public_api_consumers: None,
-            public_api_signatures: None,
-            public_api_signatures_fell_back: false,
-            own_config_unused_code: None,
-            unscoped_keys: Some(&UnscopedKeys {
-                boundary_edges: boundary_edges.clone(),
-                cycles: cycles.clone(),
-                dead_code: dead_code.clone(),
-            }),
-            critical_entries: None,
-        }),
-        ..AuditAnalysesView::default()
-    });
+fn duplicate_export(files: &[&str]) -> DuplicateExportFinding {
+    DuplicateExportFinding::with_actions(DuplicateExport {
+        export_name: "shared".to_string(),
+        locations: files
+            .iter()
+            .map(|file| DuplicateLocation {
+                path: PathBuf::from("/repo").join(file),
+                line: 1,
+                col: 0,
+            })
+            .collect(),
+    })
+}
 
-    assert_eq!(snapshot.boundary_edges, boundary_edges);
-    assert_eq!(snapshot.cycles, cycles);
-    assert!(
-        snapshot.dead_code.is_empty(),
-        "primary dead_code stays focus-scoped so a new unlisted import site stays introduced"
+/// A duplicate that lost a file is not a new duplicate. A duplicate that the
+/// change made with an untouched file is new, and names both files.
+#[test]
+fn a_duplicate_export_is_introduced_only_with_a_file_the_base_set_does_not_have() {
+    let mut shrunk = AnalysisResults::default();
+    shrunk
+        .duplicate_exports
+        .push(duplicate_export(&["src/b.ts", "src/c.ts"]));
+    let keys = narrow_against(
+        &mut shrunk,
+        &["duplicate-export:shared:src/a.ts|src/b.ts|src/c.ts"],
     );
-    assert_eq!(snapshot.unscoped_dead_code, dead_code);
+    assert!(shrunk.duplicate_exports.is_empty());
+    assert!(keys.is_empty());
+
+    let mut created = AnalysisResults::default();
+    created
+        .duplicate_exports
+        .push(duplicate_export(&["src/a.ts", "src/b.ts"]));
+    let keys = narrow_against(&mut created, &[]);
+    assert_eq!(created.duplicate_exports[0].export.locations.len(), 2);
+    assert!(keys.contains("duplicate-export:shared:src/a.ts|src/b.ts"));
+}
+
+/// The base has one of two equal findings outside the change. Only the second
+/// one is in the report, and it stays introduced under the key of the first.
+#[test]
+fn a_second_equal_finding_outside_the_change_stays_introduced() {
+    let unresolved = |line| {
+        UnresolvedImportFinding::with_actions(UnresolvedImport {
+            path: PathBuf::from("/repo/src/b.ts"),
+            specifier: "./gone".to_string(),
+            line,
+            col: 0,
+            specifier_col: 0,
+        })
+    };
+    let mut head = AnalysisResults::default();
+    head.unresolved_imports
+        .extend([unresolved(1), unresolved(5)]);
+
+    let keys = narrow_against(&mut head, &["unresolved-import:src/b.ts:./gone"]);
+
+    assert_eq!(head.unresolved_imports.len(), 1);
+    assert_eq!(head.unresolved_imports[0].import.line, 5);
+    assert!(keys.contains("unresolved-import:src/b.ts:./gone"));
 }
 
 #[test]

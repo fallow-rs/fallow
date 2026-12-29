@@ -133,6 +133,10 @@ pub trait AuditHost: Sync {
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
     }
+    /// Diff that narrows the inherited dead-code findings.
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.shared_diff().map(|diff| diff.index)
+    }
     /// Reuse captured artifacts for an edit-only comparison.
     ///
     /// # Errors
@@ -327,6 +331,9 @@ impl<H: AuditHost> AuditBackend for PreparedAudit<'_, H> {
     }
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         self.host.shared_diff()
+    }
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.host.finding_diff()
     }
     fn run_head_with_in_memory_base(
         &self,

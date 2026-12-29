@@ -2,7 +2,7 @@
 //! base snapshot comparable with the head run.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::changed_files::RenamedFile;
 use crate::module_graph::relative_key_path;
@@ -10,12 +10,13 @@ use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::{AuditAnalysesView, DeadCodeView, UnscopedKeys};
+use super::finding_scope::{ChangeFindings, IgnoredFindings};
+use super::{AuditAnalysesView, DeadCodeView};
 use crate::audit::audit_keys::{
-    ComplexityBaseline, collection_keys, complexity_baseline, complexity_baseline_keys,
-    dead_code_audit_ledger, dead_code_keys, remap_complexity_baseline_for_renames,
-    remap_key_for_renames, remap_keys_for_renames, remap_public_export_key,
-    remap_unscoped_dead_code_keys, styling_keys,
+    ComplexityBaseline, clone_compared_findings, collection_keys, complexity_baseline,
+    complexity_baseline_keys, dead_code_audit_ledger, dead_code_keys, key_omits_use_site,
+    remap_complexity_baseline_for_renames, remap_key_for_renames, remap_keys_for_renames,
+    remap_public_export_key, remap_unscoped_dead_code_keys, styling_keys,
 };
 use crate::programmatic::public_signature_coverage::PublicSignatureSide;
 use fallow_output::runtime_output::AuditProgrammaticKeySnapshot;
@@ -39,17 +40,19 @@ pub struct AuditKeySnapshot {
     /// pass ran without type-aware analysis (then `dead_code` is already
     /// syntactic). The degraded attribution path compares these.
     pub syntactic_dead_code: Option<FxHashSet<String>>,
-    /// Dead-code keys.
+    /// Dead-code keys of the findings in the focus set (the changed files and
+    /// their old paths). The introduced flag of a finding compares with these.
     pub dead_code: FxHashSet<String>,
-    /// Dead-code keys captured before focus filtering, for kinds whose
-    /// identity omits the use-site file (`unlisted_dependencies`,
-    /// `unlisted_binaries`, `package_cycles`, `prop_drilling_chains`).
+    /// Dead-code keys of the whole side, before the focus set narrows it. A
+    /// head finding outside the changed files is introduced when it is not in
+    /// this set.
     ///
-    /// Kept separate from `dead_code` so a primary base still reports a new
-    /// import site in a changed file as introduced when the old site stays
-    /// outside the focus set. [`Self::absorb_inherited`] merges these keys
-    /// into `dead_code` so a moved finding from an inherited base stays
-    /// inherited (#6113).
+    /// Kept separate from `dead_code`, because some keys omit the use site
+    /// (`unlisted_dependencies`, `unlisted_binaries`, `package_cycles`,
+    /// `prop_drilling_chains`). A new import site in a changed file is
+    /// introduced also when an old site stays outside the focus set.
+    /// [`Self::absorb_inherited`] merges these keys into `dead_code` so a
+    /// moved finding from an inherited base stays inherited (#6113).
     pub unscoped_dead_code: FxHashSet<String>,
     /// Dead-code collections, by JSON key, that this side did not report
     /// because it could not prove their findings (see
@@ -169,17 +172,14 @@ impl AuditKeySnapshot {
                     .map(str::to_owned)
                     .collect();
             snapshot.assumed_used_types = assumed_used_types(dead_code);
-            let UnscopedKeys {
-                boundary_edges,
-                cycles,
-                dead_code: unscoped_dead_code,
-            } = dead_code
-                .unscoped_keys
-                .cloned()
-                .unwrap_or_else(|| UnscopedKeys::from_results(dead_code.results, dead_code.root));
-            snapshot.unscoped_dead_code = unscoped_dead_code;
-            snapshot.boundary_edges = boundary_edges;
-            snapshot.cycles = cycles;
+            snapshot.unscoped_dead_code = snapshot.dead_code.clone();
+            snapshot.boundary_edges = crate::programmatic::review_deltas::boundary_edge_keys(
+                &dead_code.results.boundary_violations,
+            );
+            snapshot.cycles = crate::programmatic::review_deltas::cycle_keys(
+                &dead_code.results.circular_dependencies,
+                dead_code.root,
+            );
             snapshot.public_api = dead_code.public_api.cloned().unwrap_or_default();
             snapshot.public_api_consumers =
                 dead_code.public_api_consumers.cloned().unwrap_or_default();
@@ -227,6 +227,41 @@ impl AuditKeySnapshot {
         snapshot
     }
 
+    /// Take the attribution keys of a base side whose dead-code findings cover
+    /// the whole project. `focus` holds the changed files and their old paths
+    /// under the root of the side. Without it, `dead_code` covers the project
+    /// too, so an inherited head finding never looks introduced.
+    #[must_use]
+    pub fn from_base_view(
+        view: &AuditAnalysesView<'_>,
+        focus: Option<&FxHashSet<PathBuf>>,
+    ) -> Self {
+        let mut snapshot = Self::from_view(view);
+        if let (Some(dead_code), Some(focus)) = (view.dead_code.as_ref(), focus) {
+            let mut in_focus = clone_compared_findings(dead_code.results);
+            ChangeFindings::new(
+                dead_code.root,
+                focus,
+                None,
+                IgnoredFindings::of(dead_code.config),
+            )
+            .retain(&mut in_focus);
+            snapshot.dead_code = dead_code_keys(&in_focus, dead_code.root);
+        }
+        snapshot
+    }
+
+    /// Remove `keys` from every set that the attribution compares with.
+    pub(crate) fn forget_dead_code<'k>(&mut self, keys: impl IntoIterator<Item = &'k String>) {
+        for key in keys {
+            self.dead_code.remove(key);
+            self.unscoped_dead_code.remove(key);
+            if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
+                syntactic.remove(key);
+            }
+        }
+    }
+
     /// Whether this side reports the dead-code finding with `key`, in the
     /// refined or in the syntactic key set.
     #[must_use]
@@ -247,15 +282,12 @@ impl AuditKeySnapshot {
         let Some(own) = self.own_config_unused_code.as_ref() else {
             return;
         };
-        let head_keys = collection_keys(&head.results.unused_files, head.root)
+        let used_at_base: Vec<String> = collection_keys(&head.results.unused_files, head.root)
             .into_iter()
-            .chain(collection_keys(&head.results.unused_exports, head.root));
-        for key in head_keys.filter(|key| !own.contains(key)) {
-            self.dead_code.remove(&key);
-            if let Some(syntactic) = self.syntactic_dead_code.as_mut() {
-                syntactic.remove(&key);
-            }
-        }
+            .chain(collection_keys(&head.results.unused_exports, head.root))
+            .filter(|key| !own.contains(key))
+            .collect();
+        self.forget_dead_code(&used_at_base);
     }
 
     /// Treat the findings of an inherited base as inherited too.
@@ -273,15 +305,21 @@ impl AuditKeySnapshot {
         self.skipped_projects.extend(inherited.skipped_projects);
         self.skipped_projects.sort();
         self.skipped_projects.dedup();
-        // Unscoped dead-code keys (`unlisted_dependencies`, `unlisted_binaries`,
-        // `package_cycles`, `prop_drilling_chains`) are purely syntactic and
-        // omit the use-site file. Absorb only keys absent from the primary
-        // base's unscoped set so an unrelated merge cannot hide a new import
-        // site added against the primary base.
+        // Refined keys of another semantic identity do not compare with the
+        // keys of this side, so in a changed file they could hide a real
+        // finding. The kinds that omit the use site are purely syntactic, so
+        // their keys always compare.
+        let refined_keys_compare = self.type_aware_identity == inherited.type_aware_identity
+            && self.type_aware_gap_signature == inherited.type_aware_gap_signature;
+        // Absorb only keys absent from the primary base's unscoped set, so an
+        // unrelated merge cannot hide a new import site added against the
+        // primary base.
         let inherited_unscoped: Vec<String> = inherited
             .unscoped_dead_code
-            .into_iter()
-            .filter(|key| !self.unscoped_dead_code.contains(key))
+            .iter()
+            .filter(|key| refined_keys_compare || key_omits_use_site(key))
+            .filter(|key| !self.unscoped_dead_code.contains(*key))
+            .cloned()
             .collect();
         let mut inherited_syntactic = inherited
             .syntactic_dead_code
@@ -299,13 +337,10 @@ impl AuditKeySnapshot {
                     .unwrap_or_else(|| inherited.dead_code.clone()),
             );
         }
-        // Refined keys of another semantic identity do not compare with the
-        // keys of this side, so they could hide a real finding.
-        if self.type_aware_identity == inherited.type_aware_identity
-            && self.type_aware_gap_signature == inherited.type_aware_gap_signature
-        {
+        if refined_keys_compare {
             self.dead_code.extend(inherited.dead_code);
         }
+        self.unscoped_dead_code.extend(inherited.unscoped_dead_code);
         self.dead_code.extend(inherited_unscoped);
         self.unprovable_dead_code
             .extend(inherited.unprovable_dead_code);

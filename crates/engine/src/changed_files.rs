@@ -972,35 +972,85 @@ pub fn filter_results_by_changed_files(
 }
 
 /// Scope dead-code results like [`filter_results_by_changed_files`], but keep
-/// every unused file and every unused export.
+/// every finding that an audit compares with its base.
 ///
-/// A change can make a file or an export unused without a change to it: the
-/// change removes its last import, or a config change removes an entry point.
-/// `fallow audit --gate new-only` keeps these findings, compares them with the
-/// base, and reports only the ones that the base did not report.
+/// A change can introduce a finding without a change to the file of that
+/// finding: it removes the last use of a dependency, an export or a class
+/// member, or a config change removes an entry point. `fallow audit --gate
+/// new-only` compares these findings with the base, and reports only the ones
+/// that the base did not report.
 #[expect(
     clippy::implicit_hasher,
     reason = "fallow standardizes on FxHashSet across the workspace"
 )]
-pub fn filter_results_by_changed_files_keeping_unused_code(
+pub fn filter_results_by_changed_files_keeping_compared_findings(
     results: &mut AnalysisResults,
     changed_files: &FxHashSet<PathBuf>,
 ) {
-    keeping_unused_code(results, |results| {
+    crate::audit::audit_keys::keeping_compared_findings(results, |results| {
         filter_results_by_changed_files(results, changed_files);
     });
 }
 
-/// Run `filter` over `results`, but keep every unused file and unused export.
-pub(crate) fn keeping_unused_code(
+/// Keep the dead-code findings with a file that `in_report` accepts.
+///
+/// A finding with several files stays complete when one of them is accepted.
+/// The file of a dependency finding is its manifest or catalog file, and a
+/// relative file is relative to `root`.
+pub fn retain_findings_in_files(
     results: &mut AnalysisResults,
-    filter: impl FnOnce(&mut AnalysisResults),
+    root: &Path,
+    in_report: impl Fn(&Path) -> bool,
 ) {
-    let unused_files = std::mem::take(&mut results.unused_files);
-    let unused_exports = std::mem::take(&mut results.unused_exports);
-    filter(results);
-    results.unused_files = unused_files;
-    results.unused_exports = unused_exports;
+    let in_report = |path: &Path| {
+        if path.is_absolute() {
+            in_report(path)
+        } else {
+            in_report(&root.join(path))
+        }
+    };
+    crate::result_scope::retain_in_scope(results, &ReportFiles(&in_report));
+    results
+        .unused_catalog_entries
+        .retain(|finding| in_report(&finding.entry.path));
+}
+
+/// A test of finding files as a result scope that never edits a finding.
+struct ReportFiles<'a, F: Fn(&Path) -> bool>(&'a F);
+
+impl<F: Fn(&Path) -> bool> ResultScope for ReportFiles<'_, F> {
+    fn keeps(&self, anchor: Anchor<'_>) -> bool {
+        match anchor {
+            Anchor::Line { path, .. } | Anchor::File { path } => (self.0)(path),
+        }
+    }
+
+    fn keeps_project_finding(&self, finding: ProjectFinding<'_>) -> bool {
+        match finding {
+            ProjectFinding::ManifestDependency { manifest: path }
+            | ProjectFinding::EmptyCatalogGroup { path }
+            | ProjectFinding::CatalogReference { path }
+            | ProjectFinding::DependencyOverride { path } => (self.0)(path),
+            // The anchor has no path. `retain_findings_in_files` tests it.
+            ProjectFinding::CatalogEntry => true,
+        }
+    }
+
+    fn keeps_security_finding(&self, finding: &SecurityFinding) -> bool {
+        (self.0)(&finding.path)
+    }
+
+    fn site_rule(&self) -> SiteRule {
+        SiteRule::AnySite
+    }
+
+    fn owner_rule(&self) -> OwnerRule {
+        OwnerRule::AnyOwner
+    }
+
+    fn component_rule(&self) -> ComponentRule {
+        ComponentRule::All
+    }
 }
 
 /// Path membership for one resolved result scope. Implementations own path

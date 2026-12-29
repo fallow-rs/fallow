@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use fallow_config::{AuditGate, AuditWorsened, OutputFormat};
 use fallow_engine::audit::audit_run::{
     AuditAnalyses, AuditBackend, AuditKeySnapshot, AuditRunInput, InMemoryBaseOutcome,
-    base_focus_files, cleared_complexity, remap_focus_files, scope_dependency_findings,
+    base_focus_files, cleared_complexity, remap_focus_files,
 };
 use rustc_hash::FxHashSet;
 
@@ -145,17 +145,15 @@ fn run_worktree_snapshot(
     let base_root = dunce::canonicalize(checkout.path()).expect("base root should canonicalize");
     let remapped_focus =
         remap_focus_files(&focus, root, &base_root).expect("remapped focus should succeed");
-    let mut base_analyses = backend
+    let base_analyses = backend
         .run_base(&base_root, Some(&remapped_focus))
         .expect("worktree base analysis should succeed");
-    if let Some(results) = base_analyses.dead_code_results_mut() {
-        scope_dependency_findings(results, &base_root, &remapped_focus);
-    }
-    AuditKeySnapshot::from_view(&base_analyses.view())
+    AuditKeySnapshot::from_base_view(&base_analyses.view(), Some(&remapped_focus))
 }
 
 fn assert_snapshots_equal(in_memory: &AuditKeySnapshot, worktree: &AuditKeySnapshot) {
     assert_eq!(in_memory.dead_code, worktree.dead_code);
+    assert_eq!(in_memory.unscoped_dead_code, worktree.unscoped_dead_code);
     assert_eq!(in_memory.duplication, worktree.duplication);
     assert_eq!(in_memory.dupe_groups, worktree.dupe_groups);
     assert_eq!(
@@ -272,7 +270,11 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
         }\n\
         return total;\n\
     }\n";
-    std::fs::write(root.join("src/dup_a.ts"), clone_body).expect("dup_a should write");
+    std::fs::write(
+        root.join("src/dup_a.ts"),
+        format!("{clone_body}export const dupOld = 0;\n"),
+    )
+    .expect("dup_a should write");
     std::fs::write(root.join("src/dup_b.ts"), clone_body).expect("dup_b should write");
     std::fs::write(
         root.join("src/index.ts"),
@@ -329,6 +331,7 @@ fn in_memory_base_matches_worktree_base_snapshot_on_modified_sources_and_markdow
     };
 
     assert!(!worktree_snapshot.dead_code.is_empty());
+    assert!(worktree_snapshot.unscoped_dead_code.len() > worktree_snapshot.dead_code.len());
     assert!(!worktree_snapshot.duplication.is_empty());
     assert!(!worktree_snapshot.dupe_groups.is_empty());
     assert!(!worktree_snapshot.styling.is_empty());
@@ -1102,6 +1105,7 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
             renames: &[],
             changed_files,
             shared_diff: super::shared_diff(),
+            finding_diff: None,
         },
     );
     let attr_worktree = fallow_engine::audit::audit_run::attribute(
@@ -1121,6 +1125,7 @@ fn assert_no_cache_in_memory_matches_worktree_attribution(
             renames: &[],
             changed_files,
             shared_diff: super::shared_diff(),
+            finding_diff: None,
         },
     );
     assert_eq!(attr_in_memory.verdict, attr_worktree.verdict);

@@ -467,7 +467,6 @@ fn analyses_view<'a>(
             public_api_signatures: check.public_api_signatures.side(),
             public_api_signatures_fell_back: check.public_api_signatures.fell_back(),
             own_config_unused_code: None,
-            unscoped_keys: check.unscoped_base_keys.as_ref(),
             critical_entries: check.critical_entries.as_ref(),
         }),
         duplication: duplication.map(DuplicationResult::audit_view),
@@ -1222,7 +1221,7 @@ use brief_graph_facts::{
 };
 #[path = "audit_preloaded_run.rs"]
 mod preloaded_run;
-use preloaded_run::{attribute_preloaded_run, scope_benchmark_dependency_findings};
+use preloaded_run::attribute_preloaded_run;
 #[path = "audit_benchmark_options.rs"]
 mod benchmark_options;
 use benchmark_options::*;
@@ -1274,6 +1273,7 @@ pub fn create_audit_review_benchmark_corpus(
     let dead_code_keys = sorted_keys(&base_snapshot.dead_code);
     for key in dead_code_keys.into_iter().step_by(2) {
         base_snapshot.dead_code.remove(&key);
+        base_snapshot.unscoped_dead_code.remove(&key);
     }
     let public_api_keys = sorted_keys(&base_snapshot.public_api);
     for key in public_api_keys.into_iter().step_by(2) {
@@ -1377,13 +1377,8 @@ pub fn benchmark_audit_analyses(
             )
         },
     );
-    let mut head = head?;
-    let mut base = base?;
-    scope_benchmark_dependency_findings(&mut head, &changed_files);
-    if let Some(focus) = base_focus.as_ref() {
-        scope_benchmark_dependency_findings(&mut base, focus);
-    }
-    let base_snapshot = AuditKeySnapshot::from_view(&base.view());
+    let (head, base) = (head?, base?);
+    let base_snapshot = AuditKeySnapshot::from_base_view(&base.view(), base_focus.as_ref());
     let run = attribute_preloaded_run(&opts, head, base_snapshot, changed_files);
     let clone_group_count = run
         .analyses

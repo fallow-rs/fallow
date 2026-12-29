@@ -761,7 +761,6 @@ fn run_combined_with_project_artifacts(
         project.dead_code,
         super::dead_code::SessionDeadCodeRun {
             changed_files,
-            capture_unscoped_keys: false,
             start,
         },
     )?;
@@ -879,7 +878,6 @@ fn run_dead_code_with_optional_artifacts(
             super::dead_code::ResultFamily::All,
             super::dead_code::SessionDeadCodeRun {
                 changed_files: ctx.changed_files,
-                capture_unscoped_keys: false,
                 start: Instant::now(),
             },
         )?;

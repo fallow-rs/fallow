@@ -179,7 +179,17 @@ fn new_unused_export_with_the_name_of_one_in_an_unchanged_file_is_introduced() {
 
     let json = audit(dir);
 
-    assert_eq!(json["attribution"]["dead_code_introduced"], 1, "{json:#}");
+    assert_eq!(
+        unused_exports(&json),
+        [("unusedOne".to_string(), true)],
+        "{json:#}"
+    );
+    // The new export also makes a duplicate with the unchanged file.
+    assert_eq!(
+        json["dead_code"]["duplicate_exports"][0]["introduced"], true,
+        "{json:#}"
+    );
+    assert_eq!(json["attribution"]["dead_code_introduced"], 2, "{json:#}");
     assert_eq!(json["verdict"], "fail", "{json:#}");
 }
 

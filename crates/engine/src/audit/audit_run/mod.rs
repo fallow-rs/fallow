@@ -23,6 +23,7 @@
 mod base_files;
 mod clone_regions;
 mod comments;
+mod finding_scope;
 mod manifests;
 mod outcome;
 mod own_config;
@@ -49,6 +50,7 @@ pub use base_files::{
     inspect_base_files_for_in_memory, is_git_ancestor, is_in_memory_base_path_candidate,
 };
 pub use clone_regions::{CloneChange, CloneRegion, CloneRegions, edits_base_clone};
+use finding_scope::{BaseEvidence, ChangeFindings, IgnoredFindings, scope_head_findings};
 pub use manifests::{AuditManifestDeltas, ManifestReadInput};
 use outcome::realign_styling_introductions;
 pub use outcome::{
@@ -58,10 +60,8 @@ pub use outcome::{
 };
 pub use own_config::{config_path_under_root, own_config_unused_code_keys};
 use scope::inherited_renamed_files;
-use scope::scope_unchanged_unused_code;
 pub use scope::{
     BaseCoverageInputs, base_coverage_inputs, base_focus_files, remap_focus_files, renamed_files,
-    scope_dependency_findings,
 };
 pub use snapshot::{AuditKeySnapshot, branching_keys};
 use snapshot::{
@@ -73,7 +73,9 @@ use fallow_output::audit_output::{AuditAttribution, AuditSummary, AuditVerdict};
 
 /// The dead-code analysis of one audit side, as the audit reads it.
 pub struct DeadCodeView<'a> {
-    /// Findings after change scoping.
+    /// The findings of the whole side. The audit narrows them to the report,
+    /// so a surface applies no change scope and no diff to a finding that the
+    /// audit compares. Under `--gate all`, a surface can narrow them first.
     pub results: &'a AnalysisResults,
     /// Config that decides the effective severity of each finding.
     pub config: &'a ResolvedConfig,
@@ -100,66 +102,9 @@ pub struct DeadCodeView<'a> {
     /// under the config of the base commit, when the change touched the config
     /// (see [`AuditKeySnapshot::own_config_unused_code`]).
     pub own_config_unused_code: Option<&'a FxHashSet<String>>,
-    /// Keys of the whole side captured before change scoping, when the surface
-    /// captured them. `None` makes the snapshot read these keys from `results`.
-    pub unscoped_keys: Option<&'a UnscopedKeys>,
     /// The match and eager closure of each `--critical-entry` selector, when
     /// the surface computed them (see [`AuditKeySnapshot::critical_entries`]).
     pub critical_entries: Option<&'a crate::critical_entries::CriticalEntrySide>,
-}
-
-/// Keys of a whole base side whose identities do not contain the use-site file
-/// that the focus filter tests.
-///
-/// A boundary-edge key is a zone pair, a cycle key is a set of files, and
-/// unlisted dependencies, unlisted binaries, package cycles and prop-drilling
-/// chains are keyed by package/binary name, package roots or origin component.
-/// So the base side must keep them before focus filtering; otherwise a finding
-/// moved from an unchanged file into the focus set looks new (#6105, #6113).
-#[derive(Debug, Clone, Default)]
-pub struct UnscopedKeys {
-    /// Cross-zone boundary-edge keys (`<from_zone>->-<to_zone>`).
-    pub boundary_edges: FxHashSet<String>,
-    /// Canonical circular-dependency keys.
-    pub cycles: FxHashSet<String>,
-    /// Dead-code identity keys whose identity omits the scoped use-site file
-    /// (`unlisted_dependencies`, `unlisted_binaries`, `package_cycles`,
-    /// `prop_drilling_chains`).
-    pub dead_code: FxHashSet<String>,
-}
-
-impl UnscopedKeys {
-    /// Read the keys from findings that the audit did not scope yet.
-    #[must_use]
-    pub fn from_results(results: &AnalysisResults, root: &Path) -> Self {
-        let mut dead_code = FxHashSet::default();
-        dead_code.extend(crate::audit::audit_keys::collection_keys(
-            &results.unlisted_dependencies,
-            root,
-        ));
-        dead_code.extend(crate::audit::audit_keys::collection_keys(
-            &results.unlisted_binaries,
-            root,
-        ));
-        dead_code.extend(crate::audit::audit_keys::collection_keys(
-            &results.package_cycles,
-            root,
-        ));
-        dead_code.extend(crate::audit::audit_keys::collection_keys(
-            &results.prop_drilling_chains,
-            root,
-        ));
-        Self {
-            boundary_edges: crate::programmatic::review_deltas::boundary_edge_keys(
-                &results.boundary_violations,
-            ),
-            cycles: crate::programmatic::review_deltas::cycle_keys(
-                &results.circular_dependencies,
-                root,
-            ),
-            dead_code,
-        }
-    }
 }
 
 /// The duplication analysis of one audit side, as the audit reads it.
@@ -330,7 +275,9 @@ pub trait AuditBackend: Sync {
     /// on an uncached base pass.
     fn prepare(&self) {}
 
-    /// Run the head analyses, scoped to `changed_files`.
+    /// Run the head analyses, scoped to `changed_files`. The dead-code
+    /// findings that the audit compares cover the whole project under the
+    /// `new-only` gate (see [`DeadCodeView::results`]).
     ///
     /// # Errors
     ///
@@ -349,8 +296,9 @@ pub trait AuditBackend: Sync {
         base_sha: Option<&str>,
     ) -> Result<Self::Checkout, Self::Error>;
 
-    /// Run the base analyses in `base_root`. With `focus`, scope the findings
-    /// to those files; without it, leave them unscoped.
+    /// Run the base analyses in `base_root`. With `focus`, scope the clone
+    /// groups to those files; without it, leave them unscoped. The dead-code
+    /// findings always cover the whole base.
     ///
     /// # Errors
     ///
@@ -391,6 +339,12 @@ pub trait AuditBackend: Sync {
     /// The opt-in shared diff of the run, when one is active.
     fn shared_diff(&self) -> Option<SharedDiff<'_>> {
         None
+    }
+
+    /// The opt-in diff that narrows the inherited dead-code findings to the
+    /// lines of the change. An introduced finding stays without a line in it.
+    fn finding_diff(&self) -> Option<&fallow_output::DiffIndex> {
+        self.shared_diff().map(|diff| diff.index)
     }
 
     /// The `workspaces.patterns` of the resolved config. [`run`] asks for
@@ -517,11 +471,14 @@ pub struct AuditAttributionInput<'a> {
     pub base: AuditBase,
     /// Renames between base and head.
     pub renames: &'a [RenamedFile],
-    /// Changed files of the run. An unused file or unused export outside them
-    /// stays only when the base does not report it.
+    /// Changed files of the run. A dead-code finding outside them stays only
+    /// when the base does not report it.
     pub changed_files: &'a FxHashSet<PathBuf>,
     /// The opt-in shared diff of the run.
     pub shared_diff: Option<SharedDiff<'a>>,
+    /// The diff that narrows the inherited dead-code findings (see
+    /// [`AuditBackend::finding_diff`]).
+    pub finding_diff: Option<&'a fallow_output::DiffIndex>,
 }
 
 /// Attribution result of one audit run.
@@ -919,9 +876,17 @@ pub fn run<B: AuditBackend>(
         compare_line_counts: _,
     } = input;
 
-    // Scope head dependency findings before `ReusedHead` takes its snapshot so
-    // the reused base snapshot matches the scoped head keys.
-    scope_dependency_findings_of(&mut analyses, &changed_files);
+    // A reused head has no introduced finding. Narrow it before it stands in
+    // for the base, so the base keys match the report.
+    if matches!(resolved_base, ResolvedBasePass::ReusedHead { .. }) {
+        narrow_head_findings(
+            &mut analyses,
+            root,
+            &changed_files,
+            backend.finding_diff(),
+            None,
+        );
+    }
     let BuiltAuditBase {
         renames,
         base,
@@ -961,6 +926,7 @@ pub fn run<B: AuditBackend>(
                     renames: &renames,
                     changed_files: &changed_files,
                     shared_diff: backend.shared_diff(),
+                    finding_diff: backend.finding_diff(),
                 },
             );
             let (diff_risk, policy_plan) = precomputed_diff_risk.unwrap_or_else(|| {
@@ -1090,6 +1056,7 @@ pub fn attribute<A: AuditAnalyses>(
         renames,
         changed_files,
         shared_diff,
+        finding_diff,
     } = input;
     let AuditBase {
         snapshot: mut base_snapshot,
@@ -1099,13 +1066,8 @@ pub fn attribute<A: AuditAnalyses>(
     lower_complexity_gate_severities(analyses, root, gate, gate_test_files);
     // The head keys that stand in for a skipped base are head paths already.
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
-        snapshot.remap_for_renames(renames, root);
-        for inherited in inherited {
-            snapshot.absorb_inherited(inherited);
-        }
-        apply_base_gaps(analyses, snapshot, root);
+        prepare_base_snapshot(analyses, snapshot, inherited, renames, root);
     }
-    scope_unchanged_unused_code_of(analyses, changed_files, base_snapshot.as_ref());
     let degrade_reason = {
         let view = analyses.view();
         type_aware_attribution_degrade_reason(
@@ -1115,6 +1077,19 @@ pub fn attribute<A: AuditAnalyses>(
                 .and_then(|dead_code| dead_code.type_aware),
         )
     };
+    let introduced_outside = narrow_head_findings(
+        analyses,
+        root,
+        changed_files,
+        finding_diff,
+        base_snapshot
+            .as_ref()
+            .map(|snapshot| (snapshot, degrade_reason.is_some())),
+    );
+    if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
+        snapshot.forget_dead_code(&introduced_outside);
+        apply_base_gaps(analyses, snapshot, root);
+    }
     let type_aware_degrade_warning = degrade_reason.map(type_aware_degrade_warning);
     record_comparison_warnings(
         analyses,
@@ -1128,28 +1103,13 @@ pub fn attribute<A: AuditAnalyses>(
         let degraded = degrade_reason.is_some();
         let mut comparison = compare(&view, base_snapshot.as_ref(), degraded, &change);
         comparison.clear_worsened_when_off(worsened);
-        // A skipped base reuses the head keys, so each group matches by key.
-        let no_groups = (&[][..], &[][..]);
         let source = attribute_clone_regions(
             &mut comparison,
             &view,
             &change,
-            base_snapshot.as_ref().map(|snapshot| {
-                let (groups, accepted) = if skipped {
-                    no_groups
-                } else {
-                    (
-                        snapshot.dupe_groups.as_slice(),
-                        snapshot.accepted_dupe_groups.as_slice(),
-                    )
-                };
-                DupeBase {
-                    keys: &snapshot.duplication,
-                    groups,
-                    accepted,
-                    renames,
-                }
-            }),
+            base_snapshot
+                .as_ref()
+                .map(|snapshot| dupe_base(snapshot, skipped, renames)),
         );
         realign_styling_introductions(&mut comparison, &view, base_snapshot.as_ref(), &change);
         let policy = VerdictPolicy {
@@ -1180,10 +1140,90 @@ pub fn attribute<A: AuditAnalyses>(
     }
 }
 
-/// Align the base key sets with what the base pass could prove: forget the
-/// unused code that its own config used, and treat the head findings that the
-/// base could not check as inherited. Records one diagnostic for each tsconfig
-/// that did not load at the base and that affects a head finding.
+/// The clone groups of the base. A skipped base reuses the head keys, so each
+/// group matches by key.
+fn dupe_base<'a>(
+    snapshot: &'a AuditKeySnapshot,
+    skipped: bool,
+    renames: &'a [RenamedFile],
+) -> DupeBase<'a> {
+    let (groups, accepted) = if skipped {
+        (&[][..], &[][..])
+    } else {
+        (
+            snapshot.dupe_groups.as_slice(),
+            snapshot.accepted_dupe_groups.as_slice(),
+        )
+    };
+    DupeBase {
+        keys: &snapshot.duplication,
+        groups,
+        accepted,
+        renames,
+    }
+}
+
+/// Bring the base keys to head paths, add the inherited commits, and forget
+/// the unused code that was in use under the config of the base commit.
+fn prepare_base_snapshot<A: AuditAnalyses>(
+    analyses: &A,
+    snapshot: &mut AuditKeySnapshot,
+    inherited: Vec<AuditKeySnapshot>,
+    renames: &[RenamedFile],
+    root: &Path,
+) {
+    snapshot.remap_for_renames(renames, root);
+    for inherited in inherited {
+        snapshot.absorb_inherited(inherited);
+    }
+    if let Some(dead_code) = analyses.view().dead_code.as_ref() {
+        snapshot.forget_unused_code_used_under_own_config(dead_code);
+    }
+}
+
+/// Narrow the head dead-code findings to the report of the audit (see
+/// [`scope_head_findings`]).
+///
+/// `base` is the base snapshot, and whether the comparison is degraded to
+/// syntactic keys. Returns the keys of the introduced findings outside the
+/// change.
+fn narrow_head_findings<A: AuditAnalyses>(
+    analyses: &mut A,
+    root: &Path,
+    changed_files: &FxHashSet<PathBuf>,
+    diff: Option<&fallow_output::DiffIndex>,
+    base: Option<(&AuditKeySnapshot, bool)>,
+) -> FxHashSet<String> {
+    let (dead_code_root, ignored, base) = {
+        let view = analyses.view();
+        let Some(dead_code) = view.dead_code.as_ref() else {
+            return FxHashSet::default();
+        };
+        (
+            dead_code.root.to_path_buf(),
+            IgnoredFindings::of(dead_code.config),
+            base.map(|(snapshot, syntactic)| BaseEvidence {
+                snapshot,
+                syntactic,
+                head_syntactic: dead_code.syntactic_keys.filter(|_| syntactic).cloned(),
+            }),
+        )
+    };
+    let Some(results) = analyses.dead_code_results_mut() else {
+        return FxHashSet::default();
+    };
+    let change = ChangeFindings::new(
+        &dead_code_root,
+        changed_files,
+        diff.map(|diff| (diff, root)),
+        ignored,
+    );
+    scope_head_findings(results, &dead_code_root, &change, base.as_ref())
+}
+
+/// Treat the head findings that the base could not check as inherited.
+/// Records one diagnostic for each tsconfig that did not load at the base and
+/// that affects a head finding.
 fn apply_base_gaps<A: AuditAnalyses>(
     analyses: &mut A,
     snapshot: &mut AuditKeySnapshot,
@@ -1194,7 +1234,6 @@ fn apply_base_gaps<A: AuditAnalyses>(
         let Some(dead_code) = view.dead_code.as_ref() else {
             return;
         };
-        snapshot.forget_unused_code_used_under_own_config(dead_code);
         snapshot.inherit_unprovable_dead_code(dead_code);
         snapshot.inherit_assumed_used_types(dead_code)
     };
@@ -1381,11 +1420,8 @@ fn base_snapshot_with_checkout<B: AuditBackend>(
     } else {
         backend.run_base(&base_root, base_focus.as_ref())
     };
-    let mut base = base_res?;
-    if let Some(focus) = base_focus.as_ref() {
-        scope_dependency_findings_of(&mut base, focus);
-    }
-    let mut snapshot = AuditKeySnapshot::from_view(&base.view());
+    let base = base_res?;
+    let mut snapshot = AuditKeySnapshot::from_base_view(&base.view(), base_focus.as_ref());
     snapshot.skipped_projects = base
         .base_project_paths()
         .into_iter()
@@ -1395,40 +1431,4 @@ fn base_snapshot_with_checkout<B: AuditBackend>(
     snapshot.skipped_projects.sort();
     snapshot.skipped_projects.dedup();
     Ok((snapshot, Some(checkout)))
-}
-
-/// Apply [`scope_unchanged_unused_code`] to the dead-code findings of the
-/// head.
-fn scope_unchanged_unused_code_of<A: AuditAnalyses>(
-    analyses: &mut A,
-    changed_files: &FxHashSet<PathBuf>,
-    base: Option<&AuditKeySnapshot>,
-) {
-    let Some(root) = analyses
-        .view()
-        .dead_code
-        .map(|dead_code| dead_code.root.to_path_buf())
-    else {
-        return;
-    };
-    if let Some(results) = analyses.dead_code_results_mut() {
-        scope_unchanged_unused_code(results, &root, changed_files, base);
-    }
-}
-
-/// Apply [`scope_dependency_findings`] to the dead-code findings of one side.
-fn scope_dependency_findings_of<A: AuditAnalyses>(
-    analyses: &mut A,
-    changed_files: &FxHashSet<PathBuf>,
-) {
-    let Some(root) = analyses
-        .view()
-        .dead_code
-        .map(|dead_code| dead_code.root.to_path_buf())
-    else {
-        return;
-    };
-    if let Some(results) = analyses.dead_code_results_mut() {
-        scope_dependency_findings(results, &root, changed_files);
-    }
 }

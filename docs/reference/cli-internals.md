@@ -541,16 +541,20 @@ incomparable scopes. A valid empty diff passes.
   - Clone groups use the same content fingerprint and instance count as
     `duplication`. Audit also records the sorted file paths so that it can match
     moves between changed files.
-- Audit unused code outside the changed files: under `--gate new-only`, the
-  head and base dead-code passes keep every unused file and unused export.
-  They pass `ChangeScopeOwner::CallerKeepingUnusedCode`
+- Audit findings outside the changed files: under `--gate new-only`, the head
+  and base dead-code passes keep the dead-code findings of the whole project.
+  They pass `ChangeScopeOwner::CallerComparingWithBase`
   (`crates/engine/src/change_scope.rs`), so the change scope keeps these
-  findings and the run still counts as change-scoped for a baseline. The CLI
-  then calls `filter_results_by_changed_files_keeping_unused_code` in
-  `crates/engine/src/changed_files.rs`.
-  `audit_run::attribute` calls `scope_unchanged_unused_code`
-  (`crates/engine/src/audit/audit_run/scope.rs`): such a finding outside the changed
-  files stays only when the base snapshot does not report its key. The base
+  findings and the run still counts as change-scoped for a baseline. The base
+  snapshot stores the keys of every finding in
+  `AuditKeySnapshot::unscoped_dead_code`, and the keys in the changed files in
+  `dead_code`. `audit_run::attribute` calls `scope_head_findings`
+  (`crates/engine/src/audit/audit_run/finding_scope.rs`). A finding that the
+  base does not report stays in any file and with any diff filter. A finding
+  that the base also reports stays only when the change touches its file. A
+  cycle or a duplicate export that only lost files is not a new finding. A
+  class that the base cannot prove is not a new finding outside the change.
+  An own-config pass exists only for unused files and unused exports. The base
   pass uses the head config, so a removed entry point is not visible there.
   When the change touches the config file of the head run,
   `base_own_config_unused_code` (`crates/cli/src/audit_dead_code.rs`) runs
@@ -1007,10 +1011,12 @@ incomparable scopes. A valid empty diff passes.
   JSON and the human `none-file` reason come from the same
   `has_e2e_runner` fact.
 - Audit dependency scope: a dependency-level finding (unused, type-only,
-  test-only or misplaced dependency, unused catalog entry) is in audit scope
-  only when the changeset touches the manifest or catalog file that declares
-  it. The rule applies to the head run and to the base snapshot
-  (`scope_dependency_findings` in `crates/engine/src/audit/audit_run/scope.rs`).
+  test-only or misplaced dependency, unused catalog entry) that the base also
+  reports is in audit scope only when the changeset touches the manifest or
+  catalog file that declares it. The rule applies to the head run and to the
+  base snapshot (`ChangeFindings::retain` in
+  `crates/engine/src/audit/audit_run/finding_scope.rs`). A dependency finding
+  that the change introduced is in scope with any manifest.
   `--changed-since` on the other commands keeps every dependency finding.
 - Audit unprovable classes: a run does not report a dead-code class that it
   cannot prove. Today this is `unused_catalog_entries` while a workspace

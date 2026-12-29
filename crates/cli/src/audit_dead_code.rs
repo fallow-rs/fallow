@@ -144,8 +144,8 @@ pub(super) fn run_audit_check_and_duplication<'a>(
 /// Run dead code analysis for the audit pipeline.
 /// Without `changed_files`, results are left unfiltered rather than filtered
 /// against an empty set, which would drop every finding. A base pass, and a
-/// head pass under `--gate new-only`, keep every unused file and unused export
-/// (see [`scope_audit_dead_code`]).
+/// head pass under `--gate new-only`, keep every finding that the audit
+/// compares (see [`scope_audit_dead_code`]).
 fn run_audit_check<'a>(
     opts: &'a AuditOptions<'a>,
     type_aware: AuditTypeAwareOptions<'a>,
@@ -158,7 +158,7 @@ fn run_audit_check<'a>(
     let Some(runnable) = runs::sub_analysis(pass.run, PlannedAnalysis::DeadCode, dead_code) else {
         return Ok(None);
     };
-    let keep_unused_code = match pass.snapshot {
+    let compares_with_base = match pass.snapshot {
         fallow_config::AnalysisSnapshot::Base => true,
         fallow_config::AnalysisSnapshot::Current => {
             matches!(opts.gate, fallow_config::AuditGate::NewOnly)
@@ -204,14 +204,7 @@ fn run_audit_check<'a>(
         changed_files: (opts.scope.is_none() && opts.walkthrough_file.is_none())
             .then_some(pass.changed_files)
             .flatten(),
-        // Audit compares head and base against its own changed files. The
-        // scope keeps the unused code that the change made unused outside the
-        // changed files.
-        change_scope_owner: if keep_unused_code {
-            fallow_engine::change_scope::ChangeScopeOwner::CallerKeepingUnusedCode
-        } else {
-            fallow_engine::change_scope::ChangeScopeOwner::Caller
-        },
+        change_scope_owner: change_scope_owner(compares_with_base),
         diff_index: None,
         baseline: opts.dead_code_baseline,
         save_baseline: None,
@@ -247,7 +240,17 @@ fn run_audit_check<'a>(
     }) {
         Ok(mut result) => {
             if let Some(changed_files) = pass.changed_files {
-                scope_audit_check_result(opts, pass, &mut result, changed_files, keep_unused_code);
+                let root = result.config.root.clone();
+                scope_audit_dead_code(
+                    opts,
+                    &mut result.results,
+                    &root,
+                    AuditFindingScope {
+                        changed_files,
+                        compares_with_base,
+                        snapshot: pass.snapshot,
+                    },
+                );
             }
             Ok(Some(result))
         }
@@ -255,62 +258,61 @@ fn run_audit_check<'a>(
     }
 }
 
-fn scope_audit_check_result(
-    opts: &AuditOptions<'_>,
-    pass: CheckPass<'_>,
-    result: &mut CheckResult,
-    changed_files: &FxHashSet<PathBuf>,
-    keep_unused_code: bool,
-) {
-    if matches!(pass.snapshot, fallow_config::AnalysisSnapshot::Base) {
-        result.unscoped_base_keys =
-            Some(fallow_engine::audit::audit_run::UnscopedKeys::from_results(
-                &result.results,
-                &result.config.root,
-            ));
+/// Audit compares head and base against its own changed files. In a pass that
+/// it compares, the scope keeps the findings outside the changed files.
+const fn change_scope_owner(
+    compares_with_base: bool,
+) -> fallow_engine::change_scope::ChangeScopeOwner {
+    if compares_with_base {
+        fallow_engine::change_scope::ChangeScopeOwner::CallerComparingWithBase
+    } else {
+        fallow_engine::change_scope::ChangeScopeOwner::Caller
     }
-    scope_audit_dead_code(opts, &mut result.results, changed_files, keep_unused_code);
 }
 
-/// Scope the dead-code findings of one audit side to `changed_files`.
+/// How one audit side narrows its dead-code findings before the comparison.
+#[derive(Clone, Copy)]
+pub(super) struct AuditFindingScope<'a> {
+    pub(super) changed_files: &'a FxHashSet<PathBuf>,
+    /// The attribution compares the findings with a base, and narrows them.
+    pub(super) compares_with_base: bool,
+    pub(super) snapshot: fallow_config::AnalysisSnapshot,
+}
+
+/// Narrow the dead-code findings of one audit side.
 ///
-/// With `keep_unused_code`, every unused file and unused export stays, also
-/// outside `changed_files`. The attribution then keeps such a finding only
-/// when the base does not report it, because the change made that code unused.
-/// A `--scope` path still bounds these findings, and the `--walkthrough-file`
-/// response never counts as one.
+/// With `compares_with_base`, every finding that the audit compares stays,
+/// also outside the changed files. The attribution then keeps such a finding
+/// only when the base does not report it, because the change introduced it.
+/// On the head side, a `--scope` path still bounds these findings, and the
+/// `--walkthrough-file` response never counts as one.
 pub(super) fn scope_audit_dead_code(
     opts: &AuditOptions<'_>,
     results: &mut fallow_types::results::AnalysisResults,
-    changed_files: &FxHashSet<PathBuf>,
-    keep_unused_code: bool,
+    root: &Path,
+    scope: AuditFindingScope<'_>,
 ) {
-    if !keep_unused_code {
-        fallow_engine::changed_files::filter_results_by_changed_files(results, changed_files);
+    use fallow_engine::changed_files as filter;
+    if !scope.compares_with_base {
+        filter::filter_results_by_changed_files(results, scope.changed_files);
         return;
     }
-    fallow_engine::changed_files::filter_results_by_changed_files_keeping_unused_code(
-        results,
-        changed_files,
-    );
+    filter::filter_results_by_changed_files_keeping_compared_findings(results, scope.changed_files);
+    if scope.snapshot.is_base() || (opts.scope.is_none() && opts.walkthrough_file.is_none()) {
+        return;
+    }
     // The `--walkthrough-file` response is command input, not project code,
     // so its file is never orphaned code.
     let walkthrough_file = opts
         .walkthrough_file
         .and_then(|path| dunce::canonicalize(path).ok());
-    let in_report = |path: &Path| {
+    filter::retain_findings_in_files(results, root, |path| {
         walkthrough_file.as_deref() != Some(path)
             && opts
                 .scope
                 .as_deref()
                 .is_none_or(|scope| crate::scope_path::scope_covers(scope, path))
-    };
-    results
-        .unused_files
-        .retain(|finding| in_report(&finding.file.path));
-    results
-        .unused_exports
-        .retain(|finding| in_report(&finding.export.path));
+    });
 }
 
 pub(super) struct BaseOwnConfigInput<'a> {

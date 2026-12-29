@@ -1,7 +1,6 @@
 //! Ordering of a dead-code run, including reports built from a shared parse.
 
-use super::{ResultFamily, SessionDeadCode, run_dead_code, unscoped_keys};
-use crate::audit::audit_run::UnscopedKeys;
+use super::{ResultFamily, SessionDeadCode, run_dead_code};
 use crate::dead_code::SharedDeadCodeAnalysisArtifacts;
 use crate::dead_code::{self, DeadCodeScope, FindingIdFilter, FindingIdTrace};
 use crate::module_graph::RetainedModuleGraph;
@@ -85,7 +84,6 @@ pub struct DeadCodeEvidence {
     pub finding_id_trace: Option<FindingIdTrace>,
     /// Findings before scope, rule, baseline, and architecture filters.
     pub health_results: Option<AnalysisResults>,
-    pub(super) unscoped_keys: Option<UnscopedKeys>,
 }
 
 impl DeadCodePipeline<'_> {
@@ -99,7 +97,7 @@ impl DeadCodePipeline<'_> {
         request: SessionDeadCode<'_>,
         host: &mut H,
     ) -> Result<(SharedDeadCodeAnalysisArtifacts, DeadCodeEvidence), H::Error> {
-        self.run_session(request, host, ResultFamily::All, None)
+        self.run_session(request, host, ResultFamily::All)
     }
 
     pub(super) fn run_session<H: DeadCodeHost>(
@@ -107,17 +105,11 @@ impl DeadCodePipeline<'_> {
         request: SessionDeadCode<'_>,
         host: &mut H,
         family: ResultFamily,
-        capture: Option<ArchitectureSelection>,
     ) -> Result<(SharedDeadCodeAnalysisArtifacts, DeadCodeEvidence), H::Error> {
         let mut analysis = run_dead_code(request).map_err(|error| host.analysis_error(&error))?;
         host.analyzed(&analysis)?;
-        let evidence = self.run_family(
-            &mut analysis.results,
-            analysis.graph.as_ref(),
-            host,
-            family,
-            capture,
-        )?;
+        let evidence =
+            self.run_family(&mut analysis.results, analysis.graph.as_ref(), host, family)?;
         Ok((analysis, evidence))
     }
 
@@ -127,7 +119,6 @@ impl DeadCodePipeline<'_> {
         graph: Option<&RetainedModuleGraph>,
         host: &mut H,
         family: ResultFamily,
-        capture: Option<ArchitectureSelection>,
     ) -> Result<DeadCodeEvidence, H::Error> {
         let mut health_results = self.retain_for_health.then(|| results.clone());
         let mut trace = self
@@ -138,37 +129,10 @@ impl DeadCodePipeline<'_> {
             .needs_refinement()
             .then(|| results.unused_files.clone());
         let config = host.config();
-        if capture.is_some() {
-            if self.scope.workspace_roots.is_some() {
-                dead_code::apply_scope(
-                    results,
-                    &DeadCodeScope {
-                        workspace_roots: self.scope.workspace_roots,
-                        changes: None,
-                        diff: None,
-                        files: None,
-                    },
-                    config,
-                );
-            }
-        } else {
-            dead_code::apply_scope(results, &self.scope, config);
-        }
+        dead_code::apply_scope(results, &self.scope, config);
         self.selection.apply(results);
         self.apply_rules(results, config);
         family.keep(results);
-        let unscoped_keys = capture.map(|selection| {
-            let keys = unscoped_keys(selection, results, &config.root);
-            dead_code::apply_scope(
-                results,
-                &DeadCodeScope {
-                    workspace_roots: None,
-                    ..self.scope
-                },
-                config,
-            );
-            keys
-        });
         if let Some(trace) = trace.as_mut() {
             trace.end_stage(results);
         }
@@ -222,7 +186,6 @@ impl DeadCodePipeline<'_> {
         Ok(DeadCodeEvidence {
             finding_id_trace: trace,
             health_results,
-            unscoped_keys,
         })
     }
 

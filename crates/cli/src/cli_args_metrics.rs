@@ -462,9 +462,10 @@ pub struct AuditArgs {
     /// only on findings introduced by this change) or `all` (fail on every
     /// finding in changed files and skip base-snapshot comparison).
     ///
-    /// With `new-only`, fallow also checks unused files and unused exports
-    /// outside the changed files. Such a finding gates only when the base
-    /// does not report it.
+    /// With `new-only`, fallow also reports each dead-code finding outside the
+    /// changed files that the base does not report, and such a finding gates.
+    /// Examples are a dependency, a type, or a class member that lost its last
+    /// use.
     #[arg(long, value_enum, help_heading = "Gates")]
     pub gate: Option<AuditGateArg>,
 

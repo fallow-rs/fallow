@@ -51,11 +51,11 @@ pub enum ChangeScopeOwner {
     /// refs in a base snapshot and never hides a finding that the comparison
     /// needs.
     Caller,
-    /// Like [`ChangeScopeOwner::Caller`], but the change scope keeps every
-    /// unused file and unused export. `audit --gate new-only` compares them
-    /// with the base, because a change can make code unused outside the
-    /// changed files.
-    CallerKeepingUnusedCode,
+    /// Like [`ChangeScopeOwner::Caller`], but the run applies neither its
+    /// change scope nor its diff to a finding that an audit compares.
+    /// `audit --gate new-only` compares each one with the base first, because
+    /// a change can introduce a finding outside the changed files.
+    CallerComparingWithBase,
 }
 
 /// The change-scope inputs of one run.
@@ -216,8 +216,8 @@ pub struct ChangeScope {
     kind: ChangeScopeKind,
     global_ref: bool,
     outcome: Option<RequestOutcome>,
-    /// The owner is [`ChangeScopeOwner::CallerKeepingUnusedCode`].
-    keeps_unused_code: bool,
+    /// The owner is [`ChangeScopeOwner::CallerComparingWithBase`].
+    keeps_compared_findings: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -246,17 +246,17 @@ impl ChangeScope {
         workspaces: &[WorkspaceInfo],
     ) -> Result<Self, PackageBaselineError> {
         let global_ref = request.global_ref || request.files.is_some();
-        let keeps_unused_code = request.owner == ChangeScopeOwner::CallerKeepingUnusedCode;
+        let keeps_compared_findings = request.owner == ChangeScopeOwner::CallerComparingWithBase;
         if let Some(files) = request.files {
             return Ok(Self {
-                keeps_unused_code,
+                keeps_compared_findings,
                 ..Self::changed_files(files)
             });
         }
         if !request.reads_package_baselines(config) {
             return Ok(Self {
                 global_ref,
-                keeps_unused_code,
+                keeps_compared_findings,
                 ..Self::default()
             });
         }
@@ -270,7 +270,7 @@ impl ChangeScope {
                 .map_or(ChangeScopeKind::Full, ChangeScopeKind::Packages),
             global_ref,
             outcome: Some(resolved.outcome),
-            keeps_unused_code,
+            keeps_compared_findings,
         })
     }
 
@@ -281,7 +281,7 @@ impl ChangeScope {
             kind: ChangeScopeKind::Files(NormalizedChangedFiles::new(files)),
             global_ref: true,
             outcome: None,
-            keeps_unused_code: false,
+            keeps_compared_findings: false,
         }
     }
 
@@ -340,6 +340,12 @@ impl ChangeScope {
         matches!(self.kind, ChangeScopeKind::Full)
     }
 
+    /// Whether the caller compares the findings with a base before it narrows
+    /// them (see [`ChangeScopeOwner::CallerComparingWithBase`]).
+    pub(crate) const fn keeps_compared_findings(&self) -> bool {
+        self.keeps_compared_findings
+    }
+
     /// Whether a finding owned by `path` is in scope.
     #[must_use]
     pub fn contains(&self, path: &Path) -> bool {
@@ -362,8 +368,8 @@ impl ChangeScope {
                 crate::changed_files::filter_results_by_path_scope(results, packages);
             }
         };
-        if self.keeps_unused_code {
-            crate::changed_files::keeping_unused_code(results, retain);
+        if self.keeps_compared_findings {
+            crate::audit::audit_keys::keeping_compared_findings(results, retain);
         } else {
             retain(results);
         }

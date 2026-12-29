@@ -177,11 +177,10 @@ fn used_dependency_repository() -> tempfile::TempDir {
     dir
 }
 
-/// A source edit that makes a dependency unused, with no manifest edit, is
-/// out of audit scope: the audit does not report it and the `new-only` gate
-/// does not fail on it. `fallow dead-code` still reports it.
+/// A source edit that makes a dependency unused introduces the finding, also
+/// with no manifest edit. `fallow dead-code` reports it after the merge.
 #[test]
-fn a_dependency_that_a_source_edit_made_unused_is_out_of_scope() {
+fn a_dependency_that_a_source_edit_made_unused_is_introduced() {
     let dir = used_dependency_repository();
     let root = dir.path().join("project");
     write(&root, "src/a.ts", "console.log(1);\n");
@@ -190,13 +189,18 @@ fn a_dependency_that_a_source_edit_made_unused_is_out_of_scope() {
     let report = audit(&root);
 
     assert_eq!(
-        report["dead_code"]["unused_dependencies"]
-            .as_array()
-            .map(Vec::len),
-        Some(0),
+        introduced_by_name(&report, "unused_dependencies", "package_name"),
+        vec![("lodash".to_string(), true)],
         "{report:#}"
     );
-    assert_ne!(report["verdict"], "fail", "{report:#}");
+    assert_eq!(report["verdict"], "fail", "{report:#}");
+
+    let report = audit_with_gate(&root, AuditGate::All);
+    assert_eq!(
+        introduced_by_name(&report, "unused_dependencies", "package_name"),
+        Vec::<(String, bool)>::new(),
+        "{report:#}"
+    );
 }
 
 #[test]

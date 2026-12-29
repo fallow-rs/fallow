@@ -46,14 +46,12 @@ use super::dead_code_baseline::{
 pub(super) struct DeadCodeProgrammaticRunWithArtifacts {
     pub output: DeadCodeProgrammaticOutput,
     pub artifacts: DeadCodeAnalysisArtifacts,
-    pub unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
 }
 
 /// Shared execution inputs for session-backed dead-code runs.
 #[derive(Clone, Copy)]
 pub(super) struct SessionDeadCodeRun<'a> {
     pub changed_files: Option<&'a FxHashSet<std::path::PathBuf>>,
-    pub capture_unscoped_keys: bool,
     pub start: Instant,
 }
 
@@ -304,29 +302,24 @@ fn resolve_check<'a>(
 }
 
 /// Run dead-code analysis for an audit side in a context and run that the
-/// caller resolved, preserving `changed_files` and capturing pre-scope keys
-/// when `capture_unscoped_keys` is set.
+/// caller resolved, preserving `changed_files`.
 pub(super) fn run_dead_code_for_audit_in_context(
     options: &DeadCodeOptions,
     resolved: &ProgrammaticAnalysisContext,
     run: &ResolvedRun,
     changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    capture_unscoped_keys: bool,
-) -> ProgrammaticResult<(
-    DeadCodeProgrammaticOutput,
-    Option<crate::audit::audit_run::UnscopedKeys>,
-)> {
+) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     resolved.install(|| {
         let start = Instant::now();
         resolved.ensure_not_cancelled("config load and file discovery")?;
         let session = load_dead_code_session(options, resolved, run)?;
         resolve_package_map_before_analysis(resolved, &session)?;
-        run_dead_code_with_session_unscoped(
+        run_dead_code_with_session(
             options,
             resolved,
             &session,
             changed_files,
-            capture_unscoped_keys,
+            ResultFamily::All,
             start,
         )
     })
@@ -361,7 +354,6 @@ pub(super) fn run_dead_code_in_context(
             change_reason,
             package_baselines,
             baseline,
-            unscoped_keys: _,
             health_results: _,
         } = finished;
         let finding_id_query = finding_id_trace.map(|trace| {
@@ -599,7 +591,7 @@ pub fn run_architecture(
         load_dead_code_baseline(&resolved, &run, None)?;
         let session = load_dead_code_session(&dead_code, &resolved, &run)?;
         resolve_package_map_before_analysis(&resolved, &session)?;
-        let (mut output, _) = run_dead_code_with_changed_files(
+        let mut output = run_dead_code_with_changed_files(
             &dead_code,
             &resolved,
             &session,
@@ -607,7 +599,6 @@ pub fn run_architecture(
                 changed_files: None,
                 start,
                 envelope: CheckEnvelope::Architecture,
-                capture_unscoped_keys: false,
             },
             ResultFamily::All,
         )?;
@@ -677,32 +668,6 @@ pub(super) fn run_dead_code_with_session(
     family: ResultFamily,
     start: Instant,
 ) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
-    let (output, _) = run_dead_code_with_changed_files(
-        options,
-        resolved,
-        session,
-        SessionRun {
-            changed_files,
-            start,
-            envelope: CheckEnvelope::DeadCode,
-            capture_unscoped_keys: false,
-        },
-        family,
-    )?;
-    Ok(output)
-}
-
-pub(super) fn run_dead_code_with_session_unscoped(
-    options: &DeadCodeOptions,
-    resolved: &ProgrammaticAnalysisContext,
-    session: &AnalysisSession,
-    changed_files: Option<&FxHashSet<std::path::PathBuf>>,
-    capture_unscoped_keys: bool,
-    start: Instant,
-) -> ProgrammaticResult<(
-    DeadCodeProgrammaticOutput,
-    Option<crate::audit::audit_run::UnscopedKeys>,
-)> {
     run_dead_code_with_changed_files(
         options,
         resolved,
@@ -711,9 +676,8 @@ pub(super) fn run_dead_code_with_session_unscoped(
             changed_files,
             start,
             envelope: CheckEnvelope::DeadCode,
-            capture_unscoped_keys,
         },
-        ResultFamily::All,
+        family,
     )
 }
 
@@ -725,7 +689,6 @@ struct SessionRun<'a> {
     changed_files: Option<&'a FxHashSet<std::path::PathBuf>>,
     start: Instant,
     envelope: CheckEnvelope,
-    capture_unscoped_keys: bool,
 }
 
 fn run_dead_code_with_changed_files(
@@ -734,18 +697,14 @@ fn run_dead_code_with_changed_files(
     session: &AnalysisSession,
     run: SessionRun<'_>,
     family: ResultFamily,
-) -> ProgrammaticResult<(
-    DeadCodeProgrammaticOutput,
-    Option<crate::audit::audit_run::UnscopedKeys>,
-)> {
+) -> ProgrammaticResult<DeadCodeProgrammaticOutput> {
     let SessionRun {
         changed_files,
         start,
         envelope,
-        capture_unscoped_keys,
     } = run;
     resolved.ensure_not_cancelled("dead-code analysis")?;
-    let (analysis, mut finished) = run_session_report(
+    let (analysis, finished) = run_session_report(
         DeadCodeReportInputs {
             options,
             resolved,
@@ -753,23 +712,18 @@ fn run_dead_code_with_changed_files(
             changed_files,
             architecture: super::gates::ArchitectureSelection::All,
             finding_ids: None,
-            capture_unscoped_keys,
             retain_for_health: false,
         },
         DeadCodeRetention::Findings,
         family,
     )?;
-    let unscoped_keys = finished.unscoped_keys.take();
-    Ok((
-        build_dead_code_programmatic_output(
-            options,
-            resolved,
-            session,
-            finished.into_report(analysis.results),
-            start,
-            envelope,
-        ),
-        unscoped_keys,
+    Ok(build_dead_code_programmatic_output(
+        options,
+        resolved,
+        session,
+        finished.into_report(analysis.results),
+        start,
+        envelope,
     ))
 }
 
@@ -790,7 +744,6 @@ fn analyze_dead_code_results(
         changed_files: None,
         finding_ids,
         architecture,
-        capture_unscoped_keys: false,
         retain_for_health: false,
     };
     let (analysis, finished) =
@@ -806,15 +759,12 @@ fn run_session_report(
     crate::dead_code::SharedDeadCodeAnalysisArtifacts,
     FinishedDeadCode,
 )> {
-    let capture = inputs
-        .capture_unscoped_keys
-        .then_some(inputs.options.analysis.gates.architecture);
     let request = SessionDeadCode {
         session: inputs.session,
         retention,
     };
     run_report(inputs, family, |pipeline, host| {
-        pipeline.run_session(request, host, family, capture)
+        pipeline.run_session(request, host, family)
     })
 }
 
@@ -834,7 +784,6 @@ pub(super) fn run_dead_code_with_session_artifacts(
             changed_files: run.changed_files,
             architecture: super::gates::ArchitectureSelection::All,
             finding_ids: None,
-            capture_unscoped_keys: run.capture_unscoped_keys,
             retain_for_health: true,
         },
         DeadCodeRetention::Health {
@@ -869,7 +818,6 @@ pub(super) fn run_dead_code_from_artifacts(
             changed_files: run.changed_files,
             architecture: super::gates::ArchitectureSelection::All,
             finding_ids: None,
-            capture_unscoped_keys: run.capture_unscoped_keys,
             retain_for_health: true,
         },
         &mut artifacts.results,
@@ -892,9 +840,6 @@ struct DeadCodeReportInputs<'a> {
     /// The requested finding ids, when the caller asked for some. The trace
     /// starts on the full result set, before the scope.
     finding_ids: Option<crate::dead_code::FindingIdFilter>,
-    /// Capture base identity keys whose identity omits the use-site file
-    /// before change-scope filtering runs.
-    capture_unscoped_keys: bool,
     /// Keep pre-filter findings for the health section of a combined run.
     retain_for_health: bool,
 }
@@ -910,8 +855,6 @@ struct FinishedDeadCode {
     package_baselines: Vec<fallow_output::PackageBaselineStatus>,
     /// The dead-code baseline that hid findings of the run.
     baseline: Option<LoadedDeadCodeBaseline>,
-    /// Pre-scope keys captured for audit base passes.
-    unscoped_keys: Option<crate::audit::audit_run::UnscopedKeys>,
     /// Pre-filter findings for the health section.
     health_results: Option<AnalysisResults>,
 }
@@ -943,12 +886,9 @@ fn finish_dead_code_results(
     results: &mut AnalysisResults,
     family: ResultFamily,
 ) -> ProgrammaticResult<FinishedDeadCode> {
-    let capture = inputs
-        .capture_unscoped_keys
-        .then_some(inputs.options.analysis.gates.architecture);
     let ((), finished) = run_report(inputs, family, |pipeline, host| {
         pipeline
-            .run_family(results, None, host, family, capture)
+            .run_family(results, None, host, family)
             .map(|evidence| ((), evidence))
     })?;
     Ok(finished)
@@ -970,7 +910,6 @@ fn run_report<T>(
         finding_ids,
         architecture,
         retain_for_health,
-        ..
     } = inputs;
     let resolved_changed_files = if changed_files.is_some() {
         None
@@ -1019,7 +958,6 @@ fn run_report<T>(
             change_reason: host.change_reason,
             package_baselines: change_scope.package_baselines(),
             baseline: host.baseline,
-            unscoped_keys: evidence.unscoped_keys,
             health_results: evidence.health_results,
         },
     ))
@@ -1092,18 +1030,6 @@ impl DeadCodeHost for ReportHost<'_> {
     }
 }
 
-fn unscoped_keys(
-    selection: super::gates::ArchitectureSelection,
-    results: &AnalysisResults,
-    root: &Path,
-) -> crate::audit::audit_run::UnscopedKeys {
-    let mut selected = std::borrow::Cow::Borrowed(results);
-    if selection != super::gates::ArchitectureSelection::All {
-        selection.apply(selected.to_mut());
-    }
-    crate::audit::audit_run::UnscopedKeys::from_results(&selected, root)
-}
-
 fn refine_results(
     analysis: &AnalysisOptions,
     filters: &Selection<RuleSet>,
@@ -1146,7 +1072,6 @@ fn build_dead_code_run_with_artifacts(
     mut finished: FinishedDeadCode,
     start: Instant,
 ) -> DeadCodeProgrammaticRunWithArtifacts {
-    let unscoped_keys = finished.unscoped_keys.take();
     let report_results = match finished.health_results.take() {
         Some(health_results) => std::mem::replace(&mut artifacts.results, health_results),
         None => artifacts.results.clone(),
@@ -1159,11 +1084,7 @@ fn build_dead_code_run_with_artifacts(
         start,
         CheckEnvelope::DeadCode,
     );
-    DeadCodeProgrammaticRunWithArtifacts {
-        output,
-        artifacts,
-        unscoped_keys,
-    }
+    DeadCodeProgrammaticRunWithArtifacts { output, artifacts }
 }
 
 fn baseline_recheck<'a>(
