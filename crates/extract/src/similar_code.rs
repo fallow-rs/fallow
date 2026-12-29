@@ -670,7 +670,6 @@ fn build_result(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fallow_types::generated_file::is_generated_source;
     use fallow_types::similar_code::ExtractedSimilarCodeFunctionFlags;
 
     fn extract(file: &str, source: &str) -> SimilarCodeExtraction {
