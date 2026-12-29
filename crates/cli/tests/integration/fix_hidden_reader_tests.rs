@@ -266,6 +266,11 @@ fn fix_does_not_mistake_an_unrelated_module_for_the_target_of_an_alias() {
             "const ns = await import('@/lib/format');\nconsole.log(ns.pad);\n",
             namespace,
         ),
+        // Neither module exports the optional `default`.
+        (
+            "const ns = await import('@/lib/format');\nconsole.log((ns.default ?? ns).pad);\n",
+            namespace,
+        ),
     ] {
         let index = format!("{import}{load}");
         let files = [BROKEN_TSCONFIG, shared, unrelated, ("src/index.ts", &index)];

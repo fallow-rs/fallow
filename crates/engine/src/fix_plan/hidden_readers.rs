@@ -167,6 +167,10 @@ impl<'a> ModuleReads<'a> {
         self.star = self.star.or(other.star);
     }
 
+    fn add_named(&mut self, name: &'a str, fact: &'a UnresolvedImportFact) {
+        self.named.entry(name).or_insert(fact);
+    }
+
     fn of(&self, name: &str) -> Option<&'a UnresolvedImportFact> {
         let star = self.star.filter(|_| name != "default");
         self.named.get(name).copied().or(self.all).or(star)
@@ -225,15 +229,20 @@ impl<'a> AliasReads<'a> {
             for &module in target.modules() {
                 reads.by_module.entry(module).or_default().add_full(found);
             }
+            // Each set only adds protection. A name can be optional, or can
+            // belong to another variable, so it does not exclude a module.
             for (&name, &fact) in &found.named {
-                for module in target.modules_with(graph, name) {
+                for module in target.exporting(graph, &[name]) {
                     let entry = reads.by_module.entry(module).or_default();
-                    entry.named.entry(name).or_insert(fact);
-                    // A namespace object can come from this module too. The
-                    // read of `default` is often optional, so it proves less.
-                    if name != "default" {
-                        entry.add_full(found);
-                    }
+                    entry.add_named(name, fact);
+                }
+            }
+            let names: Vec<&str> = found.named.keys().copied().collect();
+            for module in target.exporting(graph, &names) {
+                let entry = reads.by_module.entry(module).or_default();
+                entry.add_full(found);
+                for (&name, &fact) in &found.named {
+                    entry.add_named(name, fact);
                 }
             }
         }
@@ -318,22 +327,25 @@ struct AliasTarget<'s> {
 }
 
 impl AliasTarget<'_> {
-    /// The modules that export `name`. The modules that match the full path
-    /// win only when one of them exports it.
-    fn modules_with(&self, graph: &ModuleGraph, name: &str) -> Vec<FileId> {
-        let exports_name = |&module: &FileId| {
-            [ExportNamespace::Value, ExportNamespace::Type]
-                .into_iter()
-                .any(|namespace| {
-                    graph.resolve_export(module, name, namespace)
-                        != EffectiveExportResolution::Missing
-                })
+    /// The modules that export all `names`: the modules that match the full
+    /// path, else the modules that match the last segment. When no module
+    /// exports all names, each module that matches the last segment counts.
+    fn exporting(&self, graph: &ModuleGraph, names: &[&str]) -> Vec<FileId> {
+        let exports_names = |&module: &FileId| {
+            names.iter().all(|name| {
+                [ExportNamespace::Value, ExportNamespace::Type]
+                    .into_iter()
+                    .any(|namespace| {
+                        graph.resolve_export(module, name, namespace)
+                            != EffectiveExportResolution::Missing
+                    })
+            })
         };
         [&self.full, &self.last]
             .into_iter()
-            .map(|modules| modules.iter().copied().filter(exports_name).collect())
+            .map(|modules| modules.iter().copied().filter(exports_names).collect())
             .find(|modules: &Vec<FileId>| !modules.is_empty())
-            .unwrap_or_default()
+            .unwrap_or_else(|| self.last.clone())
     }
 
     /// The modules that a read of the full namespace can name.
