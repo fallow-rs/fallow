@@ -2,9 +2,10 @@
 //!
 //! Detects Astro projects and marks pages, layouts, content, and middleware
 //! as entry points. Parses astro.config to extract referenced dependencies,
-//! the Vite aliases, and the Starlight `components` overrides and `customCss`
-//! entries. Reads the `layout` of Markdown pages and the request handler.
-//! `srcDir` moves each source location.
+//! the Vite aliases, and the Starlight options that name a module:
+//! `components`, `customCss` and `routeMiddleware`. Reads the `layout` of
+//! Markdown pages and the request handler. `srcDir` moves each source
+//! location. Credits `ec.config.mjs` for the packages that load it.
 
 use std::path::Path;
 
@@ -16,7 +17,7 @@ use oxc_ast::ast::{
 use fallow_extract::astro::{ENDPOINT_EXPORTS, PAGE_EXPORTS};
 
 use super::source_locations::{SourceLocations, is_active_config};
-use super::{Plugin, PluginResult, config_parser};
+use super::{Plugin, PluginResult, UsedExportRule, config_parser};
 use crate::discover::project_read;
 
 #[path = "astro_frontmatter_layout.rs"]
@@ -67,6 +68,12 @@ const DEFAULT_IMAGE_SERVICE_PACKAGE: &str = "sharp";
 /// The `astro/config` helper that replaces the default image service with one
 /// that needs no package.
 const PASSTHROUGH_IMAGE_SERVICE: &str = "passthroughImageService";
+
+/// The packages that load the optional Expressive Code config.
+const EXPRESSIVE_CODE_LOADERS: &[&str] = &["astro-expressive-code", "@astrojs/starlight"];
+
+/// Expressive Code looks for only this name in the Astro project root.
+const EXPRESSIVE_CODE_CONFIG: &str = "ec.config.mjs";
 
 /// Virtual module prefixes provided by Astro at build time.
 /// `astro:` provides built-in modules (content, transitions, env, actions, assets,
@@ -141,6 +148,7 @@ impl Plugin for AstroPlugin {
         result.set_production_output_bundling(super::production_output::astro_package_bundling(
             pkg, root,
         ));
+        credit_expressive_code_config(&mut result, pkg);
         // Astro needs no config file, so the config hook does not always run.
         let has_config = CONFIG_FILES
             .iter()
@@ -170,9 +178,7 @@ impl Plugin for AstroPlugin {
                 .referenced_dependencies
                 .push(DEFAULT_IMAGE_SERVICE_PACKAGE.to_string());
         }
-        for value in starlight_file_values(ast) {
-            add_starlight_file_value(&mut result, &value, config_path, root);
-        }
+        credit_starlight_options(&mut result, ast, root);
         self.apply_source_locations(&mut result, ast, root);
         credit_image_endpoint(&mut result, ast, root);
         super::vite::add_resolve_aliases(&mut result, ast, &["vite", "resolve", "alias"], root);
@@ -233,6 +239,20 @@ fn package_scripts_pass_astro_config(pkg: &fallow_config::PackageJson) -> bool {
         }
         false
     })
+}
+
+fn credit_expressive_code_config(result: &mut PluginResult, pkg: &fallow_config::PackageJson) {
+    if EXPRESSIVE_CODE_LOADERS
+        .iter()
+        .any(|loader| pkg.has_dependency(loader))
+    {
+        result
+            .always_used_files
+            .push(EXPRESSIVE_CODE_CONFIG.to_string());
+        result
+            .entry_export_credits
+            .push(UsedExportRule::new(EXPRESSIVE_CODE_CONFIG, ["default"]));
+    }
 }
 
 /// Credit a custom `image.endpoint.entrypoint` configured in `astro.config.*`.
@@ -463,9 +483,38 @@ fn apply_narrow_entries(result: &mut PluginResult, src_dirs: &[String], root: &P
 
 const STARLIGHT_PACKAGE: &str = "@astrojs/starlight";
 
-/// Read the `components` override values and the `customCss` items of each
-/// Starlight integration call in the `integrations` array.
-fn starlight_file_values(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<String> {
+/// The values of the Starlight options that name a module.
+#[derive(Default)]
+struct StarlightModules {
+    /// `components` and `customCss`.
+    files: Vec<String>,
+    /// `routeMiddleware`. Starlight imports `onRequest` from each one.
+    route_middleware: Vec<String>,
+}
+
+/// Credit the modules that Starlight imports for its options. A path is a used
+/// file, and a bare specifier is a used dependency.
+fn credit_starlight_options(
+    result: &mut PluginResult,
+    ast: &config_parser::ParsedConfigAst<'_, '_>,
+    root: &Path,
+) {
+    let modules = starlight_modules(ast);
+    for value in &modules.files {
+        if let Some(path) = starlight_local_path(result, value, ast.path, root) {
+            result.always_used_files.push(path);
+        }
+    }
+    for value in &modules.route_middleware {
+        if let Some(path) = starlight_local_path(result, value, ast.path, root) {
+            credit_route_middleware(result, &path, root);
+        }
+    }
+}
+
+/// Read the module options of each Starlight integration call in the
+/// `integrations` array.
+fn starlight_modules(ast: &config_parser::ParsedConfigAst<'_, '_>) -> StarlightModules {
     ast.read(|program| {
         let callees = starlight_import_names(program);
         if callees.is_empty() {
@@ -474,7 +523,7 @@ fn starlight_file_values(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<St
         let config = config_parser::find_config_object(program)?;
         let integrations = config_parser::property_expr(config, "integrations")
             .and_then(config_parser::array_expression)?;
-        let mut values = Vec::new();
+        let mut modules = StarlightModules::default();
         for element in &integrations.elements {
             let Some(Expression::CallExpression(call)) = element.as_expression() else {
                 continue;
@@ -482,9 +531,9 @@ fn starlight_file_values(ast: &config_parser::ParsedConfigAst<'_, '_>) -> Vec<St
             let Some(options) = starlight_call_options(call, &callees) else {
                 continue;
             };
-            collect_starlight_option_values(options, &mut values);
+            collect_starlight_option_values(options, &mut modules);
         }
-        Some(values)
+        Some(modules)
     })
     .unwrap_or_default()
 }
@@ -532,44 +581,60 @@ fn starlight_call_options<'a>(
         .and_then(config_parser::object_expression)
 }
 
-fn collect_starlight_option_values(options: &ObjectExpression<'_>, values: &mut Vec<String>) {
+fn collect_starlight_option_values(options: &ObjectExpression<'_>, modules: &mut StarlightModules) {
     if let Some(components) = config_parser::property_object(options, "components") {
-        for property in &components.properties {
-            if let Some(value) = property
-                .as_property()
-                .and_then(|prop| config_parser::expression_to_string(&prop.value))
-            {
-                values.push(value);
-            }
-        }
+        modules
+            .files
+            .extend(components.properties.iter().filter_map(|property| {
+                config_parser::expression_to_string(&property.as_property()?.value)
+            }));
     }
     if let Some(custom_css) =
         config_parser::property_expr(options, "customCss").and_then(config_parser::array_expression)
     {
-        values.extend(custom_css.elements.iter().filter_map(|item| {
-            item.as_expression()
-                .and_then(config_parser::expression_to_string)
-        }));
+        modules
+            .files
+            .extend(custom_css.elements.iter().filter_map(|item| {
+                item.as_expression()
+                    .and_then(config_parser::expression_to_string)
+            }));
+    }
+    if let Some(middleware) = config_parser::property_expr(options, "routeMiddleware") {
+        modules
+            .route_middleware
+            .extend(config_parser::expression_to_string_or_array(middleware));
     }
 }
 
-/// Credit a Starlight file value: a local path is a used file, and a bare
-/// specifier is a used dependency.
-fn add_starlight_file_value(
+/// The path of a local Starlight module value, relative to the root. A bare
+/// specifier gives no path and is credited as a used dependency.
+fn starlight_local_path(
     result: &mut PluginResult,
     value: &str,
     config_path: &Path,
     root: &Path,
-) {
+) -> Option<String> {
     if value.starts_with('.') || value.starts_with('/') {
-        if let Some(path) = config_parser::normalize_config_path(value, config_path, root) {
-            result.always_used_files.push(path);
-        }
-    } else if config_parser::is_package_specifier(value) {
+        return config_parser::normalize_config_path(value, config_path, root);
+    }
+    if config_parser::is_package_specifier(value) {
         result
             .referenced_dependencies
             .push(crate::resolve::extract_package_name(value));
     }
+    None
+}
+
+/// Credit one route middleware module as a runtime entry. Vite adds an
+/// extension or `/index` to a path that names no file.
+fn credit_route_middleware(result: &mut PluginResult, path: &str, root: &Path) {
+    let file = super::markdoc::module_file(root.join(path));
+    let Ok(relative) = file.strip_prefix(root) else {
+        return;
+    };
+    let pattern = globset::escape(&config_parser::path_to_config_string(relative));
+    result.push_entry_pattern(pattern.clone());
+    result.push_used_export_rule(pattern, MIDDLEWARE_EXPORTS.iter().copied());
 }
 
 #[cfg(test)]
@@ -670,6 +735,46 @@ mod tests {
                 .referenced_dependencies
                 .contains(&"@fontsource/inter".to_string())
         );
+    }
+
+    #[test]
+    fn starlight_route_middleware_is_credited() {
+        let result = resolve(
+            r#"
+            import starlight from "@astrojs/starlight";
+            export default {
+                integrations: [
+                    starlight({ routeMiddleware: "@acme/docs/middleware" }),
+                    starlight({ routeMiddleware: ["./src/routeData.ts"] }),
+                ],
+            };
+            "#,
+        );
+        assert!(
+            result
+                .referenced_dependencies
+                .contains(&"@acme/docs".to_string())
+        );
+        assert!(entries(&result).contains(&"src/routeData.ts"));
+        assert!(result.used_exports.iter().any(|rule| {
+            rule.path.pattern == "src/routeData.ts" && rule.exports == ["onRequest"]
+        }));
+    }
+
+    #[test]
+    fn expressive_code_config_needs_a_package_that_loads_it() {
+        let resolve_dependency = |name: &str| {
+            let pkg = serde_json::from_str(&format!(r#"{{"dependencies":{{"{name}":"*"}}}}"#))
+                .expect("package.json");
+            AstroPlugin.resolve_package_json(&pkg, Path::new("/project"))
+        };
+        for loader in EXPRESSIVE_CODE_LOADERS {
+            assert_eq!(
+                resolve_dependency(loader).always_used_files,
+                ["ec.config.mjs"]
+            );
+        }
+        assert!(resolve_dependency("astro").always_used_files.is_empty());
     }
 
     #[test]
