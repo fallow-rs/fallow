@@ -926,12 +926,13 @@ else
   esac
 fi
 
-# Every git call of the gate refuses a bare repository that git finds on its
-# own and turns off core.fsmonitor. A directory of the analyzed tree can have
-# the shape of a bare repository, and its config could then name another work
-# tree or run a repository-configured fsmonitor program.
+# Every git call of the gate disables the pager, lazy promisor fetches,
+# protocol helpers, bare repository auto-discovery, hooks, and core.fsmonitor.
+# Do not set LC_ALL here because gate_git runs in subshells (issue #6949).
 gate_git() {
-  git -c safe.bareRepository=explicit -c core.fsmonitor=false "$@"
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none \
+    git --no-pager -c safe.bareRepository=explicit -c core.fsmonitor=false \
+    -c core.hooksPath=/dev/null "$@"
 }
 
 # The gate looks for the fallow on PATH only after it knows the targets of
@@ -4947,9 +4948,77 @@ GATE_INDEX_NOTE="fallow-gate: the audit read the staged content, which differs f
 # Returns 0 when the index differs from the work tree in a tracked file, in the
 # repository of the directory $1. An untracked file makes no difference here. A
 # git error returns 1.
+#
+# git diff runs clean and process filters from .gitattributes,
+# .git/info/attributes, and core.attributesFile, and refreshes the index (which
+# can fire post-index-change hooks, including config-defined hook.<name>.command
+# hooks on Git 2.54+). This function lists config keys with `git config -z
+# --list --name-only` (avoiding locale-sensitive regex matching on non-UTF-8
+# driver names) and overrides every filter.* driver key and hook.*.command key
+# with an empty value or false through --config-env before git diff runs. It
+# also disables external diff drivers, textconv, and diff.relative. Because
+# clean filters do not run, a stat-dirty file whose filter changes content
+# (such as Git LFS) counts as differing and triggers the staged audit. When the
+# config exceeds 4096 total entries, 512 matching filter/hook entries, or 256
+# unique filter/hook keys, this function skips git diff and returns 0 so a
+# plain commit audits the staged content.
 gate_index_differs() {
-  local status=0
-  gate_git --no-optional-locks -C "${1:-.}" diff --quiet --no-ext-diff --ignore-submodules=dirty >/dev/null 2>&1 || status=$?
+  local dir="${1:-.}" status=0
+  (
+    unset GIT_CONFIG
+    cfg_rc=0
+    gate_git --no-optional-locks -C "$dir" config -z --list --name-only \
+      2>/dev/null || cfg_rc=$?
+    if [ "$cfg_rc" -eq 0 ]; then
+      printf 'OK\0' || true
+    fi
+  ) | (
+    key="" prev="" ok=0 cfg_entries=0 matched=0 added=0
+    max_entries=4096 max_matched=512 max_keys=256
+    seen_keys=()
+    override_args=()
+    while IFS= read -r -d '' key; do
+      if [ "$key" = "OK" ]; then
+        ok=1
+        break
+      fi
+      cfg_entries=$((cfg_entries + 1))
+      if [ "$cfg_entries" -gt "$max_entries" ]; then
+        exit 1
+      fi
+      case "$key" in
+        filter.*.clean | filter.*.process | filter.*.smudge | filter.*.required | hook.*.command) ;;
+        *) continue ;;
+      esac
+      matched=$((matched + 1))
+      if [ "$matched" -gt "$max_matched" ]; then
+        exit 1
+      fi
+      for prev in ${seen_keys[@]+"${seen_keys[@]}"}; do
+        [ "$prev" != "$key" ] || continue 2
+      done
+      seen_keys+=("$key")
+      added=$((added + 1))
+      if [ "$added" -gt "$max_keys" ]; then
+        exit 1
+      fi
+      case "$key" in
+        hook.*.command) override_args+=(--config-env="${key%.command}.enabled=GATE_GIT_FALSE") ;;
+        *.required) override_args+=(--config-env="${key}=GATE_GIT_FALSE") ;;
+        *) override_args+=(--config-env="${key}=GATE_GIT_EMPTY") ;;
+      esac
+    done
+    [ "$ok" -eq 1 ] || exit 2
+    export GATE_GIT_EMPTY="" GATE_GIT_FALSE="false"
+    diff_rc=0
+    gate_git --no-optional-locks -C "$dir" \
+      -c diff.relative=false \
+      ${override_args[@]+"${override_args[@]}"} \
+      diff --quiet --no-ext-diff --no-textconv \
+      --submodule=short --ignore-submodules=dirty \
+      >/dev/null 2>&1 || diff_rc=$?
+    exit "$diff_rc"
+  ) || status=$?
   [ "$status" -eq 1 ]
 }
 

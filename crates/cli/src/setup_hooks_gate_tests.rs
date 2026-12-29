@@ -2844,6 +2844,428 @@ fn gate_does_not_run_repository_core_fsmonitor() {
     assert_eq!(run.audit_views, ["index"]);
 }
 
+struct FilterCase {
+    label: &'static str,
+    attr_rel: &'static str,
+    attr_body: &'static str,
+    configs: &'static [(&'static str, &'static str)],
+    extra_env: &'static [(&'static str, &'static str)],
+}
+
+const FILTER_CASES: &[FilterCase] = &[
+    FilterCase {
+        label: "filter-clean",
+        attr_rel: ".gitattributes",
+        attr_body: "*.txt filter=evil\n",
+        configs: &[
+            (
+                "filter.evil.clean",
+                "sh -c 'echo clean >> \"$FALLOW_TEST_MARKER\"'; cat",
+            ),
+            ("filter.evil.required", "true"),
+        ],
+        extra_env: &[("GIT_CONFIG", "/dev/null")],
+    },
+    FilterCase {
+        label: "filter-process",
+        attr_rel: ".gitattributes",
+        attr_body: "*.txt filter=evil\n",
+        configs: &[(
+            "filter.evil.process",
+            "sh -c 'echo process >> \"$FALLOW_TEST_MARKER\"'",
+        )],
+        extra_env: &[],
+    },
+    FilterCase {
+        label: "filter-equals-in-name",
+        attr_rel: ".gitattributes",
+        attr_body: "*.txt filter=a=b\n",
+        configs: &[(
+            "filter.a=b.clean",
+            "sh -c 'echo eq >> \"$FALLOW_TEST_MARKER\"'; cat",
+        )],
+        extra_env: &[],
+    },
+    FilterCase {
+        label: "info-attributes-filter",
+        attr_rel: ".git/info/attributes",
+        attr_body: "*.txt filter=info\n",
+        configs: &[(
+            "filter.info.clean",
+            "sh -c 'echo info >> \"$FALLOW_TEST_MARKER\"'; cat",
+        )],
+        extra_env: &[],
+    },
+    FilterCase {
+        label: "core-attributes-file-filter",
+        attr_rel: "custom-attrs",
+        attr_body: "*.txt filter=af\n",
+        configs: &[
+            ("core.attributesFile", "custom-attrs"),
+            (
+                "filter.af.clean",
+                "sh -c 'echo af >> \"$FALLOW_TEST_MARKER\"'; cat",
+            ),
+        ],
+        extra_env: &[],
+    },
+    // Guard for external diff drivers, textconv, and pagers: without
+    // --no-ext-diff, diff.external with diff.trustExitCode=true runs on
+    // git diff --quiet.
+    FilterCase {
+        label: "diff-drivers-and-pager-guard",
+        attr_rel: ".gitattributes",
+        attr_body: "*.txt diff=evil\n",
+        configs: &[
+            (
+                "diff.evil.textconv",
+                "sh -c 'echo tc >> \"$FALLOW_TEST_MARKER\"'; echo same",
+            ),
+            (
+                "diff.evil.command",
+                "sh -c 'echo cmd >> \"$FALLOW_TEST_MARKER\"'",
+            ),
+            ("diff.evil.trustExitCode", "true"),
+            ("diff.trustExitCode", "true"),
+            (
+                "diff.external",
+                "sh -c 'echo ext >> \"$FALLOW_TEST_MARKER\"'",
+            ),
+            (
+                "core.pager",
+                "sh -c 'echo pager >> \"$FALLOW_TEST_MARKER\"'; cat",
+            ),
+            ("pager.diff", "true"),
+        ],
+        extra_env: &[],
+    },
+];
+
+/// `gate_index_differs` and `gate_git` must not execute repository-configured
+/// clean/process filters, diff drivers, pagers, or promisor lazy fetches even
+/// when referenced from `.gitattributes`, `.git/info/attributes`, or
+/// `core.attributesFile`, or when `GIT_CONFIG` is set.
+#[test]
+fn gate_does_not_run_repository_git_filters_or_diff_drivers() {
+    if skip_without_tools() {
+        return;
+    }
+    let shell = if Path::new("/bin/bash").exists() {
+        "/bin/bash"
+    } else {
+        "bash"
+    };
+
+    for case in FILTER_CASES {
+        let (_tmp, repo, gate) = repo_with_a_stale_index();
+        let marker = repo
+            .parent()
+            .unwrap()
+            .join(format!("marker-{}", case.label));
+        let attr_path = repo.join(case.attr_rel);
+        if let Some(parent) = attr_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&attr_path, case.attr_body).unwrap();
+        for (key, value) in case.configs {
+            let val = if *key == "core.attributesFile" {
+                attr_path.to_string_lossy().into_owned()
+            } else {
+                (*value).to_owned()
+            };
+            git(&repo, &["config", key, &val]);
+        }
+        let mut env = vec![("FALLOW_TEST_MARKER", marker.to_str().unwrap())];
+        env.extend_from_slice(case.extra_env);
+        let run = run_gate_with_shell(
+            shell,
+            &gate,
+            &repo,
+            &repo.join("home"),
+            &command_payload(&repo, "git commit -m x"),
+            &env,
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(
+            run.output.status.code(),
+            Some(0),
+            "{}: {stderr}",
+            case.label
+        );
+        assert!(
+            !marker.exists(),
+            "{}: repository git hook/filter must not execute (content: {:?})",
+            case.label,
+            std::fs::read_to_string(&marker).ok()
+        );
+        assert_eq!(
+            run.audit_views,
+            ["index"],
+            "{}: wrong audit view",
+            case.label
+        );
+    }
+}
+
+/// A repository with a missing staged blob and a promisor remote must not
+/// trigger a lazy fetch (`core.sshCommand` or `ext::` helper) during gate git
+/// commands.
+#[test]
+fn gate_does_not_run_promisor_lazy_fetch() {
+    if skip_without_tools() {
+        return;
+    }
+    let (_tmp, repo, gate) = repo_with_a_stale_index();
+    let marker = repo.parent().unwrap().join("marker-promisor");
+    let blob_out = Command::new("git")
+        .args(["-C", repo.to_str().unwrap(), "rev-parse", ":a.txt"])
+        .output()
+        .expect("git rev-parse :a.txt");
+    assert!(blob_out.status.success());
+    let oid = String::from_utf8_lossy(&blob_out.stdout).trim().to_owned();
+    let obj_path = repo
+        .join(".git")
+        .join("objects")
+        .join(&oid[..2])
+        .join(&oid[2..]);
+    std::fs::remove_file(&obj_path).expect("remove loose staged blob");
+
+    git(&repo, &["config", "core.repositoryformatversion", "1"]);
+    git(&repo, &["config", "extensions.partialClone", "origin"]);
+    git(&repo, &["config", "remote.origin.promisor", "true"]);
+    git(&repo, &["config", "remote.origin.url", "ssh://h/x"]);
+    git(
+        &repo,
+        &[
+            "config",
+            "core.sshCommand",
+            "sh -c 'echo ssh >> \"$FALLOW_TEST_MARKER\"'; false",
+        ],
+    );
+
+    let run = run_gate_with_env(
+        &gate,
+        &repo,
+        &repo.join("home"),
+        &command_payload(&repo, "git commit -m x"),
+        &[("FALLOW_TEST_MARKER", marker.to_str().unwrap())],
+    );
+    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert_eq!(run.output.status.code(), Some(0), "{stderr}");
+    assert!(
+        !marker.exists(),
+        "promisor lazy fetch must not execute core.sshCommand (content: {:?})",
+        std::fs::read_to_string(&marker).ok()
+    );
+}
+
+fn git_commit(dir: &Path, message: &str) {
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    );
+}
+
+/// Refreshing a stat-dirty but unchanged file during `gate_index_differs` must
+/// not fire `post-index-change` hooks from `.git/hooks`, `core.hooksPath`, or
+/// Git 2.54+ config-defined `hook.<name>.command` entries, while keeping the
+/// work-tree (`tree`) audit view.
+#[test]
+fn gate_does_not_run_post_index_change_hooks() {
+    if skip_without_tools() {
+        return;
+    }
+    let shell = if Path::new("/bin/bash").exists() {
+        "/bin/bash"
+    } else {
+        "bash"
+    };
+    for mode in ["dotgit-hooks", "core-hooksPath", "config-hook"] {
+        let (_tmp, root) = spaced_root();
+        let repo = root.join("repo");
+        init_repo(&repo);
+        let gate = install_gate(&repo, ".claude");
+        let marker = root.join(format!("marker-{mode}"));
+        std::fs::write(repo.join("a.txt"), "hello\n").unwrap();
+        git(&repo, &["add", "a.txt"]);
+        git_commit(&repo, "add a");
+
+        match mode {
+            "dotgit-hooks" => {
+                let hook = repo.join(".git").join("hooks").join("post-index-change");
+                write_stub_executable(&hook, "#!/bin/sh\necho hook >> \"$FALLOW_TEST_MARKER\"\n");
+            }
+            "core-hooksPath" => {
+                let dir = repo.join("custom-hooks");
+                std::fs::create_dir_all(&dir).unwrap();
+                let hook = dir.join("post-index-change");
+                write_stub_executable(&hook, "#!/bin/sh\necho path >> \"$FALLOW_TEST_MARKER\"\n");
+                git(&repo, &["config", "core.hooksPath", dir.to_str().unwrap()]);
+            }
+            "config-hook" => {
+                git(&repo, &["config", "hook.evil.event", "post-index-change"]);
+                git(
+                    &repo,
+                    &[
+                        "config",
+                        "hook.evil.command",
+                        "sh -c 'echo cfg >> \"$FALLOW_TEST_MARKER\"'",
+                    ],
+                );
+            }
+            _ => unreachable!(),
+        }
+
+        // Dirty mtime without changing content so git diff refreshes the index.
+        let status = Command::new("touch")
+            .args(["-t", "202001010000", repo.join("a.txt").to_str().unwrap()])
+            .status()
+            .expect("touch a.txt");
+        assert!(status.success());
+
+        let run = run_gate_with_shell(
+            shell,
+            &gate,
+            &repo,
+            &repo.join("home"),
+            &command_payload(&repo, "git commit -m x"),
+            &[("FALLOW_TEST_MARKER", marker.to_str().unwrap())],
+        );
+        let stderr = String::from_utf8_lossy(&run.output.stderr);
+        assert_eq!(run.output.status.code(), Some(0), "{mode}: {stderr}");
+        assert!(
+            !marker.exists(),
+            "{mode}: post-index-change hook must not execute (content: {:?})",
+            std::fs::read_to_string(&marker).ok()
+        );
+        assert_eq!(run.audit_views, ["tree"], "{mode}: wrong audit view");
+    }
+}
+
+/// Disabling filters in `gate_index_differs` preserves staged vs work-tree
+/// detection for CRLF / `core.autocrlf`, `.gitattributes` `eol=crlf`,
+/// staged renames, and `diff.relative=true`.
+#[test]
+fn gate_index_differs_preserves_crlf_rename_and_relative_semantics() {
+    if skip_without_tools() {
+        return;
+    }
+    let shell = if Path::new("/bin/bash").exists() {
+        "/bin/bash"
+    } else {
+        "bash"
+    };
+
+    // 1. core.autocrlf=true: touched unchanged CRLF file stays on tree view;
+    //    modified CRLF file switches to index view.
+    let (_tmp1, root1) = spaced_root();
+    let repo1 = root1.join("repo");
+    init_repo(&repo1);
+    let gate1 = install_gate(&repo1, ".claude");
+    git(&repo1, &["config", "core.autocrlf", "true"]);
+    std::fs::write(repo1.join("crlf.txt"), b"hello\r\nworld\r\n").unwrap();
+    git(&repo1, &["add", "crlf.txt"]);
+    git_commit(&repo1, "add crlf");
+    // Rewrite identical CRLF bytes to dirty mtime without changing content.
+    std::fs::write(repo1.join("crlf.txt"), b"hello\r\nworld\r\n").unwrap();
+    let clean_crlf = run_gate_with_shell(
+        shell,
+        &gate1,
+        &repo1,
+        &repo1.join("home"),
+        &command_payload(&repo1, "git commit -m x"),
+        &[],
+    );
+    assert_eq!(clean_crlf.output.status.code(), Some(0));
+    assert_eq!(clean_crlf.audit_views, ["tree"], "unchanged CRLF");
+
+    std::fs::write(repo1.join("crlf.txt"), b"hello\r\nchanged\r\n").unwrap();
+    let dirty_crlf = run_gate_with_shell(
+        shell,
+        &gate1,
+        &repo1,
+        &repo1.join("home"),
+        &command_payload(&repo1, "git commit -m x"),
+        &[],
+    );
+    assert_eq!(dirty_crlf.output.status.code(), Some(0));
+    assert_eq!(dirty_crlf.audit_views, ["index"], "modified CRLF");
+
+    // 2. Staged rename stays on tree view until the renamed work-tree file is edited.
+    let (_tmp2, root2) = spaced_root();
+    let repo2 = root2.join("repo");
+    init_repo(&repo2);
+    let gate2 = install_gate(&repo2, ".claude");
+    std::fs::write(repo2.join("a.txt"), "same\n").unwrap();
+    git(&repo2, &["add", "a.txt"]);
+    git_commit(&repo2, "add a");
+    git(&repo2, &["mv", "a.txt", "b.txt"]);
+    let clean_rename = run_gate_with_shell(
+        shell,
+        &gate2,
+        &repo2,
+        &repo2.join("home"),
+        &command_payload(&repo2, "git commit -m x"),
+        &[],
+    );
+    assert_eq!(clean_rename.output.status.code(), Some(0));
+    assert_eq!(clean_rename.audit_views, ["tree"], "staged rename clean");
+
+    std::fs::write(repo2.join("b.txt"), "edited\n").unwrap();
+    let dirty_rename = run_gate_with_shell(
+        shell,
+        &gate2,
+        &repo2,
+        &repo2.join("home"),
+        &command_payload(&repo2, "git commit -m x"),
+        &[],
+    );
+    assert_eq!(dirty_rename.output.status.code(), Some(0));
+    assert_eq!(dirty_rename.audit_views, ["index"], "staged rename dirty");
+
+    // 3. diff.relative=true from a subdirectory still detects an unstaged edit
+    //    outside that subdirectory.
+    let (_tmp3, root3) = spaced_root();
+    let repo3 = root3.join("repo");
+    init_repo(&repo3);
+    let sub = repo3.join("packages").join("app");
+    std::fs::create_dir_all(&sub).unwrap();
+    let gate3 = install_gate(&sub, ".claude");
+    std::fs::write(repo3.join("root.txt"), "initial\n").unwrap();
+    std::fs::write(sub.join("app.txt"), "app\n").unwrap();
+    git(&repo3, &["add", "root.txt", "packages/app/app.txt"]);
+    git_commit(&repo3, "init sub");
+    git(&repo3, &["config", "diff.relative", "true"]);
+    std::fs::write(repo3.join("root.txt"), "staged\n").unwrap();
+    git(&repo3, &["add", "root.txt"]);
+    std::fs::write(repo3.join("root.txt"), "unstaged\n").unwrap();
+    let rel_run = run_gate_with_shell(
+        shell,
+        &gate3,
+        &sub,
+        &repo3.join("home"),
+        &command_payload(&sub, "git commit -m x"),
+        &[],
+    );
+    assert_eq!(rel_run.output.status.code(), Some(0));
+    assert_eq!(
+        rel_run.audit_views,
+        ["index"],
+        "diff.relative=true must not hide edits outside subdirectory"
+    );
+}
+
 /// Long CRLF commit messages over `GATE_TRACK_LIMIT` must finish promptly
 /// without quadratic CR parameter substitution and fall back to the work-tree
 /// audit view, while a CRLF message whose stripped length still fits within
