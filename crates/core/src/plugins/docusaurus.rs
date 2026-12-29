@@ -112,28 +112,26 @@ impl Plugin for DocusaurusPlugin {
     fn markdown_sources(&self, ctx: &PluginContext<'_>) -> Vec<MarkdownSource> {
         for extension in ["js", "ts", "mjs", "cjs", "mts", "cts"] {
             let path = ctx.root.join(format!("docusaurus.config.{extension}"));
-            if let Some(source) =
-                crate::discover::project_read::read_project_file(ctx.project_root, &path)
-            {
-                return config_parser::ParsedConfigAst::with(&source, &path, |ast| {
-                    if matches!(
-                        ast.string(&["markdown", "format"]).as_deref(),
-                        Some("md" | "detect")
-                    ) {
-                        return Vec::new();
-                    }
-                    let result = self.resolve_config(ast, ctx.root);
-                    if result.replace_entry_patterns {
-                        markdown_pages(
-                            result
-                                .entry_patterns
-                                .iter()
-                                .map(|rule| rule.pattern.as_str()),
-                        )
-                    } else {
-                        markdown_pages(ENTRY_PATTERNS.iter().copied())
-                    }
-                });
+            if let Some(pages) = ctx.with_config_file(&path, |ast| {
+                if matches!(
+                    ast.string(&["markdown", "format"]).as_deref(),
+                    Some("md" | "detect")
+                ) {
+                    return Vec::new();
+                }
+                let result = self.resolve_config(ast, ctx.root);
+                if result.replace_entry_patterns {
+                    markdown_pages(
+                        result
+                            .entry_patterns
+                            .iter()
+                            .map(|rule| rule.pattern.as_str()),
+                    )
+                } else {
+                    markdown_pages(ENTRY_PATTERNS.iter().copied())
+                }
+            }) {
+                return pages;
             }
         }
         markdown_pages(ENTRY_PATTERNS.iter().copied())
