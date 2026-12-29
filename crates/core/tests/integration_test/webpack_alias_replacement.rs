@@ -569,3 +569,29 @@ fn package_alias_keeps_the_runtime_export_and_the_declared_types() {
         }
     }
 }
+
+#[test]
+fn package_alias_preserves_the_original_type_import_in_production() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    write(
+        &root.join("package.json"),
+        r#"{"name":"app","main":"src/index.ts","dependencies":{"@types/react":"18","preact":"10","schema":"1"},"devDependencies":{"webpack":"5"}}"#,
+    );
+    write(
+        &root.join("webpack.config.js"),
+        "module.exports = { resolve: { alias: { react: 'preact/compat' } } };",
+    );
+    write(
+        &root.join("src/index.ts"),
+        "import { h } from 'react';\nimport type { Schema } from 'schema';\nexport const view: Schema = h();\n",
+    );
+    let config = super::common::create_production_config(root.to_path_buf());
+    let results = crate::run(&config).expect("analysis");
+    let type_only: Vec<_> = results
+        .type_only_dependencies
+        .iter()
+        .map(|dep| dep.dep.package_name.as_str())
+        .collect();
+    assert_eq!(type_only, ["schema"]);
+}

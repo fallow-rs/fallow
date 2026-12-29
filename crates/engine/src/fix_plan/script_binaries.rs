@@ -81,7 +81,7 @@ impl PackageScripts {
             .and_then(PackageJson::npm_alias_name);
         let binaries = binary_names(&self.package_dir, package, alias_target);
         self.scripts.iter().find_map(|script| {
-            let binary = words(&script.command)
+            let binary = words(&script.command, package)
                 .find_map(|word| binaries.iter().find(|binary| binary.as_str() == word))?;
             Some(NamedBinary {
                 manifest: script.manifest.clone(),
@@ -120,23 +120,30 @@ fn push_scripts(scripts: &mut Vec<Script>, path: &Path, manifest: &serde_json::V
     }));
 }
 
-fn words(command: &str) -> impl Iterator<Item = &str> {
+fn words<'a>(command: &'a str, package: &str) -> impl Iterator<Item = &'a str> {
     command
         .split(|c: char| c.is_whitespace() || WORD_BREAKS.contains(&c))
         .map(|word| word.trim_matches('\\'))
         .filter(|word| !word.is_empty())
-        .map(binary_word)
+        .map(move |word| binary_word(word, package))
         .flat_map(|word| std::iter::once(word).chain(windows_binary_stem(word)))
 }
 
-/// Only a path in `node_modules/.bin` names a package binary by its file name.
-fn binary_word(word: &str) -> &str {
-    let mut parts = word.rsplit(['/', '\\']);
+/// A script can name a binary in `node_modules/.bin` or the package directory itself.
+/// A shell escape can double a Windows separator.
+fn binary_word<'a>(word: &'a str, package: &str) -> &'a str {
+    let mut parts = word.rsplit(['/', '\\']).filter(|part| !part.is_empty());
     let name = parts.next().unwrap_or(word);
-    if parts.next() == Some(".bin") && parts.next() == Some("node_modules") {
-        name
-    } else {
-        word
+    match parts.next() {
+        Some(".bin") if parts.next() == Some("node_modules") => name,
+        Some("node_modules") if package == name => name,
+        Some(scope)
+            if package.split_once('/') == Some((scope, name))
+                && parts.next() == Some("node_modules") =>
+        {
+            name
+        }
+        _ => word,
     }
 }
 

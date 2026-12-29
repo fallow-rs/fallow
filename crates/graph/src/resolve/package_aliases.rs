@@ -40,7 +40,7 @@ pub fn is_package_alias_replacement(replacement: &str) -> bool {
 /// Point each import that a package alias matches at the replacement package.
 ///
 /// Type-only imports and imports of a declared runtime package keep their
-/// targets. A declared `@types` package gets a separate type-only edge.
+/// targets. A separate type-only edge credits the declared companion package.
 pub(super) fn apply_package_aliases(
     resolved: &mut [ResolvedModule],
     modules: &[ModuleInfo],
@@ -152,20 +152,21 @@ fn aliased_target(
             || matches!(target, ResolveResult::ExternalFile(_))
             || try_scss_node_modules_fallback(ctx, from_file, &aliased).is_some()
     })?;
-    if let Some(package) = package {
-        let types = types_package_name(package);
-        if declares(&types) {
-            type_imports.push(ResolvedImport {
-                info: ImportInfo::new(
-                    specifier.to_owned(),
-                    ImportedName::SideEffect,
-                    String::new(),
-                )
-                .with_spans(edge.span(), edge.source_span(), edge.statement_span())
-                .with_type_only(true),
-                target: ResolveResult::NpmPackage(types),
-            });
-        }
+    if let Some(package) = package
+        && declares(&types_package_name(package))
+    {
+        // The dependency checks credit `@types/react` through `react`.
+        // A direct import of `@types/react` would imply a different source dependency.
+        type_imports.push(ResolvedImport {
+            info: ImportInfo::new(
+                specifier.to_owned(),
+                ImportedName::SideEffect,
+                String::new(),
+            )
+            .with_spans(edge.span(), edge.source_span(), edge.statement_span())
+            .with_type_only(true),
+            target: ResolveResult::NpmPackage(package.clone()),
+        });
     }
     Some(replacement)
 }

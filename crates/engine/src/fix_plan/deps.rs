@@ -964,6 +964,15 @@ mod tests {
             ),
             ("@acme/tool", "1.0.0", "a&&RUN=tool custom-runner", None),
             ("tool", "1.0.0", "node ./node_modules/.bin/tool", None),
+            ("tool", "1.0.0", r"wrap .\\node_modules\\.bin\\tool", None),
+            (
+                "tool",
+                "1.0.0",
+                r"wrap .\\node_modules\\.bin\\tool.exe",
+                None,
+            ),
+            ("tool", "1.0.0", r"wrap .\node_modules\tool", None),
+            ("@org/tool", "1.0.0", "wrap ./node_modules/@org/tool", None),
             (
                 "@acme/cli",
                 "1.0.0",
@@ -1165,6 +1174,7 @@ mod tests {
         for (package, script, installed) in [
             ("tool", "toolbox run ./src/tool.ts tool-extra", None),
             ("tool", r"wrap .\scripts\tool.cmd ./scripts/tool.exe", None),
+            ("@org/tool", r"wrap .\node_modules\@other\tool", None),
             (
                 "tool",
                 "wrap toolbox.cmd tool.cmd.js tool.js tool.cmd.exe",
