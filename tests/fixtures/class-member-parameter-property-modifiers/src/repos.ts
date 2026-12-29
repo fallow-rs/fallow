@@ -29,3 +29,19 @@ export class PlainRepo {
 export class PrivateRepo {
   viaPrivate() {}
 }
+
+export class DefaultRepo {
+  viaDefault() {}
+}
+
+export class UnboundedRepo {
+  viaUnbounded() {}
+}
+
+export class AliasRepo {
+  viaAlias() {}
+}
+
+export class HiddenRepo {
+  viaHidden() {}
+}

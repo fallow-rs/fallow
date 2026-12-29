@@ -635,6 +635,15 @@ fn inference_and_class_export_forms_never_give_four_empty_arrays() {
             edit_content: "export class C { constructor(x: number) {} }\n",
         },
         ExportFormCase {
+            label: "class-override-ctor-param",
+            initial_files: &[(
+                "src/c.ts",
+                "class B { protected x?: unknown; }\nexport class C extends B { constructor(x: number) { super(); } }\n",
+            )],
+            edit_path: "src/c.ts",
+            edit_content: "class B { protected x?: unknown; }\nexport class C extends B { constructor(override x: number) { super(); } }\n",
+        },
+        ExportFormCase {
             label: "class-private-ctor-added",
             initial_files: &[("src/c.ts", "export class C { public ok(): void {} }\n")],
             edit_path: "src/c.ts",

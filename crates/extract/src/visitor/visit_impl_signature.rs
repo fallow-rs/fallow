@@ -508,7 +508,8 @@ impl ModuleInfoExtractor {
 
     /// Record the class bindings that code can read before the declaration in
     /// source order: the element type of each typed array field or parameter
-    /// property, and the `this` return binding of each method.
+    /// property, the class of each parameter property with a `new` default
+    /// value, and the `this` return binding of each method.
     pub(super) fn preseed_class_bindings(&mut self, class: &Class<'_>) {
         for element in &class.body.body {
             if let ClassElement::PropertyDefinition(prop) = element {
@@ -547,6 +548,17 @@ impl ModuleInfoExtractor {
                     continue;
                 };
                 let Some(annotation) = param.type_annotation.as_deref() else {
+                    if let Some(callee) =
+                        super::super::helpers::parameter_default_class(param, &method.value.params)
+                    {
+                        let key = self.this_member_key(id.name.as_str());
+                        self.insert_class_binding_target(key.clone(), callee.name.to_string());
+                        self.record_binding_class_proof(
+                            &key,
+                            callee.name.as_str(),
+                            Some(callee.span),
+                        );
+                    }
                     continue;
                 };
                 if let Some(element_type) =
