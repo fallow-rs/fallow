@@ -7,7 +7,7 @@
 #[path = "each.rs"]
 mod each;
 
-pub(super) use each::test_counts;
+pub(super) use each::diff_file_test_counts;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -600,6 +600,12 @@ fn is_skip_or_focus(chain: &[&str]) -> bool {
         && chain[1..]
             .iter()
             .any(|member| matches!(*member, "skip" | "only"))
+}
+
+fn is_suite(chain: &[&str]) -> bool {
+    chain.first().is_some_and(|root| {
+        SUITE_ROOTS.contains(root) || matches!(*root, "xdescribe" | "fdescribe")
+    })
 }
 
 fn is_test_case(chain: &[&str]) -> bool {
