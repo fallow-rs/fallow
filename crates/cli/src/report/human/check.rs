@@ -353,10 +353,8 @@ struct LayoutLinesInput<'a> {
     layout: ArchitectureLayout,
 }
 
-/// Build the human lines for an [`ArchitectureLayout`]. `Embedded` returns the
-/// classic dead-code report. `Split` and `Only` move the architecture findings
-/// to one "Architecture" category: after the dead-code categories for bare
-/// `fallow`, first for `fallow architecture`.
+/// Keep the generated rows with dead code. The architecture command puts
+/// architecture first. The combined report puts it last.
 fn build_layout_lines(input: &LayoutLinesInput<'_>) -> Vec<String> {
     let LayoutLinesInput {
         results,
@@ -372,15 +370,17 @@ fn build_layout_lines(input: &LayoutLinesInput<'_>) -> Vec<String> {
         build_dead_code_lines(report.details(), root, rules, top, embedded),
         explain,
     );
+    push_generated(&mut lines, &report.generated, &results.unused_exports, top);
     if !embedded {
-        let mut architecture =
-            with_explain(build_architecture_lines(results, root, rules), explain);
+        let mut architecture = with_explain(
+            build_architecture_lines(report.details(), root, rules),
+            explain,
+        );
         if layout == ArchitectureLayout::Only {
             std::mem::swap(&mut lines, &mut architecture);
         }
         lines.extend(architecture);
     }
-    push_generated(&mut lines, report.generated, &results.unused_exports, top);
     lines
 }
 

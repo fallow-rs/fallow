@@ -28,6 +28,22 @@ pub(super) fn annotate(
         .filter_map(|module| graph.module(module.file_id))
         .map(|node| node.path.as_path())
         .collect();
+    let marked = modules
+        .iter()
+        .filter(|module| {
+            module
+                .module_flags
+                .contains(fallow_types::extract::ModuleFlags::HAS_DO_NOT_EDIT_DIRECTIVE)
+        })
+        .filter_map(|module| graph.module(module.file_id))
+        .map(|node| node.path.clone());
+    results.generated_files = fallow_types::results::GeneratedFiles::Headers(std::sync::Arc::new(
+        generated_headers
+            .iter()
+            .map(|path| path.to_path_buf())
+            .chain(marked)
+            .collect(),
+    ));
     let reasons_for = |path: &Path| {
         let relative = path.strip_prefix(root).ok();
         let mut reasons = Vec::new();

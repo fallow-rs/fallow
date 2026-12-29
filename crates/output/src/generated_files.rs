@@ -8,7 +8,7 @@ use fallow_types::finding_meta::rule_for_result_key;
 use fallow_types::generated_file::{has_report_header, is_generated_file};
 use fallow_types::output_dead_code::ConfidenceReason;
 use fallow_types::path_util::display_relative;
-use fallow_types::results::AnalysisResults;
+use fallow_types::results::{AnalysisResults, GeneratedFiles};
 use rustc_hash::FxHashMap;
 
 /// Detail rows and generated file summaries for one report or group.
@@ -24,15 +24,37 @@ impl<'a> ReportFindings<'a> {
     /// Group generated files before a renderer applies its display limits.
     #[must_use]
     pub fn new(results: &'a AnalysisResults, root: &Path) -> Self {
-        let mut files = generated_paths(results);
+        let headers = match &results.generated_files {
+            GeneratedFiles::Targeted => {
+                return Self {
+                    original: results,
+                    details: None,
+                    generated: Vec::new(),
+                };
+            }
+            GeneratedFiles::Headers(paths) => Some(paths),
+            GeneratedFiles::Unknown => None,
+        };
+        let mut files = if headers.is_some() {
+            FxHashMap::default()
+        } else {
+            generated_paths(results)
+        };
         let canonical = std::cell::LazyCell::new(|| resolve_root(root).ok());
         let (counts, details) = results.file_summary(|path| {
             *files.entry(path).or_insert_with(|| {
-                let relative = path.strip_prefix(root).unwrap_or(path);
+                let relative = match path.strip_prefix(root) {
+                    Ok(relative) => relative,
+                    Err(_) if path.is_relative() => path,
+                    Err(_) => return false,
+                };
                 is_generated_file(relative, "")
-                    || canonical
-                        .as_deref()
-                        .is_some_and(|base| marked_file(base, relative))
+                    || match headers {
+                        Some(paths) => paths.contains(path),
+                        None => canonical
+                            .as_deref()
+                            .is_some_and(|base| marked_file(base, relative)),
+                    }
             })
         });
         let generated = counts
@@ -105,4 +127,24 @@ fn marked_file(root: &Path, relative: &Path) -> bool {
     let mut bytes = Vec::new();
     file.take(8192).read_to_end(&mut bytes).is_ok()
         && has_report_header(&String::from_utf8_lossy(&bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fallow_types::output_dead_code::UnusedFileFinding;
+    use fallow_types::results::UnusedFile;
+
+    #[test]
+    fn a_directory_outside_the_root_cannot_mark_a_file_as_generated() {
+        let mut results = AnalysisResults::default();
+        let outside = std::env::temp_dir().join("generated/project/src/plain.ts");
+        results
+            .unused_files
+            .push(UnusedFileFinding::with_actions(UnusedFile {
+                path: outside,
+            }));
+        let view = ReportFindings::new(&results, Path::new("other-project"));
+        assert!(view.generated.is_empty());
+    }
 }

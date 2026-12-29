@@ -38,26 +38,36 @@ pub(in crate::report::human) fn finish_section(
 
 pub(in crate::report::human) fn push_generated(
     lines: &mut Vec<String>,
-    rows: Vec<(String, String)>,
+    rows: &[(String, String)],
     exports: &[UnusedExportFinding],
     top: Option<usize>,
 ) {
-    if rows.is_empty() {
+    if rows.is_empty() || top == Some(0) {
         return;
     }
     super::super::push_category_header(lines, "Generated files");
-    let limit = top.unwrap_or(rows.len());
+    let limit = top.unwrap_or(super::super::MAX_GROUPED_FILES);
     let remaining = rows.len().saturating_sub(limit);
-    for (path, counts) in rows.into_iter().take(limit) {
-        lines.push(format!("  {} ({counts})", super::super::format_path(&path)));
+    for (path, counts) in rows.iter().take(limit) {
+        lines.push(format!("  {} ({counts})", super::super::format_path(path)));
     }
     if remaining > 0 {
-        lines.push(format!("  ... and {remaining} more"));
+        lines.push(format!(
+            "  {}",
+            format!("... and {remaining} more").dimmed()
+        ));
     }
     lines.push(format!(
         "  {}",
         "Use --format json for individual findings.".dimmed()
     ));
+    if let Some(hint) = generated_export_hint(exports, true) {
+        lines.push(format!("  {}", hint.dimmed()));
+    }
+    lines.push(String::new());
+}
+
+fn generated_export_hint(exports: &[UnusedExportFinding], summarized: bool) -> Option<String> {
     let mut generated_files: BTreeSet<&str> = BTreeSet::new();
     let mut generated_findings = 0_usize;
     for (description, file) in exports.iter().filter_map(ignore_exports_rule) {
@@ -66,11 +76,8 @@ pub(in crate::report::human) fn push_generated(
             generated_findings += 1;
         }
     }
-    if generated_findings >= MIN_FINDINGS {
-        let hint = generated_hint(generated_findings, &generated_files);
-        lines.push(format!("  {}", hint.dimmed()));
-    }
-    lines.push(String::new());
+    (generated_findings >= MIN_FINDINGS)
+        .then(|| generated_hint(generated_findings, &generated_files, summarized))
 }
 
 fn config_hints(exports: &[UnusedExportFinding]) -> Vec<String> {
@@ -84,6 +91,7 @@ fn config_hints(exports: &[UnusedExportFinding]) -> Vec<String> {
         }
     }
     let mut hints = Vec::new();
+    hints.extend(generated_export_hint(exports, false));
     ui_folders.sort_unstable();
     for (pattern, count) in ui_folders {
         if count >= MIN_FINDINGS {
@@ -110,22 +118,26 @@ fn ignore_exports_rule(finding: &UnusedExportFinding) -> Option<(&str, &str)> {
     })
 }
 
-fn generated_hint(findings: usize, files: &BTreeSet<&str>) -> String {
+fn generated_hint(findings: usize, files: &BTreeSet<&str>, summarized: bool) -> String {
     let count = files.len();
     let noun = if count == 1 { "file" } else { "files" };
     let lead = format!(
-        "{findings} of these exports are in {count} generated {noun}. A generator writes generated code again, so `fallow fix` keeps it."
+        "{count} generated {noun} {} {findings} unused exports. `fallow fix` keeps these exports.",
+        if count == 1 { "has" } else { "have" }
     );
     match shared_pattern(files) {
-        Some(_) if count == 1 => {
-            "The JSON report includes an `ignoreExports` entry for this file.".to_owned()
-        }
+        Some(_) if count == 1 && summarized => format!(
+            "{lead} To hide them, add an `ignoreExports` entry with the file path and `\"exports\": [\"*\"]`."
+        ),
         Some(pattern) => format!(
-            "{lead} To hide these findings, add to the fallow config: {entry}. Check that the pattern matches only generated files.",
-            entry = ignore_exports_entry(&pattern),
+            "{lead} Add `{}` to the Fallow config to hide them. Check that the pattern matches only generated files.",
+            ignore_exports_entry(&pattern),
+        ),
+        None if count == 1 => format!(
+            "{lead} Use an `ignoreExports` entry with a pattern that matches only this file."
         ),
         None => format!(
-            "{lead} To hide these findings, add an `ignoreExports` entry with `\"exports\": [\"*\"]` for each file."
+            "{lead} To hide them, add an `ignoreExports` entry with `\"exports\": [\"*\"]` for each file."
         ),
     }
 }
@@ -226,8 +238,10 @@ mod tests {
 
     #[test]
     fn the_generated_hint_gives_the_config_entry() {
-        let hint = generated_hint(67, &files(&["src/a.graphql.ts", "src/b.graphql.ts"]));
-        assert!(hint.starts_with("67 of these exports are in 2 generated files."));
+        let hint = generated_hint(67, &files(&["src/a.graphql.ts", "src/b.graphql.ts"]), true);
+        assert!(hint.starts_with(
+            "2 generated files have 67 unused exports. `fallow fix` keeps these exports."
+        ));
         assert!(
             hint.contains(r#""ignoreExports": [{ "file": "**/*.graphql.ts", "exports": ["*"] }]"#)
         );

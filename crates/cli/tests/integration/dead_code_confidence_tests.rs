@@ -239,3 +239,69 @@ fn generated_files_have_one_row_per_file_after_handwritten_findings() {
         }
     }
 }
+
+#[test]
+fn targeted_reports_keep_generated_symbols_and_broad_reports_count_suppressions() {
+    let dir = project(&["src/client.ts"]);
+    let root = dir.path();
+    write(
+        root,
+        "src/client.ts",
+        "// @generated\n// fallow-ignore-next-line unused-export -- public\nexport const used = 1;\nexport const obsolete = 2;\n",
+    );
+    let json = dead_code(root, &[]);
+    let report = parse_analysis(&json);
+    let id = report["unused_exports"][0]["finding_id"].as_str().unwrap();
+    assert_eq!(report["stale_suppressions"].as_array().unwrap().len(), 1);
+    for format in ["human", "markdown"] {
+        let run = |args: &[&str]| {
+            let mut flags = vec!["--quiet", "--format", format];
+            flags.extend(args);
+            let output = run_fallow_in_root("dead-code", root, &flags);
+            assert_eq!(output.code, json.code, "{}", output.stderr);
+            output.stdout
+        };
+        let report = run(&[]);
+        assert!(
+            report.contains("1 stale-suppression, 1 unused-export"),
+            "{report}"
+        );
+        for selection in [["--file", "src/client.ts"], ["--finding-id", id]] {
+            let details = run(&selection);
+            assert!(details.contains("obsolete"), "{details}");
+            assert!(!details.contains("Generated files"), "{details}");
+        }
+    }
+}
+
+#[test]
+fn generated_files_have_a_separate_human_display_limit() {
+    let dir = project(&[]);
+    let root = dir.path();
+    for index in 0..12 {
+        write(
+            root,
+            &format!("src/client{index}.ts"),
+            "// DO NOT EDIT MANUALLY\nexport const old = 1;\n",
+        );
+    }
+    write(root, "src/plain.ts", "export const handwritten = 2;\n");
+    for (flags, shown) in [
+        (&[][..], 10),
+        (&["--top", "1"][..], 1),
+        (&["--top", "0"][..], 0),
+    ] {
+        let mut args = vec!["--quiet", "--format", "human"];
+        args.extend(flags);
+        let text = run_fallow_in_root("dead-code", root, &args).stdout;
+        assert_eq!(text.matches("1 unused-file").count(), shown, "{text}");
+        assert_eq!(text.contains("Generated files"), shown > 0, "{text}");
+        if shown > 0 {
+            assert!(text.contains("plain.ts"), "{text}");
+            assert!(
+                text.contains(&format!("... and {} more", 12 - shown)),
+                "{text}"
+            );
+        }
+    }
+}

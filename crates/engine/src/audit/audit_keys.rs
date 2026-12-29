@@ -763,6 +763,7 @@ impl DeadCodeKeyCollector<'_> {
             // Per-component React intel is a descriptive ambient-editor carrier,
             // not an issue collection; no attribution key needed.
             react_component_intel: _react_component_intel,
+            generated_files: _,
             semantic_reachable_files: _,
             semantic_test_side_files: _,
             semantic_framework_contracts: _semantic_framework_contracts,

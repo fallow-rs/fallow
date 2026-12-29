@@ -103,10 +103,9 @@ pub(super) fn print_config_pattern_markdown(diagnostics: &[fallow_config::Worksp
 
 /// Print the markdown document of a saved `--format json` envelope.
 ///
-/// The document is byte-identical to the live `--format markdown` run that
-/// produced the envelope, because both runs call the same section printers in
-/// the same order. Every section is parsed before the first line prints, so a
-/// malformed envelope prints nothing to stdout.
+/// The live and saved reports use the same section printers. Some saved
+/// findings omit header facts, so the renderer checks the original checkout.
+/// The parser checks all sections before the first line prints.
 ///
 /// `resolver` is set exactly when the saved dead-code envelope was grouped.
 ///
@@ -224,6 +223,9 @@ impl SavedDeadCode {
         type_aware_scope: Option<&'static str>,
     ) -> Result<Self, String> {
         let mut results: AnalysisResults = parse_saved(section, "dead-code envelope")?;
+        if section.get("finding_id_query").is_some() {
+            results.generated_files = fallow_types::results::GeneratedFiles::Targeted;
+        }
         // A grouped envelope is flattened in group order. The live render
         // reads the findings in the order of the analysis.
         results.sort();

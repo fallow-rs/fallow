@@ -536,6 +536,7 @@ fn visit_families<V: FamilyVisitor>(results: &mut AnalysisResults, visitor: &mut
         entry_point_summary: _,
         render_fan_in: _,
         react_component_intel: _,
+        generated_files: _,
         semantic_reachable_files: _,
         semantic_test_side_files: _,
         semantic_framework_contracts: _,

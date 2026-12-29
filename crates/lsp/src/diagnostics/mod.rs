@@ -638,6 +638,7 @@ mod severity_gate {
             // Project-wide abstain flag for the `unused-load-data-key` detector;
             // an observability bool, not a per-finding diagnostic.
             unused_load_data_keys_global_abstain: _,
+            generated_files: _,
             semantic_reachable_files: _,
             semantic_test_side_files: _,
             semantic_framework_contracts: _,

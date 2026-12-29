@@ -98,6 +98,7 @@ payload! {
         parse_nesting_too_deep: bool => PARSE_NESTING_TOO_DEEP,
         has_opaque_module_load: bool => HAS_OPAQUE_MODULE_LOAD,
         has_generated_header: bool => HAS_GENERATED_HEADER,
+        has_do_not_edit_directive: bool => HAS_DO_NOT_EDIT_DIRECTIVE,
         declaration_scope: fallow_types::extract::DeclarationScope,
     }
     lists {
@@ -345,6 +346,10 @@ fn module_flags(payload: &Payload) -> ModuleFlags {
         .with_value(
             ModuleFlags::HAS_GENERATED_HEADER,
             payload.has_generated_header,
+        )
+        .with_value(
+            ModuleFlags::HAS_DO_NOT_EDIT_DIRECTIVE,
+            payload.has_do_not_edit_directive,
         )
 }
 
