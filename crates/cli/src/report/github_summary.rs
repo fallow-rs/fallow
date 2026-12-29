@@ -1722,11 +1722,50 @@ fn audit_worsened_note(env: &Value, attribution: &Value) -> String {
 // Security summary
 // ---------------------------------------------------------------------------
 
+/// Sanitized candidate row extracted from a `security` envelope.
+/// Only location, kind, severity, and sink callee are read; source snippets
+/// and secret values are never read or rendered.
+pub(crate) struct SecurityDetailsRow {
+    pub location: String,
+    pub kind: String,
+    pub severity: String,
+    pub sink: String,
+}
+
+/// Rendered Markdown and aggregate counts for a `security` report.
+pub(crate) struct SecurityMarkdownSummary {
+    pub markdown: String,
+    pub candidate_count: usize,
+    pub shown_findings: usize,
+    pub total_findings: usize,
+    pub gate_failed: bool,
+    pub rows: Vec<SecurityDetailsRow>,
+}
+
+/// Render the built-in sanitized security report with the active
+/// `--report-path-prefix` applied to candidate locations.
 #[must_use]
-fn render_security_summary(env: &Value) -> String {
+pub(crate) fn render_security_markdown_summary_with_prefix(
+    env: &Value,
+    max_rows: usize,
+    include_table: bool,
+    github_alerts: bool,
+) -> SecurityMarkdownSummary {
+    with_summary_path_prefix(crate::report::github::report_prefix(), || {
+        render_security_markdown_summary(env, max_rows, include_table, github_alerts)
+    })
+}
+
+#[must_use]
+fn render_security_markdown_summary(
+    env: &Value,
+    max_rows: usize,
+    include_table: bool,
+    github_alerts: bool,
+) -> SecurityMarkdownSummary {
     let findings: Vec<&Value> = arr(env, "security_findings").collect();
     let gate = env.get("gate").filter(|gate| !gate.is_null());
-    let count = gate.map_or_else(
+    let candidate_count = gate.map_or_else(
         || {
             env.get("summary")
                 .and_then(|summary| summary.get("security_findings"))
@@ -1735,14 +1774,25 @@ fn render_security_summary(env: &Value) -> String {
         },
         |gate| u(gate, "new_count") as usize,
     );
+    let gate_failed = gate
+        .and_then(|gate| gate.get("verdict"))
+        .and_then(Value::as_str)
+        == Some("fail");
     let mut out = String::from("## Fallow security report\n\n");
-    if count == 0 {
-        out.push_str("> [!NOTE]\n> **No security candidates matched**");
+    if candidate_count == 0 {
+        if github_alerts {
+            out.push_str("> [!NOTE]\n> **No security candidates matched**");
+        } else {
+            out.push_str("> **No security candidates matched**");
+        }
     } else {
+        if github_alerts {
+            out.push_str("> [!WARNING]\n");
+        }
         let _ = write!(
             out,
-            "> [!WARNING]\n> **{} matched**",
-            plural_n(count, "security candidate"),
+            "> **{} matched**",
+            plural_n(candidate_count, "security candidate"),
         );
     }
     if let Some(gate) = gate {
@@ -1754,42 +1804,78 @@ fn render_security_summary(env: &Value) -> String {
             num(gate, "new_count"),
         );
     }
-    if !findings.is_empty() {
-        let rows = findings
+    let rows = security_details_rows(&findings);
+    let shown_findings = if include_table {
+        rows.len().min(max_rows)
+    } else {
+        0
+    };
+    if shown_findings > 0 {
+        let table_rows = rows
             .iter()
-            .take(15)
-            .map(|finding| {
+            .take(shown_findings)
+            .map(|row| {
                 format!(
                     "| {} | {} | {} | {} |",
-                    path_line(finding),
-                    markdown_table_text(s(finding, "kind")),
-                    markdown_table_text(str_or(finding, "severity", "unknown")),
-                    markdown_table_code_span(
-                        finding
-                            .get("candidate")
-                            .and_then(|candidate| candidate.get("sink"))
-                            .and_then(|sink| sink.get("callee"))
-                            .and_then(Value::as_str)
-                            .unwrap_or("-")
-                    ),
+                    markdown_table_code_span(&row.location),
+                    markdown_table_text(&row.kind),
+                    markdown_table_text(&row.severity),
+                    markdown_table_code_span(&row.sink),
                 )
             })
             .collect::<Vec<_>>()
             .join("\n");
         let _ = write!(
             out,
-            "\n\n| Location | Kind | Severity | Sink |\n|:---------|:-----|:---------|:-----|\n{rows}"
+            "\n\n| Location | Kind | Severity | Sink |\n|:---------|:-----|:---------|:-----|\n{table_rows}"
         );
-        if findings.len() > 15 {
+        if rows.len() > shown_findings {
             let _ = write!(
                 out,
                 "\n\n> {} more candidates in the full report",
-                findings.len() - 15,
+                rows.len() - shown_findings,
             );
         }
     }
     out.push_str("\n\nTreat these as candidates for verification, not confirmed vulnerabilities.");
-    out
+    SecurityMarkdownSummary {
+        markdown: out,
+        candidate_count,
+        shown_findings,
+        total_findings: rows.len(),
+        gate_failed,
+        rows,
+    }
+}
+
+fn security_details_rows(findings: &[&Value]) -> Vec<SecurityDetailsRow> {
+    findings
+        .iter()
+        .map(|finding| {
+            let path = display_summary_path(s(finding, "path"));
+            let location = match finding.get("line").filter(|line| !line.is_null()) {
+                Some(line) => format!("{path}:{}", fmt_num(line)),
+                None => path,
+            };
+            SecurityDetailsRow {
+                location,
+                kind: s(finding, "kind").to_owned(),
+                severity: str_or(finding, "severity", "unknown").to_owned(),
+                sink: finding
+                    .get("candidate")
+                    .and_then(|candidate| candidate.get("sink"))
+                    .and_then(|sink| sink.get("callee"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+                    .to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[must_use]
+fn render_security_summary(env: &Value) -> String {
+    render_security_markdown_summary(env, 15, true, true).markdown
 }
 
 // ---------------------------------------------------------------------------

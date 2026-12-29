@@ -1335,7 +1335,7 @@
     "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",
     "json-schema-to-typescript": "16.0.0",
-    "mocha": "11.8.0",
+    "mocha": "11.8.2",
     "rolldown": "1.5.1",
     "ovsx": "1.4.0",
     "playwright-core": "1.66.0",

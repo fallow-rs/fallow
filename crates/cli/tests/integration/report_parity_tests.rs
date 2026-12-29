@@ -1267,26 +1267,31 @@ fn saved_security_report_preserves_native_sarif_and_codeclimate() {
     );
     assert_eq!(saved_codeclimate.stdout, direct_codeclimate.stdout);
 
-    for format in [
-        "pr-comment-github",
-        "pr-comment-gitlab",
-        "review-github",
-        "review-gitlab",
-        "markdown",
-    ] {
-        let saved_ci = run(
+    let saved_args = |format: &str| {
+        vec![
+            "report".to_string(),
+            "--from".to_string(),
+            saved_path.display().to_string(),
+            "--root".to_string(),
+            root.display().to_string(),
+            "--quiet".to_string(),
+            "--format".to_string(),
+            format.to_string(),
+        ]
+    };
+    for format in ["pr-comment-github", "pr-comment-gitlab"] {
+        let direct_comment = run(
             &root,
-            &[
-                "report".to_string(),
-                "--from".to_string(),
-                saved_path.display().to_string(),
-                "--root".to_string(),
-                root.display().to_string(),
-                "--quiet".to_string(),
-                "--format".to_string(),
-                format.to_string(),
-            ],
+            &analysis_args(Some("security"), &root, format, &["--candidates"]),
         );
+        let saved_comment = run(&root, &saved_args(format));
+        assert!(direct_comment.status.success(), "{format}");
+        assert!(saved_comment.status.success(), "{format}");
+        assert_eq!(saved_comment.stdout, direct_comment.stdout, "{format}");
+    }
+
+    for format in ["review-github", "review-gitlab", "markdown"] {
+        let saved_ci = run(&root, &saved_args(format));
         assert_eq!(saved_ci.status.code(), Some(2), "{format}");
         assert!(
             String::from_utf8_lossy(&saved_ci.stderr).contains("do not support"),
