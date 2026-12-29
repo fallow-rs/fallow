@@ -10,7 +10,7 @@ use fallow_output::FullRunReason;
 use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use oxc_ast::ast::{Argument, CallExpression, Expression, ImportExpression};
 use oxc_ast_visit::{Visit, walk};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// File names of package manager lockfiles.
 const LOCKFILE_NAMES: &[&str] = &[
@@ -103,10 +103,20 @@ fn runner_paths(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
 impl RunnerSupport {
     /// Collect the runner configs, setup files and test alias files of the
     /// project and every module that they import.
-    pub(super) fn collect(input: &super::AffectedTestsInput<'_>) -> Self {
+    pub(super) fn collect(
+        input: &super::AffectedTestsInput<'_>,
+        ids_by_path: &FxHashMap<&Path, FileId>,
+        tests: &FxHashSet<FileId>,
+    ) -> Self {
         let graph = input.graph;
         let root = input.root;
-        let setup_paths = runner_paths(root, input.setup_files);
+        let mut setup_paths = runner_paths(root, input.setup_files);
+        setup_paths.retain(|path| {
+            !input.ordered_files.contains(path)
+                || ids_by_path
+                    .get(path.as_path())
+                    .is_none_or(|id| !tests.contains(id))
+        });
         let alias_paths = runner_paths(root, input.test_alias_files);
         let mut setup_seeds = Vec::new();
         let mut alias_seeds = Vec::new();
@@ -119,9 +129,13 @@ impl RunnerSupport {
             }
         }
         for entry in input.entry_points {
-            let Some(id) = support_entry(graph, entry) else {
+            let Some(&id) = ids_by_path.get(entry.path.as_path()) else {
                 continue;
             };
+            if !is_runner_entry(entry) || tests.contains(&id) || !graph.importers_of(id).is_empty()
+            {
+                continue;
+            }
             // The runner config names an alias target itself. That is better
             // evidence than a path such as `test/mock-config.ts`.
             if alias_seeds.contains(&id) {
@@ -157,31 +171,13 @@ impl RunnerSupport {
     }
 }
 
-/// The module id of a support entry point: an entry point of a unit test
-/// runner plugin or of a test script, with no test-file marker in its name,
-/// that no module imports. A config, a setup file or a preload has this
-/// shape. A test helper has importers, so it is not a support entry.
-fn support_entry(graph: &ModuleGraph, entry: &EntryPoint) -> Option<FileId> {
-    let from_runner = match &entry.source {
+/// A runner or a test script can name tests, setup files and configs.
+pub(super) fn is_runner_entry(entry: &EntryPoint) -> bool {
+    match &entry.source {
         EntryPointSource::Plugin { name } => RUNNER_PLUGINS.contains(&name.as_str()),
         EntryPointSource::PackageJsonScript { script } => script.contains("test"),
         _ => false,
-    };
-    if !from_runner {
-        return None;
     }
-    let name = entry.path.file_name()?.to_str()?.to_ascii_lowercase();
-    if crate::runner_entry::has_test_file_marker(&name) {
-        return None;
-    }
-    let module = graph
-        .modules()
-        .iter()
-        .find(|module| module.path == entry.path)?;
-    graph
-        .importers_of(module.file_id)
-        .is_empty()
-        .then_some(module.file_id)
 }
 
 /// The modules that `seeds` import, directly or through other modules, the
@@ -319,7 +315,7 @@ fn normalize(path: &Path) -> PathBuf {
 pub(super) fn is_e2e_spec(
     entry_points: &[&EntryPoint],
     path: &Path,
-    imports: Option<&[String]>,
+    module: Option<&crate::source::ModuleInfo>,
 ) -> bool {
     let declared = entry_points.iter().any(|entry| {
         matches!(&entry.source, EntryPointSource::Plugin { name } if E2E_PLUGINS.contains(&name.as_str()))
@@ -335,10 +331,11 @@ pub(super) fn is_e2e_spec(
         })
     });
     in_e2e_dir
-        || imports.is_some_and(|imports| {
-            imports
+        || module.is_some_and(|module| {
+            module
+                .imports
                 .iter()
-                .any(|source| E2E_PACKAGES.contains(&source.as_str()))
+                .any(|import| E2E_PACKAGES.contains(&import.source.as_str()))
         })
 }
 

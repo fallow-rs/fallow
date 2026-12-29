@@ -9,6 +9,7 @@
 //! `full_run_required`.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fallow_config::WorkspaceInfo;
 use fallow_graph::graph::ModuleGraph;
@@ -20,6 +21,10 @@ use fallow_types::discover::{EntryPoint, EntryPointSource, FileId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::session::AnalysisSession;
+use crate::source::ModuleInfo;
+
+#[path = "affected_tests_content.rs"]
+mod content;
 
 #[path = "affected_tests_support.rs"]
 mod support;
@@ -41,12 +46,13 @@ struct AffectedTestsInput<'a> {
     /// The setup and preload files of the test runners, absolute or relative
     /// to `root`, with or without an extension.
     setup_files: &'a [PathBuf],
+    /// Mocha loads these files first. Each can hold tests or setup code.
+    ordered_files: &'a FxHashSet<PathBuf>,
     /// The source files that a test runner alias names as its replacement, in
     /// the same form as `setup_files`.
     test_alias_files: &'a [PathBuf],
-    /// The import specifiers of each module, when the analysis kept the
-    /// parsed modules.
-    imports: &'a FxHashMap<FileId, Vec<String>>,
+    /// Calls and imports of the test entries.
+    modules: &'a FxHashMap<FileId, &'a ModuleInfo>,
     /// Files that hold an import that does not resolve.
     unresolved_import_files: &'a FxHashSet<PathBuf>,
     /// The test entry patterns that a test runner reads, when the plugin
@@ -89,35 +95,28 @@ pub fn affected_tests_for_session(
     session: &AnalysisSession,
     request: &AffectedTestsRequest<'_>,
 ) -> crate::EngineResult<AffectedTests> {
-    let artifacts = session.analyze_dead_code_with_shared_artifacts(false, true)?;
+    let parsed = session.parse_dead_code_modules(false);
+    let artifacts = session.analyze_dead_code_with_shared_modules(Arc::clone(&parsed.modules))?;
     let graph = artifacts
         .graph
         .as_ref()
         .ok_or_else(|| crate::EngineError::new("affected tests require a retained module graph"))?;
     let inventory = crate::list_inventory::collect_listing_inventory(session, true)
         .map_err(|error| crate::EngineError::new(error.message()))?;
-    let mut setup_files = inventory.plugins.backend().setup_files();
+    let graph = graph.as_graph();
+    let modules = parsed
+        .modules
+        .iter()
+        .filter(|module| graph.test_entry_points.contains(&module.file_id))
+        .map(|module| (module.file_id, module))
+        .collect();
+    let plugins = inventory.plugins.backend();
+    let mut setup_files = plugins.setup_files();
     setup_files.extend(crate::core_backend::bun_preload_files(session.root()));
     for workspace in session.workspaces() {
         setup_files.extend(crate::core_backend::bun_preload_files(&workspace.root));
     }
-    let imports: FxHashMap<FileId, Vec<String>> = artifacts
-        .modules
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .map(|module| {
-            (
-                module.file_id,
-                module
-                    .imports
-                    .iter()
-                    .map(|import| import.source.clone())
-                    .collect(),
-            )
-        })
-        .collect();
-    let test_includes = inventory.plugins.backend().test_includes();
+    let test_includes = plugins.test_includes();
     let unresolved_import_files: FxHashSet<PathBuf> = artifacts
         .results
         .unresolved_imports
@@ -135,12 +134,13 @@ pub fn affected_tests_for_session(
     Ok(affected_tests_listing(&AffectedTestsInput {
         root: session.root(),
         max_file_size_bytes: session.config().max_file_size_bytes,
-        graph: graph.as_graph(),
+        graph,
         entry_points: inventory.entry_points.as_deref().unwrap_or_default(),
         changed: request.changed,
         setup_files: &setup_files,
-        test_alias_files: &inventory.plugins.backend().test_alias_files(),
-        imports: &imports,
+        ordered_files: &plugins.mocha_ordered_files(session.root()),
+        test_alias_files: &plugins.test_alias_files(),
+        modules: &modules,
         unresolved_import_files: &unresolved_import_files,
         test_includes: Some(&test_includes),
         base: request.base,
@@ -159,8 +159,9 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
         .map(|module| (module.path.as_path(), module.file_id))
         .collect();
     let sources = entry_sources(input.entry_points);
-    let support = RunnerSupport::collect(input);
-    let (runner_tests, e2e_spec_count) = runner_tests(input, &support);
+    let (mut runner_tests, e2e_spec_count) = runner_tests(input);
+    let support = RunnerSupport::collect(input, &ids_by_path, &runner_tests);
+    runner_tests.retain(|id| !support.covers(*id));
 
     // A changed file outside the root, such as a sibling package of the git
     // repository, is not part of this project.
@@ -249,13 +250,9 @@ fn affected_tests_listing(input: &AffectedTestsInput<'_>) -> AffectedTests {
     }
 }
 
-/// The test entry points that a test runner runs, without end-to-end specs
-/// and without the setup files of the runners, and the number of end-to-end
-/// specs.
-fn runner_tests(
-    input: &AffectedTestsInput<'_>,
-    support: &RunnerSupport,
-) -> (FxHashSet<FileId>, usize) {
+/// Collect the unit tests before the listing removes setup files and their imports.
+/// Count end-to-end tests separately.
+fn runner_tests(input: &AffectedTestsInput<'_>) -> (FxHashSet<FileId>, usize) {
     let graph = input.graph;
     let mut entries_by_path: FxHashMap<&Path, Vec<&EntryPoint>> = FxHashMap::default();
     for entry in input.entry_points {
@@ -273,24 +270,32 @@ fn runner_tests(
         let declared = entries_by_path
             .get(module.path.as_path())
             .map_or(&[][..], Vec::as_slice);
-        if support::is_e2e_spec(
-            declared,
-            &module.path,
-            input.imports.get(&entry).map(Vec::as_slice),
-        ) {
+        let parsed = input.modules.get(&entry).copied();
+        if support::is_e2e_spec(declared, &module.path, parsed) {
             e2e_spec_count += 1;
             continue;
         }
-        if !support.covers(entry)
-            && crate::runner_entry::runner_runs_test_entry(
-                graph,
-                input.root,
-                input.test_includes,
-                entry,
-            )
-        {
-            runner_tests.insert(entry);
+        if !crate::runner_entry::runner_runs_test_entry(
+            graph,
+            input.root,
+            input.test_includes,
+            entry,
+        ) {
+            continue;
         }
+        let name = module
+            .path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let needs_registration = input.ordered_files.contains(&module.path)
+            || (!crate::runner_entry::has_test_file_marker(&name)
+                && declared.iter().any(|entry| support::is_runner_entry(entry)));
+        if needs_registration && !parsed.is_some_and(content::declares_tests) {
+            continue;
+        }
+        runner_tests.insert(entry);
     }
     (runner_tests, e2e_spec_count)
 }

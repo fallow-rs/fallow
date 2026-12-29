@@ -812,6 +812,30 @@ impl BackendAggregatedPluginResult {
             .collect()
     }
 
+    /// Mocha loads ordered files before the other tests. A literal entry
+    /// that also has a setup role can declare tests of its own.
+    pub(crate) fn mocha_ordered_files(&self, root: &Path) -> FxHashSet<PathBuf> {
+        let entries: FxHashSet<_> = self
+            .inner
+            .entry_patterns
+            .iter()
+            .filter(|(_, plugin)| plugin == "mocha")
+            .map(|(rule, _)| rule.pattern.as_str())
+            .collect();
+        self.inner
+            .setup_files
+            .iter()
+            .filter(|(path, plugin)| {
+                plugin == "mocha"
+                    && entries.contains(
+                        globset::escape(&crate::module_graph::relative_key_path(path, root))
+                            .as_str(),
+                    )
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     /// The source files that a test runner alias names as its replacement,
     /// absolute or relative to the root.
     pub fn test_alias_files(&self) -> Vec<PathBuf> {

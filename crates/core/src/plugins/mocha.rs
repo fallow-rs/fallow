@@ -13,7 +13,7 @@ use super::config_modules::{node_option_modules, package_dir, read_data_config};
 use super::config_parser::{self, ParsedConfigAst};
 use super::module_request::{
     has_glob_syntax, has_source_extension, is_local_module_specifier, names_project_file,
-    push_local_module,
+    push_local_module, resolve_local_module,
 };
 use super::{PathRule, Plugin, PluginResult};
 
@@ -121,7 +121,16 @@ fn resolve_mocha_config(ast: &ParsedConfigAst<'_, '_>, root: &Path, dir: &Path) 
             let pattern = config_parser::pattern_from_root(dir, root, &normalized);
             result.entry_patterns.push(PathRule::from_extglob(&pattern));
         } else {
-            push_local_module(&mut result, dir, &normalized);
+            // Mocha loads ordered files before the rest of the suite. They
+            // can declare tests or install hooks for every test.
+            let path = resolve_local_module(dir, &normalized);
+            if let Ok(relative) = path.strip_prefix(root) {
+                let pattern = globset::escape(&config_parser::path_to_config_string(relative));
+                result.entry_patterns.push(PathRule::new(pattern));
+            }
+            if !result.setup_files.contains(&path) {
+                result.setup_files.push(path);
+            }
         }
     }
 
@@ -341,6 +350,21 @@ mod tests {
             ),
             ["ts-node", "tsx"]
         );
+    }
+
+    #[test]
+    fn ordered_files_and_test_patterns_select_entries_but_required_modules_do_not() {
+        let result = resolve(
+            "/project/.mocharc.json",
+            r#"{"file":"./checks/first.js","spec":["checks/unit/*.js","checks/last.js"],
+                "ignore":"checks/unit/skip.js","require":"./checks/hooks.js"}"#,
+        );
+        for path in ["checks/first.js", "checks/unit/math.js", "checks/last.js"] {
+            assert!(super::super::entry_rules_match(&result, path), "{path}");
+        }
+        for path in ["checks/unit/skip.js", "checks/hooks.js"] {
+            assert!(!super::super::entry_rules_match(&result, path), "{path}");
+        }
     }
 
     #[test]
