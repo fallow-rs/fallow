@@ -1,6 +1,6 @@
 # `migrate`: Config Migration
 
-Migrates configuration from knip and/or jscpd to fallow. Auto-detects config files.
+Convert Knip, jscpd and Stylelint settings to a fallow config.
 
 ## Flags
 
@@ -16,12 +16,19 @@ Common global flags for this command: [`--root`](global-flags.md), [`--config`](
 <!-- generated:flags:migrate:end -->
 Without `--jsonc` or `--toml`, fallow auto-mirrors the source extension: a `knip.jsonc` migration writes `.fallowrc.jsonc`, a `knip.json` migration writes `.fallowrc.json`.
 
-## Detected Source Configs
+## Detected source configs
 
-- `knip.json`, `knip.jsonc`, `.knip.json`, `.knip.jsonc`
-- `package.json` embedded `knip` field
-- `.jscpd.json`
-- `package.json` embedded `jscpd` field
+Fallow reads the first file it can parse for each tool. It checks the files in the order below.
+
+- Knip uses `knip.json`, `knip.jsonc`, `.knip.json` or `.knip.jsonc`.
+- jscpd uses `.jscpd.json`.
+- Stylelint uses `.stylelintrc` (JSON), `.stylelintrc.json`, `.stylelintrc.jsonc`, `.stylelintrc.js`, `.stylelintrc.cjs`, `.stylelintrc.mjs`, `stylelint.config.js`, `stylelint.config.cjs` or `stylelint.config.mjs`. JavaScript must export a plain object. Fallow does not execute the file.
+
+Fallow combines the `knip` field in `package.json` with the Knip file. The file takes precedence for each top-level key. For jscpd and Stylelint, fallow uses the `jscpd` or `stylelint` field in `package.json` only if it cannot read a separate config file.
+
+A warning names each file that fallow cannot read. Convert a JavaScript or TypeScript Knip config to `knip.json`. Convert a TypeScript or YAML Stylelint config to `.stylelintrc.json`.
+
+Fallow still migrates other tools. If it cannot migrate any source, it exits with code 2. With `--from`, fallow reads only the file you specify.
 
 ## Examples
 
