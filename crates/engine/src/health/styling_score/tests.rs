@@ -36,6 +36,7 @@ fn clean_report() -> CssAnalyticsReport {
             ..CssAnalyticsSummary::default()
         },
         scoped_unused: Vec::new(),
+        unreferenced_custom_properties: Vec::new(),
         unreferenced_keyframes: Vec::new(),
         undefined_keyframes: Vec::new(),
         duplicate_declaration_blocks: Vec::new(),

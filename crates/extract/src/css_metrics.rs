@@ -9,6 +9,10 @@
 //! Sass syntax recovers into a partial, inaccurate result rather than failing).
 //! A hard parse failure yields `None`.
 
+pub use crate::css_property_reads::{
+    has_condition_property_syntax, preprocessor_custom_property_reads,
+};
+
 use cssparser::{Delimiter, Parser, ParserInput, parse_important, serialize_identifier};
 use lightningcss::declaration::DeclarationBlock;
 use lightningcss::printer::PrinterOptions;
@@ -152,7 +156,10 @@ fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
 
     // Pass 1: walk the rule tree for structural metrics + font-size / z-index
     // design tokens (these are top-level declaration properties).
-    let mut acc = Accumulator::default();
+    let mut acc = Accumulator {
+        source,
+        ..Accumulator::default()
+    };
     walk_rules(&stylesheet.rules.0, 0, &mut acc);
 
     // Pass 2: visit every color value (including colors nested inside shorthands
@@ -171,6 +178,9 @@ fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
         acc.container_style_property_reads.into_iter().collect();
     container_style_property_reads.sort_unstable();
     analytics.container_style_property_reads = container_style_property_reads;
+    let mut advisory_custom_property_reads = FxHashSet::default();
+    crate::css_property_reads::collect_conditions(source, &mut advisory_custom_property_reads);
+    analytics.advisory_custom_property_reads = sorted_vec(advisory_custom_property_reads);
     analytics.font_sizes = sorted_vec(acc.font_sizes);
     analytics.z_indexes = sorted_vec(acc.z_indexes);
     analytics.box_shadows = sorted_vec(acc.box_shadows);
@@ -194,7 +204,9 @@ fn css_analytics_unbounded(source: &str) -> Option<CssAnalytics> {
 /// Working accumulator threaded through the rule walk: the structural analytics
 /// plus the per-stylesheet sets of distinct `font-size` / `z-index` values.
 #[derive(Default)]
-struct Accumulator {
+struct Accumulator<'a> {
+    source: &'a str,
+    line_offsets: Option<Vec<u32>>,
     analytics: CssAnalytics,
     font_sizes: FxHashSet<String>,
     z_indexes: FxHashSet<String>,
@@ -994,7 +1006,22 @@ fn collect_custom_property_tokens(
     rule_line: u32,
 ) {
     if let CustomPropertyName::Custom(name) = &custom.name {
+        // Unescaped identifiers borrow the source. A decoded escape has no
+        // source slice, so use its containing rule as the location.
+        let line = acc
+            .source
+            .substr_range(name.0.as_ref())
+            .and_then(|span| u32::try_from(span.start).ok())
+            .map_or(rule_line, |offset| {
+                let offsets = acc
+                    .line_offsets
+                    .get_or_insert_with(|| fallow_types::extract::compute_line_offsets(acc.source));
+                fallow_types::extract::byte_offset_to_line_col(offsets, offset).0
+            });
         let name = name.0.to_string();
+        acc.analytics
+            .custom_property_locations
+            .push((name.clone(), line));
         acc.defined_custom_properties.insert(name.clone());
         if let Ok(rendered) = property.to_css_string(false, PrinterOptions::default())
             && let Some((_, value)) = rendered.split_once(':')

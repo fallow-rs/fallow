@@ -14689,6 +14689,11 @@ export interface CssAnalyticsReport {
 files: CssFileAnalytics[]
 summary: CssAnalyticsSummary
 /**
+ * Custom properties with no observed CSS reference, sorted by name.
+ * Dynamic or external consumers can still read them.
+ */
+unreferenced_custom_properties?: UnreferencedCustomProperty[]
+/**
  * Vue SFCs whose `<style scoped>` defines classes used nowhere else in the
  * component (cleanup candidates).
  */
@@ -15212,29 +15217,34 @@ font_size_units_used: number
 notable_truncated_files: number
 }
 /**
- * A Vue SFC's `<style scoped>` classes that appear nowhere else in the
- * component (cleanup candidates).
+ * A custom property to review across themes. This does not affect the grade.
  */
-export interface ScopedUnusedClasses {
+export interface UnreferencedCustomProperty {
 /**
- * Project-root-relative, forward-slash path to the SFC.
+ * Case-sensitive CSS name including the leading dashes.
+ */
+name: string
+/**
+ * Distinct declaration sites sorted by path and line.
+ */
+declarations: CssPropertyLocation[]
+/**
+ * Read-only checks before removing the property.
+ */
+actions: CssCandidateAction[]
+}
+/**
+ * A location defining a CSS custom property.
+ */
+export interface CssPropertyLocation {
+/**
+ * Project-relative stylesheet path with forward slashes.
  */
 path: string
 /**
- * 1-based line of the first definition of one of the classes. A report
- * saved before the field existed reads as `0`.
+ * One-based declaration line. Decoded escapes and generated CSS can use the enclosing rule line.
  */
-line?: number
-/**
- * The scoped class names with no use elsewhere in the component, sorted.
- */
-classes: string[]
-/**
- * Read-only verification step(s) an agent can run before removing the
- * candidate. Always at least one entry, so consumers can iterate
- * `actions` uniformly across every finding type.
- */
-actions: CssCandidateAction[]
+line: number
 }
 /**
  * A read-only verification step attached to a CSS cleanup candidate.
@@ -15264,6 +15274,31 @@ description: string
  * single search cannot probe), in which case `description` is the guide.
  */
 command?: (string | null)
+}
+/**
+ * A Vue SFC's `<style scoped>` classes that appear nowhere else in the
+ * component (cleanup candidates).
+ */
+export interface ScopedUnusedClasses {
+/**
+ * Project-root-relative, forward-slash path to the SFC.
+ */
+path: string
+/**
+ * 1-based line of the first definition of one of the classes. A report
+ * saved before the field existed reads as `0`.
+ */
+line?: number
+/**
+ * The scoped class names with no use elsewhere in the component, sorted.
+ */
+classes: string[]
+/**
+ * Read-only verification step(s) an agent can run before removing the
+ * candidate. Always at least one entry, so consumers can iterate
+ * `actions` uniformly across every finding type.
+ */
+actions: CssCandidateAction[]
 }
 /**
  * A `@keyframes` defined in a stylesheet but referenced by no animation in any

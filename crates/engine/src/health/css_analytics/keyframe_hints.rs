@@ -38,7 +38,7 @@ pub(super) fn preprocessor_keyframe_hints(source: &str) -> KeyframeHints {
     // One entry per open `{` block: the parameters of a mixin definition, or
     // an empty list for any other block.
     let mut scopes: Vec<Vec<String>> = Vec::new();
-    let source = blank_comments(source, BlockComments::Blank);
+    let source = blank_comments(source);
     for (statement, terminator) in statements(&source) {
         let statement = statement.trim();
         match terminator {
@@ -84,21 +84,12 @@ fn scan_declaration(statement: &str, scopes: &[Vec<String>], hints: &mut Keyfram
     }
 }
 
-/// What [`blank_comments`] does with a `/* */` block comment.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum BlockComments {
-    Blank,
-    Keep,
-}
-
-/// Replace each `//` line comment, and each block comment when `block` is
-/// [`BlockComments::Blank`], with spaces. Offsets and newlines stay, so line
-/// numbers do not change. As in Sass, a `//` inside a quoted string or an
-/// unquoted `url(//host/x)` is no comment. A `//` after a `:`, as in
-/// `https://`, is no comment either. A `//` inside other parentheses, such as
-/// a multi-line map, is a comment. A kept block comment is still skipped, so a
-/// quote inside it does not open a string.
-pub(super) fn blank_comments(source: &str, block: BlockComments) -> String {
+/// Replace each `//` line comment and `/* */` block comment with spaces.
+/// Offsets and newlines stay, so line numbers do not change. As in Sass, a `//`
+/// inside a quoted string or an unquoted `url(//host/x)` is no comment. A `//`
+/// after a `:`, as in `https://`, is no comment either. A `//` inside other
+/// parentheses, such as a multi-line map, is a comment.
+pub(super) fn blank_comments(source: &str) -> String {
     let mut bytes = source.as_bytes().to_vec();
     let mut i = 0;
     while i < bytes.len() {
@@ -107,14 +98,7 @@ pub(super) fn blank_comments(source: &str, block: BlockComments) -> String {
                 i = skip_string(&bytes, i + 1, quote);
                 continue;
             }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                let end = skip_block_comment(&bytes, i + 2);
-                if block == BlockComments::Keep {
-                    i = end;
-                    continue;
-                }
-                end
-            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => skip_block_comment(&bytes, i + 2),
             b'/' if bytes.get(i + 1) == Some(&b'/') && (i == 0 || bytes[i - 1] != b':') => {
                 line_end(&bytes, i)
             }
@@ -127,16 +111,47 @@ pub(super) fn blank_comments(source: &str, block: BlockComments) -> String {
                 continue;
             }
         };
-        for byte in &mut bytes[i..end] {
-            if *byte != b'\n' {
-                *byte = b' ';
-            }
-        }
+        blank_preserving_newlines(&mut bytes[i..end]);
         i = end;
     }
     // Each blanked range starts and ends at an ASCII byte, so the bytes stay
     // valid UTF-8.
     String::from_utf8(bytes).unwrap_or_else(|_| source.to_owned())
+}
+
+/// Replace quoted strings (except Less `~"..."` / `~'...'` escapes) and
+/// unquoted `url(...)` bodies with spaces, preserving newlines and offsets.
+pub(super) fn blank_strings_and_urls(source: &str) -> String {
+    let mut bytes = source.as_bytes().to_vec();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            quote @ (b'"' | b'\'') => {
+                let end = skip_string(&bytes, i + 1, quote);
+                if i == 0 || bytes[i - 1] != b'~' {
+                    blank_preserving_newlines(&mut bytes[i..end]);
+                }
+                i = end;
+            }
+            b'(' if opens_url(&bytes, i) => {
+                let end = skip_unquoted_url(&bytes, i + 1);
+                blank_preserving_newlines(&mut bytes[i + 1..end]);
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    // Each blanked range starts and ends at an ASCII byte, so the bytes stay
+    // valid UTF-8.
+    String::from_utf8(bytes).unwrap_or_else(|_| source.to_owned())
+}
+
+fn blank_preserving_newlines(slice: &mut [u8]) {
+    for byte in slice {
+        if *byte != b'\n' {
+            *byte = b' ';
+        }
+    }
 }
 
 /// Split a comment-free source into statements that end at `;`, `{` or `}`.

@@ -20,6 +20,7 @@ pub(super) mod duplication;
 mod duplication_range_markers;
 pub(super) mod health;
 mod health_crap_notes;
+mod health_custom_properties;
 mod health_hotspots;
 mod health_large_functions;
 mod health_mocked_seams;

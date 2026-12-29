@@ -2,7 +2,7 @@ use fallow_extract::css_metrics::{
     MAX_DECLARATION_BLOCKS, MAX_NOTABLE_RULES, MAX_RAW_STYLE_VALUES,
 };
 
-use super::keyframe_hints::{BlockComments, blank_comments};
+use super::keyframe_hints::blank_comments;
 
 /// Upper bound on a compiled (flat) parent selector. Each `&` copies the whole
 /// parent, so repeated `& &` nesting doubles it per level; past this size the
@@ -31,7 +31,7 @@ pub(super) struct PreprocessorLowering {
 /// descendant `&`. The layers are analysed separately and merged with
 /// [`merge_css_analytics`].
 pub(super) fn lower_preprocessor_stylesheet(source: &str) -> PreprocessorLowering {
-    let clean = blank_comments(source, BlockComments::Keep);
+    let clean = blank_comments(source);
     let mut out = LayeredWriter::new(&clean);
     let context = RenderContext {
         layer: 0,
@@ -116,6 +116,8 @@ pub(super) fn merge_css_analytics(
         line_heights,
         raw_style_values,
         custom_property_definitions,
+        custom_property_locations,
+        advisory_custom_property_reads,
         defined_custom_properties,
         referenced_custom_properties,
         container_style_property_reads,
@@ -148,6 +150,12 @@ pub(super) fn merge_css_analytics(
     union_sorted(&mut into.border_radii, border_radii);
     union_sorted(&mut into.line_heights, line_heights);
     merge_raw_style_values(&mut into.raw_style_values, raw_style_values);
+    into.custom_property_locations
+        .extend(custom_property_locations);
+    union_sorted(
+        &mut into.advisory_custom_property_reads,
+        advisory_custom_property_reads,
+    );
     into.custom_property_definitions
         .extend(custom_property_definitions);
     union_sorted(
@@ -831,6 +839,15 @@ fn render_preprocessor_body<'a>(
             _ => i += 1,
         }
     }
+    if statement_start < body_end {
+        let statement = source[statement_start..body_end].trim();
+        if let Some(declaration) = normalize_preprocessor_declaration(statement) {
+            declarations.push((
+                trimmed_start_offset(source, statement_start, body_end),
+                declaration,
+            ));
+        }
+    }
     let first_child_offset = children
         .first()
         .map_or(usize::MAX, |child| child.prelude_offset);
@@ -878,7 +895,7 @@ fn normalize_preprocessor_declaration(statement: &str) -> Option<String> {
     {
         return None;
     }
-    let (property, value) = statement.split_once(':')?;
+    let (property, value) = split_unescaped_colon(statement)?;
     let property = property.trim();
     let value = value.trim();
     if property.is_empty() || value.is_empty() || property.starts_with('@') {
@@ -888,6 +905,26 @@ fn normalize_preprocessor_declaration(statement: &str) -> Option<String> {
         "{property}: {};",
         normalize_preprocessor_value(value)
     ))
+}
+
+/// Split `property: value` at the first unescaped `:`, so escaped CSS names
+/// such as `--foo\:bar: 1px` stay intact.
+fn split_unescaped_colon(statement: &str) -> Option<(&str, &str)> {
+    let bytes = statement.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if let Some(ch) = statement[i..].chars().next() {
+                    i += ch.len_utf8();
+                }
+            }
+            b':' => return Some((&statement[..i], &statement[i + 1..])),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn normalize_preprocessor_value(value: &str) -> String {
@@ -977,8 +1014,28 @@ mod tests {
         let source = "/* Don't edit */\n.x { color: red; } // drop me\n/* it's // here */ .y { color: blue; }\n";
         let layer = main_layer(source);
         assert!(!layer.contains("drop me"), "{layer}");
+        assert!(layer.contains("color: red"), "{layer}");
         assert!(layer.contains("color: blue"), "{layer}");
-        assert!(layer.contains("Don't edit"), "{layer}");
+        assert!(!layer.contains("Don't edit"), "{layer}");
+    }
+
+    #[test]
+    fn block_comment_with_semicolons_does_not_corrupt_neighboring_declarations() {
+        let top = "/* a: b; c: d; */\n.a { --live: 1px; }\n";
+        let top_analytics = lowered_analytics(top);
+        assert_eq!(top_analytics.defined_custom_properties, vec!["--live"]);
+
+        let inside =
+            ".a {\n  color: red;\n  /* color: blue; */\n  .b { width: 1px; --q: 1px; }\n}\n";
+        let inside_analytics = lowered_analytics(inside);
+        assert_eq!(inside_analytics.rule_count, 2);
+        assert_eq!(inside_analytics.total_declarations, 3);
+        assert_eq!(inside_analytics.defined_custom_properties, vec!["--q"]);
+
+        let trailing = ".a {\n  color: red;\n  /* width: 1px; --ghost: 2px */\n}\n.b { color: blue; --y: 1px; }\n";
+        let trailing_analytics = lowered_analytics(trailing);
+        assert_eq!(trailing_analytics.total_declarations, 3);
+        assert_eq!(trailing_analytics.defined_custom_properties, vec!["--y"]);
     }
 
     #[test]

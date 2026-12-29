@@ -425,12 +425,13 @@ pub use health_coverage_intelligence::{
 pub use health_css::{
     ConsumerKind, CssAnalyticsReport, CssAnalyticsSummary, CssBlockOccurrence, CssCandidateAction,
     CssCandidateActionType, CssDuplicateBlock, CssFileAnalytics, CssNotationConsistency,
-    CssNotationCount, CvaDuplicateVariantBlock, CvaVariantTokenDrift, NearDuplicateThemeToken,
-    NearestStylingToken, RawStyleValue, ScopedUnusedClasses, StylingAgentDisposition,
-    StylingFinding, StylingFindingConfidence, StylingFindingInternal, StylingFindingSeverity,
-    TOKEN_CONSUMER_SAMPLE_CAP, TailwindArbitraryValue, TokenConsumerLocation, TokenConsumers,
-    UndefinedKeyframes, UnreferencedCssClass, UnreferencedKeyframes, UnresolvedClassReference,
-    UnusedAtRule, UnusedAtRuleKind, UnusedFontFace, UnusedThemeToken,
+    CssNotationCount, CssPropertyLocation, CvaDuplicateVariantBlock, CvaVariantTokenDrift,
+    NearDuplicateThemeToken, NearestStylingToken, RawStyleValue, ScopedUnusedClasses,
+    StylingAgentDisposition, StylingFinding, StylingFindingConfidence, StylingFindingInternal,
+    StylingFindingSeverity, TOKEN_CONSUMER_SAMPLE_CAP, TailwindArbitraryValue,
+    TokenConsumerLocation, TokenConsumers, UndefinedKeyframes, UnreferencedCssClass,
+    UnreferencedCustomProperty, UnreferencedKeyframes, UnresolvedClassReference, UnusedAtRule,
+    UnusedAtRuleKind, UnusedFontFace, UnusedThemeToken,
 };
 pub use health_diagnostics::{
     FrameworkHealthDetector, FrameworkHealthDetectorStatus, FrameworkHealthDiagnostics,

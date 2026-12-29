@@ -515,3 +515,275 @@ fn the_first_use_in_a_changed_file_stays_the_location() {
         .collect();
     assert_eq!(paths, vec!["src/b.tsx"]);
 }
+
+#[test]
+fn custom_properties_group_theme_lines_after_project_wide_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let other = write_file(
+        root,
+        0,
+        "src/a.css",
+        "@property --used { syntax: \"*\"; inherits: false; } \
+         @property --supported { syntax: \"*\"; inherits: false; } \
+         @supports (color: var(--supported)) { .s { color: red; } } \
+         :root { --accent: red; --other: 1; color: var(--primary, var(--used)); }",
+    );
+    let changed = write_file(
+        root,
+        1,
+        "src/b.css",
+        ":root {\n --used: red;\n --accent: blue;\n --blank: ;\n --supported: green;\n}\n.dark { --accent: yellow; }",
+    );
+    let report = deep_report(root, &[other, changed.clone()], &changed);
+    // Nested var() fallbacks credit @property registrations; advisory-only
+    // @supports reads suppress inventory rows without changing registration metrics.
+    assert_eq!(report.summary.unused_property_registrations, 1);
+    let properties = report.unreferenced_custom_properties;
+    assert_eq!(
+        properties
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["--accent", "--blank"]
+    );
+    let sites: Vec<_> = properties[0]
+        .declarations
+        .iter()
+        .map(|d| (d.path.as_str(), d.line))
+        .collect();
+    assert_eq!(sites, [("src/b.css", 3), ("src/b.css", 7)]);
+    assert_eq!(properties[1].declarations[0].line, 4);
+}
+
+#[test]
+fn preprocessor_reads_and_lines_come_from_the_sass_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mixins = write_file(
+        root,
+        0,
+        "src/_mixins.scss",
+        "@mixin box { width: var(--mixin-read); }\n\
+         @function fn() { @return var(--fn-read); }\n\
+         $gap: var(--variable-read);\n\
+         $map: (k: var(--map-read));\n\
+         %holder { padding: var(--placeholder-read); }\n\
+         @if true { .ok { margin: var(--if-read); } }\n\
+         @mixin unquoted-url { background: url(//example.com/var(--url-var)); }\n\
+         // var(--spare)\n\
+         /* var(--block-commented) */\n",
+    );
+    let changed = write_file(
+        root,
+        1,
+        "src/a.scss",
+        ".a,\n\
+         .b {\n\
+           --mixin-read: 1px;\n\
+           --fn-read: 1px;\n\
+           --variable-read: 2px;\n\
+           --map-read: 2px;\n\
+           --placeholder-read: 2px;\n\
+           --if-read: 2px;\n\
+           &:hover { color: red; }\n\
+         \n\
+           --calc-read: 3px;\n\
+           --after-escaped-quote: 4px;\n\
+           --after-url-paren: 5px;\n\
+           --quoted-var: 6px;\n\
+           --url-var: 7px;\n\
+           --block-commented: 8px;\n\
+           --spare:\n\
+             9px;\n\
+           width: calc(#{$x} + var(--calc-read));\n\
+           content: \"a\\\"b\";\n\
+           height: var(--after-escaped-quote);\n\
+           background: url(\"https://example.com/a)b\");\n\
+           min-height: var(--after-url-paren);\n\
+           content: \"var(--quoted-var)\";\n\
+           background: url(\"https://example.com/var(--url-var)\");\n\
+           --no-semi: 10px\n\
+         }\n",
+    );
+    let report = deep_report(root, &[mixins, changed.clone()], &changed);
+    let rows: Vec<_> = report
+        .unreferenced_custom_properties
+        .iter()
+        .map(|p| (p.name.as_str(), p.declarations[0].line))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("--block-commented", 16),
+            ("--no-semi", 26),
+            ("--quoted-var", 14),
+            ("--spare", 17),
+            ("--url-var", 15),
+        ]
+    );
+}
+
+#[test]
+fn preprocessor_less_reads_escaped_names_and_nested_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let less_vars = write_file(
+        root,
+        0,
+        "src/vars.less",
+        "@gap: var(--less-var-read);\n\
+         .mix(@v: var(--less-param-read)) {\n\
+           color: @v;\n\
+           border-color: var(--foo\\:bar);\n\
+         }\n",
+    );
+    let changed = write_file(
+        root,
+        1,
+        "src/a.less",
+        ".card {\n\
+           --less-var-read: 1px;\n\
+           --less-param-read: 2px;\n\
+           --less-escaped-read: 3px;\n\
+           --foo\\:bar: 4px;\n\
+           &[data-x~=\"var(--attr-quoted)\"] { color: red; }\n\
+           --attr-quoted: 5px;\n\
+           --unreferenced-escaped\\:prop: 6px;\n\
+           height: ~\"calc(100% - var(--less-escaped-read))\";\n\
+         }\n",
+    );
+    let report = deep_report(root, &[less_vars, changed.clone()], &changed);
+    let rows: Vec<_> = report
+        .unreferenced_custom_properties
+        .iter()
+        .map(|p| (p.name.as_str(), p.declarations[0].line))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("--attr-quoted", 7),
+            // Decoded escape falls back to the enclosing rule line.
+            ("--unreferenced-escaped:prop", 1),
+        ]
+    );
+}
+
+#[test]
+fn preprocessor_block_comments_and_interpolated_var_prefixes_stay_accurate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let loops = write_file(
+        root,
+        0,
+        "src/_loops.scss",
+        "@each $c in (red, blue) { .t-#{$c} { color: var(--color-#{$c}); } }\n",
+    );
+    let less_loops = write_file(
+        root,
+        1,
+        "src/loops.less",
+        ".sized { width: ~\"var(--size-@{s})\"; }\n",
+    );
+    let changed = write_file(
+        root,
+        2,
+        "src/theme.scss",
+        ":root {\n\
+           /* --old: red; */\n\
+           --fg: red;\n\
+           --color-red: red;\n\
+           --size-sm: 4px;\n\
+           --spare: 8px;\n\
+           /* width: 1px; --ghost: 2px */\n\
+         }\n\
+         .btn { color: var(--fg); }\n",
+    );
+    let report = deep_report(root, &[loops, less_loops, changed.clone()], &changed);
+    assert_eq!(report.summary.custom_properties_undefined, 0);
+    assert_eq!(report.summary.empty_rules, 0);
+    let rows: Vec<_> = report
+        .unreferenced_custom_properties
+        .iter()
+        .map(|p| (p.name.as_str(), p.declarations[0].line))
+        .collect();
+    assert_eq!(rows, [("--spare", 6)]);
+}
+
+#[test]
+fn partial_scans_keep_the_local_count_but_do_not_suggest_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let config = config_at(root);
+    let sheet = write_file(root, 0, "tokens/vars.css", ":root { --ink: blue; }");
+    let consumer = write_file(root, 1, "app/a.css", "a { color: var(--ink); }");
+    let changed = std::iter::once(sheet.path.clone()).collect();
+    let scope = crate::workspace_scope::WorkspaceScope::with_root(None, Some(&root.join("tokens")));
+    let files = [sheet, consumer];
+    for (changed_files, ws_roots) in [(Some(&changed), None), (None, scope.as_ref())] {
+        let report = compute_css_analytics_report(
+            &files,
+            &[],
+            HealthScanCtx {
+                config: &config,
+                ignore_set: &globset::GlobSet::empty(),
+                changed_files,
+                output_changed_files: None,
+                ws_roots,
+            },
+        )
+        .unwrap()
+        .report;
+        assert_eq!(report.summary.custom_properties_unreferenced, 1);
+        assert!(report.unreferenced_custom_properties.is_empty());
+    }
+}
+
+#[test]
+fn literal_reads_survive_preprocessor_lowering_and_style_queries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sheet = write_file(
+        root,
+        0,
+        "src/tokens.css",
+        ":root { --Ink: red; --ink: blue; --size: 1px; --gap: 0; --flag: on; --tone: dark;\
+                  --check: red; --bg: black; --text: 1rem; --inline: x; --post: 1; }",
+    );
+    let files = [
+        sheet.clone(),
+        write_file(
+            root,
+            1,
+            "src/a.scss",
+            "$c: vAr(--Ink); .a { @include f(var(--size)); } // var(--ink)",
+        ),
+        write_file(root, 2, "src/b.less", ".b { .m(var(--gap)); }"),
+        write_file(
+            root,
+            3,
+            "src/c.vue",
+            "<style lang='postcss'>.c { margin: var(--post); }</style>",
+        ),
+        write_file(
+            root,
+            4,
+            "src/d.css",
+            r#"
+          @container style(--flag) { .a { color: red; } }
+          @supports (color: var(--check)) { .b { width: auto; } }
+          .d { color: if(style(--tone: dark): red; else: blue);
+               @apply bg-(--bg) text-(length:--text); content: "var(--ink)"; }
+          @container style(--inline: --ink) { .e { width: auto; } }
+        "#,
+        ),
+    ];
+    let report = deep_report(root, &files, &sheet);
+    let names: Vec<_> = report
+        .unreferenced_custom_properties
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["--ink"]);
+    assert_eq!(report.summary.custom_properties_unreferenced, 1);
+}
