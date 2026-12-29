@@ -83,11 +83,20 @@ fn health_signal_count(results: &AnalysisResults) -> usize {
 }
 
 fn push_markdown_sections(out: &mut String, results: &AnalysisResults, root: &Path) {
+    let report = crate::ReportFindings::new(results, root);
+    let results = report.details();
     push_markdown_primary_sections(out, results, root);
     push_markdown_import_sections(out, results, root);
     push_markdown_dependency_detail_sections(out, results, root);
     push_markdown_graph_sections(out, results, &|path| markdown_relative_path(path, root));
     push_markdown_catalog_sections(out, results, &|path| markdown_relative_path(path, root));
+    if !report.generated.is_empty() {
+        out.push_str("### Generated files\n\n");
+        for (path, counts) in report.generated {
+            let _ = writeln!(out, "- {} ({counts})", markdown_code_span(&path));
+        }
+        out.push_str("\nUse `--format json` for individual findings.\n\n");
+    }
 }
 
 fn markdown_relative_path(path: &Path, root: &Path) -> String {

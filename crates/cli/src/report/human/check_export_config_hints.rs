@@ -1,4 +1,4 @@
-//! The hints at the end of the "Unused exports" section.
+//! Config hints for unused exports and summaries of generated files.
 //!
 //! The engine adds an `add-to-config` action to each unused export in a
 //! generated file or in a shadcn/ui folder. A group of at least
@@ -36,31 +36,54 @@ pub(in crate::report::human) fn finish_section(
     }
 }
 
-/// The hint of each group with enough findings: generated files first, then
-/// each shadcn/ui folder in path order.
-fn config_hints(exports: &[UnusedExportFinding]) -> Vec<String> {
+pub(in crate::report::human) fn push_generated(
+    lines: &mut Vec<String>,
+    rows: Vec<(String, String)>,
+    exports: &[UnusedExportFinding],
+    top: Option<usize>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    super::super::push_category_header(lines, "Generated files");
+    let limit = top.unwrap_or(rows.len());
+    let remaining = rows.len().saturating_sub(limit);
+    for (path, counts) in rows.into_iter().take(limit) {
+        lines.push(format!("  {} ({counts})", super::super::format_path(&path)));
+    }
+    if remaining > 0 {
+        lines.push(format!("  ... and {remaining} more"));
+    }
+    lines.push(format!(
+        "  {}",
+        "Use --format json for individual findings.".dimmed()
+    ));
     let mut generated_files: BTreeSet<&str> = BTreeSet::new();
     let mut generated_findings = 0_usize;
-    let mut ui_folders: Vec<(&str, usize)> = Vec::new();
-    for finding in exports {
-        let Some((description, file)) = ignore_exports_rule(finding) else {
-            continue;
-        };
+    for (description, file) in exports.iter().filter_map(ignore_exports_rule) {
         if description == GENERATED_FILE_EXPORTS_HINT {
             generated_files.insert(file);
             generated_findings += 1;
-        } else if description == UI_FOLDER_EXPORTS_HINT {
+        }
+    }
+    if generated_findings >= MIN_FINDINGS {
+        let hint = generated_hint(generated_findings, &generated_files);
+        lines.push(format!("  {}", hint.dimmed()));
+    }
+    lines.push(String::new());
+}
+
+fn config_hints(exports: &[UnusedExportFinding]) -> Vec<String> {
+    let mut ui_folders: Vec<(&str, usize)> = Vec::new();
+    for (description, file) in exports.iter().filter_map(ignore_exports_rule) {
+        if description == UI_FOLDER_EXPORTS_HINT {
             match ui_folders.iter_mut().find(|(pattern, _)| *pattern == file) {
                 Some((_, count)) => *count += 1,
                 None => ui_folders.push((file, 1)),
             }
         }
     }
-
     let mut hints = Vec::new();
-    if generated_findings >= MIN_FINDINGS {
-        hints.push(generated_hint(generated_findings, &generated_files));
-    }
     ui_folders.sort_unstable();
     for (pattern, count) in ui_folders {
         if count >= MIN_FINDINGS {
@@ -94,6 +117,9 @@ fn generated_hint(findings: usize, files: &BTreeSet<&str>) -> String {
         "{findings} of these exports are in {count} generated {noun}. A generator writes generated code again, so `fallow fix` keeps it."
     );
     match shared_pattern(files) {
+        Some(_) if count == 1 => {
+            "The JSON report includes an `ignoreExports` entry for this file.".to_owned()
+        }
         Some(pattern) => format!(
             "{lead} To hide these findings, add to the fallow config: {entry}. Check that the pattern matches only generated files.",
             entry = ignore_exports_entry(&pattern),

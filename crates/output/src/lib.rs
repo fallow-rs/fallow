@@ -95,6 +95,7 @@ mod finding_contract;
 mod finding_id_query;
 mod fix;
 mod gate_outcomes;
+mod generated_files;
 pub mod grouped_output;
 mod health;
 mod health_actions;
@@ -395,6 +396,7 @@ pub use gate_outcomes::{
     GateOutcomes, GateStatus, duplication_threshold_outcome, error_severity_count,
     error_severity_outcome, health_findings_outcome, with_gate_outcome_names,
 };
+pub use generated_files::ReportFindings;
 pub use grouped_output::{ResultGroup, health_signal_header_part};
 pub use health::{
     HEALTH_SCHEMA_VERSION, HealthJsonOutputInput, HealthOutput, HealthOutputInput,

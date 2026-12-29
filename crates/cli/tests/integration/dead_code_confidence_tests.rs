@@ -169,3 +169,73 @@ fn a_low_confidence_finding_gives_the_exit_code_of_a_high_one() {
         );
     }
 }
+
+#[test]
+fn generated_files_have_one_row_per_file_after_handwritten_findings() {
+    let dir = project(&[]);
+    let root = dir.path();
+    write(
+        root,
+        "src/client.ts",
+        "// @generated\nexport const used = 1;\nexport const obsolete = 2, stale = 3, old = 4;\nexport type Payload = string;\n",
+    );
+    write(
+        root,
+        "src/orphan.ts",
+        "// DO NOT EDIT\nexport const orphan = 1;\n",
+    );
+    write(
+        root,
+        "src/options.ts",
+        "/* DO NOT EDIT */\nexport enum Options { Yes, No }\n",
+    );
+    write(
+        root,
+        "src/index.ts",
+        "import { used } from './client';\nimport { helper } from './plain';\n\
+         import { Options } from './options';\nconsole.log(used, helper, Options.Yes);\n",
+    );
+    write(
+        root,
+        "src/plain.ts",
+        "export const helper = 'DO NOT EDIT';\nexport const handwritten = 2;\n",
+    );
+
+    let json = dead_code(root, &[]);
+    let report = parse_analysis(&json);
+    assert_eq!(json.code, 1);
+    assert_eq!(report["unused_exports"].as_array().unwrap().len(), 4);
+    assert_eq!(report["unused_types"][0]["export_name"], "Payload");
+    assert_eq!(report["unused_enum_members"][0]["member_name"], "No");
+    assert_eq!(report["unused_files"][0]["path"], "src/orphan.ts");
+
+    for format in ["human", "markdown"] {
+        for grouping in [&[][..], &["--group-by", "directory"][..]] {
+            let mut args = vec!["--quiet", "--format", format];
+            args.extend(grouping);
+            let output = run_fallow_in_root("dead-code", root, &args);
+            assert_eq!(output.code, json.code, "{}", output.stderr);
+            let text = output.stdout.replace('\\', "/");
+            let (details, generated) = text
+                .split_once("Generated files")
+                .unwrap_or_else(|| panic!("{text}"));
+            assert!(details.contains("handwritten"), "{text}");
+            assert!(
+                !text.contains("obsolete") && !text.contains("Payload"),
+                "{text}"
+            );
+            for (file, counts) in [
+                ("src/client.ts", "3 unused-export, 1 unused-type"),
+                ("src/options.ts", "1 unused-enum-member"),
+                ("src/orphan.ts", "1 unused-file"),
+            ] {
+                assert_eq!(text.matches(file).count(), 1, "{text}");
+                let row = generated
+                    .lines()
+                    .find(|line| line.contains(file))
+                    .unwrap_or_else(|| panic!("{text}"));
+                assert!(row.contains(counts), "{row}");
+            }
+        }
+    }
+}

@@ -904,18 +904,22 @@ macro_rules! counted_analysis_result_fields {
 }
 
 trait FindingIgnorePolicy {
-    fn should_ignore(&self, predicate: &mut impl FnMut(&Path) -> bool) -> bool;
+    /// The one source file that owns a dead-code finding, if there is one.
+    fn single_source(&self) -> Option<&Path> {
+        None
+    }
+
+    fn should_ignore(&self, predicate: &mut impl FnMut(&Path) -> bool) -> bool {
+        self.single_source().is_some_and(predicate)
+    }
 }
 
 macro_rules! impl_single_source_dead_code {
     ($($finding:ty => $($field:ident).+),+ $(,)?) => {
         $(
             impl FindingIgnorePolicy for $finding {
-                fn should_ignore(
-                    &self,
-                    predicate: &mut impl FnMut(&Path) -> bool,
-                ) -> bool {
-                    predicate(&self.$($field).+)
+                fn single_source(&self) -> Option<&Path> {
+                    Some(&self.$($field).+)
                 }
             }
         )+
@@ -962,14 +966,7 @@ impl_single_source_dead_code! {
 macro_rules! impl_never_ignored_finding {
     ($($finding:ty),+ $(,)?) => {
         $(
-            impl FindingIgnorePolicy for $finding {
-                fn should_ignore(
-                    &self,
-                    _predicate: &mut impl FnMut(&Path) -> bool,
-                ) -> bool {
-                    false
-                }
-            }
+            impl FindingIgnorePolicy for $finding {}
         )+
     };
 }
@@ -1086,6 +1083,8 @@ macro_rules! counted_result_field_sum {
         0 $(+ ($results).$field.len())+
     };
 }
+#[path = "results_file_summary.rs"]
+mod file_summary;
 #[path = "results_key_findings.rs"]
 mod result_key_findings;
 
