@@ -60,8 +60,15 @@ pub fn compute_file_scores_and_churn<T>(
     let needs_churn = input.opts.flags.contains(HealthExecutionFlags::HOTSPOTS)
         || input.opts.flags.contains(HealthExecutionFlags::TARGETS);
     std::thread::scope(|s| {
-        let churn_handle =
-            needs_churn.then(|| s.spawn(|| hotspots::fetch_churn_data(input.opts, input.config)));
+        let churn_handle = needs_churn.then(|| {
+            s.spawn(|| {
+                hotspots::fetch_churn_data(
+                    input.opts,
+                    input.config,
+                    input.file_paths.values().map(|p| p.as_path()),
+                )
+            })
+        });
         let (before, precomputed_for_scores) = before_scores()?;
         let t = Instant::now();
         let score_result = if input
