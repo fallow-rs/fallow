@@ -685,11 +685,11 @@ fn required_type_aware_review_fails_closed_when_companion_is_missing() {
 
 #[test]
 fn type_aware_class_method_impact_uses_exact_owner_identity() {
-    let root = fixture_path("type-aware-class-method-impact");
-    let root_arg = root.to_string_lossy();
+    let fixture = crate::common::copy_fixture("type-aware-class-method-impact");
+    let root_arg = fixture.path().to_string_lossy();
     let json = run_type_aware_json(
         "dead-code",
-        &root,
+        fixture.path(),
         &[
             "--symbol-impact",
             "src/repository.ts:UserRepository.save",
