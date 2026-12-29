@@ -1201,7 +1201,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
         self.capture_factory_property_observation(&prop.value);
         self.record_astro_hook_key(&prop.key);
 
-        if let Some((import_expr, sources)) = try_extract_property_callback_import(prop) {
+        if let Some((import_expr, sources)) = try_extract_property_callback_import(self, prop) {
             self.push_dynamic_import_branches(
                 &sources,
                 import_expr.span,
@@ -1225,7 +1225,7 @@ impl<'a> Visit<'a> for ModuleInfoExtractor {
     fn visit_object_method_property(&mut self, prop: &ObjectMethodProperty<'a>) {
         self.record_astro_hook_key(&prop.key);
         if let Some((import_expr, sources)) =
-            super::dynamic_import_shapes::try_extract_method_property_callback_import(prop)
+            super::dynamic_import_shapes::try_extract_method_property_callback_import(self, prop)
         {
             self.push_dynamic_import_branches(
                 &sources,

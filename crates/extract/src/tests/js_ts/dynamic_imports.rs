@@ -2387,6 +2387,33 @@ fn a_runtime_query_on_a_static_path_gives_the_path() {
             &["./x.js", "./y"],
             &[],
         ),
+        (
+            "const u = './b.js?t=' + n; import(flag ? './a.js' : u)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const pkg = './b.js'; import(flag ? './a.js' : pkg)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const mode = 'prod'; import(mode && './a.js')",
+            &["./a.js"],
+            &[],
+        ),
+        (
+            "const u = './b.js?t=' + n; import(flag ? './a.js' : u).then(m => m.foo)",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        (
+            "const u = './b.js?t=' + n; const load = () => import(flag ? './a.js' : u); load()",
+            &["./a.js", "./b.js"],
+            &[],
+        ),
+        ("import(('./x.js?v=' as string) + n)", &["./x.js"], &[]),
+        ("import(prefix + './x.js?v=' + n)", &[], &[]),
         // A fragment has no parameters.
         ("import(`./x.js?v=${n}#a&raw`)", &["./x.js"], &[]),
         // The path is built at run time, so the source stays a pattern.

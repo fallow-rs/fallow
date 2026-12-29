@@ -3,8 +3,8 @@
 use super::*;
 use crate::js_text::JsText;
 use crate::visitor::{
-    LoaderImport, LocalImportLoader, cache_busted_path, collect_loader_imports,
-    collect_returned_imports, namespace_import,
+    LoaderImport, LocalImportLoader, all_static_import_branches, cache_busted_path,
+    collect_loader_imports, collect_returned_imports, namespace_import,
 };
 
 /// The default-export contract of an imported component loader.
@@ -399,22 +399,34 @@ impl<'a> ModuleInfoExtractor {
         self.const_specifiers.module.get(name)
     }
 
-    /// Collect the static specifiers of a dynamic import source. A source
-    /// that is only an identifier also gives the value of the `const` string
-    /// that it refers to: `const pkg = 'pkg'; await import(pkg)` loads `pkg`.
+    /// Collect the static specifiers of a dynamic import source, including
+    /// `const` identifiers in top-level, conditional, or logical branches:
+    /// `const pkg = 'pkg'; await import(pkg)` loads `pkg`, and
+    /// `import(flag ? './a.js' : pkg)` loads both `./a.js` and `pkg`.
     pub(in crate::visitor) fn collect_dynamic_import_specifiers(
         &self,
         source: &Expression<'_>,
         sources: &mut Vec<String>,
     ) {
-        collect_static_import_specifiers(source, sources);
-        if !sources.is_empty() {
-            return;
-        }
-        if let Expression::Identifier(ident) = source.get_inner_expression()
-            && let Some(value) = self.const_import_specifier(ident.name.as_str())
-        {
-            sources.push(value.to_string());
+        match source.get_inner_expression() {
+            Expression::ConditionalExpression(cond) => {
+                self.collect_dynamic_import_specifiers(&cond.consequent, sources);
+                self.collect_dynamic_import_specifiers(&cond.alternate, sources);
+            }
+            Expression::LogicalExpression(logical) => {
+                if logical.operator != LogicalOperator::And {
+                    self.collect_dynamic_import_specifiers(&logical.left, sources);
+                }
+                self.collect_dynamic_import_specifiers(&logical.right, sources);
+            }
+            Expression::Identifier(ident) => {
+                if let Some(value) = self.const_import_specifier(ident.name.as_str())
+                    && !sources.iter().any(|existing| existing == value)
+                {
+                    sources.push(value.to_string());
+                }
+            }
+            inner => collect_static_import_specifiers(inner, sources),
         }
     }
 
@@ -934,7 +946,7 @@ impl<'a> ModuleInfoExtractor {
     }
 
     pub(super) fn record_import_callback_dynamic_imports(&mut self, expr: &CallExpression<'_>) {
-        if let Some(then_cb) = try_extract_import_then_callback(expr) {
+        if let Some(then_cb) = try_extract_import_then_callback(self, expr) {
             if let Some(local) = &then_cb.local_name {
                 self.then_callback_namespace_bindings
                     .insert(then_cb.callback_start, local.clone());
@@ -1070,7 +1082,9 @@ impl<'a> ModuleInfoExtractor {
             return;
         }
         self.record_loader_argument_dynamic_imports(expr);
-        if let Some((import_expr, sources)) = try_extract_arrow_wrapped_import(&expr.arguments) {
+        if let Some((import_expr, sources)) =
+            try_extract_arrow_wrapped_import(self, &expr.arguments)
+        {
             self.push_dynamic_import_branches(
                 &sources,
                 import_expr.span,
@@ -1246,6 +1260,9 @@ impl<'a> ModuleInfoExtractor {
         }
         let mut imports = Vec::with_capacity(import_exprs.len());
         for import_expr in import_exprs {
+            if !all_static_import_branches(&import_expr.source) {
+                return;
+            }
             let mut sources = Vec::new();
             collect_static_import_specifiers(&import_expr.source, &mut sources);
             if sources.is_empty() {
@@ -1364,7 +1381,9 @@ impl<'a> ModuleInfoExtractor {
                 self.record_dynamic_import_branch_patterns(&cond.alternate, span);
             }
             Expression::LogicalExpression(logical) => {
-                self.record_dynamic_import_branch_patterns(&logical.left, span);
+                if logical.operator != LogicalOperator::And {
+                    self.record_dynamic_import_branch_patterns(&logical.left, span);
+                }
                 self.record_dynamic_import_branch_patterns(&logical.right, span);
             }
             Expression::StringLiteral(_) => {}
