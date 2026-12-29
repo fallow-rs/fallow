@@ -1,9 +1,8 @@
 //! Two-phase streaming tokenization for focused uncached exact-clone runs.
 //!
 //! Focus files tokenize first to build the target rolling shingle set. Non-focus
-//! files then tokenize in parallel, add their active file/line/token counts to
-//! the corpus totals, and drop immediately when they share no rolling shingle
-//! with any focus file.
+//! files that share no shingle with a focus file can still affect line
+//! coverage. Keep their hashes until the detector selects all candidates.
 
 use std::path::PathBuf;
 
@@ -309,9 +308,27 @@ pub(super) fn maybe_tokenize_focused_streaming(
     Some(corpus)
 }
 
-/// Tokenize a focused uncached exact-clone run in two phases so non-focus files
-/// that share no rolling shingle with any focus file drop immediately after
-/// contributing to corpus totals.
+/// Keep the hashes for indirect matches. The range mask needs the source of
+/// a file with markers. The deferred reader cannot apply a Markdown dialect.
+fn defer_unmatched_file(
+    file: &mut TokenizedFile,
+    ctx: &DuplicationTokenizeContext<'_>,
+    focus_shingles: &FxHashSet<u64>,
+    window: usize,
+) {
+    if !file.suppressions.is_empty()
+        || ctx.config.markdown_sources.dialect(&file.path).is_some()
+        || shingle_filter::has_matching_rolling_shingle(&file.hashed_tokens, window, focus_shingles)
+    {
+        return;
+    }
+    let tokens = &mut file.file_tokens;
+    file.detail = super::TokenDetail::Deferred(super::SourceDigest::of(&tokens.source));
+    tokens.source = String::new();
+    tokens.tokens = super::token_stream::TokenStream::default();
+}
+
+/// Keep the tokens of direct matches and defer other files until the coverage check.
 fn tokenize_focused_streaming(
     files: &[&DiscoveredFile],
     focus_files: &FxHashSet<PathBuf>,
@@ -365,17 +382,12 @@ fn tokenize_focused_streaming(
         .fold(
             || (Vec::<(usize, TokenizedFile)>::new(), StreamingTotals::ZERO),
             |(mut local_kept, mut local_totals), &(idx, file)| {
-                if let Some(TokenizeOutcome::Tokenized(tokenized)) =
+                if let Some(TokenizeOutcome::Tokenized(mut tokenized)) =
                     tokenize_uncached_file(file, ctx, None)
                 {
                     local_totals.record(&tokenized, test_matcher.as_ref());
-                    if !focus_shingles.is_empty()
-                        && shingle_filter::has_matching_rolling_shingle(
-                            &tokenized.hashed_tokens,
-                            window,
-                            &focus_shingles,
-                        )
-                    {
+                    if !focus_shingles.is_empty() {
+                        defer_unmatched_file(&mut tokenized, ctx, &focus_shingles, window);
                         local_kept.push((idx, *tokenized));
                     }
                 }

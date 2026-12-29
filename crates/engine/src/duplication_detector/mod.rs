@@ -489,7 +489,7 @@ fn detect_clones_in_mode(
     );
     let detector = CloneDetector::new(config.min_tokens, config.min_lines, config.skip_local)
         .with_identifier_consistency(consistency_scope_for_plan(normalization));
-    let mut report = detector.detect_tokenized(file_data, focus_files, Some(totals));
+    let mut report = detector.detect_tokenized(file_data, None, Some(totals));
 
     let counted = report.clone_groups.len();
     if let Some(mut result) = near_result {
@@ -543,6 +543,9 @@ fn detect_and_postprocess(
         {
             let is_kept = |group: &types::CloneGroup| location::meets_minimums(group, config);
             deepdive::assign_handles([&mut report.clone_groups], is_kept);
+        }
+        if let Some(focus) = focus_files {
+            detect::retain_touching_files(report, focus);
         }
         let ignored = apply_ignored_clones_filter(report, &config.ignored_clones);
         if location::apply_test_minimums(report, config)
@@ -1522,13 +1525,14 @@ export function focused(input: number): number {
     return shifted / 2;
 }
 ";
-        let untouched_code = r#"
-export function untouched(input: string): string {
-    const lowered = input.toLowerCase();
-    const padded = lowered.padStart(10, "x");
-    return padded.slice(0, 8);
+        // Both pairs share a short block. Each pair covers it in its own files.
+        let untouched_code = r"
+export function untouched(input: number, factor: number): number {
+    const doubled = input * 2;
+    const shifted = doubled + 10;
+    return factor * shifted;
 }
-"#;
+";
 
         let changed_path = src_dir.join("changed.ts");
         let focused_copy_path = src_dir.join("focused-copy.ts");
@@ -1574,32 +1578,36 @@ export function untouched(input: string): string {
 
         let full_report = find_duplication(dir.path(), &files, &config);
         let report = detect_duplication(dir.path(), &files, &config, Some(&focus), None).report;
-        let expected_touching = full_report
-            .clone_groups
-            .iter()
-            .filter(|group| {
-                group
-                    .instances
-                    .iter()
-                    .any(|instance| instance.file == changed_path)
-            })
-            .count();
-
-        assert!(
-            !report.clone_groups.is_empty(),
-            "focused file should still match an unchanged duplicate"
-        );
-        assert_eq!(
-            report.clone_groups.len(),
-            expected_touching,
-            "focused shingle filtering must not drop clone groups touching the focused file"
-        );
-        assert!(report.clone_groups.iter().all(|group| {
+        let touches_changed = |group: &types::CloneGroup| {
             group
                 .instances
                 .iter()
                 .any(|instance| instance.file == changed_path)
-        }));
+        };
+        assert_eq!(full_report.clone_groups.len(), 2);
+        assert_eq!(
+            full_report
+                .clone_groups
+                .iter()
+                .filter(|g| touches_changed(g))
+                .count(),
+            1
+        );
+        assert_eq!(
+            report.clone_groups.len(),
+            1,
+            "the focused run must exclude the short block that both pairs cover"
+        );
+        assert_eq!(report.stats.clone_groups, 1);
+        let group = &report.clone_groups[0];
+        assert!(touches_changed(group));
+        assert_eq!(group.instances.len(), 2);
+        assert!(
+            group
+                .instances
+                .iter()
+                .any(|instance| instance.file.ends_with("focused-copy.ts"))
+        );
     }
 
     #[test]

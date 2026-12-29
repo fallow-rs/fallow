@@ -31,9 +31,8 @@ pub struct AuditDupeDeltaState {
 /// Capture `corpus` into `delta_slot` and return the prepared corpus for HEAD
 /// detection.
 ///
-/// When focused exact detection meets the shingle-filter threshold, only the
-/// focus files and their shingle-matching candidates are cloned while the
-/// full corpus moves directly into `delta_slot`.
+/// The detector copies the candidates for the current run. The full corpus
+/// moves into `delta_slot` for the base comparison.
 pub(super) fn capture_corpus_for_delta(
     mut corpus: TokenizedCorpus,
     delta_slot: &AuditDupeDeltaSlot,
@@ -392,6 +391,68 @@ export function unrelated(text: string): string {
             serde_json::to_value(&delta_base.report).expect("serialize delta base"),
             serde_json::to_value(&plain_base.report).expect("serialize plain base"),
         );
+    }
+
+    #[test]
+    fn unchanged_partner_contributes_line_coverage_without_a_direct_focus_match() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let sum = "export const sum = aa + bb + cc + weight;";
+        let entries = [
+            ("changed.ts", sum),
+            ("copy.ts", sum),
+            (
+                "left.ts",
+                "export const total = aa + bb + cc; const result = Math.max(left, right) * scale;",
+            ),
+            (
+                "right.ts",
+                "export const limit = 0; const result = Math.max(left, right) * scale;",
+            ),
+        ];
+        let files: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, (name, code))| {
+                let path = dir.path().join(name);
+                std::fs::write(&path, code).expect("write source");
+                DiscoveredFile {
+                    id: FileId(u32::try_from(index).expect("small index")),
+                    path,
+                    size_bytes: code.len() as u64,
+                }
+            })
+            .collect();
+        let focus = FxHashSet::from_iter([files[0].path.clone()]);
+        let config = DuplicationConfig {
+            mode: DetectionMode::Exact,
+            min_tokens: 5,
+            min_lines: 1,
+            min_corpus_size_for_shingle_filter: 1,
+            ..DuplicationConfig::default()
+        };
+        let mut full = detect_duplication(dir.path(), &files, &config, None, None).report;
+        assert_eq!(full.clone_groups.len(), 2);
+        crate::changed_files::filter_duplication_by_changed_files(&mut full, &focus, dir.path());
+        assert_eq!(full.clone_groups.len(), 1);
+        let slot = AuditDupeDeltaSlot::default();
+        for delta_slot in [None, Some(&slot)] {
+            let report = detect_duplication_sharing_parse_with_delta(&SharedParseDuplicateInput {
+                root: dir.path(),
+                files: &files,
+                config: &config,
+                focus_files: Some(&focus),
+                cache_root: None,
+                shared_parse: None,
+                delta_slot,
+                discovered_symlinks: None,
+            })
+            .report;
+            assert_eq!(report.clone_groups.len(), 1);
+            assert_eq!(
+                serde_json::to_value(report).unwrap(),
+                serde_json::to_value(&full).unwrap()
+            );
+        }
     }
 
     #[test]

@@ -131,12 +131,10 @@ impl CloneDetector {
         )
     }
 
-    /// Run clone detection while only materializing groups that touch one of the
-    /// given files.
+    /// Report each clone group that touches a focus file.
     ///
-    /// All files still participate in matching, so focused files can be reported
-    /// as duplicated against unchanged files. Groups that only involve
-    /// non-focused files are dropped before expensive result building.
+    /// The detector first selects groups across all files. A longer group in
+    /// unchanged files can cover some instances of a shorter group.
     ///
     /// The statistics count only the supplied files. The pipeline passes
     /// the totals before the shingle filter to `detect_tokenized`.
@@ -145,17 +143,17 @@ impl CloneDetector {
         file_data: Vec<(PathBuf, Vec<HashedToken>, FileTokens)>,
         focus_files: &FxHashSet<PathBuf>,
     ) -> DuplicationReport {
-        self.detect_inner(
-            file_data.into_iter().map(FileData::from).collect(),
-            Some(focus_files),
-            None,
-        )
+        let mut report = self.detect(file_data);
+        retain_touching_files(&mut report, focus_files);
+        report
     }
 
+    /// Only the separate check for stale markers can limit the suffix scan.
+    /// A report needs all groups for the token and line coverage checks.
     pub(super) fn detect_tokenized(
         &self,
         file_data: Vec<TokenizedFile>,
-        focus_files: Option<&FxHashSet<PathBuf>>,
+        marker_files: Option<&FxHashSet<PathBuf>>,
         corpus_totals: Option<CorpusTotals>,
     ) -> DuplicationReport {
         let files = file_data
@@ -180,7 +178,7 @@ impl CloneDetector {
                 }
             })
             .collect();
-        self.detect_inner(files, focus_files, corpus_totals)
+        self.detect_inner(files, marker_files, corpus_totals)
     }
 
     fn detect_inner(
@@ -396,6 +394,25 @@ impl CloneDetector {
             lcp_time,
             extract_time,
         ))
+    }
+}
+
+pub(super) fn retain_touching_files(
+    report: &mut DuplicationReport,
+    focus_files: &FxHashSet<PathBuf>,
+) {
+    use crate::changed_files::{ChangedPathScope, NormalizedChangedFiles};
+
+    let focus = NormalizedChangedFiles::new(focus_files);
+    let before = report.clone_groups.len();
+    report.retain_groups(|group| {
+        group
+            .instances
+            .iter()
+            .any(|instance| focus.contains(&instance.file))
+    });
+    if report.clone_groups.len() != before {
+        report.stats = crate::duplication::recompute_stats(report);
     }
 }
 
