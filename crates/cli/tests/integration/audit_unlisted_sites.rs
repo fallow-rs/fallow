@@ -37,6 +37,19 @@ fn editing_an_old_site_does_not_hide_a_new_import_or_binary_use() {
         )
     };
     assert_eq!(run().code, 0);
+    fs::rename(dir.join("src/a.ts"), dir.join("src/renamed.ts")).unwrap();
+    fs::write(
+        dir.join("src/index.ts"),
+        "import './renamed'; import './b';\n",
+    )
+    .unwrap();
+    commit_all(dir, "rename the original caller");
+    let renamed = run();
+    let json = parse_analysis(&renamed);
+    assert_eq!(renamed.code, 0, "{json}");
+    for key in ["unlisted_dependencies", "unlisted_binaries"] {
+        assert_eq!(json["dead_code"][key][0]["introduced"], false, "{json}");
+    }
     fs::write(dir.join("src/b.ts"), site).unwrap();
     commit_all(dir, "new uses");
     for _ in 0..2 {
