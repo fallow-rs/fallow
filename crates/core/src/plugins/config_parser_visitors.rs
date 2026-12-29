@@ -109,10 +109,13 @@ fn gets_object_assign<'a>(program: &'a Program<'a>, expr: &'a Expression<'a>) ->
 }
 
 pub(super) fn is_object_assign_call(expr: &Expression<'_>) -> bool {
-    matches!(expr, Expression::CallExpression(call)
-        if matches!(&call.callee, Expression::StaticMemberExpression(member)
-            if member.property.name == "assign"
-                && matches!(&member.object, Expression::Identifier(id) if id.name == "Object")))
+    matches!(expr, Expression::CallExpression(call) if is_object_assign_callee(&call.callee))
+}
+
+pub(super) fn is_object_assign_callee(callee: &Expression<'_>) -> bool {
+    matches!(callee, Expression::StaticMemberExpression(member)
+        if member.property.name == "assign"
+            && matches!(&member.object, Expression::Identifier(id) if id.name == "Object"))
 }
 
 /// The objects of the `mergeConfig(...)` call that `expr` is, or that a

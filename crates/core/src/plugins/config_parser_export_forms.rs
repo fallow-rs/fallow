@@ -822,6 +822,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
+            spreads_unknown: false,
             omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
@@ -947,6 +948,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             },
             values: FxHashMap::default(),
             unknown: FxHashSet::default(),
+            spreads_unknown: false,
             omitted: FxHashSet::default(),
             arguments: Vec::new(),
             outer_key: None,
@@ -970,6 +972,11 @@ impl<'a> ExportRewriter<'_, 'a> {
                 .get(name.as_str())
                 .is_some_and(|count| count.is_stable(false))
         });
+        let unknown = names
+            .0
+            .iter()
+            .filter(|name| !binder.values.contains_key(*name) && !binder.omitted.contains(*name));
+        binder.unknown.extend(unknown.cloned());
         let has_changed_parameter = counts.values().any(|count| !count.is_stable(false));
         binder.resolved &= !has_changed_parameter;
         // An only copy without parameters stays as it is, also its locals.
@@ -984,7 +991,7 @@ impl<'a> ExportRewriter<'_, 'a> {
             return None;
         }
         binder.visit_expression(function);
-        Some(binder.resolved)
+        (!binder.spreads_unknown).then_some(binder.resolved)
     }
 
     /// Take the top-level `function name() {}` as a function expression.

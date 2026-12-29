@@ -370,27 +370,23 @@ fn a_shared_object_keeps_the_calls_of_a_list() {
 /// A call can change the key that selects a value, so only the key of a literal
 /// argument that the function does not pass on selects one.
 #[test]
-fn a_key_that_a_call_can_change_selects_no_value() {
-    let selects_first = |setup: &str, mode: &str, argument: &str| {
-        entries(&format!(
-            "const ops = {{ release(o) {{ o.dev = false; }} }}; {setup}
-             const make = (p) => ({{ mode: {mode}, entry: p!.dev ? './a' : './b' }});
-             module.exports = make({argument});"
-        )) == [Some("./a".to_string())]
-    };
-    // The function passes its own object on, or a second name for the argument.
-    for (locals, passed) in [("const q = { dev: true };", "q"), ("const q = p;", "q")] {
+fn an_unknown_value_can_replace_each_key_before_its_spread() {
+    for (parameters, body) in [
+        ("p = {}", "return { ...base, ...p };"),
+        ("p = {}", "return Object.assign({}, base, p);"),
+        ("p = {}", "const q = p || {}; return { ...base, ...q };"),
+        ("n, p = more(n)", "return { ...base, ...p };"),
+    ] {
         let source = format!(
-            "const ops = {{ release(o) {{ o.dev = false; }} }};
-             function make(p) {{ {locals}
-               return {{ mode: ops.release({passed}), entry: q.dev ? './a' : './b' }}; }}
-             module.exports = [make({{ dev: true }})];"
+            "const base = {{ entry: './a' }}; function more() {{ return {{ entry: './b' }}; }}
+             function make({parameters}) {{ {body} }} module.exports = make(more());"
         );
-        assert!(
-            !entries(&source).contains(&Some("./a".to_string())),
-            "{source}"
-        );
+        assert!(entries(&source).is_empty(), "{source}");
     }
+}
+
+#[test]
+fn a_function_that_can_change_its_argument_keeps_the_call() {
     let calls = |body: &str, argument: &str| {
         entries(&format!(
             "const ops = {{ release(o) {{ o.dev = false; delete o.entry; }} }};
@@ -414,6 +410,8 @@ fn a_key_that_a_call_can_change_selects_no_value() {
         "return { entry: p.dev ? './a' : './b', mode: p.release() };",
         "const q = {}; q.w = p.in; ops.release(q.w); return { entry: p.in.dev ? './a' : './b' };",
         "const q = { ...p }; q.in.dev = false; return { entry: p.in.dev ? './a' : './b' };",
+        "const q = p.in; const w = [q]; w[0].dev = false;
+         return { entry: q.dev ? './a' : './b' };",
         "const q = Object.assign(p ?? {}, { dev: false });
          return { q, entry: p.dev ? './a' : './b' };",
         "const { w = p.in } = p; const q = w.x; ops.release(q);
@@ -439,6 +437,30 @@ fn a_key_that_a_call_can_change_selects_no_value() {
     ] {
         let found = calls(body, "{ name: 'x', entry: './a' }");
         assert_eq!(found, [Some("./a".to_string())], "{body}");
+    }
+}
+
+#[test]
+fn a_key_that_a_call_can_change_selects_no_value() {
+    let selects_first = |setup: &str, mode: &str, argument: &str| {
+        entries(&format!(
+            "const ops = {{ release(o) {{ o.dev = false; }} }}; {setup}
+             const make = (p) => ({{ mode: {mode}, entry: p!.dev ? './a' : './b' }});
+             module.exports = make({argument});"
+        )) == [Some("./a".to_string())]
+    };
+    // The function passes its own object on, or a second name for the argument.
+    for (locals, passed) in [("const q = { dev: true };", "q"), ("const q = p;", "q")] {
+        let source = format!(
+            "const ops = {{ release(o) {{ o.dev = false; }} }};
+             function make(p) {{ {locals}
+               return {{ mode: ops.release({passed}), entry: q.dev ? './a' : './b' }}; }}
+             module.exports = [make({{ dev: true }})];"
+        );
+        assert!(
+            !entries(&source).contains(&Some("./a".to_string())),
+            "{source}"
+        );
     }
     // A local hides the name in the argument, and names can form a cycle.
     for source in [
