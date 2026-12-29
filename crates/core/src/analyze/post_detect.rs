@@ -281,6 +281,7 @@ fn merge_sec_pkg_results(dst: &mut AnalysisResults, src: AnalysisResults) {
     dst.misconfigured_dependency_overrides = src.misconfigured_dependency_overrides;
     dst.constant_parameter_candidates = src.constant_parameter_candidates;
     dst.constant_parameters = src.constant_parameters;
+    dst.unused_return_keys = src.unused_return_keys;
 }
 
 fn merge_framework_results(

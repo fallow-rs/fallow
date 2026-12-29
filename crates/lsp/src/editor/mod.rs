@@ -179,6 +179,7 @@ pub mod editor_results {
     pub use fallow_types::results::{
         ConstantParameter, ConstantParameterCallSite, ConstantParameterFinding,
         ConstantParameterReason, ConstantParameterValue, ConstantParameterValueKind,
+        UnusedReturnKey, UnusedReturnKeyFinding,
     };
     pub use fallow_types::results::{DuplicateExportAlias, DuplicateExportAliasLocation};
     pub use fallow_types::results::{

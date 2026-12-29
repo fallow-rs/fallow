@@ -2110,6 +2110,19 @@ attribution?: {
 }
 details: ConstantParameterFindingDetails
 } | {
+rule: "unused-return-key"
+finding_id: string
+location: FindingLocation
+severity: EffectiveSeverity
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+attribution?: {
+
+}
+details: UnusedReturnKeyFindingDetails
+} | {
 rule: "unused-component-emit"
 finding_id: string
 location: FindingLocation
@@ -2475,7 +2488,7 @@ export type FindingAction = (FixAction | SuppressLineAction | SuppressFileAction
  * Discriminant string for [`FixAction`]. Kebab-case per the JSON output
  * contract.
  */
-export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
+export type FixActionType = ("remove-export" | "delete-file" | "remove-dependency" | "move-dependency" | "remove-enum-member" | "remove-class-member" | "resolve-import" | "install-dependency" | "remove-duplicate" | "move-to-dev" | "move-to-prod" | "refactor-cycle" | "refactor-re-export-cycle" | "refactor-boundary" | "export-type" | "migrate-deprecated-export" | "remove-catalog-entry" | "remove-empty-catalog-group" | "update-catalog-reference" | "add-catalog-entry" | "remove-catalog-reference" | "remove-dependency-override" | "fix-dependency-override" | "resolve-policy-violation" | "move-to-server-module" | "split-mixed-barrel" | "hoist-directive" | "wire-server-action" | "provide-inject" | "use-transaction-client" | "use-load-data" | "render-component" | "use-component-prop" | "review-component-prop" | "review-constant-parameter" | "review-unused-return-key" | "emit-component-event" | "wire-svelte-event" | "compose-effect-layer" | "fail-tagged-error" | "remove-catch-tag-handler" | "resolve-route-collision" | "resolve-dynamic-segment-name-conflict" | "remove-export-and-tests" | "test-through-interface" | "add-unique-constraint" | "add-suppression-reason" | "remove-stale-suppression")
 /**
  * Singleton discriminant for [`SuppressLineAction`].
  */
@@ -6726,6 +6739,10 @@ absent_component_props?: number
  */
 constant_parameters?: number
 /**
+ * Keys that no caller reads on a returned object.
+ */
+unused_return_keys?: number
+/**
  * Vue `<script setup>` emits emitted nowhere inside their own SFC.
  */
 unused_component_emits?: number
@@ -9943,6 +9960,39 @@ line: number
  * 0-based byte column of the call.
  */
 col: number
+}
+/**
+ * A returned key needs manual review because its value can have side effects.
+ */
+export interface UnusedReturnKeyFindingDetails {
+/**
+ * File of the function.
+ */
+path: string
+/**
+ * Local name of the function.
+ */
+function_name: string
+/**
+ * Property name in the returned object.
+ */
+key_name: string
+/**
+ * One-based line of the key.
+ */
+line: number
+/**
+ * Zero-based byte column of the key.
+ */
+col: number
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
+ */
+effective_severity?: (EffectiveSeverity | null)
 }
 /**
  * Wire-shape envelope for an [`UnusedComponentEmit`] finding. There is no safe
@@ -37383,6 +37433,47 @@ introduced?: (AuditIntroduced | null)
 /**
  * Gate severity of this finding after `rules` and `overrides[].rules`
  * resolve for its path.
+ */
+effective_severity?: (EffectiveSeverity | null)
+}
+/**
+ * A returned key needs manual review because its value can have side effects.
+ */
+export interface UnusedReturnKeyFinding {
+/**
+ * File of the function.
+ */
+path: string
+/**
+ * Local name of the function.
+ */
+function_name: string
+/**
+ * Property name in the returned object.
+ */
+key_name: string
+/**
+ * One-based line of the key.
+ */
+line: number
+/**
+ * Zero-based byte column of the key.
+ */
+col: number
+/**
+ * Stable identity of the file, function and key.
+ */
+finding_id?: (string | null)
+/**
+ * Manual review and line suppression.
+ */
+actions: FindingAction[]
+/**
+ * Audit evidence for a new finding.
+ */
+introduced?: (AuditIntroduced | null)
+/**
+ * Severity after file overrides.
  */
 effective_severity?: (EffectiveSeverity | null)
 }

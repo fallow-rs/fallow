@@ -237,6 +237,11 @@ fn push_summary_framework_parts(parts: &mut Vec<String>, results: &AnalysisResul
     );
     push_summary_part(
         parts,
+        results.unused_return_keys.len(),
+        "unused return keys",
+    );
+    push_summary_part(
+        parts,
         results.unused_component_emits.len(),
         "unused component emits",
     );

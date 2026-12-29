@@ -32,7 +32,8 @@ use crate::MemberKind;
 /// 4077: record the metadata type of a setter with a decorated parameter.
 /// 4078: store the DO NOT EDIT directive for text reports.
 /// 4079: record references in Svelte block defaults.
-pub const CACHE_VERSION: u32 = 4079;
+/// 4080: record returned object keys and static reads of call results.
+pub const CACHE_VERSION: u32 = 4080;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the
@@ -97,10 +98,10 @@ assert_cached_type_size!(CachedNamespaceObjectAlias, 72);
 // older shape wrote does not decode, and the entry then parses again on each
 // run that reads call facts, so a shape change needs a `CACHE_VERSION` bump.
 assert_cached_type_size!(fallow_types::extract::FunctionContractFacts, 160);
-assert_cached_type_size!(fallow_types::extract::FunctionContract, 48);
+assert_cached_type_size!(fallow_types::extract::FunctionContract, 72);
 assert_cached_type_size!(fallow_types::extract::ParamFact, 56);
 assert_cached_type_size!(fallow_types::extract::OptionKeyFact, 48);
-assert_cached_type_size!(fallow_types::extract::FunctionCalls, 160);
+assert_cached_type_size!(fallow_types::extract::FunctionCalls, 192);
 assert_cached_type_size!(fallow_types::extract::CallSite, 48);
 assert_cached_type_size!(fallow_types::extract::ArgFact, 32);
 assert_cached_type_size!(fallow_types::extract::BindingArg, 24);

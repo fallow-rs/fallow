@@ -99,6 +99,7 @@ impl AnalysisResults {
         push_component_tasks(
             &mut tasks,
             &mut self.constant_parameters,
+            &mut self.unused_return_keys,
             &mut self.absent_component_props,
             &mut self.unused_component_props,
             &mut self.unused_component_emits,
@@ -434,6 +435,7 @@ fn push_framework_tasks<'a>(
 fn push_component_tasks<'a>(
     tasks: &mut Vec<SortTask<'a>>,
     constant_parameters: &'a mut [super::ConstantParameterFinding],
+    unused_return_keys: &'a mut [super::UnusedReturnKeyFinding],
     absent_component_props: &'a mut [super::AbsentComponentPropFinding],
     unused_component_props: &'a mut [super::UnusedComponentPropFinding],
     unused_component_emits: &'a mut [super::UnusedComponentEmitFinding],
@@ -443,6 +445,12 @@ fn push_component_tasks<'a>(
     unproduced_catch_tags: &'a mut [super::UnproducedCatchTagFinding],
 ) {
     push_task_if_nonempty(tasks, constant_parameters, sort_constant_parameters);
+    push_sort_if_needed(tasks, unused_return_keys, |a, b| {
+        cmp_paths(&a.key.path, &b.key.path)
+            .then(a.key.line.cmp(&b.key.line))
+            .then(a.key.col.cmp(&b.key.col))
+    });
+
     push_sort_if_needed(tasks, absent_component_props, |a, b| {
         cmp_paths(&a.prop.path, &b.prop.path)
             .then(a.prop.line.cmp(&b.prop.line))

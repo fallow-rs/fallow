@@ -192,6 +192,8 @@ selectors! {
             "Only report optional props omitted by all reachable callers (enables this opt-in rule).",
         ConstantParameters constant_parameters "constant-parameters" true
             "Only report parameters that receive the same value at every visible call site (enables this opt-in rule).",
+        UnusedReturnKeys unused_return_keys "unused-return-keys" true
+            "Only report keys of returned objects that no caller reads (enables this opt-in rule).",
         UnusedComponentEmits unused_component_emits "unused-component-emits" false
             "Only report unused component emits.",
         UnusedComponentInputs unused_component_inputs "unused-component-inputs" false
@@ -629,6 +631,10 @@ rules! {
     }
     ConstantParameter = 131, "constant-parameter", "Constant Parameters", "source" {
         selector: Some(Selector::ConstantParameters), shared_mcp: false, lsp: true,
+        suppress: Line,
+    }
+    UnusedReturnKey = 159, "unused-return-key", "Unused Return Keys", "source" {
+        selector: Some(Selector::UnusedReturnKeys), shared_mcp: false, lsp: true,
         suppress: Line,
     }
     UnusedComponentEmit = 132, "unused-component-emit", "Unused Component Emits", "framework" {

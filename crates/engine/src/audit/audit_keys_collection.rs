@@ -56,6 +56,7 @@ pub(super) enum AuditCollection {
     UnusedComponentProps,
     AbsentComponentProps,
     ConstantParameters,
+    UnusedReturnKeys,
     UnusedComponentEmits,
     UnusedComponentInputs,
     UnusedComponentOutputs,
@@ -69,7 +70,7 @@ pub(super) enum AuditCollection {
 
 impl AuditCollection {
     #[cfg(test)]
-    pub(super) const ALL: [Self; 65] = [
+    pub(super) const ALL: [Self; 66] = [
         Self::PropDrillingChains,
         Self::ThinWrappers,
         Self::DuplicatePropShapes,
@@ -126,6 +127,7 @@ impl AuditCollection {
         Self::UnusedComponentProps,
         Self::AbsentComponentProps,
         Self::ConstantParameters,
+        Self::UnusedReturnKeys,
         Self::UnusedComponentEmits,
         Self::UnusedComponentInputs,
         Self::UnusedComponentOutputs,
@@ -195,6 +197,7 @@ impl AuditCollection {
             Self::UnusedComponentProps => "unused_component_props",
             Self::AbsentComponentProps => "absent_component_props",
             Self::ConstantParameters => "constant_parameters",
+            Self::UnusedReturnKeys => "unused_return_keys",
             Self::UnusedComponentEmits => "unused_component_emits",
             Self::UnusedComponentInputs => "unused_component_inputs",
             Self::UnusedComponentOutputs => "unused_component_outputs",

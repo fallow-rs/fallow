@@ -38,6 +38,7 @@ use component_framework::push_component_framework_sarif_results;
 mod caller_review;
 use caller_review::{
     push_absent_component_prop_sarif_results, push_constant_parameter_sarif_results,
+    push_unused_return_key_sarif_results,
 };
 
 fn relative_uri(path: &Path, root: &Path) -> String {
@@ -1570,9 +1571,7 @@ fn push_misc_sarif_results(
     }
 }
 
-/// Push the component-contract SARIF results (`unused-component-prop` and
-/// `unused-component-emit`). Extracted from `push_graph_sarif_results` to keep
-/// that function under the unit-size lint.
+/// Report component contracts and functions with a complete set of callers.
 fn push_component_contract_sarif_results(
     sarif_results: &mut SarifResultSink<'_>,
     ctx: &SarifCtx<'_>,
@@ -1582,6 +1581,7 @@ fn push_component_contract_sarif_results(
     push_component_framework_sarif_results(sarif_results, ctx, snippets);
     push_component_shape_sarif_results(sarif_results, ctx, snippets);
     push_constant_parameter_sarif_results(sarif_results, ctx, snippets);
+    push_unused_return_key_sarif_results(sarif_results, ctx, snippets);
 }
 
 /// Push SARIF results for unused component props, emits, inputs, and outputs.

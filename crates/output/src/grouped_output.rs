@@ -402,6 +402,11 @@ where
                 .constant_parameters
                 .push(item.clone());
         }
+        for item in &results.unused_return_keys {
+            self.entry_for_path(&item.key.path)
+                .unused_return_keys
+                .push(item.clone());
+        }
         for item in &results.absent_component_props {
             self.entry_for_path(&item.prop.path)
                 .absent_component_props

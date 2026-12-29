@@ -101,6 +101,7 @@ pub fn read_call_result(
     CallResultReads {
         value: read(false),
         promise: read(true),
+        return_keys: crate::function_contracts::return_keys::reads(semantic, call),
     }
 }
 

@@ -342,6 +342,10 @@ fn section_component_footer_text(title: &str) -> Option<(&'static str, &'static 
             "A Vue / Svelte component reachable through a barrel but rendered nowhere in the project (render it somewhere or remove it)",
             "https://fallow.tools/docs/rules/unrendered-component/",
         )),
+        "Unused return keys" => Some((
+            "Check each value for side effects before you remove its key",
+            "https://fallow.tools/docs/rules/unused-return-key/",
+        )),
         "Constant parameters" => Some((
             "Each visible call passes this parameter in one way; review the parameter and its callers manually",
             "https://fallow.tools/docs/rules/constant-parameter/",

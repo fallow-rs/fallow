@@ -55,6 +55,7 @@ use fallow_types::output_dead_code::{
     UnproducedCatchTagFinding, UnusedEffectLayerFinding, UnusedTaggedErrorFinding,
 };
 use fallow_types::results::ConstantParameterFinding;
+use fallow_types::results::UnusedReturnKeyFinding;
 use fallow_types::results::{AnalysisResults, PolicyViolationSeverity, StaleSuppression};
 
 fn gate(severity: Severity) -> Option<EffectiveSeverity> {
@@ -285,6 +286,7 @@ file_scoped! {
     UnusedComponentPropFinding => prop.path, unused_component_props;
     AbsentComponentPropFinding => prop.path, absent_component_props;
     ConstantParameterFinding => parameter.path, constant_parameters;
+    UnusedReturnKeyFinding => key.path, unused_return_keys;
     UnusedComponentEmitFinding => emit.path, unused_component_emits;
     UnusedComponentInputFinding => input.path, unused_component_inputs;
     UnusedComponentOutputFinding => output.path, unused_component_outputs;
@@ -765,6 +767,7 @@ fn for_each_gated_finding(
         unused_component_props,
         absent_component_props,
         constant_parameters,
+        unused_return_keys,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -861,6 +864,7 @@ fn for_each_gated_finding(
     visit(unused_component_props, f);
     visit(absent_component_props, f);
     visit(constant_parameters, f);
+    visit(unused_return_keys, f);
     visit(unused_component_emits, f);
     visit(unused_component_inputs, f);
     visit(unused_component_outputs, f);
@@ -936,6 +940,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         unused_component_props,
         absent_component_props,
         constant_parameters,
+        unused_return_keys,
         unused_component_emits,
         unused_component_inputs,
         unused_component_outputs,
@@ -1028,6 +1033,7 @@ fn tally_gated_findings(results: &AnalysisResults, tally: &mut SeverityTally<'_,
         || tally.add(unused_component_props)
         || tally.add(absent_component_props)
         || tally.add(constant_parameters)
+        || tally.add(unused_return_keys)
         || tally.add(unused_component_emits)
         || tally.add(unused_component_inputs)
         || tally.add(unused_component_outputs)
@@ -1081,6 +1087,7 @@ pub fn promote_warns_to_errors(rules: &mut RulesConfig) {
         &mut rules.unused_component_props,
         &mut rules.absent_component_props,
         &mut rules.constant_parameters,
+        &mut rules.unused_return_keys,
         &mut rules.unused_component_emits,
         &mut rules.unused_component_inputs,
         &mut rules.unused_component_outputs,

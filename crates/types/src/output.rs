@@ -270,6 +270,8 @@ pub enum FixActionType {
     /// Review the calls, the default and the intent of a parameter that each
     /// call passes in one way (manual; used by constant-parameter findings).
     ReviewConstantParameter,
+    /// Check the value of an unread key for side effects.
+    ReviewUnusedReturnKey,
     /// Emit a declared component event or remove it from the component API
     /// (manual; used by unused-component-emit findings).
     EmitComponentEvent,

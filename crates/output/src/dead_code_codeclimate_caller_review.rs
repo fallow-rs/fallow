@@ -81,3 +81,36 @@ pub(super) fn push_constant_parameter_findings(
         ));
     }
 }
+
+pub(super) fn push_unused_return_key_findings(
+    cc_rows: &mut Vec<CodeClimateFinding>,
+    findings: &[fallow_types::results::UnusedReturnKeyFinding],
+    root: &Path,
+    severity: Severity,
+) {
+    for finding in findings {
+        let key = &finding.key;
+        let path = cc_path(&key.path, root);
+        let fingerprint = codeclimate_fingerprint_hash(&[
+            "fallow/unused-return-key",
+            &path,
+            &key.function_name,
+            &key.key_name,
+        ]);
+        let description = key.message();
+        cc_rows.push(dead_code_finding(
+            finding.finding_id.as_deref(),
+            finding.introduced,
+            &[],
+            CodeClimateFindingInput {
+                check_name: "fallow/unused-return-key",
+                description: &description,
+                severity: finding_codeclimate(finding, severity),
+                category: "Clarity",
+                path: &path,
+                begin_line: Some(key.line),
+                fingerprint: &fingerprint,
+            },
+        ));
+    }
+}

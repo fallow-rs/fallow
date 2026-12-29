@@ -442,6 +442,10 @@ fn prune_base_framework_rules_for_head(
         head.constant_parameters.is_empty(),
     );
     off_if_empty(
+        &mut rules.unused_return_keys,
+        head.unused_return_keys.is_empty(),
+    );
+    off_if_empty(
         &mut rules.unused_component_emits,
         head.unused_component_emits.is_empty(),
     );

@@ -303,6 +303,9 @@ pub struct RulesConfig {
     /// Defaults to `off`.
     #[serde(default = "Severity::default_off", rename = "constant-parameter")]
     pub constant_parameters: Severity,
+    /// Keys of returned objects that no caller reads. Defaults to `off`.
+    #[serde(default = "Severity::default_off", rename = "unused-return-key")]
+    pub unused_return_keys: Severity,
     /// Events declared with `defineEmits` in Vue `<script setup>` that are
     /// never emitted inside the component (no matching `emit('<name>')` call).
     ///
@@ -794,6 +797,7 @@ impl Default for RulesConfig {
             unused_component_props: Severity::Warn,
             absent_component_props: Severity::Off,
             constant_parameters: Severity::Off,
+            unused_return_keys: Severity::Off,
             unused_component_emits: Severity::Warn,
             unused_component_inputs: Severity::Warn,
             unused_component_outputs: Severity::Warn,
@@ -974,6 +978,7 @@ rule_severities! {
     Rule::UnusedComponentProp => unused_component_props,
     Rule::AbsentComponentProp => absent_component_props,
     Rule::ConstantParameter => constant_parameters,
+    Rule::UnusedReturnKey => unused_return_keys,
     Rule::UnusedComponentEmit => unused_component_emits,
     Rule::UnusedComponentInput => unused_component_inputs,
     Rule::UnusedComponentOutput => unused_component_outputs,
@@ -1153,6 +1158,7 @@ impl RulesConfig {
                 unused_component_props,
                 absent_component_props,
                 constant_parameters,
+                unused_return_keys,
                 unused_component_emits,
                 unused_component_inputs,
                 unused_component_outputs,
@@ -1552,6 +1558,13 @@ pub struct PartialRulesConfig {
         rename = "constant-parameter"
     )]
     pub constant_parameters: Option<Severity>,
+    /// Override severity for `unused-return-key` on matching files. Omit to inherit from top-level `rules`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "unused-return-key"
+    )]
+    pub unused_return_keys: Option<Severity>,
     /// Override severity for `unused-component-emit` on matching files. Omit to inherit from top-level `rules`.
     #[serde(
         default,

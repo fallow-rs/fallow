@@ -694,6 +694,12 @@
     },
     {
       "section": "flags:dead-code-filters",
+      "row": "unused-return-key",
+      "column": "Description",
+      "seed": "Callers read other keys of a returned object but never read this key"
+    },
+    {
+      "section": "flags:dead-code-filters",
       "row": "unused-server-action",
       "column": "Description",
       "seed": "A Next.js Server Action exported from a \"use server\" file is referenced by no code in the project"
@@ -1651,6 +1657,12 @@
       "row": "unused-protected-class-member",
       "column": "Description",
       "seed": "Protected class member is never referenced"
+    },
+    {
+      "section": "rules",
+      "row": "unused-return-key",
+      "column": "Description",
+      "seed": "Callers read other keys of a returned object but never read this key; Off by default. Check the value for side effects before you remove the key. No automatic fix."
     },
     {
       "section": "rules",

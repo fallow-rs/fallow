@@ -1966,6 +1966,15 @@ fn absent_component_prop_results(root: &Path) -> AnalysisResults {
             },
         ));
     results
+        .unused_return_keys
+        .push(UnusedReturnKeyFinding::with_actions(UnusedReturnKey {
+            path: root.join("src/stats.ts"),
+            function_name: "getStats".to_owned(),
+            key_name: "sorted".to_owned(),
+            line: 6,
+            col: 4,
+        }));
+    results
         .constant_parameters
         .push(ConstantParameterFinding::with_actions(ConstantParameter {
             path: root.join("src/format.ts"),

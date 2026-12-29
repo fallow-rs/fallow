@@ -681,6 +681,16 @@ impl<'a> CompactLineBuilder<'a> {
                 finding.component.component_name,
             ));
         }
+        for finding in &self.results.unused_return_keys {
+            let key = &finding.key;
+            self.lines.push(format!(
+                "unused-return-key:{}:{}:{}().{}",
+                self.rel(&key.path),
+                key.line,
+                key.function_name,
+                key.key_name
+            ));
+        }
         for finding in &self.results.constant_parameters {
             self.lines.push(format!(
                 "constant-parameter:{}:{}:{}({}) {} (review candidate)",

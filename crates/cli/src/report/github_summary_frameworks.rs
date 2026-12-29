@@ -44,6 +44,19 @@ pub(super) fn check_sections_frameworks_and_hygiene() -> Vec<SectionSpec> {
             },
         },
         SectionSpec {
+            name: "Unused return keys",
+            key: "unused_return_keys",
+            header: "Check the value for side effects before you remove a key.\n\n| File | Function | Key |\n|------|----------|-----|\n",
+            row: |it| {
+                format!(
+                    "| {} | {} | {} |",
+                    path_line_cell(it),
+                    code_cell(it, "function_name"),
+                    code_cell(it, "key_name")
+                )
+            },
+        },
+        SectionSpec {
             name: "Constant parameters",
             key: "constant_parameters",
             header: "Each visible call passes this parameter in one way. Review the parameter and its callers manually; static analysis does not prove that no caller outside the project exists.\n\n| File | Parameter | Reason | Value | Calls |\n|------|-----------|--------|-------|-------|\n",

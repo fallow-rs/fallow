@@ -7,6 +7,9 @@
 //! same value at each call. Calls to packages through bindings that are not
 //! admitted, and calls to globals, are not stored, so the cost stays low.
 
+#[path = "return_keys.rs"]
+pub mod return_keys;
+
 use fallow_types::extract::{
     ArgFact, CallResultReads, CallSite, CallTarget, ContractIncomplete, FunctionCalls,
     FunctionContract, FunctionContractFacts, ImportInfo, LiteralValue, LocalFunctionEscape,
@@ -448,7 +451,7 @@ fn build_contract(
         params: &tracked,
         condition_reads: vec![0; tracked.len()],
         condition_tests: Vec::new(),
-        returns_value: false,
+        returned: return_keys::Returned::None,
         reads_arguments: false,
         calls_eval: false,
         function_depth: 0,
@@ -462,8 +465,8 @@ fn build_contract(
     // read `arguments` and test another parameter.
     walk::walk_formal_parameters(&mut scan, params);
     if let Some(body) = body {
-        if matches!(body, BodyRef::Concise(_)) {
-            scan.returns_value = true;
+        if let BodyRef::Concise(expression) = body {
+            scan.returned.record(expression);
         }
         body.visit(&mut scan);
     }
@@ -505,7 +508,8 @@ fn build_contract(
         binding_name: candidate.name.into(),
         span_start: candidate.span_start,
         params: facts,
-        returns_value: scan.returns_value,
+        returns_value: !matches!(scan.returned, return_keys::Returned::None),
+        return_keys: scan.returned.keys(semantic, candidate, symbol),
         is_async: candidate.shape.is_async(),
         incomplete,
     };
@@ -741,7 +745,7 @@ struct BodyScan<'s, 'p> {
     condition_reads: Vec<u32>,
     /// Each test that `condition_reads` counts.
     condition_tests: Vec<ConditionTest>,
-    returns_value: bool,
+    returned: return_keys::Returned,
     reads_arguments: bool,
     /// A direct `eval` can read `arguments` and assign a parameter at any
     /// depth.
@@ -867,8 +871,10 @@ impl<'a> Visit<'a> for BodyScan<'_, '_> {
     }
 
     fn visit_return_statement(&mut self, statement: &oxc_ast::ast::ReturnStatement<'a>) {
-        if self.function_depth == 0 && statement.argument.is_some() {
-            self.returns_value = true;
+        if self.function_depth == 0
+            && let Some(value) = &statement.argument
+        {
+            self.returned.record(value);
         }
         walk::walk_return_statement(self, statement);
     }
@@ -1127,6 +1133,10 @@ fn group_calls(mut flat: Vec<FlatCall>) -> Vec<FunctionCalls> {
     for group in &mut groups {
         crate::opaque_loads::limit_names(&mut group.results.value);
         crate::opaque_loads::limit_names(&mut group.results.promise);
+        if let Some(reads) = &mut group.results.return_keys {
+            reads.names.sort_unstable();
+            reads.names.dedup();
+        }
     }
     groups
 }

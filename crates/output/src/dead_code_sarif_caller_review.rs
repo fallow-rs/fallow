@@ -109,3 +109,25 @@ pub(super) fn push_constant_parameter_sarif_results(
         });
     }
 }
+
+pub(super) fn push_unused_return_key_sarif_results(
+    sarif_results: &mut SarifResultSink<'_>,
+    ctx: &SarifCtx<'_>,
+    snippets: &mut SourceSnippetCache,
+) {
+    for finding in &ctx.results.unused_return_keys {
+        let key = &finding.key;
+        sarif_results.push(SarifFindingInput {
+            omit_unconfirmed_column: true,
+            finding_id: finding.finding_id(),
+            ..SarifFindingInput::new(
+                "fallow/unused-return-key",
+                finding_level(finding, ctx.rules.unused_return_keys),
+                &key.message(),
+                &relative_uri(&key.path, ctx.root),
+                Some((key.line, key.col + 1)),
+                snippets.line_text(&key.path, key.line),
+            )
+        });
+    }
+}

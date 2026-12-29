@@ -148,13 +148,8 @@ pub(super) fn release_dead_code_module_payloads(
                 .thin_wrapper
                 .is_some_and(|severity| severity != fallow_config::Severity::Off)
         });
-    let keep_constant_parameters = config.rules.constant_parameters != fallow_config::Severity::Off
-        || config.overrides.iter().any(|override_config| {
-            override_config
-                .rules
-                .constant_parameters
-                .is_some_and(|severity| severity != fallow_config::Severity::Off)
-        });
+    let keep_caller_references =
+        config.constant_parameters_enabled() || config.unused_return_keys_enabled();
     let keep_security_facts = config.reads_security_facts();
     let has_virtual_module_providers = prelude.has_virtual_module_providers();
     let keep = fallow_types::flag_set!(fallow_types::extract::PostResolutionKeep {
@@ -163,7 +158,7 @@ pub(super) fn release_dead_code_module_payloads(
         PROOF_FACTS: keep_policy_fields,
         COMPLEXITY: keep_complexity,
         SECURITY_FACTS: keep_security_facts,
-        IMPORT_BINDING_REFERENCES: keep_constant_parameters,
+        IMPORT_BINDING_REFERENCES: keep_caller_references,
     });
     for module in slice.iter_mut() {
         module.release_post_resolution_payload(keep);

@@ -27,6 +27,37 @@ pub(super) fn push_caller_review_sections(
         |finding| format_absent_component_prop(finding, root),
     );
     push_constant_parameter_section(lines, results, root);
+    let keys = &results.unused_return_keys;
+    push_caller_review_section(
+        lines,
+        root,
+        (
+            "Unused return keys",
+            caller_review_level(keys.iter().map(|finding| finding.effective_severity)),
+        ),
+        keys,
+        |finding| finding.key.path.as_path(),
+        |finding| {
+            DetailLines(vec![format!(
+                ":{} {}().{}",
+                finding.key.line, finding.key.function_name, finding.key.key_name
+            )])
+        },
+    );
+}
+
+pub(super) fn collect_caller_rules(
+    rules: &mut FxHashSet<String>,
+    results: &AnalysisResults,
+    root: &Path,
+    resolver: &OwnershipResolver,
+) {
+    for p in &results.constant_parameters {
+        insert_matching_rule(rules, &p.parameter.path, root, resolver);
+    }
+    for p in &results.unused_return_keys {
+        insert_matching_rule(rules, &p.key.path, root, resolver);
+    }
 }
 
 /// Append a non-empty section in which each finding takes more than one line.

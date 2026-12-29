@@ -25,6 +25,16 @@ pub(super) fn collect_component_findings(
             )),
         );
     }
+    for finding in &results.unused_return_keys {
+        push(
+            &finding.key.path,
+            "unused-return-key",
+            Some(format!(
+                "{}().{}",
+                finding.key.function_name, finding.key.key_name
+            )),
+        );
+    }
     for finding in &results.absent_component_props {
         push(
             &finding.prop.path,

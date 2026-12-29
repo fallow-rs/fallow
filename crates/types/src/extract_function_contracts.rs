@@ -125,6 +125,15 @@ pub struct LoaderReturn {
     pub promise: bool,
 }
 
+/// The static property reads of a call result or a group of results.
+#[derive(Debug, Clone, Default, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ReturnKeyReads {
+    /// Names that the callers read on the result.
+    pub names: Vec<String>,
+    /// An async function requires an `await` before each read.
+    pub requires_sync: bool,
+}
+
 /// How the code uses the results of the calls of one callee, read with the
 /// rules of [`OpaqueLoads`]. The extractor does not know what the callee
 /// returns, so it reads the results in two ways. When the callee is a
@@ -136,6 +145,8 @@ pub struct CallResultReads {
     pub value: OpaqueLoads,
     /// The uses when each call gives a promise of the loaded value.
     pub promise: OpaqueLoads,
+    /// Absent if any use falls outside the property reads of `unused-return-key`.
+    pub return_keys: Option<ReturnKeyReads>,
 }
 
 impl CallResultReads {
@@ -143,6 +154,13 @@ impl CallResultReads {
     pub fn merge(&mut self, other: Self) {
         self.value.merge(other.value);
         self.promise.merge(other.promise);
+        match (&mut self.return_keys, other.return_keys) {
+            (Some(current), Some(next)) => {
+                current.names.extend(next.names);
+                current.requires_sync |= next.requires_sync;
+            }
+            _ => self.return_keys = None,
+        }
     }
 
     /// Move each loader index past `base`.
@@ -150,6 +168,17 @@ impl CallResultReads {
         self.value.shift_loaders(base);
         self.promise.shift_loaders(base);
     }
+}
+
+/// A property of the only object literal that a function returns.
+#[derive(Debug, Clone, PartialEq, Eq, bitcode::Encode, bitcode::Decode)]
+pub struct ReturnKey {
+    /// Static property name.
+    pub name: String,
+    /// Start byte of the key.
+    pub span_start: u32,
+    /// A method reads this key through `this`.
+    pub read_by_method: bool,
 }
 
 /// The parameter contract of a function that a module-scope binding holds:
@@ -166,6 +195,8 @@ pub struct FunctionContract {
     /// `true` when a `return` of the function has an expression, or the arrow
     /// function has an expression body.
     pub returns_value: bool,
+    /// Empty unless the function has a single, untyped object result.
+    pub return_keys: Vec<ReturnKey>,
     /// `true` for an `async` function declaration, function expression or
     /// arrow function. A call of an async function always gives a promise.
     pub is_async: bool,

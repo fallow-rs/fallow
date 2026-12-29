@@ -314,7 +314,7 @@ use Raised::{Reported, Works};
 type Commands = &'static [&'static [&'static str]];
 
 /// Repository fixtures with a finding for each rule, by command.
-const FIXTURES: [(&str, Commands, Raised, &[&str]); 30] = [
+const FIXTURES: [(&str, Commands, Raised, &[&str]); 31] = [
     (
         "unused-namespace-members",
         &[&["dead-code"], BARE],
@@ -476,6 +476,12 @@ const FIXTURES: [(&str, Commands, Raised, &[&str]); 30] = [
         &[&["dead-code"]],
         Works,
         &["constant-parameter"],
+    ),
+    (
+        "unused-return-key",
+        &[&["dead-code"]],
+        Works,
+        &["unused-return-key"],
     ),
     (
         "prop-drilling",
