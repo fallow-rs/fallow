@@ -15,12 +15,16 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AMBIENT_GIT_ENV_VARS,
   buildResultsPathIndex,
   rebaseArtifactUri,
   rebaseSarifDocument,
   rebaseSarifFile,
   resolveSarifPrefix,
 } from "../scripts/rebase-sarif.mjs";
+
+// Git variables of the caller, for example a Git hook, redirect `git init` away from the fixtures.
+for (const name of AMBIENT_GIT_ENV_VARS) delete process.env[name];
 
 const SCRIPTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../scripts");
 const CLEAN_RESULT = readFileSync(
@@ -395,6 +399,42 @@ test("the SARIF upload reads the source from the checkout or submodule", (t) => 
     git(workspace, "clone", "-q", app, "api ");
     checkUpload("api /pkg", "pkg/src/index.ts", "checkout");
   }
+});
+
+test("Git variables of an enclosing repository do not change the checkout root", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "fallow-sarif-git-env-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  for (const repo of [".", "app", "mono"]) {
+    execFileSync("git", ["init", "-q", join(workspace, repo)]);
+  }
+
+  const sarif = join(workspace, "report.sarif");
+  const uriFor = (root) => {
+    mkdirSync(join(workspace, root, "src"), { recursive: true });
+    writeFileSync(join(workspace, root, "src", "orphan.ts"), "export const orphan = 1;\n");
+    const doc = sampleSarif();
+    doc.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri = "src/orphan.ts";
+    writeFileSync(sarif, JSON.stringify(doc));
+    execFileSync(process.execPath, [join(SCRIPTS_DIR, "rebase-sarif.mjs"), sarif], {
+      cwd: workspace,
+      env: {
+        ...process.env,
+        GIT_DIR: join(workspace, ".git"),
+        GIT_WORK_TREE: workspace,
+        GITHUB_WORKSPACE: workspace,
+        GITHUB_OUTPUT: join(workspace, "output"),
+        FALLOW_SARIF_ROOT: root,
+      },
+    });
+    const result = JSON.parse(readFileSync(sarif, "utf8")).runs[0].results[0];
+    return result.locations[0].physicalLocation.artifactLocation.uri;
+  };
+
+  assert.deepEqual(["app", "mono/packages/app", "packages/app"].map(uriFor), [
+    "src/orphan.ts",
+    "packages/app/src/orphan.ts",
+    "packages/app/src/orphan.ts",
+  ]);
 });
 
 test("refuses symlink SARIF file and leaves default root file byte-identical", (t) => {
