@@ -11,7 +11,7 @@ use crate::extract::ModuleInfo;
 const GENERATED_IMPORT_EXTENSIONS: &[&str] = &[".js", ".ts"];
 
 /// How a [`VirtualModuleProviderRule`] matches an import specifier.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum VirtualModuleMatch {
     /// A `Plugin::virtual_module_prefixes` entry. A prefix with a trailing
     /// `/`, such as `$app/`, matches each specifier below it. A prefix
@@ -30,7 +30,7 @@ pub enum VirtualModuleMatch {
 /// virtual or generated modules. See [`Plugin::virtual_module_package`].
 ///
 /// [`Plugin::virtual_module_package`]: crate::plugins::Plugin::virtual_module_package
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct VirtualModuleProviderRule {
     /// The plugin that declares the package.
     pub plugin: String,

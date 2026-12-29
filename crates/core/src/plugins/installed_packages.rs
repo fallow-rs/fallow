@@ -26,7 +26,8 @@ pub(super) fn installed_package_dir(
     let mut current = Some(package_dir);
     while let Some(dir) = current {
         let candidate = dir.join("node_modules").join(package);
-        if candidate.join("package.json").is_file() {
+        if crate::discover::project_read::is_probed_file_if_cached(&candidate.join("package.json"))
+        {
             return Some(candidate);
         }
         if dir == root || !dir.starts_with(root) {

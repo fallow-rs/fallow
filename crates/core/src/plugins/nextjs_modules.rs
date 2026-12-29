@@ -83,7 +83,7 @@ pub(super) fn apply(result: &mut PluginResult, ast: &ParsedConfigAst<'_, '_>, ro
     for path in next_intl_request_configs(ast) {
         // next-intl accepts only a path that exists, and it adds no extension.
         let module = format!("./{}", path.trim_start_matches("./"));
-        if project_dir.join(&module).exists()
+        if crate::discover::project_read::probed_exists_if_cached(&project_dir.join(&module))
             && is_project_file(root, &resolve_local_module(project_dir, &module))
         {
             credit_module(result, project_dir, root, &module, &["default"]);

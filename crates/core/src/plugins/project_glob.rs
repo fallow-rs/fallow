@@ -46,11 +46,13 @@ pub struct GlobExpansion {
 pub fn expand(base: &Path, pattern: &str, root: &Path) -> GlobExpansion {
     let expansion = expand_with_limit(base, pattern, root, MAX_VISITED_ENTRIES);
     if expansion.truncated {
-        tracing::warn!(
+        let message = format!(
             "the glob '{pattern}' in {} reads more than {MAX_VISITED_ENTRIES} entries; \
              the walk stopped and later matches are not used",
             base.display()
         );
+        crate::discover::project_read::record_traced_warning(Some(root), None, message.clone());
+        tracing::warn!("{message}");
     }
     expansion
 }
@@ -63,6 +65,23 @@ pub fn is_in_node_modules(path: &Path, root: &Path) -> bool {
         .unwrap_or(path)
         .components()
         .any(|component| component.as_os_str() == "node_modules")
+}
+
+fn expand_literal_target(walk_root: PathBuf, root: &Path) -> GlobExpansion {
+    let mut expansion = GlobExpansion::default();
+    if crate::discover::project_read::probed_exists_if_cached(&walk_root)
+        && resolves_inside(&walk_root, root)
+    {
+        if crate::discover::project_read::is_probed_dir_if_cached(&walk_root) {
+            crate::discover::project_read::record_traced_dir_exists(&walk_root);
+        } else {
+            crate::discover::project_read::record_traced_file_exists(&walk_root);
+        }
+        expansion.paths.push(walk_root);
+    } else {
+        crate::discover::project_read::record_traced_missing(&walk_root);
+    }
+    expansion
 }
 
 fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize) -> GlobExpansion {
@@ -93,14 +112,13 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
     // file or directory in the walk, can point out of the project.
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     if rest.is_empty() {
-        if walk_root.exists() && resolves_inside(&walk_root, &root) {
-            expansion.paths.push(walk_root);
-        }
+        return expand_literal_target(walk_root, &root);
+    }
+    if !crate::discover::project_read::is_probed_dir_if_cached(&walk_root) {
+        crate::discover::project_read::record_traced_missing(&walk_root);
         return expansion;
     }
-    if !walk_root.is_dir() {
-        return expansion;
-    }
+    crate::discover::project_read::record_traced_walk_dir(&walk_root);
     if !resolves_inside(&walk_root, &root) {
         return expansion;
     }
@@ -111,10 +129,12 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         return expansion;
     };
     let Ok(matcher) = fallow_config::try_compile_matcher(&glob) else {
-        tracing::warn!(
+        let message = format!(
             "the glob '{pattern}' in {} does not compile; it matches no file",
             base.display()
         );
+        crate::discover::project_read::record_traced_warning(Some(&root), None, message.clone());
+        tracing::warn!("{message}");
         return expansion;
     };
     // A brace group can hold a separator, as in `{apps/a,b}/*`. It then counts
@@ -134,7 +154,11 @@ fn expand_with_limit(base: &Path, pattern: &str, root: &Path, max_visited: usize
         }
         // Any real entry below an accepted directory stays inside `root`, so
         // only a symlink (file or directory) needs the canonical check.
-        !entry.path_is_symlink() || resolves_inside(entry.path(), &root)
+        let allowed = !entry.path_is_symlink() || resolves_inside(entry.path(), &root);
+        if allowed && entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            crate::discover::project_read::record_traced_walk_dir(entry.path());
+        }
+        allowed
     });
     builder
         .follow_links(true)

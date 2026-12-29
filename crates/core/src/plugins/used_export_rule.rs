@@ -39,7 +39,7 @@ impl PluginResult {
 }
 
 /// A used-export rule bound to a file-pattern rule.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UsedExportRule {
     pub(crate) path: PathRule,
     pub(crate) exports: Vec<String>,
@@ -102,7 +102,7 @@ impl UsedExportRule {
 }
 
 /// A used-export rule tagged with the plugin that contributed it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PluginUsedExportRule {
     pub(crate) plugin_name: String,
     pub(crate) rule: UsedExportRule,

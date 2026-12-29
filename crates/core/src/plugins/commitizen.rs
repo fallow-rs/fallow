@@ -44,7 +44,10 @@ impl Plugin for CommitizenPlugin {
     fn resolve_package_json(&self, pkg: &PackageJson, root: &Path) -> PluginResult {
         let mut result = PluginResult::default();
         // Commitizen reads the manifest only when no config file exists.
-        if CONFIG_PATTERNS.iter().any(|name| root.join(name).is_file()) {
+        if CONFIG_PATTERNS
+            .iter()
+            .any(|name| crate::discover::project_read::is_probed_file_if_cached(&root.join(name)))
+        {
             return result;
         }
         if let Some(adapter) = pkg
@@ -86,7 +89,7 @@ fn credit_adapter(result: &mut PluginResult, root: &Path, adapter: &str) {
 fn repository_root(package_dir: &Path) -> PathBuf {
     package_dir
         .ancestors()
-        .find(|dir| dir.join(".git").exists())
+        .find(|dir| crate::discover::project_read::probed_exists_if_cached(&dir.join(".git")))
         .map_or_else(
             || crate::discover::project_read::config_project_root(package_dir),
             Path::to_path_buf,

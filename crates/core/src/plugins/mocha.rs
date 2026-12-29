@@ -93,6 +93,7 @@ define_plugin! {
 pub struct MochaFiles {
     root: PathBuf,
     dir: PathBuf,
+    raw_patterns: Vec<PathRule>,
     patterns: super::PathRuleIndex<()>,
     /// Files that Mocha loads before the rest of the suite.
     pub ordered: Vec<PathBuf>,
@@ -101,6 +102,42 @@ pub struct MochaFiles {
 }
 
 impl MochaFiles {
+    /// Construct from raw rules so cache replay rebuilds the compiled glob index.
+    #[must_use]
+    pub(crate) fn from_parts(
+        root: PathBuf,
+        dir: PathBuf,
+        raw_patterns: Vec<PathRule>,
+        ordered: Vec<PathBuf>,
+        exports: bool,
+    ) -> Self {
+        let patterns =
+            super::PathRuleIndex::build(raw_patterns.iter().map(|rule| (rule, ())), "Mocha test");
+        Self {
+            root,
+            dir,
+            raw_patterns,
+            patterns,
+            ordered,
+            exports,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    #[must_use]
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    #[must_use]
+    pub(crate) fn raw_patterns(&self) -> &[PathRule] {
+        &self.raw_patterns
+    }
+
     /// Whether this config selects a file in its package.
     #[must_use]
     pub fn selects(&self, path: &Path) -> Option<bool> {
@@ -187,17 +224,19 @@ fn add_test_files(result: &mut PluginResult, parsed: &MochaConfig, root: &Path, 
     let exports = parsed.ui.as_deref() == Some("exports");
     if !result.entry_patterns.is_empty() || !excludes.is_empty() || exports {
         let defaults = PathRule::new("**/*").with_excluded_extglobs(&excludes);
-        let rules = result
+        let raw_patterns: Vec<PathRule> = result
             .entry_patterns
             .iter()
-            .chain((!parsed.fixed_tests).then_some(&defaults));
-        result.mocha_files = Some(Box::new(MochaFiles {
-            root: root.to_owned(),
-            dir: dir.to_owned(),
-            patterns: super::PathRuleIndex::build(rules.map(|rule| (rule, ())), "Mocha test"),
-            ordered: result.setup_files.clone(),
+            .chain((!parsed.fixed_tests).then_some(&defaults))
+            .cloned()
+            .collect();
+        result.mocha_files = Some(Box::new(MochaFiles::from_parts(
+            root.to_owned(),
+            dir.to_owned(),
+            raw_patterns,
+            result.setup_files.clone(),
             exports,
-        }));
+        )));
     }
 }
 

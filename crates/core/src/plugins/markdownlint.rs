@@ -120,7 +120,7 @@ fn is_shadowed(config_path: &Path, config_dir: &Path) -> bool {
     OPTIONS_FILES
         .iter()
         .take_while(|name| !config_path.ends_with(name))
-        .any(|name| config_dir.join(name).is_file())
+        .any(|name| crate::discover::project_read::is_probed_file_if_cached(&config_dir.join(name)))
 }
 
 fn module_names(ast: &ParsedConfigAst<'_, '_>, options: &[&str]) -> Vec<String> {
@@ -165,7 +165,7 @@ fn credit_module(result: &mut PluginResult, config_path: &Path, name: &str) {
         .referenced_dependencies
         .push(crate::resolve::extract_package_name(name));
     let file = config_path.with_file_name(name);
-    if file.is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&file) {
         result.setup_files.push(lexical_normalize(&file));
     }
 }

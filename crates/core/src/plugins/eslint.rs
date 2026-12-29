@@ -458,7 +458,7 @@ pub(super) fn find_package_dir(start: &Path, pkg_name: &str) -> Option<PathBuf> 
             continue;
         }
         let candidate = node_modules.join(pkg_name);
-        if candidate.join("package.json").exists() {
+        if crate::discover::project_read::probed_exists(&candidate.join("package.json")) {
             return Some(candidate);
         }
     }
@@ -603,7 +603,9 @@ pub(super) fn resolve_package_entry(
     file_candidates
         .into_iter()
         .chain(index_candidates)
-        .find(|candidate| pkg_dir.join(candidate).is_file())
+        .find(|candidate| {
+            crate::discover::project_read::is_probed_file_if_cached(&pkg_dir.join(candidate))
+        })
 }
 
 /// Resolve a subpath key against a package's `exports` field value.

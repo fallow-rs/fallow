@@ -91,7 +91,7 @@ fn extract_route_root(ast: &config_parser::ParsedConfigAst<'_, '_>, root: &Path)
 /// The route directory of the app that owns `config_path`, relative to `root`.
 fn default_route_root(config_path: &Path, root: &Path) -> String {
     let source_dir = path_in_package("src/app", config_path, root);
-    if root.join(&source_dir).is_dir() {
+    if crate::discover::project_read::is_probed_dir(&root.join(&source_dir)) {
         source_dir
     } else {
         path_in_package("app", config_path, root)

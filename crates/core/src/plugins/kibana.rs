@@ -177,7 +177,7 @@ fn has_manifest_above_discovered_file(root: &Path, discovered_files: &[PathBuf])
             if !dir.starts_with(root) || !seen.insert(dir) {
                 break;
             }
-            if dir.join(MANIFEST_FILE_NAME).is_file() {
+            if crate::discover::project_read::is_probed_file(&dir.join(MANIFEST_FILE_NAME)) {
                 return true;
             }
             current = dir.parent();

@@ -180,7 +180,7 @@ impl ConfigLocation<'_> {
                 break;
             }
             let manifest = current.join("package.json");
-            if manifest.is_file() {
+            if crate::discover::project_read::is_probed_file_if_cached(&manifest) {
                 return manifest;
             }
             directory = current.parent();

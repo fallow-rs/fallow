@@ -416,7 +416,8 @@ impl ExtraRootProbe {
                     let exists = if let Some(cached) = dir_exists.get(&target_dir) {
                         *cached
                     } else {
-                        let is_dir = target_dir.is_dir();
+                        let is_dir =
+                            crate::discover::project_read::is_probed_dir_if_cached(&target_dir);
                         dir_exists.insert(target_dir, is_dir);
                         is_dir
                     };
@@ -577,8 +578,8 @@ fn first_expanded_file_match(root: &Path, expanded: &str) -> Option<PathBuf> {
         return is_file_inside(root, &path).then_some(path);
     }
     // A match through a link that leaves the read scope is skipped.
-    fallow_config::glob_validation::expand_disk_glob(root, expanded)?
-        .filter_map(Result::ok)
+    crate::discover::project_read::expand_traced_disk_glob(root, expanded)?
+        .into_iter()
         .find(|path| is_file_inside(root, path))
 }
 

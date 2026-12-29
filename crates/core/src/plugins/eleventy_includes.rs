@@ -162,12 +162,18 @@ fn template_files(root: &Path, dir: &Path) -> Vec<PathBuf> {
     if !project_read::is_probed_dir(dir) || !project_read::is_inside_scope(root, dir) {
         return Vec::new();
     }
+    project_read::record_traced_walk_dir(dir);
     let walker = fallow_config::source_walk_builder(dir, |entry| {
-        entry.depth() == 0
-            || !entry.file_name().to_str().is_some_and(|name| {
-                name == "node_modules"
-                    || (name.starts_with('.') && entry.file_type().is_some_and(|t| t.is_dir()))
-            })
+        let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
+        let allowed = entry.depth() == 0
+            || !entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name == "node_modules" || (name.starts_with('.') && is_dir));
+        if is_dir && allowed {
+            project_read::record_traced_walk_dir(entry.path());
+        }
+        allowed
     })
     .build();
     let mut templates: Vec<_> = walker

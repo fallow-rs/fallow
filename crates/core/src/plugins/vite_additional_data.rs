@@ -117,7 +117,7 @@ fn is_additional_data_package_import(
     }
     // Sass reads an installed package before the load paths.
     let package = crate::resolve::extract_package_name(normalized);
-    root.join("node_modules").join(package).is_dir()
+    crate::discover::project_read::is_probed_dir(&root.join("node_modules").join(package))
         || additional_data_files(root, load_dirs, normalized).is_empty()
 }
 
@@ -126,7 +126,7 @@ fn is_additional_data_package_import(
 /// `_<name>.<ext>` partial, and the `<name>/_index.<ext>` and `<name>/index.<ext>` indexes.
 fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<String> {
     let path = std::path::Path::new(normalized);
-    if root.join(path).is_file() {
+    if crate::discover::project_read::is_probed_file_if_cached(&root.join(path)) {
         return Some(normalized.to_string());
     }
 
@@ -145,8 +145,9 @@ fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<Str
         )
     });
     if has_style_ext {
-        return Some(with_parent(&format!("_{file_name}")))
-            .filter(|partial| root.join(partial).is_file());
+        return Some(with_parent(&format!("_{file_name}"))).filter(|partial| {
+            crate::discover::project_read::is_probed_file_if_cached(&root.join(partial))
+        });
     }
 
     ["scss", "sass", "css", "less", "stylus"]
@@ -159,5 +160,7 @@ fn local_style_candidate(root: &std::path::Path, normalized: &str) -> Option<Str
                 format!("{normalized}/index.{ext}"),
             ]
         })
-        .find(|candidate| root.join(candidate).is_file())
+        .find(|candidate| {
+            crate::discover::project_read::is_probed_file_if_cached(&root.join(candidate))
+        })
 }

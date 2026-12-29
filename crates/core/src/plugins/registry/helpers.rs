@@ -936,7 +936,10 @@ fn scan_dir_for_pattern(
     // the first lookup, even when another root already read its names.
     let nested = parent.map(|name| root.path.join(name));
     let dir = nested.as_deref().unwrap_or(root.path);
-    let can_list = || dir.is_dir() && is_inside_scope(root.path, dir);
+    let can_list = || {
+        crate::discover::project_read::is_probed_dir_if_cached(dir)
+            && is_inside_scope(root.path, dir)
+    };
     let allowed = if nested.is_some() {
         can_list()
     } else {
@@ -1387,13 +1390,12 @@ pub fn check_plugin_detection(
             // A match through a link that leaves the read scope does not
             // count.
             !fallow_config::glob_validation::escapes_project_root(pattern)
-                && fallow_config::glob_validation::expand_disk_glob(root, pattern).is_some_and(
-                    |paths| {
+                && crate::discover::project_read::expand_traced_disk_glob(root, pattern)
+                    .is_some_and(|paths| {
                         paths
-                            .filter_map(Result::ok)
+                            .into_iter()
                             .any(|path| crate::discover::project_read::is_inside_scope(root, &path))
-                    },
-                )
+                    })
         }
         PluginDetection::All { conditions } => conditions
             .iter()

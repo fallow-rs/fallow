@@ -55,7 +55,7 @@ fn server_instrumentation_file(root: &Path) -> Option<String> {
         SERVER_INSTRUMENTATION_FILES.iter().find_map(|file| {
             let relative = format!("{dir}{file}");
             let candidate = root.join(&relative);
-            (candidate.is_file()
+            (crate::discover::project_read::is_probed_file_if_cached(&candidate)
                 && crate::discover::project_read::is_inside_scope(root, &candidate))
             .then_some(relative)
         })

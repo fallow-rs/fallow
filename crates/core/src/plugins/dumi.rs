@@ -152,10 +152,16 @@ fn demo_patterns(root: &Path) -> Vec<String> {
 /// The Markdown files below `root`. The walk respects `.gitignore` and skips
 /// `node_modules` and hidden directories.
 fn markdown_files(root: &Path) -> Vec<PathBuf> {
+    crate::discover::project_read::record_traced_walk_dir(root);
     let walker = fallow_config::source_walk_builder(root, |entry| {
         let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
         let name = entry.file_name().to_string_lossy();
-        !(is_dir && entry.depth() > 0 && (name == "node_modules" || name.starts_with('.')))
+        let allowed =
+            !(is_dir && entry.depth() > 0 && (name == "node_modules" || name.starts_with('.')));
+        if is_dir && allowed {
+            crate::discover::project_read::record_traced_walk_dir(entry.path());
+        }
+        allowed
     })
     .build();
     walker

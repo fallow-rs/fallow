@@ -37,6 +37,7 @@ use graph_cache_manifest::{GraphCacheManifestInput, build_graph_cache_manifest};
 mod nx_target_scripts;
 mod package_assets;
 mod package_credits;
+mod plugin_cache;
 mod script_sets;
 use script_sets::{WsScriptOut, analyze_script_set, merge_script_output};
 
@@ -1164,18 +1165,16 @@ fn run_plugins(
     Ok(result)
 }
 
-/// Publish the plugin stage's advisories: one registry write per analysis, after
-/// the workspace merge and the auto-import gate, which is the single point where
-/// every plugin result has converged on the project root.
-///
-/// Always called, including with nothing to publish, because the write REPLACES
-/// the previous run's set: a config the user fixed drops out on the next run
-/// rather than persisting through a watch-mode rerun or a long-lived session.
-///
-/// Plugin config parsing is not cached (each analysis re-reads every config file
-/// from disk and feeds only the plugin config hash), so a warm graph cache
-/// carries these entries exactly like a cold one.
+/// Publish the plugin stage's advisories once after workspace merge and gating.
 fn record_plugin_config_diagnostics(
+    result: &plugins::AggregatedPluginResult,
+    config: &ResolvedConfig,
+) {
+    publish_cached_plugin_diagnostics(result, config);
+}
+
+/// Replay plugin config advisories through the single registry writer.
+pub(crate) fn publish_cached_plugin_diagnostics(
     result: &plugins::AggregatedPluginResult,
     config: &ResolvedConfig,
 ) {

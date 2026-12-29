@@ -471,5 +471,6 @@ impl ProjectScope<'_> {
 }
 
 fn is_directory(path: &Path) -> bool {
-    !path.to_string_lossy().contains(['*', '?']) && path.is_dir()
+    !path.to_string_lossy().contains(['*', '?'])
+        && crate::discover::project_read::is_probed_dir_if_cached(path)
 }

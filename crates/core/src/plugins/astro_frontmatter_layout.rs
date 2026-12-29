@@ -52,6 +52,7 @@ fn may_hold_markdown(pages: PathBuf) -> bool {
     let mut visited = 0;
     let mut pending = vec![pages];
     while let Some(dir) = pending.pop() {
+        crate::discover::project_read::record_traced_dir(&dir);
         let Ok(entries) = std::fs::read_dir(dir) else {
             return true;
         };

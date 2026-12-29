@@ -159,9 +159,10 @@ pub(super) fn resolve_serverless_config(
 /// JS or TS file outside a service directory is an ordinary module. A nested
 /// `serverless.yml` is always a service config.
 fn is_service_directory(config_path: &Path, root: &Path) -> bool {
-    config_path
-        .parent()
-        .is_some_and(|dir| dir == root || dir.join(PACKAGE_JSON).is_file())
+    config_path.parent().is_some_and(|dir| {
+        dir == root
+            || crate::discover::project_read::is_probed_file_if_cached(&dir.join(PACKAGE_JSON))
+    })
 }
 
 fn is_yaml_config(config_path: &Path) -> bool {

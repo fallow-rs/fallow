@@ -154,9 +154,8 @@ fn config_module(raw: &str, config_path: &Path, root: &Path) -> Option<ConfigMod
 /// a source extension, or the index file of the directory at the path. A path
 /// that names no project file stays as it is.
 fn resolve_preload_file(root: &Path, path: &Path) -> PathBuf {
-    let is_project_file = |candidate: &Path| {
-        candidate.is_file() && crate::discover::project_read::is_inside_scope(root, candidate)
-    };
+    let is_project_file =
+        |candidate: &Path| crate::discover::project_read::is_project_file(root, candidate);
     let with_extension = |base: &Path| {
         SOURCE_EXTENSIONS.iter().find_map(|extension| {
             let mut name = base.as_os_str().to_owned();

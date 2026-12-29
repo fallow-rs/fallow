@@ -886,7 +886,8 @@ fn resolve_site_asset_paths(
                     config_path,
                     root,
                 )?;
-                root.join(&normalized).is_file().then_some(normalized)
+                crate::discover::project_read::is_probed_file_if_cached(&root.join(&normalized))
+                    .then_some(normalized)
             })
             .collect();
     }
