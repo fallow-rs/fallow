@@ -62,8 +62,27 @@ struct PackedToken {
 /// boundaries and the semicolons. Only identifier checks need the names.
 #[derive(Clone)]
 pub(super) struct ExactTokens {
-    pub(super) spans: Vec<Span>,
+    pub(super) spans: ExactSpans,
     pub(super) kinds: Vec<ExactKind>,
+}
+
+/// A cached file of at most 65,535 bytes needs only 16 bits per offset.
+#[derive(Clone)]
+pub(super) enum ExactSpans {
+    Short(Vec<[u16; 2]>),
+    Full(Vec<Span>),
+}
+
+impl ExactSpans {
+    pub(super) fn get(&self, index: usize) -> Option<Span> {
+        match self {
+            Self::Short(spans) => {
+                let &[start, end] = spans.get(index)?;
+                Some(Span::new(u32::from(start), u32::from(end)))
+            }
+            Self::Full(spans) => spans.get(index).copied(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
@@ -353,15 +372,19 @@ impl TokenStream {
         self.tokens.get(index).map(|token| token.kind.exact_kind())
     }
 
-    /// The token data that exact detection reads and the token cache stores.
+    /// The token data that exact detection reads.
     pub(super) fn to_exact(&self) -> ExactTokens {
-        let spans = self.tokens.iter().map(|token| token.span).collect();
-        let kinds = self
-            .tokens
+        ExactTokens {
+            spans: ExactSpans::Full(self.spans().collect()),
+            kinds: self.exact_kinds(),
+        }
+    }
+
+    pub(super) fn exact_kinds(&self) -> Vec<ExactKind> {
+        self.tokens
             .iter()
             .map(|token| token.kind.exact_kind())
-            .collect();
-        ExactTokens { spans, kinds }
+            .collect()
     }
 
     /// The byte spans of all tokens in order, without decoding token text.
