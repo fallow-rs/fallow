@@ -1678,6 +1678,25 @@ fn component_contract_distinguishes_property_write_from_read() {
 }
 
 #[test]
+fn component_contract_dotted_tags_escape_their_roots_without_unknown_calls() {
+    use fallow_types::extract::ComponentReference;
+    let info = parse_tsx(
+        "import React from 'react'; import { Dialog } from 'ui'; const Theme = React.createContext(''); const view = <Theme.Provider><React.Fragment/><Dialog.Parts.Root/></Theme.Provider>;",
+    );
+    let facts = info.component_contracts.as_deref().expect("contracts");
+    assert!(facts.invocations.is_empty());
+    assert!(facts.incomplete_frameworks.is_empty());
+    assert!(facts.escapes.iter().any(|target| matches!(
+        target, ComponentReference::Local { name, .. } if name == "Theme"
+    )));
+    for root in ["React", "Dialog"] {
+        assert!(facts.escapes.iter().any(|target| matches!(
+            target, ComponentReference::Import { local, .. } if local == root
+        )));
+    }
+}
+
+#[test]
 fn component_contract_namespace_members_and_export_aliases() {
     use fallow_types::extract::ComponentReference;
     let info = parse_tsx(

@@ -827,9 +827,12 @@ impl ContractCollector<'_, '_> {
                     ComponentReference::Selector(id.name.to_ascii_lowercase())
                 }
                 JSXElementName::MemberExpression(member) => {
-                    if let JSXMemberExpressionObject::IdentifierReference(id) = &member.object {
-                        if let ComponentReference::Import { local, span_start } =
-                            self.binding_reference(id, 0)
+                    if let Some(id) = member.get_identifier() {
+                        let root = self.binding_reference(id, 0);
+                        if matches!(
+                            member.object,
+                            JSXMemberExpressionObject::IdentifierReference(_)
+                        ) && let ComponentReference::Import { local, span_start } = &root
                             && self.imports.iter().any(|import| {
                                 import.local_name() == local
                                     && matches!(
@@ -840,13 +843,15 @@ impl ContractCollector<'_, '_> {
                         {
                             self.inspected_references.insert(id.span.start);
                             ComponentReference::NamespaceMember {
-                                local,
-                                span_start,
+                                local: local.clone(),
+                                span_start: *span_start,
                                 member: member.property.name.to_string(),
                             }
                         } else {
-                            self.facts.escapes.push(self.binding_reference(id, 0));
-                            ComponentReference::Unknown
+                            // A dotted tag can call a component exposed by the root object.
+                            // An unknown invocation would block every unrelated component too.
+                            self.facts.escapes.push(root);
+                            continue;
                         }
                     } else {
                         self.facts.incomplete_frameworks.push(self.framework);

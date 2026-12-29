@@ -51,7 +51,12 @@ fn reports_used_optional_prop_missing_from_known_callers() {
     assert_eq!(finding["component_name"], "Card");
     assert_eq!(finding["has_default"], true);
     assert_eq!(finding["line"], 3);
-    assert_eq!(finding["inspected_call_sites"][0]["line"], 2);
+    assert_eq!(finding["inspected_call_sites"][0]["line"], 10);
+    assert_eq!(
+        output["absent_component_props"].as_array().unwrap().len(),
+        1,
+        "Parts.Badge can supply label"
+    );
 }
 
 fn analyze_project(
