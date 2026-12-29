@@ -1447,6 +1447,7 @@ pub(super) const RULE_EXAMPLES: &[RuleExample] = &[
             file!("unused-return-key", "files", ".fallowrc.json", false),
             file!("unused-return-key", "files", "package.json", true),
             file!("unused-return-key", "files", "src/index.ts", false),
+            file!("unused-return-key", "files", "src/stats.ts", false),
         ],
     },
     RuleExample {

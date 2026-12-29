@@ -25712,7 +25712,11 @@
           },
           {
             "path": "src/index.ts",
-            "code": "const getStats = (values: number[]) => ({\n  total: values.reduce((sum, value) => sum + value, 0),\n  sorted: values.toSorted((a, b) => a - b),\n});\n\nconst { total } = getStats([3, 1, 2]);\nconsole.log(total);\n"
+            "code": "import { getStats } from \"./stats\";\n\nconst { total } = getStats([3, 1, 2]);\nconsole.log(total);\n"
+          },
+          {
+            "path": "src/stats.ts",
+            "code": "export const getStats = (values: number[]) => ({\n  total: values.reduce((sum, value) => sum + value, 0),\n  sorted: values.toSorted((a, b) => a - b),\n});\n"
           }
         ],
         "example_base_files": [],
