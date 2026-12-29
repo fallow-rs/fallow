@@ -156,6 +156,17 @@ fn docusaurus_root_relative_mdx_import_resolves_from_the_site_directory() {
     assert!(!has_unused_export(&unused, "site/src/Badge.js", "Badge"));
     assert!(has_unused_export(&unused, "site/src/Badge.js", "Unused"));
 
+    let packages: Vec<_> = results
+        .unused_dependencies
+        .iter()
+        .map(|d| d.dep.package_name.as_str())
+        .collect();
+    assert_eq!(packages, ["unused-badge"]);
+    assert!(
+        results.unlisted_dependencies.is_empty(),
+        "{:?}",
+        results.unlisted_dependencies
+    );
     let unresolved: Vec<&str> = results
         .unresolved_imports
         .iter()

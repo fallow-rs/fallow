@@ -37,8 +37,17 @@ impl Plugin for NetlifyPlugin {
         let Ok(config) = fallow_config::toml_input::from_str::<toml::Table>(ast.source) else {
             return result;
         };
-        let plugins = config.get("plugins").and_then(toml::Value::as_array);
-        for plugin in plugins.into_iter().flatten() {
+        let contexts = config
+            .get("context")
+            .and_then(toml::Value::as_table)
+            .into_iter()
+            .flat_map(toml::Table::values)
+            .filter_map(toml::Value::as_table);
+        let plugins = std::iter::once(&config)
+            .chain(contexts)
+            .filter_map(|table| table.get("plugins")?.as_array())
+            .flatten();
+        for plugin in plugins {
             if let Some(name) = plugin.get("package").and_then(toml::Value::as_str)
                 && let Some(package) = config_string_package_name(name)
                 && package == name

@@ -121,7 +121,9 @@ dialect. `VueScriptBlocks` selects `<script>` and `<script setup>` blocks.
 
 Docusaurus selects `.md` pages under its content roots, including localized
 and versioned content. If `markdown.format` is `md` or `detect`, Fallow skips
-these pages. Other Markdown files stay outside the source set.
+these pages. Fallow uses the site format and does not read page overrides
+from the front matter. The site package supplies the dependencies for pages
+in a sibling directory. Other Markdown files stay outside the source set.
 
 ## File probes in a workspace run
 
@@ -322,8 +324,8 @@ A plugin with more detail also has its own section in this file.
 - **Cucumber**: the support files and modules of each profile. The default `.mjs` and `.cjs` support files stay unless each profile names support files or feature `paths`. Without support files, a profile loads the scripts in the folder of its `paths`. A config above the package does not apply, because cucumber-js searches only its working directory. A `require` folder gives only `.js` files. A profile is the config object, a key of it, or a named export. A string or array profile is a list of command-line arguments.
 - **Karma**: `files`, `exclude` and `plugins` of the `config.set()` calls. A later call replaces the options of an earlier one. Each branch of a condition is a separate set of options, because a run can skip it. A config without `plugins` credits each declared `karma-*` package, because Karma loads all of them.
 - **Mocha**: `spec`, `ignore`, `exclude`, `file`, `require`, `node-option`, `reporter` and `ui` from `.mocharc.{json,jsonc,yaml,yml,js,cjs,mjs}` and from the `mocha` key of `package.json`, plus configs passed with `mocha --config`. Paths resolve relative to the working directory (package root for `--config`, or nearest package directory for a discovered config). Built-in reporters and UIs credit no package.
-- **Capacitor** reads the `includePlugins` list for each platform. A platform list overrides the shared list. Without a list, Fallow checks the installed packages for that platform and matches explicit plugin settings.
-- **Netlify** activates on `netlify.toml`. Fallow reads the `package` field of each `[[plugins]]` table. It skips local paths and plugin inputs.
+- **Capacitor** reads the `includePlugins` list for each platform. A platform list overrides the shared list. Without a list, Fallow checks installed packages for platform metadata, Cordova descriptors and explicit plugin settings.
+- **Netlify** activates on `netlify.toml`. Fallow reads the `package` field from the main plugin list and each deploy context. It skips local paths and plugin inputs.
 - **Vitest**: `test.include`, `setupFiles`, `globalSetup`, `environment`, `reporters`, `coverage.provider`, `typecheck.checker` and `browser.provider`.
   - These options name local files or packages: `runner`, `snapshotSerializers`, `snapshotEnvironment`, `diff`, `pool`, `coverage.customProviderModule` and `benchmark.reporters`.
   - The same options are read in each `projects[*]` element.

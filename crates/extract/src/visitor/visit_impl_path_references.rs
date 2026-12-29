@@ -485,12 +485,10 @@ impl ModuleInfoExtractor {
                 };
                 crate::node_modules_path::package(path)
             }
-            Expression::BinaryExpression(binary)
-                if binary.operator == BinaryOperator::Addition
-                    && self.is_current_module_dir_expression(&binary.left) =>
-            {
+            Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
                 super::visit_vite_config::static_string_expr(&binary.right)
                     .and_then(|text| crate::node_modules_path::package(&text))
+                    .filter(|_| self.is_trusted_static_path_expr(&binary.left))
             }
             _ => None,
         };
@@ -520,10 +518,12 @@ impl ModuleInfoExtractor {
     /// The package can precede a dynamic file name in a Node path call.
     fn joined_package_name(&self, call: &CallExpression<'_>) -> Option<String> {
         let mut args = call.arguments.as_slice();
+        // A variable base cannot change a complete package segment that follows it.
         if let Some((base, rest)) = args.split_first()
-            && base
-                .as_expression()
-                .is_some_and(|expr| self.is_trusted_static_path_expr(expr))
+            && !matches!(
+                base,
+                Argument::StringLiteral(_) | Argument::TemplateLiteral(_)
+            )
         {
             args = rest;
         }

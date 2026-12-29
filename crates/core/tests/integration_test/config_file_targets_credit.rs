@@ -360,7 +360,7 @@ fn capacitor_sync_respects_each_platform_plugin_list() {
         "package.json",
         r#"{"name":"app","dependencies":{
         "@capacitor/core":"*", "@capacitor/ios":"*", "@capacitor/android":"*",
-        "automatic":"*", "excluded":"*", "unrelated":"*"
+        "automatic":"*", "excluded":"*", "unrelated":"*", "cordova-plugin-x":"*"
     }}"#,
     );
     write(root, "index.js", "console.log(1)");
@@ -373,6 +373,12 @@ fn capacitor_sync_respects_each_platform_plugin_list() {
         root,
         "node_modules/automatic/package.json",
         r#"{"capacitor":{"android":{"src":"android"}}}"#,
+    );
+    write(root, "node_modules/cordova-plugin-x/package.json", "{}");
+    write(
+        root,
+        "node_modules/cordova-plugin-x/plugin.xml",
+        r#"<plugin id="cordova-plugin-x"><platform name="android"/></plugin>"#,
     );
     write(
         root,
@@ -410,9 +416,11 @@ fn netlify_credits_only_packages_of_build_plugins() {
         [plugins.inputs]
         package = "unrelated"
         [[plugins]]
-        package = "netlify-plugin-b"
-        [[plugins]]
         package = "./local"
+        [[context.production.plugins]]
+        package = "netlify-plugin-b"
+        [context.production.plugins.inputs]
+        package = "unrelated"
     "#,
     );
     let mut names = unused_dependency_names(&crate::run(&create_config(root.to_owned())).unwrap());

@@ -91,15 +91,26 @@ fn credit_native_plugins(
     }
     for package in candidates {
         let named = !configured.is_empty() && configured.contains(&plugin_name(&package));
-        let manifest = installed_package_dir(dir, &project, &package)
+        let installed = installed_package_dir(dir, &project, &package);
+        let manifest = installed
+            .as_ref()
             .and_then(|path| read_json(&project, &path.join("package.json")));
         let used = match manifest {
-            Some(manifest) => manifest.get("capacitor").is_some_and(|plugin| {
-                named
-                    || automatic
-                        .iter()
-                        .any(|os| plugin.get(*os).is_some_and(serde_json::Value::is_object))
-            }),
+            Some(manifest) => match manifest.get("capacitor") {
+                Some(plugin) => {
+                    named
+                        || automatic
+                            .iter()
+                            .any(|os| plugin.get(*os).is_some_and(serde_json::Value::is_object))
+                }
+                // Capacitor falls back to the Cordova descriptor.
+                None => installed.is_some_and(|path| {
+                    crate::discover::project_read::is_project_file(
+                        &project,
+                        &path.join("plugin.xml"),
+                    )
+                }),
+            },
             None => named && package.contains("capacitor"),
         };
         if used {
