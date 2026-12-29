@@ -4,18 +4,17 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::template_usage::TemplateUsage;
 
-use super::scanners::{scan_curly_section, scan_html_tag};
+use super::scanners::{each_key_start, scan_bracket_section, scan_curly_section, scan_html_tag};
 use super::scope_stack::ScopeStack;
 use super::shared::{
     HTML_COMMENT_RE, ParsedAttr, extract_pattern_binding_names, merge_component_tag_usage,
     merge_expression_usage_allow_dollar_refs_with_bound_targets,
-    merge_statement_usage_allow_dollar_refs_with_bound_targets, parse_tag_attrs,
+    merge_statement_usage_allow_dollar_refs_with_bound_targets, merge_svelte_pattern_usage,
+    parse_tag_attrs,
 };
 
 static SVELTE_EACH_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    crate::static_regex(
-        r"(?is)^#each\s+(?P<iterable>.+?)\s+as\s+(?P<bindings>.+?)(?:\s*\((?P<key>.+)\))?$",
-    )
+    crate::static_regex(r"(?is)^#each\s+(?P<iterable>.+?)\s+as\s+(?P<bindings>.+)$")
 });
 
 /// Matches a `{#each iterable as bindings}` block opener in raw markup, capturing
@@ -332,7 +331,7 @@ fn apply_svelte_block_tag(input: &mut SvelteTagInput<'_>) -> bool {
         .captures(input.tag)
         .or_else(|| SVELTE_CATCH_RE.captures(input.tag))
     {
-        update_await_branch_locals(&captures, input.scopes);
+        update_await_branch_locals(&captures, input);
         return true;
     }
 
@@ -474,6 +473,24 @@ fn apply_html_directive(input: &mut SvelteExpressionDirectiveInput<'_>, expr: &s
     );
 }
 
+/// Only a parenthesis after the pattern can start the key.
+/// A default inside the pattern can contain a function call.
+fn split_each_key(bindings: &str) -> (&str, Option<&str>) {
+    let Some(body) = bindings.strip_suffix(')') else {
+        return (bindings, None);
+    };
+    let start = match body.as_bytes().first() {
+        Some(b'{') => scan_curly_section(body, 0, 1, 1),
+        Some(b'[') => scan_bracket_section(body, 0),
+        _ => None,
+    }
+    .map_or(0, |(_, end)| end);
+    let Some(key) = each_key_start(body, start) else {
+        return (bindings, None);
+    };
+    (body[..key].trim_end(), Some(body[key + 1..].trim()))
+}
+
 fn apply_each_tag(
     captures: &regex::Captures<'_>,
     imported_bindings: &FxHashSet<String>,
@@ -484,7 +501,14 @@ fn apply_each_tag(
 ) {
     let iterable = captures.name("iterable").map_or("", |m| m.as_str()).trim();
     let bindings = captures.name("bindings").map_or("", |m| m.as_str()).trim();
-    let mut each_locals = extract_pattern_binding_names(bindings);
+    let (bindings, key) = split_each_key(bindings);
+    let mut each_locals = merge_svelte_pattern_usage(
+        usage,
+        bindings,
+        imported_bindings,
+        bound_targets,
+        scopes.locals(),
+    );
     // When the item is typed to an element class (issue #1707 follow-up), drop it
     // from the block locals so it stays an unresolved reference that remaps onto
     // the class via the pre-augmented `bound_targets` (crediting `item.member`).
@@ -501,7 +525,7 @@ fn apply_each_tag(
     );
     // The key expression sees the item names of the block.
     scopes.push(SvelteBlockKind::Each, each_locals);
-    if let Some(key) = captures.name("key").map(|m| m.as_str().trim())
+    if let Some(key) = key
         && !key.is_empty()
     {
         merge_expression_usage_allow_dollar_refs_with_bound_targets(
@@ -592,21 +616,27 @@ fn apply_await_tag(
         bound_targets,
         scopes.locals(),
     );
-    scopes.push(
-        SvelteBlockKind::Await,
-        extract_pattern_binding_names(binding),
+    let locals = merge_svelte_pattern_usage(
+        usage,
+        binding,
+        imported_bindings,
+        bound_targets,
+        scopes.locals(),
     );
+    scopes.push(SvelteBlockKind::Await, locals);
 }
 
-fn update_await_branch_locals(
-    captures: &regex::Captures<'_>,
-    scopes: &mut ScopeStack<SvelteBlockKind>,
-) {
-    if let Some(index) = scopes.innermost_index_of(SvelteBlockKind::Await) {
-        let locals = captures
-            .name("binding")
-            .map_or_default(|m| extract_pattern_binding_names(m.as_str()));
-        scopes.replace_locals(index, locals);
+fn update_await_branch_locals(captures: &regex::Captures<'_>, input: &mut SvelteTagInput<'_>) {
+    if let Some(index) = input.scopes.innermost_index_of(SvelteBlockKind::Await) {
+        let binding = captures.name("binding").map_or("", |m| m.as_str());
+        let locals = merge_svelte_pattern_usage(
+            input.usage,
+            binding,
+            input.imported_bindings,
+            input.bound_targets,
+            input.scopes.outer_locals(index),
+        );
+        input.scopes.replace_locals(index, locals);
     }
 }
 
@@ -786,7 +816,19 @@ fn merge_markup_attr_usage(
         if let Some(local) = attr.name.strip_prefix("let:")
             && !local.is_empty()
         {
-            element_locals.extend(extract_pattern_binding_names(local));
+            let pattern = attr
+                .value
+                .as_deref()
+                .and_then(shorthand_attribute_expression)
+                .unwrap_or(local);
+            element_locals.extend(merge_svelte_pattern_usage(
+                usage,
+                pattern,
+                imported_bindings,
+                bound_targets,
+                current,
+            ));
+            continue;
         }
         if let Some(expr) = shorthand_attribute_expression(&attr.name) {
             merge_expression_usage_allow_dollar_refs_with_bound_targets(
@@ -823,7 +865,13 @@ fn merge_markup_brace_usage(
                 .strip_prefix("@attach")
                 .or_else(|| section.strip_prefix("..."))
                 .map_or(section, str::trim);
-            if !expr.is_empty() {
+            // The attribute parser handles the binding in `let:item={alias}`.
+            let is_slot_binding = tag[..index]
+                .trim_end()
+                .strip_suffix('=')
+                .and_then(|lhs| lhs.split_whitespace().next_back())
+                .is_some_and(|name| name.starts_with("let:"));
+            if !expr.is_empty() && !is_slot_binding {
                 merge_expression_usage_allow_dollar_refs_with_bound_targets(
                     usage,
                     expr,
@@ -976,6 +1024,56 @@ mod tests {
         );
 
         assert!(usage.used_bindings.contains("formatDate"));
+    }
+
+    #[test]
+    fn each_defaults_read_outer_values_and_keep_aliases_local() {
+        let usage = collect_template_usage(
+            "{#each items as { name = DEFAULT_NAME, data: [id = getId(name)] }, i (id)}{name}{id}{i}{/each}",
+            &imported(&["DEFAULT_NAME", "getId", "name", "data", "id", "i"]),
+        );
+        assert_eq!(usage.used_bindings, imported(&["DEFAULT_NAME", "getId"]));
+    }
+
+    #[test]
+    fn each_comments_keep_keys_separate_from_defaults() {
+        let usage = collect_template_usage(
+            "{#each items as { label = fallback } /* (note) */ (label)}{label}{/each}\
+             {#each items as { [KEY]: value }}{value}{/each}",
+            &imported(&["label", "fallback", "KEY", "value"]),
+        );
+        assert_eq!(usage.used_bindings, imported(&["fallback", "KEY"]));
+    }
+
+    #[test]
+    fn each_defaults_see_slot_aliases_only_inside_the_slot() {
+        let usage = collect_template_usage(
+            "<Slot let:item={alias}>{#each rows as { value = alias, other = item }}{value}{/each}</Slot>",
+            &imported(&["alias", "item", "value"]),
+        );
+        assert_eq!(usage.used_bindings, imported(&["item"]));
+    }
+
+    #[test]
+    fn await_defaults_see_outer_locals_but_not_the_previous_branch() {
+        let usage = collect_template_usage(
+            "{#each rows as row}{#await p then { count = fallbackCount, message = row.text }}{count}\
+             {:catch { reason = message }}{reason}{/await}{/each}\
+             {#await q}{:then [value = $store]}{value}{/await}",
+            &imported(&[
+                "fallbackCount",
+                "count",
+                "row",
+                "message",
+                "reason",
+                "store",
+                "value",
+            ]),
+        );
+        assert_eq!(
+            usage.used_bindings,
+            imported(&["fallbackCount", "message", "store"])
+        );
     }
 
     #[test]

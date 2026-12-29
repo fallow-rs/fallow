@@ -3,30 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use fallow_config::{PackageEntryField, PackageJson};
-use fallow_graph::resolve::{MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS};
+use fallow_graph::resolve::{MISSING_ONLY_OUTPUT_DIRS, OUTPUT_DIRS, output_source_dirs};
 use fallow_types::discover::{DiscoveredFile, EntryPoint, EntryPointSource};
 use rustc_hash::FxHashMap;
 
 use crate::plugins::config_parser::lexical_normalize;
 
-/// Expand a wildcard package.json entry target to the discovered files it
-/// matches. Each match gets the source of `field`, the package.json field
-/// that declares the target.
-///
-/// Follows the Node subpath pattern rule: every `*` in the target stands for
-/// the same substring, and that substring can contain `/`. So the target
-/// `./src/*.ts` matches `src/top.ts` and also `src/nested/deep.ts`.
-///
-/// A target in build output also matches its source files, with the rule of
-/// [`wildcard_source_patterns`].
-///
-/// A target at the package root with a JavaScript output suffix, such as
-/// `./*.js`, matches every file of that type in the package: configs,
-/// scripts and tests too. When its source pattern in `src` matches files,
-/// those files are entries, and of the direct matches only the files directly
-/// in the package root stay entries. A package that publishes its build output
-/// as the package root has no committed JavaScript files there, but a
-/// hand-written package exports its root files and keeps helpers in `src`.
 /// Lazy view of a workspace package's discovered files, computing the
 /// binary-searched slice below `ws_root` only when a wildcard or fallback needs it.
 pub(super) struct WorkspaceFileView<'a> {
@@ -59,6 +41,7 @@ impl<'a> WorkspaceFileView<'a> {
 
     pub(super) fn expand_wildcard(
         &mut self,
+        pkg: &PackageJson,
         pattern: &str,
         field: PackageEntryField,
         entries: &mut Vec<EntryPoint>,
@@ -74,12 +57,31 @@ impl<'a> WorkspaceFileView<'a> {
         } else {
             self.all_files
         };
-        expand_wildcard_entries(self.ws_root, pattern, field, files, entries);
+        expand_wildcard_entries(self.ws_root, pkg, pattern, field, files, entries);
     }
 }
 
+/// Expand a wildcard package.json entry target to the discovered files it
+/// matches. Each match gets the source of `field`, the package.json field
+/// that declares the target.
+///
+/// Follows the Node subpath pattern rule: every `*` in the target stands for
+/// the same substring, and that substring can contain `/`. So the target
+/// `./src/*.ts` matches `src/top.ts` and also `src/nested/deep.ts`.
+///
+/// A target in build output also matches its source files, with the rule of
+/// [`wildcard_source_patterns`].
+///
+/// A target at the package root with a JavaScript output suffix, such as
+/// `./*.js`, matches every file of that type in the package: configs,
+/// scripts and tests too. When its source pattern in `src` matches files,
+/// those files are entries, and of the direct matches only the files directly
+/// in the package root stay entries. A package that publishes its build output
+/// as the package root has no committed JavaScript files there, but a
+/// hand-written package exports its root files and keeps helpers in `src`.
 pub(super) fn expand_wildcard_entries(
     base: &Path,
+    pkg: &PackageJson,
     pattern: &str,
     field: PackageEntryField,
     files: &[DiscoveredFile],
@@ -88,25 +90,7 @@ pub(super) fn expand_wildcard_entries(
     let source = EntryPointSource::from(field);
     let package_root = lexical_normalize(base);
     let mut nested_packages = FxHashMap::default();
-    if is_root_output_target(pattern) {
-        let before = entries.len();
-        for source_pattern in wildcard_source_patterns(pattern, false) {
-            push_wildcard_matches(
-                base,
-                &package_root,
-                &source_pattern,
-                files,
-                entries,
-                Capture::Any,
-                &source,
-                &mut nested_packages,
-            );
-        }
-        let capture = if entries.len() == before {
-            Capture::Any
-        } else {
-            Capture::SingleSegment
-        };
+    let mut push = |pattern: &str, capture, entries: &mut Vec<EntryPoint>| {
         push_wildcard_matches(
             base,
             &package_root,
@@ -117,32 +101,72 @@ pub(super) fn expand_wildcard_entries(
             &source,
             &mut nested_packages,
         );
-        return;
-    }
+    };
     let before = entries.len();
-    push_wildcard_matches(
-        base,
-        &package_root,
-        pattern,
-        files,
-        entries,
-        Capture::Any,
-        &source,
-        &mut nested_packages,
-    );
-    let has_direct_match = entries.len() > before;
-    for source_pattern in wildcard_source_patterns(pattern, has_direct_match) {
-        push_wildcard_matches(
-            base,
-            &package_root,
-            &source_pattern,
-            files,
-            entries,
-            Capture::Any,
-            &source,
-            &mut nested_packages,
-        );
+    let root_output = is_root_output_target(pattern);
+    if !root_output {
+        push(pattern, Capture::Any, entries);
     }
+    let has_direct_match = entries.len() > before;
+    let svelte_root = svelte_export_root(base, pkg, field);
+    for candidate in wildcard_source_patterns(pattern, has_direct_match, svelte_root) {
+        let start = entries.len();
+        for variant in source_extension_patterns(candidate) {
+            push(&variant, Capture::Any, entries);
+        }
+        if entries.len() > start {
+            break;
+        }
+    }
+    if root_output {
+        let capture = if entries.len() == before {
+            Capture::Any
+        } else {
+            Capture::SingleSegment
+        };
+        push(pattern, capture, entries);
+    }
+}
+
+fn svelte_export_root(
+    base: &Path,
+    pkg: &PackageJson,
+    field: PackageEntryField,
+) -> Option<&'static str> {
+    if field != PackageEntryField::Exports || !pkg.is_svelte_package() {
+        return None;
+    }
+    // A package can keep helpers under `src/lib` and still publish all of `src`.
+    let from_src = pkg
+        .scripts
+        .iter()
+        .flat_map(|scripts| scripts.values())
+        .filter(|script| script.contains("svelte-package"))
+        .flat_map(|script| crate::scripts::split_shell_operators(script))
+        .any(|command| {
+            let mut words = command
+                .split_whitespace()
+                .skip_while(|word| *word != "svelte-package")
+                .skip(1);
+            while let Some(word) = words.next() {
+                let input = match word {
+                    "--input" | "-i" => words.next(),
+                    _ => word.strip_prefix("--input="),
+                };
+                if let Some(path) = input {
+                    return Path::new(path.trim_matches(['\'', '"']).trim_start_matches("./"))
+                        == Path::new("src");
+                }
+            }
+            false
+        });
+    Some(
+        if from_src || !super::project_read::is_probed_dir(&base.join("src/lib")) {
+            "src"
+        } else {
+            "src/lib"
+        },
+    )
 }
 
 /// Whether `pattern` has its first `*` at the package root and ends in a
@@ -167,51 +191,63 @@ const WILDCARD_OUTPUT_SUFFIXES: &[&str] =
 /// Source extensions that a JavaScript output file can come from.
 const WILDCARD_SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
-/// Map a wildcard export target in build output to source patterns.
-///
-/// The rule is the same as for a package entry without a wildcard:
-///
-/// - The last output directory (`dist`, `esm`, ...) before the first `*`
-///   becomes `src`, so `./esm/*.mjs` maps to `./src/*.ts`.
-/// - A `lib` directory becomes `src` only when the target matches no file.
-/// - A target at the package root, such as `./*.js`, maps into `src`. A
-///   package that publishes its build directory as the package root has
-///   this shape. When `src` has a match for a root target with a
-///   JavaScript output suffix, [`expand_wildcard_entries`] keeps only the
-///   direct matches in the package root. For other root targets, the mapping applies only when the
-///   target matches no file.
-///
-/// A JavaScript output suffix (`.js`, `.d.ts`, ...) becomes each source
-/// extension. Other suffixes stay. The result is empty when no rule applies.
-fn wildcard_source_patterns(pattern: &str, has_direct_match: bool) -> Vec<String> {
+/// Map only the directories before the first wildcard. A capture can span
+/// multiple directories and each occurrence must match the same substring.
+fn wildcard_source_patterns(
+    pattern: &str,
+    has_direct_match: bool,
+    svelte_root: Option<&str>,
+) -> Vec<String> {
     let relative = pattern.trim_start_matches("./");
-    let segments: Vec<&str> = relative.split('/').collect();
-    let literal_count = segments
-        .iter()
-        .position(|segment| segment.contains('*'))
-        .unwrap_or(segments.len());
-    let literal = &segments[..literal_count];
-    let source_segments: Vec<&str> = if let Some(position) = literal
-        .iter()
-        .rposition(|segment| OUTPUT_DIRS.contains(segment))
-    {
-        replace_segment_with_src(&segments, position)
-    } else if has_direct_match {
-        return Vec::new();
-    } else if let Some(position) = literal
-        .iter()
-        .rposition(|segment| MISSING_ONLY_OUTPUT_DIRS.contains(segment))
-    {
-        replace_segment_with_src(&segments, position)
-    } else if literal_count == 0 {
-        std::iter::once("src")
-            .chain(segments.iter().copied())
-            .collect()
-    } else {
+    let Some((literal, _)) = relative.split_once('*') else {
         return Vec::new();
     };
-    let source_pattern = format!("./{}", source_segments.join("/"));
+    let Some((dir, _)) = literal.rsplit_once('/') else {
+        return if has_direct_match {
+            Vec::new()
+        } else {
+            vec![format!("./src/{relative}")]
+        };
+    };
+    let tail = &relative[dir.len() + 1..];
+    let dir = Path::new(dir);
+    let patterns = |dirs: &[&str]| {
+        output_source_dirs(dir, &[dirs])
+            .map(|source| {
+                format!(
+                    "./{}",
+                    source.join(tail).to_string_lossy().replace('\\', "/")
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut sources = patterns(OUTPUT_DIRS);
+    // svelte-package copies the library tree into one output directory.
+    // A subdirectory such as `build` is part of the component path.
+    if let Some(input) = svelte_root
+        && let Some((root, suffix)) = relative.split_once('/')
+        && OUTPUT_DIRS.contains(&root)
+    {
+        let suffix = suffix
+            .strip_suffix(".d.ts")
+            .filter(|name| name.ends_with(".svelte"))
+            .unwrap_or(suffix);
+        let library = format!("./{input}/{suffix}");
+        // A Svelte condition can also point to a separate ESM or CommonJS build.
+        if sources.len() > 1 {
+            sources.insert(0, library);
+            return sources;
+        }
+        return vec![library];
+    }
+    if !has_direct_match {
+        sources.extend(patterns(MISSING_ONLY_OUTPUT_DIRS));
+    }
+    sources
+}
 
+/// A JavaScript build can change a source extension or emit a declaration.
+fn source_extension_patterns(source_pattern: String) -> Vec<String> {
     let Some(star) = source_pattern.rfind('*') else {
         return Vec::new();
     };
@@ -226,12 +262,6 @@ fn wildcard_source_patterns(pattern: &str, has_direct_match: bool) -> Vec<String
             .collect(),
         None => vec![source_pattern],
     }
-}
-
-fn replace_segment_with_src<'a>(segments: &[&'a str], position: usize) -> Vec<&'a str> {
-    let mut source = segments.to_vec();
-    source[position] = "src";
-    source
 }
 
 /// The substrings that a `*` of a wildcard target can stand for.
@@ -430,6 +460,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/themes/*.css",
             PackageEntryField::Exports,
             &files,
@@ -459,6 +490,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/themes/*.css",
             PackageEntryField::Exports,
             &files,
@@ -483,6 +515,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/themes/*.css",
             PackageEntryField::Exports,
             &files,
@@ -515,6 +548,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/*.ts",
             PackageEntryField::Exports,
             &files,
@@ -544,6 +578,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/*",
             PackageEntryField::Exports,
             &files,
@@ -556,35 +591,49 @@ mod tests {
         );
     }
 
+    fn source_patterns(pattern: &str, has_direct_match: bool) -> Vec<String> {
+        wildcard_source_patterns(pattern, has_direct_match, None)
+            .into_iter()
+            .flat_map(source_extension_patterns)
+            .collect()
+    }
+
     #[test]
     fn wildcard_source_patterns_map_output_dirs_to_src() {
+        assert_eq!(source_patterns("./dist/*.d.ts", true)[0], "./src/*.ts");
         assert_eq!(
-            wildcard_source_patterns("./dist/*.d.ts", true)[0],
-            "./src/*.ts"
-        );
-        assert_eq!(
-            wildcard_source_patterns("./esm/*.mjs", false),
+            source_patterns("./esm/*.mjs", false),
             WILDCARD_SOURCE_EXTENSIONS
                 .iter()
                 .map(|extension| format!("./src/*.{extension}"))
                 .collect::<Vec<_>>()
         );
         assert_eq!(
-            wildcard_source_patterns("./packages/ui/dist/*", true),
+            source_patterns("./packages/ui/dist/*", true),
             vec!["./packages/ui/src/*"]
         );
     }
 
     #[test]
+    fn svelte_package_preserves_the_path_below_the_output_directory() {
+        for (target, expected) in [
+            ("./dist/*", "./src/lib/*"),
+            ("./dist/build/*.svelte.d.ts", "./src/lib/build/*.svelte"),
+        ] {
+            assert_eq!(
+                wildcard_source_patterns(target, false, Some("src/lib")),
+                [expected]
+            );
+        }
+    }
+
+    #[test]
     fn wildcard_source_patterns_keep_present_lib_and_root_targets() {
-        assert!(wildcard_source_patterns("./lib/*.js", true).is_empty());
-        assert_eq!(
-            wildcard_source_patterns("./lib/*.js", false)[0],
-            "./src/*.ts"
-        );
-        assert!(wildcard_source_patterns("./*.js", true).is_empty());
-        assert_eq!(wildcard_source_patterns("./*.js", false)[0], "./src/*.ts");
-        assert!(wildcard_source_patterns("./themes/*.css", false).is_empty());
+        assert!(source_patterns("./lib/*.js", true).is_empty());
+        assert_eq!(source_patterns("./lib/*.js", false)[0], "./src/*.ts");
+        assert!(source_patterns("./*.js", true).is_empty());
+        assert_eq!(source_patterns("./*.js", false)[0], "./src/*.ts");
+        assert!(source_patterns("./themes/*.css", false).is_empty());
     }
 
     #[test]
@@ -599,6 +648,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/*/*.ts",
             PackageEntryField::Exports,
             &files,
@@ -623,6 +673,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./*.js",
             PackageEntryField::Exports,
             &files,
@@ -646,6 +697,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./*.js",
             PackageEntryField::Exports,
             &files,
@@ -667,6 +719,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./*.js",
             PackageEntryField::Exports,
             &files,
@@ -692,6 +745,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./src/*/index.ts",
             PackageEntryField::Exports,
             &files,
@@ -718,6 +772,7 @@ mod tests {
         let mut entries = Vec::new();
         expand_wildcard_entries(
             dir.path(),
+            &PackageJson::default(),
             "./*",
             PackageEntryField::Exports,
             &files,
@@ -765,6 +820,7 @@ mod tests {
         let mut view = WorkspaceFileView::new(&ws_root, &files, Some(&package_files));
         let mut parent_entries = Vec::new();
         view.expand_wildcard(
+            &pkg,
             "../shared/*.ts",
             PackageEntryField::Exports,
             &mut parent_entries,

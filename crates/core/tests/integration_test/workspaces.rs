@@ -435,7 +435,7 @@ fn workspace_nested_exports_resolves_dist_to_source() {
     let _ = std::fs::create_dir_all(nm.join("@workspace"));
     force_symlink(&root.join("packages/ui"), &nm.join("@workspace/ui"));
 
-    let config = create_config(root);
+    let mut config = create_config(root);
     let results = crate::run(&config).expect("analysis should succeed");
 
     let unused_file_names: Vec<String> = results
@@ -468,17 +468,24 @@ fn workspace_nested_exports_resolves_dist_to_source() {
          fallback, unused: {unused_file_names:?}"
     );
 
-    let unused_export_names: Vec<&str> = results
+    assert!(
+        results.unused_exports.is_empty(),
+        "the package exports its root and both subpaths: {:?}",
+        results.unused_exports
+    );
+
+    // Include entry exports to check which names the app imports through each subpath.
+    config.force_include_entry_exports();
+    let checked = crate::run(&config).expect("analysis with entry exports should succeed");
+    let unused_export_names: Vec<&str> = checked
         .unused_exports
         .iter()
         .map(|e| e.export.export_name.as_str())
         .collect();
-
     assert!(
-        !unused_export_names.contains(&"unusedComponent"),
-        "unusedComponent should NOT be flagged (index.ts is an entry point)"
+        unused_export_names.contains(&"unusedComponent"),
+        "the app does not import unusedComponent from the root entry"
     );
-
     assert!(
         unused_export_names.contains(&"unusedUtil"),
         "unusedUtil should be unused (utils.ts export not imported by app), \

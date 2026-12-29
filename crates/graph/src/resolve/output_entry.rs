@@ -167,7 +167,59 @@ pub fn directory_index_entry(resolved: &Path, source_extensions: &[&str]) -> Opt
         .find(|candidate| candidate.traced_is_file())
 }
 
-/// Map the last `dirs` component of `entry` to `src/` with the same stem.
+/// Return candidate source directories in order of preference.
+/// For `dist/esm/tools`, try `src/esm/tools` first, then `src/tools`.
+/// A package directory named `build` above `dist` stays in the path.
+pub fn output_source_dirs<'a>(
+    directory: &'a Path,
+    dir_lists: &[&[&str]],
+) -> impl Iterator<Item = PathBuf> + use<'a> {
+    let is_output = |dir: &Path| {
+        dir.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| dir_lists.iter().any(|dirs| dirs.contains(&name)))
+    };
+    let is_format =
+        |name: &std::ffi::OsStr| matches!(name.to_str(), Some("esm" | "cjs" | "es" | "commonjs"));
+    let output = directory
+        .ancestors()
+        .find(|dir| is_output(dir))
+        .and_then(|dir| {
+            let mut root = dir;
+            while root.file_name().is_some_and(is_format)
+                && let Some(parent) = root.parent().filter(|parent| is_output(parent))
+            {
+                root = parent;
+            }
+            let suffix = directory.strip_prefix(root).ok()?;
+            // An absolute import can name a package such as `packages/build`
+            // that publishes its files directly under `esm`.
+            let package_source = if directory.is_absolute() && root != dir {
+                Some(
+                    dir.with_file_name("src")
+                        .join(directory.strip_prefix(dir).ok()?),
+                )
+            } else {
+                None
+            };
+            Some((root, suffix, package_source))
+        });
+    output
+        .into_iter()
+        .flat_map(move |(root, suffix, package_source)| {
+            let mut parts = suffix.components();
+            let flat = parts
+                .next()
+                .filter(|part| is_format(part.as_os_str()))
+                .map(|_| parts.as_path());
+            std::iter::once(suffix)
+                .chain(flat)
+                .map(move |path| root.with_file_name("src").join(path))
+                .chain(package_source)
+        })
+}
+
+/// Map an output entry to a source file with the same stem.
 fn output_dir_to_source_path(
     base: &Path,
     entry: &str,
@@ -175,44 +227,28 @@ fn output_dir_to_source_path(
     source_extensions: &[&str],
     is_file: &dyn Fn(&Path) -> bool,
 ) -> Option<PathBuf> {
-    let components: Vec<_> = Path::new(entry).components().collect();
-
-    let output_pos = components.iter().rposition(|component| {
-        if let Component::Normal(name) = component
-            && let Some(name) = name.to_str()
-        {
-            return dirs.contains(&name);
-        }
-        false
-    })?;
-
-    let prefix: PathBuf = components[..output_pos]
-        .iter()
-        .filter(|component| !matches!(component, Component::CurDir))
-        .collect();
-    let suffix: PathBuf = components[output_pos + 1..].iter().collect();
-    let file_name = suffix.file_name()?.to_str()?;
+    let entry = Path::new(entry);
+    let entry = entry.strip_prefix(".").unwrap_or(entry);
+    let file_name = entry.file_name()?.to_str()?;
     let stem = output_source_stem(file_name);
-    let source_dir = match suffix.parent() {
-        Some(parent) => base.join(&prefix).join("src").join(parent),
-        None => base.join(&prefix).join("src"),
-    };
+    output_source_dirs(entry.parent()?, &[dirs]).find_map(|dir| {
+        let source_dir = base.join(dir);
+        let same_stem = source_extensions
+            .iter()
+            .map(|ext| source_dir.join(format!("{stem}.{ext}")));
+        // A copied hand-written declaration keeps its name in `src/`.
+        let declaration = is_declaration_file_name(file_name).then(|| source_dir.join(file_name));
+        // Bundlers that name an output after its source directory emit
+        // `dist/core.mjs` from `src/core/index.ts`.
+        let directory_index = source_extensions
+            .iter()
+            .map(|ext| source_dir.join(stem).join(format!("index.{ext}")));
 
-    let same_stem = source_extensions
-        .iter()
-        .map(|ext| source_dir.join(format!("{stem}.{ext}")));
-    // A copied hand-written declaration keeps its name in `src/`.
-    let declaration = is_declaration_file_name(file_name).then(|| source_dir.join(file_name));
-    // Bundlers that name an output after its source directory emit
-    // `dist/core.mjs` from `src/core/index.ts`.
-    let directory_index = source_extensions
-        .iter()
-        .map(|ext| source_dir.join(stem).join(format!("index.{ext}")));
-
-    same_stem
-        .chain(declaration)
-        .chain(directory_index)
-        .find(|candidate| is_file(candidate))
+        same_stem
+            .chain(declaration)
+            .chain(directory_index)
+            .find(|candidate| is_file(candidate))
+    })
 }
 
 /// Return `true` when `path` ends in a missing-only output directory, such as
@@ -253,6 +289,35 @@ mod tests {
     fn write(path: &Path) {
         std::fs::create_dir_all(path.parent().expect("parent directory")).expect("directory");
         std::fs::write(path, "export {};\n").expect("file");
+    }
+
+    #[cfg_attr(miri, ignore)]
+    #[test]
+    fn nested_output_format_prefers_the_literal_source_path() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let root = dir.path();
+        write(&root.join("ui/src/feature.ts"));
+        write(&root.join("packages/build/src/feature.ts"));
+        write(&root.join("ui/src/esm/feature.ts"));
+        for (entry, expected) in [
+            ("./ui/dist/esm/feature.js", "ui/src/esm/feature.ts"),
+            ("./ui/dist/cjs/esm/feature.cjs", "ui/src/esm/feature.ts"),
+            ("./ui/build/cjs/feature.d.cts", "ui/src/feature.ts"),
+            ("./ui/dist/commonjs/feature.js", "ui/src/feature.ts"),
+            (
+                "./packages/build/dist/esm/feature.js",
+                "packages/build/src/feature.ts",
+            ),
+        ] {
+            assert_eq!(
+                output_entry_to_source_path(root, entry, EXTS, |_| true),
+                Some(root.join(expected))
+            );
+        }
+        assert_eq!(
+            output_entry_to_source_path(root, "ui/dist/custom/feature.js", EXTS, |_| true),
+            None
+        );
     }
 
     #[cfg_attr(miri, ignore)]

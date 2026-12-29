@@ -659,17 +659,20 @@ pub(super) fn relative_paths_for(files: &[DiscoveredFile], root: &Path) -> Vec<S
 /// Push entries derived from a package.json's declared entry points and scripts.
 fn push_package_json_entries(
     discovery: &mut EntryPointDiscovery,
-    root: &Path,
+    config: &ResolvedConfig,
     pkg: &PackageJson,
+    files: &[DiscoveredFile],
     canonical_root: &Path,
-    ignored: IgnoredCommandEntries<'_>,
     workspaces: ScriptWorkspaces<'_>,
 ) {
+    let root = &config.root;
     let output_map = LazyTsconfigOutputMap::new(root);
-    for (field, entry_path) in pkg.entry_points_by_field() {
-        if let Some(ep) = resolve_entry_path_with_output_map(
+    for (field, path) in pkg.entry_points_by_field() {
+        if path.contains('*') {
+            expand_wildcard_entries(root, pkg, &path, field, files, &mut discovery.entries);
+        } else if let Some(ep) = resolve_entry_path_with_output_map(
             root,
-            &entry_path,
+            &path,
             canonical_root,
             EntryPointSource::from(field),
             Some(&mut discovery.skipped_entries),
@@ -695,7 +698,7 @@ fn push_package_json_entries(
     push_script_entries(
         &package,
         scripts,
-        ignored,
+        IgnoredCommandEntries::new(&config.ignore_command_entries),
         &mut PackageEntryBuckets {
             runtime: &mut discovery.entries,
             support: &mut discovery.support_entries,
@@ -776,17 +779,12 @@ pub fn discover_root_entry_points(
     if let Some(pkg) = root_pkg {
         push_package_json_entries(
             &mut discovery,
-            &config.root,
+            config,
             pkg,
+            files,
             &canonical_root,
-            IgnoredCommandEntries::new(&config.ignore_command_entries),
             workspaces,
         );
-        for (field, path) in pkg.entry_points_by_field() {
-            if path.contains('*') {
-                expand_wildcard_entries(&config.root, &path, field, files, &mut discovery.entries);
-            }
-        }
     }
 
     if include_nested_package_entries {
@@ -954,12 +952,12 @@ fn collect_nested_package_entries(
         return;
     };
     let output_map = LazyTsconfigOutputMap::new(pkg_dir);
-    for (field, entry_path) in pkg.entry_points_by_field() {
-        if entry_path.contains('*') {
-            expand_wildcard_entries(pkg_dir, &entry_path, field, search.files, entries.runtime);
+    for (field, path) in pkg.entry_points_by_field() {
+        if path.contains('*') {
+            expand_wildcard_entries(pkg_dir, &pkg, &path, field, search.files, entries.runtime);
         } else if let Some(ep) = resolve_entry_path_with_output_map(
             pkg_dir,
-            &entry_path,
+            &path,
             search.canonical_root,
             EntryPointSource::from(field),
             Some(&mut *skipped_entries),
@@ -1000,7 +998,7 @@ pub fn discover_workspace_package_entry_points(
         let output_map = LazyTsconfigOutputMap::new(ws_root);
         for (field, path) in pkg.entry_points_by_field() {
             if path.contains('*') {
-                ws_files.expand_wildcard(&path, field, &mut discovery.entries);
+                ws_files.expand_wildcard(pkg, &path, field, &mut discovery.entries);
             } else if let Some(ep) = resolve_entry_path_with_output_map(
                 ws_root,
                 &path,

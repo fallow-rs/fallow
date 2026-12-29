@@ -285,10 +285,7 @@ fn find_scss_in_node_modules(nm_dir: &Path, bare: &str) -> Option<PathBuf> {
 /// built output directories. Since fallow ignores `dist/`, `build/`, etc. by default,
 /// the resolved path won't be in the file set, but the source file will be.
 ///
-/// Nested output subdirectories (e.g., `dist/esm/utils.mjs`, `build/cjs/index.cjs`)
-/// are handled by finding the last output directory component (closest to the file,
-/// avoiding false matches on parent directories) and then walking backwards to collect
-/// all consecutive output directory components before it.
+/// The same source directory order applies to entries and imports.
 pub(super) fn try_source_fallback(
     resolved: &Path,
     path_to_id: &FxHashMap<&Path, FileId>,
@@ -317,62 +314,33 @@ fn try_missing_only_source_fallback(
     )
 }
 
-/// Map the last output directory component of `relative` (any name in
-/// `dir_lists`) to `src/`, and look up the result below `base` in `path_to_id`.
+/// Look for the source of a build output in the analyzed file set.
 fn try_source_fallback_with(
     base: &Path,
     relative: &Path,
     path_to_id: &FxHashMap<&Path, FileId>,
     dir_lists: &[&[&str]],
 ) -> Option<FileId> {
-    let components: Vec<_> = relative.components().collect();
-
-    let is_output_dir = |c: &std::path::Component| -> bool {
-        if let std::path::Component::Normal(s) = c
-            && let Some(name) = s.to_str()
-        {
-            return dir_lists.iter().any(|dirs| dirs.contains(&name));
-        }
-        false
-    };
-
-    let last_output_pos = components.iter().rposition(&is_output_dir)?;
-
-    let mut first_output_pos = last_output_pos;
-    while first_output_pos > 0 && is_output_dir(&components[first_output_pos - 1]) {
-        first_output_pos -= 1;
-    }
-
-    let relative_prefix: PathBuf = components[..first_output_pos].iter().collect();
-    let prefix = if base.as_os_str().is_empty() {
-        relative_prefix
-    } else {
-        base.join(relative_prefix)
-    };
-
-    let suffix: PathBuf = components[last_output_pos + 1..].iter().collect();
-    let file_name = suffix.file_name()?.to_str()?;
+    let file_name = relative.file_name()?.to_str()?;
     let stem = output_source_stem(file_name);
-    let source_dir = match suffix.parent() {
-        Some(parent) => prefix.join("src").join(parent),
-        None => prefix.join("src"),
-    };
-
-    for ext in SOURCE_EXTS {
-        let source_candidate = source_dir.join(format!("{stem}.{ext}"));
-        if let Some(&file_id) = path_to_id.get(source_candidate.as_path()) {
+    for dir in super::output_source_dirs(relative.parent()?, dir_lists) {
+        let source_dir = if base.as_os_str().is_empty() {
+            dir
+        } else {
+            base.join(dir)
+        };
+        for ext in SOURCE_EXTS {
+            let source_candidate = source_dir.join(format!("{stem}.{ext}"));
+            if let Some(&file_id) = path_to_id.get(source_candidate.as_path()) {
+                return Some(file_id);
+            }
+        }
+        if is_declaration_file_name(file_name)
+            && let Some(&file_id) = path_to_id.get(source_dir.join(file_name).as_path())
+        {
             return Some(file_id);
         }
     }
-
-    // A package can copy a hand-written declaration file from `src/` to the
-    // output directory unchanged.
-    if is_declaration_file_name(file_name) {
-        return path_to_id
-            .get(source_dir.join(file_name).as_path())
-            .copied();
-    }
-
     None
 }
 
@@ -1146,6 +1114,12 @@ mod tests {
             Some(FileId(0)),
             "dist/esm/utils.mjs should fall back to src/utils.ts"
         );
+        let formatted = Path::new("/project/packages/ui/src/esm/utils.ts");
+        path_to_id.insert(formatted, FileId(1));
+        assert_eq!(
+            try_source_fallback(&dist_path, &path_to_id),
+            Some(FileId(1))
+        );
     }
 
     #[test]
@@ -1159,6 +1133,17 @@ mod tests {
             try_source_fallback(&dist_path, &path_to_id),
             Some(FileId(0)),
             "should resolve dist/ within project, not match parent 'build' dir"
+        );
+        path_to_id.insert(
+            Path::new("/project/packages/build/src/feature.ts"),
+            FileId(1),
+        );
+        assert_eq!(
+            try_source_fallback(
+                Path::new("/project/packages/build/esm/feature.js"),
+                &path_to_id
+            ),
+            Some(FileId(1))
         );
     }
 

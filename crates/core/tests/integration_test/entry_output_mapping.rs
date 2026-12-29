@@ -59,6 +59,10 @@ fn write_package(root: &Path, with_outputs: bool) {
 fn unused_paths(root: &Path) -> Vec<String> {
     let results = crate::run(&create_config(root.to_path_buf())).expect("analysis should succeed");
 
+    unused_paths_in(root, &results)
+}
+
+fn unused_paths_in(root: &Path, results: &fallow_core::results::AnalysisResults) -> Vec<String> {
     results
         .unused_files
         .iter()
@@ -71,6 +75,135 @@ fn unused_paths(root: &Path) -> Vec<String> {
                 .map(|path| path.to_string_lossy().replace('\\', "/"))
         })
         .collect()
+}
+
+#[test]
+fn nested_output_formats_keep_only_the_matching_source_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"exports":{
+            "./hono":"./dist/esm/hono.js",
+            "./foo":"./dist/cjs/foo.cjs",
+            "./bar":"./build/esm/bar.mjs",
+            "./tools/*":"./build/cjs/tools/*.js",
+            "./commands/*":"./lib/esm/commands/*.js",
+            "./adapters/*":"./dist/cjs/esm/adapters/*.cjs",
+            "./view/*":"./dist/esm/view/*.js"
+        }}"#,
+    )
+    .unwrap();
+    for file in [
+        "src/hono.ts",
+        "src/foo.ts",
+        "src/bar/index.ts",
+        "src/tools/one.ts",
+        "src/commands/run.ts",
+        "src/esm/adapters/client.ts",
+        "src/esm/view/card.ts",
+        "src/view/card.ts",
+        "src/internal.ts",
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "export const value = 1;").unwrap();
+    }
+
+    let mut unused = unused_paths(root);
+    unused.sort();
+    assert_eq!(unused, ["src/internal.ts", "src/view/card.ts"]);
+}
+
+#[test]
+fn svelte_package_wildcards_use_only_the_library_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (file, contents) in [
+        ("package.json", r#"{"workspaces":["packages/*"]}"#),
+        (
+            "packages/ui/package.json",
+            r#"{"name":"ui","devDependencies":{"@sveltejs/package":"*"},
+            "exports":{"./*":"./dist/*.svelte","./icons/*":"./dist/icons/*"}}"#,
+        ),
+        (
+            "packages/ui/src/lib/Card.svelte",
+            r"<script>
+                import { label, fallback, count, fallbackCount } from './values';
+            </script>
+            {#each items as { label = fallback }}{label}{/each}
+            {#await p then { count = fallbackCount }}{count}{/await}",
+        ),
+        (
+            "packages/ui/src/lib/values.ts",
+            "export const label = '', fallback = 'n/a', count = 0, fallbackCount = 1;",
+        ),
+        (
+            "packages/ui/src/lib/icons/nested/icon.ts",
+            "export const icon = 1;",
+        ),
+        ("packages/ui/src/lib/private.ts", "export const hidden = 1;"),
+        ("packages/ui/src/Demo.svelte", "<div/>"),
+        ("packages/ui/src/icons/demo.ts", "export const demo = 1;"),
+        (
+            "packages/chart/package.json",
+            r#"{"name":"chart","scripts":{"prepack":"svelte-package --input src"},
+                "exports":{"./*":"./dist/*.svelte"}}"#,
+        ),
+        ("packages/chart/src/Plot.svelte", "<div/>"),
+        ("packages/chart/src/lib/Chart.svelte", "<div/>"),
+        (
+            "packages/dual/package.json",
+            r#"{"name":"dual","exports":{".":{"svelte":"./dist/esm/index.js"},
+                "./adapters/*":"./dist/esm/adapters/*.js"}}"#,
+        ),
+        ("packages/dual/src/index.ts", "export const entry = 1;"),
+        (
+            "packages/dual/src/adapters/client.ts",
+            "export const client = 1;",
+        ),
+        (
+            "packages/dual/src/lib/private.ts",
+            "export const hidden = 1;",
+        ),
+        (
+            "packages/plain/package.json",
+            r#"{"name":"plain","exports":{"./icons/*":"./dist/icons/*"}}"#,
+        ),
+        (
+            "packages/plain/src/icons/public.ts",
+            "export const icon = 1;",
+        ),
+        (
+            "packages/plain/src/lib/icons/private.ts",
+            "export const hidden = 1;",
+        ),
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    let results = crate::run(&create_config(root.to_path_buf())).unwrap();
+    let mut unused = unused_paths_in(root, &results);
+    unused.sort();
+    assert_eq!(
+        unused,
+        [
+            "packages/dual/src/lib/private.ts",
+            "packages/plain/src/lib/icons/private.ts",
+            "packages/ui/src/Demo.svelte",
+            "packages/ui/src/icons/demo.ts",
+            "packages/ui/src/lib/private.ts",
+        ]
+    );
+    let mut exports: Vec<_> = results
+        .unused_exports
+        .iter()
+        .filter(|finding| finding.export.path.ends_with("values.ts"))
+        .map(|finding| finding.export.export_name.as_str())
+        .collect();
+    exports.sort_unstable();
+    assert_eq!(exports, ["count", "label"]);
 }
 
 #[test]
