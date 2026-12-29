@@ -407,10 +407,24 @@ fn keep_head_decisions(inputs: &mut RunInputs, head: &ResolvedRun, origin: Origi
     inputs.production_duplication = production(PlannedAnalysis::Duplication);
 }
 
+/// `path` with its folder in canonical form. The last component stays, also
+/// when it is a symlink.
+pub fn canonical_place(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    match (
+        absolute.parent().map(dunce::canonicalize),
+        absolute.file_name(),
+    ) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => absolute,
+    }
+}
+
 /// The path under the base checkout that matches `path` of the head side.
-/// `path` can be above `head_root`, but it must be in the same repository.
+/// `path` can be above `head_root`, but it must be in the same repository. A
+/// symlink matches the symlink at the same place, not its target.
 pub fn path_in_base(path: &Path, head_root: &Path, base_root: &Path) -> Option<PathBuf> {
-    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = canonical_place(path);
     let head_root = dunce::canonicalize(head_root).unwrap_or_else(|_| head_root.to_path_buf());
     if let Ok(relative) = path.strip_prefix(&head_root) {
         return Some(base_root.join(relative));

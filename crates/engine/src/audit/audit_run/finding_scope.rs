@@ -65,6 +65,13 @@ impl<'a> ChangeFindings<'a> {
         }
     }
 
+    /// Whether the opt-in diff names no file. Such a diff states a change
+    /// without files, so no finding is outside it. A diff that only deletes a
+    /// file is not empty.
+    fn has_empty_diff(&self) -> bool {
+        self.diff.is_some_and(|(diff, _)| diff.is_empty())
+    }
+
     /// Keep the findings that belong to the change.
     ///
     /// A dependency finding belongs to it when the change touched the manifest
@@ -187,14 +194,14 @@ impl<'a> BaseEvidence<'a> {
 
 /// The file sets of the duplicate and cycle keys of a base, by member.
 #[derive(Default)]
-struct ReportedSets<'a> {
+pub(super) struct ReportedSets<'a> {
     sets: Vec<FxHashSet<&'a str>>,
     /// The sets that hold a member, by the text before the set and the member.
     by_member: FxHashMap<(&'a str, &'a str), Vec<usize>>,
 }
 
 impl<'a> ReportedSets<'a> {
-    fn of(keys: &'a FxHashSet<String>) -> Self {
+    pub(super) fn of(keys: &'a FxHashSet<String>) -> Self {
         let mut index = Self::default();
         for (prefix, members) in keys.iter().filter_map(|key| set_members(key)) {
             for member in &members {
@@ -210,7 +217,7 @@ impl<'a> ReportedSets<'a> {
     }
 
     /// Whether one set holds every member of the set in `key`.
-    fn contain(&self, key: &str) -> bool {
+    pub(super) fn contain(&self, key: &str) -> bool {
         let Some((prefix, members)) = set_members(key) else {
             return false;
         };
@@ -281,6 +288,9 @@ pub(super) fn scope_head_findings(
     );
     change.retain(results);
     change.retain(&mut compared);
+    if change.has_empty_diff() {
+        change.retain(&mut introduced);
+    }
     let [mut in_change, _] =
         split_compared_findings(&mut compared, None, root, on_added_line, |_, key, _| {
             if base.reports_in_change(key) {

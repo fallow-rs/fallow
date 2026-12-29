@@ -361,8 +361,8 @@ pub(super) fn base_own_config_unused_code(
     }
     let base_config_path = run.config_file().value().clone();
     let own_opts = base_run.options(opts, base_root, &base_config_path, base_cache_dir);
-    // A syntactic pass reports at least the unused code of a type-aware pass,
-    // so it can only make fewer head findings look introduced.
+    // The comparison skips the findings that only type-aware analysis gives,
+    // so a syntactic pass is enough.
     let syntactic = AuditTypeAwareOptions {
         enabled: Some(false),
         ..AuditTypeAwareOptions::default()

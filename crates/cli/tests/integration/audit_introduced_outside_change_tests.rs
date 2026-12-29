@@ -309,6 +309,13 @@ fn deleting_a_file_reports_the_broken_import_in_an_untouched_file() {
     );
     // The default severity of `unresolved-import` is `warn`.
     assert_eq!(result.verdict, "warn");
+
+    // A diff that only deletes a file still states a change.
+    fs::write(dir.join("pr.diff"), git_capture(dir, &["diff", "main"])).unwrap();
+    assert_eq!(
+        audit(dir, &["--diff-file", "pr.diff"]).introduced,
+        result.introduced
+    );
 }
 
 /// An old unused member moves with its file, so it is not introduced.
@@ -808,6 +815,89 @@ fn a_config_edit_introduces_the_duplicate_export_and_the_dev_dependency() {
             "duplicate-export src/alpha.ts size"
         ]
     );
+}
+
+/// `src/alpha.ts` becomes an entry point, so the duplicate loses a file. The
+/// other two files had the same duplicate before.
+#[test]
+fn a_config_edit_that_shrinks_a_duplicate_export_introduces_nothing() {
+    let config = |entries: &str| {
+        format!(r#"{{"entry": [{entries}], "rules": {{"duplicate-export": "error"}}}}"#)
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config(r#""src/index.ts""#)),
+            (
+                "src/index.ts",
+                "import { size as a } from \"./alpha\";\nimport { size as b } from \"./beta\";\nimport { size as c } from \"./gamma\";\nconsole.log(a, b, c);\n",
+            ),
+            ("src/alpha.ts", "export const size = 1;\n"),
+            ("src/beta.ts", "export const size = 2;\n"),
+            ("src/gamma.ts", "export const size = 3;\n"),
+        ],
+        &[],
+        &[(
+            ".fallowrc.json",
+            &config(r#""src/index.ts", "src/alpha.ts""#),
+        )],
+    );
+
+    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
+}
+
+/// `production.ignore` removes the only file that uses `run`.
+#[test]
+fn a_production_ignore_edit_introduces_the_unused_export() {
+    let config = |ignored: &str| {
+        format!(
+            r#"{{"entry": ["src/index.ts", "src/dev.ts"], "production": {{"deadCode": true, "ignore": [{ignored}]}}, "rules": {{"unused-export": "error"}}}}"#
+        )
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config("")),
+            ("src/index.ts", USES_LIB),
+            (
+                "src/lib.ts",
+                "export const used = 1;\nexport const run = () => 2;\n",
+            ),
+            (
+                "src/dev.ts",
+                "import { run } from \"./lib\";\nconsole.log(run());\n",
+            ),
+        ],
+        &[],
+        &[(".fallowrc.json", &config(r#""src/dev.ts""#))],
+    );
+
+    assert_eq!(
+        audit(tmp.path(), &[]).introduced,
+        ["unused-export src/lib.ts run"]
+    );
+}
+
+/// Git ignores the config, which is a symlink to a tracked file. The commit
+/// does not change it, so its findings are old.
+#[cfg(unix)]
+#[test]
+fn an_ignored_config_symlink_introduces_nothing() {
+    let tmp = change(
+        &[
+            (".gitignore", ".fallow\n*.diff\n.fallowrc.json\n"),
+            ("next.json", r#"{"entry": ["src/index.ts"]}"#),
+            (
+                "package.json",
+                r#"{"name": "app", "private": true, "main": "src/lib.ts"}"#,
+            ),
+            ("src/index.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+        ],
+        &[],
+        &[("note.json", "{}")],
+    );
+    std::os::unix::fs::symlink("next.json", tmp.path().join(".fallowrc.json")).unwrap();
+
+    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
 }
 
 /// Only an override turns on the rule of the stale suppression.

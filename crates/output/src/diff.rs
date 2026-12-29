@@ -132,6 +132,12 @@ impl DiffIndex {
         index
     }
 
+    /// Whether the diff names no file, not even a deleted one.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.changed_paths.is_empty()
+    }
+
     /// Whether the text is not a complete unified diff: it has no file
     /// section, or a section is truncated, contradicts itself or does not
     /// parse. An index of such a text misses changed lines, so a filter must

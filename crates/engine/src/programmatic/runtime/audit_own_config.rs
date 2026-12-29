@@ -49,8 +49,8 @@ pub(super) fn base_own_config_unused_code(
         .config();
     let analysis = AnalysisOptions {
         config_path: run.config_file().value().clone(),
-        // A syntactic pass reports at least the unused code of a type-aware
-        // pass, so it can only make fewer head findings look introduced.
+        // The comparison skips the findings that only type-aware analysis
+        // gives, so a syntactic pass is enough.
         type_aware: TypeAwareOptions {
             enabled: Some(false),
             ..TypeAwareOptions::default()

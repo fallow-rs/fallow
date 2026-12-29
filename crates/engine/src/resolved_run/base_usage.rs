@@ -24,6 +24,10 @@ pub(super) fn keep_usage_of(base: &mut FallowConfig, head: &FallowConfig) {
     base.public_packages = usage.public_packages;
     base.credit_merged_namespaces = usage.credit_merged_namespaces;
     base.resolve = usage.resolve;
+    // The run keeps the production modes of the head, so this gives only
+    // `production.ignore`.
+    base.production = usage.production;
+    base.production_sources = usage.production_sources;
     base.paths = usage.paths;
     base.code = usage.code;
     base.workspaces = workspaces(usage.workspaces, head.workspaces.as_ref());

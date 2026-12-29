@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use fallow_config::ResolvedConfig;
 use fallow_types::results::AnalysisResults;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::audit::audit_keys::{clone_compared_findings, dead_code_keys};
 use crate::changed_files::retain_findings_in_files;
-use crate::resolved_run::{ResolvedRun, path_in_base};
+use crate::resolved_run::{ResolvedRun, canonical_place, path_in_base};
 
 /// Whether the base commit has another config than the head run `head`.
 ///
@@ -19,38 +19,46 @@ use crate::resolved_run::{ResolvedRun, path_in_base};
 /// also finds a config file that the change deleted or moved, and one above
 /// the analysis root.
 ///
-/// A head config file that the base does not have and that git ignores is not
-/// a part of the change. Then the base commit gives no evidence.
+/// A file that the base does not have and that git ignores is not a part of the
+/// change, so it does not count. When the config file itself is such a file,
+/// the base commit gives no evidence.
 #[must_use]
 pub fn change_touches_config(head: &ResolvedRun, own: &ResolvedRun, base_root: &Path) -> bool {
     let head_root = head.root().value().as_path();
-    let in_base = |path: &Path| path_in_base(path, head_root, base_root);
-    let equal = |(path, own): (&Path, &Path)| {
-        let own_path = canonical(own);
-        let same_place = own_path == canonical(path)
-            || in_base(path).is_some_and(|copy| canonical(&copy) == own_path);
-        same_place && std::fs::read(path).ok() == std::fs::read(own).ok()
+    let ignored = |path: &Path| {
+        path_in_base(path, head_root, base_root).is_some_and(|copy| !copy.exists())
+            && is_git_ignored(head_root, path)
     };
-    let (files, own_files): (Vec<_>, Vec<_>) = (
-        head.local_config_files().collect(),
-        own.local_config_files().collect(),
-    );
-    if files.len() == own_files.len() && files.iter().copied().zip(own_files).all(equal) {
+    if head.config_file().value().as_deref().is_some_and(ignored) {
         return false;
     }
-    !head.config_file().value().as_deref().is_some_and(|path| {
-        in_base(path).is_some_and(|copy| !copy.exists()) && is_git_ignored(head_root, path)
-    })
-}
-
-fn canonical(path: &Path) -> PathBuf {
-    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let mut own_files: FxHashMap<PathBuf, Option<Vec<u8>>> = own
+        .local_config_files()
+        .map(|path| (canonical_place(path), std::fs::read(path).ok()))
+        .collect();
+    let mut seen = FxHashSet::default();
+    for path in head.local_config_files() {
+        let place = canonical_place(path);
+        if !seen.insert(place.clone()) {
+            continue;
+        }
+        let text = std::fs::read(path).ok();
+        // A shared file outside the checkout has the same path on both sides.
+        let own_text = own_files.remove(&place).or_else(|| {
+            let copy = path_in_base(path, head_root, base_root)?;
+            own_files.remove(&canonical_place(&copy))
+        });
+        if own_text != Some(text) && !ignored(path) {
+            return true;
+        }
+    }
+    own_files.values().any(Option::is_some)
 }
 
 fn is_git_ignored(root: &Path, path: &Path) -> bool {
     crate::changed_files::git_command_in(root)
         .args(["check-ignore", "--quiet", "--"])
-        .arg(canonical(path))
+        .arg(canonical_place(path))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()

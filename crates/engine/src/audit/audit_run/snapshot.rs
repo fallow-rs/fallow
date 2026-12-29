@@ -10,7 +10,7 @@ use fallow_types::identity::{IdentityPaths, dead_code_canonical_key};
 use fallow_types::trace::SignatureBackingReason;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::finding_scope::{ChangeFindings, IgnoredFindings, NarrowedKeys};
+use super::finding_scope::{ChangeFindings, IgnoredFindings, NarrowedKeys, ReportedSets};
 use super::{AuditAnalysesView, DeadCodeView};
 use crate::audit::audit_keys::{
     ComplexityBaseline, clone_compared_findings, collection_keys, complexity_baseline,
@@ -306,9 +306,12 @@ impl AuditKeySnapshot {
         // The pass with the base config is syntactic, so it proves nothing
         // about a finding that only type-aware analysis gives.
         let syntactic = self.syntactic_dead_code.as_ref();
+        // A new entry point can only remove a file from a duplicate.
+        let sets = ReportedSets::of(own);
         let used_at_base: Vec<String> = dead_code_keys(&results, head.root)
             .into_iter()
-            .filter(|key| !own.contains(key) && syntactic.is_none_or(|keys| keys.contains(key)))
+            .filter(|key| !own.contains(key) && !sets.contain(key))
+            .filter(|key| syntactic.is_none_or(|keys| keys.contains(key)))
             .collect();
         self.forget_dead_code(&used_at_base);
     }

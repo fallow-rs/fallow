@@ -249,7 +249,9 @@ The combined run enforces the same gates in every format. The CLI applies
 gate. An incomplete required comparison returns 2 after any available report
 is written. This includes an automatic shallow audit against HEAD itself,
 a Git scope that could not be applied, and a required baseline check with
-incomparable scopes. A valid empty diff passes.
+incomparable scopes. A valid empty diff passes, also when the base ref differs
+from the head: `DiffIndex::is_empty` is true, so no finding belongs to the
+change. A diff that only deletes a file is not empty.
 
 ## High-value paths
 
