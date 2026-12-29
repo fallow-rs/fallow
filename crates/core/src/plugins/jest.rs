@@ -684,19 +684,114 @@ fn extract_jest_setup_files(
         ));
     }
 
-    if result.entry_patterns.is_empty()
-        && let Some(regex) = ast.string(&["testRegex"])
-        && let Some(glob) = test_regex_to_glob(&regex).or_else(|| literal_suffix_glob(&regex))
-    {
-        result.push_entry_pattern(glob);
+    if result.entry_patterns.is_empty() {
+        add_test_regex_entries(&ast.string_or_array(&["testRegex"]), result);
     }
+}
+
+fn add_test_regex_entries(expressions: &[String], result: &mut PluginResult) {
+    let mut needs_defaults = false;
+    for regex in expressions {
+        if let Some(glob) = test_regex_to_glob(regex).or_else(|| literal_suffix_glob(regex)) {
+            result.push_entry_pattern(glob);
+        } else {
+            needs_defaults = true;
+        }
+    }
+    // An unsupported alternative must not lose the default tests just
+    // because another expression in the array translated successfully.
+    if needs_defaults && !result.entry_patterns.is_empty() {
+        result.extend_entry_patterns(
+            DEFAULT_TEST_ENTRY_PATTERNS
+                .iter()
+                .copied()
+                .filter(|p| *p != MOCK_ENTRY_PATTERN),
+        );
+    }
+}
+
+/// Glob prefix for a Jest `testRegex` directory fragment.
+///
+/// Jest matches `testRegex` against full file paths without anchoring at the
+/// project root. A leading `/` requires a path separator before the directory
+/// (`**/`), while an unanchored directory such as `test/` also matches a
+/// directory suffix such as `unit-test/` (`**/*`).
+fn regex_directory_anchor(raw_dir: &str) -> (&'static str, &str) {
+    let had_leading_slash = raw_dir.starts_with('/');
+    let directory = raw_dir.trim_start_matches('/');
+    let anchor = if directory.is_empty() {
+        ""
+    } else if had_leading_slash {
+        "**/"
+    } else {
+        "**/*"
+    };
+    (anchor, directory)
+}
+
+/// Structured conversion for `testRegex` patterns with a known test/spec
+/// filename and extension, such as `\.test\.m?js$`, `test.mts$`, or
+/// `src/.*\.(test|spec)\.(jsx?|tsx?)$`. The optional directory group before
+/// `.*` adds no constraint because `.*` spans slashes.
+fn structured_test_glob(regex: &str, literal_prefix: &str) -> Option<String> {
+    let (raw_dir, pattern) = regex.split_at(literal_prefix.rfind('/').map_or(0, |index| index + 1));
+    let (dir_anchor, directory) = regex_directory_anchor(raw_dir);
+    let (wildcard, tail) = if let Some(tail) = pattern
+        .strip_prefix("(.*?/)?.*")
+        .or_else(|| pattern.strip_prefix(".*"))
+    {
+        ("**/*", tail)
+    } else if directory.is_empty() {
+        ("**/*", pattern)
+    } else {
+        ("", pattern)
+    };
+    let (name, extension) = tail.strip_suffix('$')?.rsplit_once('.')?;
+    let (extension, is_module_ext) = match extension {
+        "m?ts" => ("{ts,mts}", true),
+        "m?js" => ("{js,mjs}", true),
+        "c?ts" => ("{ts,cts}", true),
+        "c?js" => ("{js,cjs}", true),
+        "mts" | "mjs" | "cts" | "cjs" => (extension, true),
+        "ts" | "tsx" | "js" | "jsx" => (extension, false),
+        "tsx?" | "(ts|tsx)" | "(tsx|ts)" => ("{ts,tsx}", false),
+        "jsx?" | "(js|jsx)" | "(jsx|js)" => ("{js,jsx}", false),
+        "[jt]sx?" | "[tj]sx?" | "(jsx?|tsx?)" | "(tsx?|jsx?)" | "(js|jsx|ts|tsx)"
+        | "(ts|tsx|js|jsx)" => ("{ts,tsx,js,jsx}", false),
+        "(js|ts)" | "(ts|js)" => ("{js,ts}", false),
+        _ => return None,
+    };
+    if directory.is_empty() && !is_module_ext {
+        return None;
+    }
+    let (name, separator) = name
+        .strip_suffix('\\')
+        .map_or((name, "?"), |stem| (stem, "."));
+    let (name, dot) = name
+        .strip_prefix(r"\.")
+        .map_or((name, ""), |stem| (stem, "."));
+    let name = match name {
+        "(test|spec)" | "(spec|test)" => "{test,spec}",
+        "test" | "spec" => name,
+        _ => return None,
+    };
+    Some(format!(
+        "{dir_anchor}{directory}{wildcard}{dot}{name}{separator}{extension}"
+    ))
 }
 
 /// Best-effort conversion of a Jest `testRegex` to a glob pattern.
 ///
+/// Jest matches `testRegex` against full file paths without anchoring at the
+/// project root. A leading `/` is stripped and mapped to `**/`, while an
+/// unanchored directory prefix is mapped to `**/*`. Returns `None` when the
+/// filename or extension pattern is not understood, so callers fall back to
+/// Jest's default test patterns.
+///
 /// Handles common patterns like:
-/// - `"src/.*\\.test\\.ts$"` → `"src/**/*.test.ts"`
-/// - `".*\\.(test|spec)\\.tsx?$"` → stays as defaults (no fixed prefix)
+/// - `"src/.*\\.test\\.ts$"` -> `"**/*src/**/*.test.ts"`
+/// - `"/__tests__/.*\\.test\\.ts$"` -> `"**/__tests__/**/*.test.ts"`
+/// - `".*\\.(test|spec)\\.tsx?$"` -> `None` (stays as defaults)
 fn test_regex_to_glob(regex: &str) -> Option<String> {
     let meta_chars = ['.', '*', '+', '?', '(', '[', '|', '^', '$', '{', '\\'];
     let prefix_end = regex
@@ -704,41 +799,23 @@ fn test_regex_to_glob(regex: &str) -> Option<String> {
         .unwrap_or(regex.len());
     let prefix = &regex[..prefix_end];
 
-    if prefix.is_empty() || !prefix.contains('/') || !prefix.ends_with('/') {
+    if let Some(glob) = structured_test_glob(regex, prefix) {
+        return Some(glob);
+    }
+
+    let (dir_anchor, dir_prefix) = regex_directory_anchor(prefix);
+    if dir_prefix.is_empty() || !dir_prefix.ends_with('/') {
         return None;
     }
 
-    if let Some(glob) = literal_suffix_glob(&regex[prefix_end..]) {
-        return Some(format!("{prefix}{glob}"));
-    }
-
-    let ext = if regex.contains("tsx?") {
-        "{ts,tsx}"
-    } else if regex.contains("jsx?") {
-        "{js,jsx}"
-    } else if regex.contains("\\.ts") {
-        "ts"
-    } else if regex.contains("\\.js") {
-        "js"
-    } else {
-        "{ts,tsx,js,jsx}"
-    };
-
-    let name_pattern = if regex.contains("(test|spec)") || regex.contains("(spec|test)") {
-        "*.{test,spec}"
-    } else if regex.contains("\\.spec\\.") {
-        "*.spec"
-    } else {
-        "*.test"
-    };
-
-    Some(format!("{prefix}**/{name_pattern}.{ext}"))
+    let glob = literal_suffix_glob(&regex[prefix_end..])?;
+    Some(format!("{dir_anchor}{dir_prefix}{glob}"))
 }
 
 /// Glob for a `testRegex` that is only a literal file suffix such as
-/// `\\.integration-spec\\.ts$`, which maps to `**/*.integration-spec.ts`. Returns `None` for a suffix that the default
-/// `.test` and `.spec` entry patterns already match, and for any regex with
-/// other metacharacters.
+/// `\\.integration-spec\\.ts$` or `.*\\.spec\\.ts$`, mapping to
+/// `**/*.integration-spec.ts` or `**/*.spec.ts`. Returns `None` when the
+/// suffix contains other regex metacharacters.
 fn literal_suffix_glob(regex: &str) -> Option<String> {
     let tail = regex
         .strip_prefix(".*")
@@ -752,9 +829,6 @@ fn literal_suffix_glob(regex: &str) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
     if segments.len() < 2 || !segments.iter().all(literal) {
-        return None;
-    }
-    if matches!(segments[segments.len() - 2], "test" | "spec") {
         return None;
     }
     Some(format!("**/*.{}", segments.join(".")))
@@ -1041,11 +1115,23 @@ mod tests {
     }
 
     #[test]
+    fn mixed_test_regex_array_keeps_defaults_for_an_untranslated_expression() {
+        let mut result = PluginResult::default();
+        add_test_regex_entries(
+            &[r".*\.test\.mjs$".into(), r".*\.(test|spec)\.tsx?$".into()],
+            &mut result,
+        );
+        assert!(super::super::entry_rules_match(&result, "index.test.mjs"));
+        assert!(super::super::entry_rules_match(&result, "index.spec.tsx"));
+        assert!(!super::super::entry_rules_match(&result, "helper.mjs"));
+    }
+
+    #[test]
     fn test_regex_without_directory_prefix() {
         assert_eq!(
             test_regex_to_glob(r".*\.test\.ts$"),
             None,
-            "regex without directory prefix should return None (same as defaults)"
+            "a plain suffix without a directory goes to literal_suffix_glob"
         );
     }
 
@@ -1065,7 +1151,7 @@ mod tests {
     fn test_regex_with_prefix_keeps_the_literal_suffix() {
         assert_eq!(
             test_regex_to_glob(r"test/integration/secure/.*\.integration-spec\.ts$"),
-            Some("test/integration/secure/**/*.integration-spec.ts".to_string())
+            Some("**/*test/integration/secure/**/*.integration-spec.ts".to_string())
         );
     }
 
@@ -1075,16 +1161,137 @@ mod tests {
     }
 
     #[test]
-    fn test_regex_literal_suffix_covered_by_defaults_stays_default() {
-        assert_eq!(literal_suffix_glob(r".*\.spec\.ts$"), None);
+    fn test_regex_literal_suffix_keeps_the_extension() {
+        assert_eq!(
+            literal_suffix_glob(r".*\.spec\.ts$").as_deref(),
+            Some("**/*.spec.ts")
+        );
         assert_eq!(literal_suffix_glob(r".*\.(test|spec)\.tsx?$"), None);
+    }
+
+    #[test]
+    fn test_regex_fixed_module_name_stays_in_its_directory() {
+        assert_eq!(
+            test_regex_to_glob(r"unit/(test|spec)\.mts$").as_deref(),
+            Some("**/*unit/{test,spec}.mts")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"unit/test\.cts$").as_deref(),
+            Some("**/*unit/test.cts")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"src/(test|spec)\.ts$").as_deref(),
+            Some("**/*src/{test,spec}.ts")
+        );
+    }
+
+    #[test]
+    fn test_regex_unanchored_directories_and_unknown_filename_patterns() {
+        assert_eq!(
+            test_regex_to_glob(r"/__tests__/.*\.test\.ts$").as_deref(),
+            Some("**/__tests__/**/*.test.ts")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"__tests__/.*\.test\.ts$").as_deref(),
+            Some("**/*__tests__/**/*.test.ts")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"/test/.*\.test.m?ts$").as_deref(),
+            Some("**/test/**/*.test?{ts,mts}")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"src/.*\.(test|spec)\.(jsx?|tsx?)$").as_deref(),
+            Some("**/*src/**/*.{test,spec}.{ts,tsx,js,jsx}")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"src/.*\.(test|spec)\.tsx$").as_deref(),
+            Some("**/*src/**/*.{test,spec}.tsx")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"src/.*\.(test|spec)\.jsx$").as_deref(),
+            Some("**/*src/**/*.{test,spec}.jsx")
+        );
+        assert_eq!(
+            test_regex_to_glob(r"src/.*\.test\.ts$|lib/.*\.test\.ts$"),
+            None
+        );
+        assert_eq!(test_regex_to_glob(r"__tests__/.*\.ts$"), None);
+        assert_eq!(test_regex_to_glob(r"/__tests__/.*\.ts$"), None);
+    }
+
+    #[test]
+    fn test_regex_array_handles_exact_extensions_alternation_and_suffix_dirs() {
+        let mut mixed_ext = PluginResult::default();
+        add_test_regex_entries(
+            &[r"src/.*\.(test|spec)\.(jsx?|tsx?)$".into()],
+            &mut mixed_ext,
+        );
+        assert!(super::super::entry_rules_match(&mixed_ext, "src/a.test.js"));
+        assert!(super::super::entry_rules_match(
+            &mixed_ext,
+            "src/a.spec.jsx"
+        ));
+        assert!(super::super::entry_rules_match(&mixed_ext, "src/a.test.ts"));
+        assert!(super::super::entry_rules_match(
+            &mixed_ext,
+            "src/a.spec.tsx"
+        ));
+
+        let mut tsx_only = PluginResult::default();
+        add_test_regex_entries(&[r"src/.*\.(test|spec)\.tsx$".into()], &mut tsx_only);
+        assert!(super::super::entry_rules_match(&tsx_only, "src/a.test.tsx"));
+        assert!(!super::super::entry_rules_match(&tsx_only, "src/a.test.ts"));
+
+        let mut jsx_only = PluginResult::default();
+        add_test_regex_entries(&[r"src/.*\.(test|spec)\.jsx$".into()], &mut jsx_only);
+        assert!(super::super::entry_rules_match(&jsx_only, "src/a.spec.jsx"));
+        assert!(!super::super::entry_rules_match(&jsx_only, "src/a.spec.js"));
+
+        let mut top_level_alt = PluginResult::default();
+        add_test_regex_entries(
+            &[
+                r"src/.*\.test\.ts$|lib/.*\.test\.ts$".into(),
+                r"test/.*\.test\.ts$".into(),
+            ],
+            &mut top_level_alt,
+        );
+        assert!(super::super::entry_rules_match(
+            &top_level_alt,
+            "lib/a.test.ts"
+        ));
+        assert!(super::super::entry_rules_match(
+            &top_level_alt,
+            "unit-test/a.test.ts"
+        ));
+    }
+
+    #[test]
+    fn test_regex_array_with_unrecognised_filename_pattern_keeps_defaults() {
+        let mut result = PluginResult::default();
+        add_test_regex_entries(
+            &[r"__tests__/.*\.ts$".into(), r"test/.*\.test.m?ts$".into()],
+            &mut result,
+        );
+        assert!(super::super::entry_rules_match(
+            &result,
+            "__tests__/plain.ts"
+        ));
+        assert!(super::super::entry_rules_match(
+            &result,
+            "src/__tests__/nested.ts"
+        ));
+        assert!(super::super::entry_rules_match(
+            &result,
+            "test/prepare.test.mts"
+        ));
+        assert!(!super::super::entry_rules_match(&result, "src/helper.ts"));
     }
 
     #[test]
     fn test_regex_tsx_extension() {
         assert_eq!(
             test_regex_to_glob(r"src/.*\.test\.tsx?$"),
-            Some("src/**/*.test.{ts,tsx}".to_string())
+            Some("**/*src/**/*.test.{ts,tsx}".to_string())
         );
     }
 
@@ -1092,7 +1299,7 @@ mod tests {
     fn test_regex_test_or_spec() {
         assert_eq!(
             test_regex_to_glob(r"src/.*(test|spec)\.ts$"),
-            Some("src/**/*.{test,spec}.ts".to_string())
+            Some("**/*src/**/*{test,spec}.ts".to_string())
         );
     }
 
@@ -1112,7 +1319,7 @@ mod tests {
         );
         assert_eq!(
             result.entry_patterns,
-            vec!["src/**/*.test.ts", MOCK_ENTRY_PATTERN]
+            vec!["**/*src/**/*.test.ts", MOCK_ENTRY_PATTERN]
         );
     }
 
