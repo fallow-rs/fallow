@@ -332,9 +332,9 @@ impl AliasTarget<'_> {
     ///
     /// The modules that match the full path are sufficient only when one of
     /// them exports all names that the code reads. Else each module that
-    /// matches the last segment counts, unless it has none of the names that a
-    /// static import needs. A member read can be optional, or can belong to
-    /// another variable, so it excludes no module.
+    /// matches the last segment counts. A module with none of the names that a
+    /// static import needs is not the target. A member read can be optional, or
+    /// can belong to another variable, so it excludes no module.
     fn modules(&self, graph: &ModuleGraph, found: &ImportReads<'_>) -> Vec<FileId> {
         let exports = |module: FileId, name: &str| {
             [ExportNamespace::Value, ExportNamespace::Type]
@@ -346,17 +346,16 @@ impl AliasTarget<'_> {
         };
         let is_sufficient =
             |&module: &FileId| found.reads.named.keys().all(|name| exports(module, name));
-        if self.full.iter().any(is_sufficient) {
-            return self.full.clone();
-        }
         let required = &found.required;
-        self.last
-            .iter()
-            .copied()
-            .filter(|&module| {
-                required.is_empty() || required.iter().any(|name| exports(module, name))
-            })
-            .collect()
+        let is_possible = |&module: &FileId| {
+            required.is_empty() || required.iter().any(|name| exports(module, name))
+        };
+        let modules = if self.full.iter().any(is_sufficient) {
+            &self.full
+        } else {
+            &self.last
+        };
+        modules.iter().copied().filter(is_possible).collect()
     }
 }
 

@@ -79,11 +79,10 @@ fn unresolved_import_location(
 fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<UnresolvedRead> {
     let read = match edge {
         ResolvedSourceEdge::Import(import) => match import.info.imported_name() {
-            ImportedName::Named(name) if is_call(&import.info) => {
-                UnresolvedRead::Member(name.to_owned())
+            ImportedName::Named(name) => {
+                named_read(name, edge.is_type_only() || is_call(&import.info))
             }
-            ImportedName::Named(name) => UnresolvedRead::Name(name.to_owned()),
-            ImportedName::Default => UnresolvedRead::Name("default".to_owned()),
+            ImportedName::Default => named_read("default", edge.is_type_only()),
             ImportedName::Namespace => {
                 return namespace_reads(module, &import.info);
             }
@@ -95,10 +94,20 @@ fn reads(edge: &ResolvedSourceEdge<'_>, module: &ResolvedModule) -> Vec<Unresolv
         ) {
             ("*", "*") => UnresolvedRead::Star,
             ("*", _) => UnresolvedRead::Namespace,
-            (name, _) => UnresolvedRead::Name(name.to_owned()),
+            (name, _) => named_read(name, edge.is_type_only()),
         },
     };
     vec![read]
+}
+
+/// The read of one export. The target can lack an optional one: a declaration
+/// in another file can supply a type.
+fn named_read(name: &str, is_optional: bool) -> UnresolvedRead {
+    if is_optional {
+        UnresolvedRead::Member(name.to_owned())
+    } else {
+        UnresolvedRead::Name(name.to_owned())
+    }
 }
 
 /// The members that `module` reads from a namespace binding. The list also has

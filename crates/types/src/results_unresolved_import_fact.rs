@@ -5,11 +5,11 @@ use std::path::PathBuf;
 /// What an import without a target reads from that target.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UnresolvedRead {
-    /// The export of a static import or re-export, which the target must have.
+    /// The export that a static import or re-export needs at run time.
     /// The default export has the name `default`.
     Name(String),
-    /// A member of a namespace object or of a `require()` or `import()`
-    /// result. The target can lack it.
+    /// An export that the target can lack: a type, or a member of a namespace
+    /// object or of a `require()` or `import()` result.
     Member(String),
     /// Each named export, but not the default export (`export * from`).
     Star,
