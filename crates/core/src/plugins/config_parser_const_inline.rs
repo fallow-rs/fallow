@@ -464,22 +464,42 @@ fn has_object_argument(expr: &Expression<'_>) -> bool {
     }))
 }
 
-/// The number of AST nodes of a value.
+/// The number of bytes of text that count as one AST node.
+const TEXT_BYTES_PER_NODE: usize = 16;
+
+/// The size of a copy of a value: its AST nodes, and its text in units of
+/// [`TEXT_BYTES_PER_NODE`]. A copy of a literal can also copy its text.
 pub(super) fn node_count(value: &Expression<'_>) -> usize {
     let mut counter = NodeCounter::default();
     counter.visit_expression(value);
-    counter.count
+    counter.count + counter.text_bytes / TEXT_BYTES_PER_NODE
 }
 
-/// Counts the AST nodes of a value.
+/// Counts the AST nodes of a value, and the bytes of its names and literals.
 #[derive(Default)]
 struct NodeCounter {
     count: usize,
+    text_bytes: usize,
 }
 
 impl<'a> Visit<'a> for NodeCounter {
-    fn enter_node(&mut self, _kind: oxc_ast::AstKind<'a>) {
+    fn enter_node(&mut self, kind: oxc_ast::AstKind<'a>) {
+        use oxc_ast::AstKind;
+        use oxc_span::GetSpan;
         self.count += 1;
+        if matches!(
+            kind,
+            AstKind::StringLiteral(_)
+                | AstKind::TemplateElement(_)
+                | AstKind::RegExpLiteral(_)
+                | AstKind::BigIntLiteral(_)
+                | AstKind::JSXText(_)
+                | AstKind::IdentifierName(_)
+                | AstKind::IdentifierReference(_)
+                | AstKind::BindingIdentifier(_)
+        ) {
+            self.text_bytes += kind.span().size() as usize;
+        }
     }
 }
 

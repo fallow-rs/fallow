@@ -3,12 +3,11 @@
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
-use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::const_inline::mutated_receiver;
 use super::super::is_module_exports_target;
-use super::MAX_NAME_HOPS;
+use super::is_function;
 
 /// Where the top-level statements declare and extend the names of a program.
 #[derive(Default)]
@@ -17,8 +16,13 @@ pub(super) struct Declarations {
     /// The statement of the first variable with each name, and its place in the
     /// declaration.
     pub(super) variables: FxHashMap<String, (usize, usize)>,
-    /// The functions that change a parameter or a top-level variable.
-    pub(super) mutators: FxHashSet<String>,
+    /// The number of statements such as `name.key = value` for each name. They
+    /// change the object, but nothing else can read the object through them.
+    pub(super) own_changes: FxHashMap<String, usize>,
+    /// The names from the `path` module.
+    pub(super) path_names: FxHashSet<String>,
+    /// The names from the modules with functions that keep their arguments.
+    pub(super) reading_names: FxHashSet<String>,
     /// The `name.push(...)` and `name.unshift(...)` statements of each name.
     pub(super) additions: FxHashMap<String, Vec<usize>>,
 }
@@ -29,6 +33,12 @@ impl Declarations {
         for (index, statement) in program.body.iter().enumerate() {
             let declaration = match statement {
                 Statement::VariableDeclaration(declaration) => declaration,
+                Statement::ImportDeclaration(import) => {
+                    let mut names = BoundNames::default();
+                    names.visit_import_declaration(import);
+                    found.add_module(&import.source, names);
+                    continue;
+                }
                 Statement::FunctionDeclaration(function) => {
                     found.add_function(function);
                     continue;
@@ -46,47 +56,76 @@ impl Declarations {
                         let additions = found.additions.entry(name.to_owned()).or_default();
                         additions.push(index);
                     }
+                    if let Some(name) = changed_object(statement) {
+                        *found.own_changes.entry(name).or_default() += 1;
+                    }
                     continue;
                 }
             };
             for (place, declarator) in declaration.declarations.iter().enumerate() {
+                if let Some(module) = declarator.init.as_ref().and_then(required_module) {
+                    let mut names = BoundNames::default();
+                    names.visit_binding_pattern(&declarator.id);
+                    found.add_module(module, names);
+                }
                 if let BindingPattern::BindingIdentifier(id) = &declarator.id {
                     let name = id.name.to_string();
                     found.variables.entry(name).or_insert((index, place));
                 }
             }
         }
-        found.mutators = found.find_mutators(program);
         found
     }
 
-    pub(super) fn find_mutators(&self, program: &Program<'_>) -> FxHashSet<String> {
-        let mut effects = FunctionEffects {
-            variables: &self.variables,
-            functions: Vec::new(),
-        };
-        effects.visit_program(program);
-        let mut mutators: FxHashSet<String> = effects
-            .functions
-            .iter()
-            .filter(|effect| effect.changes)
-            .map(|effect| effect.name.clone())
-            .collect();
-        // A function that calls a mutator can pass its parameter on.
-        for _ in 0..MAX_NAME_HOPS {
-            let callers: Vec<_> = effects
-                .functions
-                .iter()
-                .filter(|effect| !mutators.contains(&effect.name))
-                .filter(|effect| !effect.references.is_disjoint(&mutators))
-                .map(|effect| effect.name.clone())
-                .collect();
-            if callers.is_empty() {
-                break;
+    /// Record the names that the file takes from `module`.
+    fn add_module(&mut self, module: &StringLiteral<'_>, names: BoundNames) {
+        match module.value.as_str() {
+            Some("path" | "node:path") => {
+                self.path_names.extend(names.0.iter().cloned());
+                self.reading_names.extend(names.0);
             }
-            mutators.extend(callers);
+            Some("webpack-merge") => self.reading_names.extend(names.0),
+            _ => {}
         }
-        mutators
+    }
+
+    /// Whether `name` is a top-level function.
+    pub(super) fn is_function(&self, program: &Program<'_>, name: &str) -> bool {
+        self.functions.contains(name) || self.init(program, name).is_some_and(is_function)
+    }
+
+    /// Whether `require` is the function of Node, also through `createRequire`.
+    fn has_node_require(&self, program: &Program<'_>) -> bool {
+        !self.functions.contains("require")
+            && (!self.variables.contains_key("require")
+                || self.init(program, "require").is_some_and(|init| {
+                    matches!(init.get_inner_expression(), Expression::CallExpression(call)
+                        if matches!(&call.callee,
+                            Expression::Identifier(id) if id.name == "createRequire"))
+                }))
+    }
+
+    /// Whether `callee` always gives a string: `path.resolve`, `path.join`,
+    /// or `require.resolve`.
+    pub(super) fn gives_string(&self, program: &Program<'_>, callee: &Expression<'_>) -> bool {
+        let Expression::StaticMemberExpression(member) = callee.get_inner_expression() else {
+            return false;
+        };
+        let is_path = |name: &str| self.path_names.contains(name);
+        match (
+            member.property.name.as_str(),
+            member.object.get_inner_expression(),
+        ) {
+            ("resolve", Expression::Identifier(id)) if id.name == "require" => {
+                self.has_node_require(program)
+            }
+            ("resolve" | "join", Expression::Identifier(id)) => is_path(&id.name),
+            ("resolve" | "join", Expression::StaticMemberExpression(flavor)) => {
+                matches!(flavor.property.name.as_str(), "posix" | "win32")
+                    && matches!(&flavor.object, Expression::Identifier(id) if is_path(&id.name))
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn add_function(&mut self, function: &Function<'_>) {
@@ -131,100 +170,42 @@ impl Declarations {
     }
 }
 
-/// What one top-level function does with the names outside its body.
-pub(super) struct FunctionEffect {
-    pub(super) name: String,
-    /// Whether it changes a parameter or a top-level variable.
-    pub(super) changes: bool,
-    pub(super) references: FxHashSet<String>,
-}
-
-/// Collects the [`FunctionEffect`] of each named function.
-pub(super) struct FunctionEffects<'d> {
-    pub(super) variables: &'d FxHashMap<String, (usize, usize)>,
-    pub(super) functions: Vec<FunctionEffect>,
-}
-
-impl FunctionEffects<'_> {
-    pub(super) fn add<'a>(
-        &mut self,
-        name: &str,
-        params: &FormalParameters<'a>,
-        body: &FunctionBody<'a>,
-    ) {
-        let mut parameters = BoundNames::default();
-        parameters.visit_formal_parameters(params);
-        let mut locals = BoundNames::default();
-        locals.visit_function_body(body);
-        let mut changes = ChangedNames::default();
-        changes.visit_function_body(body);
-        let mut references = ReferencedNames::default();
-        references.visit_function_body(body);
-        self.push(name, &parameters, &locals, &changes, references);
+/// The name with the only object that a statement such as `name.key = value` or
+/// `name.list.push(value)` changes. `None` when the statement names it again.
+fn changed_object(statement: &Statement<'_>) -> Option<String> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let mut changes = ChangedNames::default();
+    match &statement.expression {
+        Expression::AssignmentExpression(assign) => changes.visit_assignment_target(&assign.left),
+        Expression::CallExpression(call) => changes
+            .written
+            .extend(mutated_receiver(call).into_iter().map(str::to_owned)),
+        _ => return None,
     }
-
-    pub(super) fn push(
-        &mut self,
-        name: &str,
-        parameters: &BoundNames,
-        locals: &BoundNames,
-        changes: &ChangedNames,
-        references: ReferencedNames,
-    ) {
-        let changes = changes.names.iter().any(|name| {
-            parameters.0.contains(name)
-                || (self.variables.contains_key(name) && !locals.0.contains(name))
-        });
-        self.functions.push(FunctionEffect {
-            name: name.to_owned(),
-            changes,
-            references: references.0.into_keys().collect(),
-        });
-    }
+    let references = {
+        let mut names = ReferencedNames::default();
+        names.visit_expression(&statement.expression);
+        names.0
+    };
+    let mut names = changes.written.into_iter();
+    let name = names.next().filter(|_| names.next().is_none())?;
+    (references.get(&name) == Some(&1)).then_some(name)
 }
 
-impl<'a> Visit<'a> for FunctionEffects<'_> {
-    fn visit_function(&mut self, function: &Function<'a>, _flags: ScopeFlags) {
-        if let (Some(id), Some(body)) = (&function.id, &function.body) {
-            self.add(&id.name, &function.params, body);
+/// The module of a `require('module')` call.
+fn required_module<'e, 'a>(value: &'e Expression<'a>) -> Option<&'e StringLiteral<'a>> {
+    let Expression::CallExpression(call) = value.get_inner_expression() else {
+        return None;
+    };
+    match (&call.callee, call.arguments.first()) {
+        (Expression::Identifier(id), Some(Argument::StringLiteral(module)))
+            if id.name == "require" =>
+        {
+            Some(module)
         }
-    }
-
-    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
-        let (BindingPattern::BindingIdentifier(id), Some(init)) =
-            (&declarator.id, &declarator.init)
-        else {
-            return;
-        };
-        match init.get_inner_expression() {
-            Expression::FunctionExpression(function) => {
-                if let Some(body) = &function.body {
-                    self.add(&id.name, &function.params, body);
-                }
-            }
-            Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
-                ArrowFunctionBody::FunctionBody(body) => self.add(&id.name, &arrow.params, body),
-                body => {
-                    let Some(value) = body.as_expression() else {
-                        return;
-                    };
-                    let mut parameters = BoundNames::default();
-                    parameters.visit_formal_parameters(&arrow.params);
-                    let mut changes = ChangedNames::default();
-                    changes.visit_expression(value);
-                    let mut references = ReferencedNames::default();
-                    references.visit_expression(value);
-                    self.push(
-                        &id.name,
-                        &parameters,
-                        &BoundNames::default(),
-                        &changes,
-                        references,
-                    );
-                }
-            },
-            _ => {}
-        }
+        _ => None,
     }
 }
 
@@ -235,22 +216,6 @@ pub(super) fn last_changes(program: &Program<'_>) -> FxHashMap<String, usize> {
         let mut changes = ChangedNames::default();
         changes.visit_statement(statement);
         last.extend(changes.names.into_iter().map(|name| (name, index)));
-    }
-    last
-}
-
-/// The last top-level statement that names each name, and how often it does.
-pub(super) fn last_references(program: &Program<'_>) -> FxHashMap<String, (usize, usize)> {
-    let mut last = FxHashMap::default();
-    for (index, statement) in program.body.iter().enumerate() {
-        let mut references = ReferencedNames::default();
-        references.visit_statement(statement);
-        last.extend(
-            references
-                .0
-                .into_iter()
-                .map(|(name, count)| (name, (index, count))),
-        );
     }
     last
 }
@@ -337,6 +302,8 @@ pub(super) fn changed_names_from(program: &Program<'_>, statement: usize) -> FxH
 #[derive(Default)]
 pub(super) struct ChangedNames {
     pub(super) names: FxHashSet<String>,
+    /// The names with an object that a write or a mutating call changes.
+    pub(super) written: FxHashSet<String>,
     /// The names that an assignment gives a new value, and the names that lose
     /// a key through `delete`.
     pub(super) reassigned: FxHashSet<String>,
@@ -345,10 +312,17 @@ pub(super) struct ChangedNames {
     /// Whether a write or a mutating call changes another key of the exports.
     pub(super) has_unknown_export_key: bool,
     pub(super) is_delete: bool,
-    /// Whether a write changes a key with the name `assign`, as in
-    /// `globalThis.Object.assign = value`.
+    /// Whether a write changes a key that [`is_assign_key`] accepts.
     pub(super) writes_assign: bool,
     pub(super) write_depth: usize,
+    /// The number of member expressions around the current name.
+    member_depth: usize,
+}
+
+/// Whether a write to a key with this name can replace the global
+/// `Object.assign`, as in `globalThis.Object.assign = value`.
+fn is_assign_key(name: &str) -> bool {
+    matches!(name, "assign" | "Object")
 }
 
 impl<'a> Visit<'a> for ChangedNames {
@@ -358,20 +332,31 @@ impl<'a> Visit<'a> for ChangedNames {
         }
         if self.write_depth > 0 {
             self.names.insert(id.name.to_string());
+            if self.member_depth > 0 {
+                self.written.insert(id.name.to_string());
+            }
         }
     }
 
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
-        self.writes_assign |= self.write_depth > 0 && member.property.name == "assign";
+        self.writes_assign |= self.write_depth > 0 && is_assign_key(member.property.name.as_str());
         if self.write_depth > 0 && is_exports(&member.object) {
             self.export_keys.insert(member.property.name.to_string());
         }
+        self.member_depth += 1;
         walk::walk_static_member_expression(self, member);
+        self.member_depth -= 1;
     }
 
     fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
-        self.has_unknown_export_key |= self.write_depth > 0 && is_exports(&member.object);
+        let is_write = self.write_depth > 0;
+        self.has_unknown_export_key |= is_write && is_exports(&member.object);
+        self.writes_assign |= is_write
+            && matches!(member.expression.get_inner_expression(),
+                Expression::StringLiteral(key) if key.value.as_str().is_some_and(is_assign_key));
+        self.member_depth += 1;
         walk::walk_computed_member_expression(self, member);
+        self.member_depth -= 1;
     }
 
     fn visit_assignment_target(&mut self, target: &AssignmentTarget<'a>) {
@@ -402,6 +387,7 @@ impl<'a> Visit<'a> for ChangedNames {
         if let Some(name) = mutated_receiver(call) {
             self.has_unknown_export_key |= matches!(name, "exports" | "module");
             self.names.insert(name.to_owned());
+            self.written.insert(name.to_owned());
         }
         walk::walk_call_expression(self, call);
     }

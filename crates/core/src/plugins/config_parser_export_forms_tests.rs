@@ -332,6 +332,48 @@ fn an_unknown_key_keeps_the_object_assign_call() {
     )]);
 }
 
+/// One part of a list can change an object that another part reads.
+#[test]
+fn a_shared_object_keeps_the_calls_of_a_list() {
+    let base = "const base = { entry: './a' }; const read = (o) => ({ entry: o.entry });";
+    let read_base = |code: &str| entries(&format!("{base} {code}")).contains(&Some("./a".into()));
+    // Controls: no part changes the object, or only its own statement does.
+    assert!(read_base("module.exports = [read(base), read(base)];"));
+    assert!(read_base(
+        "base.mode = 'x'; module.exports = Object.assign(base, { devtool: 'y' });"
+    ));
+    for change in [
+        "function client(o) { const c = o.config; c.entry = './b'; return {}; }
+         module.exports = [client({ config: base }), read(base)];",
+        "const { assign } = Object; module.exports = [assign(base, { entry: './b' }), read(base)];",
+        "const ops = { set(o) { o.entry = './b'; } }; module.exports = [ops.set(base), read(base)];",
+        "const defaults = { base }; const client = Object.assign(base, { entry: './b' });
+         module.exports = [client, read(defaults.base)];",
+    ] {
+        assert!(!read_base(change), "{change}");
+    }
+}
+
+/// Only the path helpers of Node always give a value, so only they replace a
+/// default.
+#[test]
+fn an_argument_from_another_resolver_keeps_the_call() {
+    let value = |setup: &str| {
+        entries(&format!(
+            "{setup} const make = ({{ entry }}, main = entry) => ({{ entry: main }});
+             module.exports = make({{ entry: './a' }}, tool.resolve('./b'));"
+        ))
+    };
+    assert_eq!(
+        value("const tool = { resolve: (key) => process.env[key] };"),
+        [Some("./a".to_string())]
+    );
+    assert_ne!(
+        value("const tool = require('path');"),
+        [Some("./a".to_string())]
+    );
+}
+
 /// The readers of a literal config follow no names, so the objects have all
 /// their keys, or the call stays.
 #[test]
@@ -366,6 +408,8 @@ fn a_changed_object_global_gives_no_merged_config() {
         "const Object = { assign: other };",
         "Object.assign = other;",
         "globalThis.Object.assign = other;",
+        "globalThis.Object['assign'] = other;",
+        "globalThis.Object = { assign: other };",
     ] {
         assert_eq!(entries(&format!("{change} {config}")), [None], "{change}");
     }

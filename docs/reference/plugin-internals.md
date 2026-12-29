@@ -1327,7 +1327,8 @@ only looks for a default export, a `module.exports` assignment and a literal.
 A new export form belongs in this module, not in a reader.
 `config_parser_export_arguments.rs` puts the arguments of a call in the place of
 the parameters. `config_parser_export_facts.rs` finds the names that the file
-changes.
+changes. `config_parser_export_effects.rs` finds the functions that change an
+object that they do not make.
 
 The syntax changes first:
 
@@ -1360,8 +1361,12 @@ like a call to a function of another file. Examples:
 
 - the function hides an argument, as in `[options.entry].flat()`;
 - an argument for a parameter with a default can be `undefined`, as in
-  `process.env.ENTRY`;
-- another value reads the target of `Object.assign(base, ..)`;
+  `process.env.ENTRY`. A call gives a value only when it is a helper of the
+  `path` module or `require.resolve`;
+- another value names the target of `Object.assign(base, ..)`;
+- one part of a list passes an object to a function that the file does not
+  show, and another part reads that object, as in
+  `[helpers.change(base), make(base)]`;
 - a later statement, or another part of the exported value, changes a name that
   the call or the function reads;
 - a write changes the name of the function, or a parameter has the name of

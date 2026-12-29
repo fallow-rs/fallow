@@ -52,10 +52,9 @@ impl<'e, 'a> KeyReader<'e, 'a> {
             | Expression::ArrowFunctionExpression(_)
             | Expression::FunctionExpression(_)
             | Expression::NewExpression(_) => true,
-            // `path.resolve(..)` and `require.resolve(..)` give a string.
-            Expression::CallExpression(call) => matches!(&call.callee,
-                Expression::StaticMemberExpression(member)
-                    if matches!(member.property.name.as_str(), "resolve" | "join")),
+            Expression::CallExpression(call) => {
+                self.declarations.gives_string(self.program, &call.callee)
+            }
             Expression::Identifier(id) => {
                 matches!(id.name.as_str(), "__dirname" | "__filename")
                     || (self.stable_names.contains(id.name.as_str())
@@ -308,6 +307,15 @@ impl<'e, 'a> ArgumentBinder<'e, 'a> {
         })
     }
 
+    /// Whether an argument is a call with a result that no reader reads.
+    fn is_unknown_call(&self, argument: &Expression<'a>) -> bool {
+        let argument = argument.get_inner_expression();
+        let keys = &self.keys;
+        matches!(argument, Expression::CallExpression(call)
+            if !is_object_assign_call(argument)
+                && !keys.declarations.gives_string(keys.program, &call.callee))
+    }
+
     pub(super) fn computed_key(
         &self,
         member: &ComputedMemberExpression<'a>,
@@ -362,7 +370,8 @@ impl<'a> VisitMut<'a> for ArgumentBinder<'_, 'a> {
             }
         };
         self.copies += 1;
-        self.resolved = self.resolved && !(self.is_hidden && self.argument_has_key());
+        let is_hidden = self.is_hidden || self.is_unknown_call(argument);
+        self.resolved = self.resolved && !(is_hidden && self.argument_has_key());
         if charge(self.budget, argument).is_some() {
             *value = argument.clone_in(self.allocator);
         } else {

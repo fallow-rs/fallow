@@ -28,12 +28,15 @@ use super::{
 
 #[path = "config_parser_export_arguments.rs"]
 mod arguments;
+#[path = "config_parser_export_effects.rs"]
+mod effects;
 #[path = "config_parser_export_facts.rs"]
 mod facts;
 use arguments::{ArgumentBinder, KeyReader, has_known_keys, keep_last_keys, property_name};
+use effects::Effects;
 use facts::{
     BoundNames, ChangedNames, Declarations, ReferencedNames, adding_call, changed_names_from,
-    changes_object, is_exports_target, last_changes, last_references, referenced_names,
+    changes_object, is_exports_target, last_changes, referenced_names,
 };
 
 /// The maximum number of names that lead from the export to its value, as in
@@ -42,6 +45,9 @@ const MAX_NAME_HOPS: u8 = 4;
 
 /// The maximum number of calls that one program resolves.
 const MAX_CALLS: usize = 64;
+
+/// The maximum number of names in the arguments of one call.
+const MAX_ARGUMENT_NAMES: usize = 64;
 
 /// Which rewrites a pass can make.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -242,7 +248,7 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
     let mut references = ReferencedNames::default();
     references.visit_program(program);
     let declarations = Rc::new(Declarations::new(program));
-    let last_references = last_references(program);
+    let effects = Effects::new(program, &declarations);
     let last_changes = assigns_objects.then(|| last_changes(program));
     let mut rewriter = ExportRewriter {
         allocator,
@@ -254,9 +260,10 @@ fn normalize_exported_value<'a>(allocator: &'a Allocator, program: &mut Program<
         assigns_objects,
         references: references.0,
         declarations,
-        last_references,
+        effects,
         stable_names: None,
         calls_left: MAX_CALLS,
+        unknown_calls_left: Cell::new(MAX_CALLS),
     };
     for index in 0..rewriter.program.body.len() {
         // The exported value leaves the program while the program is read.
@@ -332,14 +339,15 @@ struct ExportRewriter<'p, 'a> {
     /// The number of references to each name in the whole program.
     references: FxHashMap<String, usize>,
     declarations: Rc<Declarations>,
-    /// The last statement that names each name, and how often it does.
-    last_references: FxHashMap<String, (usize, usize)>,
+    effects: Effects,
     /// The variables that already have their new value, or that must stay.
     rewritten: FxHashSet<String>,
     /// The result of [`Self::stable_names`] for the current export.
     stable_names: Option<Rc<FxHashSet<String>>>,
     /// Each call reads the program, so the number of calls has a limit.
     calls_left: usize,
+    /// The same limit for the calls that the file does not show.
+    unknown_calls_left: Cell<usize>,
     /// The number of AST nodes that the copies can still have.
     budget: usize,
 }
@@ -426,13 +434,14 @@ impl<'a> ExportRewriter<'_, 'a> {
                 references.visit_expression(value);
             }
         }
-        self.has_effect_on_variables(&changes, &references)
+        self.has_effect_on_variables(&changes, &references, &[value])
     }
 
     fn has_effect_on_variables(
         &self,
         changes: &ChangedNames,
         references: &ReferencedNames,
+        values: &[&Expression<'a>],
     ) -> bool {
         changes
             .names
@@ -441,7 +450,13 @@ impl<'a> ExportRewriter<'_, 'a> {
             || references
                 .0
                 .keys()
-                .any(|name| self.declarations.mutators.contains(name))
+                .any(|name| self.effects.mutators.contains(name))
+            || self.effects.shares_changed_object(
+                self.program,
+                &self.declarations,
+                values,
+                &self.unknown_calls_left,
+            )
     }
 
     /// The object that an exported `Object.assign` call gives.
@@ -454,16 +469,18 @@ impl<'a> ExportRewriter<'_, 'a> {
         if self.changes_after(value, statement) {
             return None;
         }
-        if !self.can_change_target(value, statement) {
+        if !self.can_change_target(value) {
             return None;
         }
         charge(&mut self.budget, value)?;
         self.complete_literal(value.clone_in(self.allocator))
     }
 
-    /// Whether no other value reads the target of an `Object.assign` call after
-    /// the call. The new form of the call does not change the target.
-    fn can_change_target(&self, value: &Expression<'a>, statement: usize) -> bool {
+    /// Whether nothing else names the target of an `Object.assign` call. The new
+    /// form of the call does not change the target, and an earlier function or
+    /// object can read the target later. A statement such as `target.key = value`
+    /// is no such reader.
+    fn can_change_target(&self, value: &Expression<'a>) -> bool {
         let Expression::CallExpression(call) = value else {
             return false;
         };
@@ -476,13 +493,14 @@ impl<'a> ExportRewriter<'_, 'a> {
         let is_alias = self
             .variable_init(&id.name)
             .is_some_and(|init| init.is_identifier_reference() || init.is_member_expression());
-        !is_alias && self.last_references.get(id.name.as_str()) == Some(&(statement, 1))
+        let name = id.name.as_str();
+        let changes = self.declarations.own_changes.get(name).copied();
+        !is_alias && self.references.get(name) == Some(&(1 + changes.unwrap_or(0)))
     }
 
     fn is_local_function(&self, callee: &Expression<'a>) -> bool {
         matches!(callee, Expression::Identifier(id)
-            if self.declarations.functions.contains(id.name.as_str())
-                || self.variable_init(&id.name).is_some_and(is_function))
+            if self.declarations.is_function(self.program, &id.name))
     }
 
     fn variable_init(&self, name: &str) -> Option<&Expression<'a>> {
@@ -674,7 +692,11 @@ impl<'a> ExportRewriter<'_, 'a> {
             changes.visit_arguments(&arguments);
             let mut references = ReferencedNames::default();
             references.visit_arguments(&arguments);
-            let has_side_effect = self.has_effect_on_variables(&changes, &references);
+            let values: Vec<_> = arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .collect();
+            let has_side_effect = self.has_effect_on_variables(&changes, &references, &values);
             self.stable_names = None;
             for argument in &mut arguments {
                 if let Some(argument) = argument.as_expression_mut()
@@ -739,7 +761,7 @@ impl<'a> ExportRewriter<'_, 'a> {
         }
         // The arguments of the call are the config when the function does not
         // show what it does with them.
-        if self.has_config_argument(value, call) && !(resolved && result.is_some()) {
+        if !(resolved && result.is_some()) && self.has_config_argument(value, call) {
             return None;
         }
         if self.changes_after(value, statement) || self.changes_after(&function, statement) {
@@ -815,8 +837,14 @@ impl<'a> ExportRewriter<'_, 'a> {
         is_literal(&result).then_some((result, binder.resolved))
     }
 
-    /// Whether the reader of a wrapper call finds a config in the arguments.
+    /// Whether the reader of a wrapper call finds a config in the arguments, or
+    /// has too many names to look up. The reader searches the program for each.
     fn has_config_argument(&self, value: &Expression<'a>, call: &CallExpression<'a>) -> bool {
+        let mut names = ReferencedNames::default();
+        names.visit_arguments(&call.arguments);
+        if names.0.values().sum::<usize>() > MAX_ARGUMENT_NAMES {
+            return true;
+        }
         with_budget(|budget| resolve_call_config_object(self.program, value, budget)).is_some()
             || call
                 .arguments
