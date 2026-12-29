@@ -30,7 +30,7 @@ RUN set -eux; \
   echo "${sha256}  /usr/local/bin/fallow" | sha256sum -c -; \
   chmod +x /usr/local/bin/fallow
 
-FROM node:26-bookworm-slim@sha256:f17bfa4486587c0d959128f65173bdf7f93bec87814d18c01e9dfd45c8f6d748 AS runtime
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 
 # tools/corepack/package-lock.json pins the corepack version and its hash.
 COPY tools/corepack/package.json tools/corepack/package-lock.json /opt/corepack/
