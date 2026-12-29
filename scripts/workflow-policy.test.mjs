@@ -859,8 +859,13 @@ test("Action PR comment smoke verifies the author that the broker outcome implie
 
 test("CI caches are scoped to the analyzed root", () => {
   const action = readWorkflow("action.yml");
+  const actionDoc = readParsedWorkflow("action.yml");
+  const cacheKeyScript = readFileSync("action/scripts/cache-key.sh", "utf8");
   const cacheKey = action.match(/^\s+key: fallow-cache-.*$/m)?.[0];
   const restoreKey = action.match(/^\s+fallow-cache-\$\{\{ runner\.os \}\}[^\n]*$/m)?.[0];
+  const steps = actionDoc.runs.steps;
+  const cacheIndex = steps.findIndex((step) => step.name === "Cache analysis results");
+  const recordIndex = steps.findIndex((step) => step.name === "Record restored analysis cache");
 
   // `restore-keys` are literal string-prefix matches, so interpolating the
   // root raw does NOT partition roots: the restore prefix for
@@ -869,6 +874,32 @@ test("CI caches are scoped to the analyzed root", () => {
   // cache. Only a fixed-width digest ends the root segment at a known length.
   assert.match(
     action,
+    /run: bash "\$\{GITHUB_ACTION_PATH\}\/action\/scripts\/cache-key\.sh" prepare/,
+    "Action must derive its cache key through action/scripts/cache-key.sh",
+  );
+  assert.ok(cacheIndex >= 0, "Action must have a Cache analysis results step");
+  assert.equal(
+    steps[cacheIndex].if,
+    "steps.fallow-cache-key.outputs.restore_cache == 'true'",
+    "Cache analysis results must skip repeated restores for the same root in one job",
+  );
+  assert.equal(
+    recordIndex,
+    cacheIndex + 1,
+    "Record restored analysis cache must immediately follow Cache analysis results",
+  );
+  assert.equal(
+    steps[recordIndex].if,
+    "steps.fallow-cache-key.outputs.restore_cache == 'true'",
+    "Record restored analysis cache must run only when the cache step ran",
+  );
+  assert.match(
+    steps[recordIndex].run ?? "",
+    /bash "\$\{GITHUB_ACTION_PATH\}\/action\/scripts\/cache-key\.sh" record/,
+    "Action must record a restored analysis cache root after actions/cache succeeds",
+  );
+  assert.match(
+    cacheKeyScript,
     /root_digest=%s\\n' "\$\{digest:0:16\}" >> "\$GITHUB_OUTPUT"/,
     "Action must derive a fixed-width digest of inputs.root for the cache key",
   );
