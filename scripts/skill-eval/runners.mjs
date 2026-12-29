@@ -265,8 +265,11 @@ export const runWithCodex = ({
  * Build deterministic `claude -p` arguments.
  * Both baseline and treatment use `--setting-sources project` and
  * `--strict-mcp-config`, so host skills, hooks, and unrelated MCP servers
- * cannot leak into either arm. On the MCP surface, `Bash(fallow *)` is
- * omitted so the arm uses only MCP tools.
+ * cannot leak into either arm. On the CLI surface, each Bash command runs in
+ * the sandbox, which limits writes to the workspace and `writableDirs`. An allow
+ * rule for `fallow` alone refuses a compound command such as
+ * `fallow doctor; echo $?`. On the MCP surface, Bash stays off so the arm uses
+ * only MCP tools.
  */
 export const buildClaudeArgs = ({
   mode,
@@ -275,6 +278,7 @@ export const buildClaudeArgs = ({
   skillPath = null,
   skillDir = null,
   model = null,
+  writableDirs = [],
 }) => {
   const isMcp = surface === "mcp";
   const args = [
@@ -290,12 +294,26 @@ export const buildClaudeArgs = ({
     "--permission-mode",
     "dontAsk",
     "--allowedTools",
-    isMcp ? "mcp__fallow__*,Read,Glob,Grep" : "Bash(fallow *),Read,Glob,Grep",
+    isMcp ? "mcp__fallow__*,Read,Glob,Grep" : "Bash,Read,Glob,Grep",
     "--disallowedTools",
     "WebSearch,WebFetch",
     "--max-budget-usd",
     "1",
   ];
+  if (!isMcp) {
+    args.push(
+      "--settings",
+      JSON.stringify({
+        sandbox: {
+          enabled: true,
+          failIfUnavailable: true,
+          autoAllowBashIfSandboxed: true,
+          allowUnsandboxedCommands: false,
+          filesystem: { allowWrite: writableDirs },
+        },
+      }),
+    );
+  }
   if (mode === "treatment" && skillPath) {
     args.push("--append-system-prompt-file", skillPath);
     if (skillDir) {
@@ -319,6 +337,7 @@ export const runWithClaude = ({
   skillPath = null,
   skillDir = null,
   model = null,
+  writableDirs = [],
   timeoutMs = DEFAULT_TIMEOUT_MS,
 }) => {
   const args = buildClaudeArgs({
@@ -328,6 +347,7 @@ export const runWithClaude = ({
     skillPath,
     skillDir,
     model,
+    writableDirs,
   });
 
   const started = Date.now();
@@ -350,7 +370,10 @@ export const runWithClaude = ({
     costUsd: extracted.costUsd,
     turns: extracted.turns,
     stderr: (result.stderr ?? "").slice(0, 600),
-    error: result.error ? result.error.message : extracted.error,
+    error:
+      result.error?.message ??
+      extracted.error ??
+      (result.status === 0 ? null : (result.stderr ?? "").trim().slice(0, 600) || null),
   };
 };
 

@@ -412,6 +412,7 @@ export const executeLiveRun = ({
                   skillPath,
                   skillDir,
                   model,
+                  writableDirs: [traceDir, fallowTmpDir],
                   timeoutMs,
                 })
               : runner === "opencode"
@@ -787,7 +788,9 @@ export const main = (argv = process.argv.slice(2)) => {
       baselineResults: baselineRun.results,
       treatmentResults: treatmentRun.results,
     };
-    exitCode = comparison.treatment.passedCases === comparison.treatment.totalCases ? 0 : 1;
+    const baselineRan = baselineRun.results.every((result) => result.runnerExitCode === 0);
+    const treatmentPassed = comparison.treatment.passedCases === comparison.treatment.totalCases;
+    exitCode = baselineRan && treatmentPassed ? 0 : 1;
   } else {
     const run = runTrials(options.trials, () =>
       executeLiveRun({
