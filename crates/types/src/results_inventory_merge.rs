@@ -4,6 +4,7 @@ use super::*;
 impl AnalysisResults {
     pub(super) fn merge_metadata_and_security(&mut self, parts: AnalysisResultsMetadataMergeParts) {
         crate::shared_state::merge_inventory(&mut self.shared_state, parts.shared_state);
+        self.generated_files.merge(parts.generated_files);
         self.semantic_reachable_files
             .extend(parts.semantic_reachable_files);
         self.semantic_test_side_files

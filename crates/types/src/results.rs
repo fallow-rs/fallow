@@ -620,6 +620,9 @@ pub struct AnalysisResults {
     /// Internal component intelligence used by editor overlays.
     #[serde(skip)]
     pub react_component_intel: Vec<ReactComponentIntel>,
+    /// Header matches for text reports. A file lookup keeps all locations.
+    #[serde(skip)]
+    pub generated_files: GeneratedFiles,
     /// Reachable files in the discovery scope, captured before report filters.
     /// Empty or deserialized scope cannot grant semantic usage credit.
     #[serde(skip)]
@@ -826,6 +829,7 @@ struct AnalysisResultsMetadataMergeParts {
     entry_point_summary: Option<EntryPointSummary>,
     render_fan_in: Option<RenderFanInMetric>,
     react_component_intel: Vec<ReactComponentIntel>,
+    generated_files: GeneratedFiles,
     semantic_reachable_files: rustc_hash::FxHashSet<PathBuf>,
     semantic_test_side_files: rustc_hash::FxHashSet<PathBuf>,
     semantic_framework_contracts: Vec<crate::semantic::SemanticFrameworkContract>,
@@ -904,17 +908,29 @@ macro_rules! counted_analysis_result_fields {
 }
 
 trait FindingIgnorePolicy {
-    fn should_ignore(&self, predicate: &mut impl FnMut(&Path) -> bool) -> bool;
+    /// The source file for a report row. This does not grant permission to ignore it.
+    fn single_source(&self) -> Option<&Path> {
+        None
+    }
+
+    fn report_key(&self, key: &'static str) -> &'static str {
+        key
+    }
+
+    fn should_ignore(&self, _predicate: &mut impl FnMut(&Path) -> bool) -> bool {
+        false
+    }
 }
 
 macro_rules! impl_single_source_dead_code {
     ($($finding:ty => $($field:ident).+),+ $(,)?) => {
         $(
             impl FindingIgnorePolicy for $finding {
-                fn should_ignore(
-                    &self,
-                    predicate: &mut impl FnMut(&Path) -> bool,
-                ) -> bool {
+                fn single_source(&self) -> Option<&Path> {
+                    Some(&self.$($field).+)
+                }
+
+                fn should_ignore(&self, predicate: &mut impl FnMut(&Path) -> bool) -> bool {
                     predicate(&self.$($field).+)
                 }
             }
@@ -960,15 +976,12 @@ impl_single_source_dead_code! {
 }
 
 macro_rules! impl_never_ignored_finding {
-    ($($finding:ty),+ $(,)?) => {
+    ($($finding:ty $(=> $($field:ident).+)?),+ $(,)?) => {
         $(
             impl FindingIgnorePolicy for $finding {
-                fn should_ignore(
-                    &self,
-                    _predicate: &mut impl FnMut(&Path) -> bool,
-                ) -> bool {
-                    false
-                }
+                $(fn single_source(&self) -> Option<&Path> {
+                    Some(&self.$($field).+)
+                })?
             }
         )+
     };
@@ -990,15 +1003,28 @@ impl_never_ignored_finding! {
     UnusedDependencyOverrideFinding,
     MisconfiguredDependencyOverrideFinding,
     BoundaryViolationFinding,
-    BoundaryCoverageViolationFinding,
-    BoundaryCallViolationFinding,
-    PolicyViolationFinding,
-    StaleSuppression,
-    InvalidClientExportFinding,
-    MixedClientServerBarrelFinding,
-    MisplacedDirectiveFinding,
+    BoundaryCoverageViolationFinding => violation.path,
+    BoundaryCallViolationFinding => violation.path,
+    PolicyViolationFinding => violation.path,
+    InvalidClientExportFinding => export.path,
+    MixedClientServerBarrelFinding => barrel.path,
+    MisplacedDirectiveFinding => directive_site.path,
     RouteCollisionFinding,
     DynamicSegmentNameConflictFinding,
+}
+
+impl FindingIgnorePolicy for StaleSuppression {
+    fn single_source(&self) -> Option<&Path> {
+        Some(&self.path)
+    }
+
+    fn report_key(&self, key: &'static str) -> &'static str {
+        if self.missing_reason {
+            "missing-suppression-reason"
+        } else {
+            key
+        }
+    }
 }
 
 impl FindingIgnorePolicy for UnlistedDependencyFinding {
@@ -1086,6 +1112,9 @@ macro_rules! counted_result_field_sum {
         0 $(+ ($results).$field.len())+
     };
 }
+#[path = "results_file_summary.rs"]
+mod file_summary;
+pub use file_summary::GeneratedFiles;
 #[path = "results_key_findings.rs"]
 mod result_key_findings;
 

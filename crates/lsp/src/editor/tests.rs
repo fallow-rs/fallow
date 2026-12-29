@@ -537,6 +537,10 @@ fn assert_component_and_semantic_fields(target: &EditorAnalysisResults) {
     assert_eq!(target.duplicate_prop_shapes.len(), 1);
     assert_eq!(target.active_suppressions.len(), 1);
     assert_eq!(target.semantic_framework_contracts.len(), 1);
+    assert!(matches!(
+        &target.generated_files,
+        fallow_types::results::GeneratedFiles::Headers(paths) if paths.contains(Path::new("/f.ts"))
+    ));
     assert!(target.semantic_reachable_files.contains(Path::new("/f.ts")));
     assert!(target.semantic_test_side_files.contains(Path::new("/t.ts")));
     assert_eq!(target.security_unresolved_callee_sites, 3);
@@ -1436,6 +1440,9 @@ pub fn merge_test_source_with_all_fields() -> EditorAnalysisResults {
             hooks: super::editor_results::ReactHookSummary::default(),
             props: Vec::new(),
         }],
+        generated_files: fallow_types::results::GeneratedFiles::Headers(std::sync::Arc::new(
+            std::iter::once("/f.ts".into()).collect(),
+        )),
         semantic_reachable_files: std::iter::once("/f.ts".into()).collect(),
         semantic_test_side_files: std::iter::once("/t.ts".into()).collect(),
         semantic_framework_contracts: vec![fallow_types::semantic::SemanticFrameworkContract {

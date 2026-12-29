@@ -155,10 +155,17 @@ pub fn parse_source_without_bom(
         need_complexity,
         options,
     );
-    module.module_flags = module.module_flags.with_value(
-        fallow_types::extract::ModuleFlags::HAS_GENERATED_HEADER,
-        crate::generated_file::has_generated_header(source),
-    );
+    let generated = crate::generated_file::has_generated_header(source);
+    module.module_flags = module
+        .module_flags
+        .with_value(
+            fallow_types::extract::ModuleFlags::HAS_GENERATED_HEADER,
+            generated,
+        )
+        .with_value(
+            fallow_types::extract::ModuleFlags::HAS_DO_NOT_EDIT_DIRECTIVE,
+            !generated && crate::generated_file::has_do_not_edit_directive(source),
+        );
     if !options.needs.contains(crate::ParseNeeds::CALL_FACTS) {
         // The visitor and the HTML host mark call facts outside the gated
         // collection, so an empty marker must not reach a run without them.

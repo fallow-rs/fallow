@@ -101,7 +101,11 @@ where
     builder.group_workspace_config_findings(results);
     builder.group_component_health_findings(results);
 
-    finalize_groups(builder.into_groups(), group_owners, include_owners)
+    let mut groups = builder.into_groups();
+    for group in groups.values_mut() {
+        group.generated_files = results.generated_files.clone();
+    }
+    finalize_groups(groups, group_owners, include_owners)
 }
 
 struct GroupingBuilder<F> {

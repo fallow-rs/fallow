@@ -947,6 +947,9 @@ pub fn execute_check(opts: &CheckOptions<'_>) -> Result<CheckResult, ExitCode> {
         )
     });
 
+    if !opts.file.is_empty() || opts.finding_ids.is_some() {
+        data.results.generated_files = fallow_types::results::GeneratedFiles::Targeted;
+    }
     Ok(complete_check_execution(CheckCompletionInput {
         package_baselines: change_scope.package_baselines(),
         opts,

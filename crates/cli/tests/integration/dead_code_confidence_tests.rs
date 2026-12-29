@@ -169,3 +169,139 @@ fn a_low_confidence_finding_gives_the_exit_code_of_a_high_one() {
         );
     }
 }
+
+#[test]
+fn generated_files_have_one_row_per_file_after_handwritten_findings() {
+    let dir = project(&[]);
+    let root = dir.path();
+    write(
+        root,
+        "src/client.ts",
+        "// @generated\nexport const used = 1;\nexport const obsolete = 2, stale = 3, old = 4;\nexport type Payload = string;\n",
+    );
+    write(
+        root,
+        "src/orphan.ts",
+        "// DO NOT EDIT\nexport const orphan = 1;\n",
+    );
+    write(
+        root,
+        "src/options.ts",
+        "/* DO NOT EDIT */\nexport enum Options { Yes, No }\n",
+    );
+    write(
+        root,
+        "src/index.ts",
+        "import { used } from './client';\nimport { helper } from './plain';\n\
+         import { Options } from './options';\nconsole.log(used, helper, Options.Yes);\n",
+    );
+    write(
+        root,
+        "src/plain.ts",
+        "export const helper = 'DO NOT EDIT';\nexport const handwritten = 2;\n",
+    );
+
+    let json = dead_code(root, &[]);
+    let report = parse_analysis(&json);
+    assert_eq!(json.code, 1);
+    assert_eq!(report["unused_exports"].as_array().unwrap().len(), 4);
+    assert_eq!(report["unused_types"][0]["export_name"], "Payload");
+    assert_eq!(report["unused_enum_members"][0]["member_name"], "No");
+    assert_eq!(report["unused_files"][0]["path"], "src/orphan.ts");
+
+    for format in ["human", "markdown"] {
+        for grouping in [&[][..], &["--group-by", "directory"][..]] {
+            let mut args = vec!["--quiet", "--format", format];
+            args.extend(grouping);
+            let output = run_fallow_in_root("dead-code", root, &args);
+            assert_eq!(output.code, json.code, "{}", output.stderr);
+            let text = output.stdout.replace('\\', "/");
+            let (details, generated) = text
+                .split_once("Generated files")
+                .unwrap_or_else(|| panic!("{text}"));
+            assert!(details.contains("handwritten"), "{text}");
+            assert!(
+                !text.contains("obsolete") && !text.contains("Payload"),
+                "{text}"
+            );
+            for (file, counts) in [
+                ("src/client.ts", "3 unused-export, 1 unused-type"),
+                ("src/options.ts", "1 unused-enum-member"),
+                ("src/orphan.ts", "1 unused-file"),
+            ] {
+                assert_eq!(text.matches(file).count(), 1, "{text}");
+                let row = generated
+                    .lines()
+                    .find(|line| line.contains(file))
+                    .unwrap_or_else(|| panic!("{text}"));
+                assert!(row.contains(counts), "{row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn targeted_reports_keep_generated_symbols_and_broad_reports_count_suppressions() {
+    let dir = project(&["src/client.ts"]);
+    let root = dir.path();
+    write(
+        root,
+        "src/client.ts",
+        "// @generated\n// fallow-ignore-next-line unused-export -- public\nexport const used = 1;\nexport const obsolete = 2;\n",
+    );
+    let json = dead_code(root, &[]);
+    let report = parse_analysis(&json);
+    let id = report["unused_exports"][0]["finding_id"].as_str().unwrap();
+    assert_eq!(report["stale_suppressions"].as_array().unwrap().len(), 1);
+    for format in ["human", "markdown"] {
+        let run = |args: &[&str]| {
+            let mut flags = vec!["--quiet", "--format", format];
+            flags.extend(args);
+            let output = run_fallow_in_root("dead-code", root, &flags);
+            assert_eq!(output.code, json.code, "{}", output.stderr);
+            output.stdout
+        };
+        let report = run(&[]);
+        assert!(
+            report.contains("1 stale-suppression, 1 unused-export"),
+            "{report}"
+        );
+        for selection in [["--file", "src/client.ts"], ["--finding-id", id]] {
+            let details = run(&selection);
+            assert!(details.contains("obsolete"), "{details}");
+            assert!(!details.contains("Generated files"), "{details}");
+        }
+    }
+}
+
+#[test]
+fn generated_files_have_a_separate_human_display_limit() {
+    let dir = project(&[]);
+    let root = dir.path();
+    for index in 0..12 {
+        write(
+            root,
+            &format!("src/client{index}.ts"),
+            "// DO NOT EDIT MANUALLY\nexport const old = 1;\n",
+        );
+    }
+    write(root, "src/plain.ts", "export const handwritten = 2;\n");
+    for (flags, shown) in [
+        (&[][..], 10),
+        (&["--top", "1"][..], 1),
+        (&["--top", "0"][..], 0),
+    ] {
+        let mut args = vec!["--quiet", "--format", "human"];
+        args.extend(flags);
+        let text = run_fallow_in_root("dead-code", root, &args).stdout;
+        assert_eq!(text.matches("1 unused-file").count(), shown, "{text}");
+        assert_eq!(text.contains("Generated files"), shown > 0, "{text}");
+        if shown > 0 {
+            assert!(text.contains("plain.ts"), "{text}");
+            assert!(
+                text.contains(&format!("... and {} more", 12 - shown)),
+                "{text}"
+            );
+        }
+    }
+}

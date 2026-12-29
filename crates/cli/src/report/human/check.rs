@@ -45,7 +45,7 @@ use members::build_unused_member_sections;
 
 #[path = "check_config_quality.rs"]
 mod config_quality;
-use config_quality::emit_config_quality_signal;
+use config_quality::{emit_config_quality_signal, export_config_hints::push_generated};
 
 #[path = "check_caller_review.rs"]
 mod caller_review;
@@ -309,20 +309,14 @@ fn build_human_lines(
     rules: &RulesConfig,
     top: Option<usize>,
 ) -> Vec<String> {
-    build_human_lines_with_explain(results, root, rules, top, false)
-}
-
-fn build_human_lines_with_explain(
-    results: &AnalysisResults,
-    root: &Path,
-    rules: &RulesConfig,
-    top: Option<usize>,
-    explain: bool,
-) -> Vec<String> {
-    with_explain(
-        build_dead_code_lines(results, root, rules, top, true),
-        explain,
-    )
+    build_layout_lines(&LayoutLinesInput {
+        results,
+        root,
+        rules,
+        top,
+        explain: false,
+        layout: ArchitectureLayout::Embedded,
+    })
 }
 
 struct LayoutLinesInput<'a> {
@@ -334,10 +328,8 @@ struct LayoutLinesInput<'a> {
     layout: ArchitectureLayout,
 }
 
-/// Build the human lines for an [`ArchitectureLayout`]. `Embedded` returns the
-/// classic dead-code report. `Split` and `Only` move the architecture findings
-/// to one "Architecture" category: after the dead-code categories for bare
-/// `fallow`, first for `fallow architecture`.
+/// Keep the generated rows with dead code. The architecture command puts
+/// architecture first. The combined report puts it last.
 fn build_layout_lines(input: &LayoutLinesInput<'_>) -> Vec<String> {
     let LayoutLinesInput {
         results,
@@ -347,20 +339,24 @@ fn build_layout_lines(input: &LayoutLinesInput<'_>) -> Vec<String> {
         explain,
         layout,
     } = *input;
-    if layout == ArchitectureLayout::Embedded {
-        return build_human_lines_with_explain(results, root, rules, top, explain);
-    }
-    let dead_code = with_explain(
-        build_dead_code_lines(results, root, rules, top, false),
+    let report = fallow_output::ReportFindings::new(results, root);
+    let embedded = layout == ArchitectureLayout::Embedded;
+    let mut lines = with_explain(
+        build_dead_code_lines(report.details(), root, rules, top, embedded),
         explain,
     );
-    let architecture = with_explain(build_architecture_lines(results, root, rules), explain);
-    let (first, second) = if layout == ArchitectureLayout::Only {
-        (architecture, dead_code)
-    } else {
-        (dead_code, architecture)
-    };
-    first.into_iter().chain(second).collect()
+    push_generated(&mut lines, &report.generated, &results.unused_exports, top);
+    if !embedded {
+        let mut architecture = with_explain(
+            build_architecture_lines(report.details(), root, rules),
+            explain,
+        );
+        if layout == ArchitectureLayout::Only {
+            std::mem::swap(&mut lines, &mut architecture);
+        }
+        lines.extend(architecture);
+    }
+    lines
 }
 
 fn with_explain(lines: Vec<String>, explain: bool) -> Vec<String> {

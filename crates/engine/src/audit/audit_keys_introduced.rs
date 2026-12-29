@@ -102,6 +102,7 @@ pub(super) fn classify_introduced_dead_code_fields(
         // Per-component React intel is a descriptive ambient-editor carrier, not
         // an issue collection; no key needed.
         react_component_intel: _react_component_intel,
+        generated_files: _,
         semantic_reachable_files: _,
         semantic_test_side_files: _,
         semantic_framework_contracts: _semantic_framework_contracts,

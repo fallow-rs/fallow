@@ -30,7 +30,8 @@ use crate::MemberKind;
 /// project that turned the rule on.
 /// 4076: upgrade Oxc to 0.164 (`ToJsString` numeric key formatting and AST changes).
 /// 4077: record the metadata type of a setter with a decorated parameter.
-pub const CACHE_VERSION: u32 = 4077;
+/// 4078: store the DO NOT EDIT directive for text reports.
+pub const CACHE_VERSION: u32 = 4078;
 
 /// Duplication token cache version. Bump it when duplicate tokenization,
 /// normalization, or the on-disk token cache schema changes, and give the

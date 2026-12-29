@@ -46,6 +46,8 @@ crate::flag_set! {
         /// `true` when the first lines of the file mark it as generated code.
         /// The path of the file is not part of this fact.
         HAS_GENERATED_HEADER,
+        /// A leading DO NOT EDIT directive for text reports.
+        HAS_DO_NOT_EDIT_DIRECTIVE,
     }
 }
 

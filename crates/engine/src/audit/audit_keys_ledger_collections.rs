@@ -94,6 +94,7 @@ macro_rules! for_each_ledger_collection {
                 entry_point_summary: _entry_point_summary,
                 render_fan_in: _render_fan_in,
                 react_component_intel: _react_component_intel,
+                generated_files: _,
                 semantic_reachable_files: _,
                 semantic_test_side_files: _,
                 semantic_framework_contracts: _semantic_framework_contracts,
