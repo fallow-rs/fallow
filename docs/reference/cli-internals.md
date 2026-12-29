@@ -250,8 +250,10 @@ gate. An incomplete required comparison returns 2 after any available report
 is written. This includes an automatic shallow audit against HEAD itself,
 a Git scope that could not be applied, and a required baseline check with
 incomparable scopes. A valid empty diff passes, also when the base ref differs
-from the head: `DiffIndex::is_empty` is true, so no finding belongs to the
-change. A diff that only deletes a file is not empty.
+from the head: `DiffIndex::is_empty` is true, so the audit reports no
+introduced finding outside the changed files. A dependency finding of a changed
+manifest stays, because a diff does not filter it. A diff that only deletes a
+file is not empty.
 
 ## High-value paths
 
@@ -341,7 +343,9 @@ change. A diff that only deletes a file is not empty.
     site, and a package or binary first seen on merged `main` keeps move
     handling. Because site counts compare net additions against removals, a
     removed caller (including one removed on merged `main`) offsets one
-    unrelated new caller.
+    unrelated new caller. The counts cover the whole change, also with a path
+    argument or a diff, but the finding is introduced only when a new caller
+    is in that scope.
     A change to
     the audit key form must bump `AUDIT_BASE_SNAPSHOT_CACHE_VERSION` in
     `crates/cli/src/audit_cache.rs`. The cache key comes from the inputs of
@@ -595,9 +599,13 @@ change. A diff that only deletes a file is not empty.
   code was in use. A head config file that git ignores starts no such pass. An
   explicit `--config` file that the change added or renamed has no base
   version, so config discovery in the base decides.
-  `forget_unused_code_used_under_own_config` then removes each head key that
-  this set lacks from the base keys. It skips a policy finding, because the
-  pass has no policy, and a finding that only type-aware analysis gives. The
+  `AuditKeySnapshot::settle_own_config` then makes the base keys agree with
+  this set for each head finding. It removes a base key that the set lacks. It
+  adds a key that only the set has, for example after a rename of an entry
+  point, because the head config does not reach that code at the base. It
+  skips a policy finding, because the pass has no policy, and a finding that
+  only type-aware analysis gives. Each merged default-branch commit settles
+  with its own set before the primary base absorbs its keys. The
   set is `None` when the base config does not load. The programmatic
   backend gives the same verdict: its audit sections use the same change
   scope owner, and its base pass runs the same second pass with the base

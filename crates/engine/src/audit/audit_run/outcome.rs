@@ -109,6 +109,11 @@ impl<'a> RunChange<'a> {
         self
     }
 
+    /// The changed files before a path scope narrowed them.
+    pub(super) fn all_changed_files(&self) -> &'a FxHashSet<PathBuf> {
+        self.unscoped_files.unwrap_or(self.changed_files)
+    }
+
     /// The diff of the run: the shared diff when one is active, else the
     /// merge-base worktree diff. One run reads the worktree diff at most one
     /// time, and it does not read again after a failed read. `None` when git
@@ -228,10 +233,7 @@ pub fn compare(
                         &ledger,
                         &MovedDeadCode {
                             base: base_keys,
-                            changed: &changed_paths_of(
-                                change.unscoped_files.unwrap_or(change.changed_files),
-                                dead_code.root,
-                            ),
+                            changed: &changed_paths_of(change.all_changed_files(), dead_code.root),
                             also_reported: dead_code.syntactic_keys.filter(|_| syntactic_fallback),
                             hidden: &change.hidden_introductions(dead_code),
                             added_line_names: &|path, symbol| {

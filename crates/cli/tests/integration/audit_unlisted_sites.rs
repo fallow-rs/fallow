@@ -1,7 +1,7 @@
 //! Multiple callers share one finding for a package or executable.
 #![allow(clippy::unwrap_used, reason = "fixture setup")]
 
-use crate::common::{commit_all, git, parse_analysis, run_fallow_raw_in_dir};
+use crate::common::{commit_all, git, git_capture, parse_analysis, run_fallow_raw_in_dir};
 use std::fs;
 use std::path::Path;
 
@@ -262,4 +262,60 @@ fn merged_main_caller_stays_inherited_while_branch_caller_is_introduced() {
     for key in ["unlisted_dependencies", "unlisted_binaries"] {
         assert_eq!(json["dead_code"][key][0]["introduced"], true, "{json}");
     }
+}
+
+/// The audit counts the callers of the whole change, and the finding is new
+/// only when a new caller is in the report scope.
+#[test]
+fn a_path_or_diff_scope_reports_only_its_own_new_callers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    setup_sites_repo(
+        dir,
+        &[
+            ("a", UNLISTED_SITE),
+            ("b", "console.log(2);\n"),
+            ("c", "console.log(3);\n"),
+        ],
+    );
+    let introduced = |scope: &[&str]| {
+        let args = [
+            &["audit", "--base", "main", "--format", "json", "--quiet"],
+            scope,
+        ]
+        .concat();
+        let json = parse_analysis(&run_fallow_raw_in_dir(dir, &args));
+        ["unlisted_dependencies", "unlisted_binaries"]
+            .map(|key| json["dead_code"][key][0]["introduced"].clone())
+    };
+
+    git(dir, &["checkout", "-b", "split"]);
+    fs::write(dir.join("src/a.ts"), "console.log(1);\n").unwrap();
+    fs::write(dir.join("src/b.ts"), UNLISTED_SITE).unwrap();
+    fs::write(dir.join("src/c.ts"), UNLISTED_SITE).unwrap();
+    commit_all(dir, "move the uses from a to b and c");
+    assert_eq!(introduced(&["src/b.ts"]), [true, true]);
+    assert_eq!(introduced(&["src/c.ts"]), [true, true]);
+
+    git(dir, &["checkout", "-b", "edit", "main"]);
+    let edited = UNLISTED_SITE
+        .replace("pad", "p")
+        .replace("left-p", "left-pad")
+        .replace("--check", "--fix");
+    fs::write(dir.join("src/a.ts"), edited).unwrap();
+    fs::write(dir.join("src/b.ts"), UNLISTED_SITE).unwrap();
+    commit_all(dir, "edit the old caller and add a caller");
+    let tmp = tempfile::tempdir().unwrap();
+    let diff_of_old_caller = tmp.path().join("a.diff");
+    fs::write(
+        &diff_of_old_caller,
+        git_capture(dir, &["diff", "main", "--", "src/a.ts"]),
+    )
+    .unwrap();
+    assert_eq!(introduced(&[]), [true, true]);
+    assert_eq!(introduced(&["src/a.ts"]), [false, false]);
+    assert_eq!(
+        introduced(&["--diff-file", diff_of_old_caller.to_str().unwrap()]),
+        [false, false]
+    );
 }

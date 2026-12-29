@@ -876,18 +876,42 @@ fn a_production_ignore_edit_introduces_the_unused_export() {
     );
 }
 
+/// The head config does not reach the library at the base, because the entry
+/// point has its old name there. The base config already gave the finding.
+#[test]
+fn a_renamed_entry_point_does_not_introduce_an_old_finding() {
+    let config = |entry: &str| {
+        format!(r#"{{"entry": ["src/{entry}.ts"], "rules": {{"unused-type": "error"}}}}"#)
+    };
+    let tmp = change(
+        &[
+            (".fallowrc.json", &config("boot")),
+            ("src/boot.ts", USES_LIB),
+            ("src/lib.ts", LIB_WITH_TYPE),
+        ],
+        &[("src/boot.ts", "src/launch.ts")],
+        &[(".fallowrc.json", &config("launch"))],
+    );
+
+    assert_eq!(audit(tmp.path(), &[]).introduced, Vec::<String>::new());
+}
+
 /// Git ignores the config, which is a symlink to a tracked file. The commit
-/// does not change it, so its findings are old.
+/// does not change it, so its findings are old. The base has only the tracked
+/// config, where the library is an entry point.
 #[cfg(unix)]
 #[test]
 fn an_ignored_config_symlink_introduces_nothing() {
     let tmp = change(
         &[
             (".gitignore", ".fallow\n*.diff\n.fallowrc.json\n"),
-            ("next.json", r#"{"entry": ["src/index.ts"]}"#),
             (
-                "package.json",
-                r#"{"name": "app", "private": true, "main": "src/lib.ts"}"#,
+                "next.json",
+                r#"{"entry": ["src/index.ts"], "rules": {"unused-type": "error"}}"#,
+            ),
+            (
+                ".fallowrc.jsonc",
+                r#"{"entry": ["src/index.ts", "src/lib.ts"], "rules": {"unused-type": "error"}}"#,
             ),
             ("src/index.ts", USES_LIB),
             ("src/lib.ts", LIB_WITH_TYPE),
@@ -1278,4 +1302,45 @@ fn a_hidden_finding_that_the_config_introduced_is_no_origin_of_moved_code() {
             "{extra:?}: {introduced:?}"
         );
     }
+}
+
+/// `main` adds a library as an entry point, and the branch merges `main` but
+/// keeps its own entry points. The library was in use on `main`, so its unused
+/// type is new, also against the merged commit.
+#[test]
+fn a_merged_default_branch_commit_compares_with_its_own_config() {
+    let config =
+        |entry: &str| format!(r#"{{"entry": [{entry}], "rules": {{"unused-type": "error"}}}}"#);
+    let branch_config = config(r#""src/index.ts""#);
+    let tmp = change(
+        &[
+            (".fallowrc.json", &branch_config),
+            ("src/index.ts", "console.log(1);\n"),
+        ],
+        &[],
+        &[("note.txt", "note\n")],
+    );
+    let dir = tmp.path();
+    git(dir, &["remote", "add", "origin", &dir.to_string_lossy()]);
+    git(dir, &["update-ref", "refs/remotes/origin/head", "head"]);
+    git(dir, &["branch", "--set-upstream-to", "origin/head"]);
+    git(dir, &["checkout", "main"]);
+    fs::write(
+        dir.join(".fallowrc.json"),
+        config(r#""src/index.ts", "src/lib.ts""#),
+    )
+    .unwrap();
+    fs::write(dir.join("src/index.ts"), USES_LIB).unwrap();
+    fs::write(dir.join("src/lib.ts"), LIB_WITH_TYPE).unwrap();
+    commit_all(dir, "add the library");
+    git(dir, &["update-ref", "refs/remotes/origin/main", "main"]);
+    git(dir, &["checkout", "head"]);
+    git(dir, &["merge", "--no-ff", "--no-edit", "origin/main"]);
+    fs::write(dir.join(".fallowrc.json"), &branch_config).unwrap();
+    commit_all(dir, "keep the entry points of the branch");
+
+    assert_eq!(
+        audit_against(dir, None, &[]).introduced,
+        ["unused-type src/lib.ts Shape"]
+    );
 }

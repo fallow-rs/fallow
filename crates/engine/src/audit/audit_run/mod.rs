@@ -1099,9 +1099,12 @@ pub fn attribute<A: AuditAnalyses>(
         inherited,
     } = base;
     lower_complexity_gate_severities(analyses, root, gate, gate_test_files);
+    let mut change = RunChange::new(root, base_ref, shared_diff, changed_files)
+        .with_unscoped_files(unscoped_changed_files);
     // The head keys that stand in for a skipped base are head paths already.
     if !skipped && let Some(snapshot) = base_snapshot.as_mut() {
-        prepare_base_snapshot(analyses, snapshot, inherited, renames, changed_files, root);
+        snapshot.remap_for_renames(renames, root);
+        settle_base_snapshot(analyses, snapshot, inherited, &change, finding_diff);
     }
     let degrade_reason = {
         let view = analyses.view();
@@ -1112,8 +1115,6 @@ pub fn attribute<A: AuditAnalyses>(
                 .and_then(|dead_code| dead_code.type_aware),
         )
     };
-    let mut change = RunChange::new(root, base_ref, shared_diff, changed_files)
-        .with_unscoped_files(unscoped_changed_files);
     let mut narrowed = narrow_head_findings(
         analyses,
         &change,
@@ -1199,24 +1200,39 @@ fn dupe_base<'a>(
     }
 }
 
-/// Bring the base keys to head paths and add the inherited commits. Then forget
-/// the unused code that was in use under the config of the base commit, and the
-/// unlisted packages and binaries that got a new caller.
-fn prepare_base_snapshot<A: AuditAnalyses>(
+/// Settle each base with the config of its own commit, add the inherited
+/// commits, and forget the unlisted packages and binaries that got a new
+/// caller. Every snapshot must already use head paths.
+fn settle_base_snapshot<A: AuditAnalyses>(
     analyses: &A,
     snapshot: &mut AuditKeySnapshot,
     inherited: Vec<AuditKeySnapshot>,
-    renames: &[RenamedFile],
-    changed_files: &FxHashSet<PathBuf>,
-    root: &Path,
+    change: &RunChange<'_>,
+    diff: Option<&fallow_output::DiffIndex>,
 ) {
-    snapshot.remap_for_renames(renames, root);
-    for inherited in inherited {
+    let view = analyses.view();
+    let dead_code = view.dead_code.as_ref();
+    if let Some(dead_code) = dead_code {
+        snapshot.settle_own_config(dead_code);
+    }
+    for mut inherited in inherited {
+        if let Some(dead_code) = dead_code {
+            inherited.settle_own_config(dead_code);
+        }
         snapshot.absorb_inherited(inherited);
     }
-    if let Some(dead_code) = analyses.view().dead_code.as_ref() {
-        snapshot.forget_unused_code_used_under_own_config(dead_code);
-        snapshot.forget_new_unlisted_sites(dead_code, changed_files);
+    if let Some(dead_code) = dead_code {
+        let scope = ChangeFindings::new(
+            dead_code.root,
+            change.changed_files,
+            diff.map(|diff| (diff, change.root)),
+            IgnoredFindings::of(dead_code.config),
+        );
+        snapshot.forget_new_unlisted_sites(
+            dead_code,
+            change.all_changed_files(),
+            (change.changed_files, &scope),
+        );
     }
 }
 
